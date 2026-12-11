@@ -8,6 +8,22 @@ pub fn host_cores() -> usize {
     std::thread::available_parallelism().map_or(1, |count| count.get())
 }
 
+/// Builds running now on the pool of `primary`: its slots and run targets under an exclusive lease.
+pub fn busy_slots(primary: &Path) -> io::Result<usize> {
+    let mut busy = 0;
+    for slot in try_pool_slots(primary)? {
+        if try_exclusive_lease(&slot)?.is_none() {
+            busy += 1;
+        }
+    }
+    for run in crate::cargo_run_target::run_targets(primary) {
+        if try_exclusive_lease(&run)?.is_none() {
+            busy += 1;
+        }
+    }
+    Ok(busy)
+}
+
 /// Give a build its share of cores under the current leases, including shared use of
 /// the primary. Take the sample at spawn time so newly acquired slots affect later commands.
 pub fn configure_build_command(
@@ -16,13 +32,7 @@ pub fn configure_build_command(
     cores: usize,
     job_limit: Option<usize>,
 ) -> io::Result<()> {
-    let mut busy = 0;
-    for slot in try_pool_slots(primary)? {
-        if try_exclusive_lease(&slot)?.is_none() {
-            busy += 1;
-        }
-    }
-    let share = cores / busy.max(1);
+    let share = cores / busy_slots(primary)?.max(1);
     let jobs = job_limit.map_or(share, |limit| share.min(limit)).max(2);
     for key in ["CARGO_BUILD_JOBS", "RUST_TEST_THREADS"] {
         let configured = command
