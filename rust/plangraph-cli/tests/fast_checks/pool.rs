@@ -174,4 +174,35 @@ fn a_busy_pool_exits_75_and_prints_the_holders() {
     let unrecorded = run_in(&blocked, "0", &["--owned-worktree"], None);
     let stderr = String::from_utf8_lossy(&unrecorded.stderr);
     assert!(stderr.contains("fixture-cargo-ran"), "{stderr}");
+
+    let writer_target = primary.join("run-private-writer");
+    fs::create_dir_all(&writer_target).unwrap();
+    let free = pg_worker_core::disk_runtime::disk_usage(fixture.path()).unwrap();
+    // Slot accounting uses logical bytes. A sparse artifact simulates the old nested target.
+    fs::File::create(writer_target.join("artifact"))
+        .unwrap()
+        .set_len(free)
+        .unwrap();
+    let check_slot = cargo_pool::pool_slots(&primary, 2).unwrap().remove(1);
+    fs::create_dir_all(&check_slot).unwrap();
+    let check = fast_checks_with_fixture_target(&primary)
+        .current_dir(root)
+        .args(["fast-checks", "--base", &base, "--owned-worktree"])
+        .env("PATH", &path)
+        .env("HOME", fixture.path())
+        .env("CARGO_HOME", fixture.path())
+        .env("CARGO_TARGET_DIR", &writer_target)
+        .env("CARGO_BUILD_BUILD_DIR", &writer_target)
+        .env("PLANGRAPH_STATE_DIR", fixture.path().join("state"))
+        .env("PLANGRAPH_POOL_SLOTS", "2")
+        .env("PG_FAST_CHECK_SLOT_WAIT_S", "0")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&check.stderr);
+    assert_eq!(check.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains(&format!("fixture-cargo-ran {}\n", check_slot.display())),
+        "{stderr}"
+    );
+    assert!(writer_target.join("artifact").exists());
 }

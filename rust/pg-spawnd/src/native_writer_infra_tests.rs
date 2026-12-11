@@ -13,6 +13,7 @@ struct Fake {
     stamped: Vec<String>,
     waits: Vec<u32>,
     saved_busy: Vec<Value>,
+    reclaims: Vec<bool>,
 }
 fn fake(checks: Vec<&'static str>) -> Fake {
     Fake {
@@ -24,9 +25,14 @@ fn fake(checks: Vec<&'static str>) -> Fake {
         stamped: vec![],
         waits: vec![],
         saved_busy: vec![],
+        reclaims: vec![],
     }
 }
 impl Driver for Fake {
+    fn end_cargo_target(&mut self, reclaim: bool) {
+        self.reclaims.push(reclaim);
+    }
+
     fn prepare(&mut self) -> Result<String, String> {
         Ok("base".into())
     }
@@ -78,6 +84,17 @@ impl Driver for Fake {
         }
         Ok(())
     }
+}
+
+#[test]
+fn terminal_failure_reclaims_the_writer_target() {
+    let mut driver = Fake {
+        commit_turns: 0,
+        ..fake(vec![])
+    };
+    let record = run(&mut driver, json!({}), "brief");
+    assert_eq!(record["status"], "failed");
+    assert_eq!(driver.reclaims, [true]);
 }
 
 const SLOT: &str = "fast checks: all 2 cargo pool slots are busy; timed out after 30s";

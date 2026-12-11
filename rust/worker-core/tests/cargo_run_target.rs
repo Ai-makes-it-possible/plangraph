@@ -21,6 +21,29 @@ fn warm(slot: &Path) {
 }
 
 #[test]
+fn nested_legacy_targets_are_neither_seeded_nor_trimmed_with_the_primary() {
+    let tmp = tempfile::tempdir().unwrap();
+    let primary = tmp.path().join("cargo-target");
+    let legacy = primary.join("run-12345678");
+    warm(&primary);
+    warm(&legacy);
+
+    let run = acquire_run_target(&primary, "run-current", 8).unwrap();
+    assert!(run.path.join("debug/deps/libdep.rlib").is_file());
+    assert!(!run.path.join("run-12345678").exists());
+    cargo_pool::enforce_pool_cap(
+        &primary,
+        std::slice::from_ref(&primary),
+        0,
+        true,
+        &mut Report::default(),
+    )
+    .unwrap();
+    assert!(legacy.join("debug/deps/libdep.rlib").is_file());
+    assert!(!primary.join("debug/deps/libdep.rlib").exists());
+}
+
+#[test]
 fn a_run_target_is_seeded_from_an_idle_slot_and_cold_without_one() {
     let tmp = tempfile::tempdir().unwrap();
     let primary = tmp.path().join("target");
