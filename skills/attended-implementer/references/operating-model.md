@@ -125,7 +125,7 @@ The branch names are fixed (owner, 2026-12-11); no other name is made up for a t
 
 | Branch | Holds | Rule |
 |---|---|---|
-| `codex/batch-<topic>` (or another family's prefix) | one writer's batch | starts from `main` (from `beta` only while main is broken), 5 to 20 items |
+| `codex/batch-<topic>` (or another family's prefix) | one writer's batch | starts from `beta` with main merged in, 5 to 20 items |
 | `alpha` | all finished work, reviewed or not | gathers heads for review and trains; never a pull request |
 | `beta` | accepted batches only, 4 to 8 | the next train: one pull request, one full CI run, then main |
 | `beta-2` | the second train while `beta` is in CI | becomes `beta` when that has landed or is given up |
@@ -140,10 +140,11 @@ After a landing, main is merged into alpha and `beta` is cut anew. While the bat
   of one growing stack: main, then the waiting trains, then everything newer. Nothing in it waits for what is below.
   1. When a writer ends, in success or failure, merge its committed head into alpha in the same pass, reviewed or not.
      A merge conflict you cannot solve at once is skipped and given to one fixer; the next head goes on.
-  2. Every writer starts from `main` (owner, 2026-12-12), so each batch is small and lands in a small train on its
-     own; a head from alpha would carry all of alpha. Only while main is broken by an incident do writers start
-     from `beta`, and that incident gets a rollback or a stronger gate or test the same day. A merge writer whose
-     head conflicts starts from that head and merges `beta`. While alpha is red, one fixer repairs it.
+  2. Every writer starts from `beta` with main merged in (owner, 2026-12-13): later merges stay small and beta lands
+     on main fast. Never from alpha: a head from alpha carries all of alpha. A red train is split by `plangraph
+     land-train`: its green batches land, the red batches leave beta and go back with their failing tests; rounds of
+     fixes on the whole train are the failure this rule prevents. A merge writer whose head conflicts starts from
+     that head and merges `beta`. While alpha is red, one fixer repairs it.
   3. A finding or a red is repaired once, on the batch it belongs to, and the repair is merged into alpha at once, so
      the writers above it get it.
   4. A red that alpha shows without the batch is alpha's, not the writer's: the batch still goes to review.
