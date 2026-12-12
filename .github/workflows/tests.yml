@@ -928,6 +928,10 @@ jobs:
           restore-keys: rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
+      - &rust-pytest
+        name: Install pinned Python dependencies for Rust integration tests
+        if: needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' plangraph-cli ')
+        run: 'python -m pip install --quiet --require-hashes --only-binary=:all: -r ../requirements-ci.txt'
       - uses: ./.github/actions/setup-nextest
       - name: Build pg-jail helper
         run: cargo build -p pg-jail
@@ -1182,6 +1186,7 @@ jobs:
           path: ${{ steps.shard.outputs.dir }}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
+      - *rust-pytest
       - name: Extract Rust test archive
         run: |
           "$RUST_ARCHIVE_NAMESPACE" cargo nextest list --archive-file "$RUST_SHARD_DIR/rust-tests.tar.zst" \

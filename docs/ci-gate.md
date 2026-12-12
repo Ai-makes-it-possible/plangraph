@@ -119,7 +119,7 @@ Audit of what a full run executes (no job was merged or re-wired; that needs a r
 | `pytest-postgres` | Python tests, Postgres keeper: contract and storage (shard N of M) | `tests/contract`, `test_keeper_pg_*`, `test_projector_ddl`, `test_worker_claim`, `test_claim_parity_dispatch`, keeper tests that do not name sqlite3 (four full-run shards) | none: same files as `pytest` run on a different store on purpose |
 | `browser` | UI tests in headless Chromium | `tests/browser` (excluded from `pytest`) | none |
 | `rust` | Rust workspace on Linux: fmt, clippy, tests | builds the shared nextest archive on full runs | none |
-| `rust-test` | Rust workspace tests (shard N of 3) | nextest hash partitions for the full workspace, slices for package-scoped runs, and `native_writer` under Python 3.14 on the first leg | `pg-spawnd --test native_writer` runs in the workspace test (Python 3.12) and again (Python 3.14): different toolchain, kept |
+| `rust-test` | Rust workspace tests (shard N of 3) | nextest hash partitions for the full workspace, slices for package-scoped runs, and `native_writer` under Python 3.14 on the first leg | Fast-check integration tests use the pinned pytest environment. `pg-spawnd --test native_writer` runs in the workspace test (Python 3.12) and again (Python 3.14). |
 | `rust-windows` | Rust spawner and worker core tests on Windows | `cargo test -p pg-spawnd`, `-p pg-worker-core` | runs crates also tested by `rust`, on Windows: different platform |
 | `rust-worker` | Rust worker crate: fmt, clippy, tests · Rust worker crate: tests (shard 2 of 2) | standalone `rust/worker` crate in two nextest hash partitions on full runs | none |
 | `rust-spike` | Rust replay spike tests | `rust/spikes/temporal-spike` replay test | none |
