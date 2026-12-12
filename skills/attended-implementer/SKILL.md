@@ -169,7 +169,8 @@ memory and CPU. Measure and place before every job that needs resources
   owner's word for it is standing, and host-sync updates the hosts. A keeper schema change, a keeper
   restart and switching the feeder on need his word for that exact step.
 - The branch names are fixed and work moves `codex/batch-<topic> -> alpha -> beta -> main`: every finished
-  head merges into `alpha` in the same pass, reviewed or not, and every writer starts from `alpha`;
+  head merges into `alpha` in the same pass, reviewed or not, and every writer starts from `main` (from `beta`
+  only while main is broken by an incident);
   `beta` holds accepted batches only and is the next train to main. Rules:
   `references/operating-model.md`, "Integration and landing". Keeper closes run after a rollout as one
   scripted step and never block work (`references/landing.md`).
