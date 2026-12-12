@@ -366,7 +366,10 @@ pub fn check_batch_prompt(launcher: &Launcher) {
         &out,
         0,
         &format!("{SID}\nfleet-launch: session writer-0001\nfleet-launch: started {SID}\n"),
-        "",
+        concat!(
+            "lane guard: local-only (PG_URL unset)\n",
+            "lane guard: local-only (PG_URL unset)\n",
+        ),
     );
     let child = s.json("child.json");
     let prompt = child["argv"]

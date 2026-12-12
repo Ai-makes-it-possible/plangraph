@@ -1,0 +1,1 @@
+- Verify the fleet batch launch reports local-only admission at the initial check and the pre-launch check when Keeper is unconfigured.
