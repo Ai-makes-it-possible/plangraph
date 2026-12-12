@@ -191,7 +191,10 @@ pub fn check_launcher_contract(launcher: &Launcher) {
             &output,
             2,
             "backgrounded no-id\n",
-            "fleet-launch: FAILED no session for review-0002: backgrounded no-id\n",
+            concat!(
+                "fleet-launch: admission: missing: owner, reason, cap; warning: respawn preserves legacy admission metadata\n",
+                "fleet-launch: FAILED no session for review-0002: backgrounded no-id\n",
+            ),
         );
         assert_eq!(s.json("state/launch/review.json"), previous);
         assert!(!s.path("state/launch/review.pending.json").exists());
