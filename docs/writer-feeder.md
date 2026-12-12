@@ -230,7 +230,8 @@ On the center, `plangraph quota --export PATH` writes the envelope locally and
 `plangraph quota --push SSH_DESTINATION` atomically replaces the worker’s default
 file over SSH. Empty or malformed snapshots leave the previous file in place.
 Observation timestamps are preserved, and each worker applies its own age limits.
-Enable `pg-quota-facts@WORKER.timer` on the center during the feeder rollout.
+During the feeder rollout, enable an instance of `pg-quota-facts@.timer` on the
+center for each worker. Use the worker's host-link instance name.
 
 For manual planning, run `plangraph batch form [--repo PATH] [--reviews PATH] [--policy PATH]`.
 It reads Keeper ready items and the feeder's live writer inventory, then prints JSON spawn
