@@ -3,6 +3,7 @@
 # New docs/<area>/<ITEM>.md fragments can satisfy the corresponding shared reference.
 rust/pg-ctx/** -> docs/repo-mirror.md
 rust/pg-hook/** -> docs/rust-hooks.md
+rust/plangraph-cli/src/fast_check_readiness.rs -> CONTRIBUTING.md
 rust/pg-mcp/** -> docs/keeper/mcp-rust.md
 rust/pg-probe/** -> docs/context-probes.md
 rust/pg-reap/** -> docs/pg-reap.md
@@ -42,3 +43,4 @@ src/plangraph/config/improve_protected_paths.json -> docs/routing.md
 rust/pg-spawnd/src/native_writer_prompt.rs -> docs/native-codex-writer.md
 
 rust/worker-core/src/cargo_pool_command.rs -> docs/operations/spawner-disk-admission.md
+rust/worker-core/src/cargo_run_target.rs -> docs/operations/spawner-disk-admission.md

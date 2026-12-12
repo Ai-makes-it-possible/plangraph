@@ -34,11 +34,10 @@ record before the turn starts. A failed build ends the run before any turn with
 turn and records `nav_index.unavailable`. A card may name `effort` `high` or `xhigh` only
 together with `effort_decision: "D-<n>"`; any other effort refuses with
 `effort_invalid` or `effort_needs_decision` before Codex starts, and the manifest
-and ledger row record the effort used. The worker queues for an exclusive Cargo pool
-slot before launching the first turn. It uses the same target and build directory
-for each turn and its owned fast checks and push gate. The supervisor reports waits
-and the recorded holder PIDs, records the assigned slot as `cargo_slot`, and releases
-the OS lease when the run ends. At terminal exit, the supervisor removes the
+and ledger row record the effort used. Each native writer holds one private Cargo
+target for its turns. Owned fast checks lease a separate check slot or use a
+temporary target when none is idle. The supervisor records the writer target as
+`cargo_slot`. At terminal exit, the supervisor removes the
 private Cargo target while it still holds the lease. A live Cargo lock defers
 removal to the idle-target sweep. The worker drives the batch writer loop itself (R-batch-01..04, 06;
 `rust/pg-spawnd/src/native_writer.rs`). After each writer turn it runs the

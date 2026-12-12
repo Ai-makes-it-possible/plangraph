@@ -504,10 +504,10 @@ impl Driver for Host {
             .args(["nav-build", "--commit", commit, "--default"]);
         native_writer::nav::build_index(command, commit)
     }
-    /// Prepare navigation and record slot admission independently of Codex turn time.
     fn end_cargo_target(&mut self, completed: bool) {
         Host::end_cargo_target(self, completed);
     }
+    /// Prepare navigation and record target admission independently of Codex turn time.
     fn prepare_turn(&mut self, record: &mut Value) -> Result<(), String> {
         #[cfg(test)]
         if test_seam::turn().is_some() {

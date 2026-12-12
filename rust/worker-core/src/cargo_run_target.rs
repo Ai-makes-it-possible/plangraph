@@ -110,6 +110,13 @@ pub fn acquire_run_target(primary: &Path, run_id: &str, copy_budget: u64) -> io:
     cargo_pool::run_lease(primary, &dir, run_id, lock)
 }
 
+/// Refresh the idle timestamp of a retained run target while its lease is held.
+pub fn touch_run_target(dir: &Path) {
+    if dir.is_dir() {
+        let _ = fs::write(dir.join(STAMP), b"");
+    }
+}
+
 /// Cargo's own build locks of `target`, all taken without waiting; `None` when one is held.
 #[cfg(unix)]
 fn hold_cargo_locks(target: &Path) -> Option<Vec<crate::cargo_cache::ExclusiveLease>> {
