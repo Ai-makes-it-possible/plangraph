@@ -3,6 +3,8 @@ use crate::writer_control::STOPPED;
 use serde_json::{json, Value};
 #[path = "native_writer_flow.rs"]
 mod flow;
+#[path = "native_writer_ledger.rs"]
+pub(crate) mod ledger;
 use flow::writer_attempt;
 #[path = "native_writer_nav.rs"]
 pub(crate) mod nav;
@@ -94,6 +96,14 @@ pub(crate) trait Driver {
     }
     fn define_writer_slices(&self, _record: &Value, _head: &str) -> Result<Option<Value>, String> {
         Ok(None)
+    }
+    /// Reserve an in-session fix against the host’s batch ledger before prompting the writer.
+    fn reserve_fix(
+        &mut self,
+        _record: &mut Value,
+        _evidence: ledger::Evidence<'_>,
+    ) -> Result<(), (i32, String)> {
+        Ok(())
     }
     fn save(&mut self, record: &Value) -> Result<(), String>;
     fn pending_steer(&self, _record: &Value) -> Result<Vec<crate::native_steer::Message>, String> {
@@ -269,6 +279,10 @@ pub(crate) fn run_resume(
     prompt: &str,
 ) -> Value {
     let result = push::retry(driver, &mut record).unwrap_or_else(|| {
+        let prior = record.clone();
+        if let Some(evidence) = ledger::resume_evidence(&prior) {
+            driver.reserve_fix(&mut record, evidence)?;
+        }
         writer_attempt(driver, &mut record, prompt, Some(session), false)
             .or_else(|failure| quota_stop(driver, &mut record, failure))
     });
@@ -467,6 +481,7 @@ pub(crate) const RESUME_REOPEN_FIELDS: &[&str] = &[
     "reason",
     "result",
     "round_stop",
+    "round_refusal_id",
     "round_counts",
     "status_line",
     "review_test_status",
@@ -534,6 +549,10 @@ fn latest_push_failure(record: &Value) -> Option<&str> {
 }
 
 fn round_cap(record: &Value) -> bool {
+    if record["native_round_ledger"] == true {
+        return record["native_fix_rounds"].as_array().map_or(0, Vec::len) as u64
+            >= crate::round_progress::MAX_ROUNDS;
+    }
     record["review_rounds"].as_u64().unwrap_or(0) >= crate::round_progress::MAX_ROUNDS
 }
 

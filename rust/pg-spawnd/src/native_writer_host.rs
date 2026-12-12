@@ -803,6 +803,14 @@ impl Driver for Host {
     fn define_writer_slices(&self, record: &Value, head: &str) -> Result<Option<Value>, String> {
         self.register_writer_slices(record, head)
     }
+    fn reserve_fix(
+        &mut self,
+        record: &mut Value,
+        evidence: native_writer::ledger::Evidence<'_>,
+    ) -> Result<(), (i32, String)> {
+        let state = self.state.clone();
+        native_writer::ledger::reserve(&state, record, evidence, |record| self.save(record))
+    }
     fn save(&mut self, record: &Value) -> Result<(), String> {
         let mut record = record.clone();
         if let Some(directory) = self.record_path.parent() {

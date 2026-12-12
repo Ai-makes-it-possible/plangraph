@@ -5,7 +5,7 @@ mod replay;
 use super::{
     batch_services::Services,
     commands,
-    native_writer::{self, Driver},
+    native_writer::{self, ledger::Evidence, Driver},
     Host,
 };
 use pg_spawnd::{
@@ -350,11 +350,17 @@ impl StepActions for Actions {
         if self.record["session_id"] != session {
             return Err("fix requested another writer session".into());
         }
-        if let Some(reason) = native_writer::round_stop(&self.counts) {
+        if let Some(reason) = (self.record["native_round_ledger"] != true)
+            .then(|| native_writer::round_stop(&self.counts))
+            .flatten()
+        {
             return Err(format!("round_stop: {reason}"));
         }
         let receipt = self.load_review(head, review, Verdict::RequestChanges)?;
         let text = receipt["text"].as_str().ok_or("missing review findings")?;
+        self.host
+            .reserve_fix(&mut self.record, Evidence::Review(text))
+            .map_err(|(_, reason)| reason)?;
         let prompt = format!("Open findings for {head}; fix them in this writer session:\n{text}");
         let (_, fixed) = self.turn(Some(session), &prompt)?;
         if fixed == head {

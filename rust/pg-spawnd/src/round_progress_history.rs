@@ -45,6 +45,7 @@ pub(crate) fn batch_runs(state: &Path, batch: &str) -> Result<Vec<Value>, ToolEr
                     {
                         return Err(refused("round_history_unavailable"));
                     }
+                    append_native_rounds(&mut runs, &record)?;
                     runs.push(record);
                 }
             }
@@ -73,4 +74,38 @@ pub(crate) fn recorded_item(record: &Value) -> Option<&str> {
     record["round_item_key"]
         .as_str()
         .or_else(|| record["item_key"].as_str())
+}
+
+/// Expose the native parent's atomically saved fix turns as rows of the same ledger.
+fn append_native_rounds(runs: &mut Vec<Value>, record: &Value) -> Result<(), ToolError> {
+    let Some(rounds) = record.get("native_fix_rounds") else {
+        return Ok(());
+    };
+    if record["run_kind"] != "native-codex" {
+        return Err(refused("round_history_invalid"));
+    }
+    let rounds = rounds
+        .as_array()
+        .ok_or_else(|| refused("round_history_invalid"))?;
+    for round in rounds {
+        let mut fields = round
+            .as_object()
+            .ok_or_else(|| refused("round_history_invalid"))?
+            .clone();
+        for key in [
+            "run_id",
+            "role",
+            "item_key",
+            "batch_key",
+            "status",
+            "survivors",
+        ] {
+            if let Some(value) = record.get(key) {
+                fields.insert(key.into(), value.clone());
+            }
+        }
+        fields.insert("native_fix".into(), Value::Bool(true));
+        runs.push(Value::Object(fields));
+    }
+    Ok(())
 }

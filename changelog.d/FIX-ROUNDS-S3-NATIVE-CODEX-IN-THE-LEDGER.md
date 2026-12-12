@@ -1,0 +1,1 @@
+- Admit identified native Codex launches and their in-session review and fast-check fixes against the shared writer round ledger. The common stall and round cap rules govern those fixes. No deploy step beyond the release install.

@@ -132,7 +132,11 @@ pub(crate) fn last_round_findings(
             continue;
         };
         let snapshot = dir.join("round-verdict.json");
-        let verdict = if snapshot.exists() {
+        let verdict = if let Some(verdict) = record.get("native_round_verdict") {
+            Ok(verdict.clone())
+        } else if record["native_fix"] == true {
+            continue;
+        } else if snapshot.exists() {
             crate::round_progress::read_json(&snapshot).map(|saved| saved["verdict"].clone())
         } else {
             crate::round_progress::read_json(Path::new(

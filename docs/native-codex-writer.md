@@ -117,12 +117,12 @@ before the follow-up instructions and review text. Later rounds review
 the delta from the previous head when it is an ancestor. If that delta would
 omit a previously accepted head recorded after final gates, the worker uses the
 full destination-based range unless the destination already contains that head. After a rebase they
-review the full diff and carry forward the previous findings. The HIGH+MED count of each round goes to
-`round_counts`; `native_writer::round_stop` applies the round progress rule of
-`round_progress.rs` to the round just finished and caps the run at that file's
-`MAX_ROUNDS` (exit 3 with `round_stop` `round_cap`, `no_progress` or
-`slow_progress`; `no_session` when Codex
-reported no session ID to resume). ACCEPT starts the affected tests and lints.
+review the full diff and carry forward the previous findings. The HIGH and MED
+counts remain in `round_counts`. For identified native writers the shared batch
+ledger counts review and fast-check fix turns together. It queues a replan at
+a stall and refuses the ninth fix. See [writer progress admission](native-writer-progress-admission.md).
+A run ends with exit 3 when a fix is refused or the session is unavailable.
+ACCEPT starts the affected tests and lints.
 The exact-head receipt at `<git-dir>/fast-checks/<head>` keeps check timings and
 results. Read it with `plangraph fast-checks --stamp-green <head>`. The worker
 records passing fast checks only after validating the receipt for that head.
@@ -135,7 +135,7 @@ nodes in files outside the writer diff once with parallel workers disabled.
 An unchanged failure that passes this retry clears the initial failure when
 every red node recovered and the original run completed collection and execution.
 
-A red check sends the whole output to the same session, up to two fix turns. The
+A red check sends the whole output to the same session for an admitted fix. The
 accepted review covers a check fix that changes at most 50 lines since the reviewed head
 and touches no gate path. A larger fix or a gate-path change calls for a delta
 review. Each fix needs a passing stamp on its own head. The worker pushes with

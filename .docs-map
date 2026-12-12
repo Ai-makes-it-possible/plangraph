@@ -181,3 +181,5 @@ rust/plangraph-cli/tests/site_host_run/disconnect.rs -> docs/site-config.md
 rust/plangraph-cli/src/feeder/quota_publish.rs -> docs/writer-feeder.md
 rust/pg-spawnd/src/round_replan_planner.rs -> docs/native-writer-progress-admission.md
 rust/pg-spawnd/src/round_replan_planner_tests.rs -> docs/native-writer-progress-admission.md
+rust/pg-spawnd/src/native_writer_ledger.rs -> docs/native-writer-progress-admission.md
+rust/pg-spawnd/src/native_writer_ledger_tests.rs -> docs/native-writer-progress-admission.md

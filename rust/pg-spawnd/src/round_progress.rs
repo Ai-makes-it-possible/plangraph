@@ -97,6 +97,15 @@ pub(crate) struct Admission {
     pub fields: Value,
 }
 pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
+    admit_in_session(state, args, None)
+}
+
+/// Admit a fix for the native parent that already holds this batch.
+pub(crate) fn admit_in_session(
+    state: &Path,
+    args: &Args,
+    parent: Option<&str>,
+) -> Result<Admission, ToolError> {
     let untracked = || Admission {
         _lock: None,
         fields: json!({}),
@@ -143,10 +152,11 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
         .map_err(|_| refused("round_history_unavailable"))?
         .ok_or_else(|| refused("round_admission_busy"))?;
     let runs = batch_runs(state, batch)?;
+    let owns = |row: &Value| parent.is_some_and(|parent| row["run_id"] == parent);
     let mut initials = runs.iter().filter(|r| r["round_cause"] == INITIAL);
     let has_initial = initials.clone().next().is_some();
     let batched = batched || has_initial;
-    if initials.any(|r| !released(r)) {
+    if initials.any(|r| !owns(r) && !released(r)) {
         return Err(refused("round_in_flight"));
     }
     let history = numbered_rounds(runs);
@@ -189,7 +199,7 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
         {
             return Err(refused("round_history_invalid"));
         }
-        if !released(record) {
+        if !owns(record) && !released(record) {
             return Err(refused("round_in_flight"));
         }
         let run = record["run_id"].as_str().unwrap();
@@ -197,7 +207,9 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
         let snapshot = run_dir(state, run)
             .map_err(|_| refused("round_history_invalid"))?
             .join("round-verdict.json");
-        let summary = if snapshot.exists() {
+        let summary = if let Some(verdict) = record.get("native_round_verdict") {
+            summarize(verdict, run, review_item, round_pr)?
+        } else if record["native_fix"] != true && snapshot.exists() {
             let saved = read_json(&snapshot)?;
             let checked = summarize(&saved["verdict"], run, review_item, round_pr)?;
             if saved != checked {
@@ -227,6 +239,13 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
         .iter()
         .enumerate()
         .map(|(index, summary)| {
+            if history[index]["native_fix"] == true {
+                let checks = history[index]["round_failing_checks"].as_u64().unwrap_or(0);
+                return summary["confirmed_blockers"]
+                    .as_u64()
+                    .unwrap()
+                    .saturating_add(checks);
+            }
             observed_checks = history
                 .get(index + 1)
                 .map_or(checks, |next| next["round_failing_checks"].as_u64())

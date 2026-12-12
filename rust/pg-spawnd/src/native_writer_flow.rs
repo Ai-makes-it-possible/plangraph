@@ -1,4 +1,5 @@
 //! Review the completed writer batch before running its affected checks.
+use super::ledger::Evidence;
 use super::{
     fast_checks_through_infra, final_gates, high_med, prompt_text, push, push_failure,
     record_head_acceptance, record_review, resume, review_round, round_cap, round_stop, stage,
@@ -246,10 +247,14 @@ pub(super) fn writer_attempt(
         if let Err((code, failure)) = final_gates(driver, record, &head) {
             record["pre_review_gate_failure"] = json!({"head":head, "output":failure});
             record["head_gate"] = pg_spawnd::head_gate::diagnostic(&base, &head, false, &failure);
-            if failure == STOPPED || session.is_empty() || gate_fixes == FAST_CHECK_FIXES {
+            if failure == STOPPED
+                || session.is_empty()
+                || (record["native_round_ledger"] != true && gate_fixes == FAST_CHECK_FIXES)
+            {
                 return Err((code, failure));
             }
             gate_fixes += 1;
+            driver.reserve_fix(record, Evidence::FastCheck(&failure))?;
             let admitted = crate::native_writer_scope::admitted_keys(record);
             resume(driver, record, &session, &format!(
                 "The pre-review gates failed on {head}:\n{failure}\nResolve the refusal and end your turn."
@@ -326,8 +331,9 @@ pub(super) fn writer_attempt(
                 .iter()
                 .filter_map(Value::as_u64)
                 .collect();
-            if let Some(reason) =
-                round_stop(&counts).or_else(|| round_cap(record).then_some("round_cap"))
+            if let Some(reason) = (record["native_round_ledger"] != true)
+                .then(|| round_stop(&counts).or_else(|| round_cap(record).then_some("round_cap")))
+                .flatten()
             {
                 record["round_stop"] = json!(reason);
                 return Ok(3);
@@ -336,6 +342,7 @@ pub(super) fn writer_attempt(
                 record["round_stop"] = json!("no_session");
                 return Ok(3);
             }
+            driver.reserve_fix(record, Evidence::Review(&text))?;
             resume(driver, record, &session, &format!("The review of your head {head} requests changes. Fix every confirmed HIGH and MED finding with a test that fails without the fix, or refute it with evidence in your final message; commit and end your turn; keep this session.\n{}", prompt_text::quote("REVIEW", &text)))?;
             continue;
         }
@@ -353,10 +360,13 @@ pub(super) fn writer_attempt(
             }
             if let Err(failure) = run_checked_head(driver, record, &head)? {
                 fixes += 1;
-                if fixes > FAST_CHECK_FIXES || session.is_empty() {
+                if (record["native_round_ledger"] != true && fixes > FAST_CHECK_FIXES)
+                    || session.is_empty()
+                {
                     return Err((7, format!("fast checks failed on {head}: {failure}")));
                 }
                 record["check_fix_from"] = record["review"]["head"].clone();
+                driver.reserve_fix(record, Evidence::FastCheck(&failure))?;
                 resume(driver, record, &session, &format!("The fast checks failed on your head {head}:\n{failure}\nFix the cause, commit and end your turn; keep this session."))?;
                 continue;
             }

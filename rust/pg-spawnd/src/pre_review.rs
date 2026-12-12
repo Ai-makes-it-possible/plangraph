@@ -30,6 +30,11 @@ const CLASSES: [(&str, &[&str]); 4] = [
 /// Description of a HIGH/MED/P1/P2 finding line, or None. Accepts `HIGH: x`,
 /// `FINDING: HIGH path - x`, `1. **MED** x`; path prefixes are not classified.
 pub(crate) fn finding_description(line: &str) -> Option<&str> {
+    finding_with_severity(line).map(|(_, description)| description)
+}
+
+/// Canonical severity and description from a HIGH or MED finding line.
+pub(crate) fn finding_with_severity(line: &str) -> Option<(&'static str, &str)> {
     fn lead(s: &str) -> &str {
         s.trim_start_matches(|c: char| c.is_whitespace() || "#-*[(".contains(c))
     }
@@ -42,11 +47,13 @@ pub(crate) fn finding_description(line: &str) -> Option<&str> {
     let end = rest
         .find(|c: char| !c.is_alphanumeric())
         .unwrap_or(rest.len());
-    if !matches!(&rest[..end], "HIGH" | "MED" | "P1" | "P2") {
-        return None;
-    }
+    let severity = match &rest[..end] {
+        "HIGH" | "P1" => "HIGH",
+        "MED" | "P2" => "MED",
+        _ => return None,
+    };
     let tail = &rest[end..];
-    Some(tail.split_once(" - ").map_or(tail, |(_, d)| d))
+    Some((severity, tail.split_once(" - ").map_or(tail, |(_, d)| d)))
 }
 
 fn finding_counts(directory: &Path) -> Result<[usize; 4], ToolError> {

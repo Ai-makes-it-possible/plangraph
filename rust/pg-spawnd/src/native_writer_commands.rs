@@ -296,7 +296,22 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
             return host.save(&record);
         }
     }
+    let admission = match native_writer::ledger::initial(
+        &host.state,
+        &request["card"],
+        &host.brief,
+        &mut record,
+    ) {
+        Ok(admission) => admission,
+        Err(error) => {
+            record["status"] = json!("refused");
+            record["exit_code"] = json!(2);
+            record["reason"] = json!(error.into_error_data().message);
+            return host.save(&record);
+        }
+    };
     host.save(&record)?;
+    drop(admission);
     let brief = host.brief.clone();
     native_writer::run(&mut host, record, &brief);
     Ok(())

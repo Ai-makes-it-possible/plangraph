@@ -5,8 +5,12 @@ uses `card.batch_key` as the ledger key when supplied and the item key otherwise
 The item comes from `card.item_key`, `card.item`, or `PLANGRAPH_SPAWN_ITEM`,
 with the first typed batch member as a fallback. Keep the same batch key across
 fixes for different members. The batch ledger governs admission, and each
-review verdict belongs to the member that was reviewed. This gate covers
-native-spawner implement runs with an item identity.
+review verdict belongs to the member that was reviewed. The gate covers
+identified implement runs, including native Codex. Native Codex books
+each fast-check or review fix on the parent run before resuming its session.
+A turn records the check count or review findings that triggered it and its
+head, and uses that input evidence when computing progress. All such turns
+share the same eight-round ceiling and stall rules.
 
 The first batch launch defaults to `round_cause: initial` and holds the ledger
 while it runs. Numbered fixes start at 1 and share one sequence across causes.
