@@ -308,11 +308,14 @@ fn keeper_family_table(
     })
 }
 
-/// `plangraph router (go-row|grant-rows|ask-group) INPUT.json [OUT]` or `ruling-row ROW.txt`.
+/// Dispatch router row generation, validation and transcript search commands.
 pub fn run(args: &[String]) -> i32 {
+    if args.first().is_some_and(|verb| verb == "scan-user") {
+        return crate::router_ruling::transcript::run(&args[1..]);
+    }
     let (Some(verb), Some(input)) = (args.first(), args.get(1)) else {
         eprintln!(
-            "usage: plangraph router go-row|grant-rows|ask-group INPUT.json [OUT] | ruling-row ROW.txt"
+            "usage: plangraph router go-row|grant-rows|ask-group INPUT.json [OUT] | ruling-row ROW.txt | scan-user NEEDLE ... -- TRANSCRIPT ..."
         );
         return 2;
     };

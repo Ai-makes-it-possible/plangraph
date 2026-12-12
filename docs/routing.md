@@ -462,3 +462,17 @@ Use a result reference from `keeper`, `telemetry`, `ci` or `ledger`. Values must
 numbers. Set `PLANGRAPH_OWN_REPOS` to a comma-separated list of any additional project
 repositories besides the checkout's origin. The check accepts a completed citation to one
 of those repositories. A missing or invalid citation exits 2.
+
+### Checking transcript absence
+
+Run `plangraph router scan-user "plan-order" -- SESSION.jsonl OTHER.jsonl` to look
+for operator text in explicit Claude or Codex JSONL transcripts. The search
+ignores case and treats hyphens, underscores and whitespace as equivalent.
+Supply each phrase as a separate argument before `--`. A match prints the
+transcript path and line number and exits 0.
+
+A complete search with no matches exits 1 and prints `not found; needles tried: ...; transcripts: ...`.
+Quote that entire line on a standalone line prefixed with `Transcript absence:` in
+any ruling that cites an absence. `plangraph router ruling-row ROW.txt` refuses a
+labelled absence without both lists. Unreadable or malformed files make
+`scan-user` exit 2.

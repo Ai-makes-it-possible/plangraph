@@ -3,6 +3,9 @@
 use crate::ci_watch::github;
 use std::collections::BTreeMap;
 
+#[path = "router_transcript.rs"]
+pub(crate) mod transcript;
+
 const REFUSAL: &str = "ruling_no_measured: cause, size or time requires Measured: source=<kind>:<ref> metric=<name> value=<number> unit=<unit> repo=<owner/name> state=completed";
 
 /// Detect a standalone ruling label, including labels followed by space before the colon.
@@ -58,6 +61,14 @@ fn measured(cell: &str, owns: &impl Fn(&str) -> bool) -> bool {
 
 /// Refuse cause, size and time rulings unless a separate line or table cell cites a measurement.
 fn ruling_refusal(text: &str, owns: impl Fn(&str) -> bool) -> Option<&'static str> {
+    if text.lines().any(|line| {
+        line.trim().split_once(':').is_some_and(|(label, report)| {
+            label.trim_end().eq_ignore_ascii_case("Transcript absence")
+                && !transcript::has_absence_scope(report.trim())
+        })
+    }) {
+        return Some("ruling_no_transcript_scope: Transcript absence requires the full scan-user absence line");
+    }
     let lower = text.to_lowercase();
     if !["cause", "size", "time"]
         .iter()
