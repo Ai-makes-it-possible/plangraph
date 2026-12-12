@@ -24,5 +24,48 @@
       "estimate_tokens": 28000,
       "window_class": "128k"
     }
+  },
+  "spec_facts": {
+    "scope_exclusions": [
+      "No host install, watchdog activation, second collector, or b181 test changes. Do not substitute the legacy Python acceptance command until routing accepts its Rust equivalent."
+    ],
+    "scope": [
+      "Add the collector under `rust/plangraph-cli/src/flow_snapshot/{mod.rs,live.rs,live_tests.rs}`, the pure collection modules under `rust/worker-core/src/flow_collect/{mod.rs,derive.rs,stuck.rs}`, tests at `rust/plangraph-cli/tests/flow_snapshot.rs` and `rust/worker-core/tests/flow_collect.rs`; wire from the two crate library roots and the CLI main. Update `docs/flow-watchdog.md` and `changelog.d/FLOW-SNAPSHOT-COLLECTOR.md`. Reuse the current watchdog input types and reader contract. Historical b5b043ac is evidence only."
+    ],
+    "decisions": [
+      "D1. Rule 3.60 (D-6381) requires stuck-work alerts and one source of truth. Rule 3.63 (D-6515) keeps stall handling in code. D-6740 raises the priority and defines no scope.",
+      "D2. The existing collector plan defines the source fields. FLEET-SERIES-SAMPLER and STALL-DELIVERY-FIX are complete."
+    ],
+    "open_approvals": [
+      "Confirm the Rust integration check as the replacement for the keeper's historical Python harness criterion. Rule 9.14 governs new test source.",
+      "Confirm how the collector must report operator-order evidence if the typed source is unavailable. The placement and ready-lane evidence remains in scope."
+    ],
+    "verification": [
+      {
+        "label": "Tests",
+        "parts": [
+          {
+            "text": "Fixture CLI output must pass the current checker. Removing each required field yields invalid-snapshot. Ready must ask for JSON; its failure preserves snapshot facts. A sample outside both sides of the accepted time window cannot count as current. Reopening an item cannot retain an earlier review epoch. Tests exercise injected Rust fixture inputs, no tests using live services."
+          }
+        ]
+      },
+      {
+        "label": "Checks",
+        "parts": [
+          {
+            "command": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test flow_snapshot"
+          },
+          {
+            "text": " and "
+          },
+          {
+            "command": "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --test flow_collect"
+          },
+          {
+            "text": ", plus the existing watchdog regression test. Report exact input sources, missing reasons and raw summaries. No live unit activation."
+          }
+        ]
+      }
+    ]
   }
 }

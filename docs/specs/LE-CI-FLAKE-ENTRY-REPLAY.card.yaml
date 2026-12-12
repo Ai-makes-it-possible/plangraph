@@ -30,5 +30,36 @@
       "window_class": "128k",
       "heldout_check": "python3 -m pytest -q tests/test_ci_select_rust_inputs.py tests/test_merge_batch_plan.py"
     }
+  },
+  "spec_facts": {
+    "scope_exclusions": [
+      "No workflow or gate edits without the exact route grant. No change to active-train or canonical-main merge policy. Pending E3 caller evidence must be resolved before this is an executable contract."
+    ],
+    "scope": [
+      "Existing `tools/{ci_select.py,merge_batch_build.py,merge_batch_plan.py}`, `tests/{test_ci_select_entry.py,test_merge_batch_part_entry.py,test_merge_batch_build.py}`, `docs/ci-gate.md` and the item's changelog. Reference the historical 999cc9b3 review and c2fc40c3 delta selectively; unrelated hooks, units and interleaved commits are excluded. Adapt fixtures in existing files or use Rust where new implementation or test source is required by rule 9.14."
+    ],
+    "decisions": [
+      "D1. Rule 3.74 incorporates D-6742 and excludes admission after active train CI starts. D-6743 confers no scope. D-6751 is not reusable for a new workflow change."
+    ],
+    "open_approvals": [
+      "If the implementation must modify the hosted workflow, routing must grant a new exact Gate-Edit before that path is included.",
+      "Confirm which active landing entry point consumes the true-part replay evidence. The legacy builder is a candidate. The Rust chain check establishes ordered ancestry and has no replay receipt input."
+    ],
+    "verification": [
+      {
+        "label": "Tests",
+        "parts": [
+          {
+            "text": "Through the real train build readiness consumer, pass a stacked child with a valid own-base receipt and refuse a wrong-base, wrong-inventory or wrong-environment receipt. Exercise one-in-five inconsistency including all log references, stable success, Windows-only selection, rename and empty inventory. Keep the existing slow-hook case green. Check "
+          },
+          {
+            "command": "python3 -m pytest -q tests/test_ci_select_entry.py tests/test_merge_batch_part_entry.py tests/test_merge_batch_build.py"
+          },
+          {
+            "text": " in Linux, then targeted native Windows test-inventory and receipt checks. Record the actual part base and both failed and passing evidence."
+          }
+        ]
+      }
+    ]
   }
 }
