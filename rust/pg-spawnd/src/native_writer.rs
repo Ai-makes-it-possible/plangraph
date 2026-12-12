@@ -449,10 +449,19 @@ fn lifecycle(
         ) {
             Err((_, error)) if error == STOPPED => return Err((10, error)),
             Err((quota::EXIT, error)) => return Err((quota::EXIT, error)),
-            Err((6, error)) if record["writer_fix_round"]["status"] == "running" => {
-                return Err((6, error));
-            }
             Err((6, error)) => {
+                let fix = &record["writer_fix_round"];
+                if fix["status"] == "running" {
+                    let (Some(reviewed), Some(session)) =
+                        (fix["reviewed_head"].as_str(), fix["session_id"].as_str())
+                    else {
+                        return Err((6, error));
+                    };
+                    if let Err((_, refusal)) = verify_round_head(driver, record, session, reviewed)
+                    {
+                        return Err((6, format!("{error}; {refusal}")));
+                    }
+                }
                 record["last_writer_failure"] = json!(error);
                 driver.save(record).map_err(|e| (9, e))?;
                 if attempt == 3 {

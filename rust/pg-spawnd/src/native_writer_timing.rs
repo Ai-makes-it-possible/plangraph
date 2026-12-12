@@ -133,8 +133,18 @@ pub(super) fn resume_review_fix(
     verify_round_head(driver, record, session, reviewed)?;
     begin_fix_round(record, session, reviewed);
     super::resume(driver, record, session, prompt)?;
+    release_fix_round(driver, record, session)
+}
+
+/// Release the fix receipt after a successful turn leaves a clean output head.
+pub(super) fn release_fix_round(
+    driver: &mut impl Driver,
+    record: &mut Value,
+    session: &str,
+) -> Result<(), (i32, String)> {
     let head = driver.head().map_err(|e| (7, e))?;
     verify_round_head(driver, record, session, &head)?;
+    record["writer_fix_round"]["session_id"] = json!(session);
     complete_fix_round(record, &head);
     driver.save(record).map_err(|e| (6, e))
 }

@@ -114,7 +114,10 @@ fn a_relaunch_turn_without_a_commit_does_not_repeat_the_last_review() {
         ..fake()
     };
     let record = {
-        let mut wrapped = CrashOnSecond { inner: &mut driver };
+        let mut wrapped = CrashOnSecond {
+            inner: &mut driver,
+            dirty_after_crash: false,
+        };
         run(&mut wrapped, json!({}), "brief")
     };
     assert_eq!(record["exit_code"], 0, "{record}");

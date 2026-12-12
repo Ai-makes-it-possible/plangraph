@@ -296,6 +296,10 @@ stop with BLOCKED; no reset or cleanup discards work. There are at most three
 writer attempts (two relaunches), separate from missing-review session resumes.
 A relaunched session receives the open findings of the last REQUEST_CHANGES review;
 round counts carry over, so the cap holds across relaunches.
+A crash during a review fix permits base refresh and relaunch only if the worktree
+is still clean at the reviewed head. A partial commit or tracked edit stays in
+the worktree for recovery. The fix receipt remains pending until the replacement
+session completes a clean turn.
 The last writer failure remains in the record for the orchestrator.
 
 This first relaunch slice covers failure of the writer child while the native

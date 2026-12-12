@@ -696,10 +696,14 @@ fn batch_driver_relaunch_keeps_open_findings_and_round_counts() {
     // Writer crashes during the fix turn after one REQUEST_CHANGES round.
     let mut driver = Fake {
         verdicts: vec![("REQUEST_CHANGES", 2)],
+        head_script: vec!["base", "reviewed", "reviewed", "fixed"],
         ..fake()
     };
     let record = {
-        let mut wrapped = CrashOnSecond { inner: &mut driver };
+        let mut wrapped = CrashOnSecond {
+            inner: &mut driver,
+            dirty_after_crash: false,
+        };
         run(&mut wrapped, json!({}), "brief")
     };
     assert_eq!(record["exit_code"], 0);
@@ -708,6 +712,14 @@ fn batch_driver_relaunch_keeps_open_findings_and_round_counts() {
     assert!(driver.prompts[2].contains("HIGH a.rs:1 - finding"));
     assert_eq!(record["round_counts"], json!([2]));
     assert_eq!(record["manifest"]["try_count"], 2);
+    assert_eq!(record["writer_fix_round"]["status"], "completed");
+    assert_eq!(record["writer_fix_round"]["head"], "fixed");
+    assert_eq!(
+        record["writer_fix_round"]["session_id"],
+        "replacement-session"
+    );
+    assert_eq!(driver.pushed, ["fixed"]);
+    assert_eq!(driver.alpha_heads, ["fixed"]);
 }
 #[path = "native_writer_crash_fixture.rs"]
 mod crash_fixture;
