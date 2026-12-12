@@ -77,6 +77,7 @@ fn service(exe: &Path, dir: &Path, unit: &str, env_names: &[String]) -> Command 
         "--quiet",
         "--collect",
         "--service-type=exec",
+        "--property=UMask=0022",
         "--unit",
     ])
     .arg(unit);
@@ -269,6 +270,7 @@ mod tests {
                 "--quiet",
                 "--collect",
                 "--service-type=exec",
+                "--property=UMask=0022",
                 "--unit",
                 "pg-watcher-test",
                 "--",

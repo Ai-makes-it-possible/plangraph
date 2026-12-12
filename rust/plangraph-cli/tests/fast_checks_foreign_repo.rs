@@ -448,3 +448,6 @@ fn an_owned_lane_gate_names_each_failure_without_starting_tests() {
 
 #[path = "fast_checks_foreign_repo/private_words.rs"]
 mod private_words;
+
+#[path = "fast_checks_foreign_repo/umask.rs"]
+mod umask;

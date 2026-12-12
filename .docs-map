@@ -223,3 +223,4 @@ rust/pg-spawnd/src/native_writer_base_tests.rs -> docs/native-codex-writer.md
 rust/plangraph-cli/src/fast_check_scrub.rs -> CONTRIBUTING.md
 rust/plangraph-cli/tests/fast_checks_foreign_repo/private_words.rs -> CONTRIBUTING.md
 rust/worker-core/src/private_word_list.rs -> CONTRIBUTING.md
+rust/plangraph-cli/tests/fast_checks_foreign_repo/umask.rs -> CONTRIBUTING.md

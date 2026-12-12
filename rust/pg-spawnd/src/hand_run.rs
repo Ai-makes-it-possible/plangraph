@@ -112,7 +112,12 @@ fn start_unit(
     let launcher = env::current_exe().map_err(|error| error.to_string())?;
     let mut unit_command = Command::new(systemd_run);
     unit_command
-        .args(["--user", "--collect", "--property=Type=exec"])
+        .args([
+            "--user",
+            "--collect",
+            "--property=Type=exec",
+            "--property=UMask=0022",
+        ])
         .arg(format!("--unit={unit}"))
         .arg(format!("--working-directory={}", cwd.display()))
         .arg(format!("--setenv=PATH={path}"));

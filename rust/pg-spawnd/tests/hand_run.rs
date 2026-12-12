@@ -109,6 +109,7 @@ fn detached_fixture() -> Fixture {
         r#"
         : > "$FIXTURE_MARKER"
         export PATH=/manager/path
+        [ "$4" = --property=UMask=0022 ] || exit 3
         while [ "$1" != -- ]; do
             [ "$#" -gt 0 ] || exit 2
             case "$1" in

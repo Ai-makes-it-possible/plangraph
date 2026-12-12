@@ -38,6 +38,13 @@ fn run() -> i32 {
         return keeper_restart::run(&args[1..]);
     }
     if args.first().map(String::as_str) == Some("fast-checks") {
+        // The entry point is single-threaded here. Checks inherit the same modes
+        // when a service manager starts this process with a different umask.
+        #[cfg(unix)]
+        // SAFETY: this sets the mask for this process and its future children.
+        unsafe {
+            libc::umask(0o022);
+        }
         return plangraph_cli::fast_checks::run(&args[1..]);
     }
     if args.first().map(String::as_str) == Some("router") {
