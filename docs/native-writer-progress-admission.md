@@ -53,6 +53,11 @@ Check-driven fixes may omit the verdict path and contribute zero review
 blockers in that case.
 
 ## Admission and replanning
+Run records above 8 MiB are projected through a bounded reader for lane admission.
+A terminal run with no survivors releases its keys. A live or undecidable run
+with recoverable keys holds only those keys. If the projection fails or an
+undecidable record names no keys, admission fails closed.
+The first scan of each oversized record queues an alert for routing.
 
 A lock per ledger covers admission through run-record creation. Overlapping
 admission refuses with `round_admission_busy`, and an unfinished writer on the

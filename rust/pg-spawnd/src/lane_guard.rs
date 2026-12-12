@@ -2,11 +2,11 @@
 //!
 //! A key is held on one host iff a run record of role implement that has not released its
 //! ownership names it in `item_key`, `item_keys` or (for a record without admitted keys) its
-//! brief. A record whose liveness cannot be decided holds every requested key and refuses
-//! the launch as `lane_unreadable`. The check does not reserve: two dispatches that race are
+//! brief. An undecidable oversized record with readable ownership fields holds the keys it
+//! names. Other undecidable records hold every requested key. The check does not reserve: two dispatches that race are
 //! still not serialized.
 
-use crate::record_file::{read_json, ReadError};
+use crate::record_file::{read_json, read_projection, ReadError, MAX_RECORD_BYTES};
 use serde_json::Value;
 use std::{
     collections::BTreeSet,
@@ -43,6 +43,11 @@ impl LaneSource for Observed {
         lanes.extend(runs.unreadable.iter().map(|name| Lane {
             name: format!("unreadable run record {name}"),
             keys: keys.to_vec(),
+            source: "unreadable",
+        }));
+        lanes.extend(runs.held_unreadable.into_iter().map(|(name, held)| Lane {
+            name: format!("unreadable run record {name}"),
+            keys: held,
             source: "unreadable",
         }));
         lanes
@@ -134,6 +139,7 @@ pub use pg_worker_core::run::record::normalize_item_key as normalize;
 pub struct RunScan {
     pub records: Vec<(String, Value)>,
     pub unreadable: Vec<String>,
+    held_unreadable: Vec<(String, Vec<String>)>,
 }
 
 /// Roles a run record may carry that only read an item, never own it.
@@ -182,10 +188,12 @@ fn liveness(record: &Value) -> Liveness {
     }
 }
 
+/// Read the local lanes and queue one alert per oversized record.
 pub fn scan_runs(state: &Path) -> RunScan {
     let mut scan = RunScan {
         records: Vec::new(),
         unreadable: Vec::new(),
+        held_unreadable: Vec::new(),
     };
     let entries = match fs::read_dir(state.join("runs")) {
         Ok(entries) => entries,
@@ -214,11 +222,44 @@ pub fn scan_runs(state: &Path) -> RunScan {
                 Liveness::Unreadable => scan.unreadable.push(run_name(&path)),
             },
             Err(ReadError::Missing) => {}
-            Err(ReadError::Invalid) => scan.unreadable.push(run_name(&path)),
+            Err(ReadError::Invalid) => scan_oversized(state, &path, &mut scan),
         }
     }
     scan
 }
+
+/// Apply normal ownership to the projection, limiting an uncertain row to its known keys.
+fn scan_oversized(state: &Path, path: &Path, scan: &mut RunScan) {
+    let name = run_name(path);
+    if let Ok(metadata) = fs::symlink_metadata(path) {
+        if metadata.is_file() && metadata.len() > MAX_RECORD_BYTES {
+            if let Err(error) = oversize_alert::queue(state, &name, metadata.len()) {
+                eprintln!("oversize-record: could not queue alert for {name}: {error}");
+            }
+            if let Ok(record) = read_projection(path) {
+                match liveness(&record) {
+                    Liveness::Free => return,
+                    Liveness::Holds => {
+                        scan.records.push((name, record));
+                        return;
+                    }
+                    Liveness::Unreadable => {
+                        let keys = record_keys(&record);
+                        if !keys.is_empty() {
+                            scan.held_unreadable
+                                .push((name, keys.into_iter().collect()));
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    scan.unreadable.push(name);
+}
+
+#[path = "lane_oversize_alert.rs"]
+mod oversize_alert;
 
 fn run_name(record: &Path) -> String {
     record

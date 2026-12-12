@@ -516,3 +516,51 @@ fn admitted_item_keys_are_the_whole_membership_of_a_record_that_says_so() {
     // A legacy record without the mark still holds the keys of its brief.
     assert_eq!(run_lanes(&runs(false))[0].keys, ["demo:BODY", "demo:ONE"]);
 }
+
+/// Large diagnostic fields can precede the authoritative ownership fields.
+fn write_oversized_run(state: &Path, id: &str, status: &str, survivors: &str) {
+    let record = format!(
+        r#"{{"reason":"{}","role":"implement","status":"{status}","item_key":"demo:BETA","survivors":{survivors}}}"#,
+        "x".repeat(9 * 1024 * 1024)
+    );
+    let run = state.join("runs").join(id);
+    fs::create_dir_all(&run).unwrap();
+    fs::write(run.join("record.json"), record).unwrap();
+}
+
+#[test]
+fn oversized_records_only_hold_keys_when_their_ownership_requires_it() {
+    let state = tempfile::tempdir().unwrap();
+    write_run(
+        state.path(),
+        "run-small",
+        &json!({"status":"running","role":"implement","item_key":"demo:GAMMA"}),
+    );
+    let beta = ["demo:BETA".into()];
+    for (status, survivors, refusal) in [
+        ("failed", "[]", None),
+        ("running", "[]", Some("lane_collision")),
+        ("failed", "[42]", Some("lane_collision")),
+        ("unrecognized", "[]", Some("lane_unreadable")),
+    ] {
+        write_oversized_run(state.path(), "run-big", status, survivors);
+        assert_eq!(
+            admit_launch(&request(state.path(), &[])).unwrap(),
+            ["demo:ALPHA"]
+        );
+        let result = admit_launch(&request(state.path(), &beta));
+        assert_eq!(result.err().map(|error| error.code), refusal);
+    }
+    let outbox = state.path().join("watchdog/outbox");
+    let alerts = fs::read_dir(&outbox)
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(alerts.len(), 1);
+    let event = read_json(&alerts[0].path()).unwrap();
+    assert_eq!(event["rule"], "oversize-record");
+    assert_eq!(event["run_id"], "run-big");
+    fs::remove_file(alerts[0].path()).unwrap();
+    assert!(admit_launch(&request(state.path(), &[])).is_ok());
+    assert_eq!(fs::read_dir(outbox).unwrap().count(), 0);
+}

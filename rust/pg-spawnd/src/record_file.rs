@@ -4,6 +4,14 @@ use std::{io::Read, path::Path};
 
 pub const MAX_RECORD_BYTES: u64 = 8 * 1024 * 1024;
 
+#[path = "record_projection.rs"]
+mod projection;
+
+/// Read just the lane-ownership fields of an oversized regular record.
+pub(crate) fn read_projection(path: &Path) -> Result<Value, ReadError> {
+    projection::read(path)
+}
+
 /// Why a record file gave no value: it is not there (a run that vanished meanwhile), or it is
 /// there and cannot be trusted (not a regular file, too large, unreadable, not JSON).
 #[derive(Debug, PartialEq, Eq)]
