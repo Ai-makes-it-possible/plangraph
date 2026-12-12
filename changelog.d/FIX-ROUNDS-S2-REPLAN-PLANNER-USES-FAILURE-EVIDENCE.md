@@ -1,0 +1,1 @@
+- Send stalled-batch failure evidence to the selected planning leg. Keep the replan pending if the leg fails to return a complete partition of the counted files. No deploy step beyond the release install.

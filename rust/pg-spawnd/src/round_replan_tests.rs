@@ -32,7 +32,7 @@ pub(crate) fn refused_run(state: &Path) -> Value {
         .ok()
         .unwrap()
 }
-fn history(dir: &Path, counts: &[u64]) -> crate::placement::Args {
+pub(crate) fn history(dir: &Path, counts: &[u64]) -> crate::placement::Args {
     for (index, count) in counts.iter().enumerate() {
         let id = format!("run-r{}", index + 1);
         let source = dir.join(format!("verdict-{}.json", index + 1));

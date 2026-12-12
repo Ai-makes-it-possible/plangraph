@@ -1,4 +1,4 @@
-//! Select the planning leg and group the counted files into bounded slices.
+//! Select the planning leg and identify files used to validate the slice plan.
 use super::{FileChange, Leg};
 
 /// The strongest available planning leg; the name decides a tie so the choice is stable.
@@ -34,6 +34,7 @@ pub(crate) fn counted(files: &[FileChange]) -> Vec<FileChange> {
 
 /// Greedy grouping by path order: a group closes before it would pass `target` lines; a file
 /// above the target stands alone.
+#[cfg(test)]
 pub(crate) fn group_files(files: &[FileChange], target: u64) -> Vec<Vec<String>> {
     let (mut groups, mut current, mut lines) = (vec![], vec![], 0u64);
     for file in files {
@@ -48,4 +49,17 @@ pub(crate) fn group_files(files: &[FileChange], target: u64) -> Vec<Vec<String>>
         groups.push(current);
     }
     groups
+}
+
+/// Match the repository's shared test entry points and runner settings.
+pub(super) fn shared_test_runner(path: &str) -> bool {
+    matches!(
+        path,
+        ".github/workflows/tests.yml"
+            | "pyproject.toml"
+            | "rust/.config/nextest.toml"
+            | "tests/conftest.py"
+            | "tools/affected_tests.py"
+            | "tools/preflight.py"
+    )
 }

@@ -53,3 +53,68 @@ fn round_refusal_is_saved_before_launch_and_does_not_consume_a_round() {
         assert_eq!(saved["reason"], "no_progress");
     }
 }
+
+#[test]
+fn a_queued_replan_hands_off_to_the_routed_writer_with_its_prompt() {
+    use pg_worker_core::run::{supervise::Config, supervisor::SupervisorCfg};
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    let runs = Runs::new(Arc::new(
+        Supervisor::new(SupervisorCfg::new(Config {
+            state_dir: state.to_owned(),
+            ..Config::default()
+        }))
+        .unwrap(),
+    ));
+    let mut args = crate::round_replan::tests::history(state, &[5, 5, 5]);
+    args.get_mut("card").unwrap()["batch_key"] = json!("p:I");
+    let prompt = "Fix the failures using the acknowledged replan.";
+    args.insert("prompt".into(), json!(prompt));
+    let route = json!({"first_leg":{"id":"fixture-writer","family":"test","harness":"fixture"}});
+    let blocked = runs
+        .spawn_using(
+            state,
+            &args,
+            "fixture",
+            json!("implement"),
+            route.clone(),
+            |_, _| panic!("writer launched before the planner reported"),
+        )
+        .ok()
+        .unwrap();
+    assert_eq!(blocked["reason"], "round_replan_pending");
+    assert_eq!(
+        crate::round_replan_ports::tests::run_fixture_pass(state)[0].1,
+        "done"
+    );
+
+    args.insert("dry_run".into(), json!(true));
+    let handed_off = runs
+        .spawn_using(
+            state,
+            &args,
+            "fixture",
+            json!("implement"),
+            route,
+            |_, request| {
+                assert_eq!(request["leg"]["id"], "fixture-writer");
+                assert_eq!(request["prompt"], prompt);
+                Ok(crate::launch::LaunchSpec {
+                    argv: vec!["fixture-writer".into()],
+                    cwd: state.to_owned(),
+                    env: BTreeMap::new(),
+                    stdin: Some(prompt.into()),
+                    prompt: Some(prompt.into()),
+                    warnings: None,
+                    events: None,
+                    split_inline_diff: false,
+                    max_request_tokens: None,
+                })
+            },
+        )
+        .ok()
+        .unwrap();
+    assert_eq!(handed_off["status"], "dry_run");
+    assert_eq!(handed_off["writer_round"], 4);
+    assert_eq!(handed_off["round_escalation"], 1);
+}

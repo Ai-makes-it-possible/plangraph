@@ -15,9 +15,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+#[path = "round_replan_planner.rs"]
+mod planner;
 #[cfg(test)]
 #[path = "round_replan_ports_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 /// Pause between two passes over the queued jobs.
 const PASS_INTERVAL: Duration = Duration::from_secs(30);
@@ -56,7 +58,14 @@ impl Exec for SystemExec<'_> {
             cmd
         };
         let (code, stdout, stderr) = match tool {
-            Tool::Spawner => Adapter(self.0).run(args, COMMAND_TIMEOUT)?,
+            Tool::Spawner => {
+                let timeout = if args.first().is_some_and(|arg| arg == "spawn") {
+                    Duration::from_secs(615)
+                } else {
+                    COMMAND_TIMEOUT
+                };
+                Adapter(self.0).run(args, timeout)?
+            }
             Tool::Gh => {
                 let mut cmd = Command::new("gh");
                 cmd.args(args);
@@ -227,10 +236,9 @@ impl Ports for CommandPorts<'_> {
         last_round_findings(self.state, item, Some(pr))
     }
 
-    /// The deterministic grouping stands in for the leg's own: it already honours the line
-    /// target and covers every counted file once.
-    fn plan(&self, _leg: &Leg, input: &PlanInput) -> Result<Vec<Vec<String>>, ToolError> {
-        Ok(input.proposal.to_vec())
+    /// Run the selected planning leg and keep its proposed file partition.
+    fn plan(&self, leg: &Leg, input: &PlanInput) -> Result<Vec<Vec<String>>, ToolError> {
+        planner::plan(self, leg, input)
     }
 
     fn define_slice(&self, slice: &Slice) -> Result<(), ToolError> {

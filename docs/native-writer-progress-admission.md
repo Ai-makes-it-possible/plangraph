@@ -71,12 +71,15 @@ confirmed MED findings, all marked `clear_fix: true`, and zero confirmed HIGH
 findings.
 
 For a batch with a PR, a stall queues a replan under `replans/` by batch, PR,
-and next level. The job uses the Keeper item for item details and the batch
-ledger for review findings. It plans slices and reports them while keeping the
-PR open. Admission refuses with `round_replan_pending` until the saved job has
-a plan and an acknowledged report, even if a retry reports fewer failing
-checks. The next admitted fix records the new level and starts its miss streak
-there. Refusals leave a run record. Dry runs skip enqueueing.
+and next level. The job sends the Keeper item text, counted files, confirmed
+review findings, and recorded check counts to the selected planning leg.
+The leg groups files by failure area and dedicates a slice to shared test
+execution changes. An incomplete or mixed plan leaves the job pending. The
+job reports valid slices and keeps the PR open. Admission refuses with
+`round_replan_pending` until the saved job has a plan and an acknowledged
+report, even if a retry reports fewer failing checks. The next admitted fix
+records the new level and starts its miss streak there. Refusals leave a run
+record. Dry runs skip enqueueing.
 
 Terminal PR replans are queued by the same batch ledger and PR, so one batch
 has one terminal job per PR; the job keeps the triggering member as the Keeper

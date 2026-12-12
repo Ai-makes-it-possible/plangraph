@@ -1,5 +1,7 @@
 use super::*;
 use std::cell::RefCell;
+#[path = "round_replan_planner_tests.rs"]
+mod planning;
 
 /// Answers every command like the real tools and records `<tool> <args>`.
 #[derive(Default)]
@@ -10,15 +12,11 @@ struct Recorder {
     close_fails: RefCell<bool>,
     bus_queues: RefCell<bool>,
     bus_incomplete: RefCell<bool>,
+    runner_change: bool,
+    planner_answer: RefCell<Option<Vec<Vec<&'static str>>>>,
 }
-impl Recorder {
-    fn count(&self, prefix: &str) -> usize {
-        self.calls
-            .borrow()
-            .iter()
-            .filter(|c| c.starts_with(prefix))
-            .count()
-    }
+pub(crate) fn run_fixture_pass(state: &Path) -> Vec<(String, String)> {
+    pass(state, &Recorder::default())
 }
 impl Exec for Recorder {
     fn run(&self, tool: Tool, args: &[String]) -> Result<String, ToolError> {
@@ -37,11 +35,18 @@ impl Exec for Recorder {
                 "leg_scores":{"first-listed":10.0, "strongest":46.8, "a-just-below":46.0,
                     "unscored":null, "review-only":99.0}})
             .to_string()),
-            (Tool::Gh, "pr", "view") => Ok(json!({"files":[
-                {"path":"a/one.rs", "additions":700, "deletions":200},
-                {"path":"a/two.rs", "additions":800, "deletions":0},
-                {"path":"Cargo.lock", "additions":9000, "deletions":0}]})
-            .to_string()),
+            (Tool::Spawner, "spawn", _) => {
+                let option = |name: &str| {
+                    args.iter()
+                        .position(|a| a == name)
+                        .map(|i| args[i + 1].as_str())
+                };
+                assert_eq!(option("--role"), Some("orchestrate"));
+                assert_eq!(option("--leg"), Some("strongest"));
+                assert!(args.iter().any(|a| a == "--leg-only"));
+                Ok(self.planner_response(option("--prompt-file").unwrap()))
+            }
+            (Tool::Gh, "pr", "view") => Ok(self.changed_files()),
             (Tool::Gh, "pr", "close") if *self.close_fails.borrow() => {
                 Err(parameter("replan_gh_failed: gh down"))
             }
@@ -82,16 +87,19 @@ fn a_refusal_runs_to_completion_through_the_command_ports() {
     let dir = tempfile::tempdir().unwrap();
     let refused = replan::tests::refused_run(dir.path());
     assert_eq!(refused["replan"], "queued");
-    let exec = Recorder::default();
+    let exec = Recorder {
+        runner_change: true,
+        ..Recorder::default()
+    };
     let done = pass(dir.path(), &exec);
     assert_eq!(done.len(), 1);
     assert_eq!(done[0].1, "done");
     // The PR's files and the legs come from gh and the route; the lockfile is not counted.
     assert_eq!(exec.count("Gh pr view https://forge/p/1 --json files"), 1);
     assert_eq!(exec.count("Spawner route --role orchestrate --json"), 1);
-    // Two slices of 1500 target lines: a/one.rs (900) and a/two.rs (800) split.
+    // The planner assigns one slice per failure area and isolates the runner.
     let defined = exec.defined.borrow();
-    assert_eq!(defined.len(), 2);
+    assert_eq!(defined.len(), 3);
     assert_eq!(defined[0]["id"], "I-S1");
     assert_eq!(defined[0]["project"], "p");
     assert_eq!(defined[0]["track"], "T3");
@@ -122,7 +130,7 @@ fn a_refusal_runs_to_completion_through_the_command_ports() {
         .cloned()
         .collect();
     assert_eq!(sent.len(), 1);
-    assert!(sent[0].contains("routing REPLAN p:I no_progress | PR https://forge/p/1 closed unmerged | slices p:I-S1 p:I-S2"));
+    assert!(sent[0].contains("routing REPLAN p:I no_progress | PR https://forge/p/1 closed unmerged | slices p:I-S1 p:I-S2 p:I-S3"));
     // The next pass changes nothing.
     let before = exec.calls.borrow().len();
     assert_eq!(pass(dir.path(), &exec)[0].1, "done");

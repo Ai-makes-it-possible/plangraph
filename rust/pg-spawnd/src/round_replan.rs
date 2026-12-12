@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 
 #[path = "round_replan_plan.rs"]
 mod plan;
-pub(crate) use plan::{counted, group_files, strongest_leg};
+#[cfg(test)]
+use plan::group_files;
+pub(crate) use plan::{counted, strongest_leg};
 
 #[path = "round_replan_report.rs"]
 mod report;
@@ -46,16 +48,17 @@ pub(crate) struct FileChange {
     pub lines: u64,
 }
 
-/// What the planning leg is given. The production planner adopts `proposal`; a leg-backed one
-/// reads the rest.
-#[cfg_attr(not(test), allow(dead_code))]
+/// Inputs to the selected planning leg.
 pub(crate) struct PlanInput<'a> {
     pub item: &'a str,
     pub item_text: &'a str,
+    pub batch: &'a str,
+    pub pr: &'a str,
     pub files: &'a [FileChange],
     pub findings: &'a [String],
     pub target_lines: u64,
-    /// The deterministic grouping of `files`; a leg may return a better one.
+    /// Deterministic groups for fixtures that exercise the job without spawning a leg.
+    #[cfg(test)]
     pub proposal: &'a [Vec<String>],
 }
 
@@ -186,15 +189,19 @@ fn plan_step(job: &mut Value, ports: &dyn Ports) -> Result<(), ToolError> {
     let ledger = job["batch_key"].as_str().unwrap_or(&item);
     let findings = ports.open_findings(ledger, &pr)?;
     let text = ports.item_text(&item)?;
+    #[cfg(test)]
     let proposal = group_files(&files, SLICE_TARGET_LINES);
     let groups = ports.plan(
         leg,
         &PlanInput {
             item: &item,
             item_text: &text,
+            batch: ledger,
+            pr: &pr,
             files: &files,
             findings: &findings,
             target_lines: SLICE_TARGET_LINES,
+            #[cfg(test)]
             proposal: &proposal,
         },
     )?;
@@ -205,6 +212,17 @@ fn plan_step(job: &mut Value, ports: &dyn Ports) -> Result<(), ToolError> {
     if groups.iter().any(|g| g.is_empty()) || seen != want {
         return Err(parameter(
             "replan_plan_invalid: slices must cover every counted file once",
+        ));
+    }
+    if groups.iter().any(|group| {
+        let shared = group
+            .iter()
+            .filter(|path| plan::shared_test_runner(path))
+            .count();
+        shared > 0 && shared < group.len()
+    }) {
+        return Err(parameter(
+            "replan_plan_invalid: a shared test runner change must have its own slice",
         ));
     }
     let lines = |path: &String| {
