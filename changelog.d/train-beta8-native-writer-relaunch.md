@@ -1,0 +1,1 @@
+- Relaunch a crashed native writer during a review fix with its open findings and review counts. Release its fix receipt after the replacement session finishes a clean turn.

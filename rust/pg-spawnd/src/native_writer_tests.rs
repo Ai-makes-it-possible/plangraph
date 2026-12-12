@@ -708,6 +708,8 @@ fn batch_driver_relaunch_keeps_open_findings_and_round_counts() {
     assert!(driver.prompts[2].contains("HIGH a.rs:1 - finding"));
     assert_eq!(record["round_counts"], json!([2]));
     assert_eq!(record["manifest"]["try_count"], 2);
+    assert_eq!(record["writer_fix_round"]["status"], "completed");
+    assert_eq!(record["writer_fix_round"]["head"], record["final_head"]);
 }
 #[path = "native_writer_crash_fixture.rs"]
 mod crash_fixture;

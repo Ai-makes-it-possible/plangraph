@@ -449,9 +449,6 @@ fn lifecycle(
         ) {
             Err((_, error)) if error == STOPPED => return Err((10, error)),
             Err((quota::EXIT, error)) => return Err((quota::EXIT, error)),
-            Err((6, error)) if record["writer_fix_round"]["status"] == "running" => {
-                return Err((6, error));
-            }
             Err((6, error)) => {
                 record["last_writer_failure"] = json!(error);
                 driver.save(record).map_err(|e| (9, e))?;

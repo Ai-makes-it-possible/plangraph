@@ -215,7 +215,16 @@ pub(super) fn writer_attempt(
         record.as_object_mut().unwrap().remove("landing_resume");
         session.to_owned()
     } else {
-        timing::execute_turn(driver, record, None, prompt)?
+        let session = timing::execute_turn(driver, record, None, prompt)?;
+        if record["writer_fix_round"]["status"] == "running" {
+            // A replacement session must finish a clean turn before releasing the interrupted fix.
+            let head = driver.head().map_err(|e| (7, e))?;
+            verify_round_head(driver, record, &session, &head)?;
+            record["writer_fix_round"]["session_id"] = json!(session);
+            timing::complete_fix_round(record, &head);
+            driver.save(record).map_err(|e| (6, e))?;
+        }
+        session
     };
     let mut fixes = 0;
     let mut gate_fixes = 0;

@@ -295,7 +295,9 @@ into the same worktree, preserving writer commits. Dirty-tree or merge failures
 stop with BLOCKED; no reset or cleanup discards work. There are at most three
 writer attempts (two relaunches), separate from missing-review session resumes.
 A relaunched session receives the open findings of the last REQUEST_CHANGES review;
-round counts carry over, so the cap holds across relaunches.
+round counts carry over, so the cap holds across relaunches. An interrupted
+review fix keeps its publication guard until the replacement session completes
+a turn and leaves a clean worktree.
 The last writer failure remains in the record for the orchestrator.
 
 This first relaunch slice covers failure of the writer child while the native
