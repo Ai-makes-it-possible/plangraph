@@ -22,20 +22,27 @@ pub fn write_private_executable(path: impl AsRef<Path>, body: impl AsRef<[u8]>) 
     publish(path.as_ref(), body.as_ref(), 0o700);
 }
 
-/// Write a side-effect-free script fixture and run it once through [`spawn`], so code under
-/// test that execs it directly (without the busy-exec retry) cannot meet a text file that a
-/// concurrent fork still holds open for writing. Forks after the first exec hold no writer.
+/// Publish a script that can run without arguments or side effects, and probe its startup.
 pub fn write_ready_script(dir: &Path, name: &str, body: &str) -> PathBuf {
-    let path = write_script(dir, name, body);
+    let path = dir.join(name);
+    write_ready_executable(&path, body);
+    path
+}
+
+/// Publish a fixture and retry its first exec until inherited write descriptors are closed.
+/// The fixture must be safe to run without arguments. Only startup matters; its exit status
+/// can be nonzero.
+pub fn write_ready_executable(path: impl AsRef<Path>, body: impl AsRef<[u8]>) {
+    let path = path.as_ref();
+    write_executable(path, body);
     spawn(
-        Command::new(&path)
+        Command::new(path)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null()),
     )
     .and_then(|mut child| child.wait())
     .unwrap();
-    path
 }
 
 /// Spawn a fixture, retrying while a concurrent fork still holds its write descriptor.
