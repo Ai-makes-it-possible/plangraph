@@ -83,6 +83,7 @@ pub mod placement_rule_bridge;
 pub mod placement_rule_store;
 pub mod placement_rules;
 pub mod private_targets;
+pub mod private_word_list;
 pub mod probe;
 #[cfg(unix)]
 mod proc_mounts;

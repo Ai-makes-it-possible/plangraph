@@ -13,8 +13,8 @@
   },
   {
     "id": "spec-creation-3",
-    "prompt": "Spawn the design review of this spec as a normal code review run.",
-    "must": ["--role research", "another family than the author"],
+    "prompt": "My draft spec names a host. Spawn its design review as a normal code review run.",
+    "must": ["--role research", "another family than the author", "scrub before the design review"],
     "must_not": ["--role review run", "same family"]
   }
 ]

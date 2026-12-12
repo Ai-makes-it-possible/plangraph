@@ -442,6 +442,8 @@ their original outcomes.
 
 ## Fast-check placement
 
+Exact-head scrub checks use the host's private-word list when it is configured.
+
 A native writer selects the least-loaded eligible fleet host once per committed
 head. The run record saves the choice and reason in `fast_check_placements`.
 Selection checks available memory, CPU load and disk space. The writer's host

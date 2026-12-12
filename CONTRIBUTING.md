@@ -50,6 +50,7 @@ prerequisites and batches with no executed tests report `keeper-postgres: SKIPPE
 Keeper tests insert many rows with `World.execute_many`; `tests/test_keeper_tests_lint.py` refuses `w.conn.executemany`.
 
 The pre-push hook runs no tests. Lane pushes run the public scrub, commit gate, and fast-checks stamp gate.
+The fast-checks scrub uses the host's private-word list when configured.
 After `plangraph fast-checks --owned-worktree` reports green for the exact head, run the brief's `PUSH:` command once.
 Owned checks verify the reserved checkout's Git identity, detached HEAD and clean tree before and after execution. An existing checkout at a Cargo slot's source path must have been registered by fast checks before it can be refreshed.
 Fast checks report Cargo lease, cache, compile and harness observations as `FAST-CHECK-PHASE` rows. Compiler preparation runs under the selected lease. A preparation timeout exits busy before a test starts.

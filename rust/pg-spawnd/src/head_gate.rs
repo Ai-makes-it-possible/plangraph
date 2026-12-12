@@ -19,12 +19,7 @@ pub struct Gate<'a> {
 pub type Checks = (String, Vec<Check>);
 pub type Lease = Option<Box<dyn std::any::Any>>;
 
-/// Return the configured private vocabulary on hosts that have one.
-pub fn scrub_words() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .map(|home| Path::new(&home).join(".config/plangraph/scrub-words.txt"))
-        .filter(|path| path.is_file())
-}
+pub use pg_worker_core::private_word_list::configured as scrub_words;
 
 /// Construct a git process independent of the launcher's current directory or Git environment.
 pub fn git(cwd: &Path, args: &[&str]) -> Result<String, String> {

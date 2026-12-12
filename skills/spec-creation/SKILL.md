@@ -43,6 +43,12 @@ they drive and fail on the base. Keep the header digests equal to `sha256sum` of
 
 ## One design review, one correction round
 
+Run the public scrub before the design review and after corrections. Scan the
+three committed spec files with the command above. Add `--words` with the host's
+configured list when present (`PLANGRAPH_SCRUB_WORDS` or the default
+`~/.config/plangraph/scrub-words.txt`). Refer to hosts by role and quote the
+scrubber's `0 hit(s)` summary in the final report.
+
 1. Spawn the review with `--role research`, read-only in a checkout of the lane head, the leg
    pinned with `--leg` to a tools-capable leg of another family than the author.
    A `--role review` run cannot parse a design verdict.

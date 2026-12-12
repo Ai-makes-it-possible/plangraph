@@ -445,3 +445,6 @@ fn an_owned_lane_gate_names_each_failure_without_starting_tests() {
     }
     assert!(!fast_check_stamp(&repo.root, &head).unwrap().exists());
 }
+
+#[path = "fast_checks_foreign_repo/private_words.rs"]
+mod private_words;

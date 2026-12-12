@@ -162,22 +162,7 @@ pub(super) fn plan(
             .any(|line| line.trim() == format!("{job}=true"))
     };
     let mut steps = vec![
-        step(
-            "scrub",
-            &[
-                "python3",
-                "tools/split/scrub_check.py",
-                "--base",
-                base,
-                "--head",
-                "HEAD",
-                ".",
-                "--rules",
-                "tools/split/manifest.toml",
-                "--rules",
-                "tools/split/scrub_ci.toml",
-            ],
-        ),
+        super::scrub::step_for_head(base)?,
         step("file-size", &["python3", "tools/check_file_size.py"]),
         step(
             "new-code-lang",

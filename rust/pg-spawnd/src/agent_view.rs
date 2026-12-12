@@ -1,5 +1,6 @@
 //! File-only local inventory and bounded SSH collection. Never starts agent runtimes.
 use super::agent_view_projection::{project, project_view, unavailable};
+use pg_worker_core::private_word_list::path as scrub_words;
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -277,11 +278,6 @@ fn hosts_with(
             None => vec![unavailable("unknown", "config_unreadable")],
         },
     }
-}
-fn scrub_words(home: &Path) -> PathBuf {
-    std::env::var_os("PLANGRAPH_SCRUB_WORDS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config/plangraph/scrub-words.txt"))
 }
 /// Publication step: the stored inventory is projected and masked again with the *current*
 /// private-word list and the secret redactor, so an older file never bypasses either.

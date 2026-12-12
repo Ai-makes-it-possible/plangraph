@@ -31,6 +31,8 @@ mod owned;
 mod python;
 #[path = "fast_check_readiness.rs"]
 mod readiness;
+#[path = "fast_check_scrub.rs"]
+mod scrub;
 #[path = "fast_check_selector.rs"]
 mod selector;
 #[path = "fast_check_target.rs"]
