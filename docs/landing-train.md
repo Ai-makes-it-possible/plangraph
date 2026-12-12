@@ -175,6 +175,23 @@ own head before `merge_batch.py build` admits them. The part table records the r
 If a runner-wide part causes a train CI failure, drop it for its next train after its own
 CI passes, unless a single commit fixes it. Track pre-existing races as fixes on main.
 
+### Recovering a train without a READY snapshot
+
+Pin the failed train and the current main tip. For each batch merge in the failed train's
+first-parent history, record both parents. The diff from the first parent to the merge shows
+the integrated paths, including conflict resolutions. The second parent is the candidate
+batch head. List every commit reachable from that head outside current main to detect work
+from other batches that the builder would bring along. Keep repeated merges of the same batch
+as separate rows so each row accounts for its own integrated changes.
+
+Map the named CI failures to the changed test and implementation paths. Treat a path match
+as a lead and replay the named test when attribution is ambiguous. Before adding a batch to
+the recovery selection, resolve its passing review receipt at the exact candidate head and
+verify that every dependency is on main or in the selection. Record missing or mismatched
+receipts and excluded dependencies in the recovery report. Once the registrar can supply
+the READY snapshot for the selection, build against the pinned main tip and run the selected
+parts' named checks and the joined-tree preflight on the resulting head.
+
 `land::split` (rust/plangraph-cli/src/land/split.rs) plans the retries of a red train; every retry is a new frozen
 candidate (rule 3.52 (8), D-6535).
 
