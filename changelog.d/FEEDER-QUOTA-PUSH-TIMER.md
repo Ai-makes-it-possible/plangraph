@@ -1,0 +1,1 @@
+- Add the center quota publisher and a per-worker five-minute timer. Workers apply their local freshness limits to the published observations. Install and enable the timer on the coordinator during the feeder rollout.

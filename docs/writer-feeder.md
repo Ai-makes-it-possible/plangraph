@@ -226,6 +226,11 @@ the envelope and `quota_max_age_seconds` to the observations. A missing, unreada
 expired or unusable snapshot refuses as `quota_stale` with both ages when available
 and retains the live capacity line. Explicit facts keep their supplied quota
 fallback when the local reader is unavailable. Invalid or exhausted quota refuses.
+On the center, `plangraph quota --export PATH` writes the envelope locally and
+`plangraph quota --push SSH_DESTINATION` atomically replaces the worker’s default
+file over SSH. Empty or malformed snapshots leave the previous file in place.
+Observation timestamps are preserved, and each worker applies its own age limits.
+Enable `pg-quota-facts@WORKER.timer` on the center during the feeder rollout.
 
 For manual planning, run `plangraph batch form [--repo PATH] [--reviews PATH] [--policy PATH]`.
 It reads Keeper ready items and the feeder's live writer inventory, then prints JSON spawn

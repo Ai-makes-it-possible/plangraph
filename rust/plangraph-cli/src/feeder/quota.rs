@@ -339,8 +339,13 @@ pub fn run_status(env: &Env, args: &[String]) -> i32 {
         [flag, path] if flag == "--db" && !path.is_empty() => {
             effective.insert("QUOTA_SNAPSHOT_DB".into(), path.clone());
         }
+        [verb, target] if matches!(verb.as_str(), "--export" | "--push") && !target.is_empty() => {
+            return super::quota_publish::run(env, verb, target);
+        }
         _ => {
-            eprintln!("usage: plangraph quota [--db PATH]");
+            eprintln!(
+                "usage: plangraph quota [--db PATH | --export PATH | --push SSH_DESTINATION]"
+            );
             return 2;
         }
     }

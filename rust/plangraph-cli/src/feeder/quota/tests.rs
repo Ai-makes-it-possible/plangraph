@@ -187,3 +187,68 @@ fn the_legacy_readers_keep_an_empty_connection_id_apart_from_the_suffix_account(
     assert_eq!(identity(&rows[0]), Some(("codex", "")));
     assert_eq!(pool_identity(&rows[0]), Some(("codex", "a")));
 }
+
+#[test]
+#[cfg(unix)]
+fn a_snapshot_older_than_the_workers_limit_is_pushed_and_refused_by_the_reader_not_the_publisher() {
+    let now = 1_800_000_000;
+    let dir = tempfile::tempdir().unwrap();
+    let worker = dir.path().join(".config/plangraph/quota-facts.json");
+    let rows = codex(now - 14_400);
+    let push = |rows: &Value| {
+        super::super::quota_publish::push_snapshot(rows, now, |remote| {
+            let mut ssh = std::process::Command::new("sh");
+            ssh.args(["-c", remote]).env("HOME", dir.path());
+            Ok(ssh)
+        })
+    };
+    push(&rows).unwrap();
+    assert_eq!(
+        rows_for_host(None, None, &worker, now, 900, 21_600).unwrap(),
+        Some(rows)
+    );
+    let error = rows_for_host(None, None, &worker, now, 900, 10_800)
+        .unwrap_err()
+        .0;
+    assert!(error.contains("codex observation age 14400s (limit 10800s)"));
+    let before = std::fs::read(&worker).unwrap();
+    let truncated = super::super::quota_publish::push_snapshot(&codex(now - 10), now, |remote| {
+        let mut ssh = std::process::Command::new("sh");
+        ssh.args(["-c", "head -c 1 | sh -c \"$REMOTE_COMMAND\""])
+            .env("HOME", dir.path())
+            .env("REMOTE_COMMAND", remote);
+        Ok(ssh)
+    });
+    assert!(truncated.is_err());
+    assert_eq!(std::fs::read(&worker).unwrap(), before);
+}
+
+#[test]
+fn export_writes_the_snapshot_the_center_file_reader_accepts() {
+    let now = 1_800_000_000;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("quota-facts.json");
+    let rows = codex(now - 60);
+    super::super::quota_publish::export(&rows, &path, now).unwrap();
+    assert_eq!(
+        rows_for_host(None, None, &path, now, 900, 10_800).unwrap(),
+        Some(rows)
+    );
+}
+
+#[test]
+fn quota_timer_service_does_not_load_worker_policy() {
+    let service = include_str!("../../../../../deploy/systemd/pg-quota-facts@.service");
+    assert!(service.contains("quota --push"));
+    assert!(!service.contains("FEEDER_POLICY"));
+}
+
+#[test]
+fn an_empty_or_unparseable_snapshot_is_never_pushed() {
+    for rows in [json!([]), json!("unparseable"), json!([{}]), json!([null])] {
+        let result = super::super::quota_publish::push_snapshot(&rows, 1_800_000_000, |_| {
+            panic!("publisher opened an SSH connection for an invalid snapshot")
+        });
+        assert!(result.is_err());
+    }
+}
