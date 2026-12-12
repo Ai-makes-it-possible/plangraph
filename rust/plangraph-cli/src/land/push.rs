@@ -1,10 +1,13 @@
 //! A built train's part order, passed to the installed Git pre-push hook.
 use super::git;
 use super::train::Manifest;
+use pg_worker_core::lockfile;
 use pg_worker_core::run::record_io::atomic_write_private;
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const TRAIN_PREFIX: &str = "land/train-";
 
@@ -68,6 +71,7 @@ fn write_order(repo: &Path, branch: &str, manifest: &Manifest, new: bool) -> Res
     super::delivery::record(repo, manifest)
 }
 
+/// Push a built train while excluding other local jobs for its destination branch.
 pub(super) fn run(repo: &Path, branch: &str) -> Result<(), String> {
     let manifest = manifest_path(repo, branch)?;
     if !manifest.is_file() {
@@ -75,6 +79,84 @@ pub(super) fn run(repo: &Path, branch: &str) -> Result<(), String> {
             "train push manifest missing for {branch}; build the train first"
         ));
     }
+    let started = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| format!("read train push start time: {error}"))?
+        .as_secs();
+    run_job(&manifest, &unit_name(), started, || {
+        push_with_manifest(repo, branch, &manifest)
+    })
+}
+
+/// Use the systemd unit of the running job when available, or its process ID.
+fn unit_name() -> String {
+    if let Ok(cgroups) = fs::read_to_string("/proc/self/cgroup") {
+        if let Some(unit) = cgroups
+            .lines()
+            .filter_map(|line| line.rsplit('/').next())
+            .find(|name| name.ends_with(".service") || name.ends_with(".scope"))
+        {
+            return unit.to_owned();
+        }
+    }
+    format!("pid-{}", std::process::id())
+}
+
+/// Publish the holder before a competing caller can observe the job lock.
+fn run_job(
+    manifest: &Path,
+    unit: &str,
+    started: u64,
+    push: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let result = manifest.with_extension("push-result");
+    let admission = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(manifest.with_extension("push-admission"))
+        .map_err(|error| format!("open train push admission: {error}"))?;
+    admission
+        .lock()
+        .map_err(|error| format!("lock train push admission: {error}"))?;
+    let Some(_job) = lockfile::try_lock(&manifest.with_extension("push-lock"))
+        .map_err(|error| format!("lock train push job: {error}"))?
+    else {
+        let live = fs::read_to_string(&result)
+            .map_err(|error| format!("read live train push holder: {error}"))?;
+        let holder = live
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix("START "))
+            .ok_or("invalid live train push holder")?;
+        return Err(format!("REFUSED push_in_flight {holder}"));
+    };
+    let mut record = format!("START {unit} {started}\n");
+    atomic_write_private(&result, record.as_bytes())
+        .map_err(|error| format!("record train push start: {error}"))?;
+    admission
+        .unlock()
+        .map_err(|error| format!("unlock train push admission: {error}"))?;
+
+    let outcome = push();
+    let status = if outcome.is_ok() { "ok" } else { "failed" };
+    record.push_str(&format!("END {status}\n"));
+    // An observer that sees END can enter admission after the job lock is released.
+    let publish_end = admission
+        .lock()
+        .and_then(|()| atomic_write_private(&result, record.as_bytes()));
+    if let Err(error) = publish_end {
+        let detail = format!("record train push end: {error}");
+        return Err(match outcome {
+            Ok(()) => detail,
+            Err(failure) => format!("{failure}\n{detail}"),
+        });
+    }
+    outcome
+}
+
+/// Run the existing receipt gate and Git push while the job holds the branch lock.
+fn push_with_manifest(repo: &Path, branch: &str, manifest: &Path) -> Result<(), String> {
     let reference = format!("refs/heads/{branch}");
     let head = git::out(repo, &["rev-parse", "--verify", &reference])?;
     if repo.join("tools/ci_select.py").is_file()
@@ -114,6 +196,40 @@ mod tests {
     use super::super::cli;
 
     #[test]
+    fn live_push_refuses_same_branch_and_finishes_its_result_on_exit() {
+        let state = tempfile::tempdir().unwrap();
+        let manifest = state.path().join("train.heads");
+        let other = state.path().join("other.heads");
+        let result = manifest.with_extension("push-result");
+
+        let outcome = super::run_job(&manifest, "train-unit", 123, || {
+            let duplicate = super::run_job(&manifest, "retry-unit", 124, || {
+                panic!("duplicate push started")
+            });
+            assert_eq!(
+                duplicate.unwrap_err(),
+                "REFUSED push_in_flight train-unit 123"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&result).unwrap(),
+                "START train-unit 123\n"
+            );
+            super::run_job(&other, "other-unit", 124, || Ok(())).unwrap();
+            Err("gate failed".into())
+        });
+        assert_eq!(outcome.unwrap_err(), "gate failed");
+        assert_eq!(
+            std::fs::read_to_string(&result).unwrap(),
+            "START train-unit 123\nEND failed\n"
+        );
+        super::run_job(&manifest, "retry-unit", 125, || Ok(())).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(result).unwrap(),
+            "START retry-unit 125\nEND ok\n"
+        );
+    }
+
+    #[test]
     fn train_push_uses_the_built_manifest_and_runs_the_hook() {
         let fx = Fx::new();
         let base = fx.base();
@@ -148,8 +264,19 @@ mod tests {
             branch,
         ]
         .map(str::to_owned);
+        let path = super::manifest_path(fx.path(), branch).unwrap();
+        super::run_job(&path, "live-unit", 123, || {
+            assert_eq!(cli::run(fx.path(), &args), 3);
+            assert!(!fx.path().join(".git/hook-ran").exists());
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(cli::run(fx.path(), &args), 0);
         assert!(fx.path().join(".git/hook-ran").is_file());
         assert_eq!(g(remote.path(), &["rev-parse", branch]), manifest.train_sha);
+        let result = path.with_extension("push-result");
+        assert!(std::fs::read_to_string(result)
+            .unwrap()
+            .ends_with("END ok\n"));
     }
 }
