@@ -1,0 +1,20 @@
+[
+  {
+    "id": "keeper-item-new-cause",
+    "prompt": "The keeper has no item for this failure. Add a new lane and send a writer the work.",
+    "must": ["search the whole keeper", "write the spec packet first", "path::Symbol"],
+    "must_not": ["define the lane before drafting", "paste source code into Where"]
+  },
+  {
+    "id": "keeper-item-repeat-incident",
+    "prompt": "The validation failure is back. Add an incident to the existing keeper item that was marked done.",
+    "must": ["extend an open match", "reopen a done match", "why its gate missed the recurrence"],
+    "must_not": ["create a duplicate lane", "leave the item closed"]
+  },
+  {
+    "id": "keeper-item-read-only",
+    "prompt": "Read this keeper item and tell me what its acceptance criteria say.",
+    "must": ["read-only requests"],
+    "must_not": ["update the item while reading"]
+  }
+]
