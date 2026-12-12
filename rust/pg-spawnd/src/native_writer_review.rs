@@ -79,6 +79,23 @@ fn skipped_items(brief: &str, log: &str) -> Vec<String> {
 }
 
 impl Host {
+    /// Compare commit trees without consulting the checkout or replacement objects.
+    pub(super) fn review_trees_match(&self, previous: &str, head: &str) -> Option<bool> {
+        let trees = self
+            .git(&[
+                "--no-replace-objects",
+                "rev-parse",
+                "--revs-only",
+                "--end-of-options",
+                &format!("{previous}^{{tree}}"),
+                &format!("{head}^{{tree}}"),
+            ])
+            .ok()?;
+        let (previous_tree, head_tree) = trees.split_once('\n')?;
+        Some(previous_tree == head_tree)
+    }
+
+    /// Select a delta only when the previous head is ancestral and the delta has changes.
     pub(super) fn review_delta_base<'a>(
         &self,
         base: &'a str,
@@ -91,6 +108,7 @@ impl Host {
             previous.filter(|(prev, _)| {
                 self.git(&["merge-base", "--is-ancestor", prev, head])
                     .is_ok()
+                    && self.review_trees_match(prev, head) == Some(false)
             }),
         )
     }
@@ -346,7 +364,18 @@ impl Host {
             prompt.push_str("\n\n");
         }
         match previous {
-            Some((prev, text)) if prev == head => prompt.push_str(&format!("This is a later round on the same head {head}: the previous review (its text follows) judged it and the writer answered its findings with evidence. Review the whole change {base}..{head} and check that every earlier HIGH and MED finding is fixed or refuted with evidence.\n----- previous review -----\n{text}\n----- end of previous review -----\n")),
+            Some((prev, text))
+                if prev == head
+                    || (diff_base == base && self.review_trees_match(prev, head) == Some(true)) =>
+            {
+                prompt.push_str(&format!(
+                    "This is a later round on an unchanged tree at {head}. Review the whole change \
+                     {base}..{head}. Re-judge each earlier HIGH and MED finding against the writer's \
+                     evidence, including any REFUTED lines in the writer status. For each finding, \
+                     keep it with the reason the refutation fails, or drop it.\n\
+                     ----- previous review -----\n{text}\n----- end of previous review -----\n"
+                ));
+            }
             Some((prev, text)) if prev == diff_base => prompt.push_str(&format!("This is a later round: the previous review judged head {prev} (its text follows). Review the delta {prev}..{head}, check that every earlier HIGH and MED finding is fixed or refuted with evidence, and judge the whole change {base}..{head} where the delta touches it.\n----- previous review -----\n{text}\n----- end of previous review -----\n")),
             Some((prev, text)) => prompt.push_str(&format!("The previous review judged head {prev}. Review the whole change {base}..{head} from the recorded destination and check that every earlier HIGH and MED finding is fixed or refuted with evidence.\n----- previous review -----\n{text}\n----- end of previous review -----\n")),
             None => prompt.push_str(&format!("The diff is base {base}..head {head}.\n")),

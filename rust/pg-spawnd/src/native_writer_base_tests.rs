@@ -311,7 +311,9 @@ fn review_delta_keeps_accepted_caps_outside_the_destination() {
     host.base_ref = "refs/heads/main".into();
     let floor = host.prepare().unwrap();
     let commit = |message| {
-        git_in(&host.cwd, &["commit", "-qm", message, "--allow-empty"]);
+        fs::write(host.cwd.join("change.txt"), message).unwrap();
+        git_in(&host.cwd, &["add", "change.txt"]);
+        git_in(&host.cwd, &["commit", "-qm", message]);
         git_in(&host.cwd, &["rev-parse", "HEAD"])
     };
     let destination = commit("side destination");
@@ -336,6 +338,43 @@ fn review_delta_keeps_accepted_caps_outside_the_destination() {
 
 #[path = "native_writer_moving_main_tests.rs"]
 mod moving_main;
+
+/// A record-only commit needs the original review range in both native review paths.
+#[test]
+fn review_delta_uses_full_range_for_a_new_head_with_the_same_tree() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = local_base_fixture(dir.path());
+    host.base_ref = "refs/heads/main".into();
+    let base = host.prepare().unwrap();
+    fs::write(host.cwd.join("reviewed.txt"), "writer change\n").unwrap();
+    git_in(&host.cwd, &["add", "reviewed.txt"]);
+    git_in(&host.cwd, &["commit", "-qm", "change the tree"]);
+    let previous = git_in(&host.cwd, &["rev-parse", "HEAD"]);
+    git_in(
+        &host.cwd,
+        &["commit", "-qm", "record only", "--allow-empty"],
+    );
+    let head = git_in(&host.cwd, &["rev-parse", "HEAD"]);
+    let finding = "MED reviewed.txt:1 - unexpected behavior - check contract";
+    let prior = Some((previous.as_str(), finding));
+    let delta = host.review_delta_base(&base, &head, prior);
+    assert_eq!(delta, base);
+    let brief = host.brief.clone();
+    let prompt = host
+        .review_prompt((&base, delta), &head, prior, &[], &brief, "")
+        .unwrap();
+    assert!(prompt.contains(&format!("git diff {base} {head}")));
+    assert!(prompt.contains(finding));
+    assert!(prompt.contains("keep it with the reason the refutation fails, or drop it"));
+    fs::create_dir_all(host.record_path.parent().unwrap()).unwrap();
+    fs::write(
+        &host.record_path,
+        serde_json::json!({"review": {"head": previous, "verdict": "REQUEST_CHANGES"}}).to_string(),
+    )
+    .unwrap();
+    let checked = serde_json::to_value(host.prepare_review_base(&head).unwrap()).unwrap();
+    assert_eq!(checked["diff_base"], base);
+}
 
 #[path = "native_writer_ledger_base_tests.rs"]
 mod ledger_base;

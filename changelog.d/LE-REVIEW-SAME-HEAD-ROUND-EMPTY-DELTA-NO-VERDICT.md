@@ -1,0 +1,1 @@
+- Review the full writer diff after a record-only commit and carry forward the findings for a new ruling.

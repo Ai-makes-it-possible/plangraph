@@ -211,6 +211,7 @@ impl Host {
         Ok(basis)
     }
 
+    /// Narrow the bound review basis when the previous review covered the omitted changes.
     fn bound_review_delta<'a>(
         &self,
         basis: &'a ReviewBase,
@@ -239,6 +240,7 @@ impl Host {
         };
         if ancestry(&basis.base, previous_head) != Some(0)
             || ancestry(previous_head, &basis.head) != Some(0)
+            || self.review_trees_match(previous_head, &basis.head) != Some(false)
         {
             return &basis.base;
         }

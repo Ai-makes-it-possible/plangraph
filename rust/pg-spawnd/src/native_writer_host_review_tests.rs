@@ -202,13 +202,14 @@ fn tool_dependent_review_instructions_sit_inside_the_tools_only_block() {
     };
     host.git(&["init", "-q"]).unwrap();
     let commit = |message| {
+        fs::write(dir.path().join("change.txt"), message).unwrap();
+        host.git(&["add", "change.txt"]).unwrap();
         host.git(&[
             "-c",
             "user.name=Fixture",
             "-c",
             "user.email=fixture@example.invalid",
             "commit",
-            "--allow-empty",
             "-qm",
             message,
         ])
