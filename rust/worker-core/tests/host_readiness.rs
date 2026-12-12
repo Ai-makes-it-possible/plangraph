@@ -145,6 +145,25 @@ fn a_project_hook_needs_the_users_trust_record_for_its_own_file() {
     assert!(read());
     std::fs::write(&config, record(&hooks.canonicalize().unwrap())).unwrap();
     assert!(read());
+    let configured_project = local.join("..");
+    std::fs::write(
+        &config,
+        record(
+            &std::path::absolute(&configured_project)
+                .unwrap()
+                .join(".codex/hooks.json"),
+        ),
+    )
+    .unwrap();
+    assert!(
+        pg_worker_core::host_readiness::settings(
+            home.path(),
+            &configured_project,
+            "workspace-write".into(),
+        )
+        .unwrap()
+        .hooks_trusted
+    );
     std::fs::remove_file(&hooks).unwrap();
     assert!(read());
 }

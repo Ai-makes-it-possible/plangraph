@@ -268,7 +268,8 @@ pub fn settings_with_hook_allowlist(
     let config_path = codex_home.join("config.toml");
     let text = fs::read_to_string(&config_path)?;
     let config: toml::Value = text.parse().map_err(io::Error::other)?;
-    let project = project.canonicalize()?;
+    let configured_project = std::path::absolute(project)?;
+    let project = configured_project.canonicalize()?;
     let trusted = config
         .get("projects")
         .and_then(toml::Value::as_table)
@@ -285,12 +286,20 @@ pub fn settings_with_hook_allowlist(
         Err(e) => return Err(e),
     };
     let state = config.get("hooks").and_then(|hooks| hooks.get("state"));
-    let hooks_trusted = hook_source_trusted(&config_path, Some(&config), state, &allowed)
-        && hook_source_trusted(&local_path, local.as_ref(), state, &allowed)
-        && config.get("plugins").is_none()
-        && local
-            .as_ref()
-            .is_none_or(|config| config.get("plugins").is_none());
+    let configured_local = configured_project.join(".codex/config.toml");
+    let hooks_trusted =
+        hook_source_trusted(&config_path, &config_path, Some(&config), state, &allowed)
+            && hook_source_trusted(
+                &local_path,
+                &configured_local,
+                local.as_ref(),
+                state,
+                &allowed,
+            )
+            && config.get("plugins").is_none()
+            && local
+                .as_ref()
+                .is_none_or(|config| config.get("plugins").is_none());
     Ok(Config {
         sandbox,
         project_trusted: trusted,

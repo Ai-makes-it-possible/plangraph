@@ -6,6 +6,7 @@ use std::{fs, io, path::Path};
 fn hook_events_trusted(
     events: &serde_json::Map<String, serde_json::Value>,
     file: &Path,
+    configured_file: &Path,
     state: Option<&toml::Value>,
     allowed: &[String],
 ) -> bool {
@@ -24,13 +25,15 @@ fn hook_events_trusted(
                     !hooks.is_empty()
                         && hooks.iter().enumerate().all(|(h, hook)| {
                             state.is_some_and(|state| {
-                                [file, native_file.as_path()].into_iter().any(|file| {
-                                    let key = format!("{}:{name}:{g}:{h}", file.display());
-                                    state
-                                        .get(&key)
-                                        .and_then(|entry| entry.get("trusted_hash")?.as_str())
-                                        .is_some_and(|hash| !hash.is_empty())
-                                })
+                                [file, configured_file, native_file.as_path()]
+                                    .into_iter()
+                                    .any(|file| {
+                                        let key = format!("{}:{name}:{g}:{h}", file.display());
+                                        state
+                                            .get(&key)
+                                            .and_then(|entry| entry.get("trusted_hash")?.as_str())
+                                            .is_some_and(|hash| !hash.is_empty())
+                                    })
                             }) || (hook["type"].as_str() == Some("command")
                                 && hook["command"].as_str().is_some_and(|command| {
                                     allowed.iter().any(|entry| entry == command)
@@ -42,9 +45,10 @@ fn hook_events_trusted(
     })
 }
 
-/// Check declarations in both of Codex's file formats and scope the trust keys to each file.
+/// Check both hook formats and accept trust records for the configured or canonical file path.
 pub(super) fn hook_source_trusted(
     config_path: &Path,
+    configured_path: &Path,
     config: Option<&toml::Value>,
     state: Option<&toml::Value>,
     allowed: &[String],
@@ -54,7 +58,7 @@ pub(super) fn hook_source_trusted(
             return false;
         };
         events.remove("state");
-        if !hook_events_trusted(&events, config_path, state, allowed) {
+        if !hook_events_trusted(&events, config_path, configured_path, state, allowed) {
             return false;
         }
     }
@@ -64,7 +68,13 @@ pub(super) fn hook_source_trusted(
         Err(e) => return e.kind() == io::ErrorKind::NotFound,
     };
     let hooks: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-    hooks["hooks"]
-        .as_object()
-        .is_some_and(|events| hook_events_trusted(events, &file, state, allowed))
+    hooks["hooks"].as_object().is_some_and(|events| {
+        hook_events_trusted(
+            events,
+            &file,
+            &configured_path.with_file_name("hooks.json"),
+            state,
+            allowed,
+        )
+    })
 }
