@@ -196,3 +196,67 @@ fn scheduled_probe_without_harnesses_reports_infrastructure() {
         .join("state/plangraph/leg-state.sqlite")
         .exists());
 }
+
+/// Track units that invoke a harness directly or through the scheduled probe.
+#[test]
+fn systemd_harness_units_have_executable_resolution() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/systemd");
+    let mut discovered = Vec::new();
+    for entry in fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if !name.ends_with(".service") && !name.ends_with(".service.example") {
+            continue;
+        }
+        let content = fs::read_to_string(&path).unwrap();
+        let mut runs_harness = false;
+        for (directive, command) in content.lines().filter_map(|line| line.split_once('=')) {
+            if !directive.starts_with("Exec") {
+                continue;
+            }
+            let words: Vec<_> = command.split_whitespace().collect();
+            if words.contains(&"plangraph.spawner.cli") && words.contains(&"probe") {
+                assert_eq!(content, UNIT, "{name} needs a manager-PATH probe test");
+                runs_harness = true;
+            } else if words.iter().any(|word| {
+                let executable = word
+                    .rsplit('/')
+                    .next()
+                    .unwrap()
+                    .trim_matches(['\'', '"'])
+                    .trim_start_matches(['-', '@', ':', '+', '!']);
+                matches!(
+                    executable,
+                    "codex"
+                        | "opencode"
+                        | "claude"
+                        | "agy"
+                        | "qodercli"
+                        | "gemini"
+                        | "qwen"
+                        | "node"
+                        | "npx"
+                        | "npm"
+                        | "pnpm"
+                        | "yarn"
+                )
+            }) {
+                assert!(
+                    content.lines().any(|line| line
+                        .strip_prefix("Environment=PATH=")
+                        .is_some_and(|path| path.split(':').any(|dir| dir == "%h/.local/bin"))),
+                    "{name} needs a PATH that includes user executables"
+                );
+                runs_harness = true;
+            }
+        }
+        if runs_harness {
+            discovered.push(name.to_owned());
+        }
+    }
+    discovered.sort_unstable();
+    assert_eq!(
+        discovered,
+        ["claude-daemon.service", "plangraph-review-probe.service"]
+    );
+}

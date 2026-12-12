@@ -1,0 +1,1 @@
+- Cover the systemd units that launch review harnesses with executable discovery checks.
