@@ -8,11 +8,20 @@ description: Create, extend, reopen or add an incident to a plangraph keeper ite
 Read the [item standard](../plangraph-oversight/references/item-standard.md) before writing
 to the keeper. For read-only requests, use the existing item and leave it untouched.
 
-Search the whole keeper for the cause, including closed and cancelled items. Extend an open match with the new evidence. Reopen a done match and say why its gate missed the recurrence.
+Search the whole keeper for the cause, including closed and cancelled items. Extend an open match
+with the new evidence. Reopen a done match and say why its gate missed the recurrence.
 Follow the item standard when the evidence changes the scope or acceptance criteria.
 
-For a new cause, write the spec packet first using the [spec-creation skill](../spec-creation/SKILL.md).
-Record what failed, its cause, the evidence and a possible solution. Verify the spec's file and
-entry-point references with `pg-ctx nav`. Use `path::Symbol` for existing entry points and
-show the relevant file tree in the spec packet. Define the keeper item from that packet
-once it contains the item standard's fields.
+For a new cause, judge the work's complexity as the item author and record it in the item's
+`Size:` field alongside the estimate and risk tags. Draft the appropriate spec before defining
+the item. Verify each existing file and entry point as `path::Symbol` with `pg-ctx nav`.
+
+- Small. When the cause and fix are clear and one writer can act directly, put a compact spec in
+  the item. Use a few lines for the cause and evidence in `Why:`, the fix and file references in
+  `How:`, and the observable done check in the done criteria. Keeper `define` accepts this
+  form without a separate spec packet.
+- Complex. When several actors coordinate, the cause is unclear, or design choices remain,
+  write the full spec packet first using the [spec-creation skill](../spec-creation/SKILL.md).
+  Use the item standard's full field list. Include evidence, a possible solution and the relevant
+  file tree in the Markdown spec, card and tree packet. Define the item from the packet and
+  complete its design review before handing it to a writer.
