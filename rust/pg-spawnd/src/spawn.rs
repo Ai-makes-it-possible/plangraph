@@ -235,7 +235,10 @@ fn review_host_refusal(error: &ToolError) -> Option<&str> {
         .strip_prefix("unavailable: ")
         .or_else(|| message.strip_prefix("render_refused: "))
         .unwrap_or(message);
-    (reason == "not_served_on_host" || reason.starts_with("not_served_on_host:")).then_some(reason)
+    (reason == "not_served_on_host"
+        || reason.starts_with("not_served_on_host:")
+        || reason.starts_with(pg_worker_core::host_readiness::SANDBOX_UNAVAILABLE))
+    .then_some(reason)
 }
 
 /// The fallback pair over `paths` next to the runs already `started` (see `seat_fallback::cover`).

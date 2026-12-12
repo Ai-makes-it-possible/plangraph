@@ -686,8 +686,7 @@ pub(super) fn scoped_review_record_verdict(
         review_verdict(&text, head, paths)
     };
     if verdict["verdict"] == "ACCEPT"
-        && crate::review_test_evidence::required(chosen)
-        && verdict["tested"] != true
+        && !crate::review_test_evidence::sufficient(&text, chosen, paths)
     {
         verdict["verdict"] = json!("no_verdict");
         verdict["status"] = json!("no_verdict");

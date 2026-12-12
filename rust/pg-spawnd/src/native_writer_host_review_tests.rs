@@ -292,6 +292,34 @@ fn native_sonnet_pass_requires_reported_tests() {
     }
 }
 
+/// A counted review of a keeper path must report running the contract suite.
+#[test]
+fn keeper_accept_requires_contract_tests_from_any_seat() {
+    let state = tempfile::tempdir().unwrap();
+    let head = "b".repeat(40);
+    let paths = ["src/plangraph/keeper/daemon.py".to_owned()];
+    for (tests, expected) in [
+        ("none: sandbox unavailable", "no_verdict"),
+        (
+            "pytest -q tests/test_keeper_pg_unit.py — 1 passed",
+            "no_verdict",
+        ),
+        ("pytest -q tests/contract — 1 passed", "ACCEPT"),
+        (
+            "pytest -q tests/contract/test_batch.py tests/contract/test_reads.py — 2 passed",
+            "ACCEPT",
+        ),
+    ] {
+        let record = json!({
+            "head_sha": head, "host": "fixture", "overflow_remote": true,
+            "chosen_leg": {"harness": "agy", "model": "gemini-4-hydrogen-high"},
+            "stdout_tail": format!("FILES READ: {}\nTESTS: {tests}\nVERDICT: ACCEPT", paths[0]),
+        });
+        let verdict = review_record_verdict(state.path(), &record, &head, &paths, None).unwrap();
+        assert_eq!(verdict["verdict"], expected, "{verdict}");
+    }
+}
+
 /// Set on the stand-in's child process only (by `Host::fast_checks_command`): the test harness's
 /// own process never has it, so the stand-in test below is a no-op there.
 pub(super) const STAND_IN_MARKER: &str = "PG_FAKE_FAST_CHECKS";
