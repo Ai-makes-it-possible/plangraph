@@ -880,7 +880,6 @@ mod batch_steps_actions;
 mod cargo;
 #[path = "native_writer_context.rs"]
 mod context;
-#[cfg(test)]
 #[path = "native_writer_drops.rs"]
 mod drops;
 #[path = "native_writer_review.rs"]

@@ -2,6 +2,9 @@
 use super::{output, Host};
 use crate::native_writer::ReviewBase;
 
+#[path = "native_writer_review_delta.rs"]
+mod review_delta;
+
 /// A merge or rebase either finished or stopped on these unmerged paths (at least one).
 #[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
@@ -191,6 +194,7 @@ impl Host {
         let mut basis = ReviewBase {
             head: head.into(),
             diff_base: base.clone(),
+            rebase_review: None,
             upstream_floor: package_fork.clone(),
             base,
             mode: "current",
@@ -204,61 +208,11 @@ impl Host {
             self.probe_review_merge(&mut basis, &package_fork, &head_fork)?;
         }
         let history = crate::records::read_record_file(&self.record_path).unwrap_or_default();
-        basis.diff_base = self.bound_review_delta(&basis, &history).to_owned();
+        (basis.diff_base, basis.rebase_review) = self.bound_review_delta(&basis, &history);
         if basis.mode != "conflict" && pinned_main.as_deref() != Some(basis.main.as_str()) {
             self.git(&["update-ref", &pin, &basis.main])?;
         }
         Ok(basis)
-    }
-
-    fn bound_review_delta<'a>(
-        &self,
-        basis: &'a ReviewBase,
-        history: &'a serde_json::Value,
-    ) -> &'a str {
-        let previous = &history["review"];
-        let Some(previous_head) = previous["head"].as_str().filter(|sha| {
-            (previous["verdict"] == "REQUEST_CHANGES"
-                || (previous["verdict"] == "ACCEPT" && history["check_fix_from"] == *sha))
-                && *sha != basis.head
-                && sha.len() == 40
-                && sha.bytes().all(|b| b.is_ascii_hexdigit())
-        }) else {
-            return &basis.base;
-        };
-        let ancestry = |ancestor: &str, descendant: &str| {
-            self.git_output(&[
-                "--no-replace-objects",
-                "merge-base",
-                "--is-ancestor",
-                ancestor,
-                descendant,
-            ])
-            .ok()
-            .and_then(|output| output.status.code())
-        };
-        if ancestry(&basis.base, previous_head) != Some(0)
-            || ancestry(previous_head, &basis.head) != Some(0)
-        {
-            return &basis.base;
-        }
-        for row in history["reviews"].as_array().into_iter().flatten() {
-            let receipt = &row["head_acceptance"];
-            if row["verdict"] != "ACCEPT" || receipt.is_null() {
-                continue;
-            }
-            let Some(cap) = receipt["head"].as_str().filter(|sha| {
-                row["head"] == *sha && sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit())
-            }) else {
-                return &basis.base;
-            };
-            // An accepted cap in the previous review lies outside its delta. Retain that work
-            // in the review unless the recorded destination already contains the cap.
-            if ancestry(cap, previous_head) != Some(1) && ancestry(cap, &basis.base) != Some(0) {
-                return &basis.base;
-            }
-        }
-        previous_head
     }
 
     fn git_output(&self, args: &[&str]) -> Result<std::process::Output, String> {

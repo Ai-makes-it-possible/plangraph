@@ -308,11 +308,10 @@ impl Host {
         .map_err(|e| e.to_string())?;
         fs::write(&marker, data.len().to_string()).map_err(|e| e.to_string())
     }
-    /// Review prompt for `head`: review skill, writer brief, diff range (the delta from the
-    /// previous review's head when it is an ancestor) and the required closing lines.
+    /// Render the review range and its recorded evidence with the item context and closing lines.
     pub(super) fn review_prompt(
         &mut self,
-        (base, diff_base): (&str, &str),
+        (base, diff_base, rebase): (&str, &str, &Value),
         head: &str,
         previous: Option<(&str, &str)>,
         families: &[String],
@@ -326,7 +325,8 @@ impl Host {
         } else {
             format!("[review-skill]\n{skill}\n[/review-skill]\n\n")
         };
-        let mut prompt = format!("{TOOLS_ONLY_OPEN}Your working directory is a disposable checkout of the head under review (no push). Open callers, tests and docs to verify each finding; run read-only commands and the tests a finding depends on; never edit. Use the inherited shared CARGO_TARGET_DIR. To read the review diff, run:\ngit diff {diff_base} {head}\n{TOOLS_ONLY_CLOSE}\n\n{skill_block}{versioned}\n\nWriter brief (item keys and Done-when lines):\n{}\n\nWriter families of {base}..{head} (every one is excluded from this review): {}.\n", self.brief, families.join(", "));
+        let displayed_base = rebase["mapped_head"].as_str().unwrap_or(diff_base);
+        let mut prompt = format!("{TOOLS_ONLY_OPEN}Your working directory is a disposable checkout of the head under review (no push). Open callers, tests and docs to verify each finding; run read-only commands and the tests a finding depends on; never edit. Use the inherited shared CARGO_TARGET_DIR. To read the review diff, run:\ngit diff {displayed_base} {head}\n{TOOLS_ONLY_CLOSE}\n\n{skill_block}{versioned}\n\nWriter brief (item keys and Done-when lines):\n{}\n\nWriter families of {base}..{head} (every one is excluded from this review): {}.\n", self.brief, families.join(", "));
         let required_tests = self.tests_for_head(base, head)?;
         let mut inventory = String::new();
         pg_spawnd::batch_writer_brief::include_required_tests(&mut inventory, &required_tests)?;
@@ -345,11 +345,26 @@ impl Host {
             prompt.push_str(&skipped.join("\n"));
             prompt.push_str("\n\n");
         }
-        match previous {
-            Some((prev, text)) if prev == head => prompt.push_str(&format!("This is a later round on the same head {head}: the previous review (its text follows) judged it and the writer answered its findings with evidence. Review the whole change {base}..{head} and check that every earlier HIGH and MED finding is fixed or refuted with evidence.\n----- previous review -----\n{text}\n----- end of previous review -----\n")),
-            Some((prev, text)) if prev == diff_base => prompt.push_str(&format!("This is a later round: the previous review judged head {prev} (its text follows). Review the delta {prev}..{head}, check that every earlier HIGH and MED finding is fixed or refuted with evidence, and judge the whole change {base}..{head} where the delta touches it.\n----- previous review -----\n{text}\n----- end of previous review -----\n")),
-            Some((prev, text)) => prompt.push_str(&format!("The previous review judged head {prev}. Review the whole change {base}..{head} from the recorded destination and check that every earlier HIGH and MED finding is fixed or refuted with evidence.\n----- previous review -----\n{text}\n----- end of previous review -----\n")),
-            None => prompt.push_str(&format!("The diff is base {base}..head {head}.\n")),
+        match rebase["mode"].as_str() {
+            Some("delta") => prompt.push_str(&format!(
+                "Git verified that the previous review's head {} maps to {displayed_base} after the rebase. Review {displayed_base}..{head} and inspect the files changed by the base move from {} to {base}. Those paths are {}. Check the interaction with the whole lane and resolve earlier HIGH and MED findings with evidence.\n",
+                rebase["previous_head"], rebase["previous_base"], rebase["base_changed_files"],
+            )),
+            Some("full") => prompt.push_str(&format!(
+                "Review the whole change {base}..{head} after the rebase because {}. The previous review judged {}. Check that earlier HIGH and MED findings are fixed or refuted with evidence.\n",
+                rebase["reason"].as_str().unwrap_or("the previous head could not be mapped"), rebase["previous_head"],
+            )),
+            _ => match previous {
+                Some((prev, _)) if prev == head => prompt.push_str(&format!("This is a later round on the same head {head}: the previous review (its text follows) judged it and the writer answered its findings with evidence. Review the whole change {base}..{head} and check that every earlier HIGH and MED finding is fixed or refuted with evidence.\n")),
+                Some((prev, _)) if prev == diff_base => prompt.push_str(&format!("This is a later round: the previous review judged head {prev} (its text follows). Review the delta {prev}..{head}, check that every earlier HIGH and MED finding is fixed or refuted with evidence, and judge the whole change {base}..{head} where the delta touches it.\n")),
+                Some((prev, _)) => prompt.push_str(&format!("The previous review judged head {prev}. Review the whole change {base}..{head} from the recorded destination and check that every earlier HIGH and MED finding is fixed or refuted with evidence.\n")),
+                None => prompt.push_str(&format!("The diff is base {base}..head {head}.\n")),
+            },
+        }
+        if let Some((_, text)) = previous {
+            prompt.push_str(&format!(
+                "----- previous review -----\n{text}\n----- end of previous review -----\n"
+            ));
         }
         prompt.push_str(&format!("{REVIEW_OUTPUT_SECTION}Name each finding as file:line and end it with ` - ENTRY POINT path:line` naming the caller or command that triggers the defect. Include one TEST-GAMING: line and a FILES READ: line using the seat's required formats. End with the line HEAD: {head} and then the line VERDICT: ACCEPT or VERDICT: REQUEST_CHANGES.\n"));
         Ok(prompt)
@@ -400,6 +415,12 @@ impl Host {
                         .join(format!("late-review-{head}-{digest:x}.json")),
                 )
             };
+        let rebase = &checked["rebase_review"];
+        let saved = &writer["review"];
+        let prev = prev.or_else(|| {
+            let previous_head = rebase["previous_head"].as_str()?;
+            (saved["head"] == previous_head).then_some((previous_head, saved["text"].as_str()?))
+        });
         if let Some(result) = late_review::recover(&self.state, &pending, head)? {
             return Ok(result);
         }
@@ -477,8 +498,14 @@ impl Host {
         });
         let versioned =
             pg_worker_core::writer_families::render_review_brief(&context, "", &trusted_python)?;
-        let prompt =
-            self.review_prompt((base, diff_base), head, prev, &families, &versioned, &skill)?;
+        let prompt = self.review_prompt(
+            (base, diff_base, rebase),
+            head,
+            prev,
+            &families,
+            &versioned,
+            &skill,
+        )?;
         let prompt_path = self.reviews.join(format!("review-{tag}.prompt.txt"));
         atomic_write_private(&prompt_path, prompt.as_bytes()).map_err(|e| e.to_string())?;
         if pg_worker_core::review_split::needs_review_parts(&self.cwd, base, head)? {
@@ -488,8 +515,14 @@ impl Host {
             if let Some(previous) = previous {
                 card["review_previous_head"] = previous["head"].clone();
             }
-            let prompt =
-                self.review_prompt((base, base), head, prev, &families, &versioned, &skill)?;
+            let prompt = self.review_prompt(
+                (base, base, rebase),
+                head,
+                prev,
+                &families,
+                &versioned,
+                &skill,
+            )?;
             let group = pg_worker_core::review_split::dispatch_review_parts(
                 &self.cwd,
                 card,

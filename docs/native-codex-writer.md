@@ -121,8 +121,14 @@ in the run directory. The file preserves the original brief byte for byte
 before the follow-up instructions and review text. Later rounds review
 the delta from the previous head when it is an ancestor. If that delta would
 omit a previously accepted head recorded after final gates, the worker uses the
-full destination-based range unless the destination already contains that head. After a rebase they
-review the full diff and carry forward the previous findings. The HIGH+MED count of each round goes to
+full destination-based range unless the destination already contains that head.
+On a moved base, the worker compares the prior reviewed patch series with the
+prefix on the new base and verifies the replayed tree. When both match, the
+prompt starts at the mapped head and lists the files changed by the base move.
+For a pure replay the payload includes lane context and the prompt still names
+the empty lane delta. A changed patch series or unavailable proof requires a
+full review and the prompt names the reason. Each review summary records its
+range evidence and HIGH+MED count. The progress count for fix rounds goes to
 `round_counts`; `native_writer::round_stop` applies the round progress rule of
 `round_progress.rs` to the round just finished and caps the run at that file's
 `MAX_ROUNDS` (exit 3 with `round_stop` `round_cap`, `no_progress` or

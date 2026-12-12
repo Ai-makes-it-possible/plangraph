@@ -6,6 +6,9 @@ pub(crate) fn record_review(record: &mut Value, review: Value) {
     let mut summary = json!({"head":review["head"], "run_id":review["run_id"], "verdict":review["verdict"],
         "host":review["host"], "leg":review["leg"], "harness":review["harness"],
         "review_base":record["review_base"], "accepted_at":review["accepted_at"]});
+    if let Some(text) = review["text"].as_str() {
+        summary["high_med"] = json!(super::high_med(text));
+    }
     if let Some(group) = review.get("seat_group") {
         summary["seat_group"] = group.clone();
         summary["seat_run_ids"] = review["seat_run_ids"].clone();

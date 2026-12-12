@@ -53,6 +53,7 @@ rust/pg-spawnd/src/native_writer_test_driver.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/tests/native_writer_fixture/card.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_push.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_base_push_tests.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/native_writer_review_delta.rs -> docs/native-codex-writer.md
 rust/pg-keeper-backup/** -> docs/keeper-backup.md
 rust/plangraph-cli/src/operator_turns* -> docs/operator-turns-v1.md
 tests/fixtures/operator_turns/** -> docs/operator-turns-v1.md
