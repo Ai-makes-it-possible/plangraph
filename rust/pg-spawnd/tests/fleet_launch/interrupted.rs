@@ -221,13 +221,23 @@ fn interrupted(launcher: &Launcher, rust: bool, phase: &str) {
         fs::read_to_string(s.path("state/session-seq")).unwrap(),
         "1"
     );
-    if phase == "background" {
+    if phase == "background" || rust {
         assert!(!s.path("state/fleet-launch-ledger.jsonl").exists());
     } else {
         let started = ledger(&s, "ledger");
         assert_eq!(started.len(), 1);
         assert_eq!(started[0]["result"], "started");
         assert_eq!(started[0]["session_name"], "review-0001");
+    }
+    if rust {
+        // The native launcher registers before starting the child and publishes only after identity resolution.
+        let mut runs = fs::read_dir(s.path("xdg/plangraph/runs")).unwrap();
+        let path = runs.next().unwrap().unwrap().path().join("record.json");
+        assert!(runs.next().is_none());
+        let record: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(record["fleet_session_name"], "review-0001");
+        assert_eq!(record["status"], "running");
+        assert!(record.get("session_id").is_none());
     }
     for path in ["state/launch", "guard", "oom"] {
         assert!(
