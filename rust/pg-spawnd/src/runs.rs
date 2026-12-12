@@ -130,7 +130,11 @@ impl Runs {
         if started["status"] == "refused" {
             return Ok(started);
         }
-        wait(state, &run_id, wait_duration(args.get("wait_seconds")))
+        let timeout = wait_duration(args.get("wait_seconds"));
+        wait_until(state, &run_id, |record, elapsed| {
+            elapsed >= timeout
+                && (record["status"] != "queued" || elapsed >= Duration::from_secs(5))
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -349,7 +353,7 @@ impl Runs {
             .lock()
             .unwrap()
             .insert(job_id.to_owned(), run_id.to_owned());
-        Ok(json!({"run_id": run_id, "status": if dry { "dry_run" } else { "running" }}))
+        Ok(json!({"run_id": run_id, "status": if dry { "dry_run" } else { "queued" }}))
     }
 }
 pub(crate) fn allow_shas(
@@ -500,10 +504,19 @@ pub(crate) fn terminal(record: &Value) -> bool {
         .is_some_and(Status::is_terminal)
 }
 pub(crate) fn wait(state: &Path, id: &str, timeout: Duration) -> Result<Value, ToolError> {
+    wait_until(state, id, |_, elapsed| elapsed >= timeout)
+}
+
+/// Read the live record until it ends or the caller's wait condition is satisfied.
+fn wait_until(
+    state: &Path,
+    id: &str,
+    done: impl Fn(&Value, Duration) -> bool,
+) -> Result<Value, ToolError> {
     let began = Instant::now();
     loop {
         let record = crate::records::read_record(state, &json!(id))?;
-        if terminal(&record) || began.elapsed() >= timeout {
+        if terminal(&record) || done(&record, began.elapsed()) {
             return Ok(record);
         }
         std::thread::sleep(Duration::from_millis(20));
