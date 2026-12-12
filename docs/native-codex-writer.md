@@ -23,6 +23,9 @@ worktree. The writer, its resumed sessions and final gates all use that recorded
 PATH, including tools launched by gate scripts.
 
 ## Host preflight
+Base refresh reports `base_stale: no_origin_main` when the repository has no
+origin remote or origin advertises no main branch. An unreachable origin retains
+its Git transport error.
 
 Before a new Codex session, the target checks the client version and the
 unattended approval policy, then checks that a shell can run and Git can read

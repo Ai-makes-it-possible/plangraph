@@ -335,6 +335,7 @@ MCP `route`, `spawn`, `ps`, `result`, `status`, `cancel` (with `plangraph_agent_
 `card` and `prompt` in its schema; model_or_combo requires override_reason.
 Result/status/cancel accept `run_id`; legacy job-id operations remain available.
 MCP `spawn`, `status`, `result`, and `cancel` return receipts of at most 40 lines by default. A receipt includes the run ID, status, host, leg, reason, head, wait command, and record path when available. Pass `verbose: true` for the full record. The CLI returns full JSON. MCP `ps` lists all running and queued runs and the newest 20 ended runs, with `total` and `omitted` counts.
+Native status keeps the route plan out of its default receipt even when the saved plan is large.
 An implement brief that opens with the batch-writer skill uses it for the writer prompt. Generated batch briefs can also identify themselves with their Items and Run values sections.
 
 Run `plangraph host-run` from the orchestrator or a worker-placed run. Inside a Codex workspace-write sandbox, it exits before starting SSH because the sandbox remaps the owner of the system SSH configuration.
