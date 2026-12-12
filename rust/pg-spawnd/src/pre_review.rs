@@ -64,10 +64,7 @@ pub(crate) fn finding_lacks_entry_point(line: &str) -> bool {
     let Some((severity, tail)) = finding_head(line) else {
         return false;
     };
-    if !matches!(
-        severity,
-        "HIGH" | "MED" | "LOW" | "P1" | "P2" | "NEW-REQ" | "PROCESS"
-    ) {
+    if !finding_severity(severity) {
         return false;
     }
     let citation = tail
@@ -78,6 +75,18 @@ pub(crate) fn finding_lacks_entry_point(line: &str) -> bool {
             && !path.chars().any(char::is_whitespace)
             && line.parse::<usize>().is_ok_and(|line| line > 0)
     })
+}
+
+fn finding_severity(severity: &str) -> bool {
+    matches!(
+        severity,
+        "HIGH" | "MED" | "LOW" | "P1" | "P2" | "NEW-REQ" | "PROCESS"
+    )
+}
+
+/// Identify a finding line using the same severity syntax as entry-point validation.
+pub(crate) fn is_finding(line: &str) -> bool {
+    finding_head(line).is_some_and(|(severity, _)| finding_severity(severity))
 }
 
 fn finding_counts(directory: &Path) -> Result<[usize; 4], ToolError> {

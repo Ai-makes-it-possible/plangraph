@@ -1,11 +1,19 @@
 //! Validate and bind the native review verdict to its reviewed head.
+use pg_worker_core::review_split::unquoted_lines;
 use serde_json::{json, Value};
 
 /// Structured verdict of one review text bound to `head`: the last VERDICT line decides and
 /// must be canonical; a `HEAD: <sha>` line naming another head, or an ACCEPT that names no
 /// changed file, is `no_verdict`.
 pub(crate) fn review_verdict(text: &str, head: &str, paths: &[String]) -> Value {
-    let weak = |reason: &str| json!({"verdict":"no_verdict","status":"no_verdict","reason":reason,"head":head,"text":text});
+    let weak = |reason: &str| {
+        let mut result = json!({"verdict":"no_verdict","status":"no_verdict","reason":reason,"head":head,"text":text});
+        if let Some(finding) = unquoted_lines(text).find(|line| crate::pre_review::is_finding(line))
+        {
+            result["first_finding"] = json!(pg_worker_core::redact::redact(finding.trim()));
+        }
+        result
+    };
     let other_head = text.lines().any(|line| {
         line.trim()
             .strip_prefix("HEAD: ")
@@ -26,14 +34,29 @@ pub(crate) fn review_verdict(text: &str, head: &str, paths: &[String]) -> Value 
         "VERDICT: REQUEST_CHANGES" | "VERDICT: REJECT" => "REQUEST_CHANGES",
         _ => return weak("non-canonical verdict line"),
     };
-    if verdict == "ACCEPT" && !crate::review_artifacts::has_repository_evidence(text, paths) {
-        return weak("weak_verdict");
-    }
-    if pg_worker_core::review_split::unquoted_lines(text)
-        .any(crate::pre_review::finding_lacks_entry_point)
-    {
+    if unquoted_lines(text).any(crate::pre_review::finding_lacks_entry_point) {
         return weak("finding missing entry point");
+    }
+    let names_changed_path = if verdict == "ACCEPT" {
+        crate::review_artifacts::has_repository_evidence(text, paths)
+    } else {
+        unquoted_lines(text).any(|line| crate::review_citation::names_diff_file(line, paths))
+    };
+    if !names_changed_path {
+        return weak("weak_verdict");
     }
     let tested = crate::review_test_evidence::reported(text).is_some();
     json!({"verdict":verdict,"head":head,"text":text,"tested":tested})
+}
+
+/// Include the first finding from a refused result, including grouped reviews.
+pub(crate) fn weak_diagnostic(result: &Value) -> String {
+    let reason = result["reason"].as_str().unwrap_or("weak_verdict");
+    let finding = result["first_finding"].as_str().or_else(|| {
+        result["seats"]
+            .as_array()?
+            .iter()
+            .find_map(|seat| seat["first_finding"].as_str())
+    });
+    finding.map_or_else(|| reason.to_owned(), |line| format!("{reason}: {line}"))
 }

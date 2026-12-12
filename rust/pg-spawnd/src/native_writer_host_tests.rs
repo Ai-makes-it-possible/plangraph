@@ -252,10 +252,43 @@ fn stored_accept_with_changed_path_or_file_line_is_accepted() {
         let text = format!("FILES READ: {citation}\nFINDING none\nVERDICT: ACCEPT\n");
         let _ = &dir;
         assert_eq!(
-            review_verdict(&text, "aaaaaaaaaaaaaaaa", &["src/lib.rs".into()])["verdict"],
+            review_verdict(
+                &text,
+                "aaaaaaaaaaaaaaaa",
+                &["src/lib.rs".into(), "Makefile".into()]
+            )["verdict"],
             "ACCEPT"
         );
     }
+}
+
+/// A finding cites the reviewed diff even when the changed path has no extension.
+#[test]
+fn native_verdict_requires_a_changed_path_and_surfaces_the_first_weak_finding() {
+    let paths = ["router/bin/fleet-launch".to_owned()];
+    let cited = "MED router/bin/fleet-launch:320 - stale role - ENTRY POINT src/entry.rs:9";
+    let unrelated = "MED router/bin/unrelated:320 - stale role - ENTRY POINT src/entry.rs:9";
+    let verdict = |finding| {
+        review_verdict(
+            &format!("{finding}\nVERDICT: REQUEST_CHANGES\n"),
+            "head",
+            &paths,
+        )
+    };
+    assert_eq!(verdict(cited)["verdict"], "REQUEST_CHANGES");
+    let weak = verdict(unrelated);
+    assert_eq!(weak["verdict"], "no_verdict");
+    assert_eq!(weak["first_finding"], unrelated);
+    let accepted = "FILES READ: router/bin/fleet-launch:320\nVERDICT: ACCEPT";
+    assert_eq!(
+        review_verdict(accepted, "head", &paths)["verdict"],
+        "ACCEPT"
+    );
+    let outside = "FILES READ: src/entry.rs:9\nVERDICT: ACCEPT";
+    assert_eq!(
+        review_verdict(outside, "head", &paths)["verdict"],
+        "no_verdict"
+    );
 }
 
 #[test]
@@ -294,7 +327,8 @@ fn native_weak_review_exits_as_missing_verdict_without_running_gates() {
         }
         fn review(&mut self, head: &str, _: Option<&Value>) -> Result<Value, String> {
             Ok(
-                json!({"status":"no_verdict", "verdict":"no_verdict", "reason":"weak_verdict", "head":head}),
+                json!({"status":"no_verdict", "verdict":"no_verdict", "reason":"weak_verdict",
+                    "head":head, "first_finding":"MED unrelated:2 - fixture finding"}),
             )
         }
         fn gates(&mut self) -> Result<(), String> {
@@ -307,7 +341,11 @@ fn native_weak_review_exits_as_missing_verdict_without_running_gates() {
     let record = crate::native_writer::run(&mut Weak(false), json!({}), "brief");
     assert_eq!(record["exit_code"], 4);
     let reason = record["reason"].as_str().unwrap();
-    assert!(reason.starts_with("weak_verdict") && reason.ends_with(": weak_verdict"));
+    assert!(reason.starts_with("weak_verdict"));
+    assert!(
+        reason.ends_with(": weak_verdict: MED unrelated:2 - fixture finding"),
+        "{reason}"
+    );
     assert!(record["review"].is_null());
 }
 
@@ -598,7 +636,11 @@ print(json.dumps({'run_id': 'run-rv1', 'status': 'completed', 'host': 'fixture-w
         "stdout_tail":format!("HIGH src/lib.rs:1 - x - ENTRY POINT src/main.rs:1\nHEAD: {head}\nVERDICT: REQUEST_CHANGES\n")});
     let text = review_run_text(&state, &record).unwrap();
     assert_eq!(
-        review_verdict(&text, &head, &[])["verdict"],
+        review_verdict(
+            &text,
+            &head,
+            &crate::review_citation::diff_paths(&host.cwd, Some(&base), &head),
+        )["verdict"],
         "REQUEST_CHANGES"
     );
     fs::write(state.join("inline-seat"), "").unwrap();
