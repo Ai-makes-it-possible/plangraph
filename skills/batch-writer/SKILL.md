@@ -80,7 +80,7 @@ Use LSP for symbol navigation or `pg-ctx nav <symbol|path|key>` in Codex and agy
    yourself. If it refuses for a missing stamp, go back to step 7. If it reports that no
    leg answered or that the verdict was weak, run it again at once, at most 2 more
    times; then write `BLOCKED review <its last line>` and end.
-10. On REQUEST_CHANGES: fix every confirmed HIGH and MED finding with a test that fails
+10. On REQUEST_CHANGES, resume the same writer run. Fix every confirmed HIGH and MED finding with a test that fails
     without the fix, or refute it with evidence in the next prompt file (nothing to commit:
     see the section "Fix round"); commit; go back
     to step 7. Stop by the one stop rule of `rust/pg-spawnd/src/round_progress.rs`: when 3

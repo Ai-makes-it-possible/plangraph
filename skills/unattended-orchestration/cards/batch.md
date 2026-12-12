@@ -41,6 +41,7 @@ R-batch-07: Admit runs only with at least 5 GB free on `/` on every host; stop r
 R-batch-08: Place writers through spawner host admission and overflow using free RAM and disk, trying dell first; never use a host-local launcher.
   (why: a local launch left a free host idle; source: routing DECISIONS 7.1, plangraph:LE-PLAN-ORDER-WRITERS-BYPASS-HOST-PLACEMENT)
 R-batch-09: Combine heads with accepted keeper-bound spawner reviews and green fast gates using `tools/merge_batch.py build` and `push`.
+  Follow the [trial merge rule](../../phase-batch-orchestration/SKILL.md#checkpoint) before landing.
   Record every part's run id with `review --run-id` before `go-req` and `land`.
   Run one full CI at the batch head and one review of the merge delta (remerge-diff) before `land`.
   Single-PR exceptions require the exact token in the GO row: `EXCEPTION:main-red-fix` (main red, merger's own fix),
@@ -59,7 +60,7 @@ R-batch-12: After merge, close merged items with GO and review evidence; sweep t
 
 R-batch-16: Facts first: the brief carries the measured cause, the done criteria and the files; an unknown cause gets a short research run before the writer, never inside it.
   (why: writers that researched causes themselves spent most of their tokens on it; source: 2026-12-05 Opus package runs, measured briefs)
-R-batch-17: One independent review per PR head; the owner fixes every finding in one round; the re-review reads only the fix commits; a rebase with an unchanged patch keeps its review.
+R-batch-17: Follow the [batch seat and delta rules](../../review/SKILL.md#later-rounds). Fix every finding in one round; a rebase with an unchanged patch keeps its review.
   (why: 509 of 1419 reviews were repeats of failed or stale ones; source: plangraph PR #1349, D-7171, plangraph:EVIDENCE-SURVIVES-CLEAN-REBASE)
 R-batch-18: The writer finishes the package, has its head reviewed through REVIEW_CMD, fixes the findings, then runs the affected tests and lints on a connected host and reports;
   the report quotes the summary lines. The full suite runs once per train.
@@ -72,6 +73,9 @@ R-batch-21: Land on a fixed rhythm: one train when 3 to 5 heads are accepted, or
   The product builds it (`tools/merge_batch.py`, `plangraph wait ci`) and `plangraph land-train finish --apply` closes it in one step.
   Claim a package once at its start; no keeper ceremony in between.
   (why: trains assembled by hand waited hours on finished CI; source: plangraph PR #1355, LANDING-RHYTHM item)
+
+R-batch-22: Use one clone per batch and remove it before reporting. (why: abandoned clones fill the host disk; source: D-7024)
+R-batch-23: Check the whole class before briefing a task that names a single case. (why: sibling cases need the same fix; source: D-7024)
 
 ## Port to code
 

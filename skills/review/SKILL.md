@@ -113,7 +113,8 @@ not check.
 
 ### Later rounds
 
-Round 1 reviews the whole range BASE..HEAD. A later round (your session is resumed, or
+Use one routed review seat per batch and size the brief to the diff. Skip agent-tool review while the route serves.
+Round 1 reviews the whole range BASE..HEAD. Resume the seat for one re-review of the delta per fix round (or
 the prompt lists the earlier findings with the writer's answers) reviews what changed
 since the head you reviewed before, and whether each earlier HIGH or MED finding is
 fixed or validly refuted. Do not reopen a refuted finding without new evidence.
