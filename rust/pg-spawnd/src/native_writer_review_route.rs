@@ -3,9 +3,15 @@ use super::Host;
 use serde_json::{json, Value};
 use std::{path::Path, process::Command};
 
+pub(super) enum ReviewPreflight {
+    Proceed(String),
+    Deferred(Value),
+}
+
 impl Host {
     /// A structured empty route is eligible for deferral. Command and admission
-    /// failures still enter the normal no-verdict retry path.
+    /// failures still enter the normal no-verdict retry path. A viable route
+    /// supplies its summary to the prompt for the exact head.
     pub(super) fn review_preflight(
         &self,
         command: &mut Command,
@@ -13,7 +19,7 @@ impl Host {
         card: &Value,
         families: &[String],
         head: &str,
-    ) -> Result<Option<Value>, String> {
+    ) -> Result<ReviewPreflight, String> {
         let output = super::output(
             command
                 .args(&self.review_cli[1..])
@@ -37,14 +43,29 @@ impl Host {
         let legs = plan["legs"]
             .as_array()
             .ok_or("review route preview did not report legs")?;
-        if !legs.is_empty() || plan["placement"]["overflow_remote"] == true {
-            return Ok(None);
+        if !legs.is_empty() {
+            let ids: Vec<_> = legs
+                .iter()
+                .filter_map(|leg| leg["id"].as_str())
+                .filter(|id| pg_worker_core::turn_budget::safe_name(id))
+                .collect();
+            let summary = if ids.len() == legs.len() {
+                format!("eligible legs: {}", ids.join(", "))
+            } else {
+                format!("{} eligible review leg(s)", legs.len())
+            };
+            return Ok(ReviewPreflight::Proceed(summary));
+        }
+        if plan["placement"]["overflow_remote"] == true {
+            return Ok(ReviewPreflight::Proceed(
+                "remote placement available".into(),
+            ));
         }
         let causes = plan["skipped"]
             .as_array()
             .filter(|causes| !causes.is_empty())
             .ok_or("empty review route has no per-leg causes")?;
-        Ok(Some(
+        Ok(ReviewPreflight::Deferred(
             json!({"status":"deferred_to_batch_seat","head":head,"causes":causes}),
         ))
     }

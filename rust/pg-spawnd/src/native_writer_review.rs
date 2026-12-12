@@ -351,7 +351,7 @@ impl Host {
             Some((prev, text)) => prompt.push_str(&format!("The previous review judged head {prev}. Review the whole change {base}..{head} from the recorded destination and check that every earlier HIGH and MED finding is fixed or refuted with evidence.\n----- previous review -----\n{text}\n----- end of previous review -----\n")),
             None => prompt.push_str(&format!("The diff is base {base}..head {head}.\n")),
         }
-        prompt.push_str(&format!("{REVIEW_OUTPUT_SECTION}Name each finding as file:line and end it with ` - ENTRY POINT path:line` naming the caller or command that triggers the defect. Include one TEST-GAMING: line and a FILES READ: line using the seat's required formats. End with the line HEAD: {head} and then the line VERDICT: ACCEPT or VERDICT: REQUEST_CHANGES.\n"));
+        prompt.push_str(&format!("{REVIEW_OUTPUT_SECTION}For HIGH, MED, LOW, NEW-REQ and PROCESS findings, cite file:line and end with ` - ENTRY POINT path:line` naming the triggering caller or command. For EVIDENCE lines, name the deploy step, criterion, proof and owner. Include one TEST-GAMING: line and a FILES READ: line using the seat's required formats. End with the line HEAD: {head} and then the line VERDICT: ACCEPT or VERDICT: REQUEST_CHANGES.\n"));
         Ok(prompt)
     }
     /// One review run through the spawner, role review with every writer family of the range excluded,
@@ -456,17 +456,21 @@ impl Host {
             }
             command
         };
-        if self.review_override.is_none() {
-            if let Some(deferred) = self.review_preflight(
+        use super::review_route::ReviewPreflight;
+        let preview = if self.review_override.is_none() {
+            match self.review_preflight(
                 &mut review_command(self),
                 &self.repo,
                 &card,
                 &families,
                 head,
             )? {
-                return Ok(deferred);
+                ReviewPreflight::Deferred(result) => return Ok(result),
+                ReviewPreflight::Proceed(summary) => Some(summary),
             }
-        }
+        } else {
+            None
+        };
         // Fixed prefix, the review skill as rules and the item context of the versioned
         // review brief, from the one renderer; the context carries the actual evidence.
         let mut context = self.brief_context(base, head);
@@ -475,8 +479,11 @@ impl Host {
             "writer_status_path": writer.get("writer_status_path"),
             "writer_slices_path": writer.get("writer_slices_path"),
         });
-        let versioned =
+        let mut versioned =
             pg_worker_core::writer_families::render_review_brief(&context, "", &trusted_python)?;
+        if let Some(preview) = preview {
+            versioned.push_str(&format!("\nReview route dry run: {preview}\n"));
+        }
         let prompt =
             self.review_prompt((base, diff_base), head, prev, &families, &versioned, &skill)?;
         let prompt_path = self.reviews.join(format!("review-{tag}.prompt.txt"));

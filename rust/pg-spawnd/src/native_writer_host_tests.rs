@@ -575,9 +575,13 @@ print(json.dumps({'run_id': 'run-rv1', 'status': 'completed', 'host': 'fixture-w
     assert_eq!(review["verdict"], "ACCEPT", "{review}");
     assert_eq!(review["head"], head.as_str());
     assert_eq!(review["run_id"], "run-rv1");
-    assert!(
-        super::review_tests::saved_prompt(&host, &head, 1).contains("\nwriter status: missing\n")
-    );
+    let prompt = super::review_tests::saved_prompt(&host, &head, 1);
+    assert!(prompt.contains("\nwriter status: missing\n"));
+    assert!(prompt.contains("Review route dry run: eligible legs: agy-gemini-4-hydrogen-high"));
+    assert!(prompt.contains(&format!(
+        "fast checks (exact head): {}",
+        host.stamp(&head).unwrap().with_extension("log").display(),
+    )));
     assert_eq!(review["leg"], "agy-gemini-4-hydrogen-high");
     assert_eq!(review["harness"], "agy");
     assert_eq!(review["host"], "fixture-worker");

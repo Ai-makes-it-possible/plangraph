@@ -4,6 +4,7 @@ use crate::errors::ToolError;
 use serde_json::{json, Value};
 use std::{io::Read, path::Path};
 
+/// Validate the bound verdict and count confirmed code and test blockers.
 pub(crate) fn summarize(
     value: &Value,
     run: &str,
@@ -25,7 +26,7 @@ pub(crate) fn summarize(
     for finding in findings {
         let severity = finding["severity"].as_str().ok_or_else(invalid)?;
         let confirmed = finding["confirmed"].as_bool().ok_or_else(invalid)?;
-        if !matches!(severity, "HIGH" | "MED" | "LOW")
+        if !matches!(severity, "HIGH" | "MED" | "LOW" | "EVIDENCE")
             || finding["text"].as_str().is_none_or(|s| s.trim().is_empty())
             || finding.get("clear_fix").is_some_and(|v| !v.is_boolean())
         {
@@ -61,4 +62,31 @@ pub(crate) fn read_json(path: &Path) -> Result<Value, ToolError> {
         Ok(serde_json::from_slice(&bytes)?)
     };
     read().map_err(|_| refused("round_verdict_invalid"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn evidence_only_accept_has_zero_writer_blockers() {
+        let verdict = json!({
+            "writer_run_id": "run-one", "item_key": "p:I", "pr": null,
+            "verdict": "ACCEPT",
+            "findings": [{
+                "severity": "EVIDENCE", "confirmed": true,
+                "text": "Deployment smoke receipt due from the orchestrator"
+            }]
+        });
+        let summary = summarize(&verdict, "run-one", "p:I", &Value::Null)
+            .ok()
+            .expect("accept a review with deployment follow-up");
+        assert_eq!(summary["confirmed_blockers"], 0);
+        assert_eq!(summary["narrow_fix_eligible"], false);
+        assert_eq!(summary["verdict"], verdict);
+
+        let mut with_med = verdict;
+        with_med["findings"][0]["severity"] = json!("MED");
+        assert!(summarize(&with_med, "run-one", "p:I", &Value::Null).is_err());
+    }
 }

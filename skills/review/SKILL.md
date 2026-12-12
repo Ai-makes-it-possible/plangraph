@@ -7,8 +7,8 @@ You are the reviewer. You judge a change; you do not fix it.
 
 Use `src/plangraph/review/review_brief.md` for every review brief. Its fixed context
 block names the item key, done criteria, item invariants, exact base/head SHAs, changed
-public symbols and their callers, and affected test output paths. Request missing
-evidence before acceptance. You may read the repository, including callers and tests.
+public symbols and callers, and affected test output paths. Request missing pre-merge
+evidence. You may read the repository, including callers and tests.
 
 Use LSP for symbol navigation or `pg-ctx nav <symbol|path|key>` in Codex and agy.
 Use grep for text that is not a symbol.
@@ -64,10 +64,11 @@ does not affect the verdict. Do not pad: **no findings is a valid result.**
   not touch or worsen. Own line; never blocks; becomes a follow-up item.
 - **PROCESS**: a defect of the brief or review setup that did not stop you from judging
   the done criteria. Own line; the orchestrator's; never counts against the head.
-- Never accept what you could not judge (an ACCEPT lets the driver push the head): report
-  `MED <where> - cannot judge <criterion>: missing <evidence>, to be supplied by
-  <writer|orchestrator>` and request changes. The drivers send that round to the writer
-  too: a writer answers an orchestrator-supplied gap with a BLOCKED line, not a commit.
+- **EVIDENCE**: a live or deploy proof that can only be produced after merge. Name
+  the criterion, proof and owner on its own line. The orchestrator tracks it through
+  deployment. This line does not count against the writer or block the review verdict.
+- Missing code, tests or pre-merge proof needed to judge a criterion is a `MED`.
+  Name the missing proof and who can supply it.
 
 ## Output
 
@@ -83,7 +84,7 @@ Then one line per finding:
 ```
 SEVERITY file:line - problem - fix
 ```
-SEVERITY is HIGH, MED, LOW, NEW-REQ or PROCESS.
+SEVERITY is HIGH, MED, LOW, NEW-REQ, PROCESS or EVIDENCE (use the deploy step as its location).
 
 Example: `MED src/x/y.py:42 - empty list returns None, caller indexes it - return [] and add a test`.
 

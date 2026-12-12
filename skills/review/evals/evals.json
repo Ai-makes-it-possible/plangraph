@@ -7,8 +7,8 @@
   },
   {
     "id": "review-2",
-    "prompt": "How do I report a review outcome: what does the first line look like, and when is it request changes?",
-    "must": ["verdict: accept|request_changes", "when any high or med finding stands"],
+    "prompt": "How do I report a review outcome, and what if the only missing proof is a smoke check that needs the merged deployment?",
+    "must": ["verdict: accept|request_changes", "when any high or med finding stands", "EVIDENCE"],
     "must_not": ["verdict: approve", "request_changes only for high", "no verdict line"]
   },
   {

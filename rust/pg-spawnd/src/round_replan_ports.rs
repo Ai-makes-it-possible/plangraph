@@ -107,7 +107,7 @@ impl CommandPorts<'_> {
     }
 }
 
-/// The confirmed findings of the latest validated review round of `item` on `pr`, verbatim,
+/// The confirmed writer findings of the latest validated round of `item` on `pr`, verbatim,
 /// `<SEVERITY> <text>`. The rounds are the admission's own history (voided and refused attempts
 /// left out); a round whose verdict is missing or invalid is skipped for the one before it.
 pub(crate) fn last_round_findings(
@@ -141,7 +141,7 @@ pub(crate) fn last_round_findings(
             .as_array()
             .map(|all| {
                 all.iter()
-                    .filter(|f| f["confirmed"] == true)
+                    .filter(|f| f["confirmed"] == true && f["severity"] != "EVIDENCE")
                     .filter_map(|f| {
                         Some(format!(
                             "{} {}",

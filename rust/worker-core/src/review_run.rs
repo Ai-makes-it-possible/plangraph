@@ -32,6 +32,7 @@ pub fn read_live_log(path: &Path) -> io::Result<Option<String>> {
     Ok((text.len() as u64 <= MAX_REVIEW_LOG_BYTES).then_some(text))
 }
 
+/// Report the rendered verdict and its findings and deployment evidence.
 /// A saved tail can diagnose a lost verdict but cannot override a rendered response.
 pub fn report(record: &Value, answer: Option<&str>) -> Result<Value, String> {
     let id = record["run_id"].as_str().unwrap_or("unknown run");
@@ -53,7 +54,7 @@ pub fn report(record: &Value, answer: Option<&str>) -> Result<Value, String> {
         .filter(|line| {
             matches!(
                 line.split_whitespace().next(),
-                Some("HIGH" | "MED" | "LOW" | "NEW-REQ" | "PROCESS")
+                Some("HIGH" | "MED" | "LOW" | "NEW-REQ" | "PROCESS" | "EVIDENCE")
             )
         })
         .map(crate::redact::redact)
@@ -76,4 +77,18 @@ pub fn inspect(state: &Path, id: &str) -> Result<Value, String> {
     let raw = read_live_log(&directory.join("live.log")).ok().flatten();
     let answer = raw.as_deref().and_then(|raw| render_review(&record, raw));
     report(&record, answer.as_deref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn report_preserves_evidence_follow_up_with_accept() {
+        let evidence = "EVIDENCE deploy - orchestrator supplies the live smoke receipt";
+        let answer = format!("{evidence}\nVERDICT: ACCEPT\n");
+        let result = report(&json!({"run_id":"fixture"}), Some(&answer)).unwrap();
+        assert_eq!(result["verdict"], "PASS");
+        assert_eq!(result["findings"], json!([evidence]));
+    }
 }

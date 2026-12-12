@@ -41,8 +41,9 @@ returned writer run ID and recorded item. Here is an example.
 Use `pr: null` for a fix without a PR. A batch can attach a PR after earlier
 PR-less rounds. Each verdict must match its run, member, and recorded PR.
 The orchestrator confirms findings, and admission counts only confirmed HIGH
-and MED entries. The snapshot keeps LOW and unconfirmed findings verbatim as
-well. Each finding needs nonempty text and a boolean `confirmed`. Use
+and MED entries. The snapshot also keeps LOW and unconfirmed findings and
+`EVIDENCE` entries for proof the orchestrator supplies after deployment.
+Each entry needs nonempty text and a boolean `confirmed`. Use
 `clear_fix: true` to mark a clear fix. An `ACCEPT` verdict requires zero
 confirmed blockers and stops further review-driven fixes.
 

@@ -99,8 +99,11 @@ The writer keeps its inherited target for preflight. The worker releases the
 directory at review teardown. `PLANGRAPH_NATIVE_REVIEW_CLI`, a JSON argv array, replaces
 `python3 -m plangraph.spawner.cli`. The review prompt uses the versioned review
 brief and includes the writer's done criteria and invariants, both SHAs, changed
-public symbols and their first callers, the writer session log and any test evidence
-already available for the exact head. The completed run's
+public symbols and their first callers, the route dry-run summary when routing
+was previewed, and test output paths for the exact head. Reviewers report proof
+that requires a merged deployment on an `EVIDENCE` line for the orchestrator.
+These lines are kept in review reports and excluded from writer round counts.
+The completed run's
 receipt binds the worker host and head and carries the item key when one is
 available. The local verdict drives the writer before CI evidence exists.
 The review's `verdict.json` records the host, head and item key alongside the
