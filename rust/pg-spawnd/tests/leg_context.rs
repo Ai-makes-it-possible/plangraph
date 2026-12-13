@@ -182,3 +182,137 @@ fn research_route_refusal_preserves_per_leg_skips_in_json() {
         .join("\n");
     assert_eq!(refusal, error);
 }
+
+/// Exercise writer admission with each primary serving, both limited, and every leg limited.
+#[test]
+fn default_writer_route_admits_claude_only_after_both_primary_providers_stop() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = test_python::command()
+        .current_dir(&root)
+        .env(
+            "PLANGRAPH_ROUTE_POLICY",
+            root.join("src/plangraph/planner/route_policy.json"),
+        )
+        .env_remove("META_API_KEY")
+        .args([
+            "-c",
+            r#"
+import json
+from plangraph.planner.legs import DEFAULT_LEGS, WRITER_ORDER
+from plangraph.planner.routing import plan_spawn
+
+def route(limited, *, hard=False):
+    def read(model, **scope):
+        return {'state': 'limited', 'evidence': {'status': 429}} if limited(model) else {
+            'state': 'available', 'evidence': None}
+    return [leg.id for leg in plan_spawn(
+        {'estimate_tokens': 100, 'hard': hard}, role='implement', leg_reader=read,
+        catalog_rows=(), installed=lambda _: True).legs]
+
+sol = 'cx-gpt-6.2-sol-medium'
+hydrogen = 'agy:gemini-4-hydrogen'
+print(json.dumps({
+    'order': WRITER_ORDER,
+    'implement': [leg.id for leg in DEFAULT_LEGS if 'implement' in leg.roles],
+    'registry': [leg.id for leg in DEFAULT_LEGS],
+    'default': route(lambda _: False),
+    'sol_limited': route(lambda leg: leg == sol),
+    'hydrogen_limited': route(lambda leg: leg == hydrogen),
+    'primaries_limited': route(lambda leg: leg in (sol, hydrogen)),
+    'hard': route(lambda leg: leg in (sol, hydrogen), hard=True),
+    'all_limited': route(lambda _: True),
+}))
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let ids = |key: &str| -> Vec<&str> {
+        result[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| id.as_str().unwrap())
+            .collect()
+    };
+    let primary = "cx-gpt-6.2-sol-medium";
+    let fallback = [
+        "agy-claude-sonnet-5-5-high",
+        "agy-claude-opus-5-5-high",
+        "claude-sonnet-5-5-xhigh",
+        "claude-sonnet-5-5-high",
+    ];
+    let remaining = [
+        "cx-gpt-6.2-astra",
+        "agy-gemini-4-hydrogen-high",
+        "opencode-deepseek-v4.1-flash-free",
+        "opencode-go-deepseek-v4-flash",
+        "opencode-go-muse-ember",
+    ];
+    assert_eq!(
+        ids("order"),
+        [&[primary][..], fallback.as_slice(), remaining.as_slice()].concat()
+    );
+    assert_eq!(
+        ids("implement"),
+        [
+            "opencode-deepseek-v4.1-flash-free",
+            "opencode-glm-5.3-flash-free",
+            "openrouter-free",
+            primary,
+            remaining[0],
+            remaining[1],
+            "opencode-flint-40b-free",
+            "opencode-big-pickle",
+            "mimo-v2.6-flash",
+            "mimo-v2.6-pro",
+            "omniroute-deepseek-flash",
+            "omniroute-muse-spark",
+            "opencode-go-beam-free",
+            "opencode-go-glm-5.3-flash",
+            remaining[3],
+            remaining[4],
+            "opencode-meta-muse-ember",
+            "deepseek",
+        ]
+    );
+    for leg in [
+        "deepseek",
+        "openrouter-free",
+        "mimo-v2.6-pro",
+        "opencode-go-subq-savant",
+    ] {
+        assert!(ids("registry").contains(&leg));
+    }
+    for stage in ["default", "sol_limited", "hydrogen_limited"] {
+        assert!(ids(stage).iter().all(|leg| !fallback.contains(leg)));
+    }
+    assert_eq!(
+        ids("default"),
+        [
+            &[primary][..],
+            &remaining,
+            &[
+                "openrouter-free",
+                "mimo-v2.6-flash",
+                "mimo-v2.6-pro",
+                "omniroute-deepseek-flash",
+                "omniroute-muse-spark",
+                "deepseek",
+            ]
+        ]
+        .concat()
+    );
+    assert_eq!(
+        ids("primaries_limited")[..3],
+        [fallback[0], fallback[1], fallback[3]]
+    );
+    assert!(!ids("primaries_limited").contains(&fallback[2]));
+    assert_eq!(ids("hard")[..4], fallback);
+    assert!(ids("all_limited").is_empty());
+}
