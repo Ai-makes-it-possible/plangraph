@@ -127,7 +127,13 @@ fn shared_python_helper_stages_the_configured_cargo_artifact() {
     let release = target.join("release");
     std::fs::create_dir(&target).unwrap();
     std::fs::create_dir(&release).unwrap();
-    std::fs::write(release.join("pg-spawnd"), b"runner artifact").unwrap();
+    let artifacts = [
+        ("pg-spawnd", b"spawner artifact".as_slice()),
+        ("plangraph", b"keeper CLI artifact".as_slice()),
+    ];
+    for (binary, contents) in artifacts {
+        std::fs::write(release.join(binary), contents).unwrap();
+    }
 
     let output = std::process::Command::new("bash")
         .args(["-c", &stage.expect("helper artifact staging step")])
@@ -142,10 +148,9 @@ fn shared_python_helper_stages_the_configured_cargo_artifact() {
         String::from_utf8_lossy(&output.stderr)
     );
     let staged = temp.path().join("fleet-helper");
-    assert_eq!(
-        std::fs::read(staged.join("pg-spawnd")).unwrap(),
-        b"runner artifact"
-    );
+    for (binary, contents) in artifacts {
+        assert_eq!(std::fs::read(staged.join(binary)).unwrap(), contents);
+    }
     let tree = std::process::Command::new("git")
         .args(["rev-parse", "HEAD^{tree}"])
         .current_dir(root)
