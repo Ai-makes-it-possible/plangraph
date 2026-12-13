@@ -29,5 +29,39 @@
       "window_class": "128k",
       "heldout_check": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --lib"
     }
+  },
+  "spec_facts": {
+    "scope_exclusions": [
+      "No broader write authority, unrelated session change, live tool launch, host installation or cutover. b153/b183 retain their existing ownership."
+    ],
+    "scope": [
+      "Use the existing CLI dispatch and native session path in `rust/pg-spawnd/src/{cli.rs,main.rs,native_writer_commands.rs,native_writer_session.rs}`, the bounded remote-resume adapter at `rust/pg-spawnd/src/native_writer_remote_resume.rs`, existing Python forwarding/receipt paths in `src/plangraph/spawner/{cli.py,remote_ps.py}`, Rust fixtures `rust/pg-spawnd/tests/{native_writer.rs,native_resume_route.rs,native_writer_fixture/codex.rs}`, and the item's changelog. Rebase against the base named above and reduce the write set to observed gaps. Use native writer's existing workspace-write roots for the already-admitted worktree metadata only."
+    ],
+    "decisions": [
+      "D1. The existing prerequisite LE-NATIVE-WRITER-FIX-ROUND-RESUME-HAS-NO-TOOL is complete. The current run record defines the resumed session, admitted worktree and host."
+    ],
+    "open_approvals": [],
+    "verification": [
+      {
+        "label": "Tests",
+        "parts": [
+          {
+            "text": "Fake Codex performs a second commit in the original session/host; a fixture verifies the existing allowed metadata root; wrong pin fails closed; lost refresh cannot surface the previous round's head or exit. Use "
+          },
+          {
+            "command": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test native_writer"
+          },
+          {
+            "text": ", "
+          },
+          {
+            "command": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test native_resume_route"
+          },
+          {
+            "text": ", and existing forwarding receipt tests in Linux and Windows as applicable. No remote resume of an actual writer during development."
+          }
+        ]
+      }
+    ]
   }
 }

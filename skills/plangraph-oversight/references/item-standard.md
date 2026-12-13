@@ -15,6 +15,9 @@ Search the whole keeper (open, done, cancelled) for the failure, not only for it
 
 ## What it holds
 
+Use the [keeper-item skill](../../keeper-item/SKILL.md) to choose the spec depth. The full
+field list below applies to complex items.
+
 `Why:` and `How:` are the keeper's own labels; the other fields are labelled lines under `How:`.
 
 | Field | Content |
