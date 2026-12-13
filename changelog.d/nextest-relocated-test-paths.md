@@ -1,0 +1,1 @@
+- Resolve shared Rust fixture paths at run time so tests extracted by nextest use the relocated checkout and test binaries.

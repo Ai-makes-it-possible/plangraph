@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+#[path = "../../test_support/cargo_paths.rs"]
+mod cargo_paths;
 #[path = "common/spawnd_env.rs"]
 mod spawnd_env;
 
@@ -80,7 +82,7 @@ fn service_argv() -> impl Iterator<Item = &'static str> {
 }
 
 fn manager_python(python: &str, home: &Path, path: &str) -> Command {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = spawnd_env::checkout();
     let mut command = Command::new(python);
     command
         .current_dir(home)

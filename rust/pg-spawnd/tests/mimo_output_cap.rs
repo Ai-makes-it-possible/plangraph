@@ -9,13 +9,14 @@ mod spawnd_env;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::process::Stdio;
+use test_python::cargo_paths;
 
 const PACKAGE: &str = "@opencode/ai/providers/openai-compatible";
 const FLASH: &str = "mimo/mimo-v2.6-flash";
 const PRO: &str = "mimo/mimo-v2.6-pro";
 
 fn python(body: &str, input: Value) -> Value {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = spawnd_env::checkout();
     let home = tempfile::tempdir().unwrap();
     let mut command = test_python::command();
     command
@@ -458,7 +459,7 @@ print(json.dumps(result))
 
 #[test]
 fn mimo_cards_and_launches_carry_reasoning_cap_below_output_limit() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = spawnd_env::checkout();
     let providers: Value = serde_json::from_str(
         &std::fs::read_to_string(root.join("configuration/opencode/providers.json")).unwrap(),
     )

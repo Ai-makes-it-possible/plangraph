@@ -1,8 +1,12 @@
 use std::{env, path::Path, process::Command};
 
+#[path = "cargo_paths.rs"]
+pub(crate) mod cargo_paths;
+
 /// Pick the checkout's venv or a system Python and replace inherited Python settings.
 pub fn command() -> Command {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let manifest = cargo_paths::cargo_path!("CARGO_MANIFEST_DIR");
+    let root = manifest
         .ancestors()
         .find(|dir| dir.join("src/plangraph").is_dir())
         .expect("crate must belong to a plangraph checkout");
