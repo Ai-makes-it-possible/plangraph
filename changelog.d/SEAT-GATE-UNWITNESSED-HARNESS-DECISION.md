@@ -1,1 +1,1 @@
-Native review groups count eligible unwitnessed seats, record their witness status, and report when served family or model evidence identifies self-review.
+Native review groups require distinct reviewer families, record unwitnessed seats counted by assignment, and report when served family or model evidence identifies self-review.

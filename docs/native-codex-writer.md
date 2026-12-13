@@ -65,12 +65,14 @@ without a worker registry entry if the host has enough disk and RAM and its
 placement policy allows worker runs. The diff card binds the exact commits.
 
 An automatic review group checks assigned families against the full writer-family set.
+A group needs distinct reviewer families. Each seat counts by its witnessed
+served family when available and by its assignment otherwise.
 A completed seat with no served-family witness can count on its eligible assignment,
 and the review result and round record carry `witness_kind: unwitnessed`. If either
 the witnessed served family or the observed model belongs to a writer family, the
 worker reports which evidence caused the refusal. When the served family differs
-from the assignment and is outside the writer-family set, the round records both
-families in `family_note`.
+from the assignment and is outside the writer-family set, the verdict and round
+history record both families in the seat's `family_note`.
 
 The review worker owns the checkout and its Cargo target under one disposable run directory.
 The writer keeps its inherited target for preflight. The worker releases the
