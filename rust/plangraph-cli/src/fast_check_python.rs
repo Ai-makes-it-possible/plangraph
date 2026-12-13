@@ -28,7 +28,7 @@ fn main_worktree(root: &Path) -> Option<PathBuf> {
     Some(PathBuf::from(std::str::from_utf8(row).ok()?))
 }
 
-/// Choose an interpreter that can run pytest in isolation, and identify attempted locations on failure.
+/// Choose an interpreter that can run pytest's version command in isolation and identify attempted locations on failure.
 pub(super) fn resolve(root: &Path) -> super::Result<PathBuf> {
     let path = env::var_os("PATH").unwrap_or_default();
     let name = if cfg!(windows) {

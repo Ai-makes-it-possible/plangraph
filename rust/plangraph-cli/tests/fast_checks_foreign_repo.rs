@@ -322,7 +322,7 @@ fn an_owned_run_finds_the_main_checkout_pytest() {
     );
     write_executable(
         virtualenv.join("python"),
-        "#!/bin/sh\ncase \"$*\" in '-I -m pytest --version -c /dev/null --noconftest'|tools/affected_tests.py*) echo 'venv-selected-pytest';; *) exit 1;; esac\n",
+        "#!/bin/sh\ncase \"$*\" in '-I -m pytest --version -c /dev/null --noconftest') exit 0;; tools/affected_tests.py*) echo 'venv-selected-pytest';; *) exit 1;; esac\n",
     );
     let found = launch.output().unwrap();
     assert_exit(&found, 0);
