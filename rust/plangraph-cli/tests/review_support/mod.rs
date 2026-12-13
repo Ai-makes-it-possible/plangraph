@@ -125,7 +125,7 @@ SEAT_LEG = "opencode-go-muse-ember" if PAIR else "mimo-v2.6-pro"
 SECOND_FAMILY = "deepseek" if MODE == "split_pair_capped" else "subq"
 SECOND_LEG = "opencode-go-deepseek-v4-flash" if MODE == "split_pair_capped" else "opencode-go-subq-savant"
 with LOG.open("a", encoding="utf-8") as fh:
-    fh.write(json.dumps({{"verb": verb, "writer_families": opts["writer_family"], "seat_family": SEAT_FAMILY, "diff_ref": card.get("diff_ref"), "item": card.get("item"), "item_keys": card.get("item_keys"), "cwd": opts.get("cwd"), "review_workspace": card.get("review_workspace"), "repository_review_required": card.get("repository_review_required"), "seats_requested": opts.get("seats", False)}}) + "\n")
+    fh.write(json.dumps({{"verb": verb, "writer_families": opts["writer_family"], "seat_family": SEAT_FAMILY, "diff_ref": card.get("diff_ref"), "item": card.get("item"), "item_keys": card.get("item_keys"), "cwd": opts.get("cwd"), "review_workspace": card.get("review_workspace"), "repository_review_required": card.get("repository_review_required"), "required_review_pair": card.get("required_review_pair"), "seats_requested": opts.get("seats", False)}}) + "\n")
 
 if verb == "route":
     # Budget for the review contract and one small patch while still forcing multiple patches to split.
@@ -222,7 +222,7 @@ while not (run / "release").exists() and time.monotonic() < deadline:
     if MODE == "retry_auth" and not opts.get("leg"):
         rec.update(status="failed", exit_code=1, reason="auth_required", host="fixture-worker", stdout_tail="")
     (run_dir / "record.json").write_text(json.dumps(rec), encoding="utf-8")
-    if (PAIR or MODE == "seats_envelope") and opts.get("seats"):
+    if (PAIR or MODE in ("seats_envelope", "fenced_pass", "split_pass")) and opts.get("seats"):
         seats = [rec]
         if MODE != "split_pair_missing":
             second_dir = runs / ("run-" + uuid.uuid4().hex)

@@ -65,6 +65,7 @@ pub fn usage() -> &'static str {
     "usage: plangraph review --repo <path> --head <sha> [--base origin/main] [--item <key>]... [--exclude-family FAMILY]... [--focus <file>] [--approval <path>] [--state <path>] [--wait <secs>] [--no-fetch] [--dry-run] [--seats]\n       plangraph review --report [--state <path>] [--head <sha>]"
 }
 
+/// Parse review options. Item-bound reviews must produce the required GO seats.
 pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
     if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
         return Ok(None);
@@ -128,6 +129,7 @@ pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
     let head = head.ok_or_else(|| format!("--head is required\n{}", usage()))?;
     let repo = repo.unwrap_or_else(|| PathBuf::from("."));
     let items = part_items(items)?;
+    let seats = seats || !items.is_empty();
     Ok(Some(ReviewArgs {
         repo,
         head,
