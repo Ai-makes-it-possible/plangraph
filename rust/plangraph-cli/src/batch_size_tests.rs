@@ -365,3 +365,6 @@ fn unqualified_design_refs_require_the_items_project_root() {
         .insert("demo".into(), root.path().to_path_buf());
     assert!(brief(&input, &plan).unwrap().contains(design));
 }
+
+#[path = "batch_spec_facts_tests.rs"]
+mod spec_facts;

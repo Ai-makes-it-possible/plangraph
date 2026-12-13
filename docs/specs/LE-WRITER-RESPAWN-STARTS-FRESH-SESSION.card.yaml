@@ -29,5 +29,33 @@
       "window_class": "128k",
       "heldout_check": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --lib"
     }
+  },
+  "spec_facts": {
+    "scope_exclusions": [
+      "No launcher cutover, real session restart, Claude run or unit change. Record the live witness only after the current owning keys and a separate DEPLOY authorization."
+    ],
+    "scope": [
+      "`rust/pg-spawnd/src/session/{mod.rs,remote.rs,request.rs,placement.rs,tests.rs}`, launcher fixtures `rust/pg-spawnd/tests/fleet_launch/{remote.rs,resume.rs,sandbox.rs}` and `rust/pg-spawnd/tests/fleet_launch_parity.rs`, plus its changelog. Joint b181 documentation, if a behavior statement changes, belongs in `docs/SPAWNER.md` and `docs/native-codex-writer.md`."
+    ],
+    "decisions": [
+      "D1. The destination session record defines identity. Rule 3.85 governs install and live evidence independently of source delivery."
+    ],
+    "open_approvals": [],
+    "verification": [
+      {
+        "label": "Tests and evidence",
+        "parts": [
+          {
+            "text": "Fake transport verifies target-only record, same session/name, missing-record refusal and no-ID success, including forwarded and target-host dry-run paths. Use "
+          },
+          {
+            "command": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity"
+          },
+          {
+            "text": " and current session unit tests. Live evidence of an offline writer's next status HEAD is deferred to separate authorization after the existing Rust launcher cutovers."
+          }
+        ]
+      }
+    ]
   }
 }

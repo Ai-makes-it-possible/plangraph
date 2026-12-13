@@ -20,5 +20,28 @@
       "estimate_tokens": 14000,
       "window_class": "128k"
     }
+  },
+  "spec_facts": {
+    "scope_exclusions": [
+      "No new transport, producer, live activation or b181 test ownership. If the remaining concrete case needs another production file, obtain a revised exact scope before assigning it."
+    ],
+    "scope": [
+      "Extend existing fixtures in `rust/pg-spawnd/tests/attempt_outcome.rs` and `rust/pg-spawnd/tests/spawn_attempt_delivery/mod.rs` and the item's changelog. Compare actual gaps against `rust/pg-spawnd/src/attempt_coverage.rs` and the existing lifecycle delivery code first. Any remaining production-path changes need separately enumerated per-file scope before implementation."
+    ],
+    "decisions": [
+      "D1. D-6661 permits the existing telemetry evidence path. D-6741 explains the evidence need and grants no launch. D-6677 and D-6749 were applied to the plan graph.",
+      "D2. Daily coverage, fleet registration and lifecycle delivery child items are complete."
+    ],
+    "open_approvals": [],
+    "verification": [
+      {
+        "label": "Checks and evidence",
+        "parts": [
+          {
+            "text": "Exercise seat, implement, native success and crash, registered fleet launch and workstation attribution against fixture state, including replay with lost acknowledgement. Keep log evidence for actual run/row coverage after separately authorized deployment. Local fixtures and any subsequent live witness are distinct."
+          }
+        ]
+      }
+    ]
   }
 }

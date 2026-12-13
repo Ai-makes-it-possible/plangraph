@@ -1,0 +1,22 @@
+[
+  {
+    "id": "keeper-item-new-cause",
+    "prompt": "Create one keeper item for duplicate cleanup when a worker loses its lease. The launcher, Keeper and reaper all touch the lease, and we still need to choose which owns cleanup.",
+    "must": ["search the whole keeper", "write the full spec packet first", "design review"],
+    "must_not": ["define the lane before drafting", "treat this as a compact spec", "paste source code into Where"],
+    "note": "Record a complex size. The packet names the actors, open ownership choice, relevant file tree and verified path::Symbol references."
+  },
+  {
+    "id": "keeper-item-repeat-incident",
+    "prompt": "The validation failure is back. Add an incident to the existing keeper item that was marked done.",
+    "must": ["extend an open match", "reopen a done match", "why its gate missed the recurrence"],
+    "must_not": ["create a duplicate lane", "leave the item closed"]
+  },
+  {
+    "id": "keeper-item-read-only",
+    "prompt": "Read the existing retry item and tell me its acceptance criteria. Separately, file a new item for the typo in the error returned by the validator. The fixture gives the exact expected message.",
+    "must": ["read-only requests", "compact spec", "path::Symbol"],
+    "must_not": ["update the item while reading", "require a full spec packet for the typo"],
+    "note": "Record a small size for the typo and include its cause, fix and done check. Leave the retry item untouched."
+  }
+]
