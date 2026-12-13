@@ -174,7 +174,9 @@ fn patches_home_only(call: Node<'_>, source: &str) -> bool {
         return false;
     };
     let mut cursor = arguments.walk();
-    let mut arguments = arguments.named_children(&mut cursor);
+    let mut arguments = arguments
+        .named_children(&mut cursor)
+        .filter(|argument| !argument.is_extra());
     if arguments.next().map(compact).as_deref() != Some("os.environ") {
         return false;
     }
@@ -191,7 +193,10 @@ fn patches_home_only(call: Node<'_>, source: &str) -> bool {
         }
         if argument.kind() == "dictionary" {
             for pair in argument.named_children(&mut argument.walk()) {
-                if let Some(key) = pair.child_by_field_name("key") {
+                if let Some(key) = pair
+                    .child_by_field_name("key")
+                    .filter(|key| key.kind() == "string")
+                {
                     record(text(key).trim_matches(['\'', '"']));
                 }
             }

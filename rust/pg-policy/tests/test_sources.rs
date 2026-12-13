@@ -146,6 +146,14 @@ fn rejects_home_only_environment_patches() {
     assert_accepted(&format!(
         "{call}, {{'{key}': folder, 'USERPROFILE': folder}})"
     ));
+    assert_accepted(&format!("{call}, {{{key}: folder}})"));
+    let (ok, stdout) = check_python(&format!(
+        "{call}, {{'{key}': folder, USERPROFILE: folder}})"
+    ));
+    assert!(!ok, "{stdout}");
+    let comment = ["patch", ".dict( # setup\n    os.environ"].concat();
+    let (ok, stdout) = check_python(&format!("{comment}, {key}=folder)"));
+    assert!(!ok, "{stdout}");
     assert_accepted(&format!("text = {bad:?}"));
     assert_accepted(&format!("patch.dict(other, {key}=folder)"));
 

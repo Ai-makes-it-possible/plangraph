@@ -814,7 +814,8 @@ The new-code policy gate also scans test sources for portability hazards. Rust
 not cross-function data flow or macro expansions. Test sources must use temporary
 or synthetic paths instead of literal `/home/<user>` paths, including fixtures.
 When a test patches `os.environ` with `HOME`, set `USERPROFILE` in the same
-patch so the fixture also redirects home lookup on Windows.
+patch so the fixture also redirects home lookup on Windows. The gate checks
+keyword arguments and literal dictionary keys.
 Rust Git fixtures can set both variables on a subprocess with
 `git_test_support::set_fixture_home`.
 Run it alone with `cargo run --manifest-path rust/Cargo.toml -p pg-policy --
