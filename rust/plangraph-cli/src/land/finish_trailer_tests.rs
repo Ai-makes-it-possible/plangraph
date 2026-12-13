@@ -1,7 +1,6 @@
 //! Finish flow with the real keeper trailer reader and GO-row checker.
 
-#[path = "../../../test_support/python.rs"]
-pub(super) mod test_python;
+pub(super) use crate::test_python;
 
 use super::*;
 

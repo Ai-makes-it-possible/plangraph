@@ -48,6 +48,10 @@ pub mod setup;
 pub mod site;
 pub mod slices;
 pub mod state_shadow;
+/// The one copy of the shared Python test launcher for this crate's unit tests.
+#[cfg(test)]
+#[path = "../../test_support/python.rs"]
+pub(crate) mod test_python;
 pub mod test_vacuity;
 pub mod throughput;
 pub mod wait;

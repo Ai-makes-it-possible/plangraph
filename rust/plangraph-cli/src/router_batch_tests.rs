@@ -1,7 +1,6 @@
 use super::*;
 
-#[path = "../../test_support/python.rs"]
-mod test_python;
+use crate::test_python;
 
 const H: &str = "0123456789abcdef0123456789abcdef01234567";
 const G: &str = "fedcba9876543210fedcba9876543210fedcba98";
