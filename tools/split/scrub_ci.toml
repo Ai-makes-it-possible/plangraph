@@ -1231,3 +1231,15 @@ path = ".github/workflows/tests.yml"
 rule = "credential-shape"
 value_sha256 = "64d38c1757b2f3972dfa24079589816836a9c85f775523a5a4f1914414aabd2e"
 why = "shell assignment of the jail helper path from the cargo target directory; no secret"
+
+[[scrub.allow_value]]
+path = ".github/workflows/tests.yml"
+rule = "credential-shape"
+value_sha256 = "fc7ceece90806fc44205bada71538a00138507f68ef261ceb60b5958f480a005"
+why = "CI passes the PostgreSQL DSN by variable reference (export ...=\"$PG_DSN\"); no value is in the text"
+
+[[scrub.allow_value]]
+path = "rust/pg-spawnd/tests/ci_merge_policy/full_tier.rs"
+rule = "credential-shape"
+value_sha256 = "fc7ceece90806fc44205bada71538a00138507f68ef261ceb60b5958f480a005"
+why = "CI passes the PostgreSQL DSN by variable reference (export ...=\"$PG_DSN\"); no value is in the text"
