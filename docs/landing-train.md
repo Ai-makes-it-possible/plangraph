@@ -142,6 +142,10 @@ the selected GO statement as a JSON string, or `null` when the cell has no singl
 The keeper calls this command. The train collector and landing verifier use the same parser
 for timestamp prefixes and numbered rulings.
 
+The Rust GO-row fixtures use the `plangraph` executable beside their Cargo test binaries.
+For a local package-only test run, build it first with
+`cargo build -p plangraph-cli --bin plangraph` from `rust/`.
+
 Run `plangraph land-train go-collect` with the proof arguments from `land-train verify` and
 `--pr N --ci-run ID --attempt N --data-repo DIR --evidence-out FILE`. The repository comes from the
 train checkout's origin. The data checkout supplies the decisions log at its forge's current main

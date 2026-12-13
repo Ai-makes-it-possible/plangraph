@@ -45,8 +45,14 @@ enum ReadBack {
     Bound(String),
 }
 
+/// Read back the serialized row through the keeper using the checkout-built GO parser.
 fn read_back(snapshot: &str, id: &str, binding: Binding) -> ReadBack {
-    let output = test_python::command()
+    let mut python = test_python::command();
+    assert!(
+        test_python::use_cargo_binary(&mut python, "plangraph"),
+        "build the checkout's plangraph binary before running the protected GO tests"
+    );
+    let output = python
         .args([
             "-c",
             READ_BOUND_ROW,
