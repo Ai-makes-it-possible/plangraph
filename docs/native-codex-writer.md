@@ -69,8 +69,8 @@ A completed seat with no served-family witness can count on its eligible assignm
 and the review result and round record carry `witness_kind: unwitnessed`. If either
 the witnessed served family or the observed model belongs to a writer family, the
 worker reports which evidence caused the refusal. When the served family differs
-from the assignment and is outside the writer-family set, the round records both
-families in `family_note`.
+from the assignment and is outside the writer-family set, the verdict and round
+history record both families in the seat's `family_note`.
 
 The review worker owns the checkout and its Cargo target under one disposable run directory.
 The writer keeps its inherited target for preflight. The worker releases the

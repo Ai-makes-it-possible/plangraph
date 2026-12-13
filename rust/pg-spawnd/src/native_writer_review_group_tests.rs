@@ -1,0 +1,76 @@
+use super::*;
+use crate::native_writer::record_review;
+
+/// Exercise the completed group receipt and the persisted review summary.
+#[test]
+fn native_writer_review_seat_witnesses_are_checked_against_all_writers() {
+    let state = tempfile::tempdir().unwrap();
+    let head = "a".repeat(40);
+    let make_seat = |id: &str, family: &str, model: &str| {
+        let leg = json!({"id": id, "family": family, "harness": "opencode"});
+        json!({
+            "run_id": format!("run-{id}"), "host": "fixture", "head_sha": head,
+            "role": "review", "status": "completed", "exit_code": 0, "overflow_remote": true,
+            "chosen_leg": leg, "plan": {"legs": [leg]},
+            "served_family": family, "served_model": model, "witness_kind": "native-opencode",
+            "stdout_tail": format!("FILES READ: src/lib.rs:1\nHEAD: {head}\nVERDICT: ACCEPT\n"),
+        })
+    };
+    let mut group = json!({
+        "seat_group": format!("seats-{}", "e".repeat(32)),
+        "seats": [make_seat("left", "deepseek", "deepseek-fixture"),
+                  make_seat("right", "zhipu", "glm-fixture")],
+    });
+    let check = |group: &Value| {
+        verdict(
+            state.path(),
+            group,
+            &head,
+            &["src/lib.rs".into()],
+            &["gpt".into(), "claude".into()],
+            Some(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")),
+        )
+    };
+    let right = &mut group["seats"][1];
+    right["served_family"] = json!("unwitnessed");
+    right["served_model"] = json!("unwitnessed");
+    right.as_object_mut().unwrap().remove("witness_kind");
+    let result = check(&group).unwrap();
+    assert_eq!(result["verdict"], "ACCEPT");
+    assert_eq!(result["seats"][1]["witness_kind"], "unwitnessed");
+    let mut record = json!({});
+    record_review(&mut record, result);
+    assert_eq!(
+        record["reviews"][0]["seats"][1]["witness_kind"],
+        "unwitnessed"
+    );
+
+    let right = &mut group["seats"][1];
+    right["served_family"] = json!("anthropic");
+    right["served_model"] = json!("claude-fixture");
+    right["witness_kind"] = json!("native-opencode");
+    assert_eq!(
+        check(&group).unwrap_err(),
+        "review seat served family is a writer family"
+    );
+
+    let right = &mut group["seats"][1];
+    right["served_family"] = json!("unwitnessed");
+    right["served_model"] = json!("gpt-fixture");
+    right["served_model_mismatch"] = json!(true);
+    assert_eq!(
+        check(&group).unwrap_err(),
+        "review seat served model belongs to a writer family"
+    );
+
+    let right = &mut group["seats"][1];
+    right["served_family"] = json!("google");
+    right["served_model"] = json!("gemini-fixture");
+    let result = check(&group).unwrap();
+    assert_eq!(result["verdict"], "ACCEPT");
+    let note = "review seat assigned to zhipu served google";
+    assert_eq!(result["seats"][1]["family_note"], note);
+    let mut record = json!({});
+    record_review(&mut record, result);
+    assert_eq!(record["reviews"][0]["seats"][1]["family_note"], note);
+}
