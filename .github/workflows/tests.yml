@@ -688,6 +688,36 @@ jobs:
           path: out/ui-shots/*.png
           if-no-files-found: warn
 
+  postgres-fixtures:
+    name: 'Build PostgreSQL integration fixtures'
+    needs: select
+    if: needs.select.outputs.pytest-postgres == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+      - uses: ./.github/actions/setup-nextest
+      - name: Build PostgreSQL fixtures
+        timeout-minutes: 18
+        uses: ./.github/actions/bounded-step
+        with:
+          seconds: 1065
+          command: |
+            cd rust
+            # These fixtures do not use the jail helper included in the workspace archive.
+            cargo nextest archive --locked --config-file /dev/null -p plangraph-cli -p pg-spawnd \
+              --test landing_stages --test landing_consumed --test landing_report --test landing_settlement \
+              --test keeper_define_check --test keeper_priority_range --test host_link_bridge --test hand_run \
+              --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: postgres-fixtures
+          path: ${{ runner.temp }}/postgres-fixtures.tar.zst
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
   pytest-postgres:
     name: "Python tests, Postgres keeper: contract and storage (shard ${{ fromJSON('[1,2,3,4]')[matrix.shard] }} of ${{ strategy.job-total }})"
     strategy:
@@ -695,7 +725,7 @@ jobs:
       matrix:
         shard: [0, 1, 2]
         include: ${{ fromJSON(needs.select.outputs.full == 'true' && '[{"shard":3}]' || '[]') }}
-    needs: select
+    needs: [select, postgres-fixtures]
     if: needs.select.outputs.pytest-postgres == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -759,6 +789,36 @@ jobs:
           git config --global user.name "plangraph-ci"
           git config --global user.email "ci@example.invalid"
           git config --global init.defaultBranch main
+      - uses: ./.github/actions/setup-nextest
+        if: matrix.shard < 2
+      - uses: actions/download-artifact@v4
+        if: matrix.shard < 2
+        with:
+          name: postgres-fixtures
+          path: ${{ runner.temp }}
+      # Both hosted jobs check out the same workspace path used to build the fixtures.
+      - name: Keeper integration fixture on PostgreSQL
+        if: matrix.shard == 0
+        timeout-minutes: 12
+        uses: ./.github/actions/bounded-step
+        with:
+          seconds: '705'
+          command: |
+            export PLANGRAPH_TEST_PG_DSN="$PG_DSN"
+            cd rust
+            cargo nextest run --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst" \
+              --extract-to "$PWD" --workspace-remap "$PWD" --no-tests=fail -E 'package(plangraph-cli)'
+      - name: Spawner integration fixture on PostgreSQL
+        if: matrix.shard == 1
+        timeout-minutes: 10
+        uses: ./.github/actions/bounded-step
+        with:
+          seconds: '585'
+          command: |
+            export PLANGRAPH_TEST_PG_DSN="$PG_DSN"
+            cd rust
+            cargo nextest run --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst" \
+              --extract-to "$PWD" --workspace-remap "$PWD" --no-tests=fail -E 'package(pg-spawnd)'
       # The pg-telemetry keeper queries against this job's Postgres: schema or parity drift fails here.
       - name: pg-telemetry Postgres parity
         if: matrix.shard == 0
@@ -771,27 +831,6 @@ jobs:
             PG_TELEMETRY_TEST_DSN="$PG_DSN" cargo test -j 2 --manifest-path rust/Cargo.toml --locked \
               -p pg-telemetry --test postgres -- --ignored 2>&1 | tee "$RUNNER_TEMP/pg-telemetry.log"
             grep -q 'test keeper_queries_share_the_full_graph_and_report_unknown_idle ... ok' "$RUNNER_TEMP/pg-telemetry.log"
-      - name: Keeper integration fixture on PostgreSQL
-        if: matrix.shard == 0
-        timeout-minutes: 12
-        uses: ./.github/actions/bounded-step
-        with:
-          seconds: 705
-          command: |
-            export PLANGRAPH_TEST_PG_DSN="$PG_DSN"
-            cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli \
-              --test landing_stages --test landing_consumed --test landing_report --test landing_settlement \
-              --test keeper_define_check --test keeper_priority_range --test host_link_bridge
-      # The spawner compiles a separate dependency set. Give it its own runner and step budget.
-      - name: Spawner integration fixture on PostgreSQL
-        if: matrix.shard == 1
-        timeout-minutes: 10
-        uses: ./.github/actions/bounded-step
-        with:
-          seconds: 585
-          command: |
-            export PLANGRAPH_TEST_PG_DSN="$PG_DSN"
-            cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test hand_run
       - name: Check nonempty collection
         timeout-minutes: 10
         if: matrix.shard == 0

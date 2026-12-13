@@ -159,3 +159,56 @@ fn shared_python_helper_stages_the_configured_cargo_artifact() {
     assert!(tree.status.success());
     assert_eq!(std::fs::read(staged.join("tree")).unwrap(), tree.stdout);
 }
+
+/// Build the Postgres fixture targets together so Cargo can unify their dependency features.
+#[test]
+fn postgres_keeper_integration_builds_both_packages_in_one_cargo_invocation() {
+    let workflow =
+        std::fs::read_to_string(super::root().join(".github/workflows/tests.yml")).unwrap();
+    let mut fields = BTreeMap::new();
+    visit_jobs(&workflow, |path, text| {
+        fields.insert(path.to_owned(), text.to_owned());
+    });
+    let command = &fields["postgres-fixtures/steps/Build PostgreSQL fixtures/with/command"];
+    assert_eq!(
+        command.matches("cargo nextest archive").count(),
+        1,
+        "{command}"
+    );
+    for argument in [
+        "-p plangraph-cli",
+        "-p pg-spawnd",
+        "--test landing_stages",
+        "--test landing_consumed",
+        "--test landing_report",
+        "--test landing_settlement",
+        "--test keeper_define_check",
+        "--test keeper_priority_range",
+        "--test host_link_bridge",
+        "--test hand_run",
+    ] {
+        assert!(command.contains(argument), "{argument}: {command}");
+    }
+    assert_eq!(fields["pytest-postgres/needs/1"], "postgres-fixtures");
+    assert_eq!(fields["postgres-fixtures/if"], fields["pytest-postgres/if"]);
+    for (step, shard, seconds, package) in [
+        ("Keeper", "0", "705", "plangraph-cli"),
+        ("Spawner", "1", "585", "pg-spawnd"),
+    ] {
+        let path = format!("pytest-postgres/steps/{step} integration fixture on PostgreSQL");
+        assert_eq!(
+            fields[&format!("{path}/if")],
+            format!("matrix.shard == {shard}")
+        );
+        assert_eq!(fields[&format!("{path}/with/seconds")], seconds);
+        let command = &fields[&format!("{path}/with/command")];
+        for argument in [
+            "export PLANGRAPH_TEST_PG_DSN=\"$PG_DSN\"",
+            "cargo nextest run",
+            "--archive-file",
+            &format!("package({package})"),
+        ] {
+            assert!(command.contains(argument), "{argument}: {command}");
+        }
+    }
+}
