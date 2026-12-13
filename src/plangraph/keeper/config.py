@@ -2,7 +2,6 @@
 
 The config maps the store and its verifiers onto real paths:
 
-* ``db``            — the SQLite file (relative paths resolve next to the config)
 * ``backend``       — optional ``"postgres"`` (the only supported value); ``dsn``
                       (or env ``PG_DSN``) names the server and ``pg_schema`` the
                       namespace (``db`` then only anchors the derived schema name)

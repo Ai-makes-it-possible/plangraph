@@ -16,54 +16,48 @@ that backend, with its own PostgreSQL service in CI.
 
 `src/plangraph/keeper/db.py` stays the only way the keeper opens a database. `open_db(path, create=, backend=, dsn=, schema=)`
 returns a `db_pg.PgConnection`. The adapter accepts the store’s portable SQL with `?` placeholders and returns rows addressable by index and by name.
-Dialect differences are handled in exactly these places:
+The adapter translates store SQL and exposes PostgreSQL errors and rows to its callers.
 
 | Difference | Handling |
 |---|---|
 | `?` placeholders | translated to `%s` by the adapter (quoted literals skipped) |
 | `BEGIN IMMEDIATE` | adapter: `BEGIN` + transaction-scoped advisory lock (see Locking) |
-| `INSERT OR IGNORE` | portable `ON CONFLICT DO NOTHING` (SQLite >= 3.24 and Postgres) |
 | `cursor.lastrowid` | `events.seq` is assigned by the append (last seq + 1, no sequence); `run_tokens.id` via `INSERT ... RETURNING` |
-| exceptions | `db.INTEGRITY_ERRORS`, `db.OPERATIONAL_ERRORS`, `db.MALFORMED_ERRORS` tuples cover both drivers |
-| `sqlite3.Row` | `PgRow` (index, name, `keys()`, iteration over values) |
-| `bool` parameters | converted to `0/1` (no boolean columns exist; SQLite did this implicitly) |
-| text ordering | every TEXT column is `COLLATE "C"` so `ORDER BY key` equals SQLite BINARY order |
-| JSON columns | stay TEXT holding the same canonical JSON, so event hashes are backend independent |
+| exceptions | `db_errors` groups PostgreSQL driver and keeper adapter exceptions |
+| rows | `PgRow` supports lookup by index or name, `keys()` and iteration over values |
+| `bool` parameters | converted to `0/1` for integer columns |
+| text ordering | text keys use `COLLATE "C"` for deterministic ordering |
+| JSON columns | `TEXT` holds canonical JSON for event hashes |
 | triggers | plpgsql functions + row triggers, same names and same `key is locked` / append-only messages, `ERRCODE 23000` |
 | authorizer (DDL deny) | adapter statement guard refuses DDL on a keeper connection; real enforcement is a runtime DB role without DDL rights |
 | `lock_keeper` flock | session advisory lock on a dedicated connection with TCP keepalives (one writer across hosts; pre-boot same-host holder terminated once on lock refusal) |
 
 ## Locking
 
-SQLite has one writer. Postgres writes use `BEGIN` followed by `pg_advisory_xact_lock(<const>, hashtext(schema))`: all
-writers of one keeper schema are serialized exactly like `BEGIN IMMEDIATE`, in READ COMMITTED. The store already re-reads and
-guards (`WHERE state=? AND epoch=?`, `_row_guard`) inside the write block, so the lock reproduces the SQLite behaviour
-(one winner on concurrent claim, epoch/lease fencing) without SERIALIZABLE retry loops. `lock_timeout` is set to the SQLite
-busy timeout (5 s); expiry maps to the same `conflict` refusal as a SQLite busy error.
+PostgreSQL writes use `BEGIN` followed by `pg_advisory_xact_lock(<const>, hashtext(schema))` to serialize writers within a
+keeper schema at `READ COMMITTED` isolation. The store re-reads and checks state, epoch and lease inside the transaction,
+so concurrent claims have one winner. The default lock timeout is 5 seconds and expiry maps to a `conflict` refusal.
+
+Background Jev observers open a separate connection to the same PostgreSQL schema using the caller's live connection settings.
 
 ## Schema and migrations
 
-Migration 8 adds the scoped oversight token and append-only op audit tables
-(SQLite schema v14, `OVERSIGHT_DDL`). Migrations 1–7 remain unchanged,
-including all five exec ownership columns in Migration 7.
+Migration 7 adds the five exec ownership columns. Migration 8 adds the scoped oversight token and append-only op audit tables.
 
-`schema_pg.py` holds a versioned migration list; each migration is one DDL script. Version 1 is the logical equivalent of
-SQLite schema v9 (tables, indexes, locking triggers, aliases, run_tokens, outbox_seen). `schema_migrations(version, name,
-applied_at)` records what ran. `open_db(create=True)` and `pg admin migrate` apply pending migrations under an advisory
-lock; `open_db(create=False)` refuses a database that is behind (a runtime role has no DDL rights). A unit test compares the
-SQLite and Postgres table/column lists so the two schemas cannot drift.
+`schema_pg.py` holds a versioned migration list. Version 1 creates the baseline tables, indexes and locking triggers.
+`schema_migrations(version, name, applied_at)` records each application. `open_db(create=True)` and `pg admin migrate`
+apply pending migrations under an advisory lock. A runtime connection opened with `create=False` requires the current schema.
 
 Migration 16 creates `event_audience` for the scoped replay feed. Run
 `pg --config CONFIG admin migrate` with the migration role before restarting
 the keeper. The runtime role needs SELECT and INSERT on `event_audience`.
-The pre-audience database test checks `sqlite_master` and PostgreSQL
-`pg_constraint` before and after the upgrade. The catalog checks confirm
+The pre-audience database test checks PostgreSQL `pg_constraint` before and after the upgrade. The catalog checks confirm
 that `events.type` is text with no CHECK. The test then appends and replays
 all four new grant and question kinds. `EVENT_TYPES` is the application
 fold vocabulary.
 
 Migration 18 installs `landing_stages` with `pg admin migrate` using the schema
-owner's connection. SQLite installs the same table on open. Each completed stage
+owner's connection. Each completed stage
 has a repository, batch key, name, positive attempt number, exact Git head, and
 start and end times in UTC Unix milliseconds. Producers use
 `landing_stage_insert.sql` with the same identity on delivery retry. The first
@@ -71,7 +65,7 @@ record wins. A new execution of that stage uses a new attempt number. The read
 query in `landing_stage_list.sql` returns the batch's stages in start-time order.
 
 Migration 28 widens the landing stage check to accept the nine batch step kinds.
-SQLite applies the same upgrade on open. Existing stage names, retry keys, heads
+Existing stage names, retry keys, heads
 and timestamps are preserved. Run the normal Postgres migration before updating
 a producer that journals the new names.
 
@@ -111,8 +105,7 @@ the exact merged-head completion and the elapsed time from the folded parts' ACC
 
 Migration 21 records dependency claims against accepted open-train heads. Migration 22 indexes
 keeper incident events by item and sequence. Migration 23 records card effort decisions, and
-migration 24 stores terminal spawn attempt outcomes. SQLite installs the claim and incident changes in schemas v22 and v23
-and both of the remaining changes in schema v24. PostgreSQL migration 25 and SQLite v25 add the claim definition event index.
+migration 24 stores terminal spawn attempt outcomes. Migration 25 adds the claim definition event index.
 
 For a batch that advances the keeper schema, copy the GO request's standalone
 `MIGRATION <version>` field into the GO decision for the exact batch head.

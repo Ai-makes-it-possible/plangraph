@@ -124,7 +124,7 @@ outcome stays queued for routing recovery. A router can record a disposition wit
 
 For rollout, apply Postgres Migration 15 (`keeper write receipts`) with `pg admin migrate`,
 restart the keeper, and deploy the matching native `plangraph` client. The migration imports
-known legacy outcomes. SQLite installs the same receipt store when the keeper opens the database.
+known legacy outcomes.
 
 The landing, launch and placement adopters name the receipt model's verbs in
 [external-action receipts: adopters](ext-action-receipts-adopters.md).
