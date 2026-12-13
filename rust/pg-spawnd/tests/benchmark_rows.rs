@@ -4,6 +4,142 @@ mod test_python;
 
 use std::path::Path;
 
+/// Measure current review legs through the CLI and isolate its ambient tier input.
+#[test]
+fn review_route_preserves_benchmark_evidence_and_operator_order() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let state = tempfile::tempdir().unwrap();
+    let output = test_python::command()
+        .current_dir(&repo)
+        .env("PLANGRAPH_OMNIROUTE_LEG_STATE", "0")
+        .env("PLANGRAPH_CATALOG_DB", state.path().join("unseeded.sqlite"))
+        .env("XDG_STATE_HOME", state.path())
+        .env_remove("PLANGRAPH_REQUIRE_BENCH")
+        .env(
+            "PLANGRAPH_ROUTE_POLICY",
+            repo.join("src/plangraph/planner/route_policy.json"),
+        )
+        .env_remove("META_API_KEY")
+        .args([
+            "-c",
+            r#"
+from contextlib import redirect_stdout, redirect_stderr
+from io import StringIO
+import json
+from pathlib import Path
+import sys
+from unittest.mock import patch
+from plangraph.planner.routing import plan_spawn
+from plangraph.routing_support import catalog_db, resolver
+from plangraph.spawner.bench_entry import benchmark_options
+from plangraph.spawner.cli import main
+
+state = Path(sys.argv[1])
+db = str(state / 'catalog.sqlite')
+with redirect_stdout(StringIO()):
+    seeded = catalog_db.main(['--db-path', db, 'init-and-seed'])
+rows = benchmark_options(False, db)['benchmark']
+card = {'estimate_tokens': 1000}
+def route(*extra):
+    buffer, diagnostics = StringIO(), StringIO()
+    with redirect_stdout(buffer), redirect_stderr(diagnostics):
+        rc = main(['--state', str(state), 'route', '--role', 'review', '--writer-family',
+                   'claude', '--json', '--card', json.dumps(card), *extra])
+    return {'rc': rc, 'plan': json.loads(buffer.getvalue()),
+            'stderr': diagnostics.getvalue() if rc else ''}
+
+with patch.dict(plan_spawn.__kwdefaults__, {'catalog_rows': ()}):
+    measured = route('--bench-db', db)
+    bare = route()
+catalog = [{'id': 'agy/gemini-4-hydrogen-high', 'tier': 'paid', 'available': 1, 'active': True}]
+with patch.object(resolver, 'get_catalog_models', return_value=catalog) as read:
+    ambient = route()
+    with patch.dict(plan_spawn.__kwdefaults__, {'catalog_rows': ()}):
+        pinned = route()
+    reads = read.call_count
+
+print(json.dumps({'seeded': seeded, 'rows': list(rows), 'measured': measured, 'bare': bare,
+                  'ambient': ambient, 'pinned': pinned, 'reads': reads}))
+"#,
+        ])
+        .arg(state.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["seeded"], 0);
+    for id in [
+        "qoder/qwen3.8-flash-next",
+        "agy/gemini-3.8-flash-tiered-high",
+        "agy/claude-sonnet-5-5-medium",
+        "mimo/mimo-v2.6-pro",
+        "mimo/mimo-v2.6-flash",
+    ] {
+        assert!(
+            result["rows"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::Value::from(id)),
+            "{id}"
+        );
+    }
+    for stage in ["measured", "bare", "ambient", "pinned"] {
+        assert_eq!(result[stage]["rc"], 0, "{}", result[stage]);
+        assert_eq!(result[stage]["plan"]["p_source"], "operator-order");
+    }
+    let candidate = |plan: &serde_json::Value, id: &str| {
+        plan["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|leg| leg["leg"] == id)
+            .cloned()
+            .unwrap()
+    };
+    let sonnet = "agy-claude-sonnet-5-5-high";
+    for id in [sonnet, "mimo-v2.6-flash"] {
+        let leg = candidate(&result["measured"]["plan"], id);
+        assert_eq!(leg["p_source"], "measured", "{id}");
+        assert!(leg["u_core"].is_number(), "{id}");
+    }
+    let bare = &result["bare"]["plan"];
+    assert!(bare["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|leg| { leg["u_core"].is_null() && leg["p_source"] == "prior" }));
+    assert_eq!(
+        bare["legs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|leg| leg["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "agy-gemini-4-hydrogen-high",
+            "opencode-go-muse-ember",
+            "agy-gemini-4-argon-medium",
+            "agy-gemini-4-argon-low",
+            "opencode-go-subq-savant",
+            "opencode-go-deepseek-v4-flash",
+            "gpt-6.2-sol-medium",
+            "mimo-v2.6-pro",
+            "opencode-deepseek-v4.1-flash-free",
+            "agy-gpt-oss-120b",
+        ]
+    );
+    let ambient = &result["ambient"]["plan"];
+    let hydrogen = "agy-gemini-4-hydrogen-high";
+    assert_eq!(result["reads"], 1);
+    assert_eq!(candidate(ambient, hydrogen)["tier"], "paid");
+    assert_eq!(ambient["first_leg"]["id"], hydrogen);
+    assert_eq!(result["pinned"]["plan"]["legs"], bare["legs"]);
+}
+
 #[test]
 fn benchmark_rows_keep_effort_harness_provenance_and_missing_values() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
