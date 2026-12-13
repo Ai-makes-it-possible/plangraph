@@ -12,6 +12,8 @@ except for a change under `src/plangraph/spawner/`, `planner/` or `routing_suppo
 test that reaches it (the pre-push hook keeps the bound with `--keep-local-bound`).
 The Rust workflow test replays both pytest shard commands with a fixture runner to verify
 affected selection and the general and PostgreSQL test partition.
+The CI dependency test checks that both Linux Rust jobs use the shared hashed lockfile when
+running the fast-check integration tests.
 
 The selector's optional PostgreSQL pass needs both the server binaries and
 `psycopg` in the test interpreter to start a throwaway cluster. It reports a

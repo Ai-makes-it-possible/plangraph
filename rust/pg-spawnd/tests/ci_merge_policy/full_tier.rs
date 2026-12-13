@@ -68,7 +68,7 @@ pub(super) fn assert_selector_consumers(workflow: &str) {
     assert_eq!(actual, expected, "full-tier selector consumers");
 }
 
-/// Require exactly one hashed lockfile install in each Python job that installs dependencies.
+/// Require exactly one install from the shared hashed lockfile in each job that needs it.
 pub(super) fn assert_dependency_installs(workflow: &str) {
     let wrap = Regex::new(r"\\\r?\n[\t ]*").unwrap();
     let install = Regex::new(r"(?m)\bpip3?[\t ]+install[\t ]+(.+)").unwrap();
@@ -82,18 +82,27 @@ pub(super) fn assert_dependency_installs(workflow: &str) {
                 .push(command[1].trim().to_owned());
         }
     });
-    let lock = "--quiet --require-hashes --only-binary=:all: -r requirements-ci.txt";
+    let install_options = "--quiet --require-hashes --only-binary=:all: -r";
+    let lock = format!("{install_options} requirements-ci.txt");
     let mut expected = BTreeMap::from(["browser", "pytest", "pytest-postgres"].map(|job| {
         (
             format!("{job}/steps/Install test deps/with/command"),
-            vec![lock.to_owned()],
+            vec![lock.clone()],
         )
     }));
     expected.insert(
         "readme-clean/steps/Run README 15-minute path in a clean Python 3.12 container/run"
             .to_owned(),
-        vec![lock.to_owned()],
+        vec![lock],
     );
+    for job in ["rust", "rust-test"] {
+        expected.insert(
+            format!(
+                "{job}/steps/Install pinned Python dependencies for Rust integration tests/run"
+            ),
+            vec![format!("{install_options} ../requirements-ci.txt")],
+        );
+    }
     assert_eq!(
         actual, expected,
         "Python dependency installs by workflow field"
