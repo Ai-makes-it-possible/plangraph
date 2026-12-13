@@ -325,6 +325,8 @@ print(json.dumps([outcome, calls]))
             .env("FROZEN", &sha)
             .env("WORK", &f.work)
             .env("PG_LANE_STATE", &f.state)
+            // Keep the cleanup authorization journal in the fixture as well.
+            .env("PLANGRAPH_SPAWN_STATE", &f.state)
             .env("PG_LANE_GH_HOST", "local")
             .env(
                 "PG_SWEEP_CLAIMS_READER",
