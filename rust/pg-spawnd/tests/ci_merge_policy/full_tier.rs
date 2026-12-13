@@ -204,6 +204,7 @@ fn postgres_keeper_integration_builds_both_packages_in_one_cargo_invocation() {
         let command = &fields[&format!("{path}/with/command")];
         for argument in [
             "export PLANGRAPH_TEST_PG_DSN=\"$PG_DSN\"",
+            "export PATH=\"$PWD/target/debug:$PATH\"",
             "cargo nextest run",
             "--archive-file",
             &format!("package({package})"),

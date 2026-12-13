@@ -806,6 +806,7 @@ jobs:
           command: |
             export PLANGRAPH_TEST_PG_DSN="$PG_DSN"
             cd rust
+            export PATH="$PWD/target/debug:$PATH"
             cargo nextest run --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst" \
               --extract-to "$PWD" --workspace-remap "$PWD" --no-tests=fail -E 'package(plangraph-cli)'
       - name: Spawner integration fixture on PostgreSQL
@@ -817,6 +818,7 @@ jobs:
           command: |
             export PLANGRAPH_TEST_PG_DSN="$PG_DSN"
             cd rust
+            export PATH="$PWD/target/debug:$PATH"
             cargo nextest run --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst" \
               --extract-to "$PWD" --workspace-remap "$PWD" --no-tests=fail -E 'package(pg-spawnd)'
       # The pg-telemetry keeper queries against this job's Postgres: schema or parity drift fails here.
