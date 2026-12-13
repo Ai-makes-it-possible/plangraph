@@ -635,8 +635,8 @@ split gate when one exists.
 state machine: every allowed edge + every disallowed edge refused · claim race: 3 threads → exactly one winner · stale epoch refused ·
 lease reaper · attack suite at store level: edit/delete/reopen/re-point a DONE item, `corrects` pointing at non-done, evidence/event/edge
 insert for DONE, wrong role, other project, reviewer==owner, same family, unknown family, forged actor field in a request (ignored) ·
-attack suite at SQL level through `open_db`: UPDATE/DELETE/INSERT/INSERT OR REPLACE on DONE rows → abort; DROP TRIGGER / writable_schema /
-ALTER → denied by authorizer · hash chain: tamper a payload with a raw sqlite3 connection → `verify_chain` reports it · cache vs fold
+attack suite at SQL level through `open_db`: writes against DONE rows abort and the keeper connection refuses DDL.
+Hash chain verification detects changes to the event payload and previous hash in a disposable PostgreSQL schema. Cache vs fold
 mismatch → `verify_integrity` reports it · each verifier with fakes (pass + every failure) · import → export → diff identical on tests/fixtures
 and on data/plan-v3 · API: auth required, refused → 4xx with code, health open · CLI against a live in-process API · MCP: `tools/list`,
 `tools/call` round trip over pipes.

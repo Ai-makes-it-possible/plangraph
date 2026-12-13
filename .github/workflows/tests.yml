@@ -709,7 +709,7 @@ jobs:
             cargo nextest archive --locked --config-file /dev/null -p plangraph-cli -p pg-spawnd \
               --test landing_stages --test landing_consumed --test landing_report --test landing_settlement \
               --test keeper_define_check --test keeper_priority_range --test host_link_bridge --test hand_run \
-              --test inbox_watermark \
+              --test inbox_watermark --test keeper_events \
               --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst"
       - uses: actions/upload-artifact@v4
         with:
