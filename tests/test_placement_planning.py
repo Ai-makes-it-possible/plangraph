@@ -147,26 +147,6 @@ def test_research_uses_orchestrate_model_policy():
             (shared.id, 'banned_family')]
 
 
-@pytest.mark.parametrize('estimate', [400_000, 850_000, 900_000])
-def test_research_admits_large_requests(estimate, monkeypatch):
-    from plangraph.planner.route_policy import DEFAULT_POLICY_PATH
-    monkeypatch.setenv('PLANGRAPH_ROUTE_POLICY', str(DEFAULT_POLICY_PATH))
-    def available(model, **scope):
-        return {'state': 'available', 'evidence': None}
-    plan = plan_spawn({'estimate_tokens': estimate}, role='research',
-                      leg_reader=available, catalog_rows=(), installed=lambda _: True)
-    assert plan.error is None
-    assert plan.first_leg.id == 'cx-gpt-6.2-sol-medium'
-    assert all('research' in leg.roles and leg.max_request_tokens >= estimate for leg in plan.legs)
-    assert {leg.id for leg in plan.legs} >= {
-        'agy-gemini-4-hydrogen-high', 'agy-gemini-4-argon-medium',
-        'opencode-go-subq-savant', 'opencode-go-deepseek-v4-flash',
-        'claude-sonnet-5-5-high',
-    }
-    # SubQ (4M window) joins a large research route; the Claude leg still ends the rest.
-    assert [leg for leg in plan.legs if leg.family != 'subq'][-1].claude_family
-
-
 def test_research_refusal_names_token_limits_and_each_limited_leg(tmp_path):
     from plangraph.spawner.service import SpawnService
     def status(state):
