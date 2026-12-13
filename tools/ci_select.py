@@ -63,12 +63,14 @@ RUST_INPUTS: tuple[str, ...] = (
     "src/plangraph/review/prompt.py",  # Rust checks the review output contract against Python.
     "src/plangraph/review/review_brief.md",  # Rust review tests read the brief text.
     "tools/hooks/bash_guard.py",  # pg-hook shadow tests replay the Python guard.
+    "tools/hooks/context_guard.py",
     "src/plangraph/routing_errors.py",
     ".claude/settings.json",  # pg-hook runs the SendMessage hook commands it registers.
     ".plangraph/work-mode.json",  # pg-spawnd placement_tools reads the work-mode setting.
     "deploy/feeder/**",
     "deploy/ci-watch/**",  # rust/plangraph-cli embeds the job matrix (land::main_gh).
     "deploy/manifest.toml",  # the plangraph-cli deploy_manifest tests read it.
+    "deploy/systemd/README.md",
     "lessons/catalogue.jsonl",  # plangraph-cli lessons_catalogue checks every line's fields.
     *(f"deploy/*{suffix}{tail}" for suffix in DEPLOY_UNIT_SUFFIXES for tail in ("", ".in")),  # fnmatch: * crosses directories.
     "deploy/systemd/disk-hygiene.env.example",
@@ -97,6 +99,7 @@ RUST_INPUTS: tuple[str, ...] = (
     "src/plangraph/planner/routing.py",
     "src/plangraph/planner/benchmarks.py",
     "src/plangraph/planner/route_policy.py",
+    "src/plangraph/planner/route_policy.json",
     "src/plangraph/routing_support/catalog_db.py",
     "src/plangraph/routing_support/catalog_seed.py",
     "src/plangraph/routing_support/clients.py",
@@ -171,6 +174,8 @@ RUST_INPUTS: tuple[str, ...] = (
     "tests/fixtures/keeper_mcp_replies.json",
     "tests/fixtures/keeper_mcp_tools.json",
     "tests/fixtures/operator_turns/**",  # rust/plangraph-cli/tests/operator_turns.rs reads the fixtures.
+    "tests/conftest.py",
+    "tests/merge_batch_gh_stub.py",
     "tests/fixtures/redact_parity.json",
     # rust/pg-spawnd/src/round_replan_ports_tests.rs asserts the golden slice definitions.
     "tests/fixtures/replan_slice_definition.json",
