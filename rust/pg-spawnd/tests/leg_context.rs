@@ -87,7 +87,7 @@ fn research_admits_large_requests_with_muse_and_subq() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = test_python::command()
         .current_dir(&repo)
-        .env("PLANGRAPH_ROUTE_POLICY", repo.join("src/plangraph/planner/route_policy.json"))
+        .env_remove("PLANGRAPH_ROUTE_POLICY")
         .args([
             "-c",
             r#"
@@ -145,11 +145,11 @@ fn research_route_refusal_preserves_per_leg_skips_in_json() {
     let state = tempfile::tempdir().unwrap();
     let output = test_python::command()
         .current_dir(&repo)
+        // Exercise policy and context refusals with host client discovery disabled.
+        .env("PLANGRAPH_OWN_HARNESS", "off")
         .env("PLANGRAPH_OMNIROUTE_LEG_STATE", "0")
-        .env(
-            "PLANGRAPH_ROUTE_POLICY",
-            repo.join("src/plangraph/planner/route_policy.json"),
-        )
+        .env_remove("PLANGRAPH_ROUTE_POLICY")
+        .env_remove("META_API_KEY")
         .env("PLANGRAPH_CATALOG_DB", state.path().join("catalog.sqlite"))
         .args(["-m", "plangraph.spawner.cli", "--state"])
         .arg(state.path())
@@ -191,10 +191,7 @@ fn default_writer_route_admits_claude_only_after_both_primary_providers_stop() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = test_python::command()
         .current_dir(&root)
-        .env(
-            "PLANGRAPH_ROUTE_POLICY",
-            root.join("src/plangraph/planner/route_policy.json"),
-        )
+        .env_remove("PLANGRAPH_ROUTE_POLICY")
         .env_remove("META_API_KEY")
         .args([
             "-c",

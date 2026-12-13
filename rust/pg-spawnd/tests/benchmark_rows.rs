@@ -11,14 +11,13 @@ fn review_route_preserves_benchmark_evidence_and_operator_order() {
     let state = tempfile::tempdir().unwrap();
     let output = test_python::command()
         .current_dir(&repo)
+        // Admission and ordering are independent of the clients on the test runner.
+        .env("PLANGRAPH_OWN_HARNESS", "off")
         .env("PLANGRAPH_OMNIROUTE_LEG_STATE", "0")
         .env("PLANGRAPH_CATALOG_DB", state.path().join("unseeded.sqlite"))
         .env("XDG_STATE_HOME", state.path())
         .env_remove("PLANGRAPH_REQUIRE_BENCH")
-        .env(
-            "PLANGRAPH_ROUTE_POLICY",
-            repo.join("src/plangraph/planner/route_policy.json"),
-        )
+        .env_remove("PLANGRAPH_ROUTE_POLICY")
         .env_remove("META_API_KEY")
         .args([
             "-c",
