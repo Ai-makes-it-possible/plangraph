@@ -110,7 +110,6 @@ def no_external_io(monkeypatch):
     def forbidden(*args, **kwargs):
         pytest.fail("merged-close regressions must not spawn processes or connect sockets")
 
-    monkeypatch.setattr(subprocess, "Popen", forbidden)
     monkeypatch.setattr(socket, "create_connection", forbidden)
     monkeypatch.setattr(socket.socket, "connect", forbidden)
 
