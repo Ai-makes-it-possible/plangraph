@@ -303,6 +303,7 @@ fn keeper_keeps_strict_binding_for_a_historical_cli_reported_record() {
 }
 
 #[cfg(unix)]
+/// Verify the keeper's historical seat and merged-close checks against the checkout's GO parser.
 fn assert_keeper_accepts_cli_review(dir: &Path, record: &Path, head: &str, id: &str) {
     let mirror = dir.join("mirror/fixture").join(id);
     std::fs::create_dir_all(&mirror).unwrap();
@@ -314,7 +315,9 @@ fn assert_keeper_accepts_cli_review(dir: &Path, record: &Path, head: &str, id: &
     }
     std::fs::copy(record, mirror.join("record.json")).unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let output = keeper_postgres::command()
+    let mut python = keeper_postgres::command();
+    let has_go_parser = test_python::use_cargo_binary(&mut python, "plangraph");
+    let output = python
         .current_dir(&root)
         .env("PYTHONPATH", root.join("src"))
         .arg(
@@ -412,6 +415,10 @@ conn.close()
         eprintln!("{}", String::from_utf8_lossy(&output.stderr));
         return;
     }
+    assert!(
+        has_go_parser,
+        "build the checkout's plangraph binary before running the keeper close fixture"
+    );
     assert!(
         output.status.success(),
         "{}",
