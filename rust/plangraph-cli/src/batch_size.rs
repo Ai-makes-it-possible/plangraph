@@ -13,6 +13,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
+#[path = "batch_spec_facts.rs"]
+mod spec_facts;
+
 #[cfg(test)]
 #[path = "batch_size_tests.rs"]
 mod tests;
@@ -235,6 +238,7 @@ fn check_unique_keys(input: &Input) -> Result<(), String> {
     }
 }
 
+/// Read a selected design input and render facts from its typed spec card when present.
 fn read_design(input: &Input, item: &Item, reference: &str) -> Result<String, String> {
     let invalid = || format!("item {} has unreadable design_ref {reference}", item.key);
     let (repository, path) = reference
@@ -263,7 +267,8 @@ fn read_design(input: &Input, item: &Item, reference: &str) -> Result<String, St
     if !file.starts_with(&root) || !file.is_file() {
         return Err(invalid());
     }
-    std::fs::read_to_string(file).map_err(|_| invalid())
+    let prose = std::fs::read_to_string(&file).map_err(|_| invalid())?;
+    spec_facts::render(&root, &file, prose).map_err(|error| format!("{}: {error}", invalid()))
 }
 
 /// The batch brief of the plan: a size block (how many of how many items and why, what waits

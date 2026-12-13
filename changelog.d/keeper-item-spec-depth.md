@@ -1,0 +1,1 @@
+- Scale keeper-item specs to the work's complexity and keep compact definitions available for straightforward fixes.
