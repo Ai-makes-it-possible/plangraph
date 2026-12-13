@@ -42,5 +42,8 @@ protobuf = "=3.7.2"
 scip = "0.10"
 pg-worker-core = { path = "../worker-core", features = ["test-support"] }
 
+[target.'cfg(unix)'.dev-dependencies]
+postgres = "0.19"
+
 [features]
 systemd-tests = []

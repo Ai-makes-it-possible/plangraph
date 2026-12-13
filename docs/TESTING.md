@@ -306,6 +306,9 @@ server tools through `PG_BIN` or use an explicitly designated test database
 through that variable. When the test interpreter needs a separate directory
 for the pinned psycopg package, set `PLANGRAPH_TEST_PG_PYTHONPATH`.
 The same service also covers watchdog delivery and hand-run attempt fixtures.
+The `inbox_watermark` integration test uses `PLANGRAPH_TEST_PG_DSN` to start a
+keeper in a disposable schema. It verifies the public 503 response when either
+projection table is missing and checks that reads recover when the table returns.
 
 ## Replay a Rust test failure
 

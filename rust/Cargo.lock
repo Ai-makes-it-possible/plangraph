@@ -2634,6 +2634,7 @@ dependencies = [
  "libc",
  "pg-ctx",
  "pg-worker-core",
+ "postgres",
  "protobuf",
  "quick-xml",
  "regex",

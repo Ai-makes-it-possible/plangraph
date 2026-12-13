@@ -92,6 +92,7 @@ rust/pg-spawnd/src/native_writer_lab.rs -> docs/site-config.md
 rust/worker-core/src/lab_profile.rs -> docs/site-config.md
 rust/plangraph-cli/src/keeper_define.rs -> docs/KEEPER.md
 rust/plangraph-cli/tests/keeper_define_check.rs -> docs/KEEPER.md
+rust/plangraph-cli/tests/inbox_watermark.rs -> docs/TESTING.md
 rust/plangraph-cli/src/brief_tests.rs -> CONTRIBUTING.md
 rust/pg-spawnd/src/batch_writer_brief_tests.rs -> docs/SPAWNER.md
 rust/pg-repo-sync/tests/preserve.rs -> docs/host-tools.md
