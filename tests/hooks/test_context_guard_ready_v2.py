@@ -17,7 +17,7 @@ SCRIPT = HOOKS / "context_guard.py"
 
 def make_ready_fixture(tmp):
     handoff = tmp / "handoff.md"
-    handoff.write_bytes(b"handoff\r\n")
+    handoff.write_bytes(subprocess.check_output(["plangraph", "handoff-form", "template"], timeout=15).replace(b"\n", b"\r\n"))
     card = handoff.with_suffix(".card.md")
     card.write_bytes(b"# worker card\n")
     checker = tmp / "handoff-check"

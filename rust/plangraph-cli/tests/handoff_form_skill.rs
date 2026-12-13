@@ -2,6 +2,7 @@
 //! the instruction index must agree with it and with the skills directory.
 use plangraph_cli::handoff_form::{check_text, HEADINGS};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -48,6 +49,26 @@ fn the_skill_form_passes_its_own_check_once_filled() {
         }
     }
     assert_eq!(check_text(&text), Vec::<String>::new());
+}
+
+/// The fixture command emits an empty handoff that the ready checker accepts.
+#[test]
+fn template_passes_the_real_handoff_form_check() {
+    let cli = env!("CARGO_BIN_EXE_plangraph");
+    let output = Command::new(cli)
+        .args(["handoff-form", "template"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let directory = tempfile::tempdir().unwrap();
+    let handoff = directory.path().join("handoff.md");
+    std::fs::write(&handoff, output.stdout).unwrap();
+    let checked = Command::new(cli)
+        .args(["handoff-form", "check"])
+        .arg(handoff)
+        .output()
+        .unwrap();
+    assert!(checked.status.success(), "{checked:?}");
 }
 
 #[test]

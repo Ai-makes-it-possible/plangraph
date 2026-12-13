@@ -4,7 +4,7 @@
 //! The recurring wake-up step is deliberately not checked.
 
 use regex::Regex;
-use std::path::Path;
+use std::{fmt::Write, path::Path};
 
 /// The handoff headings in order. The one source of the list: a test reads the code block of
 /// `skills/fleet-handoff/SKILL.md` and asserts it carries the same headings in the same order.
@@ -27,6 +27,10 @@ const BRANCH_NAMES: [&str; 4] = ["main", "beta", "beta-2", "alpha"];
 
 /// Run the subcommand with the arguments after `handoff-form`; returns the exit code.
 pub fn run(args: &[String]) -> i32 {
+    if matches!(args, [command] if command == "template") {
+        print!("{}", template());
+        return 0;
+    }
     let [check, path] = args else {
         return usage();
     };
@@ -47,8 +51,17 @@ pub fn run(args: &[String]) -> i32 {
     i32::from(!reasons.is_empty())
 }
 
+/// Render a starting handoff with a sample title and every section empty.
+fn template() -> String {
+    let mut text = String::from("# Handoff · role · session-0001 · 2000-01-01T00:00Z\n");
+    for heading in HEADINGS {
+        writeln!(text, "## {heading}\n- none").expect("writing to a string cannot fail");
+    }
+    text
+}
+
 fn usage() -> i32 {
-    eprintln!("usage: plangraph handoff-form check <handoff.md>");
+    eprintln!("usage: plangraph handoff-form check <handoff.md> | handoff-form template");
     2
 }
 

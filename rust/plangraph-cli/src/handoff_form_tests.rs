@@ -1,15 +1,7 @@
 use super::*;
 
-fn good() -> String {
-    let mut text = String::from("# Handoff · attended · attended-0412 · 2026-12-11T09:30Z\n");
-    for heading in HEADINGS {
-        text.push_str(&format!("## {heading}\n- none\n"));
-    }
-    text
-}
-
 fn with_section(heading: &str, body: &str) -> String {
-    good().replace(
+    template().replace(
         &format!("## {heading}\n- none\n"),
         &format!("## {heading}\n{body}\n"),
     )
@@ -17,7 +9,7 @@ fn with_section(heading: &str, body: &str) -> String {
 
 #[test]
 fn the_form_with_every_section_none_passes() {
-    assert_eq!(check_text(&good()), Vec::<String>::new());
+    assert_eq!(check_text(&template()), Vec::<String>::new());
 }
 
 #[test]
@@ -36,7 +28,8 @@ fn a_wrong_first_line_is_refused() {
         "# Handoff · attended · 2026-12-11T09:30Z",
         "Handoff · attended · attended-0412 · 2026-12-11T09:30Z",
     ] {
-        let text = good().replacen(good().lines().next().unwrap(), title, 1);
+        let text = template();
+        let text = text.replacen(text.lines().next().unwrap(), title, 1);
         let reasons = check_text(&text);
         assert!(
             reasons.iter().any(|r| r.starts_with("line 1 must be")),
@@ -48,15 +41,15 @@ fn a_wrong_first_line_is_refused() {
 
 #[test]
 fn another_heading_or_order_is_refused() {
-    let renamed = good().replace("## Traps", "## Notes");
+    let renamed = template().replace("## Traps", "## Notes");
     assert!(check_text(&renamed)
         .iter()
         .any(|r| r.contains("headings must be exactly")));
-    let missing = good().replace("## Reviews\n- none\n", "");
+    let missing = template().replace("## Reviews\n- none\n", "");
     assert!(check_text(&missing)
         .iter()
         .any(|r| r.contains("headings must be exactly")));
-    let swapped = good().replace(
+    let swapped = template().replace(
         "## Writers\n- none\n## Reviews\n- none\n",
         "## Reviews\n- none\n## Writers\n- none\n",
     );
@@ -67,7 +60,7 @@ fn another_heading_or_order_is_refused() {
 
 #[test]
 fn an_empty_section_needs_none() {
-    let text = good().replace("## Writers\n- none\n", "## Writers\n\n");
+    let text = template().replace("## Writers\n- none\n", "## Writers\n\n");
     assert_eq!(
         check_text(&text),
         vec!["section `Writers` is empty; write `- none`"]
@@ -127,7 +120,7 @@ fn the_command_exit_codes() {
     std::fs::create_dir_all(&dir).unwrap();
     let ok = dir.join("ok.md");
     let bad = dir.join("bad.md");
-    std::fs::write(&ok, good()).unwrap();
+    std::fs::write(&ok, template()).unwrap();
     std::fs::write(&bad, "nothing\n").unwrap();
     let arg = |p: &Path| vec!["check".to_string(), p.display().to_string()];
     assert_eq!(run(&arg(&ok)), 0);
