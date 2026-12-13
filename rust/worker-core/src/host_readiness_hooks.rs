@@ -24,16 +24,17 @@ fn hook_events_trusted(
                 group["hooks"].as_array().is_some_and(|hooks| {
                     !hooks.is_empty()
                         && hooks.iter().enumerate().all(|(h, hook)| {
-                            state.is_some_and(|state| {
-                                [file, configured_file, native_file.as_path()]
-                                    .into_iter()
-                                    .any(|file| {
-                                        let key = format!("{}:{name}:{g}:{h}", file.display());
-                                        state
-                                            .get(&key)
-                                            .and_then(|entry| entry.get("trusted_hash")?.as_str())
-                                            .is_some_and(|hash| !hash.is_empty())
-                                    })
+                            let suffix = format!(":{name}:{g}:{h}");
+                            state.and_then(toml::Value::as_table).is_some_and(|state| {
+                                state.iter().any(|(key, entry)| {
+                                    key.strip_suffix(&suffix).is_some_and(|path| {
+                                        [file, configured_file, native_file.as_path()]
+                                            .contains(&Path::new(path))
+                                    }) && entry
+                                        .get("trusted_hash")
+                                        .and_then(toml::Value::as_str)
+                                        .is_some_and(|hash| !hash.is_empty())
+                                })
                             }) || (hook["type"].as_str() == Some("command")
                                 && hook["command"].as_str().is_some_and(|command| {
                                     allowed.iter().any(|entry| entry == command)

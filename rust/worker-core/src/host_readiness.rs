@@ -279,14 +279,14 @@ pub fn settings_with_hook_allowlist(
                     && value.get("trust_level").and_then(toml::Value::as_str) == Some("trusted")
             })
         });
-    let local_path = project.join(".codex/config.toml");
+    let local_path = project.join(".codex").join("config.toml");
     let local = match fs::read_to_string(&local_path) {
         Ok(text) => Some(text.parse::<toml::Value>().map_err(io::Error::other)?),
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(e),
     };
     let state = config.get("hooks").and_then(|hooks| hooks.get("state"));
-    let configured_local = configured_project.join(".codex/config.toml");
+    let configured_local = configured_project.join(".codex").join("config.toml");
     let hooks_trusted =
         hook_source_trusted(&config_path, &config_path, Some(&config), state, &allowed)
             && hook_source_trusted(

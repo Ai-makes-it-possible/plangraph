@@ -280,7 +280,8 @@ roots. The probes make no model call. Use `--scratch-root` for a
 filesystem matching the intended worktree. Readiness accepts configured hooks
 with an entry in the user's Codex `[hooks.state]` for the existing source file
 and handler. The configured and canonical project paths identify the same
-source file. On Windows, native and verbatim path spellings are accepted.
+source file. Path comparisons use platform separators. On Windows, native and
+verbatim path spellings are accepted.
 Codex checks the stored hash at execution. Operators
 can also list exact hook commands in `$XDG_CONFIG_HOME/plangraph/codex-hook-allowlist.json`
 (default config root `~/.config`). The file is a JSON array of strings. Unknown
