@@ -1,2 +1,3 @@
 - Exclude legacy per-run Cargo targets from shared slot sizing, seed copies and trims. Keep an existing check slot eligible for wait and reuse, and reclaim private writer targets at terminal exit.
 - Windows native writers and check slots use nonblocking Cargo cache leases. Keep the memory recall instructions within the structured-memory skill's line limit.
+- Native writers publish navigation indexes with older installed `pg-ctx` versions when the admitted base is checked out.

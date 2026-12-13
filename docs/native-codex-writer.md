@@ -26,8 +26,10 @@ The Rust worker fetches the pushed base into a per-run ref, refuses ancestry
 behind fetched origin/main, and creates a detached worktree in the
 run state directory under `runs/<run-id>/worktree`, outside the repository. It runs gpt-6.2-sol (lead writer leg, operator D-6397) at medium
 reasoning with the brief on stdin. Before the first turn, and again after a
-relaunch onto a refreshed base, it runs `pg-ctx nav-build --commit <base> --default` in the
-worktree so plain `pg-ctx nav <key>` uses that index. It saves `nav_index`
+relaunch onto a refreshed base, it publishes the base index in the worktree so
+plain `pg-ctx nav <key>` uses it. It runs `pg-ctx nav-build` when HEAD is the
+admitted base, which works with older installed versions of `pg-ctx`. A base
+that differs from HEAD uses `pg-ctx nav-build --commit <base> --default`. It saves `nav_index`
 (`index_identity`, `index_commit`, `index`) in the
 record before the turn starts. A failed build ends the run before any turn with
 `context_refused: <error>`; a host without `pg-ctx` on the recorded PATH runs the

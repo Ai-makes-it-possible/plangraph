@@ -223,6 +223,22 @@ for tool in ('cargo', 'git', 'codex'):
     let base = git(&repo, &["rev-parse", "HEAD"]);
     let bin = dir.join("bin");
     fs::create_dir_all(&bin).unwrap();
+    // A relaunch can pin the refreshed base after merging it with a partial writer commit.
+    // Give the lifecycle fixture that capability independently of the installed pg-ctx.
+    pg_worker_core::executable_test_support::write_executable(
+        bin.join("pg-ctx"),
+        r#"#!/bin/sh
+set -eu
+[ "$1" = nav-build ]
+case "$#" in
+    1) commit=$(git rev-parse HEAD) ;;
+    4) [ "$2" = --commit ] && [ "$4" = --default ] || exit 2
+       commit=$(git rev-parse "$3") ;;
+    *) exit 2 ;;
+esac
+printf '{"index_identity":"fixture-%s","index_commit":"%s","index":"fixture-index"}\n' "$commit" "$commit"
+"#,
+    );
     let home = dir.join("home");
     let codex = if systemd_path {
         let node_bin = home.join(".nvm/versions/node/v24.19.0/bin");
@@ -722,7 +738,8 @@ else:
     }
     let mut completed = Vec::new();
     for entry in fs::read_dir(dir.join("state/runs")).unwrap() {
-        let path = entry.unwrap().path().join("ledger.jsonl");
+        let run = entry.unwrap().path();
+        let path = run.join("ledger.jsonl");
         if !path.exists() {
             continue;
         }
@@ -733,6 +750,9 @@ else:
             assert_eq!(row["tokens"], 1234);
             assert_eq!(row["review_rounds"], 1);
             assert!(row["wall_minutes"].as_f64().unwrap() > 0.0);
+            let record: serde_json::Value =
+                serde_json::from_slice(&fs::read(run.join("record.json")).unwrap()).unwrap();
+            assert_eq!(record["nav_index"]["index"], "fixture-index");
             completed.push(row["changed_lines"].as_u64().unwrap());
         }
     }

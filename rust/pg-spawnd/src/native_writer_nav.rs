@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 /// Prefix of the run reason when the index for the admitted commit could not be built.
 pub(crate) const CONTEXT_REFUSED: &str = "context_refused";
 
-/// Run `command` (a `pg-ctx nav-build --commit <commit>` invocation) and return the record
+/// Run `command` (a `pg-ctx nav-build` invocation) and return the record
 /// entry naming the index and its commit. `None` when the host has no `pg-ctx` installed.
 pub(crate) fn build_index(mut command: Command, commit: &str) -> Result<Option<Value>, String> {
     command

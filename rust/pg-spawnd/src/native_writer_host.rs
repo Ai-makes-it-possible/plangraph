@@ -497,11 +497,13 @@ impl Driver for Host {
     fn prepare_review(&mut self, head: &str) -> Result<Option<native_writer::ReviewBase>, String> {
         self.prepare_review_base(head).map(Some)
     }
+    /// Publish the admitted index as the worktree default, using HEAD when it matches the base.
     fn prepare_context(&mut self, commit: &str) -> Result<Option<Value>, String> {
         let mut command = self.command("pg-ctx");
-        command
-            .current_dir(&self.cwd)
-            .args(["nav-build", "--commit", commit, "--default"]);
+        command.current_dir(&self.cwd).arg("nav-build");
+        if self.head()? != commit {
+            command.args(["--commit", commit, "--default"]);
+        }
         native_writer::nav::build_index(command, commit)
     }
     fn end_cargo_target(&mut self, completed: bool) {

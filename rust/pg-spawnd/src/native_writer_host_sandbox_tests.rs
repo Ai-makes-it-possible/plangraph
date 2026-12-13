@@ -363,6 +363,13 @@ fn prepare_context_runs_pg_ctx_from_the_recorded_path_in_the_run_worktree() {
     let commit = host.head().unwrap();
     let bin = dir.path().join("bin");
     fs::create_dir(&bin).unwrap();
+    let git = crate::native_writer_tools::resolve_on_path(
+        std::ffi::OsStr::new(&host.tool_path),
+        &worktree,
+        "git",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(git, bin.join("git")).unwrap();
     let seen = dir.path().join("seen");
     let report = json!({"index_identity": "a".repeat(64), "index_commit": commit, "index": "/i"});
     pg_worker_core::executable_test_support::write_executable(
@@ -376,14 +383,24 @@ fn prepare_context_runs_pg_ctx_from_the_recorded_path_in_the_run_worktree() {
     let index = host.prepare_context(&commit).unwrap().unwrap();
     assert_eq!(index["index_commit"], commit);
     assert_eq!(index["index_identity"], "a".repeat(64));
-    let seen = fs::read_to_string(&seen).unwrap().replace("\r\n", "\n");
-    let (cwd, argv) = seen.split_once('\n').unwrap();
+    let invocation = fs::read_to_string(&seen).unwrap().replace("\r\n", "\n");
+    let (cwd, argv) = invocation.split_once('\n').unwrap();
     assert_eq!(same_path(Path::new(cwd)), same_path(&worktree));
+    assert_eq!(argv.trim(), "nav-build");
+
+    assert!(pg_worker_core::git_test_support::command(&worktree)
+        .args(["commit", "--allow-empty", "-qm", "writer progress"])
+        .status()
+        .unwrap()
+        .success());
+    let index = host.prepare_context(&commit).unwrap().unwrap();
+    assert_eq!(index["index_commit"], commit);
+    let invocation = fs::read_to_string(seen).unwrap();
     assert_eq!(
-        argv.trim(),
+        invocation.lines().nth(1).unwrap(),
         format!("nav-build --commit {commit} --default")
     );
     // Without pg-ctx on the recorded PATH the host reports no index builder.
-    host.tool_path = dir.path().join("empty").display().to_string();
+    fs::remove_file(bin.join("pg-ctx")).unwrap();
     assert_eq!(host.prepare_context(&commit).unwrap(), None);
 }
