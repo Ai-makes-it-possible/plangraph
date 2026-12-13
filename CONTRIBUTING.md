@@ -813,6 +813,8 @@ The new-code policy gate also scans test sources for portability hazards. Rust
 `.lines()` is already CRLF aware. The guard follows local bindings and aliases,
 not cross-function data flow or macro expansions. Test sources must use temporary
 or synthetic paths instead of literal `/home/<user>` paths, including fixtures.
+When a test patches `os.environ` with `HOME`, set `USERPROFILE` in the same
+patch so the fixture also redirects home lookup on Windows.
 Run it alone with `cargo run --manifest-path rust/Cargo.toml -p pg-policy --
 --test-sources .`; `python3 tools/check_new_code_lang.py` runs it in fast checks
 and CI. No allowlist is provided.
