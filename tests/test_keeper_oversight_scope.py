@@ -2141,19 +2141,11 @@ def test_applied_cap_stops_a_batch_mid_flight(w, monkeypatch):
 def test_open_alarm_unique_index_exists_on_both_schemas(tmp_path):
     """glm MEDIUM: ``ON CONFLICT (...) WHERE cleared_at IS NULL`` needs its index.
 
-    Declared on BOTH schemas (the SQLite DDL the open path installs and PG
-    migration 3), present on the live backend this run uses, and it really is
-    the dedupe target: a second OPEN row on the same key is refused while a
-    cleared one re-opens.
     """
     from plangraph.keeper import schema_pg
     from plangraph.projector import ddl as projector_ddl
 
-    clause = "ON projector_alarms(kind, workflow_id, key) WHERE cleared_at IS NULL"
-    assert "CREATE UNIQUE INDEX IF NOT EXISTS idx_projector_alarms_open" in \
-        projector_ddl.SQLITE
     assert "CREATE UNIQUE INDEX idx_projector_alarms_open" in projector_ddl.PG
-    assert clause in projector_ddl.SQLITE and clause in projector_ddl.PG
     assert schema_pg.MIGRATIONS[2].sql == projector_ddl.PG   # PG migration 3
 
     world = World(tmp_path)
@@ -2170,11 +2162,6 @@ def test_open_alarm_unique_index_exists_on_both_schemas(tmp_path):
             assert "projector_alarms" in idef
             assert "(kind, workflow_id, key)" in idef
             assert "cleared_at IS NULL" in idef
-        else:
-            row = world.conn.execute(
-                "SELECT sql FROM sqlite_master WHERE type='index'"
-                " AND name='idx_projector_alarms_open'").fetchone()
-            assert row is not None and clause in row["sql"]
         now = "2026-01-01T00:00:00+00:00"
         world.conn.execute(
             "INSERT INTO projector_alarms(id,kind,workflow_id,key,detail,raised_at)"

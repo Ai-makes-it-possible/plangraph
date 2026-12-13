@@ -105,7 +105,7 @@ scheduled_event_id; states by event_id. Deterministic: same history -> equal out
 ## Idempotent apply (`apply.py`)
 
 Idempotency key = (workflow_id, run_id, activity_id, attempt). State records use activity_id `ev<event_id>`, attempt 0.
-Tables (migration 3, `ddl.py`, PG and SQLite variants, created only through the migration / `db._upgrade` hooks):
+PostgreSQL migration 3 creates these tables from `ddl.py`.
 
 * `projector_applied(workflow_id, run_id, activity_id, attempt, kind, key, n, applied_at, PRIMARY KEY (workflow_id, run_id,
   activity_id, attempt, kind))`, `kind` in `attempt | state`.

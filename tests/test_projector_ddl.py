@@ -1,7 +1,5 @@
-"""Projector tables (keeper migration 3) on SQLite and Postgres, and the projector records."""
 import dataclasses
 import os
-import sqlite3
 import uuid
 
 import pytest
@@ -20,7 +18,6 @@ def add_alarm(conn, kind="state_drift", workflow_id="card:A", key="k", cleared_a
                  " VALUES(?,?,?,?,?,?)", (kind, workflow_id, key, "d", NOW, cleared_at))
 
 
-# ---------------------------------------------------------------------- sqlite
 # ----------------------------------------------------------------------- models
 def _attempt():
     return AttemptRec("wf", "r1", "5", 1, 5, 8, "p:A", "ok", "h", "m", "h/m", "256k",
