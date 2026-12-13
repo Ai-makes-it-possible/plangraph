@@ -63,6 +63,15 @@ served writer model's family, read by `pg_worker_core::writer_families`, the rea
 `plangraph review` shares). Admission can run the review on the writer's host
 without a worker registry entry if the host has enough disk and RAM and its
 placement policy allows worker runs. The diff card binds the exact commits.
+
+An automatic review group checks assigned families against the full writer-family set.
+A completed seat with no served-family witness can count on its eligible assignment,
+and the review result and round record carry `witness_kind: unwitnessed`. If either
+the witnessed served family or the observed model belongs to a writer family, the
+worker reports which evidence caused the refusal. When the served family differs
+from the assignment and is outside the writer-family set, the round records both
+families in `family_note`.
+
 The review worker owns the checkout and its Cargo target under one disposable run directory.
 The writer keeps its inherited target for preflight. The worker releases the
 directory at review teardown. `PLANGRAPH_NATIVE_REVIEW_CLI`, a JSON argv array, replaces
