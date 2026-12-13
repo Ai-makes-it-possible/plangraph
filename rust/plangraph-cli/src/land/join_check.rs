@@ -68,31 +68,50 @@ impl Checks for EntrySet<'_> {
     }
 }
 
-/// Cherry-picks `batch_base..batch_head` onto `train_head` in a private scratch checkout without `-x`, runs
-/// `checks`, and returns the joined head sha. Never publishes objects or modifies `repo`.
-pub(super) fn join(
+struct BatchRange {
+    base: String,
+    head: String,
+    commits: Vec<String>,
+}
+
+impl BatchRange {
+    /// Resolve and validate the declared batch history before preparing a scratch checkout.
+    fn resolve(repo: &Path, base: &str, head: &str) -> Result<Self, String> {
+        let base = resolve(CMD, repo, base)?;
+        let head = resolve(CMD, repo, head)?;
+        if !git::is_ancestor(repo, &base, &head)? {
+            return Err(format!(
+                "join refused: batch base {base} is not an ancestor of batch head {head}"
+            ));
+        }
+        let range = format!("{base}..{head}");
+        let commits = git::commits(repo, &range)?;
+        if commits.is_empty() {
+            return Err(format!("join refused: no commits in {range}"));
+        }
+        let merges = git::out(repo, &["rev-list", "--merges", "--reverse", &range])?;
+        if let Some(sha) = merges.lines().next() {
+            return Err(format!(
+                "join refused: {sha} is a merge commit; cherry-pick needs a linear batch"
+            ));
+        }
+        Ok(Self {
+            base,
+            head,
+            commits,
+        })
+    }
+}
+
+/// Replay a validated batch onto a resolved train head, then check the joined scratch tree.
+fn replay(
     repo: &Path,
     train_head: &str,
-    batch_base: &str,
-    batch_head: &str,
+    batch: &BatchRange,
     checks: &dyn Checks,
 ) -> Result<String, String> {
-    let train_head = resolve(CMD, repo, train_head)?;
-    let batch_base = resolve(CMD, repo, batch_base)?;
-    let batch_head = resolve(CMD, repo, batch_head)?;
-    let range = format!("{batch_base}..{batch_head}");
-    let commits = git::commits(repo, &range)?;
-    if commits.is_empty() {
-        return Err(format!("join refused: no commits in {range}"));
-    }
-    let merges = git::out(repo, &["rev-list", "--merges", "--reverse", &range])?;
-    if let Some(sha) = merges.lines().next() {
-        return Err(format!(
-            "join refused: {sha} is a merge commit; cherry-pick needs a linear batch"
-        ));
-    }
-    let checkout = git::Checkout::new(repo, &train_head)?;
-    for sha in &commits {
+    let checkout = git::Checkout::new(repo, train_head)?;
+    for sha in &batch.commits {
         let out = git::run(checkout.path(), None, &["cherry-pick", sha])?;
         if !out.status.success() {
             if is_empty_cherry_pick(checkout.path())? {
@@ -107,11 +126,28 @@ pub(super) fn join(
     }
     let joined_head = git::out(checkout.path(), &["rev-parse", "HEAD"])?;
     checks
-        .run(checkout.path(), &train_head, &joined_head)
+        .run(checkout.path(), train_head, &joined_head)
         .map_err(|output| {
-            format!("join refused: checks failed on the train head plus the batch:\n{output}")
+            format!(
+                "join refused: checks failed for batch {}..{} on train {train_head}:\n{output}",
+                batch.base, batch.head
+            )
         })?;
     Ok(joined_head)
+}
+
+/// Resolve a fixture's inputs and run the same checked replay used by the CLI.
+#[cfg(test)]
+pub(super) fn join(
+    repo: &Path,
+    train_head: &str,
+    batch_base: &str,
+    batch_head: &str,
+    checks: &dyn Checks,
+) -> Result<String, String> {
+    let train_head = resolve(CMD, repo, train_head)?;
+    let batch = BatchRange::resolve(repo, batch_base, batch_head)?;
+    replay(repo, &train_head, &batch, checks)
 }
 
 /// Returns true when a failed cherry-pick stopped only because the commit changed nothing against HEAD
@@ -176,9 +212,7 @@ pub fn run_cli(
     let batch_base_rev = need("batch-base")?;
     let batch_head_rev = need("batch-head")?;
     let train_head = resolve(CMD, &repo, &train_rev)?;
-    let batch_base = resolve(CMD, &repo, &batch_base_rev)?;
-    let batch_head = resolve(CMD, &repo, &batch_head_rev)?;
-    let count = git::commits(&repo, &format!("{batch_base}..{batch_head}"))?.len();
+    let batch = BatchRange::resolve(&repo, &batch_base_rev, &batch_head_rev)?;
     let train_scripts = git::Checkout::new(&repo, &train_head)?;
     let script = train_scripts.path().join("tools/ci_select.py");
     if !script.is_file() {
@@ -190,9 +224,34 @@ pub fn run_cli(
         script: &script,
         python,
     };
-    let _joined = join(&repo, &train_head, &batch_base, &batch_head, &checks)?;
+    replay(&repo, &train_head, &batch, &checks)?;
     Ok(vec![format!(
-        "join ok: {count} commits checked on {}, checks passed (scratch head not retained)",
+        "join ok: {} commits checked on {}, checks passed (scratch head not retained)",
+        batch.commits.len(),
         short(&train_head),
     )])
+}
+
+/// A batch based on a different history must be refused before a checkout or check starts.
+#[test]
+fn rejects_a_batch_base_outside_the_batch_history() {
+    use super::build_tests::g;
+
+    let repo = tempfile::tempdir().unwrap();
+    let path = repo.path();
+    g(path, &["init", "-q"]);
+    g(path, &["commit", "--allow-empty", "-qm", "train"]);
+    let train = g(path, &["rev-parse", "HEAD"]);
+    let batch = g(path, &["commit-tree", "HEAD^{tree}", "-m", "batch"]);
+    let flags = BTreeMap::from([
+        ("repo".into(), path.to_str().unwrap().into()),
+        ("train-head".into(), train.clone()),
+        ("batch-base".into(), train.clone()),
+        ("batch-head".into(), batch.clone()),
+    ]);
+
+    assert_eq!(
+        run_cli(&flags, &|| panic!("preflight must not start")).unwrap_err(),
+        format!("join refused: batch base {train} is not an ancestor of batch head {batch}")
+    );
 }

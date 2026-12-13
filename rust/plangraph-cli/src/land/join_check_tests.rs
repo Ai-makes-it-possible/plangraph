@@ -167,10 +167,10 @@ fn failing_checks_refuse_the_join_with_their_output() {
     let before = fx.refs_snapshot();
     let checks = FakeChecks::failing("test foo::bar failed");
     let err = join(fx.p(), &fx.train, &fx.base, &fx.batch_head, &checks).unwrap_err();
-    assert!(
-        err.contains("checks failed") && err.contains("foo::bar"),
-        "{err}"
-    );
+    let range = format!("{}..{} on train {}", fx.base, fx.batch_head, fx.train);
+    assert!(err.contains(&range), "{err}");
+    assert!(err.ends_with("test foo::bar failed"), "{err}");
+    assert!(err.starts_with("join refused: checks failed"), "{err}");
     assert_eq!(fx.refs_snapshot(), before);
 }
 

@@ -238,8 +238,9 @@ grant record is a separate slice, and until it lands an operator cuts a gate-pat
 ## Checking a batch on the train head
 
 `plangraph land-train join-check --repo DIR --train-head REV --batch-base REV --batch-head REV`
-(`rust/plangraph-cli/src/land/join_check.rs`) is read-only: it resolves all three revisions, rejects empty ranges and
-merge commits, and cherry-picks the linear batch without `-x` onto the train head in a private shared scratch
+(`rust/plangraph-cli/src/land/join_check.rs`) resolves all three revisions and verifies that the declared batch base
+is an ancestor of the batch head. It rejects empty ranges and merge commits, then cherry-picks the linear batch
+without `-x` onto the train head in a private shared scratch
 checkout (`git::Checkout::new`, never adopted and removed on return so the caller's refs, index and working tree
 stay untouched). Picks whose patch makes no change against the train head (already applied upstream or initially empty)
 are dropped with `cherry-pick --skip`; a conflict aborts the pick and refuses naming the sorted unmerged files.
@@ -247,7 +248,7 @@ are dropped with `cherry-pick --skip`; a conflict aborts the pick and refuses na
 When the replay succeeds, `tools/ci_select.py entry-set --base <train head> --head <joined head> --root <checkout> --run`
 runs from a separate scratch checkout of the train-head object (never from the batch) under isolated Python (`-I -B`)
 and `cut_gate::pin_env`. On success it prints `join ok` noting that the scratch head is not retained; on failure it
-refuses with the last 40 lines of combined output.
+refuses with the exact batch base, batch head and train head, followed by the last 40 lines of combined output.
 
 ## Documentation writeback
 
