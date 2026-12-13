@@ -145,10 +145,10 @@ Writes use system-only `project_state` (distinct audit verb) to install workflow
 
 ## Tests
 
-Hermetic: recorded history fixtures under `tests/fixtures/temporal/` (recorded once from a local dev server by
-`tests/projector_record.py`), parser tests, apply/idempotency/forward-only/rebuild/reconciler tests on SQLite and, when
-`PG_KEEPER_BACKEND=postgres`, on Postgres. Live: a test that starts `temporal server start-dev` (binary from env `TEMPORAL_CLI`
-or PATH; skipped when missing) and runs real workflows. Migration test: upgrade a v2 Postgres schema to v3.
+The parser, apply, idempotency, forward-only, rebuild and reconciliation tests use recorded histories under
+`tests/fixtures/temporal/` and run keeper operations on PostgreSQL. The migration test upgrades a v2 PostgreSQL schema to v3.
+The inbox regression temporarily renames each projector table in a disposable PostgreSQL schema and verifies the HTTP errors.
+The live test runs real workflows with `temporal server start-dev` and runs when `TEMPORAL_CLI` or `PATH` supplies the binary.
 
 ## Operations
 
