@@ -1627,7 +1627,7 @@ jobs:
   ci-gate:
     name: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title) && 'ci-pr-description' || 'ci-gate' }}
     runs-on: ubuntu-24.04
-    needs: [select, scrub, file-size, new-code-lang, changelog-docs, helper, pytest, pytest-postgres, rust, rust-lint, rust-cross, rust-test, rust-worker, rust-worker-guard, rust-spike, rust-windows, rust-windows-core, browser]
+    needs: [select, scrub, file-size, new-code-lang, changelog-docs, helper, pytest, postgres-fixtures, pytest-postgres, rust, rust-lint, rust-cross, rust-test, rust-worker, rust-worker-guard, rust-spike, rust-windows, rust-windows-core, browser]
     if: ${{ always() }}
     permissions:
       contents: read
@@ -1681,6 +1681,7 @@ jobs:
             if [ "$AFFECTED" != true ]; then require rust-windows-core; fi
           fi
           if [ "$RUST_WORKER" = true ] && [ "$AFFECTED" != true ]; then require rust-worker-guard; fi
+          if [ "$PYTEST_PG" = true ]; then require postgres-fixtures; fi
           if [ "$FULL" = true ] && { [ "$PYTEST" = true ] || [ "$PYTEST_PG" = true ]; }; then require helper; fi
           exit "$status"
       # Use BASE: a PR cannot weaken the gate that judges it; L1 needs green ci-gate at merge.
