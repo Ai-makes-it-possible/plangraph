@@ -73,4 +73,53 @@ fn native_writer_review_seat_witnesses_are_checked_against_all_writers() {
     let mut record = json!({});
     record_review(&mut record, result);
     assert_eq!(record["reviews"][0]["seats"][1]["family_note"], note);
+
+    for (mode, left, right, shared) in [
+        (
+            "shared remapped family",
+            ("google", "gemini-fixture"),
+            ("gemini", "gemini-alternate"),
+            "google",
+        ),
+        (
+            "remapped to the other assignment",
+            ("deepseek", "deepseek-fixture"),
+            ("deepseek", "deepseek-alternate"),
+            "deepseek",
+        ),
+        (
+            "remapped to an unwitnessed assignment",
+            ("unwitnessed", "unwitnessed"),
+            ("deepseek", "deepseek-fixture"),
+            "deepseek",
+        ),
+        (
+            "unwitnessed assignment matches a remapped seat",
+            ("zhipu", "glm-fixture"),
+            ("unwitnessed", "unwitnessed"),
+            "zhipu",
+        ),
+    ] {
+        let mut fixture = group.clone();
+        for (seat, (family, model)) in fixture["seats"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .zip([left, right])
+        {
+            seat["served_family"] = json!(family);
+            seat["served_model"] = json!(model);
+        }
+        assert_eq!(
+            check(&fixture).expect_err(mode),
+            format!("review seats share reviewer family {shared}"),
+            "{mode}"
+        );
+    }
+
+    group["seats"][0]["served_family"] = json!("zhipu");
+    group["seats"][0]["served_model"] = json!("glm-fixture");
+    group["seats"][1]["served_family"] = json!("deepseek");
+    group["seats"][1]["served_model"] = json!("deepseek-fixture");
+    assert_eq!(check(&group).unwrap()["verdict"], "ACCEPT");
 }

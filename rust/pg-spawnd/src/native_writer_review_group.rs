@@ -197,7 +197,8 @@ pub(crate) fn verdict(
         .iter()
         .filter_map(|family| canonical.get(family))
         .collect();
-    let mut seen = BTreeSet::new();
+    let mut seen_assignments = BTreeSet::new();
+    let mut seen_reviewers = BTreeSet::new();
     let mut verdicts = Vec::new();
     for seat in seats {
         if seat["status"] != "completed" || seat["role"] != "review" || seat["exit_code"] != 0 {
@@ -209,7 +210,7 @@ pub(crate) fn verdict(
             .as_str()
             .and_then(|family| canonical.get(family))
             .ok_or("review seat has no family")?;
-        if writers.contains(family) || !seen.insert(family) {
+        if writers.contains(family) || !seen_assignments.insert(family) {
             return Err("review seat family is excluded or duplicated".into());
         }
         if !seat["plan"]["legs"]
@@ -248,6 +249,11 @@ pub(crate) fn verdict(
         }
         if served_model.is_some_and(|model| writers.contains(model)) {
             return Err("review seat served model belongs to a writer family".into());
+        }
+        // Coverage counts the witnessed reviewer, or the assignment if the seat is unwitnessed.
+        let reviewer = served.unwrap_or(family);
+        if !seen_reviewers.insert(reviewer) {
+            return Err(format!("review seats share reviewer family {reviewer}"));
         }
         let mut result = review_record_verdict(state, seat, head, paths, Some(leg_id))?;
         result["served_family"] = seat["served_family"].clone();
