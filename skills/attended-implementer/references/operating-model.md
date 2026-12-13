@@ -125,8 +125,8 @@ The branch names are fixed (owner, 2026-12-11); no other name is made up for a t
 
 | Branch | Holds | Rule |
 |---|---|---|
-| `codex/batch-<topic>` (or another family's prefix) | one writer's batch | starts from `alpha`, 5 to 20 items |
-| `alpha` | all finished work, reviewed or not | every new writer starts here; never a pull request |
+| `codex/batch-<topic>` (or another family's prefix) | one writer's batch | starts from `beta` with main merged in, 5 to 20 items |
+| `alpha` | all finished work, reviewed or not | gathers heads for review and trains; never a pull request |
 | `beta` | accepted batches only, 4 to 8 | the next train: one pull request, one full CI run, then main |
 | `beta-2` | the second train while `beta` is in CI | becomes `beta` when that has landed or is given up |
 | `main` | released work | the hosts update themselves from it |
@@ -140,8 +140,11 @@ After a landing, main is merged into alpha and `beta` is cut anew. While the bat
   of one growing stack: main, then the waiting trains, then everything newer. Nothing in it waits for what is below.
   1. When a writer ends, in success or failure, merge its committed head into alpha in the same pass, reviewed or not.
      A merge conflict you cannot solve at once is skipped and given to one fixer; the next head goes on.
-  2. Every writer starts from alpha's newest commit that passed the small check (format, compile, affected tests);
-     never from main, a train or another batch. While alpha is red, one fixer repairs it and merging goes on.
+  2. Every writer starts from `beta` with main merged in (owner, 2026-12-13): later merges stay small and beta lands
+     on main fast. Never from alpha: a head from alpha carries all of alpha. A red train is split by `plangraph
+     land-train`: its green batches land, the red batches leave beta and go back with their failing tests; rounds of
+     fixes on the whole train are the failure this rule prevents. A merge writer whose head conflicts starts from
+     that head and merges `beta`. While alpha is red, one fixer repairs it.
   3. A finding or a red is repaired once, on the batch it belongs to, and the repair is merged into alpha at once, so
      the writers above it get it.
   4. A red that alpha shows without the batch is alpha's, not the writer's: the batch still goes to review.
@@ -184,10 +187,15 @@ After a landing, main is merged into alpha and `beta` is cut anew. While the bat
 - Hand off at 500k tokens of context (sessions and successors alike); an intense planning session does not
   compact.
 - One live session per role. The handoff's ready step launches the successor directly and confirms its first
-  answer before the predecessor stops; a boot-time watchdog only resumes the newest real session and counts a
+  answer before the predecessor stops (owner, 2026-12-12: successor first, check it runs, then retire). A failed
+  card or handoff check never stops the launch: the successor starts with the check's finding in its brief and
+  repairs the card itself; a boot-time watchdog only resumes the newest real session and counts a
   resumed interactive session as live.
 - Long outputs (CI logs, full test runs) go to a temporary file first and are scanned by script; the file is
   deleted once the facts are out, so nothing is rerun because a filter swallowed it.
+- The session keeps its own 30-minute pass beat (a recurring scheduled prompt) from its first turn and checks at
+  every pass that it still exists. A turn never ends without a beat or a background command that wakes the session:
+  12-12 a successor ended its turn at 12:45Z without one and nothing ran for ten hours while every writer had ended.
 - Report to the owner at most every 30 minutes, six lines, only what changed; nothing else unless he asks.
 
 ## Quality
