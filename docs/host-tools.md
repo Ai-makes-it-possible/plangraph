@@ -351,8 +351,9 @@ non-draft PRs into main that have required checks green and a review acceptance
 receipt on that exact head for over an hour. The check clears when the head
 is folded, moves, or loses a required green result.
 
-Fast checks acquire a dedicated Cargo pool slot. When every check slot is
-leased, the admission record names the lock, holder PID, and run while the
-check waits. The final record includes waited milliseconds. The
+Fast checks lease an available check slot or use a temporary Cargo target.
+When `PG_FAST_CHECK_SLOT_WAIT_S` opts into waiting for a leased check slot,
+the admission record names the lock, holder PID, and run. The final record
+includes waited milliseconds. The
 `cargo.queue` oversight check reports a host when a wait exceeds ten minutes
 or the last hour's wait time exceeds observed build time.

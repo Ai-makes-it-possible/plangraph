@@ -18,7 +18,7 @@ fn same_path(path: &Path) -> String {
     }
 }
 
-fn fixture_host(dir: &tempfile::TempDir) -> (Host, PathBuf, PathBuf) {
+pub(super) fn fixture_host(dir: &tempfile::TempDir) -> (Host, PathBuf, PathBuf) {
     let repo = dir.path().join("repo");
     fs::create_dir(&repo).unwrap();
     let worktree = dir.path().join("worktree");
@@ -36,6 +36,8 @@ fn fixture_host(dir: &tempfile::TempDir) -> (Host, PathBuf, PathBuf) {
         .unwrap()
         .success());
     let host = Host {
+        cargo_slot: Default::default(),
+        fixture_build: Default::default(),
         repo: repo.clone(),
         run_id: "run-sandbox".into(),
         cwd: worktree.clone(),
@@ -68,14 +70,16 @@ fn writer_and_fast_checks_use_admitted_build_target() {
     for session in [None, Some("session-1")] {
         let command = host.writer_command("codex", session, run).unwrap();
         let vars: std::collections::HashMap<_, _> = command.get_envs().collect();
-        for key in [
-            "PLANGRAPH_CARGO_TARGET_DIR",
-            "CARGO_TARGET_DIR",
-            "CARGO_BUILD_BUILD_DIR",
-        ] {
+        let own =
+            pg_worker_core::cargo_run_target::run_target_path(&pin.primary, "run-sandbox").unwrap();
+        assert_eq!(
+            vars.get(std::ffi::OsStr::new("PLANGRAPH_CARGO_TARGET_DIR")),
+            Some(&Some(pin.primary.as_os_str()))
+        );
+        for key in ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"] {
             assert_eq!(
                 vars.get(std::ffi::OsStr::new(key)),
-                Some(&Some(pin.primary.as_os_str()))
+                Some(&Some(own.as_os_str()))
             );
         }
         for key in [BUILD_MOUNTS, PIN_ENV] {
@@ -87,8 +91,9 @@ fn writer_and_fast_checks_use_admitted_build_target() {
             .find_map(|arg| arg.strip_prefix("sandbox_workspace_write.writable_roots="))
             .unwrap();
         let roots: Vec<PathBuf> = serde_json::from_str(roots).unwrap();
-        assert!(roots.contains(&pin.primary));
-        assert!(!roots.contains(&pin.primary.parent().unwrap().to_path_buf()));
+        assert!(roots.contains(&own), "the sandbox writes its run's target");
+        assert!(!roots.contains(&pin.primary), "and not the shared primary");
+        assert!(!roots.contains(&own.parent().unwrap().to_path_buf()));
     }
     let checks = host.fast_checks_command().unwrap();
     assert_eq!(checks.get_program(), "plangraph");
@@ -358,6 +363,13 @@ fn prepare_context_runs_pg_ctx_from_the_recorded_path_in_the_run_worktree() {
     let commit = host.head().unwrap();
     let bin = dir.path().join("bin");
     fs::create_dir(&bin).unwrap();
+    let git = crate::native_writer_tools::resolve_on_path(
+        std::ffi::OsStr::new(&host.tool_path),
+        &worktree,
+        "git",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(git, bin.join("git")).unwrap();
     let seen = dir.path().join("seen");
     let report = json!({"index_identity": "a".repeat(64), "index_commit": commit, "index": "/i"});
     pg_worker_core::executable_test_support::write_executable(
@@ -371,11 +383,24 @@ fn prepare_context_runs_pg_ctx_from_the_recorded_path_in_the_run_worktree() {
     let index = host.prepare_context(&commit).unwrap().unwrap();
     assert_eq!(index["index_commit"], commit);
     assert_eq!(index["index_identity"], "a".repeat(64));
-    let seen = fs::read_to_string(&seen).unwrap().replace("\r\n", "\n");
-    let (cwd, argv) = seen.split_once('\n').unwrap();
+    let invocation = fs::read_to_string(&seen).unwrap().replace("\r\n", "\n");
+    let (cwd, argv) = invocation.split_once('\n').unwrap();
     assert_eq!(same_path(Path::new(cwd)), same_path(&worktree));
-    assert_eq!(argv.trim(), format!("nav-build --commit {commit}"));
+    assert_eq!(argv.trim(), "nav-build");
+
+    assert!(pg_worker_core::git_test_support::command(&worktree)
+        .args(["commit", "--allow-empty", "-qm", "writer progress"])
+        .status()
+        .unwrap()
+        .success());
+    let index = host.prepare_context(&commit).unwrap().unwrap();
+    assert_eq!(index["index_commit"], commit);
+    let invocation = fs::read_to_string(seen).unwrap();
+    assert_eq!(
+        invocation.lines().nth(1).unwrap(),
+        format!("nav-build --commit {commit} --default")
+    );
     // Without pg-ctx on the recorded PATH the host reports no index builder.
-    host.tool_path = dir.path().join("empty").display().to_string();
+    fs::remove_file(bin.join("pg-ctx")).unwrap();
     assert_eq!(host.prepare_context(&commit).unwrap(), None);
 }

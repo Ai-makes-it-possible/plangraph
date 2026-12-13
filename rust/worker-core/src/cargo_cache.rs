@@ -1,8 +1,10 @@
 //! Shared cache paths and the host_ready.py cargo_lease contract.
+#[cfg(any(unix, windows))]
+use std::fs::OpenOptions;
 use std::{
     env,
     ffi::OsStr,
-    fs::{File, OpenOptions},
+    fs::File,
     io,
     path::{Path, PathBuf},
 };
@@ -235,13 +237,14 @@ fn user_home(_: &str) -> io::Result<PathBuf> {
 #[cfg(unix)]
 #[derive(Debug)]
 pub struct CacheLease(File);
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 impl CacheLease {
-    /// Lock a validated lease file until the caller has finished reclaiming.
+    /// Lock an already opened file without waiting.
     pub(crate) fn try_exclusive_file(file: File) -> io::Result<Option<Self>> {
         try_lock_file(file, libc::LOCK_EX)
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn file(&self) -> &File {
         &self.0
     }
@@ -389,11 +392,46 @@ fn try_lock_file(lease: File, mode: libc::c_int) -> io::Result<Option<CacheLease
         Err(error)
     }
 }
-#[cfg(not(unix))]
+/// Take the same exclusive cache lease for native writers and check slots on Windows.
+#[cfg(windows)]
+pub fn try_exclusive_lease(target: &Path) -> io::Result<Option<ExclusiveLease>> {
+    try_windows_lease(target, true)
+}
+
+/// Share a Windows cache lease while excluding reclaim.
+#[cfg(windows)]
+pub fn try_shared_lease(target: &Path) -> io::Result<Option<ExclusiveLease>> {
+    try_windows_lease(target, false)
+}
+
+/// Lock the persistent lease file without waiting. Closing its handle releases the lock.
+#[cfg(windows)]
+fn try_windows_lease(target: &Path, exclusive: bool) -> io::Result<Option<ExclusiveLease>> {
+    use std::fs::TryLockError;
+
+    let lease = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lease_lock_path(target)?)?;
+    let result = if exclusive {
+        lease.try_lock()
+    } else {
+        lease.try_lock_shared()
+    };
+    match result {
+        Ok(()) => Ok(Some(lease)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 pub fn try_exclusive_lease(_: &Path) -> io::Result<Option<ExclusiveLease>> {
     Err(io::Error::other("disk hygiene requires a Unix host"))
 }
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub fn try_shared_lease(_: &Path) -> io::Result<Option<ExclusiveLease>> {
     Err(io::Error::other("cargo pool leases require a Unix host"))
 }
@@ -401,6 +439,26 @@ pub fn try_shared_lease(_: &Path) -> io::Result<Option<ExclusiveLease>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(any(unix, windows))]
+    fn shared_cache_leases_exclude_reclaim_until_all_holders_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("cargo-target");
+
+        let first = try_shared_lease(&target).unwrap().unwrap();
+        let second = try_shared_lease(&target).unwrap().unwrap();
+        drop(first);
+        assert!(try_exclusive_lease(&target).unwrap().is_none());
+        drop(second);
+
+        let exclusive = try_exclusive_lease(&target).unwrap().unwrap();
+        assert!(try_shared_lease(&target).unwrap().is_none());
+        assert!(try_exclusive_lease(&target).unwrap().is_none());
+        drop(exclusive);
+        assert!(try_shared_lease(&target).unwrap().is_some());
+    }
+
     #[test]
     #[cfg(target_os = "linux")]
     fn completed_review_target_preserves_a_lease_and_refuses_mounts() {

@@ -1,0 +1,200 @@
+//! The native writer's exclusive target and build-mount handoff for checks and push.
+use super::{Host, Placement, PIN_ENV};
+use pg_worker_core::{cargo_cache, cargo_pool, cargo_run_target};
+use std::{path::Path, process::Command};
+
+/// Preserve the pool admission and set both Cargo directories to the selected target.
+pub(super) fn configure_build(
+    command: &mut Command,
+    pin: &Placement,
+    target: &Path,
+) -> Result<(), String> {
+    command
+        .env(
+            PIN_ENV,
+            serde_json::to_string(pin).map_err(|error| error.to_string())?,
+        )
+        .env("CARGO_TARGET_DIR", target)
+        .env("CARGO_BUILD_BUILD_DIR", target);
+    Ok(())
+}
+
+impl Host {
+    /// Take the run's own warm target at the first build entry point and keep it for every later
+    /// round and for a resume. It never waits: no idle pool slot to seed from means a cold start.
+    pub(super) fn cargo_slot(&self, pin: &Placement) -> Result<&cargo_pool::SlotLease, String> {
+        if let Some(slot) = self.cargo_slot.get() {
+            return Ok(slot);
+        }
+        self.lease_cargo_slot(pin)
+    }
+
+    pub(super) fn lease_cargo_slot(
+        &self,
+        pin: &Placement,
+    ) -> Result<&cargo_pool::SlotLease, String> {
+        let checkout = self.cwd.canonicalize().map_err(|error| error.to_string())?;
+        let pool = cargo_pool::pool_root(&pin.primary).map_err(|error| error.to_string())?;
+        let target = cargo_run_target::run_target_path(&pin.primary, &self.run_id)
+            .map_err(|error| error.to_string())?;
+        for path in [&target, &pool] {
+            cargo_cache::require_writer_target(&checkout, Some(path.as_os_str()), path)
+                .map_err(|error| error.to_string())?;
+            if path.is_symlink() {
+                return Err("native writer cargo target is a symlink".into());
+            }
+        }
+        let mut hygiene = pg_worker_core::disk_hygiene::Report::default();
+        if let Err(error) = cargo_pool::enforce_pool(
+            &pin.primary,
+            cargo_pool::configured_cap_bytes(),
+            Some(&self.state),
+            true,
+            &mut hygiene,
+        ) {
+            eprintln!(
+                "native writer {} could not trim idle Cargo targets: {error}",
+                self.run_id
+            );
+        }
+        pin.revalidate().map_err(|error| error.to_string())?;
+        // A seed copy may use what is free beyond the start floor.
+        let budget = self
+            .free()
+            .map(|gb| gb.saturating_sub(super::native_writer::DISK_FLOOR_GB) << 30)
+            .unwrap_or(0);
+        let lease = cargo_run_target::acquire_run_target(&pin.primary, &self.run_id, budget)
+            .map_err(|error| error.to_string())?;
+        eprintln!(
+            "native writer {} took its Cargo target {}",
+            self.run_id,
+            lease.path.display()
+        );
+        Ok(self.cargo_slot.get_or_init(|| lease))
+    }
+
+    /// Release a run's lease and reclaim its target at terminal exit.
+    pub(super) fn end_cargo_target(&mut self, terminal: bool) {
+        let Some(lease) = self.cargo_slot.take() else {
+            return;
+        };
+        if !terminal {
+            cargo_run_target::touch_run_target(&lease.path);
+            return;
+        }
+        match cargo_run_target::reclaim_run_target(lease) {
+            Ok(true) => {}
+            Ok(false) => eprintln!("native writer {} Cargo target still in use", self.run_id),
+            Err(error) => eprintln!(
+                "native writer {} could not remove its Cargo target: {error}",
+                self.run_id
+            ),
+        }
+    }
+    /// Propagate the reserved target and its pool admission.
+    pub(super) fn apply_cargo_build(&self, command: &mut Command) -> Result<(), String> {
+        let pin = self.cargo_build()?;
+        let slot = &self.cargo_slot(&pin)?.path;
+        configure_build(command, &pin, slot)
+    }
+
+    /// Construct the owned fast-check command with the writer's admitted build mount.
+    pub(super) fn fast_checks_command(&self) -> Result<Command, String> {
+        #[cfg(test)]
+        if let Some(argv) = &self.fast_checks_stand_in {
+            let mut command = self.command(&argv[0]);
+            command
+                .args(&argv[1..])
+                .env(super::review_tests::STAND_IN_MARKER, "1");
+            let pin = self.cargo_build()?;
+            configure_build(&mut command, &pin, &pin.primary)?;
+            return Ok(command);
+        }
+        let mut command = self.command("plangraph");
+        command
+            .args(["fast-checks", "--owned-worktree"])
+            .env("PLANGRAPH_STATE_DIR", &self.state)
+            .env("PG_FAST_CHECK_RUN_ID", &self.run_id)
+            .env_remove("PG_FAST_CHECK_SLOT_WAIT_S");
+        self.apply_cargo_build(&mut command)?;
+        Ok(command)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::super::sandbox_tests::fixture_host;
+    use super::*;
+    use serde_json::json;
+    use std::{fs, path::PathBuf};
+
+    fn target_of(host: &Host, session: Option<&str>) -> PathBuf {
+        let turn = host
+            .writer_command("codex", session, host.record_path.parent().unwrap())
+            .unwrap();
+        let (_, target) = turn
+            .get_envs()
+            .find(|(key, _)| *key == "CARGO_TARGET_DIR")
+            .unwrap();
+        PathBuf::from(target.unwrap())
+    }
+
+    fn pinned(host: &Host, pin: &Placement) {
+        fs::create_dir_all(host.record_path.parent().unwrap()).unwrap();
+        fs::write(&host.record_path, json!({"cargo_build":pin}).to_string()).unwrap();
+    }
+
+    #[test]
+    fn two_runs_get_two_targets_for_turns_and_checks_without_waiting() {
+        let pool = tempfile::tempdir().unwrap();
+        let first_run = tempfile::tempdir().unwrap();
+        let second_run = tempfile::tempdir().unwrap();
+        let (first, _, _) = fixture_host(&first_run);
+        let (mut second, _, _) = fixture_host(&second_run);
+        second.run_id = "run-second".into();
+        let pin = Placement::legacy(pool.path().join("target"));
+        for host in [&first, &second] {
+            pinned(host, &pin);
+        }
+        let a = target_of(&first, None);
+        let b = target_of(&second, None);
+        assert_ne!(a, b);
+        assert!(a.ends_with("run-sandbox") && b.ends_with("run-second"));
+        assert_eq!(target_of(&first, Some("session")), a);
+        let checks = first.fast_checks_command().unwrap();
+        for name in ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"] {
+            assert!(checks
+                .get_envs()
+                .any(|(key, value)| key == name && value == Some(a.as_os_str())));
+        }
+        assert!(cargo_cache::try_exclusive_lease(&a).unwrap().is_none());
+        drop(first);
+        assert!(cargo_cache::try_exclusive_lease(&a).unwrap().is_some());
+        assert!(cargo_cache::try_exclusive_lease(&b).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_resumed_run_gets_its_old_target_back_and_a_completed_run_removes_it() {
+        let pool = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let pin = Placement::legacy(pool.path().join("target"));
+        let (first, _, _) = fixture_host(&dir);
+        pinned(&first, &pin);
+        let target = target_of(&first, None);
+        fs::write(target.join("compiled"), "warm").unwrap();
+        drop(first);
+        let again = tempfile::tempdir().unwrap();
+        let (mut resumed, _, _) = fixture_host(&again);
+        pinned(&resumed, &pin);
+        assert_eq!(target_of(&resumed, Some("session")), target);
+        assert_eq!(fs::read_to_string(target.join("compiled")).unwrap(), "warm");
+        resumed.end_cargo_target(false);
+        assert!(
+            target.join("compiled").exists(),
+            "an unfinished run keeps it"
+        );
+        assert_eq!(target_of(&resumed, None), target);
+        resumed.end_cargo_target(true);
+        assert!(!target.exists(), "a completed run removes it");
+    }
+}

@@ -1,5 +1,5 @@
-//! The navigation index a writer turn gets: built by `pg-ctx nav-build --commit` for the
-//! admitted base and named in the run record before the turn starts.
+//! The worktree's default navigation index is built for the admitted base and named in
+//! the run record before the writer turn starts.
 use serde_json::{json, Value};
 use std::io::ErrorKind;
 use std::process::{Command, Stdio};
@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 /// Prefix of the run reason when the index for the admitted commit could not be built.
 pub(crate) const CONTEXT_REFUSED: &str = "context_refused";
 
-/// Run `command` (a `pg-ctx nav-build --commit <commit>` invocation) and return the record
+/// Run `command` (a `pg-ctx nav-build` invocation) and return the record
 /// entry naming the index and its commit. `None` when the host has no `pg-ctx` installed.
 pub(crate) fn build_index(mut command: Command, commit: &str) -> Result<Option<Value>, String> {
     command

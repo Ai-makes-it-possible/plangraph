@@ -129,25 +129,23 @@ commit to remain reachable from a Git ref.
 
 ### Fast-checks Cargo pool admission
 
-`plangraph fast-checks` first tries to lease an idle secondary slot exclusively.
-If every secondary slot is leased, it takes a shared lease on the primary
-target (slot 0). That lease lets writers share the primary and prevents
-reclamation while the check uses it. Cargo's own build-directory lock
-serializes builds against the primary. A check waits for a slot when the
-secondary slots are all busy and an exclusive lease prevents shared access to
-the primary.
+`plangraph fast-checks` leases an idle secondary slot and uses its persistent
+checkout. When no warm check slot is available, it starts immediately with a
+temporary target and a disposable checkout. Every native writer uses its own
+run target independently. Pool sizing uses shared Cargo artifacts, and private
+run targets affect the free-disk reading only. The first existing check slot
+stays eligible within the host's configured slot limit.
 
-The default slot wait is 900 seconds. Set `PG_FAST_CHECK_SLOT_WAIT_S` to a
+Set `PG_FAST_CHECK_SLOT_WAIT_S` to opt into waiting for a warm slot. It accepts a
 whole number from 0 to 7200 seconds inclusive. A value of 0 tries once.
 Contention and timeout logs show each recorded holder's run ID, PID and lease
 age, or report an unreadable lease. The check also reports elapsed slot wait
 time. On timeout it exits 75 before running checks and publishes no receipt.
 See [Fast-checks Cargo pool waits](../contributing/LE-FAST-CHECKS-POOL-SLOT-WAIT-REFUSES-THE-STAMP.md).
 
-The native writer records the busy result and retries the same head with
-backoff, without a writer turn in between. Three busy attempts leave the
-writer with `result=BLOCKED`. An actual check failure follows the existing
-fix path.
+Native writer checks use immediate admission. The writer retries busy outcomes
+on the same head with backoff. Three busy attempts leave the writer with
+`result=BLOCKED`.
 
 ### Historical slot 0 incident and wall time (2026-11-27/28)
 
@@ -246,3 +244,8 @@ It also covers the `/mnt/data` entry in the D-5118 disk check and a per-path
 backup and rollback mapping. Deployment evidence includes the backup inventory,
 one probe that shows the resolved paths, and ten runs with disk usage readings
 for `/` and `/tmp` before and after.
+
+A leased Cargo command samples the pool's busy slots at launch. Each gets the
+effective CPU count divided by the busy slots, with a floor of two for both
+`CARGO_BUILD_JOBS` and `RUST_TEST_THREADS`. Explicit environment values win.
+On Linux the build runs at niceness 10 or lower scheduling priority.

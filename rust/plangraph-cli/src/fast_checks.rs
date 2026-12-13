@@ -19,13 +19,15 @@ mod full;
 mod gate;
 #[path = "fast_check_worktree.rs"]
 mod owned;
+#[path = "fast_check_readiness.rs"]
+mod readiness;
 #[path = "fast_check_selector.rs"]
 mod selector;
 #[path = "fast_check_target.rs"]
 mod target;
 use target::{
-    jail_binary, resolve_cargo_target, resolve_placement, run_step, slot_wait, Held,
-    LEASED_SLOT_ENV, POOL_BUSY,
+    jail_binary, resolve_cargo_target, resolve_placement, run_step, Held, LEASED_SLOT_ENV,
+    POOL_BUSY,
 };
 
 #[cfg(test)]
@@ -265,6 +267,7 @@ fn execute(args: &[String]) -> Result<()> {
             }
         }
     }
+    let lease_started = Instant::now();
     let cargo = if matches!(gate, gate::Gate::Selector) {
         let pin = resolve_placement()?;
         let encoded = serde_json::to_string(&pin).map_err(|error| error.to_string())?;
@@ -275,12 +278,18 @@ fn execute(args: &[String]) -> Result<()> {
         let mount = None;
         let head = pg_worker_core::git::git(&root, &["rev-parse", "HEAD"])
             .map_err(|error| error.to_string())?;
-        let wait_value = std::env::var_os("PG_FAST_CHECK_SLOT_WAIT_S");
-        let wait = slot_wait(
-            wait_value
-                .as_deref()
-                .map(|value| value.to_str().unwrap_or("")),
-        )?;
+        let wait = target::configured_slot_wait()?;
+        let report_lease = std::env::var_os(LEASED_SLOT_ENV).is_none();
+        if report_lease {
+            readiness::phase(
+                "lease",
+                "started",
+                lease_started,
+                None,
+                None,
+                serde_json::Value::Null,
+            );
+        }
         let target = match std::env::var_os(LEASED_SLOT_ENV) {
             Some(named) => Held::inherited(&pin.primary, Path::new(&named))?,
             None => Held::leased(resolve_cargo_target(
@@ -291,6 +300,16 @@ fn execute(args: &[String]) -> Result<()> {
                 &mount,
             )?),
         };
+        if report_lease {
+            readiness::phase(
+                "lease",
+                "completed",
+                lease_started,
+                Some(target::SlotRef::slot_index(&target)),
+                None,
+                serde_json::Value::Null,
+            );
+        }
         // Every step, the Python ones too, finds cargo on a host whose PATH lacks rustup's bin.
         let cargo_path = pg_worker_core::cargo_bin::child_path();
         Some((pin, encoded, mount, target, cargo_path))
@@ -300,6 +319,34 @@ fn execute(args: &[String]) -> Result<()> {
     let mut failures = Vec::new();
     let mut checks = Vec::new();
     let results = std::env::var_os(owned::RESULTS_ENV).map(PathBuf::from);
+    if let Some((pin, encoded, _mount, target, cargo_path)) = &cargo {
+        let deadline = Instant::now() + readiness::DEFAULT_PREPARE_BUDGET;
+        for step in steps.iter().filter(|step| readiness::applies(step)) {
+            let mut command = Command::new(&step.args[0]);
+            replay::scrub_test_env(&mut command);
+            command.current_dir(&root).args(&step.args[1..]);
+            configure_cargo_check(&mut command, target, cargo_path.as_deref(), encoded, true);
+            pin.revalidate().map_err(|error| error.to_string())?;
+            let prepared = Instant::now();
+            let output = readiness::prepare(&command, deadline, target, &step.label)?;
+            if !output.status.success() {
+                let label = format!("{}/compile", step.label);
+                return finish(
+                    Duration::ZERO,
+                    &[stamp::Check {
+                        label: label.clone(),
+                        rc: output.status.code().unwrap_or(-1),
+                        seconds: prepared.elapsed().as_secs_f64(),
+                    }],
+                    &[label],
+                    results.as_deref(),
+                );
+            }
+        }
+    }
+    let admission = cargo
+        .as_ref()
+        .map_or(Duration::ZERO, |_| lease_started.elapsed());
     for step in steps {
         let tick = Instant::now();
         let mut command = Command::new(&step.args[0]);
@@ -331,17 +378,8 @@ fn execute(args: &[String]) -> Result<()> {
             command.args(["--", "--show-output"]);
         }
         let status = if let Some((pin, encoded, _mount, target, cargo_path)) = &cargo {
-            if let Some(path) = cargo_path {
-                command.env("PATH", path);
-            }
-            command
-                .env("CARGO_TARGET_DIR", &target.path)
-                .env("CARGO_BUILD_BUILD_DIR", &target.path)
-                .env(PIN_ENV, encoded)
-                .env("CARGO_INCREMENTAL", "0");
-            if step.label != "pg-worker/test" {
-                command.env("PG_JAIL_BIN", jail_binary(&target.path));
-            }
+            let jail = step.label != "pg-worker/test";
+            configure_cargo_check(&mut command, target, cargo_path.as_deref(), encoded, jail);
             pin.revalidate().map_err(|error| error.to_string())?;
             run_step(&mut command, &step.args[0], target)
         } else {
@@ -376,7 +414,34 @@ fn execute(args: &[String]) -> Result<()> {
             break;
         }
     }
-    finish(start.elapsed(), &checks, &failures, results.as_deref())
+    finish(
+        start.elapsed().saturating_sub(admission),
+        &checks,
+        &failures,
+        results.as_deref(),
+    )
+}
+
+/// Give the compiler and the test harness the same admitted target and build settings.
+fn configure_cargo_check(
+    command: &mut Command,
+    target: &Held,
+    path: Option<&std::ffi::OsStr>,
+    encoded: &str,
+    jail: bool,
+) {
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+    command
+        .env_remove(LEASED_SLOT_ENV)
+        .env("CARGO_TARGET_DIR", &target.path)
+        .env("CARGO_BUILD_BUILD_DIR", &target.path)
+        .env(PIN_ENV, encoded)
+        .env("CARGO_INCREMENTAL", "0");
+    if jail {
+        command.env("PG_JAIL_BIN", jail_binary(&target.path));
+    }
 }
 
 fn finish(wall: Duration, checks: &[Check], failures: &[String], to: Option<&Path>) -> Result<()> {

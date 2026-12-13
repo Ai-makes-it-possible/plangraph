@@ -3,6 +3,7 @@
 # New docs/<area>/<ITEM>.md fragments can satisfy the corresponding shared reference.
 rust/pg-ctx/** -> docs/repo-mirror.md
 rust/pg-hook/** -> docs/rust-hooks.md
+rust/plangraph-cli/src/fast_check_readiness.rs -> CONTRIBUTING.md
 rust/pg-mcp/** -> docs/keeper/mcp-rust.md
 rust/pg-probe/** -> docs/context-probes.md
 rust/pg-reap/** -> docs/pg-reap.md
@@ -29,6 +30,7 @@ src/plangraph/routing_support/opencode_render.py -> docs/opencode-gateway.md
 src/plangraph/routing_support/opencode_overlay.py -> docs/opencode-gateway.md
 src/plangraph/planner/** -> docs/routing.md
 rust/pg-spawnd/src/round_progress* -> docs/native-writer-progress-admission.md
+rust/pg-spawnd/src/native_writer_cargo.rs -> docs/native-codex-writer.md
 rust/pg-keeper-backup/** -> docs/keeper-backup.md
 rust/plangraph-cli/src/operator_turns* -> docs/operator-turns-v1.md
 tests/fixtures/operator_turns/** -> docs/operator-turns-v1.md
@@ -41,3 +43,6 @@ rust/plangraph-cli/tests/oversight_ready.rs -> docs/host-tools.md
 rust/plangraph-cli/src/fast_check_queue.rs -> docs/host-tools.md
 src/plangraph/config/improve_protected_paths.json -> docs/routing.md
 rust/pg-spawnd/src/native_writer_prompt.rs -> docs/native-codex-writer.md
+
+rust/worker-core/src/cargo_pool_command.rs -> docs/operations/spawner-disk-admission.md
+rust/worker-core/src/cargo_run_target.rs -> docs/operations/spawner-disk-admission.md

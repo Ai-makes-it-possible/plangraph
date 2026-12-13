@@ -1,14 +1,46 @@
 use super::{output, Result, POOL_BUSY};
 use pg_worker_core::{cargo_pool, fast_check_stamp as receipt, git::git, worktree};
-use std::process::ExitStatus;
 use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
 };
+use std::{
+    process::ExitStatus,
+    time::{Duration, Instant},
+};
 
 /// The child writes one `check` line per executed step into the file this variable names.
 pub(super) const RESULTS_ENV: &str = "PG_FAST_CHECK_RESULTS";
+
+/// The nested check inherits the results file from its owning check process.
+#[cfg(target_os = "linux")]
+pub(super) fn supervisor_of_owning_check(parent: u32) -> Option<u32> {
+    std::env::var_os(RESULTS_ENV)?;
+    let stat = std::fs::read_to_string(format!("/proc/{parent}/stat")).ok()?;
+    stat.rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()
+}
+
+/// On Unix systems without procfs, read the owning check's parent using ps.
+#[cfg(all(unix, not(target_os = "linux")))]
+pub(super) fn supervisor_of_owning_check(parent: u32) -> Option<u32> {
+    std::env::var_os(RESULTS_ENV)?;
+    let output = Command::new("ps")
+        .args(["-o", "ppid=", "-p", &parent.to_string()])
+        .output()
+        .ok()?;
+    output.status.success().then_some(())?;
+    std::str::from_utf8(&output.stdout)
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
 
 /// Read and remove the child's results; a missing file is no check.
 fn read_checks(path: &Path) -> Result<(Vec<receipt::Check>, Option<receipt::BudgetOverrun>)> {
@@ -50,17 +82,12 @@ fn lease_slot(
     root: &Path,
     pin: &pg_worker_core::cargo_build_target::Placement,
     head: &str,
+    wait: Option<Duration>,
 ) -> Result<cargo_pool::SlotLease> {
     #[cfg(target_os = "linux")]
     let mount = pg_worker_core::cargo_cache::BuildMount::open(pin).map_err(|e| e.to_string())?;
     #[cfg(not(target_os = "linux"))]
     let mount = None;
-    let wait_value = std::env::var_os("PG_FAST_CHECK_SLOT_WAIT_S");
-    let wait = super::slot_wait(
-        wait_value
-            .as_deref()
-            .map(|value| value.to_str().unwrap_or("")),
-    )?;
     super::target::resolve_cargo_target(
         root,
         &pin.primary,
@@ -90,27 +117,61 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
     let local_vars =
         git(root, &["rev-parse", "--local-env-vars"]).map_err(|error| error.to_string())?;
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-    // Lease first: the check slot determines which persistent checkout this run uses.
-    let lease = if super::gate::selector_at(root, &head)? {
-        let leased =
-            lease_slot(root, &pin, &head).map_err(|error| match error.split_once('\n') {
-                // The holders stay; the summary is the one a child without a slot always gave.
-                Some((summary, holders)) if summary.starts_with(POOL_BUSY) => {
-                    format!("{POOL_BUSY}: nothing checked; no receipt for {head}\n{holders}")
-                }
-                _ => error,
-            })?;
-        Some(leased)
+    // Only a numbered slot has a persistent checkout.
+    let selector = super::gate::selector_at(root, &head)?;
+    let lease_started = Instant::now();
+    let wait = if selector {
+        super::target::configured_slot_wait()?
     } else {
         None
     };
+    let lease = if selector {
+        super::readiness::phase(
+            "lease",
+            "started",
+            lease_started,
+            None,
+            None,
+            serde_json::Value::Null,
+        );
+        if let Some(slot) = super::target::Held::from_supervisor(&pin.primary)? {
+            Some(slot)
+        } else {
+            lease_slot(root, &pin, &head, wait)
+                .map_err(|error| match error.split_once('\n') {
+                    // Keep the holders with the busy outcome of the owned check.
+                    Some((summary, holders)) if summary.starts_with(POOL_BUSY) => {
+                        format!("{POOL_BUSY}: nothing checked; no receipt for {head}\n{holders}")
+                    }
+                    _ => error,
+                })
+                .map(|lease| {
+                    lease
+                        .exclusive()
+                        .then(|| super::target::Held::leased(lease))
+                })?
+        }
+    } else {
+        None
+    };
+    if selector {
+        let slot = lease.as_ref().map(super::target::SlotRef::slot_index);
+        super::readiness::phase(
+            "lease",
+            "completed",
+            lease_started,
+            slot,
+            None,
+            serde_json::Value::Null,
+        );
+    }
     let owned = match &lease {
-        Some(lease) => {
+        Some(lease) if lease.warm_slot() => {
             let src = slot_checkout(&lease.path)?;
             worktree::refresh_persistent(root, &src, &head).map_err(|error| error.to_string())?;
             Checkout::Persistent(src)
         }
-        None => Checkout::Disposable(
+        _ => Checkout::Disposable(
             worktree::Detached::add(root, &head, "fast").map_err(|error| error.to_string())?,
         ),
     };

@@ -1,0 +1,1 @@
+A native writer run now owns one warm cargo target (`run-<id>` in the pool root of the build target): seeded by copy from an idle slot whose leases and cargo locks it holds during the copy, cold when none is idle, never waiting for a slot, reused on resume, removed when the run completes and swept by the pool hygiene when long dead.

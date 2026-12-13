@@ -65,6 +65,9 @@ fn model_args(effort: &str) -> [String; 6] {
 }
 
 struct Host {
+    cargo_slot: std::cell::OnceCell<pg_worker_core::cargo_pool::SlotLease>,
+    #[cfg(test)]
+    fixture_build: std::cell::OnceCell<tempfile::TempDir>,
     repo: PathBuf,
     run_id: String,
     cwd: PathBuf,
@@ -130,47 +133,20 @@ impl Host {
             }
         }
         #[cfg(test)]
-        return Ok(Placement::legacy(
-            pg_worker_core::cargo_cache::shared_cache_roots()
-                .map_err(|error| error.to_string())?
-                .remove(0),
-        ));
+        {
+            let directory = match self.fixture_build.get() {
+                Some(directory) => directory,
+                None => {
+                    let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
+                    self.fixture_build.get_or_init(|| directory)
+                }
+            };
+            Ok(Placement::legacy(directory.path().join("cargo-target")))
+        }
         #[cfg(not(test))]
         Err("disk_low: native writer has no admitted cargo target".into())
     }
 
-    fn apply_cargo_build(&self, command: &mut Command) -> Result<(), String> {
-        let pin = self.cargo_build()?;
-        command
-            .env(
-                PIN_ENV,
-                serde_json::to_string(&pin).map_err(|error| error.to_string())?,
-            )
-            .env("CARGO_TARGET_DIR", &pin.primary)
-            .env("CARGO_BUILD_BUILD_DIR", &pin.primary);
-        Ok(())
-    }
-
-    fn fast_checks_command(&self) -> Result<Command, String> {
-        #[cfg(test)]
-        if let Some(argv) = &self.fast_checks_stand_in {
-            let mut command = self.command(&argv[0]);
-            command
-                .args(&argv[1..])
-                .env(review_tests::STAND_IN_MARKER, "1");
-            self.apply_cargo_build(&mut command)?;
-            return Ok(command);
-        }
-        let mut command = self.command("plangraph");
-        command
-            .args(["fast-checks", "--owned-worktree"])
-            .env("PLANGRAPH_STATE_DIR", &self.state)
-            .env("PG_FAST_CHECK_RUN_ID", &self.run_id)
-            // A busy pool is a queue, not a failed check: the longest wait the checks accept.
-            .env("PG_FAST_CHECK_SLOT_WAIT_S", "7200");
-        self.apply_cargo_build(&mut command)?;
-        Ok(command)
-    }
     /// Push `head` to `target` with its receipt in one push (a lane gets its designated receipt
     /// ref, any other branch is pushed alone). The caller holds the mutation guard.
     fn publish_head(&mut self, head: &str, target: &str) -> Result<(), String> {
@@ -215,11 +191,12 @@ impl Host {
         session: Option<&str>,
         directory: &Path,
     ) -> Result<Command, String> {
-        let cargo_target = self.cargo_build()?.primary;
+        let pin = self.cargo_build()?;
+        let cargo_target = &self.cargo_slot(&pin)?.path;
         let git_dirs = crate::native_writer_sandbox::git_dirs(&self.cwd, Some(&self.tool_path))
             .map_err(|e| e.to_string())?;
         let roots = crate::native_writer_sandbox::writable_roots(
-            &cargo_target,
+            cargo_target,
             &self.reviews,
             directory,
             &git_dirs,
@@ -238,9 +215,9 @@ impl Host {
             command.args(["resume", id]);
         }
         command
-            .env("PLANGRAPH_CARGO_TARGET_DIR", &cargo_target)
-            .env("CARGO_TARGET_DIR", &cargo_target)
-            .env("CARGO_BUILD_BUILD_DIR", &cargo_target)
+            .env("PLANGRAPH_CARGO_TARGET_DIR", &pin.primary)
+            .env("CARGO_TARGET_DIR", cargo_target)
+            .env("CARGO_BUILD_BUILD_DIR", cargo_target)
             .env("CARGO_INCREMENTAL", "0")
             .args(["--json"])
             .args(model_args(&self.effort))
@@ -363,8 +340,9 @@ impl Host {
         }
         fs::create_dir_all(stamp.parent().ok_or("stamp directory missing")?)?;
         self.session_excerpt(&stamp)?;
+        let mut shared_checks = self.fast_checks_command()?;
         let (mut log, _) = self.checks_run(scrub)?;
-        let shared = self.fast_checks_command()?.current_dir(&self.cwd).output()?;
+        let shared = shared_checks.current_dir(&self.cwd).output()?;
         let [stdout, stderr] = [&shared.stdout, &shared.stderr].map(|bytes| String::from_utf8_lossy(bytes));
         let block = format!("== plangraph fast-checks --owned-worktree ({})\nstdout:\n{stdout}{}stderr:\n{stderr}",
             shared.status, if stdout.ends_with('\n') { "" } else { "\n" });
@@ -519,12 +497,37 @@ impl Driver for Host {
     fn prepare_review(&mut self, head: &str) -> Result<Option<native_writer::ReviewBase>, String> {
         self.prepare_review_base(head).map(Some)
     }
+    /// Publish the admitted index as the worktree default, using HEAD when it matches the base.
     fn prepare_context(&mut self, commit: &str) -> Result<Option<Value>, String> {
         let mut command = self.command("pg-ctx");
-        command
-            .current_dir(&self.cwd)
-            .args(["nav-build", "--commit", commit]);
+        command.current_dir(&self.cwd).arg("nav-build");
+        if self.head()? != commit {
+            command.args(["--commit", commit, "--default"]);
+        }
         native_writer::nav::build_index(command, commit)
+    }
+    fn end_cargo_target(&mut self, completed: bool) {
+        Host::end_cargo_target(self, completed);
+    }
+    /// Prepare navigation and record target admission independently of Codex turn time.
+    fn prepare_turn(&mut self, record: &mut Value) -> Result<(), String> {
+        #[cfg(test)]
+        if test_seam::turn().is_some() {
+            return Ok(());
+        }
+        if record["nav_index"].is_null() {
+            native_writer::nav::admit(self, record, 5).map_err(|(_, error)| error)?;
+        }
+        if self.cargo_slot.get().is_some() {
+            return Ok(());
+        }
+        let pin = self.cargo_build()?;
+        record["cargo_slot_wait"] = json!({"started": chrono::Utc::now().to_rfc3339()});
+        self.save(record)?;
+        let outcome = self.cargo_slot(&pin).map(|_| ());
+        record["cargo_slot_wait"]["ended"] = json!(chrono::Utc::now().to_rfc3339());
+        self.save(record)?;
+        outcome
     }
     fn execute(&mut self, session_id: Option<&str>, prompt: &str) -> Result<String, String> {
         #[cfg(test)]
@@ -650,6 +653,9 @@ impl Driver for Host {
         let (status, slices) = self.writer_artifact_paths(&record);
         record["writer_status_path"] = json!(status);
         record["writer_slices_path"] = json!(slices);
+        if let Some(lease) = self.cargo_slot.get() {
+            record["cargo_slot"] = json!({"index": lease.slot_index, "target": lease.path});
+        }
         if record["plan"]["effort"].is_object() {
             record["attempt_capture"] = json!(1);
         }
@@ -690,6 +696,8 @@ mod batch_services;
 #[cfg(target_os = "linux")]
 #[path = "native_batch_steps_actions.rs"]
 mod batch_steps_actions;
+#[path = "native_writer_cargo.rs"]
+mod cargo;
 #[path = "native_writer_context.rs"]
 mod context;
 #[cfg(test)]

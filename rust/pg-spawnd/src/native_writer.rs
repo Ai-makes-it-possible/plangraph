@@ -30,11 +30,17 @@ pub(crate) trait Driver {
     fn prepare_context(&mut self, _commit: &str) -> Result<Option<Value>, String> {
         Ok(None)
     }
+    /// Finish build admission before opening the writer turn interval.
+    fn prepare_turn(&mut self, _record: &mut Value) -> Result<(), String> {
+        Ok(())
+    }
     fn execute(&mut self, session: Option<&str>, prompt: &str) -> Result<String, String>;
     fn head(&mut self) -> Result<String, String>;
     fn has_commits_beyond(&mut self, base: &str, head: &str) -> Result<bool, String>;
     /// Run the fast checks on `head`; success writes that head's stamp.
     fn fast_checks(&mut self, head: &str) -> Result<(), String>;
+    /// Release the build target and reclaim it after a terminal run.
+    fn end_cargo_target(&mut self, _completed: bool) {}
     /// Collect the admission record for this run, including wait duration and holder identity.
     fn cargo_check_waits(&self) -> Option<Value> {
         None
@@ -266,6 +272,7 @@ fn finish(
     if let Err(error) = driver.save(&record) {
         eprintln!("native writer record save failed: {error}");
     }
+    driver.end_cargo_target(record["ended"].is_number());
     record
 }
 pub(crate) fn check_disk_floor(free_gb: u64) -> Result<(), String> {

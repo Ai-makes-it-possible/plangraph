@@ -48,6 +48,7 @@ Keeper tests insert many rows with `World.execute_many`; `tests/test_keeper_test
 
 The pre-push hook runs no tests. Lane pushes run the public scrub, commit gate, and fast-checks stamp gate.
 After `plangraph fast-checks --owned-worktree` reports green for the exact head, run the brief's `PUSH:` command once.
+Fast checks report Cargo lease, cache, compile and harness observations as `FAST-CHECK-PHASE` rows. Compiler preparation has a separate 15-minute budget after lease admission. A preparation timeout exits busy before a test starts.
 `plangraph fast-checks --push-lane <head-sha> refs/heads/lane/NAME` verifies the shared receipt and sends both object IDs atomically.
 The lane update must fast-forward. Git updates the designated receipt ref only if the advertised receipt ID still matches.
 In a reader clone, run `plangraph fast-checks --stamp-green <head-sha> --fetch-lane refs/heads/lane/NAME`.

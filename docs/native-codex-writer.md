@@ -14,6 +14,9 @@ Before a run record is created, target-host admission resolves `cargo`, `git` an
 with `tool_missing: <tool>`. Configure the host's launch environment (the overflow
 host's `env_file` for remote launches) to include the Cargo and nvm Node bin
 paths where needed; admission does not source a login profile or guess paths.
+For structured memory, an optional host environment passes
+`OG_MEMORY_BASE_URL` and `OG_MEMORY_TOKEN_FILE` to the writer. A host without
+these settings can run the writer without recall.
 Records retain `tool_path` and `resolved_tools`. Relative PATH entries are made
 absolute against the caller's directory so they retain their meaning in the
 worktree. The writer, its resumed sessions and final gates all use that recorded
@@ -23,14 +26,22 @@ The Rust worker fetches the pushed base into a per-run ref, refuses ancestry
 behind fetched origin/main, and creates a detached worktree in the
 run state directory under `runs/<run-id>/worktree`, outside the repository. It runs gpt-6.2-sol (lead writer leg, operator D-6397) at medium
 reasoning with the brief on stdin. Before the first turn, and again after a
-relaunch onto a refreshed base, it runs `pg-ctx nav-build --commit <base>` in the
-worktree and saves `nav_index` (`index_identity`, `index_commit`, `index`) in the
+relaunch onto a refreshed base, it publishes the base index in the worktree so
+plain `pg-ctx nav <key>` uses it. It runs `pg-ctx nav-build` when HEAD is the
+admitted base, which works with older installed versions of `pg-ctx`. A base
+that differs from HEAD uses `pg-ctx nav-build --commit <base> --default`. It saves `nav_index`
+(`index_identity`, `index_commit`, `index`) in the
 record before the turn starts. A failed build ends the run before any turn with
 `context_refused: <error>`; a host without `pg-ctx` on the recorded PATH runs the
 turn and records `nav_index.unavailable`. A card may name `effort` `high` or `xhigh` only
 together with `effort_decision: "D-<n>"`; any other effort refuses with
 `effort_invalid` or `effort_needs_decision` before Codex starts, and the manifest
-and ledger row record the effort used. The worker drives the batch writer loop itself (R-batch-01..04, 06;
+and ledger row record the effort used. Each native writer holds one private Cargo
+target for its turns. Owned fast checks lease a separate check slot or use a
+temporary target when none is idle. The supervisor records the writer target as
+`cargo_slot`. At terminal exit, the supervisor removes the
+private Cargo target while it still holds the lease. A live Cargo lock defers
+removal to the idle-target sweep. The worker drives the batch writer loop itself (R-batch-01..04, 06;
 `rust/pg-spawnd/src/native_writer.rs`). After each writer turn it runs the
 repository's fast gates present in the checkout (file size, new-code language,
 changelog/docs, `ci_commit_gate.py check` against the pinned base, and the private
@@ -139,7 +150,7 @@ the exact committed range. A later `Plan-Item` trailer clears an earlier skip.
 
 The writer child runs Codex with `sandbox_mode="workspace-write"`, never `danger-full-access`
 (`native_writer_sandbox.rs`; AGENT-JAIL step 1, rule 6.7). Network access stays on because the
-writer fetches and builds. Beyond the worktree the writable roots are named: the shared cargo
+writer fetches and builds. Beyond the worktree the writable roots are named: the leased Cargo
 target, the review directory, the run directory and the repository's and worktree's git
 directories. Fresh launches and resumes set the worktree explicitly with `--cd`
 and pass its own Git directory with the exec-level `--add-dir` flag so the index
