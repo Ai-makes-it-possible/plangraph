@@ -8,9 +8,8 @@ Version: **1.0** (frozen). Companion files:
 
 This is the public surface of the plangraph keeper: the HTTP API, the
 authentication model, the item state machine, the event record and its hash
-chain, the batch file format and the snapshot. Any keeper implementation
-(SQLite today, then Postgres, then a Rust rewrite) is conformant when
-`tests/contract/` passes against it. Storage is not part of the contract.
+chain, the batch file format and the snapshot. The contract tests in
+`tests/contract/` run against the PostgreSQL keeper and define conformance for keeper implementations.
 
 Where the current implementation does something this document does not
 promise, the behaviour is listed under **Unspecified** (section 11). A client
