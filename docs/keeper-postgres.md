@@ -103,7 +103,9 @@ stage completed that UTC day. The GO request includes the elapsed stage summary.
 Import the green main Actions attempt under the same batch key to populate
 the exact merged-head completion and the elapsed time from the folded parts' ACCEPT.
 
-Migration 21 records dependency claims against accepted open-train heads. Migration 22 indexes
+Migration 21 records dependency claims against accepted open-train heads. The landing fixture upgrades a schema built through
+migration 20 and checks that existing principals can claim against accepted heads and release claims when a train is dropped.
+Migration 22 indexes
 keeper incident events by item and sequence. Migration 23 records card effort decisions, and
 migration 24 stores terminal spawn attempt outcomes. Migration 25 adds the claim definition event index.
 
