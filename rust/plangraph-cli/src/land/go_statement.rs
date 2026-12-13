@@ -51,8 +51,8 @@ pub(super) fn statement(cell: &str) -> Option<&str> {
 
 /// Read one UTF-8 decision cell on stdin and emit a JSON string or null.
 pub fn run_cli(args: &[String]) -> i32 {
-    if args != ["--json"] {
-        eprintln!("usage: plangraph go-statement --json < decision-cell");
+    if !args.is_empty() && args != ["--json"] {
+        eprintln!("usage: plangraph go-statement [--json] < decision-cell");
         return 2;
     }
     let result = (|| -> Result<(), Box<dyn std::error::Error>> {

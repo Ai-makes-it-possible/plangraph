@@ -24,6 +24,13 @@ fn landing_verification_has_one_entrypoint() {
 /// The command returns the exact ruling, or JSON null for an ambiguous row.
 #[test]
 fn go_statement_cli_returns_one_ruling_as_json() {
+    for flags in [&[][..], &["--json"][..]] {
+        assert_go_statement_json(flags);
+    }
+}
+
+/// Exercise the keeper invocation and the explicit JSON flag against the same cases.
+fn assert_go_statement_json(flags: &[&str]) {
     for (input, expected) in [
         ("(~18:3xZ, date -u) GO #12\n", Some("GO #12\n")),
         ("RULINGS (1) (2) GO #12 (3) NO GO", Some("GO #12")),
@@ -31,7 +38,8 @@ fn go_statement_cli_returns_one_ruling_as_json() {
         (" GO #12", None),
     ] {
         let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
-            .args(["go-statement", "--json"])
+            .arg("go-statement")
+            .args(flags)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

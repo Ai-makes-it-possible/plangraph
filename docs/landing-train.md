@@ -137,9 +137,10 @@ caller-supplied snapshots and had no production entry point.
 
 ### Collect GO evidence
 
-`plangraph go-statement --json` reads one UTF-8 decision cell from standard input and writes
+`plangraph go-statement [--json]` reads one UTF-8 decision cell from standard input and writes
 the selected GO statement as a JSON string, or `null` when the cell has no single GO ruling.
-The command uses the train collector's parser for timestamp prefixes and numbered rulings.
+The keeper calls this command. The train collector and landing verifier use the same parser
+for timestamp prefixes and numbered rulings.
 
 Run `plangraph land-train go-collect` with the proof arguments from `land-train verify` and
 `--pr N --ci-run ID --attempt N --data-repo DIR --evidence-out FILE`. The repository comes from the

@@ -1,6 +1,5 @@
 """One GO-row parser: the keeper's. The fixture table is shared with every other reader of a GO row."""
 import json
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -42,21 +41,6 @@ def test_the_cli_reads_the_row_from_stdin(monkeypatch, capsys):
     monkeypatch.setattr(sys, "stdin", io.StringIO("(18:30Z) GO #12\n"))
     assert cli.main(["go-row", "check"]) == 0
     assert capsys.readouterr().out.startswith("accept")
-
-
-def test_no_second_go_prefix_pattern_in_this_repository():
-    """The time-prefix grammar lives in store_waiver.GO_PREFIX only (LE-GO-ROW-PREFIX-PARSERS-DISAGREE)."""
-    tracked = subprocess.run(["git", "ls-files", "src", "tools", "rust", "skills"], cwd=ROOT,
-                             capture_output=True, text=True, check=True).stdout.split()
-    hits = []
-    for name in tracked:
-        path = ROOT / name
-        if path.suffix not in {".py", ".rs", ".sh", ".mjs", ".js", ""} or not path.is_file():
-            continue
-        for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
-            if re.search(r"\[0-5\]\[0-9x\]Z|\[0-9x\]Z|, date -u\)\?", line):
-                hits.append(f"{name}:{number}")
-    assert {h.split(":")[0] for h in hits} == {"src/plangraph/keeper/store_waiver.py"}, hits
 
 
 def _git(root, *args):

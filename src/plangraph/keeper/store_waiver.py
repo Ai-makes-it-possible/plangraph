@@ -44,32 +44,12 @@ def _known_family(value):
 # prefix) or is a ``RULINGS`` row with exactly one numbered ruling that starts with ``GO``.
 # The statement may name a pull request (``GO #12``, ``GO <project> PR #12``, ``GO <project>
 # PR 12``) and one full ``GO-HEAD`` token; both bind the verdict to one merged PR head.
-GO_PREFIX = re.compile(r"^\(~?(?:[01][0-9]|2[0-3]):[0-5][0-9x]Z(?:, date -u)?\)\s+")
-_GO_RULING = re.compile(r"(?:(?<=\s)|^)\((\d{1,2})\)\s+")
 _GO_HEAD = re.compile(r"(?<![\w-])GO-HEAD\s+`?([0-9a-fA-F]{40})(?![\w])")
-
-
-def _strip_prefix(text):
-    return GO_PREFIX.sub("", text) if isinstance(text, str) else text
 
 
 def _go_statement(text):
     """The text of the GO verdict, or ``None`` when the row holds no single GO."""
-    text = _strip_prefix(text)
-    if not isinstance(text, str):
-        return None
-    if re.match(r"^GO(?=$|\s)", text):
-        return text
-    if not re.match(r"^RULINGS\b", text):
-        return None
-    marks = list(_GO_RULING.finditer(text))
-    goes = [i for i, m in enumerate(marks)
-            if re.match(r"GO(?=$|\s)", text[m.end():])]
-    if len(goes) != 1:
-        return None
-    start = marks[goes[0]].end()
-    end = marks[goes[0] + 1].start() if goes[0] + 1 < len(marks) else len(text)
-    return text[start:end].strip()
+    return json.loads(__import__("subprocess").run([__import__("shutil").which("plangraph") or os.path.expanduser("~/.local/bin/plangraph"), "go-statement"], input=text, encoding="utf-8", capture_output=True, check=True, timeout=10).stdout) if isinstance(text, str) else None
 
 
 def _go_binding(statement, project):
@@ -205,7 +185,6 @@ class WaiverMixin:
         except Exception:  # noqa: BLE001 - absent/unreadable row text never authorizes
             text = None
         # Only the router's timestamp prefix may precede the GO verdict.
-        text = _strip_prefix(text)
         statement = _go_statement(text)
         if statement is None:
             raise Refused("evidence_unverified",
