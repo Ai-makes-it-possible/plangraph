@@ -8,8 +8,13 @@ use std::{
     process::Command,
 };
 
+/// Prepare the baseline without a detached Git process writing into its snapshot.
 fn fixture_git(root: &Path, args: &[&str]) -> String {
-    let output = git_test_support::command(root).args(args).output().unwrap();
+    let output = git_test_support::command(root)
+        .args(["-c", "maintenance.auto=false"])
+        .args(args)
+        .output()
+        .unwrap();
     assert!(
         output.status.success(),
         "{}",
@@ -43,6 +48,14 @@ fn inherited_hook_context_cannot_mutate_another_repository() {
     let victim = tmp.path().join("victim");
     fs::create_dir(&victim).unwrap();
     fixture_git(&victim, &["init", "-q", "-b", "main"]);
+    assert_eq!(
+        fixture_git(
+            &victim,
+            &["config", "--get", "--default", "true", "maintenance.auto"],
+        ),
+        "false",
+        "baseline Git must finish without starting auto-maintenance"
+    );
     fixture_git(
         &victim,
         &["commit", "--allow-empty", "-qm", "victim baseline"],
