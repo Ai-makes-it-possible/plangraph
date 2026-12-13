@@ -193,13 +193,14 @@ fn writer_families_extracted_from_trailers_and_fallback() {
         .lines()
         .map(|l| serde_json::from_str::<Value>(l).unwrap())
         .collect();
-    // Three writer families: one route + spawn pass per family, each excluding only its own.
+    // Three writer families: one route and required pair per family, each excluding its writer.
     assert_eq!(entries.len(), 6);
     let mut seen = std::collections::BTreeSet::new();
     let mut seat_families = std::collections::BTreeSet::new();
     for pair in entries.chunks(2) {
         assert_eq!(pair[0]["verb"], "route");
         assert_eq!(pair[1]["verb"], "spawn");
+        assert_eq!(pair[1]["seats_requested"], true);
         let fams = |entry: &Value| {
             entry["writer_families"]
                 .as_array()
@@ -225,7 +226,7 @@ fn writer_families_extracted_from_trailers_and_fallback() {
         seen.into_iter().collect::<Vec<_>>(),
         vec!["deepseek", "google", "openai"]
     );
-    assert!(String::from_utf8_lossy(&out.stdout).contains("seats=3 verdict=PASS"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("seats=6 verdict=PASS"));
 
     // Verify merge_batch_land.py check_approval accepts the generated approval file.
     let tools_dir = repo_root().join("tools");
