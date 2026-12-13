@@ -531,7 +531,7 @@ def admission_memory(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def fixed_build_placement(request, monkeypatch, tmp_path_factory):
-    """Answer `pg-spawnd host build-target` with a fixed placement on no mount.
+    """Answer build placement and settings probes without using installed CLIs.
 
     Preflight and spawner launches ask the installed Rust projection where to build; a test that
     does not exercise that probe must not depend on which pg-spawnd a host has installed, nor trip
@@ -546,7 +546,7 @@ def fixed_build_placement(request, monkeypatch, tmp_path_factory):
     if request.node.get_closest_marker('real_build_probe') is not None:
         return None
     import json, types
-    from plangraph.spawner import host_ready_source as source
+    from plangraph.spawner import host_ready, host_ready_source as source
     default_target = str(tmp_path_factory.mktemp('probe') / 'cargo-target')
     real_run = subprocess.run
     recorded = []
@@ -565,6 +565,15 @@ def fixed_build_placement(request, monkeypatch, tmp_path_factory):
     probe = types.ModuleType('subprocess')
     probe.__dict__.update(vars(subprocess), run=run)
     monkeypatch.setattr(source, 'subprocess', probe)
+
+    # A broad which() fixture can return the mocked Cargo or Windows launcher for this probe.
+    def run_settings(argv, *args, **kwargs):
+        if list(argv[1:3]) == ['rust-build', 'env']:
+            return subprocess.CompletedProcess(argv, 0, '', '')
+        return subprocess.run(argv, *args, **kwargs)
+    settings = types.ModuleType('subprocess')
+    settings.__dict__.update(vars(subprocess), run=run_settings)
+    monkeypatch.setattr(host_ready, 'subprocess', settings)
     real_binary = source.build_target_binary
     def binary():
         # A host without an installed pg-spawnd still gets the fixed placement; the name is only argv[0].
