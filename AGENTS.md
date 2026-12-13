@@ -44,8 +44,9 @@ skill text names the role in its first lines: follow that role's skill.
 One set of names for every agent (owner, 2026-12-11). Work moves
 `codex/batch-<topic> -> alpha -> beta -> main`.
 
-- Every writer starts from `beta` with main merged in, so later merges stay small and beta lands
-  fast. A batch whose tests fail on beta is dropped from beta, never fixed in place for rounds.
+- Every writer starts from green `main`. A writer that needs a batch still in `beta` starts from
+  `beta` only when that beta is accepted, green and frozen and lands first. A batch whose tests
+  fail on beta is dropped from beta, never fixed in place for rounds.
 - `alpha` holds all finished work, reviewed or not.
 - `beta` (and `beta-2` while `beta` is in CI) is the next train to main: accepted batches only,
   one pull request, one full CI run. Only the attended session cuts and lands it.
