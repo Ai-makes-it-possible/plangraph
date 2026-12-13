@@ -183,7 +183,7 @@ fn a_schema_raising_train_includes_migration_in_the_go_row() {
         "expected MIGRATION 29 in dry-run row: {text}"
     );
 }
-use super::trailer_tests::test_python;
+use super::trailer_tests::{go_row_command, test_python};
 
 /// Run the finish command's local evidence readers against a synthetic train.
 struct TrailerHost {
@@ -201,9 +201,7 @@ impl Host for TrailerHost {
                 .map(|view| view.replace(HEAD, &self.head));
         }
         if args.first().is_some_and(|arg| *arg == "go-row") {
-            let mut python = test_python::command();
-            python.args(["-m", "plangraph.keeper.cli"]).args(args);
-            return RealHost.run(python);
+            return RealHost.run(go_row_command(args));
         }
         if args.iter().any(|arg| *arg == "-c") {
             let mut python = test_python::command();

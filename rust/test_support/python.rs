@@ -53,3 +53,37 @@ pub fn command() -> Command {
     }
     command
 }
+
+/// Put the CLI built for this test run ahead of installed copies in the Python subprocess.
+#[allow(dead_code)] // Only tests that invoke a Rust CLI from Python need this.
+pub fn use_cargo_binary(command: &mut Command, name: &str) -> bool {
+    let test_exe = env::current_exe().expect("locate the test executable");
+    let filename = format!("{name}{}", env::consts::EXE_SUFFIX);
+    let staged = env::var_os(format!("NEXTEST_BIN_EXE_{name}")).map(std::path::PathBuf::from);
+    let binary = staged.filter(|path| path.is_file()).or_else(|| {
+        test_exe
+            .ancestors()
+            .skip(1)
+            .map(|directory| directory.join(&filename))
+            .find(|path| path.is_file() && path != &test_exe)
+    });
+    let Some(binary) = binary else {
+        return false;
+    };
+    let path = command
+        .get_envs()
+        .find_map(|(key, value)| (key == "PATH").then_some(value).flatten())
+        .expect("the Python test command sets PATH");
+    let path = env::join_paths(
+        std::iter::once(
+            binary
+                .parent()
+                .expect("the CLI has a parent directory")
+                .to_path_buf(),
+        )
+        .chain(env::split_paths(path)),
+    )
+    .expect("valid executable search path");
+    command.env("PATH", path);
+    true
+}

@@ -5,6 +5,19 @@ pub(super) mod test_python;
 
 use super::*;
 
+/// Run the keeper's GO-row check with the parser built for these landing tests.
+pub(super) fn go_row_command(
+    args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+) -> Command {
+    let mut python = test_python::command();
+    assert!(
+        test_python::use_cargo_binary(&mut python, "plangraph"),
+        "the keeper GO-row check needs the plangraph binary from this Cargo test run"
+    );
+    python.args(["-m", "plangraph.keeper.cli"]).args(args);
+    python
+}
+
 /// The regular flow fixture with a real train checkout and the real Keeper parser.
 struct TrainHost {
     fake: Fake,
@@ -22,9 +35,7 @@ impl Host for TrainHost {
                     .map(|out| out.replace(HEAD, &self.head));
             }
             Some("keeper-router") => {
-                python
-                    .args(["-m", "plangraph.keeper.cli"])
-                    .args(command.get_args());
+                return RealHost.run(go_row_command(command.get_args()));
             }
             _ if command.get_args().next().is_some_and(|arg| arg == "-B") => {
                 python.args(command.get_args());
