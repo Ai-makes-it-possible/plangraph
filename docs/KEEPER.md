@@ -7,6 +7,7 @@ Builds on docs/SPEC.md (item shape, views) and docs/PROPOSAL.md §3. The keeper 
 | file | content |
 |---|---|
 | `schema_pg.py` | Ordered PostgreSQL migrations and the installed schema version. See [schema and migrations](keeper-postgres.md#schema-and-migrations). |
+| `schema.py` | Shared keeper constants and SQL fragments used by the PostgreSQL migrations. |
 | `db.py` | `open_db` opens the configured PostgreSQL schema. Snapshot reads use a separate read-only transaction and `lock_keeper` holds a PostgreSQL session advisory lock. See [Postgres configuration](keeper-postgres.md#selecting-the-backend). |
 | `events.py` | event append with hash chain (`hash = sha256(prev_hash + canonical_json(event))`), `fold(events, unknown=None) -> state`, `verify_chain(conn) -> list[problem]`, `verify_integrity(conn)` (cache `items.state/epoch/claimed_by` equals fold + one `unknown_event_type` problem per event `type` outside `EVENT_TYPES`) |
 | `auth.py` | principals + tokens: `add_principal(conn, name, role, projects, family=None) -> token` (shown once; only sha256 stored), `authenticate(conn, token, *, now=None) -> Principal`, `revoke`. Roles: `router`, `l1`, `worker`, `reviewer`, `system`, `reader`, `spawner`, `oversight`, `phase-worker`, `sweep`. `add_oversight_principal(conn, name, projects)` provisions the revocable row (no token); a `pgo1_` token authenticates as `OversightPrincipal` **and is refused there once `expires_at` has passed** (the TTL is checked at authentication, judged by `now` or by wall time (`time.time()`); dispatch resolves the principals table first, so a prefixless token whose bytes start `pgo1_` or `pgh1_` (the host-sample namespace) still resolves as itself, and `add_principal` re-rolls any draw that would). `add_principal` refuses `role="oversight"`. `sweep` is an unscoped read-only role (`whoami`, `snapshot`, `show` only; all writes and unrelated reads return `403 forbidden`). |
@@ -41,7 +42,7 @@ The lander checks dependencies before merging. When settlement verifies a merge 
 `items(key PK, project, id, title, kind, track, owner, estimate_h, estimate_src, done_criteria, evidence_kinds json, operator,
 priority, source, note, description, host, corrects, state, epoch, claimed_by, delegate, lease_until, reviewer, model, created_at, updated_at)` ·
 `edges(src, dst, rel CHECK rel IN ('depends_on'))` (`corrects` lives on the item; `src` depends on `dst`) ·
-`events(seq INTEGER PK AUTOINCREMENT, ts, actor, role, model, key, type, payload json, prev_hash, hash)` append-only ·
+`events(seq BIGINT PK, ts, actor, role, model, key, type, payload json, prev_hash, hash)` append-only with sequence numbers assigned by the store ·
 `evidence(id PK, key, epoch, kind, ref json, verified, detail, at)` (a train deploy records `pg evidence KEY --kind deploy --ref <JSON>`) ·
 `audit_log(id PK, ts, actor, role, action, key, ok, code, msg)` — **every** attempt incl. refused ones; never locked ·
 `audit_findings(id PK, ts, key, code, msg)`.

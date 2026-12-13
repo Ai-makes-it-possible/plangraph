@@ -18,7 +18,6 @@
   "tests/test_keeper_outbox.py::test_client_drops_non_object_lines": "The outbox daemon fixture opens a SQLite keeper file without a PostgreSQL connection.",
   "tests/test_keeper_outbox.py::test_client_queues_without_the_token_and_replay_keeps_unanswered": "The outbox daemon fixture opens a SQLite keeper file without a PostgreSQL connection.",
   "tests/test_keeper_outbox.py::test_client_refuses_symlinked_outbox": "The outbox daemon fixture opens a SQLite keeper file without a PostgreSQL connection.",
-  "tests/test_keeper_placement_schema.py::test_no_seed_override_rows": "A helper or fixture depends on SQLite; the case needs a PostgreSQL port.",
   "tests/test_keeper_record_run.py::test_tampered_writer_model_is_integrity_problem": "The fixture opens a raw SQLite file and needs an equivalent PostgreSQL fixture.",
   "tests/test_keeper_set_kind.py::test_integrity_sees_a_raw_kind_tamper_and_a_forged_cache": "The fixture opens a raw SQLite file and needs an equivalent PostgreSQL fixture.",
   "tests/test_keeper_set_kind.py::test_integrity_sees_a_raw_operator_tamper": "The fixture opens a raw SQLite file and needs an equivalent PostgreSQL fixture.",

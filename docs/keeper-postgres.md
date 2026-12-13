@@ -47,6 +47,7 @@ Migration 7 adds the five exec ownership columns. Migration 8 adds the scoped ov
 `schema_pg.py` holds a versioned migration list. Version 1 creates the baseline tables, indexes and locking triggers.
 `schema_migrations(version, name, applied_at)` records each application. `open_db(create=True)` and `pg admin migrate`
 apply pending migrations under an advisory lock. A runtime connection opened with `create=False` requires the current schema.
+Add new migrations after the shipped registry entries. The storage test checks the installed bus, metrics, oversight and projector catalogs.
 
 Migration 16 creates `event_audience` for the scoped replay feed. Run
 `pg --config CONFIG admin migrate` with the migration role before restarting

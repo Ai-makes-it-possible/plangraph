@@ -120,26 +120,7 @@ NOW = 1_700_000_000_000
 def test_messages_table_declared_in_both_ddls():
     from plangraph.keeper import schema_pg
     import re
-    assert "messages" in schema.SCHEMA
     assert re.search(r"CREATE TABLE (?:IF NOT EXISTS )?messages\s*\(", next(m for m in schema_pg.MIGRATIONS if m.version == 9).sql)
-    m_body = re.search(r"CREATE TABLE (?:IF NOT EXISTS )?messages \(\n(.*?)\n\);", schema.MESSAGES_DDL, re.S)
-    cols = re.findall(r'^    "?(\w+)"? \w+', m_body.group(1), re.M)
-    assert list(cols) == [
-        "seq", "from", "to", "body", "trace_id", "key", "run_id",
-        "attempt_n", "ack_state", "ts", "prev_hash", "hash", "posted_by",
-    ]
-    assert "message_nonces" in schema.SCHEMA
-    assert "message_envelopes" in schema.SCHEMA
-
-
-def test_messages_indexes_and_ack_trigger_declared():
-    idx = schema.MESSAGES_DDL
-    assert "idx_messages_trace_id" in idx
-    assert "idx_messages_key_ts" in idx
-    assert "idx_messages_ts" in idx
-    trig = schema.MESSAGES_DDL
-    assert "trg_messages_no_update" in trig
-    assert "trg_messages_no_delete" in trig
 
 
 def test_verbs_declared():

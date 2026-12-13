@@ -5,7 +5,6 @@ Postgres CI job exercises the identical assertions.  Rows are read back through
 ``get_metrics`` or ``w.conn.execute`` only.
 """
 import inspect
-import sqlite3
 from types import SimpleNamespace
 
 import pytest
@@ -293,18 +292,3 @@ def test_route_governor_override_passes_provider(w):
             "initiator": "agent", "reason": "go", "provider": "openai"}
     _call(api_routes.ROLE_CHECKED_VERBS["governor_override"], store, body["principal"], body, NEED)
     assert "openai" in _values(calls[0])
-
-
-# --- schema ------------------------------------------------------------------
-
-def test_schema_version_and_metrics_ddl():
-    assert schema.SCHEMA_VERSION == 29
-    assert schema.METRICS_DDL in schema.SCHEMA
-
-
-def test_fresh_database_has_metrics_table_with_ordered_columns(w):
-    if not isinstance(w.conn, sqlite3.Connection):
-        pytest.skip("PRAGMA table_info is SQLite-specific")
-    cols = [r[1] for r in w.conn.execute("PRAGMA table_info(metrics)")]
-    assert cols == ["day", "metric", "value", "source", "computed_at"]
-
