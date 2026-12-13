@@ -177,7 +177,9 @@ fn research_route_refusal_preserves_per_leg_skips_in_json() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     let refusal = stderr
         .lines()
-        .filter(|line| !(line.starts_with("Harness ") && line.ends_with(" is using PATH discovery")))
+        .filter(|line| {
+            !(line.starts_with("Harness ") && line.ends_with(" is using PATH discovery"))
+        })
         .collect::<Vec<_>>()
         .join("\n");
     assert_eq!(refusal, error);
