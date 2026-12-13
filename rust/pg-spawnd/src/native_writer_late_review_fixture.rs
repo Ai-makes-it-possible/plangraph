@@ -152,14 +152,14 @@ print(json.dumps(dict(seat_group=group,
         .unwrap();
         let review = host.review(head, None);
         match mode {
-            "accept" | "request_changes" => {
+            "accept" | "request_changes" | "unwitnessed" => {
                 let review = review.unwrap();
                 assert_eq!(
                     review["verdict"],
-                    if mode == "accept" {
-                        "ACCEPT"
-                    } else {
+                    if mode == "request_changes" {
                         "REQUEST_CHANGES"
+                    } else {
+                        "ACCEPT"
                     },
                     "{review}",
                 );
@@ -167,6 +167,9 @@ print(json.dumps(dict(seat_group=group,
                 assert!(text.contains("src/lib.rs:1"), "{text}");
                 assert!(review.to_string().contains("run-deepseek"), "{review}");
                 assert!(review.to_string().contains("run-glm"), "{review}");
+                if mode == "unwitnessed" {
+                    assert_eq!(review["seats"][1]["witness_kind"], "unwitnessed");
+                }
                 if mode == "request_changes" {
                     assert!(
                         text.contains("MED src/lib.rs:1 - fixture finding"),

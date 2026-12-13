@@ -149,6 +149,7 @@ pub(crate) fn attached(state: &Path, record: &Value) -> Result<Option<Value>, St
     Ok(Some(group))
 }
 
+/// Combine exact-head seat verdicts after checking the route and excluding writer families.
 pub(crate) fn verdict(
     state: &Path,
     group: &Value,
@@ -179,8 +180,7 @@ pub(crate) fn verdict(
         return Err("review seat group did not return complete coverage".into());
     }
 
-    // The automatic single uses the existing verdict and evidence contract. A pair must also
-    // prove the two resolved families independently of the envelope's aggregate verdict.
+    // Check each seat's reservation and verdict independently of the aggregate verdict.
     let multiple = seats.len() > 1;
     let names = seats
         .iter()
@@ -200,7 +200,8 @@ pub(crate) fn verdict(
         .iter()
         .filter_map(|family| canonical.get(family))
         .collect();
-    let mut seen = BTreeSet::new();
+    let mut seen_assignments = BTreeSet::new();
+    let mut seen_reviewers = BTreeSet::new();
     let mut verdicts = Vec::new();
     for seat in seats {
         if seat["status"] != "completed" || seat["role"] != "review" || seat["exit_code"] != 0 {
@@ -212,7 +213,7 @@ pub(crate) fn verdict(
             .as_str()
             .and_then(|family| canonical.get(family))
             .ok_or("review seat has no family")?;
-        if writers.contains(family) || !seen.insert(family) {
+        if writers.contains(family) || !seen_assignments.insert(family) {
             return Err("review seat family is excluded or duplicated".into());
         }
         if !seat["plan"]["legs"]
@@ -241,21 +242,35 @@ pub(crate) fn verdict(
         }
         let served = seat["served_family"]
             .as_str()
-            .and_then(|name| canonical.get(name));
+            .and_then(|name| canonical.get(name))
+            .filter(|family| !family.is_empty() && family.as_str() != "unwitnessed");
         let served_model = seat["served_model"]
             .as_str()
             .and_then(|name| canonical.get(name));
-        if (multiple || served.is_some_and(|family| family != "unwitnessed"))
-            && (served != Some(family)
-                || served_model != Some(family)
-                || seat["served_model_mismatch"] == true)
-        {
-            return Err("review seat served family does not match its assigned family".into());
+        if served.is_some_and(|served| writers.contains(served)) {
+            return Err("review seat served family is a writer family".into());
+        }
+        if served_model.is_some_and(|model| writers.contains(model)) {
+            return Err("review seat served model belongs to a writer family".into());
+        }
+        // Coverage counts the witnessed reviewer, or the assignment if the seat is unwitnessed.
+        let reviewer = served.unwrap_or(family);
+        if !seen_reviewers.insert(reviewer) {
+            return Err(format!("review seats share reviewer family {reviewer}"));
         }
         let mut result = review_record_verdict(state, seat, head, paths, Some(leg_id))?;
         result["served_family"] = seat["served_family"].clone();
         result["served_model"] = seat["served_model"].clone();
-        result["witness_kind"] = seat["witness_kind"].clone();
+        // Without a served-family witness, the eligible reservation supplies the family.
+        result["witness_kind"] = if served.is_some() {
+            seat["witness_kind"].clone()
+        } else {
+            json!("unwitnessed")
+        };
+        if let Some(served) = served.filter(|served| *served != family) {
+            result["family_note"] =
+                json!(format!("review seat assigned to {family} served {served}"));
+        }
         verdicts.push(result);
     }
     let outcome = if verdicts
@@ -311,3 +326,7 @@ pub(crate) fn verdict(
     }
     Ok(result)
 }
+
+#[cfg(test)]
+#[path = "native_writer_review_group_tests.rs"]
+mod tests;

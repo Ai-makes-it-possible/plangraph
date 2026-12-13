@@ -1,0 +1,1 @@
+- Add an indexed keeper-item skill for definitions, extensions, reopenings and incident reports.

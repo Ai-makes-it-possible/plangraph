@@ -594,9 +594,15 @@ input, needs a `design_ref`. Set it to a repository-relative path or use
 and snapshots expose the stored reference. The native batch-size input accepts
 `design_ref` on each item and `design_roots` indexed by repository qualifier.
 An unqualified reference requires a root configured for the item's project.
-The generated brief embeds the selected files verbatim and reports the
-reference if a file cannot be read. If a plangraph lane's How names external
-code, it must also name the plangraph implementation target.
+The generated brief embeds each selected design and reports the item and
+reference if an input cannot be read. A spec marked `- spec format. typed-facts`
+loads `spec_facts` from its sibling `.card.yaml` with the recorded card digest.
+Scope, scope exclusions, decision context, open approvals and additional
+verification use separate typed fields. Verification parts can hold literal
+instructions or runnable commands. The renderer rejects prose Scope, Checks
+or approval sections in this format and includes the typed facts in the brief.
+If a plangraph lane's How names external code, it must also name the
+plangraph implementation target.
 
 Use `pg define --check --file FILE` or `plangraph keeper define --check --file FILE`
 to validate a create batch before submission. Keeper reports row errors and

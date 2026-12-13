@@ -1,6 +1,7 @@
 //! Native review record fields shared by legacy and batch writer execution.
 use serde_json::{json, Value};
 
+/// Save the latest review and its per-seat witness status in the round history.
 pub(crate) fn record_review(record: &mut Value, review: Value) {
     record["review_rounds"] = json!(record["review_rounds"].as_u64().unwrap_or(0) + 1);
     let mut summary = json!({"head":review["head"], "run_id":review["run_id"], "verdict":review["verdict"],
@@ -12,10 +13,17 @@ pub(crate) fn record_review(record: &mut Value, review: Value) {
         if let Some(seats) = review["seats"].as_array() {
             summary["seats"] = json!(seats
                 .iter()
-                .map(|seat| json!({
-                    "run_id":seat["run_id"], "leg":seat["leg"], "host":seat["host"],
-                    "verdict":seat["verdict"], "accepted_at":seat["accepted_at"],
-                }))
+                .map(|seat| {
+                    let mut summary = json!({
+                        "run_id":seat["run_id"], "leg":seat["leg"], "host":seat["host"],
+                        "verdict":seat["verdict"], "accepted_at":seat["accepted_at"],
+                        "witness_kind":seat["witness_kind"],
+                    });
+                    if let Some(note) = seat.get("family_note") {
+                        summary["family_note"] = note.clone();
+                    }
+                    summary
+                })
                 .collect::<Vec<_>>());
         }
         if let Some(replaced) = review.get("replaced_run") {

@@ -1,0 +1,1 @@
+- Render scope, approval and verification facts from the spec card and verify parity across the five migrated spec packets.

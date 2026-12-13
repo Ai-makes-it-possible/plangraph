@@ -52,7 +52,9 @@ cost, quality). It outranks a handoff that disagrees.
 5. Keep one plan file current (path in the site file): batches, owners, order, state, the lesson
    table. The keeper holds the items; the file holds only what the keeper cannot. Update it in
    the turn a fact changes, never from memory.
-6. Specs help, they do not gate: an item with testable done criteria goes into a batch without
+6. Spec depth follows the item's complexity: an obvious item gets a few lines (cause, fix, done check, files as
+   `path::Symbol`); only items with several actors, unclear causes or design choices get the full spec and its
+   design review. The agent that adds the item judges this and records the size. Specs help, they do not gate: an item with testable done criteria goes into a batch without
    waiting for its spec (`docs/specs/<ID>.md`, `.card.yaml`, `.tree.tsv`); a spec program runs
    beside the batches, never instead of them. `skills/plangraph-oversight/SKILL.md` has the spec
    and keeper-item rules; follow them, do not copy them here.
@@ -169,7 +171,8 @@ memory and CPU. Measure and place before every job that needs resources
   owner's word for it is standing, and host-sync updates the hosts. A keeper schema change, a keeper
   restart and switching the feeder on need his word for that exact step.
 - The branch names are fixed and work moves `codex/batch-<topic> -> alpha -> beta -> main`: every finished
-  head merges into `alpha` in the same pass, reviewed or not, and every writer starts from `alpha`;
+  head merges into `alpha` in the same pass, reviewed or not, and every writer starts from green `main` (a green,
+  frozen `beta` only for a named dependency); a red train lands its green batches and drops the red ones;
   `beta` holds accepted batches only and is the next train to main. Rules:
   `references/operating-model.md`, "Integration and landing". Keeper closes run after a rollout as one
   scripted step and never block work (`references/landing.md`).
@@ -203,6 +206,11 @@ Continue on the defaults he accepted and work the highest-priority keeper items.
 only on what only he may decide (the list under Authority); park that item and move on. Leave a
 summary he can read in two minutes when he returns: result, decisions waiting with your default,
 what is blocked.
+
+When his intent on a question is unclear, look it up in this order before deciding: `references/operating-model.md`,
+the rules in force, the shared memory (`skills/structured-memory/SKILL.md`), the keeper item and its decisions, then
+earlier Claude chats of this role (session transcripts) for his own words. Decide on what they show, record the
+decision, and go on; never wait for him on something these sources answer.
 
 ## Hand off
 
