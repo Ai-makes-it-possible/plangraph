@@ -66,12 +66,12 @@ fn inherited_hook_context_cannot_mutate_another_repository() {
     for api in ["fixture", "resolver", "preconfigured"] {
         let fixture = tmp.path().join(api);
         fs::create_dir(&fixture).unwrap();
-        let output = Command::new(std::env::current_exe().unwrap())
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        git_test_support::set_fixture_home(&mut child, &fixture);
+        let output = child
             .args(["--exact", "fixture_process", "--nocapture"])
             .env("PLANGRAPH_TEST_GIT_FIXTURE_CHILD", &fixture)
             .env("PLANGRAPH_TEST_GIT_FIXTURE_API", api)
-            .env("HOME", &fixture)
-            .env("USERPROFILE", &fixture)
             .env("XDG_CONFIG_HOME", fixture.join(".config"))
             .env("GIT_DIR", victim.join(".git"))
             .env("GIT_COMMON_DIR", victim.join(".git"))
@@ -136,6 +136,10 @@ fn fixture_process() {
         }
         if api != "resolver" {
             assert_eq!(vars[std::ffi::OsStr::new("HOME")], Some(root.as_os_str()));
+            assert_eq!(
+                vars[std::ffi::OsStr::new("USERPROFILE")],
+                Some(root.as_os_str())
+            );
             assert_eq!(
                 vars[std::ffi::OsStr::new("XDG_CONFIG_HOME")],
                 Some(root.join(".config").as_os_str())

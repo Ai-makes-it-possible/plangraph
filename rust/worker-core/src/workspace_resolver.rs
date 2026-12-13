@@ -23,6 +23,7 @@ pub enum ResolveError {
     Verify(&'static str),
 }
 
+/// Run repository Git from the supplied root without inherited Git controls.
 pub fn git_command(root: &Path) -> Command {
     let mut cmd = Command::new("git");
     for (key, _) in std::env::vars_os() {
@@ -38,9 +39,11 @@ pub fn git_command(root: &Path) -> Command {
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null());
     #[cfg(test)]
-    cmd.env("HOME", root)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", root.join("absent-config"));
+    {
+        crate::git_test_support::set_fixture_home(&mut cmd, root);
+        cmd.env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", root.join("absent-config"));
+    }
     cmd
 }
 

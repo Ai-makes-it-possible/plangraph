@@ -815,6 +815,8 @@ not cross-function data flow or macro expansions. Test sources must use temporar
 or synthetic paths instead of literal `/home/<user>` paths, including fixtures.
 When a test patches `os.environ` with `HOME`, set `USERPROFILE` in the same
 patch so the fixture also redirects home lookup on Windows.
+Rust Git fixtures can set both variables on a subprocess with
+`git_test_support::set_fixture_home`.
 Run it alone with `cargo run --manifest-path rust/Cargo.toml -p pg-policy --
 --test-sources .`; `python3 tools/check_new_code_lang.py` runs it in fast checks
 and CI. No allowlist is provided.

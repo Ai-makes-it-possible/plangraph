@@ -2,6 +2,20 @@ use super::*;
 use std::collections::BTreeMap;
 use tempfile::TempDir;
 
+/// Git test subprocesses must resolve both platform home variables to the fixture.
+#[test]
+fn resolver_git_fixture_sets_both_home_variables() {
+    let root = tempfile::tempdir().unwrap();
+    let command = git_command(root.path());
+    let has_fixture_home = |key| {
+        command
+            .get_envs()
+            .any(|(name, value)| name == key && value == Some(root.path().as_os_str()))
+    };
+    assert!(has_fixture_home("HOME"));
+    assert!(has_fixture_home("USERPROFILE"));
+}
+
 fn resolver_git(root: &Path) -> Git<'_> {
     Git {
         root,
