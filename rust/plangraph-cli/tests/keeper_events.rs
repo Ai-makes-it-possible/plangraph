@@ -9,6 +9,8 @@ mod keeper_postgres;
 #[cfg(unix)]
 #[path = "../../test_support/python.rs"]
 mod test_python;
+#[cfg(unix)]
+use serde_json::{json, Value};
 
 #[test]
 fn keeper_events_reads_a_page_using_the_principal_token() {
@@ -70,7 +72,6 @@ fn keeper_events_reads_a_page_using_the_principal_token() {
 #[cfg(unix)]
 #[test]
 fn keeper_verifies_payload_and_previous_hash_on_postgres() {
-    let temp = tempfile::tempdir().unwrap();
     let fixture = r#"
 import json, os, sys
 from contextlib import closing
@@ -105,26 +106,13 @@ with closing(open_db(sys.argv[1], create=True)) as conn:
         with psycopg.connect(os.environ['PG_DSN'], autocommit=True) as admin:
             admin.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(schema))
 "#;
-    let mutations = serde_json::json!([
+    let mutations = json!([
         ["payload", "{\"modified\":true}", 1],
         ["prev_hash", "deadbeef", 2]
     ]);
-    let output = keeper_postgres::command()
-        .arg(fixture)
-        .arg(temp.path().join("keeper.db"))
-        .arg(mutations.to_string())
-        .output()
-        .unwrap();
-    if output.status.code() == Some(77) {
-        eprintln!("{}", String::from_utf8_lossy(&output.stderr));
+    let Some(results) = postgres_verification(fixture, mutations) else {
         return;
-    }
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let results: Vec<Vec<serde_json::Value>> = serde_json::from_slice(&output.stdout).unwrap();
+    };
     let [clean, payload, prev_hash, restored] = results.as_slice() else {
         panic!("unexpected event verification results: {results:?}");
     };
@@ -136,4 +124,99 @@ with closing(open_db(sys.argv[1], create=True)) as conn:
         .iter()
         .any(|problem| problem["code"] == "prev_hash_mismatch" && problem["seq"] == 2));
     assert!(restored.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn keeper_verifies_evidence_against_events_on_postgres() {
+    let fixture = r#"
+import json, os, sys
+from contextlib import closing
+import psycopg
+from psycopg import sql
+from plangraph.keeper.auth import Principal, add_principal
+from plangraph.keeper.db import open_db
+from plangraph.keeper.events import verify_integrity
+from plangraph.keeper.evidence_types import Result
+from plangraph.keeper.store import Store
+
+class VerifiedDecision:
+    def verify(self, item, ref, context):
+        return Result(True, 'verified', ref)
+
+with closing(open_db(sys.argv[1], create=True)) as conn:
+    schema = sql.Identifier(conn.schema)
+    try:
+        router = Principal('router', 'router', [])
+        writer = Principal('writer', 'l1', ['demo'])
+        for principal in (router, writer):
+            add_principal(conn, principal.name, principal.role, principal.projects)
+        store = Store(conn, verifiers={'decision': VerifiedDecision()})
+        store.create_items(router, [
+            dict(project='demo', id='A', title='Work', kind='lane', done_criteria='checked', evidence_kinds=['any']),
+            dict(project='demo', id='G', title='Goal', kind='goal', depends_on=['demo:A']),
+        ])
+        epoch = store.claim(writer, 'demo:A')['epoch']
+        store.add_evidence(writer, 'demo:A', epoch, 'decision', {'id': 'D-1'})
+        store.submit(writer, 'demo:A', epoch)
+        results = [verify_integrity(conn)]
+        for statement in json.loads(sys.argv[2]):
+            conn.execute('BEGIN IMMEDIATE')
+            try:
+                conn.execute(statement)
+                results.append(verify_integrity(conn))
+            finally:
+                conn.rollback()
+        results.append(verify_integrity(conn))
+        print(json.dumps(results))
+    finally:
+        conn.close()
+        with psycopg.connect(os.environ['PG_DSN'], autocommit=True) as admin:
+            admin.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(schema))
+"#;
+    let mutations = json!([
+        "UPDATE evidence SET kind='run-record' WHERE key='demo:A'",
+        "UPDATE evidence SET epoch=epoch+7 WHERE key='demo:A'",
+        "INSERT INTO evidence(key,epoch,kind,ref,verified) VALUES('demo:A',NULL,'decision','{}',0)",
+        "UPDATE evidence SET verified=0 WHERE key='demo:A'"
+    ]);
+    let Some(results) = postgres_verification(fixture, mutations) else {
+        return;
+    };
+    let [clean, kind, epoch, null_epoch, verified, restored] = results.as_slice() else {
+        panic!("unexpected evidence verification results: {results:?}");
+    };
+    assert!(clean.is_empty(), "{clean:?}");
+    for mismatch in [kind, epoch] {
+        assert_eq!(mismatch.len(), 1, "{mismatch:?}");
+        assert_eq!(mismatch[0]["key"], "demo:A");
+        assert_eq!(mismatch[0]["field"], "evidence_shape");
+    }
+    assert!(!null_epoch.is_empty() && null_epoch.iter().all(|entry| entry["field"] == "evidence"));
+    assert!(verified
+        .iter()
+        .any(|entry| entry["code"] == "evidence_mismatch" && entry["key"] == "demo:A"));
+    assert!(restored.is_empty(), "{restored:?}");
+}
+
+/// Run verification against a disposable keeper and decode the observations.
+#[cfg(unix)]
+fn postgres_verification(fixture: &str, mutations: Value) -> Option<Vec<Vec<Value>>> {
+    let temp = tempfile::tempdir().unwrap();
+    let output = keeper_postgres::command()
+        .arg(fixture)
+        .arg(temp.path().join("keeper.db"))
+        .arg(mutations.to_string())
+        .output()
+        .unwrap();
+    if output.status.code() == Some(77) {
+        eprintln!("{}", String::from_utf8_lossy(&output.stderr));
+        return None;
+    }
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Some(serde_json::from_slice(&output.stdout).unwrap())
 }

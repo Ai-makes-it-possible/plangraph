@@ -179,18 +179,6 @@ def test_heartbeat_preserves_integrity(w):
     assert w.store.verify_integrity() == []
 
 
-def test_integrity_detects_evidence_verified_tamper(w):
-    (key,) = seed(w, [("A", [])])
-    epoch = to_claimed(w, key)
-    w.store.add_evidence(w.p("l1main"), key, epoch, "decision", {"id": "D-1"})
-    raw = sqlite3.connect(w.path)
-    raw.execute("UPDATE evidence SET verified=0 WHERE key=?", (key,))
-    raw.commit()
-    raw.close()
-    problems = w.store.verify_integrity()
-    assert any(p["code"] == "evidence_mismatch" for p in problems)
-
-
 def _walk(w, rng, steps):
     keys = seed(w, [("A", []), ("B", []), ("C", [])])
     for _ in range(steps):
