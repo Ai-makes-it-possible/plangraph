@@ -496,7 +496,6 @@ def test_a_check_placed_on_another_host_is_refreshed_from_that_host(tmp_path, mo
     assert record['status'] == 'completed' and record['checks'][0]['rc'] == 0
 
 
-
 def test_refused_cli_dry_run_has_no_completion(tmp_path, monkeypatch):
     """Preflight refusals keep a preview's no-delivery contract."""
 

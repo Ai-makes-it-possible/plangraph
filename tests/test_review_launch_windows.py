@@ -76,7 +76,6 @@ def test_writer_spawn_keeps_edit_baseline(monkeypatch, tmp_path):
     asyncio.run(run())
 
 
-
 @pytest.mark.parametrize('platform,new_session,expected', [
     ('nt', False, {'creationflags': 0x08000000}),
     ('nt', True, {'creationflags': 0x08000200}),

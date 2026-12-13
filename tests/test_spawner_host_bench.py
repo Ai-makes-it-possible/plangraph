@@ -74,7 +74,6 @@ def seeded_db(tmp_path):
     return db
 
 
-
 def test_unmapped_leg_no_p(tmp_path, capsys, monkeypatch):
     """I4/D2: a leg missing from the map/DB gets no p (mapped leg: positive control)."""
     from plangraph.spawner.bench_entry import LEG_BENCHMARK_MODEL
