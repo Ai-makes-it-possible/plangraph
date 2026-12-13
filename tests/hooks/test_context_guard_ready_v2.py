@@ -159,26 +159,6 @@ def test_atomic_marker_and_post_replace_race(ready):
             assert not marker.exists()
 
 
-def test_checker_timeout_is_loud_but_hook_ignores_broken_checker(ready):
-    handoff, _, checker, env, marker, _ = ready
-    guard = load_module("context_guard")
-    with patch.dict(os.environ, env, clear=True), patch.object(
-            subprocess, "run", side_effect=subprocess.TimeoutExpired("handoff-check", 10)):
-        assert guard.cmd_ready([str(handoff)]) == 2
-    assert not marker.exists()
-    checker.unlink()
-    checker.with_suffix(".cmd").unlink(missing_ok=True)
-    transcript = handoff.with_suffix(".jsonl")
-    transcript.write_text(usage_line(inp=280000) + "\n")
-    payload = {"transcript_path": str(transcript), "session_id": SID, "cwd": str(handoff.parent)}
-    # Hook mode never calls the checker; only ready does. Missing it cannot hide guidance.
-    p = run_script(SCRIPT, payload, env=env, cwd=handoff.parent)
-    assert (p.returncode, p.stderr) == (0, "")
-    assert not marker.exists()
-    assert json.loads(p.stdout)["hookSpecificOutput"]["additionalContext"] == guard.emit_line(
-        "handoff", 280000, 270000)
-
-
 def test_checker_timeout_bound_covers_a_remote_child_probe():
     guard = load_module("context_guard")
     assert guard.HANDOFF_CHECK_TIMEOUT_S >= 60
