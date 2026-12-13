@@ -28,7 +28,7 @@ fn main_worktree(root: &Path) -> Option<PathBuf> {
     Some(PathBuf::from(std::str::from_utf8(row).ok()?))
 }
 
-/// Choose an interpreter that imports pytest in isolation, and identify attempted locations on failure.
+/// Choose an interpreter that can run pytest in isolation, and identify attempted locations on failure.
 pub(super) fn resolve(root: &Path) -> super::Result<PathBuf> {
     let path = env::var_os("PATH").unwrap_or_default();
     let name = if cfg!(windows) {
@@ -57,6 +57,7 @@ pub(super) fn resolve(root: &Path) -> super::Result<PathBuf> {
     );
     paths.extend(first_on_path);
     paths.dedup();
+    let empty_config = if cfg!(windows) { "NUL" } else { "/dev/null" };
     for python in &paths {
         if !python.is_file() {
             continue;
@@ -64,7 +65,18 @@ pub(super) fn resolve(root: &Path) -> super::Result<PathBuf> {
         let mut command = Command::new(python);
         command
             .current_dir(root)
-            .args(["-I", "-c", "import pytest"]);
+            .args([
+                "-I",
+                "-m",
+                "pytest",
+                "--version",
+                "-c",
+                empty_config,
+                "--noconftest",
+            ])
+            .env_remove("PYTEST_ADDOPTS")
+            .env_remove("PYTEST_PLUGINS")
+            .env("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1");
         if pg_worker_core::host_command::capture(&mut command, Duration::from_secs(10))
             .is_ok_and(|output| output.status.success())
         {

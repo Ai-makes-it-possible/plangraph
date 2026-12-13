@@ -1,0 +1,1 @@
+- Verify the fast-check interpreter by running the pytest CLI in isolation with plugin loading disabled.
