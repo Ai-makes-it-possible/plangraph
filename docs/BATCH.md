@@ -86,7 +86,7 @@ YAML keys are refused (`invalid mapping key`); relative `source` resolves beside
 ## Atomic mode (default) and `--per-op`
 
 By default the whole file (from `--from N`) is sent as one `apply_ops` call
-(router only): the keeper applies every op in ONE SQLite transaction with the
+(router only): the keeper applies every op in one PostgreSQL transaction with the
 same per-op auth/state checks as the single verbs, validates the whole graph
 once at the end, and appends all events in that transaction. Later ops see
 earlier ones, so "create a leaf, then link it from the goal" works in one batch

@@ -334,7 +334,6 @@ def test_unknown_key_not_found(tmp_path):
 def test_closed_on_decision_is_a_known_event_type():
     from plangraph.keeper import schema
     assert "closed_on_decision" in schema.EVENT_TYPES
-    assert "closed_on_decision" in schema.TRIGGERS
 
 
 def test_close_locks_the_events_table_at_sql_level(tmp_path):

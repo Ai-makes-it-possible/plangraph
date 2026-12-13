@@ -390,9 +390,14 @@ fn keeper_claims_from_accepted_open_train_and_releases_on_drop() {
     keeper_fixture(
         r#"
 import json
-import sqlite3
+import os
 import tempfile
-from plangraph.keeper import fmt
+from contextlib import ExitStack, closing
+from unittest.mock import patch
+
+import psycopg
+from psycopg import sql
+from plangraph.keeper import db_pg, fmt, schema_pg
 from plangraph.keeper.auth import Principal, add_principal
 from plangraph.keeper.db import open_db
 from plangraph.keeper.errors import Refused
@@ -408,16 +413,19 @@ class Verifier:
     def verify(self, item, ref, context):
         return Result(True, 'verified', ref)
 
-with tempfile.TemporaryDirectory() as directory:
+with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
     path = directory + '/keeper.db'
-    db = open_db(path, create=True)
-    add_principal(db, 'lander', 'router', [])
-    add_principal(db, 'writer', 'l1', ['demo'])
-    db.close()
-    with sqlite3.connect(path) as old:
-        old.execute('DROP TABLE IF EXISTS landing_claim_bases')
-        old.execute('PRAGMA user_version=21')
-    db = open_db(path)
+    schema = db_pg.derive_schema(path)
+    admin = stack.enter_context(psycopg.connect(os.environ['PG_DSN'], autocommit=True))
+    stack.callback(admin.execute, sql.SQL('DROP SCHEMA IF EXISTS {} CASCADE').format(sql.Identifier(schema)))
+    before_claim_bases = tuple(step for step in schema_pg.MIGRATIONS if step.version < 21)
+    with patch.object(schema_pg, 'MIGRATIONS', before_claim_bases):
+        with closing(open_db(path, create=True)) as legacy:
+            assert legacy.execute("SELECT to_regclass('landing_claim_bases')").fetchone()[0] is None
+            add_principal(legacy, 'lander', 'router', [])
+            add_principal(legacy, 'writer', 'l1', ['demo'])
+    assert db_pg.migrate(admin, schema) == list(range(21, schema_pg.LATEST + 1))
+    db = stack.enter_context(closing(open_db(path)))
     store = Store(db, ctx={'spawner_records': Seats()}, verifiers={'decision': Verifier()})
     router = Principal('lander', 'router', [])
     writer = Principal('writer', 'l1', ['demo'])

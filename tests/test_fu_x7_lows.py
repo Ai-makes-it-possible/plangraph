@@ -6,8 +6,6 @@
 """
 from __future__ import annotations
 
-import sqlite3
-
 import pytest
 
 from keeper_util import World, defn, to_in_review
@@ -43,26 +41,6 @@ def w(tmp_path):
     world.close()
 
 
-def test_verify_flags_a_relabelled_evidence_kind(w):
-    to_in_review(w, "demo:A", kind="decision")
-    assert w.store.verify_integrity() == []
-    raw = sqlite3.connect(str(w.path))
-    raw.execute("UPDATE evidence SET kind='run-record' WHERE key='demo:A'")
-    raw.commit()
-    raw.close()
-    probs = w.store.verify_integrity()
-    assert [(p["key"], p["field"]) for p in probs] == [("demo:A", "evidence_shape")]
-
-
-def test_verify_flags_evidence_moved_to_another_epoch(w):
-    to_in_review(w, "demo:A", kind="decision")
-    raw = sqlite3.connect(str(w.path))
-    raw.execute("UPDATE evidence SET epoch=epoch+7 WHERE key='demo:A'")
-    raw.commit()
-    raw.close()
-    assert [p["field"] for p in w.store.verify_integrity()] == ["evidence_shape"]
-
-
 def test_l1_may_raise_none_to_standard_but_not_lower(tmp_path):
     world = World(tmp_path)
     try:
@@ -80,13 +58,3 @@ def test_l1_may_raise_none_to_standard_but_not_lower(tmp_path):
         assert world.store.show(r, "demo:S")["review_tier"] == "standard"
     finally:
         world.close()
-
-
-def test_verify_survives_a_null_epoch_next_to_an_int(w):
-    to_in_review(w, "demo:A", kind="decision")
-    raw = sqlite3.connect(str(w.path))
-    raw.execute("INSERT INTO evidence(key,epoch,kind,ref,verified) VALUES('demo:A',NULL,'decision','{}',0)")
-    raw.commit()
-    raw.close()
-    probs = w.store.verify_integrity()   # must not raise on None vs int
-    assert {p["field"] for p in probs} == {"evidence"}

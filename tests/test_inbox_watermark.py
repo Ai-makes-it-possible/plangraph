@@ -1,6 +1,3 @@
-"""``GET /v1/projector_watermark`` (RT-P1-PROJECTOR gap P5): read-only, same auth gate as the
-other inbox reads, one watermark line on the inbox page.  Runs on whichever backend
-``PG_KEEPER_BACKEND`` selects."""
 import urllib.error
 import urllib.request
 

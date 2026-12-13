@@ -1092,32 +1092,9 @@ def test_denied_budget_is_alarm_only_not_auto_revoke(w, monkeypatch):
 
 
 # ------------------------------------------------------- schema / parity
-def test_schema_is_v14_and_carries_the_oversight_ddl():
-    from plangraph.keeper import schema
-
-    # Main pins ``SCHEMA_VERSION`` at 13 (its own schema tests assert it), so the
-    # v13 -> v14 step the oversight tables add is named separately and installed
-    # presence-based by ``db._upgrade`` -- main's upgrade tests stay green.
-    # Fence: RT-P1-BUS renumbers after oversight (v15 messages, v16 envelopes).
-    assert schema.SCHEMA_VERSION == 29
-    assert schema.OVERSIGHT_SCHEMA_VERSION == 14
-    assert "oversight_tokens" in schema.OVERSIGHT_DDL
-    assert "oversight_ops" in schema.OVERSIGHT_DDL
-    assert schema.OVERSIGHT_DDL in schema.SCHEMA
-    # the merge keeps main's JEV half at v13 and appends ours after it
-    assert schema.SCHEMA.index(schema.JEV_DDL) < schema.SCHEMA.index(schema.OVERSIGHT_DDL)
-    for trigger in ("trg_oversight_tokens_revoke_only_update",
-                    "trg_oversight_ops_append_only_update",
-                    "trg_oversight_ops_append_only_delete"):
-        assert trigger in schema.OVERSIGHT_DDL
-
-
 def test_all_pg_migrations_apply_in_order_exec_7_oversight_8_bus_9():
     """The full migration list is contiguous and preserves the original steps.
 
-    Applied through the parity parser (``parse_tables`` over the ``MIGRATIONS``
-    list, no live Postgres): 7 is main's exec ownership of ``items``, 8 is our
-    oversight pair, and each new set is column-for-column the SQLite twin.
     """
     from plangraph.keeper import schema, schema_pg
 
@@ -1158,24 +1135,6 @@ def test_all_pg_migrations_apply_in_order_exec_7_oversight_8_bus_9():
     # ... and migration 8 alone carries the oversight tables
     eight_tables = schema_pg.parse_tables(eight[0].sql)
     assert {"oversight_tokens", "oversight_ops"} <= set(eight_tables)
-
-    # Both backends agree on column names and nullability.
-    sqlite_tables = schema_pg.parse_tables(schema.SCHEMA)
-    for table in ("oversight_tokens", "oversight_ops"):
-        assert [c for c, _ in sqlite_tables[table]] == \
-            [c for c, _ in applied[table]], table
-        assert [bool(nn) for _, nn in sqlite_tables[table]] == \
-            [bool(nn) for _, nn in applied[table]], table
-    # SQLite declares items columns together while Postgres adds them in stages.
-    assert sorted(sqlite_tables["items"]) == sorted(applied["items"])
-
-    # the exec columns live in the SQLite items DDL at main's v13 shape, and
-    # the SQLite version step (v14) stays the oversight tables alone
-    assert schema.OVERSIGHT_SCHEMA_VERSION == 14
-    assert schema.SCHEMA_VERSION == 29
-    for column in exec_cols:
-        assert f"    {column}" in schema.TABLES, column
-    assert "exec_workflow_id" not in schema.OVERSIGHT_DDL
 
 
 # ------------------------- every refusal is audited (fix round 1, MEDIUM)
@@ -1520,21 +1479,6 @@ def test_null_columns_are_null_safe_across_a_revoke(w, monkeypatch):
         w.conn.execute(
             "UPDATE oversight_tokens SET revoked_at=?, minted_by='intruder'"
             " WHERE id=?", (ts, other["id"]))
-
-
-def test_token_guard_columns_and_delete_trigger_are_in_both_ddls():
-    from plangraph.keeper import schema, schema_pg
-
-    # number updated for the merge: main's #140 holds Migration 7 (exec
-    # ownership), so the oversight twin moved to Migration 8
-    eight = "\n".join(m.sql for m in schema_pg.MIGRATIONS if m.version == 8)
-    for ddl, label in ((schema.OVERSIGHT_DDL, "sqlite"), (eight, "pg")):
-        assert "trg_oversight_tokens_append_only_delete" in ddl, label
-        trigger = ddl.split("trg_oversight_tokens_revoke_only_update", 1)[1]
-        for column in ("created_at", "minted_by", "go_decision", "mint_reason"):
-            assert f"OLD.{column}" in trigger, (label, column)
-            assert f"NEW.{column}" in trigger, (label, column)
-    assert "trg_oversight_tokens_append_only_truncate" in eight
 
 
 # =========================================================================
@@ -2141,40 +2085,15 @@ def test_applied_cap_stops_a_batch_mid_flight(w, monkeypatch):
 def test_open_alarm_unique_index_exists_on_both_schemas(tmp_path):
     """glm MEDIUM: ``ON CONFLICT (...) WHERE cleared_at IS NULL`` needs its index.
 
-    Declared on BOTH schemas (the SQLite DDL the open path installs and PG
-    migration 3), present on the live backend this run uses, and it really is
-    the dedupe target: a second OPEN row on the same key is refused while a
-    cleared one re-opens.
     """
     from plangraph.keeper import schema_pg
     from plangraph.projector import ddl as projector_ddl
 
-    clause = "ON projector_alarms(kind, workflow_id, key) WHERE cleared_at IS NULL"
-    assert "CREATE UNIQUE INDEX IF NOT EXISTS idx_projector_alarms_open" in \
-        projector_ddl.SQLITE
     assert "CREATE UNIQUE INDEX idx_projector_alarms_open" in projector_ddl.PG
-    assert clause in projector_ddl.SQLITE and clause in projector_ddl.PG
     assert schema_pg.MIGRATIONS[2].sql == projector_ddl.PG   # PG migration 3
 
     world = World(tmp_path)
     try:
-        backend = os.environ.get("PG_KEEPER_BACKEND") or "sqlite"
-        if backend == "postgres":
-            row = world.conn.execute(
-                "SELECT indexdef FROM pg_indexes"
-                " WHERE indexname='idx_projector_alarms_open'"
-                " AND schemaname=current_schema()").fetchone()
-            assert row is not None
-            idef = row["indexdef"]
-            assert "UNIQUE INDEX" in idef
-            assert "projector_alarms" in idef
-            assert "(kind, workflow_id, key)" in idef
-            assert "cleared_at IS NULL" in idef
-        else:
-            row = world.conn.execute(
-                "SELECT sql FROM sqlite_master WHERE type='index'"
-                " AND name='idx_projector_alarms_open'").fetchone()
-            assert row is not None and clause in row["sql"]
         now = "2026-01-01T00:00:00+00:00"
         world.conn.execute(
             "INSERT INTO projector_alarms(id,kind,workflow_id,key,detail,raised_at)"

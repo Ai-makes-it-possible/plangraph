@@ -7,6 +7,7 @@ Builds on docs/SPEC.md (item shape, views) and docs/PROPOSAL.md §3. The keeper 
 | file | content |
 |---|---|
 | `schema_pg.py` | Ordered PostgreSQL migrations and the installed schema version. See [schema and migrations](keeper-postgres.md#schema-and-migrations). |
+| `schema.py` | Shared keeper constants and SQL fragments used by the PostgreSQL migrations. |
 | `db.py` | `open_db` opens the configured PostgreSQL schema. Snapshot reads use a separate read-only transaction and `lock_keeper` holds a PostgreSQL session advisory lock. See [Postgres configuration](keeper-postgres.md#selecting-the-backend). |
 | `events.py` | event append with hash chain (`hash = sha256(prev_hash + canonical_json(event))`), `fold(events, unknown=None) -> state`, `verify_chain(conn) -> list[problem]`, `verify_integrity(conn)` (cache `items.state/epoch/claimed_by` equals fold + one `unknown_event_type` problem per event `type` outside `EVENT_TYPES`) |
 | `auth.py` | principals + tokens: `add_principal(conn, name, role, projects, family=None) -> token` (shown once; only sha256 stored), `authenticate(conn, token, *, now=None) -> Principal`, `revoke`. Roles: `router`, `l1`, `worker`, `reviewer`, `system`, `reader`, `spawner`, `oversight`, `phase-worker`, `sweep`. `add_oversight_principal(conn, name, projects)` provisions the revocable row (no token); a `pgo1_` token authenticates as `OversightPrincipal` **and is refused there once `expires_at` has passed** (the TTL is checked at authentication, judged by `now` or by wall time (`time.time()`); dispatch resolves the principals table first, so a prefixless token whose bytes start `pgo1_` or `pgh1_` (the host-sample namespace) still resolves as itself, and `add_principal` re-rolls any draw that would). `add_principal` refuses `role="oversight"`. `sweep` is an unscoped read-only role (`whoami`, `snapshot`, `show` only; all writes and unrelated reads return `403 forbidden`). |
@@ -41,7 +42,7 @@ The lander checks dependencies before merging. When settlement verifies a merge 
 `items(key PK, project, id, title, kind, track, owner, estimate_h, estimate_src, done_criteria, evidence_kinds json, operator,
 priority, source, note, description, host, corrects, state, epoch, claimed_by, delegate, lease_until, reviewer, model, created_at, updated_at)` ·
 `edges(src, dst, rel CHECK rel IN ('depends_on'))` (`corrects` lives on the item; `src` depends on `dst`) ·
-`events(seq INTEGER PK AUTOINCREMENT, ts, actor, role, model, key, type, payload json, prev_hash, hash)` append-only ·
+`events(seq BIGINT PK, ts, actor, role, model, key, type, payload json, prev_hash, hash)` append-only with sequence numbers assigned by the store ·
 `evidence(id PK, key, epoch, kind, ref json, verified, detail, at)` (a train deploy records `pg evidence KEY --kind deploy --ref <JSON>`) ·
 `audit_log(id PK, ts, actor, role, action, key, ok, code, msg)` — **every** attempt incl. refused ones; never locked ·
 `audit_findings(id PK, ts, key, code, msg)`.
@@ -183,7 +184,7 @@ owner token. Heartbeat and release carry the same lease epoch and owner
 proof. Enable the lane client only after Keeper deploys the corresponding
 authorization checks and response fields.
 | `add_evidence(p, key, epoch, kind, ref)` | claimant or delegate, state `claimed` (`deploy`: or merged `open`) | runs the verifier for `kind`; stores `verified` + detail; unverified evidence is stored but does not count. Kind `deploy` is also taken on an `open` item whose Plan-Item commit is on the default branch, from an l1/worker scoped to the project (the claim there is refused as stale); the `evidence_added` event carries `merged_open` |
-| `incident(p, key, text, evidence=None)` | router or L1 in its project | `pg incident KEY --text TEXT [--evidence URL]` appends an attributed, timestamped report to a live item. Read the log in show, snapshot or the item card. PostgreSQL migration 22 and the SQLite v23 upgrade add the event index. |
+| `incident(p, key, text, evidence=None)` | router or L1 in its project | `pg incident KEY --text TEXT [--evidence URL]` appends an attributed, timestamped report to a live item. Read the log in show, snapshot or the item card. PostgreSQL migration 22 adds the event index. |
 | `submit(p, key, epoch)` | claimant or delegate | `claimed`→`in_review` iff every kind in `evidence_kinds` has verified evidence; lease frozen (cleared) |
 | `request_changes` / `pass_review` as `verdict(p, key, ok, reason)` | reviewer | `in_review`: ok → records `review_verdict` and re-verifies ALL evidence; on a `standard` item this one cross-family verdict → `done` (event `review_passed`, locks), on a `high` item two distinct reviewer families are required by default, with a witnessed smart seat or a waiver eligible for single-seat closure; not ok → `claimed` (same epoch; 2nd time in a row → `open` + audit_finding). Refused: reviewer == claimant/delegate (`same_principal`); reviewer.family == delegate-or-claimant family (`same_family`); either family NULL (`family_unknown`, fail closed) |
 | `waive_second_family(p, key, D-NNN)` | router | **`high` items only (D-228)** — `claimed`/`in_review`: runs the `decision` verifier on `{id: D-NNN}` **and** requires that D-row to contain the whole token `Waives: <key>` (X6c3); on success emits `waiver_set` and sets `items.review_waiver`. An active D-id waiver permits one passing verdict to close, with writer independence and single-seat sensitive coverage intact (D-5658), **except cards tagged `auth` or `secrets` still require two distinct non-Anthropic families (`need=2`)**. Refused: non-router (`forbidden`), unverified decision or a D-row that does not name the key (`evidence_unverified`), `standard` or `none` tiers (`bad_state`), DONE (`locked`), other states (`bad_state`) |
@@ -635,9 +636,10 @@ split gate when one exists.
 state machine: every allowed edge + every disallowed edge refused · claim race: 3 threads → exactly one winner · stale epoch refused ·
 lease reaper · attack suite at store level: edit/delete/reopen/re-point a DONE item, `corrects` pointing at non-done, evidence/event/edge
 insert for DONE, wrong role, other project, reviewer==owner, same family, unknown family, forged actor field in a request (ignored) ·
-attack suite at SQL level through `open_db`: UPDATE/DELETE/INSERT/INSERT OR REPLACE on DONE rows → abort; DROP TRIGGER / writable_schema /
-ALTER → denied by authorizer · hash chain: tamper a payload with a raw sqlite3 connection → `verify_chain` reports it · cache vs fold
-mismatch → `verify_integrity` reports it · each verifier with fakes (pass + every failure) · import → export → diff identical on tests/fixtures
+attack suite at SQL level through `open_db`: writes against DONE rows abort and the keeper connection refuses DDL.
+Hash chain verification detects changes to the event payload and previous hash in a disposable PostgreSQL schema.
+`verify_integrity` catches cache drift and detects changes to an evidence row's kind, epoch, or verification status.
+Each verifier has fake-backed tests for successes and failures. Import → export → diff identical on tests/fixtures
 and on data/plan-v3 · API: auth required, refused → 4xx with code, health open · CLI against a live in-process API · MCP: `tools/list`,
 `tools/call` round trip over pipes.
 

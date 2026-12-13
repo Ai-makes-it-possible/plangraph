@@ -1,7 +1,6 @@
 """C3 disposable-schema integration; never accepts a separate live DSN."""
 import os
 import hashlib
-import sqlite3
 import uuid
 
 import pytest

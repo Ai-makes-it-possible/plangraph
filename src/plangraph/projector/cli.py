@@ -1,9 +1,5 @@
 """``python -m plangraph.projector``: project Temporal histories into the keeper.
 
-The keeper is opened in-process from the same ``keeper.json`` the keeper CLI and daemon read
-(backend sqlite/postgres by config or ``PG_KEEPER_BACKEND``) and written as the ``system``
-principal, exactly like the daemon's reaper: no token is read, minted or printed.  Exit codes:
-0 ok, 2 usage/config error, 1 runtime failure.
 """
 from __future__ import annotations
 

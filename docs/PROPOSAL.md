@@ -1,5 +1,7 @@
 # Plan graph — proposal v2 (M1) · the operator · 2026-10-01 · Sonnet 5.5
 
+This proposal records the original design options. The keeper later moved to [PostgreSQL](keeper-postgres.md).
+
 **Ask:** choose the architecture (§2). **Recommendation: C — a small "plan-keeper" service we write on SQLite, reusing
 Python graphlib and Cytoscape.js; Beads' ideas, not its store.** C departs from [R2-imm], which prefers Postgres for
 prevention, and from [R2-orch], which suggests Beads + a guard (that is option B); reasons in §2. Inputs: round-1 + all three round-2 files in

@@ -218,6 +218,8 @@ Ledger pagination is revision-ascending, with since >= 0 and limit 1..100.
 
 ## C2 existing-keeper SQLite storage (D5)
 
+This section records the original storage design. The active keeper uses the PostgreSQL placement migration.
+
 Schema v17 installs revision, override and immutable audit tables in the existing
 keeper; no new store or database file is introduced. Missing singleton means
 logical revision zero; C4's first edit transaction inserts it. Installation is
