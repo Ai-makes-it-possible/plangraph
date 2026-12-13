@@ -1,0 +1,1 @@
+- Verify a legacy fleet watchdog respawn reports its admission warning before refusing an unresolved session.

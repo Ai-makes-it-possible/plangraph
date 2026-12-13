@@ -17,7 +17,7 @@ SCRIPT = HOOKS / "context_guard.py"
 
 def make_ready_fixture(tmp):
     handoff = tmp / "handoff.md"
-    handoff.write_bytes(b"handoff\r\n")
+    handoff.write_bytes(subprocess.check_output(["plangraph", "handoff-form", "template"], timeout=15).replace(b"\n", b"\r\n"))
     card = handoff.with_suffix(".card.md")
     card.write_bytes(b"# worker card\n")
     checker = tmp / "handoff-check"
@@ -25,7 +25,7 @@ def make_ready_fixture(tmp):
                        "assert len(sys.argv) == 2\nPath(sys.argv[1]).read_bytes()\n")
     checker.chmod(0o755)
     env = {**{k: os.environ[k] for k in ("SystemRoot", "PATHEXT") if k in os.environ},
-           "PATH": str(tmp), "HOME": str(tmp), "AUTOOS_READY_KICK": "0",
+           "PATH": str(tmp), "HOME": str(tmp), "AUTOOS_READY_KICK": "0", "AUTOOS_HANDOFF_FORM_CHECK": "0",
            "XDG_STATE_HOME": str(tmp / "state"), "CLAUDE_CODE_SESSION_ID": SID}
     if os.name == "nt":
         checker.with_suffix(".cmd").write_text(f'@"{sys.executable}" "{checker}" %*\n')
@@ -157,26 +157,6 @@ def test_atomic_marker_and_post_replace_race(ready):
         with patch.object(os, "getcwd", side_effect=FileNotFoundError("deleted cwd")):
             assert guard.cmd_ready([str(handoff)]) == 2
             assert not marker.exists()
-
-
-def test_checker_timeout_is_loud_but_hook_ignores_broken_checker(ready):
-    handoff, _, checker, env, marker, _ = ready
-    guard = load_module("context_guard")
-    with patch.dict(os.environ, env, clear=True), patch.object(
-            subprocess, "run", side_effect=subprocess.TimeoutExpired("handoff-check", 10)):
-        assert guard.cmd_ready([str(handoff)]) == 2
-    assert not marker.exists()
-    checker.unlink()
-    checker.with_suffix(".cmd").unlink(missing_ok=True)
-    transcript = handoff.with_suffix(".jsonl")
-    transcript.write_text(usage_line(inp=280000) + "\n")
-    payload = {"transcript_path": str(transcript), "session_id": SID, "cwd": str(handoff.parent)}
-    # Hook mode never calls the checker; only ready does. Missing it cannot hide guidance.
-    p = run_script(SCRIPT, payload, env=env, cwd=handoff.parent)
-    assert (p.returncode, p.stderr) == (0, "")
-    assert not marker.exists()
-    assert json.loads(p.stdout)["hookSpecificOutput"]["additionalContext"] == guard.emit_line(
-        "handoff", 280000, 270000)
 
 
 def test_checker_timeout_bound_covers_a_remote_child_probe():

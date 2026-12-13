@@ -7,6 +7,70 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+/// The compatibility review watchdog enforces the wall without edit or CPU samples.
+#[test]
+fn review_deadline_stops_a_silent_process_without_sampling() {
+    let state = tempfile::tempdir().unwrap();
+    let output = test_python::command()
+        .args([
+            "-c",
+            r#"
+import asyncio
+import json
+import sys
+from types import SimpleNamespace
+from unittest.mock import patch
+from plangraph.spawner import run_watchdog
+from plangraph.spawner.runner import JobInfo, SpawnerRunner
+
+async def run():
+    cwd = sys.argv[1]
+    job = JobInfo('fixture', 'running', 'review', 'fixture/model', role='review', cwd=cwd)
+    job._watchdog_limits = run_watchdog.thresholds({'max_min': .005}, role='review')
+    job._watchdog_limits['interval'] = 120
+    proc = SimpleNamespace(returncode=None, pid=None, stdin=None,
+                           stdout=asyncio.StreamReader(), stderr=asyncio.StreamReader())
+    runner = SpawnerRunner(default_cwd=cwd)
+    runner.jobs[job.job_id] = job
+    runner._processes[job.job_id] = proc
+
+    async def reap(*_args):
+        proc.returncode = 124
+        proc.stdout.feed_eof()
+        proc.stderr.feed_eof()
+
+    with patch.object(runner, '_reap_process', reap), \
+         patch.object(run_watchdog, 'edit_signature') as edit, \
+         patch.object(run_watchdog, 'cpu_seconds') as cpu:
+        await asyncio.wait_for(run_watchdog.collect(runner, job.job_id, proc), timeout=2)
+        return {'status': job.status, 'exit': job.exit_code, 'events': job.events,
+                'edit_calls': edit.call_count, 'cpu_calls': cpu.call_count,
+                'steer_attempts': job.steer_messages}
+
+print(json.dumps(asyncio.run(run())))
+"#,
+        ])
+        .arg(state.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["status"], "timeout");
+    assert_eq!(result["exit"], 124);
+    assert_eq!(result["edit_calls"], 0);
+    assert_eq!(result["cpu_calls"], 0);
+    let events = result["events"].as_array().unwrap();
+    assert!(events.iter().any(|event| event["rule"] == "max"));
+    assert!(events.iter().all(|event| {
+        event["event"] != "review_finalize_requested" || event["delivered"] == false
+    }));
+    assert!(result["steer_attempts"].as_array().unwrap().len() <= 1);
+}
+
 fn command(state: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"));
     cmd.env("PLANGRAPH_SPAWN_STATE", state);

@@ -21,9 +21,15 @@ subprocess.run = invoke
 wd["recycle"](old, pathlib.Path("handoff.md").resolve(), "interruption fixture")
 "#;
 
+/// Exercise unresolved launches and recovery of pending records with both launchers.
 pub fn check(checkout: &Path) {
     for rust in [false, true] {
-        for adopt in [false, true] {
+        let recoveries: &[Option<bool>] = if rust {
+            &[None, Some(false), Some(true)]
+        } else {
+            &[Some(false), Some(true)]
+        };
+        for &recovery in recoveries {
             let s = Sandbox::new(&Launcher::Pinned(checkout.to_owned()));
             for file in [
                 "bin/ctx-watchdog",
@@ -57,21 +63,15 @@ pub fn check(checkout: &Path) {
             fs::write(s.path("state/session-seq"), "1").unwrap();
             fs::write(s.path("child.stdout"), "backgrounded no-id\n").unwrap();
 
-            let output = recycle(&s, rust);
+            // The pinned launcher can leave a pending record for the watchdog to recover,
+            // including across a launcher change. A fresh Rust launch fails on the first beat.
+            let output = recycle(&s, recovery.is_none());
             s.expect(&output, 0, "", "");
             assert!(!s.path("stopped").exists());
             assert_eq!(s.json("state/launch/review.json"), previous);
             let pending_path = "state/launch/review.pending.json";
-            let mut pending = s.json(pending_path);
-            assert_eq!(pending["session_id"], Value::Null);
-            assert_eq!(pending["session_name"], "review-0002");
-            assert!(pending["absent_at"].is_number());
             let recycle_path = format!("state/recycle/{OLD}.json");
             let mut record = s.json(&recycle_path);
-            assert_eq!(record["status"], "launching");
-            assert!(fs::read_to_string(s.path("watchdog-inbox"))
-                .unwrap()
-                .contains("launch output has no id"));
             let child = s.json("child.json");
             let prompt = child["argv"]
                 .as_array()
@@ -88,6 +88,20 @@ pub fn check(checkout: &Path) {
                 1,
                 "{prompt}"
             );
+            let inbox = fs::read_to_string(s.path("watchdog-inbox")).unwrap();
+            let Some(adopt) = recovery else {
+                assert_eq!(record["status"], "failed");
+                assert!(inbox.contains("fleet-launch rc=2"));
+                assert!(!s.path(pending_path).exists());
+                assert!(!s.path("state/launch/sessions/review-0002.json").exists());
+                continue;
+            };
+            let mut pending = s.json(pending_path);
+            assert_eq!(pending["session_id"], Value::Null);
+            assert_eq!(pending["session_name"], "review-0002");
+            assert!(pending["absent_at"].is_number());
+            assert_eq!(record["status"], "launching");
+            assert!(inbox.contains("launch output has no id"));
             fs::remove_file(s.path("child.json")).unwrap();
 
             if adopt {
@@ -186,19 +200,34 @@ pub fn check_launcher_contract(launcher: &Launcher) {
         .env("FLEET_DEFER_RECORD", "1")
         .output()
         .unwrap();
-    assert!(output.status.success(), "{}", s.normalize(&output.stderr));
-    assert_eq!(
-        s.normalize(&output.stdout),
-        concat!(
-            "backgrounded no-id\nfleet-launch: session review-0002\n",
-            "fleet-launch: started-unknown review-0002\n",
-        )
-    );
-    assert_eq!(s.json("state/launch/review.json"), previous);
-    let pending = s.json("state/launch/review.pending.json");
-    assert_eq!(pending["session_name"], "review-0002");
-    assert!(pending["session_id"].is_null());
-    assert_eq!(pending, s.json("state/launch/sessions/review-0002.json"));
+    if matches!(launcher, Launcher::Rust(_)) {
+        s.expect(
+            &output,
+            2,
+            "backgrounded no-id\n",
+            concat!(
+                "fleet-launch: admission: missing: owner, reason, cap; warning: respawn preserves legacy admission metadata\n",
+                "fleet-launch: FAILED no session for review-0002: backgrounded no-id\n",
+            ),
+        );
+        assert_eq!(s.json("state/launch/review.json"), previous);
+        assert!(!s.path("state/launch/review.pending.json").exists());
+        assert!(!s.path("state/launch/sessions/review-0002.json").exists());
+    } else {
+        assert!(output.status.success(), "{}", s.normalize(&output.stderr));
+        assert_eq!(
+            s.normalize(&output.stdout),
+            concat!(
+                "backgrounded no-id\nfleet-launch: session review-0002\n",
+                "fleet-launch: started-unknown review-0002\n",
+            )
+        );
+        assert_eq!(s.json("state/launch/review.json"), previous);
+        let pending = s.json("state/launch/review.pending.json");
+        assert_eq!(pending["session_name"], "review-0002");
+        assert!(pending["session_id"].is_null());
+        assert_eq!(pending, s.json("state/launch/sessions/review-0002.json"));
+    }
     let child = s.json("child.json");
     let prompt = child["argv"]
         .as_array()

@@ -1,23 +1,11 @@
-"""``GET /v1/alarms`` and ``POST /v1/ack_alarm``: the projector alarms inbox doors.
-
-Fake ``projector_alarms`` rows are written straight into the keeper, then read
-and acknowledged over HTTP with the same ``World``/``Doors`` helpers the other
-inbox tests use, so the file runs unchanged under ``PG_KEEPER_BACKEND`` (except
-the deliberate table drop, which needs a raw SQLite handle).
-"""
-import sqlite3
-
 import pytest
 
 from door_util import Doors
 from keeper_util import World
-from plangraph.keeper import db as kdb
 from plangraph.inbox.form import PAGE
 
 RAISED = ("INSERT INTO projector_alarms(id, kind, workflow_id, key, detail, raised_at,"
           " cleared_at) VALUES(?,?,?,?,?,?,?)")
-needs_sqlite = pytest.mark.skipif(
-    kdb.select_backend() != "sqlite", reason="the table is dropped on a raw SQLite handle")
 
 
 @pytest.fixture
@@ -142,20 +130,6 @@ def test_a_re_raised_alarm_lists_again_once_its_new_id_is_open(doors, w):
                    (w.store._iso(w.clock()),))
     raise_alarm(w, alarm_id=2)                                  # same kind/workflow/key, new id
     assert [row["id"] for row in listed(doors)["alarms"]] == [2]
-
-
-@needs_sqlite
-def test_a_broken_alarms_query_is_reported_never_hidden(doors, w):
-    raise_alarm(w)
-    raw = sqlite3.connect(str(w.path), isolation_level=None)
-    try:
-        raw.execute("DROP TABLE projector_alarms")
-    finally:
-        raw.close()
-    status, body = doors.http("router", "GET", "/v1/alarms")
-    assert status == 200 and body["alarms"] == []
-    assert body["error"].startswith("alarms unreadable: ")
-    assert str(w.path) not in body["error"]                        # no paths, no message text
 
 
 # -------------------------------------------------------------------- page

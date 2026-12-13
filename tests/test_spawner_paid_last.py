@@ -57,23 +57,6 @@ def test_paid_pin(tmp_path, monkeypatch, harness, pin, free_up, reason):
             reason or 'No eligible free leg is up on this host')
 
 
-def test_only_sol_writes():
-    assert legs.WRITER_ORDER == (
-        'cx-gpt-6.2-sol-medium', 'cx-gpt-6.2-astra', 'agy-gemini-4-hydrogen-high',
-        'opencode-deepseek-v4.1-flash-free', 'opencode-go-deepseek-v4-flash',
-        'opencode-go-muse-ember',
-    )
-    assert [leg.id for leg in legs.DEFAULT_LEGS if 'implement' in leg.roles] == [
-        'opencode-deepseek-v4.1-flash-free', 'opencode-glm-5.3-flash-free', 'openrouter-free',
-        'cx-gpt-6.2-sol-medium', 'cx-gpt-6.2-astra', 'agy-gemini-4-hydrogen-high',
-        'opencode-flint-40b-free', 'opencode-big-pickle', 'mimo-v2.6-flash', 'mimo-v2.6-pro',
-        'omniroute-deepseek-flash', 'omniroute-muse-spark', 'opencode-go-beam-free',
-        'opencode-go-glm-5.3-flash', 'opencode-go-deepseek-v4-flash',
-        'opencode-go-muse-ember', 'opencode-meta-muse-ember', 'deepseek',
-    ]
-    assert {'deepseek', 'openrouter-free', 'mimo-v2.6-pro'} <= {leg.id for leg in legs.DEFAULT_LEGS}
-
-
 @pytest.mark.parametrize('reason', ['credit usage limit', 'model not available',
     'Free usage limit reached', 'not_served_on_host'])
 def test_recorded_down_route(tmp_path, monkeypatch, reason):

@@ -6,6 +6,11 @@ use std::{
 
 const GIT_ENTRY: &str = ".git";
 
+/// Redirect HOME and USERPROFILE to the same temporary directory on every platform.
+pub fn set_fixture_home(command: &mut Command, root: &Path) {
+    command.env("HOME", root).env("USERPROFILE", root);
+}
+
 /// Discard all caller Git controls, including hook redirects and config injection.
 /// HOME and XDG paths belong to the fixture; neither host config nor hooks participate.
 pub fn configure(command: &mut Command, root: &Path) {
@@ -26,6 +31,7 @@ pub fn configure(command: &mut Command, root: &Path) {
         }
     }
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    set_fixture_home(command, root);
     command
         // Parallel tests may inject config after the environment scan, so
         // suppress these entry points even when they were absent at configure.
@@ -33,8 +39,6 @@ pub fn configure(command: &mut Command, root: &Path) {
         .env_remove("GIT_CONFIG_PARAMETERS")
         .current_dir(root)
         .stdin(Stdio::null())
-        .env("HOME", root)
-        .env("USERPROFILE", root)
         .env("XDG_CONFIG_HOME", root.join(".config"))
         .env("XDG_STATE_HOME", root.join(".local/state"))
         .env("XDG_CACHE_HOME", root.join(".cache"))

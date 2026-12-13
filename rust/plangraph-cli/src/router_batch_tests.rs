@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::test_python;
+
 const H: &str = "0123456789abcdef0123456789abcdef01234567";
 const G: &str = "fedcba9876543210fedcba9876543210fedcba98";
 
@@ -370,8 +372,12 @@ fn the_generated_go_row_is_read_by_the_keepers_parser_as_a_go_bound_to_pr_and_he
         from plangraph.keeper.store_waiver import _go_binding, _go_statement\n\
         text = DecisionsAdapter(Path(sys.argv[1])).text('D-6400')\n\
         print(*_go_binding(_go_statement(text), 'demo'))";
-    let python = std::env::var("PG_TEST_PYTHON").unwrap_or_else(|_| "python3".into());
-    let out = std::process::Command::new(python)
+    let mut python = test_python::command();
+    assert!(
+        test_python::use_cargo_binary(&mut python, "plangraph"),
+        "build the checkout's plangraph binary before running the keeper parser test"
+    );
+    let out = python
         .args(["-I", "-c", script])
         .arg(&log)
         .arg(root.join("src"))

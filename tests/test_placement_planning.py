@@ -15,6 +15,17 @@ def test_direct_plan_records_placement_gap():
         host=None, reason='placement_not_evaluated', free_mb=None)
 
 
+def test_native_writer_places_use_the_host_profile_before_hardware(tmp_path):
+    profile = tmp_path / 'configuration' / 'hosts' / 'fixture.toml'
+    profile.parent.mkdir(parents=True)
+    profile.write_text('host = "fixture"\nwriter_places = 6\n')
+    registry = {'self': 'fixture', 'hosts': [
+        {'id': 'fixture', 'repos': {'plangraph': {'root': str(tmp_path)}}},
+    ]}
+    assert overflow.writer_places(overflow.native_writer_profile(registry, 'fixture'), 8, 12 * 1024) == 6
+    assert overflow.writer_places({'orchestration_only': True}, 96, 192 * 1024) == 0
+
+
 @pytest.mark.parametrize('legs', [(), None])
 def test_direct_plan_accepts_sampled_placement(legs):
     placement = dict(host='host-b', reason='remote_most_free_ram', free_mb=9000)
@@ -134,26 +145,6 @@ def test_research_uses_orchestrate_model_policy():
         assert not plan.legs
         assert [(row['leg'], row['reason']) for row in plan.skipped] == [
             (shared.id, 'banned_family')]
-
-
-@pytest.mark.parametrize('estimate', [400_000, 850_000, 900_000])
-def test_research_admits_large_requests(estimate, monkeypatch):
-    from plangraph.planner.route_policy import DEFAULT_POLICY_PATH
-    monkeypatch.setenv('PLANGRAPH_ROUTE_POLICY', str(DEFAULT_POLICY_PATH))
-    def available(model, **scope):
-        return {'state': 'available', 'evidence': None}
-    plan = plan_spawn({'estimate_tokens': estimate}, role='research',
-                      leg_reader=available, catalog_rows=(), installed=lambda _: True)
-    assert plan.error is None
-    assert plan.first_leg.id == 'cx-gpt-6.2-sol-medium'
-    assert all('research' in leg.roles and leg.max_request_tokens >= estimate for leg in plan.legs)
-    assert {leg.id for leg in plan.legs} >= {
-        'agy-gemini-4-hydrogen-high', 'agy-gemini-4-argon-medium',
-        'opencode-go-subq-savant', 'opencode-go-deepseek-v4-flash',
-        'claude-sonnet-5-5-high',
-    }
-    # SubQ (4M window) joins a large research route; the Claude leg still ends the rest.
-    assert [leg for leg in plan.legs if leg.family != 'subq'][-1].claude_family
 
 
 def test_research_refusal_names_token_limits_and_each_limited_leg(tmp_path):

@@ -1,0 +1,1 @@
+- Install the pinned Python dependencies in Linux Rust CI jobs that run the fast-check integration tests, including its isolated pytest interpreter probe.

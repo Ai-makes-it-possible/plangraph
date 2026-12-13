@@ -14,6 +14,7 @@ struct Rejection {
     stderr: String,
 }
 
+/// Check refusal output and the help text for the selected launcher.
 pub fn check(launcher: &Launcher) {
     let cases: Vec<Rejection> =
         serde_json::from_str(include_str!("../fixtures/fleet-launch/refusals.json")).unwrap();
@@ -24,10 +25,17 @@ pub fn check(launcher: &Launcher) {
     ]));
     let out = s.command().output().unwrap();
     assert_eq!(out.status.code(), Some(2));
-    assert!(s
-        .normalize(&out.stdout)
-        .contains("fleet-launch <role> <cwd> <model> <effort> <prompt-file>"));
+    let help = s.normalize(&out.stdout);
+    assert!(help.contains("fleet-launch <role> <cwd> <model> <effort> <prompt-file>"));
     assert!(out.stderr.is_empty());
+    let rust = matches!(launcher, Launcher::Rust(_));
+    let resolved = concat!(
+        "Successful launches end stdout with\n",
+        "`started <session_id>`. A launch with no resolved session fails with a diagnostic on stderr.",
+    );
+    if rust {
+        assert!(help.contains(resolved));
+    }
     if let Ok(source) = fs::read_to_string(s.path("router/bin/fleet-launch")) {
         let doc = source
             .split_once("\"\"\"")
@@ -36,7 +44,18 @@ pub fn check(launcher: &Launcher) {
             .split_once("\"\"\"")
             .unwrap()
             .0;
-        assert_eq!(s.normalize(&out.stdout), format!("{doc}\n"));
+        let expected = if rust {
+            let (before, after) = doc
+                .split_once(concat!(
+                    "The LAST stdout line is `started <session_id>`\n",
+                    "(`started-unknown <session_name>` when no id resolved) so the watchdog's recycle confirm never matches a later line.",
+                ))
+                .expect("pinned launcher documents its unresolved-session behavior");
+            format!("{before}{resolved}{after}\n")
+        } else {
+            format!("{doc}\n")
+        };
+        assert_eq!(help, expected);
     }
     for case in cases {
         let args = case

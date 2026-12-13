@@ -1,0 +1,1 @@
+- Verify an interrupted native fleet launch retains its starting record while the session identity is unresolved.

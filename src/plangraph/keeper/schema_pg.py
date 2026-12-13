@@ -1,21 +1,3 @@
-"""Keeper Postgres schema: versioned migrations, same logical schema as SQLite.
-
-Migration 1 is the logical equivalent of SQLite schema v9 (``schema.py``): the same
-tables with the same columns in the same order, the same indexes and the same
-locking triggers (plpgsql functions + row triggers, ``ERRCODE 23000`` so the store
-sees an integrity error exactly as it does for SQLite ``RAISE(ABORT)``).
-
-Dialect choices: every TEXT column is ``COLLATE "C"`` (SQLite BINARY ordering, so
-``ORDER BY key`` is identical); JSON columns stay TEXT (the event hash is computed
-in Python over canonical JSON); ``events.seq`` and ``run_tokens.id`` carry no
-sequence (the store assigns them, so a rolled-back write never leaves a gap).
-
-Migration 2 adds the design-3 tables (cards, attempts, decisions, questions, answers,
-budget) and the append-only triggers on attempts, decisions and answers.
-
-A later change appends a new ``Migration`` to ``MIGRATIONS``; never edit one that
-shipped.  ``db_pg.migrate`` applies the pending ones under an advisory lock.
-"""
 from __future__ import annotations
 
 import ast
@@ -49,15 +31,10 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 )
 """
 
-# The reviewed/cancelled test shared by every locking trigger (see schema._LOCKED).
-
 def _in(values):
     return ",".join(f"'{v}'" for v in values)
 
 
-# Design-3 tables (SQLite schema v10, ``schema.DESIGN3_DDL``).  Same columns in the
-# same order; INTEGER -> BIGINT, REAL -> DOUBLE PRECISION; ids are assigned by the
-# store (MAX(id)+1 inside the write lock), like ``run_tokens``.
 _V2 = f"""
 CREATE TABLE cards (
     key             TEXT COLLATE "C" PRIMARY KEY REFERENCES items(key),
@@ -159,7 +136,6 @@ CREATE TRIGGER trg_answers_append_only_truncate BEFORE TRUNCATE ON answers
     FOR EACH STATEMENT EXECUTE FUNCTION pgk_reject('answers are append-only');
 """
 
-#: Logical twin of ``schema.METRICS_DDL`` (SQLite schema v11).
 _V4 = """
 CREATE TABLE metrics (
     day         TEXT COLLATE "C" NOT NULL,
@@ -171,9 +147,6 @@ CREATE TABLE metrics (
 );
 """
 
-#: Logical twin of ``schema.LOCKS_DDL`` (SQLite schema v12).  ``repo`` carries no
-#: NOT NULL: SQLite PRAGMA reports notnull=0 for a non-INTEGER TEXT PRIMARY KEY,
-#: and the parity test compares against that.
 _V5 = """
 CREATE TABLE merge_locks (
     repo       TEXT COLLATE "C" PRIMARY KEY,
@@ -183,9 +156,6 @@ CREATE TABLE merge_locks (
 );
 """
 
-#: Logical twin of ``schema.JEV_DDL`` (SQLite schema v13).  ``id BIGINT PRIMARY KEY``
-#: is NOT NULL on both backends (unlike a TEXT primary key); ``key`` carries no
-#: foreign key.  ``outcome`` is the one column filled in later, first write wins.
 _V6 = f"""
 CREATE TABLE jev_shadow (
     id                BIGINT PRIMARY KEY,
@@ -213,10 +183,6 @@ CREATE INDEX idx_jev_shadow_key ON jev_shadow(key);
 #: migration 7 because migration 6 already shipped with the JEV shadow table
 #: (#96, merged first).  The store records the columns when a set-state move
 #: carries a ``(workflow_id, run_id, attempt)`` run; see ``store_cards._exec_check``.
-#: sq5: ``exec_principal`` binds the owner to the worker principal that recorded
-#: it (V2-1) and ``exec_retired_runs`` is the retired-run fence every owner clear
-#: keeps (V1-1) -- both are additive parts of the SAME migration 7 and of the
-#: SQLite v13 upgrade path, so ``LATEST`` stays 7.
 _V7 = """
 ALTER TABLE items ADD COLUMN IF NOT EXISTS exec_workflow_id TEXT COLLATE "C";
 ALTER TABLE items ADD COLUMN IF NOT EXISTS exec_run_id TEXT COLLATE "C";
@@ -287,7 +253,6 @@ CREATE TRIGGER trg_oversight_tokens_append_only_truncate BEFORE TRUNCATE ON over
 
 from .host_samples_rollup import ACL_DDL as HOST_SAMPLES_ACL_DDL, DDL as HOST_SAMPLES_DDL
 
-#: Logical twin of ``schema.GRANTS_DDL``: the l1 apply grants (KEEPER-PROJECT-SCOPED-L1-APPLY).
 _V13 = """
 CREATE TABLE apply_grants (
     principal  TEXT COLLATE "C" NOT NULL,

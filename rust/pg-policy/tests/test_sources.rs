@@ -129,6 +129,40 @@ fn assert_accepted(source: &str) {
     );
 }
 
+/// Direct environment patches must redirect both operating systems' home lookups.
+#[test]
+fn rejects_home_only_environment_patches() {
+    let call = ["patch", ".dict(os.environ"].concat();
+    let key = ["HO", "ME"].concat();
+    let bad = format!("{call},\n    {key}=folder)");
+    let good = format!("{call},\n    {key}=folder, USERPROFILE=folder)");
+    let (ok, stdout) = check_python(&bad);
+    assert!(!ok, "{stdout}");
+    assert!(stdout.contains("tests/test_case.py:1: HOME requires USERPROFILE"));
+    let (ok, stdout) = check_python(&format!("mock.{call}, {{'{key}': 'USERPROFILE'}})"));
+    assert!(!ok, "{stdout}");
+    assert!(stdout.contains("tests/test_case.py:1: HOME requires USERPROFILE"));
+    assert_accepted(&good);
+    assert_accepted(&format!(
+        "{call}, {{'{key}': folder, 'USERPROFILE': folder}})"
+    ));
+    assert_accepted(&format!("{call}, {{{key}: folder}})"));
+    let (ok, stdout) = check_python(&format!(
+        "{call}, {{'{key}': folder, USERPROFILE: folder}})"
+    ));
+    assert!(!ok, "{stdout}");
+    let comment = ["patch", ".dict( # setup\n    os.environ"].concat();
+    let (ok, stdout) = check_python(&format!("{comment}, {key}=folder)"));
+    assert!(!ok, "{stdout}");
+    assert_accepted(&format!("text = {bad:?}"));
+    assert_accepted(&format!("patch.dict(other, {key}=folder)"));
+
+    let output = check(&format!("const SCRIPT: &str = r#\"{bad}\"#;"));
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout)
+        .contains("tests/case.rs:1: HOME requires USERPROFILE"));
+}
+
 #[test]
 fn build_probe_policy_flags_fixture_to_fixture_comparison() {
     assert_refused(

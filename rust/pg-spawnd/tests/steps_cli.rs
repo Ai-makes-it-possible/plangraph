@@ -5,6 +5,9 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[path = "../../test_support/python.rs"]
+mod test_python;
+
 fn steps(plan: &str) -> (Option<i32>, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"));
     cmd.arg("steps");
@@ -153,4 +156,118 @@ fn check_refuses_before_commands_and_exits_20_when_the_preflight_fails() {
     let result: serde_json::Value = serde_json::from_str(result).unwrap();
     assert_eq!(result["status"], "refused");
     assert_eq!(result["preflight"], "failed:toolchain");
+}
+
+/// Exercise the spawner check entry point with its real Rust child and a fixture preflight.
+#[test]
+fn check_role_saves_native_results_and_uses_the_host_toolchain() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    let repo = root.join("repo");
+    let tools = root.join("bin");
+    let home = root.join("home");
+    let cargo_bin = home.join(".cargo/bin");
+    for dir in [&repo, &tools, &cargo_bin] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let target = root.join("shared-target");
+    std::fs::create_dir(&target).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    let head = git(&repo, &["rev-parse", "HEAD"]);
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_pg-spawnd"), tools.join("pg-spawnd")).unwrap();
+    for name in ["git", "touch"] {
+        let program = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|dir| dir.join(name))
+            .find(|candidate| candidate.is_file())
+            .unwrap();
+        std::os::unix::fs::symlink(program, tools.join(name)).unwrap();
+    }
+    script(
+        &tools,
+        "plangraph",
+        r#"case "$1 $2" in
+  'rust-build env') printf 'PG_FIXTURE_BUILD_ENV=loaded\n' ;;
+  'env check')
+    if [ -f "$PG_FIXTURE_REFUSE" ]; then
+      printf 'env check failed: venv: interpreter missing\n' >&2
+      exit 20
+    fi ;;
+  *) exit 2 ;;
+esac"#,
+    );
+    script(
+        &cargo_bin,
+        "cargo",
+        r#"test "$CARGO_TARGET_DIR" = "$PLANGRAPH_CARGO_TARGET_DIR" || exit 1
+test "$PG_FIXTURE_BUILD_ENV" = loaded || exit 1
+printf 'fixture cargo checked\n'"#,
+    );
+    let output = test_python::command()
+        .env("HOME", &home)
+        .env("PATH", &tools)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("XDG_STATE_HOME", home.join(".state"))
+        .env("PLANGRAPH_CARGO_TARGET_DIR", &target)
+        .env_remove("PLANGRAPH_BUILD_MOUNTS")
+        .env_remove("PLANGRAPH_ADMITTED_CARGO_TARGET")
+        .env("PG_FIXTURE_REFUSE", root.join("refuse-preflight"))
+        .args([
+            "-c",
+            r#"
+import asyncio
+import json
+import os
+from pathlib import Path
+import sys
+from unittest.mock import patch
+from plangraph.spawner.runner import SpawnerRunner, spawn_service
+
+root, head = Path(sys.argv[1]), sys.argv[2]
+repo = root / 'repo'
+service = spawn_service(SpawnerRunner(), state=root / 'runs-state')
+with patch('plangraph.spawner.overflow.repo_interpreter', return_value=sys.executable):
+    completed = asyncio.run(service._spawn(card={'sha': head, 'commands': [['cargo']]},
+                                          role='check', cwd=str(repo), wait_seconds=None))
+    Path(os.environ['PG_FIXTURE_REFUSE']).touch()
+    refused = asyncio.run(service._spawn(
+        card={'sha': head, 'commands': [['touch', str(root / 'command-ran')]]},
+        role='check', cwd=str(repo), wait_seconds=None))
+print(json.dumps({'completed': completed, 'refused': refused,
+                  'saved': service.result(completed['run_id'])}))
+"#,
+        ])
+        .arg(root)
+        .arg(&head)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let completed = &result["completed"];
+    assert_eq!(completed["status"], "completed", "{completed}");
+    assert_eq!(completed["run_kind"], "check");
+    assert_eq!(completed["role"], "check");
+    assert_eq!(completed["head_sha"], head);
+    assert_eq!(completed["base_admitted"], true);
+    assert!(completed["chosen_leg"].is_null());
+    assert_eq!(completed["check_preflight"], "ok");
+    assert_eq!(completed["checks"][0]["label"], "command-1");
+    assert_eq!(completed["checks"][0]["rc"], 0);
+    assert_eq!(completed["exit_code"], 0);
+    assert!(completed["stdout_tail"]
+        .as_str()
+        .unwrap()
+        .contains("fixture cargo checked"));
+    assert_eq!(result["saved"]["status"], "completed");
+    assert_eq!(result["saved"]["check_stamp"], completed["check_stamp"]);
+    let refused = &result["refused"];
+    assert_eq!(refused["status"], "refused", "{refused}");
+    assert_eq!(refused["exit_code"], 20);
+    assert_eq!(refused["check_preflight"], "failed:venv");
+    assert!(refused["error"].as_str().unwrap().contains("venv"));
+    assert!(!root.join("command-ran").exists());
 }

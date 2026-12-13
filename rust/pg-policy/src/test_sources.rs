@@ -2,6 +2,7 @@
 use regex::Regex;
 use std::{collections::HashMap, fs, path::Path};
 use syn::{visit::Visit, Expr, Lit, Pat};
+use tree_sitter::{Node, Parser};
 
 #[path = "build_probe_test_sources.rs"]
 mod build_probe;
@@ -135,6 +136,90 @@ impl<'ast> Visit<'ast> for Reads {
     }
 }
 
+/// Find direct unittest.mock environment patches that supply only the POSIX home.
+fn home_only_patches(source: &str) -> Vec<usize> {
+    if !source.contains("environ") || !source.contains("HOME") || !source.contains("patch") {
+        return Vec::new();
+    }
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_python::LANGUAGE.into())
+        .expect("compatible Python grammar");
+    let tree = parser.parse(source, None).expect("parser has no timeout");
+    let mut pending = vec![tree.root_node()];
+    let mut lines = Vec::new();
+    while let Some(node) = pending.pop() {
+        if node.kind() == "call" && patches_home_only(node, source) {
+            lines.push(node.start_position().row + 1);
+        }
+        pending.extend(node.named_children(&mut node.walk()));
+    }
+    lines
+}
+
+/// Match explicit keys in a patch's keyword arguments or literal mapping.
+fn patches_home_only(call: Node<'_>, source: &str) -> bool {
+    let text = |node: Node<'_>| &source[node.byte_range()];
+    let compact = |node| text(node).split_whitespace().collect::<String>();
+    let Some(function) = call.child_by_field_name("function") else {
+        return false;
+    };
+    if !matches!(
+        compact(function).as_str(),
+        "patch.dict" | "mock.patch.dict" | "unittest.mock.patch.dict"
+    ) {
+        return false;
+    }
+    let Some(arguments) = call.child_by_field_name("arguments") else {
+        return false;
+    };
+    let mut cursor = arguments.walk();
+    let mut arguments = arguments
+        .named_children(&mut cursor)
+        .filter(|argument| !argument.is_extra());
+    if arguments.next().map(compact).as_deref() != Some("os.environ") {
+        return false;
+    }
+    let mut home = false;
+    let mut profile = false;
+    let mut record = |key| match key {
+        "HOME" => home = true,
+        "USERPROFILE" => profile = true,
+        _ => {}
+    };
+    for argument in arguments {
+        if let Some(key) = argument.child_by_field_name("name") {
+            record(text(key));
+        }
+        if argument.kind() == "dictionary" {
+            for pair in argument.named_children(&mut argument.walk()) {
+                if let Some(key) = pair
+                    .child_by_field_name("key")
+                    .filter(|key| key.kind() == "string")
+                {
+                    record(text(key).trim_matches(['\'', '"']));
+                }
+            }
+        }
+    }
+    home && !profile
+}
+
+#[derive(Default)]
+struct EmbeddedHomePatches(Vec<usize>);
+
+impl<'ast> Visit<'ast> for EmbeddedHomePatches {
+    /// Scan multiline script literals used by Rust tests to launch Python.
+    fn visit_lit_str(&mut self, literal: &'ast syn::LitStr) {
+        let first_line = literal.span().start().line;
+        self.0.extend(
+            home_only_patches(&literal.value())
+                .into_iter()
+                .map(|line| first_line + line - 1),
+        );
+    }
+}
+
 fn scan(path: &Path, relative: &Path, errors: &mut Vec<String>) -> Result<(), String> {
     let source = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let name = relative.to_string_lossy().replace('\\', "/");
@@ -162,8 +247,10 @@ fn scan(path: &Path, relative: &Path, errors: &mut Vec<String>) -> Result<(), St
             ));
         }
     }
+    let mut home_only = Vec::new();
     if path.extension().is_some_and(|s| s == "py") {
         errors.extend(build_probe::check(&name, &source)?);
+        home_only = home_only_patches(&source);
     }
     if rust {
         let tree = syn::parse_file(&source).map_err(|e| format!("{name}: {e}"))?;
@@ -172,7 +259,15 @@ fn scan(path: &Path, relative: &Path, errors: &mut Vec<String>) -> Result<(), St
         errors.extend(reads.lines.into_iter().map(|line| {
             format!("{name}:{line}: CRLF normalization required before splitting a file read on LF")
         }));
+        let mut embedded = EmbeddedHomePatches::default();
+        embedded.visit_file(&tree);
+        home_only = embedded.0;
     }
+    errors.extend(
+        home_only
+            .into_iter()
+            .map(|line| format!("{name}:{line}: HOME requires USERPROFILE in os.environ patches")),
+    );
     Ok(())
 }
 

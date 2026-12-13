@@ -58,16 +58,19 @@ DEPLOY_UNIT_SUFFIXES: tuple[str, ...] = (
 # scans Rust sources and rejects repository reads missing from this list.
 RUST_INPUTS: tuple[str, ...] = (
     "pyproject.toml",  # pg-mainff verifies the keeper console-entry inventory.
+    "requirements-ci.txt",  # plangraph-cli cli tests read the pinned CI requirements.
     "src/plangraph/catalog_data.py",
     "src/plangraph/review/prompt.py",  # Rust checks the review output contract against Python.
     "src/plangraph/review/review_brief.md",  # Rust review tests read the brief text.
     "tools/hooks/bash_guard.py",  # pg-hook shadow tests replay the Python guard.
+    "tools/hooks/context_guard.py",
     "src/plangraph/routing_errors.py",
     ".claude/settings.json",  # pg-hook runs the SendMessage hook commands it registers.
     ".plangraph/work-mode.json",  # pg-spawnd placement_tools reads the work-mode setting.
     "deploy/feeder/**",
     "deploy/ci-watch/**",  # rust/plangraph-cli embeds the job matrix (land::main_gh).
     "deploy/manifest.toml",  # the plangraph-cli deploy_manifest tests read it.
+    "deploy/systemd/README.md",
     "lessons/catalogue.jsonl",  # plangraph-cli lessons_catalogue checks every line's fields.
     *(f"deploy/*{suffix}{tail}" for suffix in DEPLOY_UNIT_SUFFIXES for tail in ("", ".in")),  # fnmatch: * crosses directories.
     "deploy/systemd/disk-hygiene.env.example",
@@ -90,10 +93,13 @@ RUST_INPUTS: tuple[str, ...] = (
     "tools/liveness_watchdog.py",
     "src/plangraph/keeper/errors.py",
     "src/plangraph/keeper/schema_pg.py",  # the Rust keeper-schema gate embeds its registry reader.
+    "src/plangraph/__init__.py",  # spawnd tests import the package.
+    "src/plangraph/fleet_snapshot.py",  # spawnd tests patch its projection binary.
     "src/plangraph/planner/__init__.py",
     "src/plangraph/planner/routing.py",
     "src/plangraph/planner/benchmarks.py",
     "src/plangraph/planner/route_policy.py",
+    "src/plangraph/planner/route_policy.json",
     "src/plangraph/routing_support/catalog_db.py",
     "src/plangraph/routing_support/catalog_seed.py",
     "src/plangraph/routing_support/clients.py",
@@ -111,6 +117,7 @@ RUST_INPUTS: tuple[str, ...] = (
     "src/plangraph/routing_support/opencode_render.py",
     "src/plangraph/routing_support/resolver.py",
     "configuration/opencode/providers.json",
+    "configuration/rust_build.toml",
     # rust/pg-spawnd/src/round_progress_tests.rs reads the max_rounds setting (one stop rule).
     "src/plangraph/settings.py",
     ".github/workflows/**",
@@ -167,6 +174,8 @@ RUST_INPUTS: tuple[str, ...] = (
     "tests/fixtures/keeper_mcp_replies.json",
     "tests/fixtures/keeper_mcp_tools.json",
     "tests/fixtures/operator_turns/**",  # rust/plangraph-cli/tests/operator_turns.rs reads the fixtures.
+    "tests/conftest.py",
+    "tests/merge_batch_gh_stub.py",
     "tests/fixtures/redact_parity.json",
     # rust/pg-spawnd/src/round_replan_ports_tests.rs asserts the golden slice definitions.
     "tests/fixtures/replan_slice_definition.json",
@@ -316,14 +325,15 @@ PART_LABEL = "land-part"
 
 
 def full_run_required(event: str, base_ref: str = "", head_ref: str = "", labels=()) -> bool:
-    """Whether this event must run the full suite: a manual workflow_dispatch, or a pull request into main
-    that is a train head (TRAIN_PREFIX) or labelled FULL_LABEL and not a part (PART_LABEL). A same-repository
-    default-branch pull request whose verified dispatch reuse fails is forced full by the workflow before
-    this predicate. Every other event runs the affected selection: batch/* heads, parts, lanes, merge_group,
+    """Whether this event must run the full suite: a manual dispatch on a train ref, or a pull request into main
+    that is a train head (TRAIN_PREFIX) or labelled FULL_LABEL. Part pull requests always
+    use the affected selection. Every other event runs the affected selection: unlabelled batch/* heads, lanes, merge_group,
     and the push to main, whose merged train already ran the full suite."""
     names = set(labels or ())
-    return event == "workflow_dispatch" or (event == "pull_request" and base_ref == "main" and (
-        head_ref.startswith(TRAIN_PREFIX) or (FULL_LABEL in names and PART_LABEL not in names)))
+    if event == "workflow_dispatch":
+        return head_ref.startswith(("batch/", "train/", TRAIN_PREFIX))
+    return event == "pull_request" and base_ref == "main" and (
+        PART_LABEL not in names and (head_ref.startswith(TRAIN_PREFIX) or FULL_LABEL in names))
 
 
 #: Commit-status contexts of the landing mode ``tested-ff`` (LAND-MODE-TESTED-FF). ``land-auth`` is the
@@ -500,6 +510,20 @@ def _reused_dispatch(outputs):
             and all(outputs.get(suite) == "false" for suite in SUITES))
 
 
+def pr_full_duplicate(statuses, merge, pr, run_id):
+    """Read a completed result of this workflow on the same PR merge commit."""
+    if not re.fullmatch(r"[0-9a-f]{40}", merge) or not all(map(_positive_id, (pr, run_id))):
+        return None
+    for status in statuses:
+        if status.get("context") != "train-ci" or status.get("creator", {}).get("login") != "github-actions[bot]":
+            continue
+        match = re.fullmatch(rf"{merge} pr {pr} run ([1-9][0-9]*) attempt [1-9][0-9]*", status.get("description", ""))
+        if match and int(match[1]) != run_id:
+            state = status.get("state")
+            return state if state in {"success", "failure"} else None
+    return None
+
+
 def gate(needs: dict, require_full: bool = False) -> list[str]:
     if not isinstance(needs, dict) or "select" not in needs or not isinstance(needs["select"], dict):
         return ["select: missing"]
@@ -513,12 +537,19 @@ def gate(needs: dict, require_full: bool = False) -> list[str]:
     if not isinstance(outputs, dict):
         outputs = {}
 
+    if require_full and outputs.get("duplicate") == "success":
+        return []
+    if require_full and outputs.get("duplicate") == "failure":
+        return ["ci-gate: the completed full run of this pull request and head failed"]
     problems: list[str] = []
     # A proven full run still requires the current run's fast jobs.
     if require_full and outputs.get("full") != "true" and outputs.get("tested") != "true":
         problems.append("select: merge candidate ran the affected selection, not the full suite")
+    affected_only = outputs.get("affected") == "true"
     local_full = outputs.get("full") == "true" and not _reused_dispatch(outputs)
     for suite in ALWAYS + SUITES + tuple(FOLLOWERS):
+        if affected_only and suite == "rust-test":
+            continue
         selection = FOLLOWERS.get(suite, suite)
         selected = local_full or suite in ALWAYS or outputs.get(selection) != "false"
         if not selected:
@@ -553,8 +584,7 @@ def _load_tool(name: str):
 
 
 def _rust_plan(root, base: str, head: str):
-    """(cargo test commands, workspace packages) for the crates base...head changes plus every crate that
-    depends on them (tools/preflight.py rust_commands); both empty when no Rust path changed."""
+    """Return Cargo test commands and packages selected by preflight for base...head."""
     preflight = _load_tool("preflight")
     try:
         commands = preflight.rust_commands(Path(root), base, head)
@@ -577,8 +607,10 @@ def entry_set(root, base: str, head: str) -> dict:
     suites = select(paths)
     python_tests = _load_tool("affected_tests").select_tests(root, paths, local=True, base=base, head=head)["tests"]
     fallback = "tests" in python_tests or suites["full"]
-    rust = any(p.startswith("rust/") or p == "rust-toolchain.toml" for p in paths)
+    rust = any(p.startswith("rust/") or p.endswith(".py") or p == "rust-toolchain.toml" for p in paths)
     rust_tests, packages = _rust_plan(root, base, head) if rust else ([], [])
+    if rust_tests:
+        suites["rust"] = True
     return {"paths": paths, "suites": {k: v for k, v in suites.items()}, "python_tests": python_tests,
             "rust_packages": packages, "rust_tests": rust_tests, "fallback": fallback, "windows": bool(suites["rust"])}
 
@@ -716,8 +748,35 @@ def write_part_cost(path, record: dict) -> None:
         handle.write(json.dumps(record, sort_keys=True) + "\n")
 
 
-def _selection_output(selection, packages=(), evidence=None):
+def run_affected_rust(family, commands):
+    """Execute the Cargo argv from the shared Rust planner for one hosted job."""
+    result = 0
+    for argv in commands:
+        kind = ("worker" if "--bin" in argv and "ci-temporal" in argv else
+                "spike" if any(p.startswith("rust/spikes/") for p in argv) else "workspace")
+        if kind == family or family == "windows" and kind == "workspace" and argv[5] in {"pg-spawnd", "pg-worker-core"}:
+            result |= subprocess.run(argv, check=False).returncode != 0
+    return result
+
+
+def budget_selection(paths, selection):
+    """Keep path signals for an affected run and disable suites that require a train."""
+    if selection["full"]:
+        print("full run deferred to the train: shared inputs or unavailable diff", file=sys.stderr)
+        paths = paths or []
+        known = [p for p in paths if _is_known(p) and not _is_ci_deps(p)]
+        selection = select(known) if known else dict.fromkeys(SUITES, False)
+        if selection.get("full"):
+            selection = dict.fromkeys(SUITES, False)
+        selection["pytest"] = True  # shared inputs still select policy tests
+        selection["rust"] |= not paths or any(not _is_text(p) for p in paths)
+    return selection | {"full": False, "pytest-postgres": False, "browser": False}
+
+
+def _selection_output(selection, packages=(), evidence=None, affected=False):
     lines = [f"{key}={str(selection[key]).lower()}" for key in (*SUITES, "full")]
+    if affected:
+        lines.append("affected=true")
     if packages:
         lines.append(f"rust-packages={' '.join(packages)}")
     if evidence:
@@ -729,10 +788,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="CI selector and gate verdict")
     subparsers = parser.add_subparsers(dest="command")
     select_parser = subparsers.add_parser("select")
+    select_parser.add_argument("--affected", action="store_true", help="Refuse full suite fallback")
     select_parser.add_argument("--full", action="store_true", help="Force full CI run")
     select_parser.add_argument("--base", type=str, default=None, help="Base commit SHA")
     select_parser.add_argument("--head", type=str, default=None, help="Head commit SHA")
     select_parser.add_argument("--files", nargs="*", default=None, help="Explicit list of files")
+    scoped = subparsers.add_parser("run-affected-rust")
+    scoped.add_argument("--family", choices=["workspace", "worker", "spike", "windows"], required=True)
     entry_parser = subparsers.add_parser("entry-set", help="the entry set of a part head; --run executes it")
     entry_parser.add_argument("--base", required=True)
     entry_parser.add_argument("--head", required=True)
@@ -755,6 +817,9 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_argument("--head-ref", default="", help="Pull request head branch name")
         sub.add_argument("--labels", default="[]", help="JSON list of the pull request label names")
 
+    select_parser.add_argument("--pr-number", type=int, default=0)
+    select_parser.add_argument("--merge", default="")
+    select_parser.add_argument("--run-id", type=int, default=0)
     select_parser.add_argument("--statuses", default=None, help="JSON list of the commit statuses of the pushed commit")
     select_parser.add_argument("--tree", default="", help="tree id of the pushed commit")
     select_parser.add_argument("--land-creator-id", type=int, default=None, help="id of the land App's bot user")
@@ -813,9 +878,12 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         candidate = full_run_required(args.event, args.base_ref, args.head_ref, labels)
 
+    if args.command == "run-affected-rust":
+        return run_affected_rust(args.family, json.load(sys.stdin))
+
     if args.command == "select":
         paths = None
-        if args.full or candidate:
+        if candidate or (args.full and args.event is None and not args.affected):
             pass
         elif args.base and args.head:
             try:
@@ -827,6 +895,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.base is None and args.head is None and args.files is not None:
             paths = args.files
         selection = select(paths) if paths is not None else {s: True for s in SUITES} | {"full": True}
+        affected = args.affected or (args.event is not None and not candidate)
+        if affected:
+            selection = budget_selection(paths, selection)
         evidence = None
         if args.event == "push" and args.statuses:
             try:
@@ -837,16 +908,27 @@ def main(argv: list[str] | None = None) -> int:
         evidence = evidence or (None if args.full or args.event != "push" else _text_only_merge(os.environ.get("GITHUB_SHA", "")))
         if evidence:
             selection = {s: False for s in SUITES} | {"full": False}
+        duplicate = None
+        if candidate and args.event == "pull_request" and args.statuses:
+            try:
+                with open(args.statuses, encoding="utf-8") as handle:
+                    duplicate = pr_full_duplicate(json.load(handle), args.merge, args.pr_number, args.run_id)
+            except (OSError, ValueError, TypeError, AttributeError):
+                pass  # only a verifiable completed result can replace the suite
+        if duplicate:
+            selection = dict.fromkeys((*SUITES, "full"), False)
         packages = []
         # Rust jobs test only the changed crates and their dependents. Without the line the whole workspace runs:
         # a full run, a Rust input outside rust/ (read by tests of any crate) or no package list.
         if selection["rust"] and not selection["full"] and args.base and not any(
-                fnmatchcase(p, g) for p in paths if not p.startswith("rust/") for g in RUST_INPUTS):
+                fnmatchcase(p, g) for p in (paths or []) if not p.startswith("rust/") for g in RUST_INPUTS):
             try:
                 packages = _rust_plan(Path.cwd(), args.base, args.head)[1]
             except Exception:
                 packages = []
-        output_str = _selection_output(selection, packages, evidence)
+        output_str = _selection_output(selection, packages, evidence, affected)
+        if duplicate:
+            output_str += f"duplicate={duplicate}\n"
         sys.stdout.write(output_str)
         gh_out = os.environ.get("GITHUB_OUTPUT")
         if gh_out:

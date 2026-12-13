@@ -1,8 +1,7 @@
 # Keeper host samples (HOST-SAMPLES-API, D-5038)
 
-Postgres-only store for fleet host telemetry (design: `docs/plans/2026-10-16-orchestration-setup.md` 12.1, keeper side).
-SQLite refuses these verbs with `unavailable`. Code: `store_host_samples.py` (verbs, validation, host principal) and
-`host_samples_rollup.py` (rollups, retention); schema = migration 12 in `schema_pg.py`.
+The keeper stores fleet host telemetry in PostgreSQL. `store_host_samples.py` handles verbs, validation and the host principal.
+`host_samples_rollup.py` handles rollups and retention. Migration 12 installs the schema.
 
 - **Tables:** `host_samples_raw` (range-partitioned by `received_at`, daily partitions, two future days kept ready by
   `host_samples_partitions()`, an owner-installed `SECURITY DEFINER` function, so `keeper_rt` needs no DDL; migration 14 revokes `PUBLIC` execute, so a deployment grants `EXECUTE` on it to `keeper_rt`),

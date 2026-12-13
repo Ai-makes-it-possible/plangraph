@@ -1,0 +1,1 @@
+- Match Codex project hook trust against the configured project path and its canonical spelling.

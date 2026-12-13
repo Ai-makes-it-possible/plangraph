@@ -7,7 +7,7 @@ a live run can prove. Status: **live steps, not yet run.**
 
 ## What the local test does (one pass, about 5 s)
 1. Temporal dev server on loopback, its own ports and db file.
-2. Real keeper API (SQLite, or Postgres with `PG_KEEPER_BACKEND=postgres`), item `demo:E2E-1`,
+2. Real keeper API on PostgreSQL, item `demo:E2E-1`,
    principals: worker, router, system.
 3. `pg-worker` with a PATH-stubbed `opencode`: first run asks `PG_QUESTION`, second run (the
    answer is in the prompt) writes the allowed file; a fixture git repo with a phase branch.

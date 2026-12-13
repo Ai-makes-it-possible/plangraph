@@ -1,0 +1,1 @@
+- Include the Plangraph CLI in the exact-tree Rust helper artifact so Python spawner integration tests can run on clean CI workers.

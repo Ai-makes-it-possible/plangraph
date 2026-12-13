@@ -139,8 +139,6 @@ def store_sink(store, principal) -> Sink:
     def _sink(row: dict) -> bool:
         conn = None
         try:
-            # SQLite connections must not be used concurrently by the API and
-            # background observations (including their authorizer callbacks).
             from plangraph.keeper.store import Store
             conn = connect()
             observer = Store(conn, clock=store.clock)

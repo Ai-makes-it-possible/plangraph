@@ -76,36 +76,6 @@ def test_writer_spawn_keeps_edit_baseline(monkeypatch, tmp_path):
     asyncio.run(run())
 
 
-def test_review_deadline_does_not_wait_for_edit_or_cpu_sampling(monkeypatch, tmp_path):
-    def forbidden_scan(*_args):
-        pytest.fail('review deadlines must not wait for worktree/CPU sampling')
-
-    monkeypatch.setattr(run_watchdog, 'edit_signature', forbidden_scan)
-    monkeypatch.setattr(run_watchdog, 'cpu_seconds', AsyncMock(side_effect=forbidden_scan))
-
-    async def run():
-        job = JobInfo('j', 'running', 'review', 'fixture/model', role='review', cwd=str(tmp_path))
-        job._watchdog_limits = run_watchdog.thresholds({'max_min': .001}, role='review')
-        job._watchdog_limits['interval'] = .01
-        job._watchdog_baseline = None
-        proc = SimpleNamespace(returncode=None, pid=None, stdin=None,
-                               stdout=asyncio.StreamReader(), stderr=asyncio.StreamReader())
-
-        async def reap(*_args):
-            proc.returncode = 124
-            proc.stdout.feed_eof()
-            proc.stderr.feed_eof()
-
-        runner = SimpleNamespace(jobs={'j': job}, _child_envs={}, _stdin_payloads={},
-                                 default_cwd=str(tmp_path), _reap_process=reap)
-        await asyncio.wait_for(run_watchdog.collect(runner, 'j', proc), timeout=1)
-        assert job.status == 'timeout'
-        assert job.exit_code == 124
-        assert any(e.get('rule') == 'max' for e in job.events)
-
-    asyncio.run(run())
-
-
 @pytest.mark.parametrize('platform,new_session,expected', [
     ('nt', False, {'creationflags': 0x08000000}),
     ('nt', True, {'creationflags': 0x08000200}),

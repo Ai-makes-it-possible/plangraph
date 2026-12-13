@@ -1,7 +1,13 @@
 //! `plangraph review --item A --item B`: every route and spawn card of a landed part names all
 //! of its items and the head the freshness check resolved, so merge close finds one seat for
 //! each landed key.
+#![cfg(unix)]
+
 mod review_support;
+#[path = "../../test_support/python.rs"]
+mod test_python;
+
+use plangraph_cli::review::parse_args;
 use review_support::*;
 use serde_json::{json, Value};
 use std::{fs, path::Path, process::Command};
@@ -70,6 +76,128 @@ fn keys(list: &[&str]) -> Vec<String> {
     list.iter().map(|k| k.to_string()).collect()
 }
 
+/// Every seat plan for a landed item either covers both GO slots or refuses the route.
+#[test]
+fn item_review_plans_pass_go_or_refuse_for_all_writer_combinations() {
+    let head = "a".repeat(40);
+    let args = parse_args(&[
+        "--head".into(),
+        head.clone(),
+        "--item".into(),
+        "demo:A".into(),
+    ])
+    .unwrap()
+    .unwrap();
+    let planner = test_python::command()
+        .current_dir(repo_root())
+        .env_remove("PLANGRAPH_ROUTE_POLICY")
+        .env("PLANGRAPH_OMNIROUTE_LEG_STATE", "0")
+        .env("META_API_KEY", "fixture-key")
+        .args([
+            "-c",
+            r#"
+from itertools import combinations
+import json
+import sys
+
+from plangraph.planner.legs import DEFAULT_LEGS, REVIEW_REQUIRED, REVIEW_SEAT_SUBSTITUTES
+from plangraph.planner.routing import plan_spawn
+
+models = {leg.id: leg.model for leg in DEFAULT_LEGS}
+slots = [(leg, *REVIEW_SEAT_SUBSTITUTES[leg]) for leg in REVIEW_REQUIRED]
+routes = [(), *((leg,) for slot in slots for leg in slot), *slots, (*slots[0], *slots[1])]
+families = ('anthropic', 'openai', 'google')
+card = {'estimate_tokens': 1000, 'required_review_pair': sys.argv[1] == 'true'}
+results = []
+for size in (1, 2):
+    for writers in combinations(families, size):
+        for unavailable in routes:
+            down = {models[leg] for leg in unavailable}
+            plan = plan_spawn(card, role='review', writer_families=writers, catalog_rows=(),
+                              leg_reader=lambda model, **scope: {
+                                  'state': 'limited' if model in down else 'available',
+                                  'evidence': None,
+                              })
+            results.append({'writers': writers, 'unavailable': unavailable,
+                            'plan': plan.to_dict()})
+print(json.dumps(results))
+"#,
+        ])
+        .arg(args.seats.to_string())
+        .output()
+        .unwrap();
+    assert!(
+        planner.status.success(),
+        "{}",
+        String::from_utf8_lossy(&planner.stderr)
+    );
+    let cases: Vec<Value> = serde_json::from_slice(&planner.stdout).unwrap();
+    assert_eq!(cases.len(), 48);
+    let temp = tempfile::tempdir().unwrap();
+    for name in ["review-0.txt", "review-1.txt"] {
+        fs::write(
+            temp.path().join(name),
+            format!("HEAD: {head}\nFILES READ: src/lib.rs\nVERDICT: ACCEPT\n"),
+        )
+        .unwrap();
+    }
+    let mut accepted = 0;
+    for case in cases {
+        let plan = &case["plan"];
+        let writers = case["writers"].as_array().unwrap();
+        if !plan["error"].is_null() {
+            assert_eq!(
+                plan["error"], "two distinct review families unavailable",
+                "{case}"
+            );
+            assert!(
+                !case["unavailable"].as_array().unwrap().is_empty(),
+                "{case}"
+            );
+            continue;
+        }
+        accepted += 1;
+        let seats: Vec<_> = plan["review_seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .map(|(index, leg)| {
+                json!({
+                    "leg": leg["id"],
+                    "review_file": format!("review-{index}.txt"),
+                    "reviewer_family": leg["family"],
+                })
+            })
+            .collect();
+        let parts: Vec<_> = writers
+            .iter()
+            .map(|writer| {
+                json!({
+                    "name": writer, "head": head, "ci": "green",
+                    "writer_family": writer, "seats": seats
+                })
+            })
+            .collect();
+        let input = json!({
+            "decision": "D-7192", "project": "demo", "pr": 1, "head": head, "parts": parts
+        });
+        fs::write(temp.path().join("go.json"), input.to_string()).unwrap();
+        let go = Command::new(plangraph_bin())
+            .current_dir(temp.path())
+            .env("PYTHONPATH", repo_root().join("src"))
+            .args(["router", "go-row", "go.json"])
+            .output()
+            .unwrap();
+        assert!(
+            go.status.success(),
+            "{}: {case}",
+            String::from_utf8_lossy(&go.stderr)
+        );
+    }
+    assert_eq!(accepted, 30);
+}
+
 #[test]
 fn review_part_passes_every_key_and_the_resolved_head() {
     let (tmp, work, _bare, base) = init_repo_with_origin();
@@ -98,6 +226,7 @@ fn review_part_passes_every_key_and_the_resolved_head() {
                 "{mode}: {row}"
             );
             assert_eq!(row["diff_ref"]["head"], head, "{mode}: {row}");
+            assert_eq!(row["required_review_pair"], true, "{mode}: {row}");
         }
     }
 
@@ -112,6 +241,9 @@ fn review_part_passes_every_key_and_the_resolved_head() {
             assert_eq!(row["item"], primary, "{row}");
             assert_eq!(row["item_keys"], Value::Null, "{row}");
             assert_eq!(row["diff_ref"]["head"], head, "{row}");
+            if row["verb"] == "spawn" {
+                assert_eq!(row["seats_requested"], !items.is_empty(), "{row}");
+            }
         }
     }
 

@@ -27,8 +27,9 @@ import re
 
 from . import auth, context_sources, timing
 from .coverage import writer_families
+from .evidence import deploy_targets, host_sync_deploy_ref
 from .errors import Refused
-from .evidence_types import Result, as_epoch, no_runtime_change, valid_commit_ref
+from .evidence_types import Result, as_epoch, has_live_clause, no_runtime_change, valid_commit_ref
 from .store_runs import go_key_scope
 from .schema import RISK_TAGS
 from ..review.family import FAMILIES, model_family
@@ -43,32 +44,12 @@ def _known_family(value):
 # prefix) or is a ``RULINGS`` row with exactly one numbered ruling that starts with ``GO``.
 # The statement may name a pull request (``GO #12``, ``GO <project> PR #12``, ``GO <project>
 # PR 12``) and one full ``GO-HEAD`` token; both bind the verdict to one merged PR head.
-GO_PREFIX = re.compile(r"^\(~?(?:[01][0-9]|2[0-3]):[0-5][0-9x]Z(?:, date -u)?\)\s+")
-_GO_RULING = re.compile(r"(?:(?<=\s)|^)\((\d{1,2})\)\s+")
 _GO_HEAD = re.compile(r"(?<![\w-])GO-HEAD\s+`?([0-9a-fA-F]{40})(?![\w])")
-
-
-def _strip_prefix(text):
-    return GO_PREFIX.sub("", text) if isinstance(text, str) else text
 
 
 def _go_statement(text):
     """The text of the GO verdict, or ``None`` when the row holds no single GO."""
-    text = _strip_prefix(text)
-    if not isinstance(text, str):
-        return None
-    if re.match(r"^GO(?=$|\s)", text):
-        return text
-    if not re.match(r"^RULINGS\b", text):
-        return None
-    marks = list(_GO_RULING.finditer(text))
-    goes = [i for i, m in enumerate(marks)
-            if re.match(r"GO(?=$|\s)", text[m.end():])]
-    if len(goes) != 1:
-        return None
-    start = marks[goes[0]].end()
-    end = marks[goes[0] + 1].start() if goes[0] + 1 < len(marks) else len(text)
-    return text[start:end].strip()
+    return json.loads(__import__("subprocess").run([__import__("shutil").which("plangraph") or os.path.expanduser("~/.local/bin/plangraph"), "go-statement"], input=text, encoding="utf-8", capture_output=True, check=True, timeout=10).stdout) if isinstance(text, str) else None
 
 
 def _go_binding(statement, project):
@@ -204,7 +185,6 @@ class WaiverMixin:
         except Exception:  # noqa: BLE001 - absent/unreadable row text never authorizes
             text = None
         # Only the router's timestamp prefix may precede the GO verdict.
-        text = _strip_prefix(text)
         statement = _go_statement(text)
         if statement is None:
             raise Refused("evidence_unverified",
@@ -660,11 +640,16 @@ class WaiverMixin:
         token, changes = self._auto_deploy_scan(item)
         pinned = dict(item, _close_head=token[0], _no_runtime=no_runtime_change(changes))
         proofs = self._merged_auto_proofs(pinned)
-        pending = self._deploy_pending(pinned, changes, token)
-        missing = list(pending)
         # One floor for the preview and the transaction: the latest landing of the item's work.
         floor = self._landing_floor(pinned, proofs=proofs)
-        if code := self._live_status(pinned, floor):
+        code = self._live_status(pinned, floor)
+        release = None
+        if item["state"] == "open" and (floor is None or floor <= now):
+            release = host_sync_deploy_ref(item, self._frozen_release_coverage(item),
+                                           {proof["merge_sha"] for proof in proofs}, deploy_targets(changes))
+        pending = self._deploy_pending(pinned, changes, token, release)
+        missing = list(pending)
+        if code and release is None:
             missing.append(code)
         result = {}
         if missing:
@@ -704,11 +689,29 @@ class WaiverMixin:
             if not self._deploy_scan_current(fresh, token):
                 raise Refused("conflict", "merged_on_default_changed")
             timing.check_io_deadline("merge close evidence")
+            if release and (code or pending != self._deploy_pending(pinned, changes, token)):
+                self._record_evidence(principal, fresh, "deploy", release, now,
+                                      Result(True, "verified host-sync release receipts"))
+                if code and has_live_clause(fresh):
+                    self._note_live_probe_pending(principal, fresh, now)
             done = self._land_merged(principal, fresh, head, seats, witnessed, f"auto-{head[:12]}",
                                      fresh["state"] != "in_review", ("commit", ref, Result(True, "merged on default")),
                                      f"merge close: merged {head}", now, release=True, flags=flags)
             return {**result, "key": key, "state": done["state"], "prs": proofs, "seats": seats,
                     **self._flags_of(flags), **gaps}
+
+    def _note_live_probe_pending(self, principal, item, now):
+        """Record that release evidence arrived before the item's separate live check."""
+        note = item.get("note") or ""
+        marker = "live-probe: pending"
+        if marker not in note.splitlines():
+            note = "\n".join(filter(None, (note.rstrip(), marker)))
+            cursor = self.conn.execute(
+                "UPDATE items SET note=? WHERE key=? AND state='open' AND epoch=?",
+                (note, item["key"], item["epoch"]))
+            self._race_guard(cursor, item["key"], "open", item["epoch"])
+            self._append(principal, item["key"], "item_defined", {"note": note}, now)
+            item["note"] = note
 
     def _commit_landing(self, project, commit):
         """``(pr, head, date, merge sha)`` of one Plan-Item commit on the default ref.

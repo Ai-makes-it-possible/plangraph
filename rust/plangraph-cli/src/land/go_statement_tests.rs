@@ -2,6 +2,59 @@ use super::go_statement::*;
 
 const HEAD: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
 
+/// Require the GO token to start the decision cell or its one numbered ruling.
+#[test]
+fn go_statement_uses_the_keeper_prefix_grammar() {
+    for cell in ["GO #12", "(18:30Z) GO #12", "(~18:3xZ, date -u) GO #12"] {
+        assert_eq!(statement(cell), Some("GO #12"), "{cell}");
+    }
+    for cell in [
+        " GO #12",
+        "(25:00Z) GO #12",
+        "(18:30Z)GO #12",
+        "(18:3xZ, date -u 18:30Z) GO #12",
+        "RULINGS. (1) GO #12; (2) GO #13",
+    ] {
+        assert_eq!(statement(cell), None, "{cell}");
+    }
+    assert_eq!(statement("RULINGS. (1) (2) GO #12"), Some("GO #12"));
+}
+
+/// Keep the dated prefix in a single implementation across the tracked source tree.
+#[test]
+fn test_no_second_go_prefix_pattern_in_this_repository() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tracked = std::process::Command::new("git")
+        .args(["ls-files", "-z", "--", "src", "tools", "rust", "skills"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(tracked.status.success(), "{tracked:?}");
+    let tracked = String::from_utf8(tracked.stdout).unwrap();
+    let mut hits = Vec::new();
+    for name in tracked.split_terminator('\0') {
+        let path = root.join(name);
+        if !matches!(
+            path.extension().and_then(|extension| extension.to_str()),
+            None | Some("py" | "rs" | "sh" | "mjs" | "js")
+        ) || !path.is_file()
+        {
+            continue;
+        }
+        let bytes = std::fs::read(path).unwrap();
+        for (line_number, line) in String::from_utf8_lossy(&bytes).lines().enumerate() {
+            if [concat!("[0-9x]", "Z"), concat!(", date -u", ")?")]
+                .iter()
+                .any(|pattern| line.contains(pattern))
+            {
+                hits.push((name, line_number + 1));
+            }
+        }
+    }
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0].0, "rust/plangraph-cli/src/land/go_statement.rs");
+}
+
 #[test]
 fn the_field_grammar_is_the_plain_decimal_the_python_gate_requires() {
     assert_eq!(migration_field("GO #9; MIGRATION 3; PLAN x"), Ok(Some(3)));

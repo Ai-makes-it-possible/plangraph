@@ -43,7 +43,9 @@ repo and point the keeper at it; every site-specific path is a field of that fil
 
 | config field | points at (in the private repo or elsewhere on the host) |
 |---|---|
-| `db` | the SQLite keeper DB |
+| `dsn` or `PG_DSN` | the PostgreSQL connection |
+| `pg_schema` or `PG_SCHEMA` | the PostgreSQL namespace, otherwise derived from `db` |
+| `db` | the local path used to derive the default schema and keeper marker paths |
 | `snapshot` | where `plan.snapshot.json` is rewritten after every write |
 | `repos` | `{project: working-tree path}` for the git verifier |
 | `runs_dir` | `run-record` job directories |
@@ -53,7 +55,7 @@ repo and point the keeper at it; every site-specific path is a field of that fil
 | `bind`, `default_lease` | listen address, claim lease seconds |
 
 Typical layout: clone the public repo as `plangraph/`, the private repo as `<data-repo>/`
-(`keeper.json`, `keeper.db`, `plan.snapshot.json`, `batches/`, `DECISIONS.md`, `scrub/words.txt`,
+(`keeper.json`, `plan.snapshot.json`, `batches/`, `DECISIONS.md`, `scrub/words.txt`,
 `scrub/rules.toml`), and start the keeper with the private config path. Batches are applied with
 `tools/apply_batch.py BATCH.yaml --url ... --token-file PATH` (the token file stays outside both
 repos).
