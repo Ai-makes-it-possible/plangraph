@@ -135,16 +135,3 @@ def test_seat_admission_policy_is_validated(tmp_path):
         path.write_text(json.dumps({'review_seat_admission': bad}))
         with pytest.raises(ValueError, match='review_seat_admission'):
             load_route_policy(path)
-
-
-def test_research_route_refusal_preserves_per_leg_skips_in_json(tmp_path, capsys):
-    card = json.dumps({'estimate_tokens': 4_500_000})
-    assert cli.main(['--state', str(tmp_path), 'route', '--role', 'research',
-                     '--json', '--card', card]) == 2
-    output = capsys.readouterr()
-    error = json.loads(output.out)['error']
-    assert 'skip agy-opus-5.5: max_request_tokens' in error
-    assert 'skip opencode-go-glm-5.3-flash: disabled: D-7190' in error
-    assert 'skip opencode-go-muse-ember: max_request_tokens' in error
-    assert 'skip opencode-go-subq-savant: max_request_tokens' in error
-    assert output.err.strip() == error

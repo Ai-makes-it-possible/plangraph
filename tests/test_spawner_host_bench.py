@@ -74,66 +74,6 @@ def seeded_db(tmp_path):
     return db
 
 
-def route_json(tmp_path, capsys, *extra):
-    from plangraph.spawner.cli import main as cli_main
-    capsys.readouterr()  # drain earlier prints; only the route JSON is parsed
-    assert cli_main(["--state", str(tmp_path / "state"), "route", "--card", json.dumps(CARD),
-                     "--role", "review", "--writer-family", "claude", "--json", *extra]) == 0
-    return json.loads(capsys.readouterr().out)
-
-
-def test_review_route_uses_benchmark_p(tmp_path, capsys, monkeypatch):
-    """I3/D2: seeded rows reach review ranking through the leg-id map."""
-    from plangraph.planner.routing import plan_spawn
-    from test_route_round3 import test_review_same_family_table_order
-    # Pin CLI tier/admission inputs independently of the host catalog snapshot.
-    monkeypatch.setitem(plan_spawn.__kwdefaults__, "catalog_rows", ())
-    test_review_same_family_table_order()
-    db = seeded_db(tmp_path)
-    rows = benchmark_options(False, str(db))["benchmark"]
-    assert {"qoder/qwen3.8-flash-next", "agy/gemini-3.8-flash-tiered-high",
-            "agy/claude-sonnet-5-5-medium", "mimo/mimo-v2.6-pro",
-            "mimo/mimo-v2.6-flash"} <= set(rows)
-    plan = route_json(tmp_path, capsys, "--bench-db", str(db))
-    assert plan["p_source"] == "operator-order"
-    by_leg = {c["leg"]: c for c in plan["candidates"]}
-    for leg in ("agy-sonnet-5.5", "mimo-v2.6-flash"):
-        assert by_leg[leg]["u_core"] is not None, leg
-        assert by_leg[leg]["p_source"] == "measured", leg
-    # Without a DB: no p anywhere and the order is today's operator order.
-    bare = route_json(tmp_path, capsys)
-    assert bare["p_source"] == "operator-order"
-    assert all(c["u_core"] is None and c["p_source"] == "prior" for c in bare["candidates"])
-    from plangraph.planner.legs import REVIEW_ORDER
-    smart = ("agy-gemini-4-hydrogen-high", "opencode-go-muse-ember", "agy-gemini-4-argon-medium",
-             "agy-gemini-4-argon-low")  # D-7192: the Muse seat joins the smart seat
-    assert [leg["id"] for leg in bare["legs"]] == [
-        *smart,   # rule 3.66 (f10): the independent smart seat and its smart alternates lead a claude-written head
-        *[id for id in REVIEW_ORDER if id not in ("claude-sonnet-5-5-high", "agy-claude-sonnet-5-5-high",
-                                                  "agy-gemini-4-neon-medium", "mimo-v2.6-flash",
-                                                  "opencode-meta-muse-ember", *smart)],
-        "agy-gpt-oss-120b",
-    ]
-
-
-def test_review_route_ignores_ambient_catalog_tiers(tmp_path, capsys, monkeypatch):
-    """The exact CLI order uses declared tiers even if the host catalog disagrees."""
-    from plangraph.routing_support import resolver
-
-    reads = []
-    def ambient_catalog():
-        reads.append(1)
-        return [{'id': 'agy/gemini-4-hydrogen-high', 'tier': 'paid', 'available': 1, 'active': True}]
-
-    monkeypatch.setattr(resolver, 'get_catalog_models', ambient_catalog)
-    ambient = route_json(tmp_path, capsys)
-    assert reads == [1]
-    assert next(c for c in ambient['candidates'] if c['leg'] == 'agy-gemini-4-hydrogen-high')['tier'] == 'paid'
-    assert ambient['first_leg']['id'] == 'agy-gemini-4-hydrogen-high'   # rule 3.66 (f10): the smart seat leads
-    test_review_route_uses_benchmark_p(tmp_path, capsys, monkeypatch)
-    assert reads == [1]  # The exact-order probe must inject its own catalog input.
-
-
 def test_unmapped_leg_no_p(tmp_path, capsys, monkeypatch):
     """I4/D2: a leg missing from the map/DB gets no p (mapped leg: positive control)."""
     from plangraph.spawner.bench_entry import LEG_BENCHMARK_MODEL

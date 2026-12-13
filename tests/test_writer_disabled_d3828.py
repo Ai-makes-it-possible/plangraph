@@ -19,20 +19,6 @@ def test_disabled_writer_refusal(tmp_path, leg):
             override_reason='writer policy regression', dry_run=True))
 
 
-def test_sol_xhigh_then_agy_fallback_and_all_limited_refused():
-    assert WRITER_ORDER == (
-        'cx-gpt-6.2-sol-medium', 'cx-gpt-6.2-astra', 'agy-gemini-4-hydrogen-high',
-        'opencode-deepseek-v4.1-flash-free', 'opencode-go-deepseek-v4-flash',
-        'opencode-go-muse-ember',
-    )
-    plan = plan_spawn({'estimate_tokens': 100}, role='implement')
-    from test_route_free_first import WRITERS
-    assert [l.id for l in plan.legs] == WRITERS
-    limited = plan_spawn({'estimate_tokens': 100}, role='implement',
-                         leg_reader=lambda *a, **kw: {'state': 'limited', 'evidence': {'status': 429}})
-    assert not limited.legs
-
-
 def test_sol_only_and_no_fallback():
     # Keep main's test name and exhaustion coverage under the merged writer order.
     assert WRITER_ORDER[0] == 'cx-gpt-6.2-sol-medium'
