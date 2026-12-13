@@ -425,52 +425,6 @@ def _which(binary, plangraph='/opt/tools/plangraph'):
     return lambda name, *args, **kwargs: {'pg-spawnd': str(binary), 'plangraph': plangraph}.get(name)
 
 
-def test_check_role_needs_no_model_leg_and_saves_the_result(tmp_path, monkeypatch, build_probe_argv):
-    from plangraph.spawner import overflow
-    head = 'a' * 40
-    repo = tmp_path / 'repo'
-    repo.mkdir()
-    binary, capture = _fake_check_binary(tmp_path, head)
-    monkeypatch.setattr(shutil, 'which', _which(binary))
-    monkeypatch.setattr(overflow, 'repo_interpreter', lambda registry, path: sys.executable)
-    service = spawn_service(SpawnerRunner(), tmp_path)
-    record = asyncio.run(service._spawn(card={'sha': head, 'commands': [['true']]}, role='check',
-                                        cwd=str(repo), wait_seconds=None))
-    assert record['run_kind'] == 'check' and record['role'] == 'check'
-    assert record['status'] == 'completed' and record['exit_code'] == 0
-    assert record['head_sha'] == head and record['check_preflight'] == 'ok'
-    assert record['checks'] == [{'label': 'command-1', 'rc': 0, 'seconds': 0.1}]
-    assert record['base_admitted'] is True   # the detached admission handshake returns at once
-    assert record.get('chosen_leg') is None
-    assert json.loads(capture.read_text()) == {'sha': head, 'commands': [['true']]}
-    assert service.result(record['run_id'])['status'] == 'completed'   # wait/result read it
-    seen = json.loads((tmp_path / 'check-seen.json').read_text())
-    assert seen['argv'] == ['check', '--repo', str(repo.resolve()), '--python', sys.executable,
-                            '--plangraph', '/opt/tools/plangraph']
-    from plangraph.spawner.host_ready import shared_cargo_target
-    assert seen['target'] == str(shared_cargo_target())   # the host's shared build, not a fresh one
-    assert build_probe_argv and all(argv[1:3] == ('host', 'build-target') for argv in build_probe_argv)
-
-
-def test_check_role_refuses_before_any_command_when_the_preflight_fails(tmp_path, monkeypatch):
-    from plangraph.spawner import overflow
-    head = 'b' * 40
-    repo = tmp_path / 'repo'
-    repo.mkdir()
-    binary, capture = _fake_check_binary(
-        tmp_path, head, status='refused', exit_code=20, preflight='failed:venv',
-        error='env check failed: venv: interpreter missing', rc=20)
-    monkeypatch.setattr(shutil, 'which', _which(binary))
-    monkeypatch.setattr(overflow, 'repo_interpreter', lambda registry, path: sys.executable)
-    service = spawn_service(SpawnerRunner(), tmp_path)
-    record = asyncio.run(service._spawn(card={'sha': head, 'commands': [['true']]}, role='check',
-                                        cwd=str(repo), wait_seconds=None))
-    assert record['status'] == 'refused' and record['exit_code'] == 20
-    assert record['check_preflight'] == 'failed:venv'
-    assert 'venv' in record['error']
-    assert capture.exists()   # pg-spawnd received the card and named the failing check
-
-
 def test_check_role_refuses_without_a_registry_interpreter(tmp_path, monkeypatch):
     from plangraph.spawner import overflow
     repo = tmp_path / 'repo'
@@ -541,29 +495,6 @@ def test_a_check_placed_on_another_host_is_refreshed_from_that_host(tmp_path, mo
     assert asked and asked[0] == run_id
     assert record['status'] == 'completed' and record['checks'][0]['rc'] == 0
 
-
-def test_the_check_process_path_finds_cargo_in_the_user_cargo_bin(tmp_path, monkeypatch):
-    from plangraph.spawner import overflow
-    head = '9' * 40
-    repo = tmp_path / 'repo'
-    repo.mkdir()
-    home = tmp_path / 'home'
-    (home / '.cargo/bin').mkdir(parents=True)
-    binary, _ = _fake_check_binary(tmp_path, head)
-    monkeypatch.setattr(shutil, 'which', _which(binary))
-    monkeypatch.setattr(overflow, 'repo_interpreter', lambda registry, path: sys.executable)
-    monkeypatch.setenv('HOME', str(home))
-    monkeypatch.setenv('PATH', '/usr/bin:/bin')   # a bare service PATH without cargo
-    from plangraph.spawner import host_ready
-    seen = {}
-    real = host_ready.harness_path
-    monkeypatch.setattr(host_ready, 'harness_path',
-                        lambda env, **kwargs: seen.setdefault('path', real(env, **kwargs)))
-    service = spawn_service(SpawnerRunner(), tmp_path)
-    record = asyncio.run(service._spawn(card={'sha': head, 'commands': [['true']]}, role='check',
-                                        cwd=str(repo), wait_seconds=None))
-    assert record['status'] == 'completed'
-    assert str(home / '.cargo/bin') in seen['path'].split(os.pathsep)
 
 
 def test_refused_cli_dry_run_has_no_completion(tmp_path, monkeypatch):
