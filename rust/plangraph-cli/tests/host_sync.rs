@@ -55,6 +55,43 @@ fn wsl_guard_install_skips_non_windows_placement() {
     );
 }
 
+/// The deploy probe reports the planned privileged install without changing the host.
+#[cfg(target_os = "linux")]
+#[test]
+fn wsl_guard_dry_run_reports_install_paths_and_policy_floor() {
+    let root = tempfile::tempdir().unwrap();
+    let policy = root.path().join("placement.json");
+    fs::write(
+        &policy,
+        r#"{"hosts":[{"name":"fixture","memory_source":"windows","cache_guard_min_free_mb":18000}]}"#,
+    )
+    .unwrap();
+    let output = run_bin(
+        env!("CARGO_BIN_EXE_host-sync"),
+        root.path(),
+        root.path(),
+        &[],
+        &[
+            "--install-wsl-guard",
+            policy.to_str().unwrap(),
+            "fixture",
+            "--dry-run",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let text = stdout(&output);
+    for expected in [
+        "/usr/local/bin/pg-spawnd",
+        "/etc/systemd/system/pg-wsl-cache-guard.service",
+        "/etc/systemd/system/pg-wsl-cache-guard.timer",
+        "/etc/plangraph/wsl-cache-guard.env",
+        "PG_WSL_FREE_MB=18000",
+    ] {
+        assert!(text.contains(expected), "{text}");
+    }
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+}
+
 #[test]
 fn protoc_check_names_missing_well_known_types() {
     let root = tempfile::tempdir().unwrap();

@@ -4,8 +4,10 @@
 `google/protobuf/field_mask.proto` and prints its include status. It uses
 `PROTOC` and `PROTOC_INCLUDE` when configured.
 
-`host-sync --install-wsl-guard POLICY HOST` installs the WSL guard system units
-and writes the configured floor for hosts with Windows memory placement.
+`plangraph host-sync --install-wsl-guard POLICY HOST` installs the WSL guard
+system units and writes the configured floor for hosts with Windows memory
+placement. Append `--dry-run` to preview the installation and root executable
+prerequisite.
 See [the WSL rollout notes](operations/worker-disks.md#wsl-cache-guard).
 
 NOTE Host-sync sessions. Add `host-sync --check-protoc` to the host setup check
