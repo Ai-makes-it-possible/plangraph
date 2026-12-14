@@ -97,6 +97,7 @@ pub fn sweep_finished_runs(
                 ));
             }
             if apply {
+                verify_published_head(&repo, &registration.head)?;
                 cleanup_policy::remove(
                     &worktree,
                     Some(&repo),

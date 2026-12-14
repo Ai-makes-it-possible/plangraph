@@ -173,6 +173,38 @@ fn scheduled_run_reaper_keeps_a_head_changed_during_process_inventory() {
     );
 }
 
+/// Keep a checkout if its only publication evidence disappears during the final inventory.
+#[test]
+fn scheduled_run_reaper_keeps_a_head_when_its_origin_ref_disappears() {
+    let (tmp, repo, _) = fixture();
+    let state = tmp.path().join("state");
+    let tree = run_checkout(&repo, &state, "run-ref-removed");
+    let pins = tmp.path().join("pins.json");
+    fs::write(&pins, "[]").unwrap();
+    let report = pg_worker_core::disk_hygiene::sweep_finished_runs(
+        &state,
+        &pins,
+        SystemTime::now(),
+        std::time::Instant::now() + Duration::from_secs(20),
+        true,
+        |_| {
+            git(&repo, &["update-ref", "-d", "refs/remotes/origin/main"]);
+            Ok(Default::default())
+        },
+    )
+    .unwrap();
+    assert!(tree.is_dir(), "{report:?}");
+    assert!(report.actions.is_empty(), "{report:?}");
+    assert!(!state.join("cleanup.ndjson").exists(), "{report:?}");
+    assert!(
+        report
+            .skipped
+            .iter()
+            .any(|line| line.contains("HEAD has no origin tracking ref")),
+        "{report:?}"
+    );
+}
+
 /// Register an aged, clean terminal worktree with a contained detached head.
 fn run_checkout(repo: &Path, state: &Path, id: &str) -> std::path::PathBuf {
     let run = state.join("runs").join(id);

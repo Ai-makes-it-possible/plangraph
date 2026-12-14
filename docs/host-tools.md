@@ -141,11 +141,12 @@ The disk hygiene timer checks terminal native worktrees under the run-state
 directory. A checkout must be clean, idle for three days, and registered to
 its recorded repository. Its HEAD must be reachable from a locally recorded
 `refs/remotes/origin/` branch, including `origin/main` and pushed lanes.
-The timer uses local Git evidence and checks HEAD again immediately before
-removing the checkout. Mounts, pins, process references and writer locks
-protect it. Run records and refs stay available for the separate approved
-reaper. When rolling out this version, retire the old site-local scheduled
-run-worktree reaper after verifying the Rust dry run.
+The timer uses local Git evidence. After scanning files and processes, it
+checks publication and HEAD again before removing the checkout. Mounts, pins,
+process references and writer locks protect it. Run records and refs stay
+available for the separate approved reaper. When rolling out this version,
+retire the old site-local scheduled run-worktree reaper after verifying the
+Rust dry run.
 
 Install the service and 30-minute timer under `~/.config/systemd/user/` and the
 binary under `~/.local/bin`. Set `PG_REPO`, `PG_WORKTREES`, `PG_PINS` in

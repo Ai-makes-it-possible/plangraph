@@ -1,1 +1,1 @@
-- Reclaim clean terminal worktrees after three idle days when origin contains their head, and keep a checkout if its head changes during the sweep.
+- Reclaim clean terminal worktrees after three idle days when origin contains their head. Keep a checkout if its head changes or its publication evidence disappears during the sweep.
