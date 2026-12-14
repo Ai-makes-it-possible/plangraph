@@ -171,3 +171,6 @@ pub mod claude_job_reports;
 pub mod cleanup_policy;
 #[cfg(target_os = "linux")]
 mod disk_finished_runs;
+
+#[cfg(any(test, all(windows, target_arch = "x86_64")))]
+pub mod orphan_keepalives;

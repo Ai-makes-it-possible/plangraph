@@ -21,6 +21,8 @@ rust/pg-probe/** -> docs/context-probes.md
 rust/pg-reap/** -> docs/pg-reap.md
 rust/test_support/keeper_schema.rs -> docs/keeper-postgres.md
 rust/worker-core/src/host_readiness_hooks.rs -> docs/host-tools.md
+rust/worker-core/src/host_readiness_native.rs -> docs/host-tools.md
+rust/worker-core/tests/host_readiness/** -> docs/host-tools.md
 rust/worker-core/src/bin/pg-host-readiness.rs -> docs/host-tools.md
 rust/worker-core/src/bin/pg-package-host.rs -> docs/host-tools.md
 rust/plangraph-cli/src/handoff_form.rs -> docs/SESSION-LIFECYCLE.md
@@ -247,6 +249,7 @@ rust/worker-core/src/disk_runtime_windows.rs -> docs/host-tools.md
 rust/worker-core/src/work_disks/windows.rs -> docs/host-tools.md
 rust/worker-core/src/work_disks/inventory.rs -> docs/host-tools.md
 rust/worker-core/src/host_profile/environment.rs -> docs/host-tools.md
+rust/worker-core/src/orphan_keepalives/** -> docs/stall-watchdog.md
 rust/og-memory/src/local_copy*.rs -> docs/og-memory-contract.md
 deploy/systemd/og-memory-copy.* -> deploy/systemd/README.md
 rust/plangraph-cli/src/bootstrap_memory_copy.rs -> deploy/README.md

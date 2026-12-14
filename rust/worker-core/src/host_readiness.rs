@@ -1,15 +1,18 @@
 //! Token-free readiness; scratch Git metadata never points at the real checkout.
-use crate::host_command;
+use crate::{host_command, workspace_resolver::git_command};
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    process::Command,
     time::Duration,
 };
 
 #[path = "host_readiness_hooks.rs"]
 mod hooks;
 use hooks::hook_source_trusted;
+
+#[path = "host_readiness_native.rs"]
+mod native;
+pub use native::{clone_writer_checkout, commit_child, Native};
 
 pub const WRITER_SANDBOX: &str = "workspace-write";
 pub(crate) const MAX_AGE_SECS: u64 = 120;
@@ -74,12 +77,12 @@ pub fn valid_sandbox(sandbox: &str) -> bool {
 
 /// Common and per-worktree Git directories that need write access for commits.
 pub fn writer_git_dirs(cwd: &Path, path: Option<&str>) -> io::Result<Vec<PathBuf>> {
-    let mut command = Command::new("git");
+    let mut command = git_command(cwd);
     if let Some(path) = path {
         command.env("PATH", path);
     }
     let out = host_command::output(
-        command.current_dir(cwd).args([
+        command.args([
             "rev-parse",
             "--path-format=absolute",
             "--git-common-dir",
@@ -206,6 +209,7 @@ pub struct Report {
     pub sandbox_status: SandboxStatus,
 }
 
+/// Check admission using disposable checkout metadata and the requested sandbox profile.
 pub fn check(config: &Config, scratch: &Path, runner: &mut impl Runner) -> Report {
     let mut errors = Vec::new();
     for (probe, reason) in [
@@ -223,7 +227,7 @@ pub fn check(config: &Config, scratch: &Path, runner: &mut impl Runner) -> Repor
             .probe(Probe::Commit, scratch, &config.sandbox)
             .is_err()
     {
-        errors.push("scratch worktree commit failed".into());
+        errors.push("scratch checkout commit failed".into());
     }
     for (ok, reason) in [
         (config.project_trusted, "folder trust missing"),
@@ -319,129 +323,6 @@ pub fn settings_with_hook_allowlist(
             .map(|p| p.mem_available_mb),
         min_mem_mb: 3000,
     })
-}
-
-pub struct Native {
-    pub codex: PathBuf,
-    pub executable: PathBuf,
-    pub tool_path: Option<String>,
-}
-fn git(dir: &Path, args: &[&std::ffi::OsStr]) -> io::Result<()> {
-    host_command::output(
-        Command::new("git")
-            .current_dir(dir)
-            .args([
-                "-c",
-                "user.name=Readiness",
-                "-c",
-                "user.email=readiness@example.invalid",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args),
-        Duration::from_secs(15),
-    )
-    .map(|_| ())
-}
-pub fn commit_child(worktree: &Path) -> io::Result<()> {
-    fs::write(worktree.join("ready.txt"), "ready\n")?;
-    git(worktree, &["add".as_ref(), "ready.txt".as_ref()])?;
-    git(
-        worktree,
-        &[
-            "commit".as_ref(),
-            "-qm".as_ref(),
-            "readiness probe".as_ref(),
-        ],
-    )
-}
-fn configure_sandbox(
-    command: &mut Command,
-    cwd: &Path,
-    sandbox: &str,
-    roots: &[PathBuf],
-) -> io::Result<()> {
-    command.current_dir(cwd).arg("sandbox");
-    if sandbox == WRITER_SANDBOX {
-        command.args(writer_sandbox_args(roots)?);
-    } else {
-        command.args(["-c", &format!("sandbox_mode=\"{sandbox}\"")]);
-    }
-    Ok(())
-}
-
-impl Runner for Native {
-    fn probe(&mut self, probe: Probe, scratch: &Path, sandbox: &str) -> io::Result<()> {
-        let mut cmd = Command::new(&self.codex);
-        if let Some(path) = &self.tool_path {
-            cmd.env("PATH", path);
-        }
-        match probe {
-            Probe::Version => {
-                cmd.arg("--version");
-            }
-            Probe::Login => {
-                cmd.args(["login", "status"]);
-            }
-            Probe::Sandbox => {
-                configure_sandbox(&mut cmd, scratch, sandbox, &[])?;
-                let out = host_command::capture(
-                    cmd.arg("--").arg(&self.executable).arg("--child-start"),
-                    Duration::from_secs(30),
-                )?;
-                if out.status.success() {
-                    return Ok(());
-                }
-                let stderr = String::from_utf8_lossy(&out.stderr);
-                let stdout = String::from_utf8_lossy(&out.stdout);
-                return Err(io::Error::other(
-                    bwrap_start_failure(&stderr)
-                        .or_else(|| bwrap_start_failure(&stdout))
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| {
-                            format!("Codex sandbox startup failed ({})", out.status)
-                        }),
-                ));
-            }
-            Probe::Commit => {
-                let repo = scratch.join("repository");
-                let worktree = scratch.join("worktree");
-                if !repo.exists() {
-                    fs::create_dir(&repo)?;
-                    git(
-                        &repo,
-                        &["init".as_ref(), "-q".as_ref(), "--template=".as_ref()],
-                    )?;
-                    git(
-                        &repo,
-                        &[
-                            "commit".as_ref(),
-                            "--allow-empty".as_ref(),
-                            "-qm".as_ref(),
-                            "initial".as_ref(),
-                        ],
-                    )?;
-                    git(
-                        &repo,
-                        &[
-                            "worktree".as_ref(),
-                            "add".as_ref(),
-                            "--detach".as_ref(),
-                            worktree.as_os_str(),
-                        ],
-                    )?;
-                }
-                let roots = if sandbox == WRITER_SANDBOX {
-                    writer_git_dirs(&worktree, None)?
-                } else {
-                    Vec::new()
-                };
-                configure_sandbox(&mut cmd, &worktree, sandbox, &roots)?;
-                cmd.arg("--").arg(&self.executable).arg("--child-commit");
-            }
-        }
-        host_command::output(&mut cmd, Duration::from_secs(30)).map(|_| ())
-    }
 }
 
 pub(crate) struct BuildMountProbe;

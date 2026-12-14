@@ -54,7 +54,7 @@ fn reproduces_sandbox_start_and_git_read_only_failures() {
             assert!(refusal.starts_with("sandbox_unavailable: injected failure"));
             assert!(!runner.calls.contains(&Probe::Commit));
         } else {
-            assert_eq!(report.errors, ["scratch worktree commit failed"]);
+            assert_eq!(report.errors, ["scratch checkout commit failed"]);
             assert!(report.sandbox_status.sandbox_ok);
         }
     }
@@ -277,6 +277,7 @@ set -eu
 [ "$6" = -c ]
 case "$7" in
     sandbox_workspace_write.writable_roots=*'/repository/.git"'*'/repository/.git/worktrees/worktree"'*) ;;
+    sandbox_workspace_write.writable_roots=*'/clone/.git"'*) [ "${PWD##*/}" = clone ] ;;
     *) exit 2 ;;
 esac
 shift 7
@@ -401,3 +402,5 @@ fn readiness_reports_a_missing_profile_drive() {
     .unwrap();
     assert_eq!(persisted["profile_drift"], report["profile_drift"]);
 }
+#[path = "host_readiness/packed_clone.rs"]
+mod packed_clone;
