@@ -2,7 +2,7 @@
 //! every field it returns, whether or not a route leg maps to it.
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
 
 pub(super) const KEY_ENV: &str = "ARTIFICIALANALYSIS_API_KEY";
@@ -47,12 +47,67 @@ pub(super) fn split_effort(slug: &str) -> (&str, &str) {
         .unwrap_or((slug, ""))
 }
 
+/// Read a numeric field while retaining missing values as null in the database.
 fn number(value: &Value) -> Option<f64> {
     value.as_f64().filter(|v| v.is_finite())
 }
 
 fn text(value: &Value) -> Option<&str> {
     value.as_str().filter(|s| !s.is_empty())
+}
+
+/// Read current performance means, falling back to medians in older captures.
+fn performance(entry: &Value, mean: &str, median: &str) -> Option<f64> {
+    number(&entry["performance_v3"][mean])
+        .or_else(|| number(&entry["performance"][median]))
+        .or_else(|| number(&entry[median]))
+        .filter(|value| *value >= 0.0)
+}
+
+/// The route consumes an index score between 0 and 100.
+fn score(entry: &Value) -> Option<f64> {
+    number(&entry["evaluations"]["artificial_analysis_intelligence_index"])
+        .filter(|value| (0.0..=100.0).contains(value))
+}
+
+/// Read the source's average evaluation cost per task.
+fn task_cost(entry: &Value) -> Option<f64> {
+    number(&entry["artificial_analysis_intelligence_index_cost"]["cost_per_task"]["total_cost"])
+        .or_else(|| number(&entry["cost_per_task_usd"]))
+        .filter(|value| *value >= 0.0)
+}
+
+/// A public benchmark row projected from the source model.
+pub(super) struct Measurement {
+    pub score: Option<f64>,
+    pub cost: Option<f64>,
+    pub record: Value,
+}
+
+/// Project source records by exact slug, including models whose score is unavailable.
+pub(super) fn measurements<'a>(
+    data: &'a [Value],
+    tier: Option<&str>,
+) -> BTreeMap<&'a str, Measurement> {
+    let mut rows = BTreeMap::new();
+    for entry in data {
+        let Some(slug) = text(&entry["slug"]) else {
+            continue;
+        };
+        let record = json!({
+            "slug": slug,
+            "tier": tier,
+            "price_1m_blended": number(&entry["pricing"]["price_1m_blended_3_to_1"]),
+            "tok_per_s": performance(entry, "mean_output_tokens_per_second", "median_output_tokens_per_second"),
+            "ttft_seconds": performance(entry, "mean_time_to_first_token_seconds", "median_time_to_first_token_seconds"),
+        });
+        rows.entry(slug).or_insert(Measurement {
+            score: score(entry),
+            cost: task_cost(entry),
+            record,
+        });
+    }
+    rows
 }
 
 const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS benchmark_source_models (
@@ -80,23 +135,31 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS benchmark_source_models (
     fetched_at TEXT NOT NULL
 ) STRICT";
 
-/// Upsert every listed model; models no longer listed keep their last row. Returns the count.
+#[derive(Default)]
+pub(super) struct Counts {
+    pub stored: usize,
+    pub with_intelligence: usize,
+    pub with_price: usize,
+}
+
+/// Upsert every listed model and count available measurements in this fetch.
 pub(super) fn store(
     conn: &Connection,
     data: &[Value],
     now: DateTime<Utc>,
-) -> rusqlite::Result<usize> {
+) -> rusqlite::Result<Counts> {
     conn.execute_batch(SCHEMA)?;
     let fetched_at = now.format("%Y-%m-%dT%H:%M:%SZ").to_string();
-    let mut stored = 0;
+    let mut counts = Counts::default();
     for entry in data {
-        let Some(slug) = text(&entry["slug"]) else {
-            continue;
-        };
+        let slug = entry["slug"].as_str().unwrap_or_default();
         let (base, effort) = split_effort(slug);
         let evaluations = &entry["evaluations"];
         let pricing = &entry["pricing"];
         let creator = &entry["model_creator"];
+        let intelligence = score(entry);
+        let price_input = number(&pricing["price_1m_input_tokens"]);
+        let price_output = number(&pricing["price_1m_output_tokens"]);
         conn.execute(
             "INSERT OR REPLACE INTO benchmark_source_models VALUES
              (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
@@ -110,26 +173,42 @@ pub(super) fn store(
                 text(&creator["name"]),
                 text(&creator["slug"]),
                 text(&entry["release_date"]),
-                number(&evaluations["artificial_analysis_intelligence_index"]),
+                intelligence,
                 number(&evaluations["artificial_analysis_coding_index"]),
                 number(&evaluations["artificial_analysis_math_index"]),
-                number(&pricing["price_1m_input_tokens"]),
-                number(&pricing["price_1m_output_tokens"]),
+                price_input,
+                price_output,
                 number(&pricing["price_1m_blended_3_to_1"]),
-                number(&pricing["price_1m_cache_read_tokens"])
+                number(&pricing["price_1m_cache_hit_tokens"])
+                    .or_else(|| number(&pricing["price_1m_cache_read_tokens"]))
                     .or_else(|| number(&pricing["price_1m_cached_input_tokens"])),
-                number(&entry["median_output_tokens_per_second"]),
-                number(&entry["median_time_to_first_token_seconds"]),
-                number(&entry["median_time_to_first_answer_token"]),
+                performance(
+                    entry,
+                    "mean_output_tokens_per_second",
+                    "median_output_tokens_per_second"
+                ),
+                performance(
+                    entry,
+                    "mean_time_to_first_token_seconds",
+                    "median_time_to_first_token_seconds"
+                ),
+                performance(
+                    entry,
+                    "mean_time_to_first_answer_token_seconds",
+                    "median_time_to_first_answer_token_seconds"
+                )
+                .or_else(|| number(&entry["median_time_to_first_answer_token"])),
                 evaluations.to_string(),
                 pricing.to_string(),
                 entry.to_string(),
                 fetched_at,
             ],
         )?;
-        stored += 1;
+        counts.stored += 1;
+        counts.with_intelligence += usize::from(intelligence.is_some());
+        counts.with_price += usize::from(price_input.is_some() || price_output.is_some());
     }
-    Ok(stored)
+    Ok(counts)
 }
 
 #[cfg(test)]

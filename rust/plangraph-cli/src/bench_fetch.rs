@@ -4,18 +4,18 @@
 //! `benchmark_source_models` (see [`source`]), and writes `catalog_benchmark_measurements` in the
 //! catalog the route reads for each configured leg cell (origin `aa-index` for the public source,
 //! `own` for finished runs). The catalog must already exist with the route's tables.
+mod api;
+mod catalog;
 mod source;
 
 use crate::route_shadow::input::{self, Attempt};
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::{
     collections::BTreeMap,
     io::Write,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 const USAGE: &str = "usage: plangraph bench-fetch [--config FILE] [--source FILE] [--catalog DB] [--attempts FILE | --no-own] [--days N] | bench-fetch [--config FILE] --cells";
@@ -29,7 +29,7 @@ const OWN_DAYS: u64 = 30;
 #[serde(deny_unknown_fields)]
 struct Config {
     source_url: String,
-    index_version: String,
+    index_version: Option<String>,
     cell: Vec<CellSpec>,
 }
 
@@ -61,12 +61,17 @@ struct CellSlug<'a> {
 #[derive(Serialize)]
 struct Report<'a> {
     source: &'a str,
+    tier: Option<&'a str>,
+    index_version: Option<&'a str>,
     source_models_stored: usize,
+    source_models_with_intelligence: usize,
+    source_models_with_price: usize,
     rows_written: usize,
     cost_unknown: usize,
     own_rows_written: usize,
     own_below_floor: usize,
     unmatched: Vec<CellSlug<'a>>,
+    unscored: Vec<CellSlug<'a>>,
 }
 
 /// The catalog key the route looks a leg up by: a bare model is qualified with its harness.
@@ -127,97 +132,6 @@ fn cells(config: &Config) -> Result<Vec<(Cell, String)>, String> {
     Ok(out)
 }
 
-/// One source model: the index score, the cost per task when the source states it, and the
-/// price and speed kept as provenance.
-struct Measured {
-    score: f64,
-    cost: Option<f64>,
-    record: Value,
-}
-
-fn finite(value: &Value, low: f64, high: f64) -> Option<f64> {
-    value
-        .as_f64()
-        .filter(|v| v.is_finite() && *v >= low && *v <= high)
-}
-
-fn source_rows(data: &[Value]) -> BTreeMap<String, Measured> {
-    let mut out = BTreeMap::new();
-    for entry in data {
-        let Some(slug) = entry["slug"].as_str() else {
-            continue;
-        };
-        let Some(score) = finite(
-            &entry["evaluations"]["artificial_analysis_intelligence_index"],
-            0.0,
-            100.0,
-        ) else {
-            continue;
-        };
-        let record = json!({
-            "slug": slug,
-            "price_1m_blended": finite(&entry["pricing"]["price_1m_blended_3_to_1"], 0.0, f64::MAX),
-            "tok_per_s": finite(&entry["median_output_tokens_per_second"], 0.0, f64::MAX),
-            "ttft_seconds": finite(&entry["median_time_to_first_token_seconds"], 0.0, f64::MAX),
-        });
-        out.entry(slug.to_owned()).or_insert(Measured {
-            score,
-            cost: finite(&entry["cost_per_task_usd"], 0.0, f64::MAX),
-            record,
-        });
-    }
-    out
-}
-
-fn fetch_source(
-    config: &Config,
-    home: &Path,
-    env: &BTreeMap<String, String>,
-) -> Result<Value, String> {
-    let key = source::key(home, env)?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(60)))
-        .build()
-        .into();
-    agent
-        .get(&config.source_url)
-        .header("x-api-key", &key)
-        .call()
-        .map_err(|error| match error {
-            ureq::Error::StatusCode(status) => format!("benchmark source returned HTTP {status}"),
-            _ => "benchmark source request failed".into(),
-        })?
-        .body_mut()
-        .with_config()
-        .limit(64 * 1024 * 1024)
-        .read_json()
-        .map_err(|_| "invalid benchmark source response".into())
-}
-
-fn open_catalog(path: &Path) -> Result<Connection, String> {
-    let refuse = || {
-        format!(
-            "{}: not a route catalog; run catalog_db init-and-seed first",
-            path.display()
-        )
-    };
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
-        .map_err(|_| refuse())?;
-    let tables: i64 = conn
-        .query_row(
-            "SELECT count(*) FROM sqlite_master WHERE type = 'table'
-             AND name IN ('catalog_benchmarks', 'catalog_benchmark_measurements')",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(|_| refuse())?;
-    if tables != 2 {
-        return Err(refuse());
-    }
-    Ok(conn)
-}
-
 struct Own {
     cell: Cell,
     n: usize,
@@ -258,44 +172,6 @@ fn own_rates(rows: &[Attempt], since: DateTime<Utc>) -> Vec<Own> {
             cost: (known > 0).then(|| cost / known as f64),
         })
         .collect()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn upsert(
-    conn: &Connection,
-    cell: &Cell,
-    origin: &str,
-    score: f64,
-    score_se: Option<f64>,
-    n_runs: Option<usize>,
-    cost: Option<f64>,
-    index_version: Option<&str>,
-    source_url: Option<&str>,
-    record: &Value,
-    now: DateTime<Utc>,
-) -> rusqlite::Result<()> {
-    conn.execute(
-        "INSERT OR REPLACE INTO catalog_benchmark_measurements
-            (model_id, effort, harness, score, score_se, n_runs, cost_per_task_usd,
-             index_version, source_url, source_date, source_record, measured_at, origin)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-        params![
-            cell.model,
-            cell.effort,
-            cell.harness,
-            score,
-            score_se,
-            n_runs.map(|n| n as i64),
-            cost,
-            index_version,
-            source_url,
-            now.date_naive().to_string(),
-            record.to_string(),
-            now.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
-            origin,
-        ],
-    )
-    .map(drop)
 }
 
 struct Options {
@@ -341,6 +217,7 @@ fn options(args: &[String]) -> Result<Options, String> {
     Ok(options)
 }
 
+/// Fetch the source before atomically storing its models and the route benchmark rows.
 fn run(
     home: &Path,
     env: &BTreeMap<String, String>,
@@ -371,21 +248,29 @@ fn run(
             })
         })
         .unwrap_or_else(|| home.join(".cache/plangraph/spawner_catalog.db"));
-    let mut conn = open_catalog(&catalog)?;
-    let (document, source) = match &options.source {
+    let mut conn = catalog::open(&catalog)?;
+    let (document, source_url) = match &options.source {
         Some(file) => (
             serde_json::from_slice(
                 &std::fs::read(file).map_err(|_| format!("cannot read {}", file.display()))?,
             )
             .map_err(|_| format!("{}: invalid JSON", file.display()))?,
-            "file",
+            None,
         ),
-        None => (fetch_source(&config, home, env)?, "url"),
+        None => {
+            let key = source::key(home, env)?;
+            let (snapshot, endpoint) = api::fetch(&config.source_url, &key)?;
+            (snapshot, Some(endpoint))
+        }
     };
-    let data = document["data"]
-        .as_array()
-        .ok_or("benchmark source has no data array")?;
-    let measured = source_rows(data);
+    let index_version = document
+        .intelligence_index_version
+        .as_ref()
+        .map(ToString::to_string)
+        .or(config.index_version);
+    let tier = document.tier.as_deref();
+    let data = &document.data;
+    let measured = source::measurements(data, tier);
     let now = Utc::now();
     let own = if options.own {
         let since = now - chrono::Duration::days(options.days as i64);
@@ -394,34 +279,43 @@ fn run(
     } else {
         vec![]
     };
-    let source_url = (source == "url").then_some(config.source_url.as_str());
     let tx = conn.transaction().map_err(|e| e.to_string())?;
-    let source_models_stored =
+    let counts =
         source::store(&tx, data, now).map_err(|e| format!("cannot store source models: {e}"))?;
     let mut report = Report {
-        source,
-        source_models_stored,
+        source: if source_url.is_some() { "url" } else { "file" },
+        tier,
+        index_version: index_version.as_deref(),
+        source_models_stored: counts.stored,
+        source_models_with_intelligence: counts.with_intelligence,
+        source_models_with_price: counts.with_price,
         rows_written: 0,
         cost_unknown: 0,
         own_rows_written: 0,
         own_below_floor: 0,
         unmatched: vec![],
+        unscored: vec![],
     };
     for (cell, slug) in &cells {
-        let Some(row) = measured.get(slug) else {
+        let Some(row) = measured.get(slug.as_str()) else {
             report.unmatched.push(CellSlug { cell, slug });
             continue;
         };
-        upsert(
+        // An exact null row would hide a scored legacy row for the same route leg.
+        let Some(score) = row.score else {
+            report.unscored.push(CellSlug { cell, slug });
+            continue;
+        };
+        catalog::upsert(
             &tx,
             cell,
             "aa-index",
-            row.score,
+            score,
             None,
             None,
             row.cost,
-            Some(&config.index_version),
-            source_url,
+            index_version.as_deref(),
+            source_url.as_deref(),
             &row.record,
             now,
         )
@@ -437,7 +331,7 @@ fn run(
         let p = rate.ok as f64 / rate.n as f64;
         let se = 100.0 * (p * (1.0 - p) / rate.n as f64).sqrt();
         let record = json!({"window_days": options.days, "runs": rate.n, "ok": rate.ok});
-        upsert(
+        catalog::upsert(
             &tx,
             &rate.cell,
             "own",
