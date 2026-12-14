@@ -241,3 +241,5 @@ rust/worker-core/src/disk_growth.rs -> docs/host-tools.md
 rust/worker-core/src/disk_watermark_tests.rs -> docs/host-tools.md
 rust/worker-core/src/cleanup_policy_owner_tests.rs -> docs/host-tools.md
 rust/plangraph-cli/tests/site_host_run/work_root.rs -> docs/site-config.md
+rust/worker-core/src/disk_runtime_windows.rs -> docs/host-tools.md
+rust/worker-core/src/host_profile/environment.rs -> docs/host-tools.md

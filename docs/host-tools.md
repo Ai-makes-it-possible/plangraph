@@ -532,3 +532,8 @@ the findings check.
 
 The Codex readiness commit probe creates its disposable source and linked
 checkout inside the managed project runs directory on a configured host.
+
+A native Windows host profile uses fixed drive roots such as `D:/` in
+`[[drives]]`. Generated worktree mount lists use semicolons and retain the
+configured drive order. Profile generation selects the initial Cargo target
+and supplies `TEMP` and `TMP` for the selected temporary drive.

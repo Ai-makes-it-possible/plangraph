@@ -17,6 +17,12 @@ impl Drive {
         let path = path
             .strip_prefix("$HOME/")
             .map_or_else(|| PathBuf::from(&path), |tail| home.join(tail));
+        #[cfg(windows)]
+        let path = if super::windows_drive_letter(&self.path).is_some() {
+            crate::disk_runtime_windows::fixed_drive(&path).ok()?
+        } else {
+            path
+        };
         if !path.is_dir() {
             return None;
         }

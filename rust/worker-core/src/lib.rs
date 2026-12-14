@@ -102,6 +102,8 @@ mod shared_target;
 pub mod sweep_facts;
 mod sweep_runs;
 pub use sweep_runs::finished as run_finished;
+#[cfg(windows)]
+mod disk_runtime_windows;
 pub mod unit_refs;
 pub mod work_disks;
 pub mod worker_host;

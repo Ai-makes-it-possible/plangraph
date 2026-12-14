@@ -328,3 +328,44 @@ fn an_unmounted_build_drive_is_not_sampled_as_the_parent_filesystem() {
     assert_eq!(drives.len(), 1);
     assert!(matches!(&drives[0], Drift::Missing(path) if Path::new(path) == mount));
 }
+
+#[test]
+fn native_drive_profiles_keep_the_drive_letter_and_order_in_generated_paths() {
+    let profile = HostProfile::parse(
+        r#"
+host = "fixture-worker"
+[selection]
+worktree = "ordered"
+build = "ordered"
+tmp = "ordered"
+[[drives]]
+path = 'd:\'
+roles = ["worktree", "build", "tmp"]
+order = 1
+min_free_gb = 10
+ssd = true
+[[drives]]
+path = "G:/"
+roles = ["worktree", "build"]
+order = 2
+min_free_gb = 50
+"#,
+    )
+    .unwrap();
+    let generated = profile.env("C:/Users/fixture", 0, &|drive| {
+        Some(if drive.order == 1 { 20 } else { 60 })
+    });
+    assert_eq!(generated[crate::work_disks::WORKTREE_MOUNTS], "D:/;G:/");
+    assert_eq!(generated[WORKTREE_POLICY], "ordered:10:50");
+    assert_eq!(
+        generated["PLANGRAPH_CARGO_TARGET_DIR"],
+        "D:/plangraph/cargo-target"
+    );
+    assert!(!generated.contains_key(crate::cargo_build_target::BUILD_MOUNTS));
+    assert_eq!(generated["TEMP"], "D:/plangraph/tmp");
+    assert_eq!(generated["TMP"], "D:/plangraph/tmp");
+    assert_eq!(
+        HostProfile::repo_of_origin(r"D:\repos\Example.Project.git"),
+        Some("Example.Project")
+    );
+}
