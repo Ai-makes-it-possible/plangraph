@@ -438,6 +438,15 @@ impl Host {
         if self.lab.enabled {
             self.lab_review_card(&mut card, diff_base, head)?;
         }
+        let local_copy = pg_worker_core::work_copies::existing_run(&self.run_id, &self.cwd)
+            .map_err(|error| error.to_string())?
+            .filter(|row| row.head.as_deref() == Some(head))
+            .filter(|row| {
+                pg_worker_core::disk_runtime::disk_space(&row.path).is_ok_and(|space| {
+                    pg_worker_core::work_disks::below_high_water(space)
+                        && space.meets_floor(pg_worker_core::work_disks::MIN_FREE_BYTES, 0)
+                })
+            });
         let review_command = |host: &Self| {
             let mut command = host.command(&host.review_cli[0]);
             if let Some(host) = writer["host"].as_str().filter(|host| !host.is_empty()) {
@@ -446,7 +455,9 @@ impl Host {
                     .env("PLANGRAPH_HOST", host);
                 // Only the owning host has the proof for a head that needs an ancestry exception.
                 let basis = &writer["review_base"];
-                if basis["head"] == head
+                if local_copy.is_some() {
+                    command.env("PLANGRAPH_PLACED_HOST", host);
+                } else if basis["head"] == head
                     && matches!(basis["mode"].as_str(), Some("current" | "rebased"))
                 {
                     command.env_remove("PLANGRAPH_PLACED_HOST");

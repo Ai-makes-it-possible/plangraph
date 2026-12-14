@@ -152,6 +152,18 @@ pub fn finish(
         record.set("reason", json!("cancelled"));
         record.set("exit_code", json!(1));
     }
+    #[cfg(windows)]
+    if record.get("survivors").is_none() {
+        if let Some(cwd) = record.get("cwd").and_then(serde_json::Value::as_str) {
+            if let Err(error) =
+                crate::work_copies::restore_managed_cache_acl(std::path::Path::new(cwd))
+            {
+                let _ = record.push_event(
+                    json!({"event":"work_copy_acl_reset_failed","reason":error.to_string()}),
+                );
+            }
+        }
+    }
     let _ = record.transition(status, now());
     for attempt in 0..3 {
         if save(record) {

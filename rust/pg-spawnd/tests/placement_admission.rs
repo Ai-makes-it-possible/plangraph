@@ -151,6 +151,7 @@ fn health_report_replays_frozen_package_placement_pressure() {
             sandbox: WRITER_SANDBOX.into(),
             checked_at: 3600,
             errors: vec![],
+            profile_drift: vec![],
             sandbox_status: SandboxStatus::from_probe(Ok(())),
         }),
         sample: Some(Sample {

@@ -516,3 +516,6 @@ Parallel admission applies the same cap to READY stack prefixes. Red recovery pa
 The build-host check runs recorded failures before the fixed regression inventory and affected checks.
 See [joined preflight](landing-train/CI-TRAIN-REDS-FOUND-BEFORE-CI.md) for replay selection and host requirements.
 The inventory includes the Rust and Temporal setup fixtures and a Windows cross-check.
+
+`land-train fold-docs` prepares its disposable checkout in the repository's
+managed `trains` directory on hosts with a configured work root.

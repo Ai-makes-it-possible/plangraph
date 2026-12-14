@@ -469,3 +469,132 @@ a `By` column, and the same `PG_URL` and `PG_TOKEN_FILE` used for keeper reads.
 and source are inspected. The check reports remaining matches after seven UTC
 days and items with a verified operator decision and no recorded start after
 48 hours.
+
+### Host work root
+
+Configure each producer with `PLANGRAPH_WORK_COPY_DSN` pointing to the same
+PostgreSQL database and `PLANGRAPH_WORK_COPY_HOST` set to its fleet host id
+(`HOST_LINK_ID` is accepted when already configured). Use a local PostgreSQL
+socket or a protected tunnel. The registry connects without PostgreSQL TLS and
+creates the `plangraph_work_copies` table in the connection search path on first
+use. Keep the connection string in the host service environment.
+
+`plangraph work-root --copies` prints one JSON row per checkout on all hosts.
+Run `plangraph work-root --reconcile` on the host that owns the paths. It records
+newly discovered or vanished copies as orphans and refreshes size and HEAD for
+present copies. It prints changed rows and exits 1 when it finds drift.
+
+`plangraph work-root --usage` reports measured checkout bytes and copy counts
+by host and project using the registry samples. Disk hygiene considers terminal
+registered writer checkouts and disposable clones, records what it removes,
+and keeps work copies whose publication, ownership or process checks fail.
+A managed Windows checkout can restore inherited permissions on its pytest cache
+when its worker finishes or its clone is removed.
+
+The feeder skips work drives above 85% used before applying profile drive order
+and free-space floors. When all configured work drives are above the high-water
+mark, the host has no eligible work drive for new feeder placements.
+
+`plangraph work-root --project PROJECT --kind runs|clones|trains|review` prints and
+prepares the checkout parent inside the selected host work filesystem. Native
+spawns, train builds and disposable review clones use the same project layout.
+Keep run records in the spawner state directory so disk hygiene can verify
+ownership and publication before removing their managed checkouts.
+
+Run `plangraph work-root --outside DIRECTORY...` with the host's source and
+legacy checkout directories. It lists Git work copies outside all configured
+drive roots, including live linked checkouts registered to repositories in the scan.
+The exit status is 1 when it finds a copy and 2 when it cannot complete the scan.
+
+Host-run invokes `plangraph work-root --attach REPO PATH REV` and
+`plangraph work-root --detach REPO PATH` for its temporary linked checkout.
+The linked checkout operations use the repository mutation lock and update the
+work-copy registry when configured. Use the project and kind resolver to select
+the checkout parent on the destination host.
+
+The host profile at `configuration/hosts/<host-id>.toml` supplies the ordered
+`[[drives]]` list. Set each drive's `path`, `roles`, `order` and `min_free_gb`,
+and set `ssd = true` for an SSD. Under `[selection]`, set `worktree`, `build`
+and `tmp` to `ordered` to use the first eligible configured drive.
+`plangraph host-profile env` generates the mount lists and their matching
+drive policies. Pre-create the worktree and Cargo pool roots on the mounted
+filesystems before installing the generated environment.
+
+Disk hygiene compares complete measurements of its configured directories in
+`disk-growth.json`. A device that gains more than 10 GiB per hour across
+those directories raises a growth alarm with the five directories that gained
+the most bytes, even when the disk is below the usage watermark. An incomplete
+pass keeps the previous sample.
+
+The `host.memory` findings check samples registered work hosts for available
+RAM and swap. It raises a finding when a host has less than 25% RAM available
+and a peer has more than 75%. Recent process names come from the fleet series.
+On the controller, configure the Bash guard with the remote test host's
+registry id as described in [Rust hooks](rust-hooks.md).
+
+Cleanup checks the caller's repository hint and the Git checkout enclosing
+the candidate.
+
+Profile-based admission applies each drive's configured byte floor. An
+explicit `PLANGRAPH_DISK_MIN_FREE_PERCENT` adds a percentage floor. The
+implicit 10% threshold applies to legacy mount lists.
+
+Scheduled run cleanup verifies the local Git object database before removing
+a linked checkout. It retains the checkout if Git cannot confirm integrity
+within the remaining cleanup budget.
+
+`pg-host-readiness --profile PROFILE` reports local drive drift. With
+`--registry` and `--state`, it also looks for the registered host's profile
+under the project checkout. The JSON report carries `profile_drift`; the
+text report prints each finding as `DRIFT`. These findings stay separate
+from the readiness result so placement can use an eligible fallback drive.
+
+Dotted repository IDs use one lowercase project directory under the managed
+work root. Host profile checkout keys use the same repository ID grammar as
+the host registry.
+
+Reusing a pooled review seat checks the owning project's cleanup policy
+before a forced checkout or clean. A new seat populates its checkout with
+a regular detached checkout.
+
+Scheduled retirement and approved quarantine deletion share the same Git
+object integrity check.
+
+Approved run-directory cleanup keeps nested directories with protected
+project names as well as nested Git checkouts.
+
+On Linux the local drive probe checks the mount table for build and worktree
+roles. A mount directory left behind by an absent drive appears as missing
+in the readiness report.
+
+Fleet memory reporting covers registered work hosts regardless of checkout
+placement. Hosts without a usable capacity probe appear as unavailable in
+the findings check.
+
+The Codex readiness commit probe creates its disposable source and linked
+checkout inside the managed project runs directory on a configured host.
+
+A native Windows host profile uses fixed drive roots such as `D:/` in
+`[[drives]]`. Generated worktree mount lists use semicolons and retain the
+configured drive order. Profile generation selects the initial Cargo target
+and supplies `TEMP` and `TMP` for the selected temporary drive.
+
+For a native Windows work root, prepare `plangraph/worktrees` on each
+eligible fixed drive. The resolver checks that the volume is writable and
+the checkout root stays on that drive. `plangraph work-root` prints a path
+in the native spelling accepted by Git.
+
+The PR conflict probe uses the shared cleanup policy before creating a
+disposable checkout. Its checkout removal is recorded in the cleanup
+journal. A refused cleanup retains the registered checkout.
+
+Native readiness records saved with `--registry` and `--state` retain the
+host profile's drive drift findings. Placement reads the readiness result
+independently, so an eligible fallback drive can still serve the host.
+
+Under disk pressure, a displaced Cargo pool slot remains protected when a
+live process names it as its Cargo target. The pressure pass can reclaim
+an idle sibling in the same pool.
+
+On hosts with a configured work root, PR conflict-probe checkouts use the
+repository's managed `review` directory.

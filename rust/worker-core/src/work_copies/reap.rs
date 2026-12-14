@@ -1,0 +1,197 @@
+//! Scheduled cleanup of terminal disposable clones and per-project storage accounting.
+
+use super::{local_host, CopyState, Registry, WorkCopy};
+use crate::{
+    cleanup_policy,
+    disk_hygiene::Report,
+    git::git,
+    work_disks::{self, CheckoutKind},
+    workspace_launch::git_worktree_path,
+};
+use serde::Serialize;
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+#[derive(Debug, Serialize)]
+pub struct ProjectUsage {
+    pub host: String,
+    pub project: String,
+    pub copies: u64,
+    pub bytes: u64,
+}
+
+/// Return per-project usage for all registered hosts, including copies retained for inspection.
+pub fn project_usage(rows: &[WorkCopy]) -> Vec<ProjectUsage> {
+    let mut totals = BTreeMap::<_, (u64, u64)>::new();
+    for row in rows.iter().filter(|row| row.present) {
+        let total = totals.entry((&row.host, &row.project)).or_default();
+        total.0 += 1;
+        total.1 = total.1.saturating_add(row.size_bytes);
+    }
+    totals
+        .into_iter()
+        .map(|((host, project), (copies, bytes))| ProjectUsage {
+            host: host.clone(),
+            project: project.clone(),
+            copies,
+            bytes,
+        })
+        .collect()
+}
+
+/// Reconcile the local drives and reclaim terminal clones within the hygiene budget.
+pub fn reap_disposable(
+    state: Option<&Path>,
+    end: Instant,
+    apply: bool,
+    can_remove: impl Fn(&Path) -> io::Result<bool>,
+) -> io::Result<Report> {
+    let mut report = Report {
+        dry_run: !apply,
+        ..Report::default()
+    };
+    let Some(mut registry) = Registry::configured()? else {
+        return Ok(report);
+    };
+    let host = local_host()?;
+    let roots: Vec<_> = work_disks::configured_roots()
+        .filter_map(|root| root.canonicalize().ok())
+        .map(|root| git_worktree_path(&root))
+        .collect();
+    if roots.is_empty() {
+        return Ok(report);
+    }
+    let rows = registry.local_copies(&host)?;
+    for row in rows
+        .iter()
+        .filter(|row| row.present && row.kind != CheckoutKind::Runs)
+    {
+        if Instant::now() >= end {
+            report
+                .skipped
+                .push("work-copy reaper budget exhausted".into());
+            break;
+        }
+        let result = verify_disposable(row, &roots).and_then(|()| {
+            if apply {
+                registry.reap_ended(&host, &row.path, |fresh| {
+                    verify_disposable(fresh, &roots)?;
+                    if Instant::now() >= end || !can_remove(&fresh.path)? {
+                        return Err(io::Error::other(
+                            "cleanup budget or process inventory protects checkout",
+                        ));
+                    }
+                    cleanup_policy::remove(
+                        &fresh.path,
+                        fresh.repository.as_deref(),
+                        state,
+                        "ended-disposable-work-copy",
+                        || delete_clone(&fresh.path),
+                    )
+                })?;
+                report.freed_bytes = report.freed_bytes.saturating_add(row.size_bytes);
+            }
+            Ok(())
+        });
+        match result {
+            Ok(()) => report.actions.push(format!(
+                "{} {} bytes={}",
+                if apply { "removed" } else { "would-remove" },
+                row.path.display(),
+                row.size_bytes,
+            )),
+            Err(error) => report
+                .skipped
+                .push(format!("{}: {error}", row.path.display())),
+        }
+    }
+    for usage in project_usage(&if apply {
+        registry.local_copies(&host)?
+    } else {
+        rows
+    }) {
+        report.actions.push(format!(
+            "work-copy-usage {}",
+            serde_json::to_string(&usage)?
+        ));
+    }
+    Ok(report)
+}
+
+/// Require a terminal managed clone with no unique commits or working changes.
+fn verify_disposable(row: &WorkCopy, roots: &[PathBuf]) -> io::Result<()> {
+    if row.state == CopyState::Live {
+        return Err(io::Error::other("checkout is still live"));
+    }
+    if !matches!(row.state, CopyState::Ended | CopyState::Merged) || row.kind == CheckoutKind::Runs
+    {
+        return Err(io::Error::other("checkout has no verified end state"));
+    }
+    let path = &row.path;
+    let canonical = git_worktree_path(&path.canonicalize()?);
+    if &canonical != path
+        || !path.join(".git").symlink_metadata()?.is_dir()
+        || !roots.iter().any(|root| {
+            work_disks::project_root(root, &row.project, row.kind)
+                .is_ok_and(|parent| path.parent() == Some(parent.as_path()))
+        })
+    {
+        return Err(io::Error::other(
+            "checkout does not match the managed clone identity",
+        ));
+    }
+    let repo = row
+        .repository
+        .as_deref()
+        .ok_or_else(|| io::Error::other("checkout source unknown"))?;
+    if git_worktree_path(&repo.canonicalize()?) == canonical {
+        return Err(io::Error::other("checkout is the source repository"));
+    }
+    cleanup_policy::Policy::load()?.check(path, Some(repo))?;
+    #[cfg(target_os = "linux")]
+    crate::reap_journal::check_mounts(path)?;
+    let base = row
+        .creation_head
+        .as_deref()
+        .ok_or_else(|| io::Error::other("checkout creation head unknown"))?;
+    crate::git::check_rev(base).map_err(io::Error::other)?;
+    let unique = git(
+        path,
+        &[
+            "--no-replace-objects",
+            "rev-list",
+            "--max-count=1",
+            "HEAD",
+            "--branches",
+            "--tags",
+            "--not",
+            base,
+        ],
+    )
+    .map_err(io::Error::other)?;
+    if !unique.is_empty() {
+        return Err(io::Error::other("checkout contains unpushed commits"));
+    }
+    if !git(path, &["status", "--porcelain=v1", "--untracked-files=all"])
+        .map_err(io::Error::other)?
+        .is_empty()
+    {
+        return Err(io::Error::other("checkout has working changes"));
+    }
+    Ok(())
+}
+
+/// Remove a clone owned by this operation.
+pub(super) fn delete_clone(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    super::restore_managed_cache_acl(path)?;
+    fs::remove_dir_all(path)
+}
+
+#[cfg(test)]
+#[path = "reap_tests.rs"]
+mod tests;

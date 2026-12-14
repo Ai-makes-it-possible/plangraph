@@ -11,13 +11,20 @@ pub(crate) fn hook_with_group(
     args: Args,
     leg: Value,
     attempt: u32,
-    checkout: Option<tempfile::TempDir>,
+    checkout: Option<pg_worker_core::work_copies::Disposable>,
     allow_shas: BTreeSet<String>,
     group: Option<(usize, usize, Vec<String>)>,
     mut followup: Option<crate::seat_fallback::Followup>,
 ) -> FinishHook {
     FinishHook::new(move |record, status| {
-        let _checkout = checkout;
+        let _checkout = if record.get("survivors").is_some() {
+            if let Some(checkout) = checkout {
+                checkout.retain();
+            }
+            None
+        } else {
+            checkout
+        };
         let quota = if record.get("role") == Some(&json!("review")) {
             pg_worker_core::run::review_quota::reason(
                 record
@@ -371,7 +378,18 @@ fn advance(
         metadata["review_base"] = Value::Null;
     }
     let pre_isolate_cwd = launch.cwd.clone();
-    let checkout = crate::cli_review::isolate(&mut launch, &leg, metadata["head_sha"].as_str())?;
+    let item_keys: Vec<_> = args["card"]["item_key"]
+        .as_str()
+        .map(str::to_owned)
+        .into_iter()
+        .collect();
+    let checkout = crate::cli_review::isolate(
+        &mut launch,
+        &leg,
+        metadata["head_sha"].as_str(),
+        Some(run_id),
+        &item_keys,
+    )?;
     metadata["review_checkout"] = if checkout.is_some() {
         json!(launch.cwd)
     } else {
@@ -381,7 +399,9 @@ fn advance(
         requested: args["card"].get("expected_test"),
         previous: Some(&value),
         head: metadata["head_sha"].as_str(),
-        checkout: checkout.as_ref().map(tempfile::TempDir::path),
+        checkout: checkout
+            .as_ref()
+            .map(pg_worker_core::work_copies::Disposable::path),
         dry_run: false,
     }
     .admit()?;

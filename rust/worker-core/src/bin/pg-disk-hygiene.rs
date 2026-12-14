@@ -129,9 +129,11 @@ fn execute_with(
         report.summary.skipped.push(format!("{name}: {reason}"));
         report.keep_boundary(row.mount.clone(), "root_unavailable");
     }
+    let mut managed = Vec::new();
     for mount in mounts {
         let root = work_disks::worktree_root(&mount);
         if work_disks::mounted_space(&mount).is_ok() {
+            managed.push(root.clone());
             roots.push(root);
         } else {
             report.keep_boundary(root, "root_unavailable");
@@ -332,26 +334,37 @@ fn execute_with(
         }
     }
     if usable.get() && (budget.clock)() < end {
-        let maintenance = disk_hygiene::sweep_finished_runs(
+        let (maintenance, freed) = disk_hygiene::sweep_finished_runs_in(
             state,
             &pins,
             SystemTime::now(),
             end,
             apply,
             inventory,
+            &managed,
         )?;
         if maintenance.freed_bytes != 0 {
-            use std::os::unix::fs::MetadataExt;
-            if let Some(device) = report
-                .devices
-                .get_mut(&state.join("runs").metadata()?.dev())
-            {
-                device.freed_bytes = device.freed_bytes.saturating_add(maintenance.freed_bytes);
+            for (id, bytes) in freed {
+                if let Some(device) = report.devices.get_mut(&id) {
+                    device.freed_bytes = device.freed_bytes.saturating_add(bytes);
+                }
             }
             report.sample_devices(free);
         }
         report.summary.actions.extend(maintenance.actions);
         report.summary.skipped.extend(maintenance.skipped);
+    }
+    if usable.get() && (budget.clock)() < end {
+        let copies =
+            pg_worker_core::work_copies::reap_disposable(Some(state), end, apply, |path| {
+                Ok(!inventory(end)?.blocks(path))
+            })?;
+        report.summary.freed_bytes = report
+            .summary
+            .freed_bytes
+            .saturating_add(copies.freed_bytes);
+        report.summary.actions.extend(copies.actions);
+        report.summary.skipped.extend(copies.skipped);
     }
     report.sync_timing(budget);
     let unreadable_own_processes = unreadable_own_processes.get();
@@ -430,7 +443,16 @@ fn run() -> io::Result<()> {
         .map_or(Ok(()), |error| Err(io::Error::other(error)))
 }
 fn main() -> std::process::ExitCode {
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    fn run() -> std::io::Result<()> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
+        let apply = std::env::args().any(|arg| arg == "--apply");
+        let report =
+            pg_worker_core::work_copies::reap_disposable(None, deadline, apply, |_| Ok(true))?;
+        println!("{}", serde_json::to_string(&report)?);
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     fn run() -> std::io::Result<()> {
         Err(std::io::Error::other("disk hygiene requires Linux"))
     }

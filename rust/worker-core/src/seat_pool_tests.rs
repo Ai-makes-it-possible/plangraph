@@ -324,3 +324,22 @@ fn seat_creation_waits_for_the_reaper_lock() {
         assert!(tree.exists());
     });
 }
+
+#[test]
+fn protected_review_seat_keeps_its_untracked_data_on_reuse() {
+    let mut f = Fixture::new();
+    let proof = seat(&mut f);
+    let artifact = proof.checkout.join("fixture-artifact");
+    fs::write(&artifact, "keep").unwrap();
+    let project = crate::cleanup_policy::fixture_protected_project();
+    let remote = format!("https://example.invalid/fixture/{project}.git");
+    git(
+        Path::new(&f.repo.root),
+        &["remote", "set-url", "origin", &remote],
+    )
+    .unwrap();
+    f.repo.remote = remote;
+    let result = prepare_seat(&f.repo, &workspace(&f), &f.state, "run", 1);
+    assert!(result.is_err());
+    assert_eq!(fs::read_to_string(artifact).unwrap(), "keep");
+}

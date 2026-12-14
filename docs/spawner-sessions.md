@@ -146,3 +146,6 @@ The numbered-session resume checks the command's permission mode, model,
 effort, MCP config, settings path and context caps against its launch record.
 Older records may lack some fields. The resume still requires the launcher
 flags and checks every available recorded setting.
+
+Plain writer briefs include `TEST_AND_BUILD_HOST` when the fleet session
+command starts or resumes a writer. The label comes from the execution host.

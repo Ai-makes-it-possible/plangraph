@@ -236,3 +236,136 @@ fn every_checked_in_profile_passes_the_schema() {
         "configuration/hosts holds at least the example profile"
     );
 }
+
+#[test]
+fn generated_environment_carries_drive_policy_for_runtime_placement() {
+    let p = profile("ordered");
+    let table = [];
+    let env = p.env("/fixture/home", 0, &free(&table));
+    assert_eq!(
+        env.get("PLANGRAPH_BUILD_DRIVE_POLICY").map(String::as_str),
+        Some("ordered:50:50")
+    );
+}
+
+#[test]
+fn persisted_mount_order_and_floors_apply_to_runtime_disk_selection() {
+    use crate::{disk_runtime::DiskSpace, work_disks};
+    use std::{ffi::OsStr, path::Path};
+
+    let p = profile("ordered");
+    let env = p.env("/fixture/home", 0, &free(&[]));
+    let probe = |free_a| {
+        move |path: &Path| {
+            let free = if path == Path::new("/mnt/a") {
+                free_a
+            } else {
+                90
+            };
+            Ok(DiskSpace {
+                total: 100 << 30,
+                free: free << 30,
+            })
+        }
+    };
+    let selected = |free_a| {
+        work_disks::worktree_disk_with_policy(
+            Some(OsStr::new("/mnt/a:/mnt/b")),
+            None,
+            env.get("PLANGRAPH_BUILD_DRIVE_POLICY").map(OsStr::new),
+            probe(free_a),
+        )
+        .unwrap()
+        .unwrap()
+        .0
+    };
+    assert_eq!(selected(50), Path::new("/mnt/a/plangraph/worktrees"));
+    assert_eq!(selected(49), Path::new("/mnt/b/plangraph/worktrees"));
+}
+
+#[test]
+fn explicit_drive_floors_do_not_inherit_the_legacy_percentage_default() {
+    use crate::{disk_runtime::DiskSpace, work_disks};
+    use std::ffi::OsStr;
+    let mounts = std::env::join_paths(["/preferred", "/fallback"]).unwrap();
+    let probe = |path: &Path| {
+        Ok(DiskSpace {
+            free: if path.ends_with("preferred") {
+                8 << 30
+            } else {
+                50 << 30
+            },
+            total: 100 << 30,
+        })
+    };
+    let selected = |percent| {
+        work_disks::worktree_disk_with_policy(
+            Some(&mounts),
+            percent,
+            Some(OsStr::new("ordered:8:8")),
+            probe,
+        )
+        .unwrap()
+        .unwrap()
+        .0
+    };
+    assert!(selected(None).starts_with("/preferred"));
+    assert!(selected(Some(OsStr::new("10"))).starts_with("/fallback"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_unmounted_build_drive_is_not_sampled_as_the_parent_filesystem() {
+    let fixture = tempfile::tempdir().unwrap();
+    let mount = fixture.path().join("mount-stub");
+    std::fs::create_dir(&mount).unwrap();
+    let p = HostProfile::parse(&format!(
+        "host = \"fixture-worker\"\n[[drives]]\npath = {:?}\nroles = [\"build\"]\norder = 1\n",
+        mount.to_str().unwrap(),
+    ))
+    .unwrap();
+    let drives = p.drift(&|drive| drive.local_free_gb(fixture.path()));
+    assert_eq!(drives.len(), 1);
+    assert!(matches!(&drives[0], Drift::Missing(path) if Path::new(path) == mount));
+}
+
+#[test]
+fn native_drive_profiles_keep_the_drive_letter_and_order_in_generated_paths() {
+    let profile = HostProfile::parse(
+        r#"
+host = "fixture-worker"
+[selection]
+worktree = "ordered"
+build = "ordered"
+tmp = "ordered"
+[[drives]]
+path = 'd:\'
+roles = ["worktree", "build", "tmp"]
+order = 1
+min_free_gb = 10
+ssd = true
+[[drives]]
+path = "G:/"
+roles = ["worktree", "build"]
+order = 2
+min_free_gb = 50
+"#,
+    )
+    .unwrap();
+    let generated = profile.env("C:/fixture/state", 0, &|drive| {
+        Some(if drive.order == 1 { 20 } else { 60 })
+    });
+    assert_eq!(generated[crate::work_disks::WORKTREE_MOUNTS], "D:/;G:/");
+    assert_eq!(generated[WORKTREE_POLICY], "ordered:10:50");
+    assert_eq!(
+        generated["PLANGRAPH_CARGO_TARGET_DIR"],
+        "D:/plangraph/cargo-target"
+    );
+    assert!(!generated.contains_key(crate::cargo_build_target::BUILD_MOUNTS));
+    assert_eq!(generated["TEMP"], "D:/plangraph/tmp");
+    assert_eq!(generated["TMP"], "D:/plangraph/tmp");
+    assert_eq!(
+        HostProfile::repo_of_origin(r"D:\repos\Example.Project.git"),
+        Some("Example.Project")
+    );
+}

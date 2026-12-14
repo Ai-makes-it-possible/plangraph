@@ -11,7 +11,7 @@ use crate::fast_check_dispatch::{
 };
 use pg_worker_core::host_command;
 use pg_worker_core::host_probe::{self, HostProbe};
-use pg_worker_core::hosts::HostRegistry;
+use pg_worker_core::hosts::{HostEntry, HostRegistry};
 use std::io::Write;
 use std::path::Path;
 use std::process::Command;
@@ -79,22 +79,25 @@ fn read_probe(mut command: Command, timeout: Duration, cutoff: Instant) -> Optio
     serde_json::from_slice(&bytes).ok()
 }
 
+/// Use the same local or routed capacity probe for placement and fleet findings.
+fn probe_capacity(host: &Candidate, cutoff: Instant) -> Option<HostProbe> {
+    let probe = match &host.route {
+        None => host_probe::probe(&host.name).ok()?,
+        Some(_) => {
+            let probe = words(&["pg-spawnd", "probe", "--json", "--host-id", &host.name]);
+            read_probe(
+                remote_command(host, &probe, false).ok()?,
+                PROBE_TIMEOUT,
+                cutoff,
+            )?
+        }
+    };
+    (probe.host_id == host.name).then_some(probe)
+}
+
 impl Fleet for Machines {
     fn sample(&self, host: &Candidate, cutoff: Instant) -> Option<Sample> {
-        let probe: HostProbe = match &host.route {
-            None => host_probe::probe(&self.local).ok()?,
-            Some(_) => {
-                let probe = words(&["pg-spawnd", "probe", "--json", "--host-id", &host.name]);
-                read_probe(
-                    remote_command(host, &probe, false).ok()?,
-                    PROBE_TIMEOUT,
-                    cutoff,
-                )?
-            }
-        };
-        if probe.host_id != host.name {
-            return None;
-        }
+        let probe = probe_capacity(host, cutoff)?;
         let unavailable = self.writer_state.as_ref().and_then(|state| {
             if host.route.is_some() {
                 if let Some(reason) =
@@ -183,7 +186,23 @@ pub(super) fn check_capacity(checkout: &Path) -> Result<(), String> {
     disk(&target.primary)
 }
 
-/// Resolve eligible checkouts with their SSH route and configured WSL guest PATH.
+/// Resolve a registered host's probe and command route with its configured WSL guest PATH.
+fn candidate(host: &HostEntry, local: &str, cwd: String) -> Option<Candidate> {
+    Some(Candidate {
+        name: host.id.clone(),
+        route: if host.id == local {
+            None
+        } else {
+            Some(host.ssh_route()?)
+        },
+        wsl_distro: host.wsl_distro.clone(),
+        wsl_path: host.env.get("PATH").cloned(),
+        cwd,
+        mem_floor_mb: host.caps.mem_floor_mb,
+    })
+}
+
+/// Resolve eligible hosts carrying the dispatch repository.
 fn candidates(
     registry: &HostRegistry,
     repo: &str,
@@ -194,21 +213,7 @@ fn candidates(
         .hosts
         .iter()
         .filter(|h| !h.inventory_only() && (only.is_empty() || only.contains(&h.id)))
-        .filter_map(|h| {
-            let route = if h.id == me {
-                None
-            } else {
-                Some(h.ssh_route()?)
-            };
-            Some(Candidate {
-                name: h.id.clone(),
-                route,
-                wsl_distro: h.wsl_distro.clone(),
-                wsl_path: h.env.get("PATH").cloned(),
-                cwd: h.repo(repo)?.root.clone(),
-                mem_floor_mb: h.caps.mem_floor_mb,
-            })
-        })
+        .filter_map(|h| candidate(h, &me, h.repo(repo)?.root.clone()))
         .collect();
     if found.is_empty() {
         return Err(format!("no registry host carries repo {repo}"));
@@ -345,3 +350,36 @@ fn verdict_error(verdict: Verdict, code: i32) -> String {
 #[cfg(test)]
 #[path = "fast_check_fleet_tests.rs"]
 mod tests;
+
+/// Read the capacity of configured fleet hosts with one shared deadline.
+pub(crate) fn registry_capacity(
+    registry: &HostRegistry,
+) -> Result<Vec<(String, Option<HostProbe>)>, String> {
+    let local = &registry.self_host().id;
+    let hosts: Vec<_> = registry
+        .hosts
+        .iter()
+        .filter(|host| !host.inventory_only())
+        .collect();
+    if hosts.is_empty() {
+        return Err("registry has no work hosts to sample".into());
+    }
+    let cutoff = Instant::now() + PROBE_TIMEOUT;
+    Ok(std::thread::scope(|scope| {
+        let reads: Vec<_> = hosts
+            .iter()
+            .map(|host| {
+                candidate(host, local, String::new())
+                    .map(|route| scope.spawn(move || probe_capacity(&route, cutoff)))
+            })
+            .collect();
+        hosts
+            .iter()
+            .zip(reads)
+            .map(|(host, task)| {
+                let sample = task.and_then(|task| task.join().ok().flatten());
+                (host.id.clone(), sample)
+            })
+            .collect()
+    }))
+}

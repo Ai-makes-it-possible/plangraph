@@ -455,7 +455,7 @@ fn local(
 fn read_writer_prompt(path: &Path) -> io::Result<String> {
     let text = read_text(path)?;
     match crate::batch_writer_brief::render(&text).map_err(io::Error::other)? {
-        Cow::Borrowed(_) => Ok(text),
+        Cow::Borrowed(_) => external_run::plain_writer_prompt(&text, &std::env::current_dir()?),
         Cow::Owned(brief) => Ok(compose_batch(&brief)),
     }
 }

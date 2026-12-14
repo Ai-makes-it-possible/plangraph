@@ -387,3 +387,7 @@ fn an_unknown_host_is_named_and_exits_2() {
         String::from_utf8_lossy(&out.stderr).contains("host nowhere is not in the host registry")
     );
 }
+
+#[cfg(target_os = "linux")]
+#[path = "work_root.rs"]
+mod work_root;

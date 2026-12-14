@@ -199,6 +199,30 @@ pub(crate) fn stage(
     ))
 }
 
+/// Verify object bytes for the published checkout within the remaining hygiene budget.
+pub(crate) fn verify_restore_objects(
+    repo: &Path,
+    head: &str,
+    deadline: Option<std::time::Instant>,
+) -> io::Result<()> {
+    crate::host_command::output_before(
+        crate::workspace_resolver::git_command(repo).args([
+            "--no-replace-objects",
+            "fsck",
+            "--full",
+            "--no-reflogs",
+            "--no-dangling",
+            "--no-progress",
+            "--",
+            head,
+        ]),
+        Duration::from_secs(30),
+        deadline,
+    )
+    .map(drop)
+    .map_err(|error| io::Error::other(format!("restore integrity unavailable: {error}")))
+}
+
 pub(crate) fn delete(
     state: &Path,
     slot: &Path,
