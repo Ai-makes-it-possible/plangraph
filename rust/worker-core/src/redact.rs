@@ -143,6 +143,25 @@ fn redact_inner(text: &str, mode: Mode, allow_shas: &BTreeSet<String>) -> String
         .into_owned()
 }
 
+/// Detect structured secrets, delegating ambiguous assignments to the caller.
+pub fn contains_structured_secret(
+    text: &str,
+    assignment: impl Fn(&str, &str, &str) -> bool,
+) -> bool {
+    let rules = patterns();
+    rules[..3]
+        .iter()
+        .chain(&rules[5..8])
+        .any(|rule| rule.is_match(text))
+        || super::redact_wrapped::redact_wrapped(text) != text
+        || super::redact_wrapped::redact_bearer_wrapped(text) != text
+        || super::redact_tokens::redact_url_userinfo(text) != text
+        || rules[3..5].iter().any(|rule| {
+            rule.captures_iter(text)
+                .any(|m| assignment(&m[1], m[3].trim(), &m[4]))
+        })
+}
+
 /// Cap `s` to its last `max_bytes` bytes, keeping the END and cutting on a
 /// `char` boundary. The final, defensive step of every tail that reaches
 /// workflow history.

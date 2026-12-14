@@ -24,6 +24,41 @@ fn oversight(home: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
+/// Exercise repository resolution, the GitHub request, and distinct inbox findings.
+#[cfg(unix)]
+#[test]
+fn ci_variables_records_every_missing_name_in_the_inbox() {
+    use pg_worker_core::executable_test_support::write_private_executable;
+
+    let home = tempfile::tempdir().unwrap();
+    write_private_executable(
+        home.path().join("git"),
+        "#!/bin/sh\n[ \"$#:$*\" = '3:remote get-url origin' ] || exit 1\necho https://example.test/team/repo.git",
+    );
+    write_private_executable(
+        home.path().join("gh"),
+        "#!/bin/sh\n[ \"$#:$*\" = '6:variable list --repo team/repo --json name' ] || exit 1\necho '[]'",
+    );
+    let run = oversight_command(home.path())
+        .env("PATH", home.path())
+        .env("PLANGRAPH_HOST_NAME", "fixture")
+        .args(["run", "--check", "ci.variables"])
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    let stdout = String::from_utf8(run.stdout).unwrap();
+    assert!(stdout.contains("blind=0"), "{stdout}");
+    let output = oversight(home.path(), &["inbox", "--role", "overseer", "--json"]);
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(output.lines().last().unwrap()).unwrap();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    for name in ["LAND_CREATOR_ID", "CI_SELF_HOSTED", "CI_SELF_HOSTED_WIN"] {
+        let key = format!("ci.variables:fixture:{name}");
+        let row = rows.iter().find(|row| row["key"] == key).unwrap();
+        assert_eq!(row["evidence"]["variable"], name);
+    }
+}
+
 #[test]
 fn due_check_uses_deploy_roles_with_environment_precedence() {
     for (env_role, file_role, matches) in [

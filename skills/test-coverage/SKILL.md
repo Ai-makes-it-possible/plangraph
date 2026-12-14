@@ -96,3 +96,11 @@ recorded context supports it.
 Read the project's selector command, required guard set, authorized suite command,
 coverage target and measurement scope, and protected paths before running checks.
 Use its resource budgets, artifact locations, and cleanup rules.
+
+<!-- end general skill -->
+
+### Plangraph
+
+Use [the test guide](../../docs/TESTING.md) for affected selection and CI, the
+[batch writer checks](../batch-writer/SKILL.md) for the required writer guards,
+and [Rust build rules](../rust-builds/SKILL.md) for local build limits and targets.

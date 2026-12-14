@@ -204,3 +204,84 @@ fn a_directory_without_transcripts_waits_for_its_project_map_entry() {
     assert_eq!(mapped.counts.verified, 1);
     assert_eq!(m.recall("lost").unwrap().saved.len(), 1);
 }
+
+#[test]
+fn scanner_retries_secret_refusals_from_previous_policy() {
+    let f = fixture(true);
+    let name = "writers-from-main-beat-successor-20261212.md";
+    let bytes = mem("TOKEN_BUDGET=bounded for the first turn");
+    fs::remove_file(f.memory_dir.join("a.md")).unwrap();
+    fs::write(f.memory_dir.join(name), &bytes).unwrap();
+    let dir = f
+        .memory_dir
+        .parent()
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap();
+    let key = format!("{dir}:{name}");
+    let blocked = serde_json::json!({
+        key.clone(): {"hash": content_hash(bytes.as_bytes()), "reason": "RefusedSecret",
+                      "attempts": MAX_ATTEMPTS, "project": "plangraph"}
+    });
+    write_json_atomic(&f.cfg.state.join("blocked.json"), &blocked).unwrap();
+    let mut m = Memory::new(MockTransport::default());
+    let manifest = ran(run(&mut m, &caps(), &f.cfg, clock()).unwrap());
+    assert_eq!(manifest.counts.verified, 1);
+    let state = State::load(&f.cfg.state).unwrap();
+    assert!(state.blocked.is_empty());
+    assert!(state.checkpoint.contains_key(&key));
+}
+
+#[test]
+fn cross_host_canary_only_recalls_verified_files_and_replays_without_duplicates() {
+    let f = fixture(true);
+    let mut scanner = Memory::new(MockTransport::default());
+    let initial = ran(run(&mut scanner, &caps(), &f.cfg, clock()).unwrap());
+    assert_eq!(initial.counts.verified, 1);
+
+    let mut reader = Memory::new(std::mem::take(&mut scanner.transport));
+    let first = reader.recall("plangraph").unwrap();
+    assert_eq!(first.saved[0].slug, "a");
+    assert!(!first.graph_commit.is_empty());
+    scanner.transport = std::mem::take(&mut reader.transport);
+
+    fs::write(
+        f.memory_dir.join("later.md"),
+        mem("Keep receipts after replay."),
+    )
+    .unwrap();
+    scanner.transport.outage = true;
+    let failed_scan = ran(run(&mut scanner, &caps(), &f.cfg, clock()).unwrap());
+    assert_eq!(failed_scan.exit_code(), 1);
+    assert_eq!(failed_scan.counts.retained_blocked, 1);
+    scanner.transport.outage = false;
+
+    reader.transport = std::mem::take(&mut scanner.transport);
+    assert!(reader
+        .recall("plangraph")
+        .unwrap()
+        .saved
+        .iter()
+        .all(|fact| fact.slug != "later"));
+    scanner.transport = std::mem::take(&mut reader.transport);
+
+    let recovered = ran(run(&mut scanner, &caps(), &f.cfg, clock()).unwrap());
+    assert_eq!(recovered.counts.verified, 1);
+    let writes = scanner.transport.writes;
+    let edges = scanner.transport.edges.len();
+    let replay = ran(run(&mut scanner, &caps(), &f.cfg, clock()).unwrap());
+    assert_eq!(replay.counts.inputs, 0);
+    assert_eq!(scanner.transport.writes, writes);
+    assert_eq!(scanner.transport.edges.len(), edges);
+    assert!(State::load(&f.cfg.state).unwrap().blocked.is_empty());
+
+    reader.transport = scanner.transport;
+    assert!(reader
+        .recall("plangraph")
+        .unwrap()
+        .saved
+        .iter()
+        .any(|fact| fact.slug == "later"));
+}

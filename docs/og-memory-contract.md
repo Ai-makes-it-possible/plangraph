@@ -325,6 +325,45 @@ node MemorySavedState {
 }
 ```
 
+## Local CLI configuration and recall
+
+The interactive CLI reads `og-memory.env` under `${XDG_CONFIG_HOME:-$HOME/.config}/plangraph`.
+Use `OG_MEMORY_BASE_URL` for the full graph route and `OG_MEMORY_TOKEN_FILE` for
+the path of the protected credential file. Process settings override file settings.
+The CLI reads the file as assignments.
+
+By default, `og-memory recall` limits each output section and reports how many
+records were omitted. Narrow the recall with `--query`, or pass `--full true` to
+print all records returned by the transport. `--history true` includes superseded
+versions.
+
+Memory validation refuses recognizable credentials and high-entropy unlabeled
+tokens. Operational paths, keeper keys, slugs and ordinary configuration prose
+can be stored. The scanner rechecks old secret refusals under the current policy
+with a fresh retry budget. It continues to advance checkpoints only after verification.
+
+## Writer graph
+
+The launcher uses `brief` and `submit` against the `plangraph-writers` graph.
+Provision the MemoryRecord and MemorySavedState schema and a token whose server
+permissions are limited to that graph. Set `OG_MEMORY_WRITER_BASE_URL`,
+`OG_MEMORY_WRITER_TOKEN_FILE` and `OG_MEMORY_WRITER_PRIVATE_TERMS_FILE` in
+`og-memory-writer.env` in the per-user Plangraph config directory. The terms
+file lists private project slugs, paths, and host names (one literal per line,
+case-insensitive). Keep the private graph credential, outage copy, and unsynced inputs in the attended
+account. Keep the terms file accessible to the launcher or operator account only. Writer graph operations
+accept the `plangraph` and `global` projects and reject configured private terms
+in every envelope field.
+
+For promotion, the operator recalls the public fact using writer graph access
+for the read, reviews the whole envelope and records the source graph commit,
+then submits the reviewed envelope with private graph access through
+`og-memory remember --scope project --project plangraph`. The same verified
+writer provides read-back in both graphs. Use global scope for a global fact.
+
+The startup brief checks Omnigraph health before recall. An explicit
+compatibility error goes to the [routing alert outbox](omnigraph/operations.md).
+
 ## Read-only outage copy
 
 On Linux hosts with `OG_MEMORY_BASE_URL` and `OG_MEMORY_TOKEN_FILE` configured in

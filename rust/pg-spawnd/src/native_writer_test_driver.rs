@@ -55,6 +55,8 @@ struct Fake {
     last_saved: serde_json::Value,
     turn_indexes: Vec<serde_json::Value>,
     slice_refusal: Option<&'static str>,
+    memory: Option<serde_json::Value>,
+    memory_brief: Option<String>,
 }
 impl Driver for Fake {
     fn round_state(&self) -> Option<&std::path::Path> {
@@ -115,6 +117,12 @@ impl Driver for Fake {
             .error());
         }
         Ok("same-session".into())
+    }
+    fn memory_brief(&self) -> Option<String> {
+        self.memory_brief.clone()
+    }
+    fn submit_memory(&self) -> Option<serde_json::Value> {
+        self.memory.clone()
     }
     fn head(&mut self) -> Result<String, String> {
         self.heads += 1;

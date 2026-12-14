@@ -204,3 +204,14 @@ fn completed_run_submits_its_envelope_file_through_the_cli() {
         "the file is never deleted"
     );
 }
+
+#[test]
+fn foreign_card_uses_only_the_global_public_scope() {
+    let mut request = args("implement");
+    request.get_mut("card").unwrap()["key"] = json!("fictional-workspace:ITEM");
+    let fake = Fake::new(Ok((0, BRIEF, "")));
+    let mut spec = launch(None);
+    inject(&request, &gemini(), &mut spec, true, &fake);
+    assert_eq!(fake.calls.borrow()[0][2], "global");
+    assert!(!spec.prompt.unwrap().contains("fictional-workspace"));
+}
