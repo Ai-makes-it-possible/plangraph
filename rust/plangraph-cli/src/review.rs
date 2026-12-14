@@ -52,6 +52,7 @@ pub struct SeatOutcome {
     pub reason: Option<String>,
     pub exit_code: i64,
     pub leg: String,
+    pub reviewer: Option<String>,
     pub family: String,
     pub harness: String,
     pub files_read: Option<String>,
@@ -485,8 +486,12 @@ pub fn format_approval(
     ];
     for s in outcomes {
         let v_str = s.verdict.map(SeatVerdict::as_str).unwrap_or("MISSING");
+        let reviewer = s
+            .reviewer
+            .as_deref()
+            .map_or_else(String::new, |name| format!(" reviewer={name}"));
         lines.push(format!(
-            "SEAT {}/{} run={} status={} exit={} leg={} family={} verdict={} test_gaming={} harness={} files_read={:?} paths={}",
+            "SEAT {}/{} run={} status={} exit={} leg={} family={} verdict={} test_gaming={} harness={} files_read={:?} paths={}{reviewer}",
             s.index,
             s.total,
             s.run_id,

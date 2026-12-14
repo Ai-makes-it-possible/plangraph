@@ -40,6 +40,7 @@ pub(super) fn defer(
     Ok((directory.join("late-review.txt"), expected_end))
 }
 
+/// Save the final evidence for a review seat that outlived the foreground wait.
 pub(super) fn finish(args: &[String]) -> Result<(), String> {
     let [state, head, id, expected_end] = args else {
         return Err("invalid seat completion request".into());
@@ -69,8 +70,11 @@ pub(super) fn finish(args: &[String]) -> Result<(), String> {
                     ("completed", 0, None) => "MISSING",
                     _ => "ERROR",
                 };
+                let reviewer = seat
+                    .reviewer
+                    .map_or_else(String::new, |name| format!("REVIEWER: {name}\n"));
                 let text = format!(
-                    "RUN: {id}\nHEAD: {head}\nSTATUS: {}\nVERDICT: {verdict}\n",
+                    "RUN: {id}\nHEAD: {head}\nSTATUS: {}\n{reviewer}VERDICT: {verdict}\n",
                     seat.status
                 );
                 return atomic_write_private(&dir.join("late-review.txt"), text.as_bytes())

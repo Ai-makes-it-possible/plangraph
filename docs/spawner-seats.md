@@ -79,6 +79,8 @@ fails verification before any checkout operation.
 Run `plangraph review inspect-run STATE RUN_ID` with the spawner state directory
 and a completed review run ID. It reads `runs/RUN_ID/record.json` and its saved
 `live.log`, then prints the chosen leg, harness, verdict, and finding lines as JSON.
+GPT reviews carry a `reviewer` field with the observed model ID or `codex` when
+the serving model is unknown. The route leg ID remains available for replay.
 Run the reader against an archived state directory to inspect a historical seat
 without contacting its provider.
 
