@@ -478,3 +478,9 @@ and `tmp` to `ordered` to use the first eligible configured drive.
 `plangraph host-profile env` generates the mount lists and their matching
 drive policies. Pre-create the worktree and Cargo pool roots on the mounted
 filesystems before installing the generated environment.
+
+Disk hygiene compares complete measurements of its configured directories in
+`disk-growth.json`. A device that gains more than 10 GiB per hour across
+those directories raises a growth alarm with the five directories that gained
+the most bytes, even when the disk is below the usage watermark. An incomplete
+pass keeps the previous sample.
