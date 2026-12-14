@@ -1,8 +1,13 @@
+#[path = "cargo_manifest.rs"]
+mod cargo_manifest;
+
+pub(super) use cargo_manifest::manifest_dir;
 use std::{env, path::Path, process::Command};
 
 /// Pick the checkout's venv or a system Python and replace inherited Python settings.
 pub fn command() -> Command {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let manifest = manifest_dir();
+    let root = manifest
         .ancestors()
         .find(|dir| dir.join("src/plangraph").is_dir())
         .expect("crate must belong to a plangraph checkout");
