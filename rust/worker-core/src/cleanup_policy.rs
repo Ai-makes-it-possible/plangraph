@@ -10,6 +10,12 @@ use std::{
 
 const DEFAULT_PROJECTS: &[&str] = &["basic-analysis", "basic_analysis"];
 
+/// The default project name for protection regression fixtures.
+#[cfg(test)]
+pub(crate) fn fixture_protected_project() -> &'static str {
+    DEFAULT_PROJECTS[0]
+}
+
 pub struct Policy {
     names: BTreeSet<String>,
     globs: Vec<ProtectedGlob>,

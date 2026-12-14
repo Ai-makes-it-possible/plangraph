@@ -511,3 +511,7 @@ from the readiness result so placement can use an eligible fallback drive.
 Dotted repository IDs use one lowercase project directory under the managed
 work root. Host profile checkout keys use the same repository ID grammar as
 the host registry.
+
+Reusing a pooled review seat checks the owning project's cleanup policy
+before a forced checkout or clean. A new seat populates its checkout with
+a regular detached checkout.
