@@ -7,6 +7,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 const OUTPUT_LIMIT: u64 = 1024 * 1024;
+const INPUT_LIMIT: u64 = 8 * 1024 * 1024;
 
 struct GuardOutput {
     code: i32,
@@ -30,10 +31,12 @@ fn state_dir() -> io::Result<PathBuf> {
     Ok(base.join("guard-outages"))
 }
 
+/// Execute a policy within its deadline and capture its bounded output.
 fn run(
     program: &OsString,
     args: &[OsString],
     timeout: Duration,
+    stdin: Option<File>,
 ) -> Result<GuardOutput, &'static str> {
     let stdout = tempfile::tempfile().map_err(|_| "capture unavailable")?;
     let stderr = tempfile::tempfile().map_err(|_| "capture unavailable")?;
@@ -48,6 +51,9 @@ fn run(
     } else {
         Command::new(guard)
     };
+    if let Some(stdin) = stdin {
+        command.stdin(stdin);
+    }
     let mut child = command
         .args(args)
         .env("PLANGRAPH_GUARD_FAIL_CLOSED", "1")
@@ -116,6 +122,37 @@ fn incident(path: &std::path::Path, guard: &str, reason: &str) -> io::Result<boo
     Ok(true)
 }
 
+/// Check the command-line process wait rule and replay the exact payload to the Bash guard.
+fn bash_input() -> Result<File, String> {
+    let mut payload = Vec::new();
+    io::stdin()
+        .take(INPUT_LIMIT + 1)
+        .read_to_end(&mut payload)
+        .map_err(|_| "bash-guard: could not read hook input".to_owned())?;
+    if payload.len() as u64 > INPUT_LIMIT {
+        return Err(format!("bash-guard: DENIED - hook input is larger than {INPUT_LIMIT} bytes; the guard fails closed."));
+    }
+    let refusal = serde_json::from_slice::<serde_json::Value>(&payload)
+        .ok()
+        .filter(|value| value["tool_name"] == "Bash")
+        .and_then(|value| {
+            value["tool_input"]["command"]
+                .as_str()
+                .and_then(pg_worker_core::turn_budget::process_wait_refusal)
+        });
+    if let Some(reason) = refusal {
+        return Err(reason.to_owned());
+    }
+    let capture = || -> io::Result<File> {
+        let mut file = tempfile::tempfile()?;
+        file.write_all(&payload)?;
+        file.rewind()?;
+        Ok(file)
+    };
+    capture().map_err(|_| "bash-guard: could not preserve hook input".to_owned())
+}
+
+/// Run the named guard and preserve its stdout, stderr and decision.
 fn run_hook() -> i32 {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let [guard, millis, program, args @ ..] = args.as_slice() else {
@@ -135,7 +172,18 @@ fn run_hook() -> i32 {
         return 2;
     };
     let marker = state_dir().map(|dir| dir.join(format!("{guard}.alert")));
-    let outcome = run(program, args, Duration::from_millis(millis));
+    let stdin = if guard == "bash" {
+        match bash_input() {
+            Ok(stdin) => Some(stdin),
+            Err(reason) => {
+                eprintln!("{reason}");
+                return 2;
+            }
+        }
+    } else {
+        None
+    };
+    let outcome = run(program, args, Duration::from_millis(millis), stdin);
     match outcome {
         Ok(GuardOutput {
             code,

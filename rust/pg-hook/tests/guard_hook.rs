@@ -19,6 +19,60 @@ fn run(root: &Path, guard: &str, script: &Path, millis: &str) -> Output {
         .unwrap()
 }
 
+/// The installed Bash guard rejects writer waits that scan full process command lines.
+#[test]
+fn full_command_line_waits_require_file_markers() {
+    use std::io::Write;
+    let state = tempfile::tempdir().unwrap();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/hooks/bash_guard.py");
+    let run = |command| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_guard-hook"))
+            .args(["bash", FINISH_MS])
+            .arg(&script)
+            .env("FLEET_STATE_DIR", state.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let payload = serde_json::json!({
+            "hook_event_name": "PreToolUse", "tool_name": "Bash",
+            "tool_input": {"command": command}
+        });
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(payload.to_string().as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    for command in [
+        "while pgrep -f '[c]odex exec'; do :; done",
+        "until test -s done.json; do env /usr/bin/pgrep --full 'writer'; echo pending; done",
+        "while true; do echo \"$(timeout 1 pgrep -af 'writer')\"; done",
+        "while true; do sh -c 'pgrep -f writer || echo done'; done",
+    ] {
+        let result = run(command);
+        assert_eq!(result.status.code(), Some(2), "{command}: {result:?}");
+        let message = String::from_utf8_lossy(&result.stderr);
+        assert!(message.contains("file marker"), "{command}: {message}");
+        assert!(
+            message.contains("plangraph wait files"),
+            "{command}: {message}"
+        );
+    }
+    for command in [
+        "plangraph wait files --result done.json --deadline 3600",
+        "until test -s done.json; do inotifywait -q -e close_write,moved_to .; done",
+        "pgrep -f writer",
+        "while true; do echo 'pgrep -f writer'; break; done",
+    ] {
+        let result = run(command);
+        assert!(result.status.success(), "{command}: {result:?}");
+    }
+}
+
 #[test]
 fn effective_settings_block_guard_outages_once_per_incident() {
     for (version, fixture) in [
