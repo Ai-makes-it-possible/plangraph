@@ -9,14 +9,51 @@ use std::process::{Command, Output, Stdio};
 const FINISH_MS: &str = "20000";
 const TIMEOUT_MS: &str = "250";
 
-fn run(root: &Path, guard: &str, script: &Path, millis: &str) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_guard-hook"))
+/// Run the live adapter against a guard with isolated incident state.
+fn guard_command(root: &Path, guard: &str, script: &Path, millis: &str) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_guard-hook"));
+    command
         .args([guard, millis])
         .arg(script)
-        .env("FLEET_STATE_DIR", root)
+        .env("FLEET_STATE_DIR", root);
+    command
+}
+
+/// Invoke a fixture guard that needs no event input.
+fn run(root: &Path, guard: &str, script: &Path, millis: &str) -> Output {
+    guard_command(root, guard, script, millis)
         .stdin(Stdio::null())
         .output()
         .unwrap()
+}
+
+/// A background CI wait passes through the same fail-closed hook as other Bash commands.
+#[test]
+fn worktree_guard_allows_background_ci_waits() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let script = root.join("tools/hooks/bash_guard.py");
+    let state = tempfile::tempdir().unwrap();
+    for command in [
+        "plangraph wait ci --pr 42 --deadline 120",
+        "gh run watch 42",
+        "plangraph wait ci --pr 42 --deadline 120 &",
+        "gh run watch 42 &",
+    ] {
+        let mut child = guard_command(state.path(), "bash", &script, FINISH_MS)
+            .current_dir(&root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let event = serde_json::json!({
+            "tool_name":"Bash", "cwd":root,
+            "tool_input":{"command":command,"run_in_background":true},
+        });
+        serde_json::to_writer(child.stdin.take().unwrap(), &event).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{command}: {output:?}");
+    }
 }
 
 /// The installed Bash guard rejects writer waits that scan full process command lines.
@@ -26,10 +63,7 @@ fn full_command_line_waits_require_file_markers() {
     let state = tempfile::tempdir().unwrap();
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/hooks/bash_guard.py");
     let run = |command| {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_guard-hook"))
-            .args(["bash", FINISH_MS])
-            .arg(&script)
-            .env("FLEET_STATE_DIR", state.path())
+        let mut child = guard_command(state.path(), "bash", &script, FINISH_MS)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

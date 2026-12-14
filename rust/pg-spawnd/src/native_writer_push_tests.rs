@@ -1,5 +1,28 @@
 use super::*;
 
+/// A seat verdict becomes head acceptance only when fast checks stamp that head.
+#[test]
+fn native_head_acceptance_requires_its_own_passing_stamp() {
+    let mut unstamped = Fake {
+        stamps: false,
+        stamped: vec!["another-head".into()],
+        ..fake()
+    };
+    let record = run(&mut unstamped, json!({}), "brief");
+    assert_eq!(record["reviews"][0]["verdict"], "needs-check");
+    assert!(record["reviews"][0]["head_acceptance"].is_null());
+    assert!(unstamped.pushed.is_empty());
+
+    let record = run(&mut fake(), json!({}), "brief");
+    let review = &record["reviews"][0];
+    assert_eq!(review["verdict"], "ACCEPT");
+    assert_eq!(
+        review["head_acceptance"]["fast_checks"],
+        record["fast_checks"]
+    );
+    assert_eq!(review["head_acceptance"]["head"], record["final_head"]);
+}
+
 /// Acceptance releases the writer slot and keeps the exact session and checkout for a fix.
 #[test]
 fn accepted_batch_releases_capacity_and_preserves_its_resume_identity() {

@@ -343,7 +343,9 @@ pub(super) fn writer_attempt(
             record.as_object_mut().unwrap().remove("check_fix_from");
             driver.gates().map_err(|error| (7, error))?;
             verify_round_head(driver, record, &session, &head)?;
-            record_head_acceptance(record, &head);
+            if driver.stamped(&head) {
+                record_head_acceptance(record, &head);
+            }
             driver.save(record).map_err(|error| (7, error))?;
             match push::accepted(driver, record, &head) {
                 Ok(()) => return Ok(0),

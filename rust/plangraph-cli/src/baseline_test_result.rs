@@ -54,6 +54,8 @@ pub(super) struct Observation {
     pub(super) exit_code: Option<i32>,
     pub(super) test_count: Option<u64>,
     pub(super) failed_test: Option<FailedTest>,
+    #[serde(default)]
+    pub(super) passed_original: bool,
 }
 
 impl Observation {
@@ -65,7 +67,20 @@ impl Observation {
             exit_code: None,
             test_count: None,
             failed_test: None,
+            passed_original: false,
         }
+    }
+
+    /// Retain a failing command's status and refuse a zero exit without evidence.
+    pub(super) fn capture_status(&self, argv: &[String]) -> Result<i32, String> {
+        let status = self.exit_code.unwrap_or(1);
+        if status == 0 && self.outcome != "passed" {
+            return Err(format!(
+                "{}: no completed passing tests for {argv:?}",
+                self.outcome
+            ));
+        }
+        Ok(status)
     }
 }
 
@@ -77,7 +92,8 @@ pub(super) fn classify<'a>(
 ) -> (&'static str, Option<&'a str>) {
     let reason = match candidate.outcome.as_str() {
         "failed" if candidate.failed_test == original.failed_test => match base.outcome.as_str() {
-            "passed" => return ("candidate_only", None),
+            "passed" if base.passed_original => return ("candidate_only", None),
+            "passed" => "base_test_not_observed",
             "failed" if base.failed_test == original.failed_test => return ("inherited", None),
             "failed" => "base_failed_differently",
             other => other,
@@ -88,13 +104,14 @@ pub(super) fn classify<'a>(
     ("inconclusive", Some(reason))
 }
 
-/// Parse completed libtest target summaries and bind a single failure to Cargo's target identity.
+/// Parse completed libtest summaries and bind the original test's result to its target.
 pub(super) fn parse(
     sha: &str,
     root: &Path,
     cwd: &Path,
     argv: &[String],
     output: &Output,
+    original: Option<&FailedTest>,
 ) -> Observation {
     let mut result = Observation::new(sha, "infrastructure_failed");
     result.exit_code = output.status.code();
@@ -112,14 +129,31 @@ pub(super) fn parse(
         return result;
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
+    if !output.status.success()
+        && stdout.lines().chain(stderr.lines()).any(|line| {
+            matches!(
+                line.trim(),
+                "PG_URL required" | "Error: \"PG_URL required\""
+            )
+        })
+    {
+        return result;
+    }
     let mut suites = Vec::new();
     let mut failed_name = None;
+    let mut passed_original = false;
     for line in stdout.lines() {
         if let Some(test) = line
             .strip_prefix("test ")
             .and_then(|line| line.strip_suffix(" ... FAILED"))
         {
             failed_name = Some(test);
+        }
+        if let Some(test) = line
+            .strip_prefix("test ")
+            .and_then(|line| line.strip_suffix(" ... ok"))
+        {
+            passed_original |= original.is_some_and(|expected| expected.test == test);
         }
         if let Some(summary) = line.strip_prefix("test result: ") {
             let Some((verdict, numbers)) = summary.split_once(". ") else {
@@ -139,7 +173,12 @@ pub(super) fn parse(
             else {
                 return result;
             };
-            suites.push((executed, counts[1], failed_name.take()));
+            suites.push((
+                executed,
+                counts[1],
+                failed_name.take(),
+                std::mem::take(&mut passed_original),
+            ));
         }
     }
     let total = suites.iter().map(|suite| suite.0).sum();
@@ -148,17 +187,29 @@ pub(super) fn parse(
     }
     result.test_count = Some(total);
     let failures: u64 = suites.iter().map(|suite| suite.1).sum();
+    let targets: Vec<_> = stderr
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("Running "))
+        .collect();
     if output.status.success() && failures == 0 {
         result.outcome = if total == 0 { "zero_tests" } else { "passed" }.into();
+        result.passed_original = targets.len() == suites.len()
+            && original.is_some_and(|expected| {
+                targets
+                    .iter()
+                    .zip(&suites)
+                    .any(|(target, (count, _, _, matched))| {
+                        *count > 0
+                            && *matched
+                            && test_identity(root, cwd, argv, target, &expected.test).as_ref()
+                                == Some(expected)
+                    })
+            });
     } else if output.status.code() == Some(101) && failures == 1 {
-        let targets: Vec<_> = stderr
-            .lines()
-            .filter_map(|line| line.trim().strip_prefix("Running "))
-            .collect();
         if targets.len() == suites.len() {
-            for (target, (_, failed, name)) in targets.into_iter().zip(&suites) {
+            for (target, (_, failed, name, _)) in targets.into_iter().zip(&suites) {
                 if let (1, Some(name)) = (failed, name) {
-                    result.failed_test = failure_identity(root, cwd, argv, target, name);
+                    result.failed_test = test_identity(root, cwd, argv, target, name);
                 }
             }
         }
@@ -170,7 +221,7 @@ pub(super) fn parse(
 }
 
 /// Identify the package from a unique selector or the source's owning Cargo manifest.
-fn failure_identity(
+fn test_identity(
     root: &Path,
     cwd: &Path,
     argv: &[String],
