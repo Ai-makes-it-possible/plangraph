@@ -7,33 +7,70 @@ use std::{
 };
 
 /// Honor process settings first, then the per-user transport config.
-pub(crate) fn configured_transport() -> Result<Http, &'static str> {
-    if let (Ok(base), Some(token)) = (
-        std::env::var("OG_MEMORY_BASE_URL"),
-        std::env::var_os("OG_MEMORY_TOKEN_FILE"),
-    ) {
-        return connect(&base, Path::new(&token));
-    }
-    let config = match std::fs::read_to_string(config_path()?) {
-        Ok(config) => parse_env_file(&config)
-            .map_err(|_| "HttpConfigurationUnavailable")?
-            .into_iter()
-            .collect::<std::collections::BTreeMap<_, _>>(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err("HttpUnconfigured"),
-        Err(_) => return Err("HttpConfigurationUnavailable"),
+pub(crate) fn configured_transport(writer: bool) -> Result<Http, &'static str> {
+    let (file, base_key, token_key, missing) = if writer {
+        (
+            "og-memory-writer.env",
+            "OG_MEMORY_WRITER_BASE_URL",
+            "OG_MEMORY_WRITER_TOKEN_FILE",
+            "WriterHttpUnconfigured",
+        )
+    } else {
+        (
+            "og-memory.env",
+            "OG_MEMORY_BASE_URL",
+            "OG_MEMORY_TOKEN_FILE",
+            "HttpUnconfigured",
+        )
     };
-    let base = std::env::var("OG_MEMORY_BASE_URL")
-        .ok()
-        .or_else(|| config.get("OG_MEMORY_BASE_URL").cloned())
-        .ok_or("HttpUnconfigured")?;
-    let token = std::env::var_os("OG_MEMORY_TOKEN_FILE")
-        .or_else(|| config.get("OG_MEMORY_TOKEN_FILE").map(Into::into))
-        .ok_or("HttpUnconfigured")?;
-    connect(&base, Path::new(&token))
+    let base = std::env::var(base_key).ok();
+    let token = std::env::var_os(token_key);
+    let config = if base.is_none() || token.is_none() || writer {
+        match std::fs::read_to_string(config_path(file)?) {
+            Ok(config) => parse_env_file(&config)
+                .map_err(|_| "HttpConfigurationUnavailable")?
+                .into_iter()
+                .collect::<std::collections::BTreeMap<_, _>>(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
+            Err(_) => return Err("HttpConfigurationUnavailable"),
+        }
+    } else {
+        Default::default()
+    };
+    let base = base
+        .or_else(|| config.get(base_key).cloned())
+        .ok_or(missing)?;
+    let token = token
+        .or_else(|| config.get(token_key).map(Into::into))
+        .ok_or(missing)?;
+    if base.is_empty() || token.is_empty() {
+        return Err(missing);
+    }
+    if writer {
+        if !Http::is_writer_graph(&base) {
+            return Err("InvalidWriterGraph");
+        }
+        let path = std::env::var_os("OG_MEMORY_WRITER_PRIVATE_TERMS_FILE")
+            .or_else(|| {
+                config
+                    .get("OG_MEMORY_WRITER_PRIVATE_TERMS_FILE")
+                    .map(Into::into)
+            })
+            .ok_or("WriterPrivacyUnconfigured")?;
+        return Http::new_writer(
+            &base,
+            Path::new(&token),
+            Path::new(&path),
+            Duration::from_secs(10),
+        )
+        .map_err(|_| "HttpConfigurationUnavailable");
+    }
+    Http::new(&base, Path::new(&token), Duration::from_secs(10))
+        .map_err(|_| "HttpConfigurationUnavailable")
 }
 
 /// Use the same per-user config directory as the launcher.
-fn config_path() -> Result<PathBuf, &'static str> {
+fn config_path(file: &str) -> Result<PathBuf, &'static str> {
     std::env::var_os("XDG_CONFIG_HOME")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
@@ -42,14 +79,6 @@ fn config_path() -> Result<PathBuf, &'static str> {
                 .filter(|s| !s.is_empty())
                 .map(|home| PathBuf::from(home).join(".config"))
         })
-        .map(|dir| dir.join("plangraph/og-memory.env"))
+        .map(|dir| dir.join("plangraph").join(file))
         .ok_or("HttpUnconfigured")
-}
-
-/// Validate transport settings with payload-free failures.
-fn connect(base: &str, token: &Path) -> Result<Http, &'static str> {
-    if base.is_empty() || token.as_os_str().is_empty() {
-        return Err("HttpUnconfigured");
-    }
-    Http::new(base, token, Duration::from_secs(10)).map_err(|_| "HttpConfigurationUnavailable")
 }

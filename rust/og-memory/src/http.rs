@@ -1,6 +1,6 @@
 //! Omnigraph 0.13 HTTP boundary; no retries or redirect following.
 //! Companion publication uses a conditional receipt-state follow-up.
-use crate::{credentials::read_token, io::Error};
+use crate::{credentials::read_token, io::Error, writer_privacy::WriterPrivacy};
 use serde::Serialize;
 use serde_json::Value;
 use std::{path::Path, time::Duration};
@@ -19,6 +19,7 @@ pub struct Http {
     agent: ureq::Agent,
     base: String,
     token: String,
+    writer: Option<WriterPrivacy>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -81,7 +82,31 @@ impl Http {
                 .into(),
             base: base.trim_end_matches('/').into(),
             token: read_token(token_file)?,
+            writer: None,
         })
+    }
+
+    /// Check the canonical writer graph before a writer credential is opened.
+    pub fn is_writer_graph(base: &str) -> bool {
+        base.trim_end_matches('/')
+            .parse::<ureq::http::Uri>()
+            .is_ok_and(|uri| uri.path() == "/graphs/plangraph-writers")
+    }
+
+    /// Open a writer-scoped transport and apply privacy checks to reads and writes.
+    pub fn new_writer(
+        base: &str,
+        token_file: &Path,
+        private_terms: &Path,
+        timeout: Duration,
+    ) -> Result<Self, Error> {
+        if !Self::is_writer_graph(base) {
+            return Err(Error::InvalidScope);
+        }
+        let writer = WriterPrivacy::load(private_terms)?;
+        let mut http = Self::new(base, token_file, timeout)?;
+        http.writer = Some(writer);
+        Ok(http)
     }
 
     pub fn query<P: Serialize>(&self, request: &Request<'_, P>) -> Result<Value, Error> {

@@ -20,7 +20,8 @@ fn main() {
     if let Some(needs_transport) = commands::wants_transport(&args, &env) {
         let caps = og_memory::http::capabilities();
         let output = if needs_transport {
-            let transport = configured_transport().unwrap_or_else(|reason| {
+            let writer = matches!(args.first().map(String::as_str), Some("brief" | "submit"));
+            let transport = configured_transport(writer).unwrap_or_else(|reason| {
                 eprintln!("{reason}");
                 std::process::exit(1);
             });
@@ -34,7 +35,7 @@ fn main() {
         }
         std::process::exit(output.code);
     }
-    let transport = configured_transport().unwrap_or_else(|reason| {
+    let transport = configured_transport(false).unwrap_or_else(|reason| {
         eprintln!("{reason}");
         std::process::exit(1);
     });

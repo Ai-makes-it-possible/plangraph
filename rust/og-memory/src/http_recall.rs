@@ -60,13 +60,22 @@ pub(super) fn rows(response: &Value) -> Result<(&str, &[Value]), Error> {
 }
 
 impl Transport for Http {
+    fn preflight_write(&self, fact: &Envelope) -> Result<(), Error> {
+        self.writer
+            .as_ref()
+            .map_or(Ok(()), |policy| policy.guard(fact))
+    }
     fn read(&mut self, project: &str) -> Result<Snapshot, Error> {
         self.read_snapshot(project, None)
     }
     fn commit(&mut self, fact: &Validated, expected: &str) -> Result<Receipt, Error> {
+        self.preflight_write(fact.envelope())?;
         self.publish(fact, expected)
     }
     fn mark_superseded(&mut self, fact: &Saved, expected: &str) -> Result<(), Error> {
+        if let Some(policy) = &self.writer {
+            policy.guard(&fact.envelope)?;
+        }
         self.supersede(fact, expected)
     }
 }
@@ -76,6 +85,9 @@ impl Http {
     }
     fn read_snapshot(&self, project: &str, pinned: Option<&str>) -> Result<Snapshot, Error> {
         if !crate::slug_ok(project) || project.starts_with("routing-") {
+            return Err(Error::InvalidScope);
+        }
+        if self.writer.is_some() && !matches!(project, "global" | "plangraph") {
             return Err(Error::InvalidScope);
         }
         let resolved;
@@ -137,6 +149,9 @@ impl Http {
                 relations: serde_json::from_str(relations_text).map_err(|_| Error::Unverified)?,
             };
             crate::validate(&envelope, caps).map_err(|_| Error::Unverified)?;
+            if let Some(policy) = &self.writer {
+                policy.guard(&envelope)?;
+            }
             if serde_json::to_string(&envelope.relations).map_err(|_| Error::Unverified)?
                 != relations_text
             {

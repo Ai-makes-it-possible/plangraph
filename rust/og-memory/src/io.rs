@@ -49,6 +49,10 @@ pub struct Snapshot {
 /// scoped by (project, kind, slug). A 412 is Conflict and has no effect.
 /// Unknown means the request may have committed; never automatically replay it.
 pub trait Transport {
+    /// Check transport-specific publication restrictions before reads or mutations.
+    fn preflight_write(&self, _fact: &Envelope) -> Result<(), Error> {
+        Ok(())
+    }
     fn read(&mut self, project: &str) -> Result<Snapshot, Error>;
     fn commit(&mut self, fact: &Validated, if_graph_commit: &str) -> Result<Receipt, Error>;
     /// Flag one saved fact superseded, keeping its record and receipt. Same
@@ -136,6 +140,7 @@ impl<T: Transport> Memory<T> {
             return Err(Error::WritesDisabled);
         }
         let validated = validate(e, caps).map_err(Error::Refused)?;
+        self.transport.preflight_write(e)?;
         self.publish(e, &validated, caps, true)
     }
 

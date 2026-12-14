@@ -5,9 +5,8 @@ description: "Remember, recall and supersede durable facts in the shared Omnigra
 
 # Structured memory
 
-One shared graph holds the memory of every session, host and model: the Omnigraph graph
-`plangraph`, typed `MemoryRecord` facts plus one `MemorySavedState` each (receipt,
-superseded flag), keyed by `(project, kind, slug)`. The scope is a project slug (the
+The private Omnigraph graph `plangraph` stores typed `MemoryRecord` facts with a
+`MemorySavedState` (receipt, superseded flag) keyed by `(project, kind, slug)`. The scope is a project slug (the
 repository folder name) or `global`. Every write, Claude auto-memory files included, goes
 through `og-memory` (`rust/og-memory`): it validates, refuses secrets before upload, writes
 only on the graph commit it read (`ifGraphCommit`) and reads back.
@@ -18,7 +17,7 @@ rule and plan to the keeper, state to your card, knowledge to `og-memory remembe
 
 ## Fetch what you need
 
-At session start, and again before a decision in an area you have not recalled yet:
+Attended sessions recall at session start and before decisions in a new area.
 
 ```
 og-memory recall --scope project --project <repo>
@@ -32,9 +31,10 @@ og-memory recall --scope project --project <repo> --query <word>   # narrow by s
   land) and, from the local scan state, `retained-blocked-files`. A retained-blocked
   fact is not saved; never report it as saved.
 - `--history true` adds `superseded`, the earlier versions, for when the change matters.
-- Non-Claude runs get the same facts without MCP: with `PLANGRAPH_OG_MEMORY_LEGS=on` the
-  launcher prepends `og-memory brief --project <repo>` (bounded to 6000 bytes, with the
-  graph commit) or an `OG-MEMORY RECALL UNAVAILABLE` banner.
+- With `PLANGRAPH_OG_MEMORY_LEGS=on` the launcher prepends `og-memory brief --project <repo>`
+  from the `plangraph-writers` graph (bounded to 6000 bytes, with the graph commit)
+  or an `OG-MEMORY RECALL UNAVAILABLE` banner. The writer graph holds public facts.
+  Graph setup and reviewed promotion are in [the contract](../../docs/og-memory-contract.md).
 - The omnigraph MCP stays a read path for Claude sessions: call `schema_get` first.
   Never write memory facts with MCP `mutate` or `load`; they bypass validation and
   read-back.
@@ -62,8 +62,9 @@ og-memory remember --scope project --project <repo> < fact.json
   commit); only then is the fact saved.
 - Use `global` only for facts true in every repository. A project fact in `global` is a bug.
 - Non-Claude runs append one envelope per line to `.og-memory/remember.jsonl` in their
-  working directory; after a completed run the launcher submits it with
-  `og-memory submit --project <repo> --file <path>` (own project or `global` only).
+  working directory. After a completed run the launcher calls
+  `og-memory submit --project <repo> --file <path>` for `plangraph` or `global`.
+  Keep private project names, paths and hostnames out of public submissions.
 
 ## Supersede
 
@@ -91,9 +92,8 @@ someone remembers the merged fact.
 
 ## What never goes in
 
-- Secrets: tokens, keys, passwords, bearer values, PEM blocks. Redaction refuses them
-  before upload, and also refuses a run of 32+ hex digits or a 40+ character run mixing
-  letters and digits, so keep slugs short and put hashes in words.
+- Secrets: tokens, keys, passwords, bearer values, PEM blocks. Validation refuses these
+  before upload, along with long hex strings and high-entropy unlabeled tokens.
 - `routing-*` slugs and projects (only the router's `sync-memory-graph --load` writes
   them) and the `Task` kind (work lives in the keeper).
 - Transient reasoning, one-off paths, and anything already in code, a changelog, an ADR
