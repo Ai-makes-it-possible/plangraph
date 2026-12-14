@@ -1,0 +1,234 @@
+# Benchmark cells that `plangraph bench-fetch` writes into the route's catalog
+# (catalog_benchmark_measurements, origin aa-index). One cell per route leg identity:
+# `model` is the leg model (a bare model is qualified as harness/model, as the route
+# looks it up), `harness` the leg harness, `efforts` the leg efforts ("" or absent:
+# the leg names no effort). `slug` is the Artificial Analysis model slug; `{effort}`
+# is replaced by each effort. A slug the source does not list is reported as
+# unmatched and the run exits 1; fix the slug here.
+# rust/plangraph-cli/tests/bench_fetch.rs fails when a route candidate has no cell.
+
+source_url = "https://artificialanalysis.ai/api/v2/data/llms/models"
+# Names the variable (process or plangraph.env) that holds the path of a mode-0600
+# file with the API key; the key itself is never stored here.
+key_file_env = "PLANGRAPH_BENCH_KEY_FILE"
+index_version = "aa-intelligence-index-v4"
+
+# OpenAI GPT via the Codex harness.
+[[cell]]
+model = "omniroute/cx-gpt-6.2-sol"
+harness = "codex"
+slug = "gpt-6-2-sol"
+
+[[cell]]
+model = "omniroute/cx-gpt-6.2-sol-{effort}"
+harness = "codex"
+efforts = ["low", "medium", "high", "xhigh", "max"]
+slug = "gpt-6-2-sol-{effort}"
+
+[[cell]]
+model = "codex/gpt-6.2-sol-medium"
+harness = "codex"
+efforts = ["medium"]
+slug = "gpt-6-2-sol-medium"
+
+[[cell]]
+model = "omniroute/cx-gpt-6.2-astra"
+harness = "codex"
+slug = "gpt-6-2-astra"
+
+[[cell]]
+model = "codex/gpt-6.2-astra-high"
+harness = "codex"
+efforts = ["high"]
+slug = "gpt-6-2-astra-high"
+
+[[cell]]
+model = "omniroute/cx-gpt-6-luna"
+harness = "codex"
+slug = "gpt-6-luna"
+
+[[cell]]
+model = "omniroute/cx-gpt-6-luna-low"
+harness = "codex"
+slug = "gpt-6-luna-low"
+
+[[cell]]
+model = "omniroute/cx-gpt-6-luna-medium"
+harness = "codex"
+slug = "gpt-6-luna-medium"
+
+[[cell]]
+model = "omniroute/cx-gpt-6-luna-high"
+harness = "codex"
+slug = "gpt-6-luna-high"
+
+[[cell]]
+model = "omniroute/cx-gpt-6-luna-xhigh"
+harness = "codex"
+slug = "gpt-6-luna-xhigh"
+
+[[cell]]
+model = "omniroute/cx-gpt-6-luna-max"
+harness = "codex"
+slug = "gpt-6-luna-max"
+
+# Anthropic Claude via Antigravity and the Claude harness.
+[[cell]]
+model = "agy/claude-sonnet-5-5-medium"
+harness = "agy"
+efforts = ["", "medium"]
+slug = "claude-sonnet-5-5-medium"
+
+[[cell]]
+model = "agy/claude-sonnet-5-5-{effort}"
+harness = "agy"
+efforts = ["low", "high"]
+slug = "claude-sonnet-5-5-{effort}"
+
+[[cell]]
+model = "agy/claude-opus-5-5-medium"
+harness = "agy"
+efforts = ["", "medium"]
+slug = "claude-opus-5-5-medium"
+
+[[cell]]
+model = "agy/claude-opus-5-5-high"
+harness = "agy"
+efforts = ["", "high"]
+slug = "claude-opus-5-5-high"
+
+[[cell]]
+model = "agy/claude-opus-5-5-low"
+harness = "agy"
+efforts = ["low"]
+slug = "claude-opus-5-5-low"
+
+[[cell]]
+model = "agy/claude-opus-4-6-thinking"
+harness = "agy"
+slug = "claude-opus-4-6-thinking"
+
+[[cell]]
+model = "claude/claude-sonnet-5-5-{effort}"
+harness = "claude"
+efforts = ["high", "xhigh"]
+slug = "claude-sonnet-5-5-{effort}"
+
+[[cell]]
+model = "claude/claude-haiku-5-5"
+harness = "claude"
+slug = "claude-haiku-5-5"
+
+# Google Gemini and GPT OSS via Antigravity.
+[[cell]]
+model = "agy/gemini-4-hydrogen-{effort}"
+harness = "agy"
+efforts = ["medium", "high"]
+slug = "gemini-4-hydrogen-{effort}"
+
+[[cell]]
+model = "agy/gemini-4-argon-{effort}"
+harness = "agy"
+efforts = ["low", "medium"]
+slug = "gemini-4-argon-{effort}"
+
+[[cell]]
+model = "agy/gpt-oss-120b-medium"
+harness = "agy"
+slug = "gpt-oss-120b-medium"
+
+# OpenCode legs (OpenCode Zen, OpenCode Go, MiMo, OmniRoute, consoles).
+[[cell]]
+model = "opencode/deepseek-v4.1-flash-free"
+harness = "opencode"
+slug = "deepseek-v4-1-flash"
+
+[[cell]]
+model = "opencode-go/deepseek-v4.1-flash"
+harness = "opencode"
+slug = "deepseek-v4-1-flash"
+
+[[cell]]
+model = "omniroute/deepseek-v4.1-flash"
+harness = "opencode"
+slug = "deepseek-v4-1-flash"
+
+[[cell]]
+model = "omniroute/deepseek-direct-flash"
+harness = "opencode"
+slug = "deepseek-v4-1-flash"
+
+[[cell]]
+model = "console-deepseek/deepseek-flash"
+harness = "opencode"
+slug = "deepseek-v4-1-flash"
+
+[[cell]]
+model = "openrouter/free"
+harness = "opencode"
+slug = "openrouter-free"
+
+[[cell]]
+model = "opencode/flint-40b-free"
+harness = "opencode"
+slug = "flint-40b"
+
+[[cell]]
+model = "opencode/big-pickle"
+harness = "opencode"
+slug = "big-pickle"
+
+[[cell]]
+model = "opencode-go/beam-free"
+harness = "opencode"
+slug = "beam"
+
+[[cell]]
+model = "mimo/mimo-v2.6-flash"
+harness = "opencode"
+slug = "mimo-v2-6-flash"
+
+[[cell]]
+model = "mimo/mimo-v2.6-pro"
+harness = "opencode"
+slug = "mimo-v2-6-pro"
+
+[[cell]]
+model = "opencode-go/qwen3.8-max"
+harness = "opencode"
+slug = "qwen3-8-max"
+
+[[cell]]
+model = "omniroute/gc/grok-4.7"
+harness = "opencode"
+slug = "grok-4-7"
+
+[[cell]]
+model = "omniroute/spark-1.3-contributor"
+harness = "opencode"
+slug = "muse-spark-1-3-contributor"
+
+[[cell]]
+model = "opencode-go/muse-spark-1.3-contributor"
+harness = "opencode"
+slug = "muse-spark-1-3-contributor"
+
+[[cell]]
+model = "console-meta/muse-spark-1.3-contributor"
+harness = "opencode"
+slug = "muse-spark-1-3-contributor"
+
+[[cell]]
+model = "opencode-go/muse-ember-1.1-free"
+harness = "opencode"
+slug = "muse-ember-1-1"
+
+[[cell]]
+model = "meta/muse-ember-1.1"
+harness = "opencode"
+slug = "muse-ember-1-1"
+
+[[cell]]
+model = "opencode-go/subq-savant-1.4-free"
+harness = "opencode"
+slug = "subq-savant-1-4"

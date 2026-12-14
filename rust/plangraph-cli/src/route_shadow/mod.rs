@@ -1,6 +1,6 @@
 //! Read-only comparison of recorded static routing and benchmark choices.
 mod groups;
-mod input;
+pub(crate) mod input;
 mod text;
 
 use chrono::{NaiveDate, Utc};
