@@ -14,7 +14,7 @@ fn readiness_reports_unusable_stable_cargo_with_rustup_repair() {
     )
     .unwrap();
     write_private_executable(
-        &project.join("cargo"),
+        project.join("cargo"),
         r#"#!/bin/sh
 case "$*" in
     "$REJECT_CARGO --version") exit 1 ;;
