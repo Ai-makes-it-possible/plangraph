@@ -240,3 +240,50 @@ fn age_checkout(tree: &Path) {
             .unwrap();
     }
 }
+
+/// A terminal record can own a managed checkout on a different filesystem from the record.
+#[test]
+fn scheduled_run_reaper_removes_a_managed_checkout_and_counts_its_device() {
+    use std::os::unix::fs::MetadataExt;
+
+    let (tmp, repo, _) = fixture();
+    let state = tmp.path().join("state");
+    let old = run_checkout(&repo, &state, "run-managed");
+    let root = tmp.path().join("managed");
+    let tree = root.join("fixture/runs/run-managed");
+    fs::create_dir_all(tree.parent().unwrap()).unwrap();
+    git(
+        &repo,
+        &[
+            "worktree",
+            "move",
+            old.to_str().unwrap(),
+            tree.to_str().unwrap(),
+        ],
+    );
+    age_checkout(&tree);
+    let record = serde_json::json!({"status":"completed","repo":repo,"cwd":tree});
+    fs::write(
+        state.join("runs/run-managed/record.json"),
+        record.to_string(),
+    )
+    .unwrap();
+    let pins = tmp.path().join("pins.json");
+    fs::write(&pins, "[]").unwrap();
+    let device = tree.metadata().unwrap().dev();
+    let (report, freed) = pg_worker_core::disk_hygiene::sweep_finished_runs_in(
+        &state,
+        &pins,
+        SystemTime::now(),
+        std::time::Instant::now() + Duration::from_secs(120),
+        true,
+        |_| Ok(Default::default()),
+        &[root],
+    )
+    .unwrap();
+    assert_eq!(report.actions.len(), 1, "{report:?}");
+    assert!(!tree.exists());
+    assert_eq!(freed[&device], report.freed_bytes);
+    let log = fs::read_to_string(state.join("cleanup.ndjson")).unwrap();
+    assert!(log.contains("finished-run-worktree"));
+}

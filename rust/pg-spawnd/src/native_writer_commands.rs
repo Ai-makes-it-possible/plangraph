@@ -174,9 +174,13 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     let default = directory.join("worktree");
     let admission = (|| {
         let placement = cargo_admission(request.get("cargo_build"), false)?;
-        let cwd = pg_worker_core::work_disks::worktree_disk()
-            .map_err(|error| error.to_string())?
-            .map_or_else(|| default.clone(), |(root, _)| root.join(id));
+        let repo = Path::new(record["repo"].as_str().ok_or("repo missing")?);
+        let cwd = pg_worker_core::work_disks::repository_directory(
+            repo,
+            pg_worker_core::work_disks::CheckoutKind::Runs,
+        )
+        .map_err(|error| error.to_string())?
+        .map_or_else(|| default.clone(), |root| root.join(id));
         Ok::<_, String>((cwd, placement))
     })();
     let (cwd, placement) = match admission {

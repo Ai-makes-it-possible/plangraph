@@ -251,3 +251,70 @@ fn chooses_largest_eligible_mount_and_names_failures() {
         "{error}"
     );
 }
+
+#[test]
+fn project_work_root_has_one_directory_per_checkout_kind() {
+    use pg_worker_core::work_disks::{project_root, CheckoutKind};
+    let host = Path::new("/fixture/plangraph/worktrees");
+    for (kind, expected) in [
+        (CheckoutKind::Runs, "runs"),
+        (CheckoutKind::Clones, "clones"),
+        (CheckoutKind::Trains, "trains"),
+        (CheckoutKind::Review, "review"),
+    ] {
+        assert_eq!(
+            project_root(host, "example-project", kind).unwrap(),
+            host.join("example-project").join(expected)
+        );
+    }
+    for project in ["", "..", "/escape", "a/b", "a\\b", "C:escape"] {
+        assert!(project_root(host, project, CheckoutKind::Runs).is_err());
+    }
+}
+
+#[test]
+fn outside_inventory_includes_clones_and_linked_checkouts() {
+    use pg_worker_core::{git::git, work_disks::outside_work_root};
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().join("managed");
+    let inside = root.join("test-project/clones/inside");
+    let clone = fixture.path().join("legacy/clone");
+    let linked = fixture.path().join("legacy/linked");
+    for path in [&inside, &clone] {
+        std::fs::create_dir_all(path).unwrap();
+        git(path, &["init", "-q"]).unwrap();
+    }
+    git(
+        &clone,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "fixture",
+            "--allow-empty",
+        ],
+    )
+    .unwrap();
+    git(
+        &clone,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            linked.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+
+    assert_eq!(
+        outside_work_root(&root, &[fixture.path().to_path_buf()]).unwrap(),
+        [
+            clone.canonicalize().unwrap(),
+            linked.canonicalize().unwrap()
+        ]
+    );
+}

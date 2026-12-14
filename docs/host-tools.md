@@ -457,3 +457,16 @@ a `By` column, and the same `PG_URL` and `PG_TOKEN_FILE` used for keeper reads.
 and source are inspected. The check reports remaining matches after seven UTC
 days and items with a verified operator decision and no recorded start after
 48 hours.
+
+### Host work root
+
+`plangraph work-root --project PROJECT --kind runs|clones|trains|review` prints and
+prepares the checkout parent inside the selected host work filesystem. Native
+spawns, train builds and disposable review clones use the same project layout.
+Keep run records in the spawner state directory so disk hygiene can verify
+ownership and publication before removing their managed checkouts.
+
+Run `plangraph work-root --outside DIRECTORY...` with the host's source and
+legacy checkout directories. It lists Git work copies outside the selected
+root, including live linked checkouts registered to repositories in the scan.
+The exit status is 1 when it finds a copy and 2 when it cannot complete the scan.

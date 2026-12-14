@@ -191,3 +191,140 @@ pub(crate) fn minimum_percent(percent: Option<&OsStr>) -> io::Result<u8> {
     };
     Ok(percent)
 }
+
+/// The kind of Git checkout stored under a project's host work directory.
+#[derive(Clone, Copy, Debug)]
+pub enum CheckoutKind {
+    Runs,
+    Clones,
+    Trains,
+    Review,
+}
+
+impl CheckoutKind {
+    /// Parse the checkout directory name accepted by the CLI and project adapters.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "runs" => Some(Self::Runs),
+            "clones" => Some(Self::Clones),
+            "trains" => Some(Self::Trains),
+            "review" => Some(Self::Review),
+            _ => None,
+        }
+    }
+}
+
+/// Compute the project directory for one checkout kind inside the selected host root.
+pub fn project_root(root: &Path, project: &str, kind: CheckoutKind) -> io::Result<PathBuf> {
+    if !crate::writer_result::safe_id(project) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid work-root project id",
+        ));
+    }
+    let kind = match kind {
+        CheckoutKind::Runs => "runs",
+        CheckoutKind::Clones => "clones",
+        CheckoutKind::Trains => "trains",
+        CheckoutKind::Review => "review",
+    };
+    Ok(root.join(project.to_ascii_lowercase()).join(kind))
+}
+
+/// Return the selected host root or report missing disk configuration.
+pub fn required_work_root() -> io::Result<PathBuf> {
+    worktree_disk()?
+        .map(|(root, _)| root)
+        .ok_or_else(|| io::Error::other("no host work root configured"))
+}
+
+/// Create the project and kind directories under a verified host root.
+pub fn prepare_project_root(root: &Path, project: &str, kind: CheckoutKind) -> io::Result<PathBuf> {
+    let path = project_root(root, project, kind)?;
+    for dir in [
+        path.parent().expect("project root has parent"),
+        path.as_path(),
+    ] {
+        match std::fs::create_dir(dir) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+        if !dir.symlink_metadata()?.is_dir() || dir.canonicalize()? != dir {
+            return Err(io::Error::other(format!(
+                "checkout directory escapes host root: {}",
+                dir.display()
+            )));
+        }
+    }
+    Ok(path)
+}
+
+/// Select and prepare the configured checkout directory for a source repository.
+pub fn repository_directory(repo: &Path, kind: CheckoutKind) -> io::Result<Option<PathBuf>> {
+    let Some((root, _)) = worktree_disk()? else {
+        return Ok(None);
+    };
+    let origin = crate::git::git(repo, &["remote", "get-url", "origin"]).ok();
+    let project = origin
+        .as_deref()
+        .and_then(crate::host_profile::HostProfile::repo_of_origin)
+        .or_else(|| repo.file_name().and_then(OsStr::to_str))
+        .ok_or_else(|| io::Error::other("repository has no project id"))?;
+    prepare_project_root(&root, project, kind).map(Some)
+}
+
+/// Create a disposable checkout directory in the configured project root when available.
+pub fn checkout_tempdir(
+    repo: &Path,
+    kind: CheckoutKind,
+    prefix: &str,
+) -> io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(prefix);
+    match repository_directory(repo, kind)? {
+        Some(root) => builder.tempdir_in(root),
+        None => builder.tempdir(),
+    }
+}
+
+/// Inventory clones and linked worktrees reachable from explicit scan directories.
+/// The scan follows neither directory symlinks nor Git administrative directories.
+pub fn outside_work_root(root: &Path, scan: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
+    use std::{collections::BTreeSet, fs};
+    let root = root.canonicalize()?;
+    let mut pending: Vec<_> = scan
+        .iter()
+        .map(|path| path.canonicalize())
+        .collect::<io::Result<_>>()?;
+    let mut visited = BTreeSet::new();
+    let mut outside = BTreeSet::new();
+    while let Some(path) = pending.pop() {
+        if !visited.insert(path.clone()) {
+            continue;
+        }
+        if path
+            .join(".git")
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_file() || meta.is_dir())
+        {
+            for worktree in crate::merged_sweep::inventory(&path)? {
+                match Path::new(&worktree.path).canonicalize() {
+                    Ok(tree) if !tree.starts_with(&root) => {
+                        outside.insert(tree);
+                    }
+                    Ok(_) => {}
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        for entry in fs::read_dir(&path)? {
+            let entry = entry?;
+            if entry.file_name() != ".git" && entry.file_type()?.is_dir() {
+                pending.push(entry.path());
+            }
+        }
+    }
+    Ok(outside.into_iter().collect())
+}

@@ -181,9 +181,12 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     let worktree = if resume {
         Path::new(text(&record, "cwd")?).to_path_buf()
     } else {
-        pg_worker_core::work_disks::worktree_disk()
-            .map_err(|error| error.to_string())?
-            .map_or_else(|| directory.join("worktree"), |(root, _)| root.join(id))
+        pg_worker_core::work_disks::repository_directory(
+            &args.repo,
+            pg_worker_core::work_disks::CheckoutKind::Runs,
+        )
+        .map_err(|error| error.to_string())?
+        .map_or_else(|| directory.join("worktree"), |root| root.join(id))
     };
     let placement = commands::cargo_admission(
         if resume {

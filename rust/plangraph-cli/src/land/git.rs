@@ -249,7 +249,12 @@ pub struct Checkout {
 
 impl Checkout {
     pub fn new(repo: &Path, commit: &str) -> Result<Checkout, String> {
-        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let dir = pg_worker_core::work_disks::checkout_tempdir(
+            repo,
+            pg_worker_core::work_disks::CheckoutKind::Trains,
+            "train-",
+        )
+        .map_err(|e| e.to_string())?;
         let target = dir.path().to_string_lossy().into_owned();
         // The clone runs inside the scratch directory: a relative repository path would no longer resolve there.
         let source = std::path::absolute(repo)

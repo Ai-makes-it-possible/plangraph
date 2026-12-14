@@ -11,10 +11,12 @@ pub(crate) fn isolate(
     let Some(head) = head.filter(|_| leg["harness"] == "agy") else {
         return Ok(None);
     };
-    let clone = tempfile::Builder::new()
-        .prefix("plangraph-agy-review-")
-        .tempdir()
-        .map_err(|_| parameter("could not create review checkout"))?;
+    let clone = pg_worker_core::work_disks::checkout_tempdir(
+        &launch.cwd,
+        pg_worker_core::work_disks::CheckoutKind::Review,
+        "plangraph-agy-review-",
+    )
+    .map_err(|_| parameter("could not create review checkout"))?;
     let source = launch.cwd.to_string_lossy().into_owned();
     let destination = clone.path().to_string_lossy().into_owned();
     git(

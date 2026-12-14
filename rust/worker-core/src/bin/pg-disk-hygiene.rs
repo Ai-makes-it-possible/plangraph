@@ -129,9 +129,11 @@ fn execute_with(
         report.summary.skipped.push(format!("{name}: {reason}"));
         report.keep_boundary(row.mount.clone(), "root_unavailable");
     }
+    let mut managed = Vec::new();
     for mount in mounts {
         let root = work_disks::worktree_root(&mount);
         if work_disks::mounted_space(&mount).is_ok() {
+            managed.push(root.clone());
             roots.push(root);
         } else {
             report.keep_boundary(root, "root_unavailable");
@@ -332,21 +334,20 @@ fn execute_with(
         }
     }
     if usable.get() && (budget.clock)() < end {
-        let maintenance = disk_hygiene::sweep_finished_runs(
+        let (maintenance, freed) = disk_hygiene::sweep_finished_runs_in(
             state,
             &pins,
             SystemTime::now(),
             end,
             apply,
             inventory,
+            &managed,
         )?;
         if maintenance.freed_bytes != 0 {
-            use std::os::unix::fs::MetadataExt;
-            if let Some(device) = report
-                .devices
-                .get_mut(&state.join("runs").metadata()?.dev())
-            {
-                device.freed_bytes = device.freed_bytes.saturating_add(maintenance.freed_bytes);
+            for (id, bytes) in freed {
+                if let Some(device) = report.devices.get_mut(&id) {
+                    device.freed_bytes = device.freed_bytes.saturating_add(bytes);
+                }
             }
             report.sample_devices(free);
         }
