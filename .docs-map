@@ -37,6 +37,7 @@ src/plangraph/spawner/** -> docs/SPAWNER.md
 rust/plangraph-cli/src/spawner_cli_skill_tests.rs -> docs/SPAWNER.md
 rust/worker-core/src/writer_* -> docs/SPAWNER.md
 rust/worker-core/src/turn_budget/** -> docs/turn-budget-hook.md
+rust/pg-spawnd/src/records_reap.rs -> docs/spawner-ps.md
 rust/worker-core/src/shadow_follow.rs -> docs/state-shadow.md
 rust/worker-core/src/shadow_seed.rs -> docs/state-shadow.md
 rust/plangraph-cli/src/state_shadow/** -> docs/state-shadow.md
