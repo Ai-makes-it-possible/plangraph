@@ -127,7 +127,8 @@ def cmd_define(args, session):
     """Create one validated batch (file parents become Keeper attachments), edit, or validate definitions."""
     from .cli_verbs import _refuse, write
     check = getattr(args, "check", False)
-    if check: return __import__("subprocess").run(["plangraph", "keeper", "define", "--check", "--file", str(args.file), *(["--edit"] if args.edit else []), *(["--tier", args.tier] if getattr(args, "tier", None) else []), *(["--json"] if session.json_mode else [])], env=os.environ | ({"PG_URL": session._url} if session._url else {})).returncode
+    if check and args.edit:
+        return _refuse("--check validates creates and cannot be combined with --edit")
     path = Path(args.file)
     payload = json.loads(path.read_text(encoding="utf-8"))
     if args.edit:
@@ -159,6 +160,9 @@ def cmd_define(args, session):
         for definition in (items if isinstance(items, list) else [items]):
             if isinstance(definition, dict):
                 definition["review_tier"] = tier
+    if check:
+        return write(session, "create_items", {"items": items, "check": True},
+                     lambda r: f"checked {len(r['checked'])} item(s)")
     return write(session, "create_items", {"items": items},
                   lambda r: fmt.result_text("create_items", r))
 
