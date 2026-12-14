@@ -546,3 +546,7 @@ in the native spelling accepted by Git.
 The PR conflict probe uses the shared cleanup policy before creating a
 disposable checkout. Its checkout removal is recorded in the cleanup
 journal. A refused cleanup retains the registered checkout.
+
+Native readiness records saved with `--registry` and `--state` retain the
+host profile's drive drift findings. Placement reads the readiness result
+independently, so an eligible fallback drive can still serve the host.

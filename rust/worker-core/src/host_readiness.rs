@@ -136,6 +136,8 @@ pub struct Record {
     pub sandbox: String,
     pub checked_at: u64,
     pub errors: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profile_drift: Vec<String>,
     #[serde(flatten)]
     pub sandbox_status: SandboxStatus,
 }

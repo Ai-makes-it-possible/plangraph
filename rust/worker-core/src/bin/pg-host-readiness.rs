@@ -131,6 +131,7 @@ fn run() -> io::Result<bool> {
                 .map_err(io::Error::other)?
                 .as_secs(),
             errors: report.errors.clone(),
+            profile_drift: report.profile_drift.clone(),
             sandbox_status: report.sandbox_status.clone(),
         }
         .save(&state)?;
