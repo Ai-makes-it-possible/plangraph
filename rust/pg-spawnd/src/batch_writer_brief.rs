@@ -279,9 +279,7 @@ pub(crate) fn render_input<'a>(
     text: &'a str,
     checkout: &Path,
 ) -> Result<(Cow<'a, str>, Option<BatchMetadata>), String> {
-    let host = std::env::var("PLANGRAPH_HOST_NAME")
-        .or_else(|_| std::env::var("COMPUTERNAME"))
-        .unwrap_or_else(|_| pg_worker_core::cargo_pool::host_name());
+    let host = crate::host_policy::test_build_host();
     render_input_on_host(text, checkout, &host)
 }
 
