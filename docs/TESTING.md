@@ -330,12 +330,13 @@ projection table is missing and checks that reads recover when the table returns
 From a clean candidate checkout, capture the affected command with
 `plangraph baseline capture-test --base BASE --out CAPTURE -- cargo test ...`.
 Use the original Cargo test arguments or the repository's `ci-temporal` wrapper.
-Capture preserves the suite's exit status and writes its streams and receipt to a
-fresh directory.
+Capture writes the suite's streams and receipt to a fresh directory. A zero
+exit without a completed passing test fails the capture gate.
 
 Run `plangraph baseline replay-test --receipt CAPTURE/receipt.json --out REPLAY`
 from the same repository and build placement. The comparison records the two
 pinned revisions, the original selector and environment, and both observations.
 It reports a definitive result only when the original failing test repeats on
-the candidate and the base supplies usable evidence. Inspect the separate
-stdout and stderr files if the result is inconclusive.
+the candidate and that package, binary, and test also ran on the base.
+Compiler failures and missing Keeper transport leave the comparison
+inconclusive. The separate stdout and stderr files retain the diagnostics.

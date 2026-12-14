@@ -495,6 +495,13 @@ fn receipt_text(text: &str) -> &str {
     if actual.is_some() && actual == count { receipt } else { text }
 }
 
+/// Validate the exact-head receipt while allowing the native report's appended skip inventory.
+fn stamp_is_green(path: &Path, head: &str) -> bool {
+    fs::read_to_string(path).is_ok_and(|text| {
+        pg_worker_core::fast_check_stamp::text_is_green(receipt_text(&text), head)
+    })
+}
+
 /// Thread-local stand-ins for one test that drives the real `Actions` against a fake writer
 /// turn and review seat. Nothing is installed by default, so other tests use the real path.
 #[cfg(test)]
@@ -642,14 +649,15 @@ impl Driver for Host {
         self.save(record)?;
         outcome
     }
+    /// Run one writer turn with its Git configuration pinned.
     fn execute(&mut self, session_id: Option<&str>, prompt: &str) -> Result<String, String> {
-        #[cfg(test)]
-        {
+        crate::gitconfig_guard::turn::guard(&self.cwd, || {
+            #[cfg(test)]
             if let Some(argv) = test_seam::turn() {
                 return run_turn_stand_in(self, &argv, session_id);
             }
-        }
-        session::execute(self, session_id, prompt)
+            session::execute(self, session_id, prompt)
+        })
     }
     fn memory_brief(&self) -> Option<String> {
         crate::memory_legs::configured()
@@ -755,11 +763,8 @@ impl Driver for Host {
         let Ok(_guard) = crate::writer_control::mutation_guard(&self.record_path) else {
             return false;
         };
-        self.stamp(head).is_ok_and(|stamp| {
-            fs::read_to_string(stamp).is_ok_and(|text| {
-                pg_worker_core::fast_check_stamp::text_is_green(receipt_text(&text), head)
-            })
-        })
+        self.stamp(head)
+            .is_ok_and(|stamp| stamp_is_green(&stamp, head))
     }
     fn review(&mut self, head: &str, previous: Option<&Value>) -> Result<Value, String> {
         #[cfg(test)]
@@ -942,6 +947,10 @@ mod tests;
 #[cfg(test)]
 #[path = "native_writer_host_sandbox_tests.rs"]
 mod sandbox_tests;
+
+#[cfg(test)]
+#[path = "native_writer_gitconfig_tests.rs"]
+mod gitconfig_tests;
 
 #[path = "native_writer_slices.rs"]
 mod slices;

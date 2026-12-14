@@ -1,10 +1,15 @@
 //! Native review record fields shared by legacy and batch writer execution.
 use serde_json::{json, Value};
 
-/// Save the latest review and its per-seat witness status in the round history.
+/// Keep the seat decision available to schedule checks and record a provisional round verdict.
 pub(crate) fn record_review(record: &mut Value, review: Value) {
     record["review_rounds"] = json!(record["review_rounds"].as_u64().unwrap_or(0) + 1);
-    let mut summary = json!({"head":review["head"], "run_id":review["run_id"], "verdict":review["verdict"],
+    let verdict = if review["verdict"] == "ACCEPT" {
+        json!("needs-check")
+    } else {
+        review["verdict"].clone()
+    };
+    let mut summary = json!({"head":review["head"], "run_id":review["run_id"], "verdict":verdict,
         "host":review["host"], "leg":review["leg"], "harness":review["harness"],
         "review_base":record["review_base"], "accepted_at":review["accepted_at"]});
     if let Some(group) = review.get("seat_group") {
@@ -37,9 +42,17 @@ pub(crate) fn record_review(record: &mut Value, review: Value) {
     record["reviews"].as_array_mut().unwrap().push(summary);
 }
 
-/// Preserve the seat evidence and writer identity for the exact accepted head.
+/// Bind an ACCEPT to the exact head's validated check result and preserve the seat evidence.
 pub(crate) fn record_head_acceptance(record: &mut Value, head: &str) -> bool {
     let review = &record["review"];
+    let checks = &record["fast_checks"];
+    if review["verdict"] != "ACCEPT"
+        || review["head"] != head
+        || checks["head"] != head
+        || checks["status"] != "passed"
+    {
+        return false;
+    }
     let seat_runs = if review["seat_group"].is_string() {
         crate::native_writer_host::review_group::run_ids(review).ok()
     } else {
@@ -48,19 +61,24 @@ pub(crate) fn record_head_acceptance(record: &mut Value, head: &str) -> bool {
             .filter(|id| pg_worker_core::run::record::valid_run_id(id))
             .map(|id| vec![id.to_owned()])
     };
-    if let Some(seat_runs) = seat_runs.filter(|_| review["head"] == head) {
+    if let Some(seat_runs) = seat_runs {
         let accepted_at = pg_worker_core::run::finalize::now();
-        let mut acceptance = json!({"head":head, "accepted_at":accepted_at, "seat_runs":seat_runs});
+        let mut acceptance = json!({
+            "head":head, "accepted_at":accepted_at, "seat_runs":seat_runs, "fast_checks":checks,
+        });
         if let (Some(session_id), Some(cwd)) =
             (record["session_id"].as_str(), record["cwd"].as_str())
         {
             acceptance["writer"] = json!({"session_id":session_id, "cwd":cwd});
         }
-        let summary = record["reviews"]
+        let Some(summary) = record["reviews"]
             .as_array_mut()
-            .unwrap()
-            .last_mut()
-            .unwrap();
+            .and_then(|rows| rows.last_mut())
+            .filter(|row| row["head"] == head)
+        else {
+            return false;
+        };
+        summary["verdict"] = json!("ACCEPT");
         summary["head_acceptance"] = acceptance;
         return true;
     }

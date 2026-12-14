@@ -178,6 +178,11 @@ impl Host {
         &self,
         words: Option<&Path>,
     ) -> Result<(String, Vec<pg_worker_core::fast_check_stamp::Check>), String> {
+        if let Ok(record) = super::commands::read_record(&self.record_path) {
+            if let Some(failure) = record["gitconfig_gate_failure"].as_str() {
+                return Err(failure.into());
+            }
+        }
         let pin = self.base_pin();
         let head = self.git(&["rev-parse", "HEAD"])?;
         let keys = self.gate_item_keys()?;
@@ -267,12 +272,16 @@ impl Host {
         }
         let mut logs = Vec::new();
         if let Ok(stamp) = self.stamp(head) {
+            let status = if super::stamp_is_green(&stamp, head) {
+                "passed"
+            } else {
+                "needs-check"
+            };
+            logs.push(format!("check-role result for {head}: {status}"));
             logs.push(format!(
                 "fast checks (exact head): {}",
                 stamp.with_extension("log").display()
             ));
-        }
-        if let Ok(stamp) = self.stamp(head) {
             let excerpt = stamp.with_extension("session.log");
             if excerpt.is_file() {
                 logs.push(format!(

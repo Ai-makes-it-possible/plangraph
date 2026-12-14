@@ -18,6 +18,9 @@ Records retain `tool_path` and `resolved_tools`. Relative PATH entries are made
 absolute against the caller's directory so they retain their meaning in the
 worktree. The writer, its resumed sessions and final gates all use that recorded
 PATH, including tools launched by gate scripts.
+The native worker snapshots repository Git configuration around each writer
+turn. A change ends the run with `GATEFAIL git config` and records the previous
+and current `core.hooksPath` values before head admission.
 
 ## Host preflight
 
@@ -74,11 +77,16 @@ including formatting and Clippy for the changed crates, file size, code and docs
 policy, item trailers and private scrub.
 Pre-review Cargo lints use the writer's reserved target and the shared Rust
 build settings for incremental compilation, debug information and parallel jobs.
+Each planned Cargo format or Clippy command has a 900-second deadline. A timeout
+names the Cargo command and its deadline in the pre-review gate failure.
 The writer records the exact candidate head and review basis before launching a review.
 The basis records the destination base, the upstream fork, the observed main and
 the selected diff base. The review worker checks the upstream fork against its own
 upstream ref and checks the destination SHA against the writer's Git pin. If main
 advances during admission, the worker prepares the basis again.
+The seat brief reports the check status for its exact review head. A proposed
+ACCEPT stays `needs-check` in the round history until a passing stamp exists
+for that head. The head acceptance records the check result and the seat runs.
 The worker requests the Muse and SubQ seats through the spawner CLI (role
 `review`, one `--writer-family` per family in the Writer trailers of base..head plus the
 served writer model's family, read by `pg_worker_core::writer_families`, the reader
@@ -407,9 +415,14 @@ diffs, including when a writer restarts with open findings.
 runs the same completed-head checks used by native writers. It emits a JSON
 diagnostic and can persist it with `--record FILE`. An optional `--words FILE`
 selects the private scrub vocabulary.
+Changelog and docs-map admission uses the admitted base and the completed
+head for the write set. A mapping retired on the default branch still applies
+if the admitted merge base carries it. A new item fragment in the mapped
+documentation area satisfies the reference-document requirement.
 
 Fast checks select affected Python files, named Rust integration targets, and unit
-tests. Unit support is matched by include path. Shared configuration can request
+tests. A retry of a specific pytest node needs a passing result for that node.
+Unit support is matched by include path. Shared configuration can request
 broader coverage, which the selector defers to `plangraph fast-checks --train` on a
 checked-out `batch/*`, `train/*` or `land/train-*` branch.
 Hosted checks consume the same affected Rust plan and run the full archives only

@@ -280,7 +280,7 @@ fn capture(
         &dest.join("receipt.json"),
         &serde_json::to_vec_pretty(&receipt)?,
     )?;
-    Ok(receipt.original.exit_code.unwrap_or(1))
+    receipt.original.capture_status(argv).map_err(Into::into)
 }
 
 /// Validate full pins and local paths before replaying the exact recorded invocation.
@@ -344,7 +344,7 @@ fn observe(
 ) -> Result<Observation> {
     let checkout = Checkout::new(root, sha)?;
     let path = checkout.path();
-    let inside = inside_checkout(path, &receipt.cwd, test_argv(&receipt.argv)?);
+    let cargo = test_argv(&receipt.argv)?;
     let Context {
         runner,
         toolchain,
@@ -359,7 +359,7 @@ fn observe(
         .map_or("rustc", String::as_str)
         .replace("<checkout>", &path.to_string_lossy());
     let placed = placement(effective);
-    let comparable = inside
+    let comparable = inside_checkout(path, &receipt.cwd, cargo)
         && os == std::env::consts::OS
         && arch == std::env::consts::ARCH
         && (placed.is_some() && target_role == "admitted"
@@ -371,8 +371,7 @@ fn observe(
             .as_ref()
             .is_ok_and(|v| v == toolchain);
     let mut result = Observation::new(sha, "context_mismatch");
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     if comparable {
         let target = match placed {
             Some(target) => tempfile::tempdir_in(target),
@@ -384,7 +383,8 @@ fn observe(
             .output()
         {
             Ok(output) => {
-                result = parse(sha, path, &receipt.cwd, test_argv(&receipt.argv)?, &output);
+                let original = receipt.original.failed_test.as_ref();
+                result = parse(sha, path, &receipt.cwd, cargo, &output, original);
                 stdout = output.stdout;
                 stderr = output.stderr;
             }
