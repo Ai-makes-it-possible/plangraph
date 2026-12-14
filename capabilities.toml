@@ -1,2 +1,5 @@
 ["plangraph spec start"]
 documentation = "docs/spec-tools.md#start-from-a-plan"
+
+["plangraph spec render"]
+documentation = "docs/spec-tools.md#validate-and-render"

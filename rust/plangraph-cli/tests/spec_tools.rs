@@ -64,6 +64,12 @@ fn spec_start_generates_rows_and_names_missing_inputs() {
     assert!(markdown.contains("X1. E1, changed. cargo target fixture::keeps_input"));
     let tree = fs::read_to_string(root.join("docs/specs/SAMPLE.tree.tsv")).unwrap();
     assert!(tree.contains("src/lib.rs\twrite\tyes\tE1\tpredicted"));
+    let rendered = spec(root, &["render", "demo:SAMPLE"]);
+    assert!(
+        rendered.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rendered.stderr)
+    );
 
     let result = spec(root, &["start", "demo:DRAFT", ".", "plan.yaml"]);
     assert!(
@@ -158,4 +164,165 @@ fn spec_start_links_keeper_references_without_replacing_the_note() {
 fn pg_sha(plan: &str) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(plan.as_bytes()))
+}
+
+const GOLDEN: [&str; 5] = [
+    "FIX-ROUND-RESUME-THROUGH-SPAWNER",
+    "LE-WRITER-RESPAWN-STARTS-FRESH-SESSION",
+    "FLOW-SNAPSHOT-COLLECTOR",
+    "LE-ATTEMPT-ROWS-MISSING-ON-MOST-SPAWN-PATHS",
+    "LE-CI-FLAKE-ENTRY-REPLAY",
+];
+
+/// Resolve the repository holding the five approved historical spec fixtures.
+fn fixture_root() -> &'static Path {
+    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+}
+
+/// Render with a fresh run suffix and compare the packet across every role and round.
+#[test]
+fn spec_render_keeps_the_five_golden_packets_stable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let findings = tmp.path().join("findings.txt");
+    fs::write(&findings, "HIGH: fixture finding\n").unwrap();
+    for key in GOLDEN {
+        let first = spec(fixture_root(), &["render", key]);
+        assert!(
+            first.status.success(),
+            "{key}: {}",
+            String::from_utf8_lossy(&first.stderr)
+        );
+        let next = spec(
+            fixture_root(),
+            &[
+                "render",
+                key,
+                "--round",
+                "2",
+                "--findings",
+                findings.to_str().unwrap(),
+            ],
+        );
+        assert!(
+            next.status.success(),
+            "{key}: {}",
+            String::from_utf8_lossy(&next.stderr)
+        );
+        let first: serde_json::Value = serde_json::from_slice(&first.stdout).unwrap();
+        let next: serde_json::Value = serde_json::from_slice(&next.stdout).unwrap();
+        let packet = first["item_packet"].as_str().unwrap();
+        assert_eq!(next["item_packet"], packet);
+        for (role, prefix) in [
+            ("writer", "# Writer brief"),
+            ("review", "# Review brief"),
+            ("fix_round", "# Fix-round brief"),
+        ] {
+            for output in [&first, &next] {
+                let brief = output[role].as_str().unwrap();
+                let suffix = brief
+                    .strip_prefix(prefix)
+                    .unwrap()
+                    .strip_prefix("\n\n")
+                    .unwrap()
+                    .strip_prefix(packet)
+                    .unwrap();
+                assert!(suffix.starts_with("## Run values\n\nBASE: "));
+            }
+            assert!(next[role]
+                .as_str()
+                .unwrap()
+                .contains("ROUND: 2\n\n## Findings\n\nHIGH: fixture finding\n"));
+        }
+        assert_eq!(first["digests"], next["digests"]);
+        for (kind, extension) in [("spec", "md"), ("card", "card.yaml"), ("tree", "tree.tsv")] {
+            let content =
+                fs::read_to_string(fixture_root().join(format!("docs/specs/{key}.{extension}")))
+                    .unwrap();
+            assert_eq!(first["digests"][kind], pg_sha(&content));
+        }
+    }
+}
+
+/// Name the offending row for duplicates, dangling links, uncovered pairs and bad digests.
+#[test]
+fn spec_render_rejects_invalid_rows_and_digests() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("docs/specs");
+    fs::create_dir_all(&dir).unwrap();
+    let key = GOLDEN[0];
+    for ext in ["md", "tree.tsv", "card.yaml"] {
+        let name = format!("{key}.{ext}");
+        fs::write(
+            dir.join(&name),
+            fs::read(fixture_root().join("docs/specs").join(&name)).unwrap(),
+        )
+        .unwrap();
+    }
+    let spec_path = dir.join(format!("{key}.md"));
+    let original = fs::read_to_string(&spec_path).unwrap();
+    let tree_path = dir.join(format!("{key}.tree.tsv"));
+    let tree = fs::read_to_string(&tree_path).unwrap();
+    let card = fs::read_to_string(dir.join(format!("{key}.card.yaml"))).unwrap();
+    let variants = [
+        (original.replace("- E2.", "- E1."), "E1: duplicate row"),
+        (
+            original.replace("| I1 | E1 |", "| I1 | E99 |"),
+            "I1: dangling link E99",
+        ),
+        (
+            original.replace("| X1 |", "|  |"),
+            "B1: uncovered pair B1/E1",
+        ),
+        (
+            original.replace("| X1 |", "| X3 |"),
+            "B1: uncovered pair B1/E1: X3",
+        ),
+        (
+            original.replace("| B1 | E1 |", "| B1 | E1 E2 |"),
+            "B1: uncovered pair B1/E2",
+        ),
+        (
+            original.replace("| X1 |", "| judged: review the witness |"),
+            "B1: judged criterion needs a reason, pass condition and evidence",
+        ),
+        (
+            original.replace(
+                "cargo target native_resume_route::",
+                "cargo target native_resume_route:",
+            ),
+            "X1: malformed test id",
+        ),
+        (
+            original.replace(&pg_sha(&tree), &"0".repeat(64)),
+            "tree SHA-256: digest mismatch",
+        ),
+        (
+            original.replace(&pg_sha(&card), &"0".repeat(64)),
+            "card SHA-256: digest mismatch",
+        ),
+    ];
+    for (broken, diagnostic) in variants {
+        fs::write(&spec_path, broken).unwrap();
+        let result = spec(tmp.path(), &["render", key]);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && stderr.contains(diagnostic),
+            "expected {diagnostic}, got {stderr}"
+        );
+    }
+    let broken_tree = tree.replacen("\tE1 E2\t", "\tE99\t", 1);
+    fs::write(&tree_path, &broken_tree).unwrap();
+    fs::write(
+        &spec_path,
+        original.replace(&pg_sha(&tree), &pg_sha(&broken_tree)),
+    )
+    .unwrap();
+    let result = spec(tmp.path(), &["render", key]);
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        !result.status.success()
+            && stderr.contains("tree row 2")
+            && stderr.contains("dangling link E99"),
+        "{stderr}"
+    );
 }

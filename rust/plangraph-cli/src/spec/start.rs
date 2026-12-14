@@ -64,7 +64,7 @@ pub(super) fn start(key: &str, plan_root: &Path, plan_path: &str) -> Result<Valu
 }
 
 /// Resolve the implementation base from the current checkout.
-fn base_commit() -> Result<String, String> {
+pub(super) fn base_commit() -> Result<String, String> {
     let output = Command::new("git")
         .args(["rev-parse", "--verify", "HEAD^{commit}"])
         .output()
@@ -130,6 +130,9 @@ fn generate(
             |name| field(check, name).ok_or_else(|| format!("plan check {n} requires {name}"));
         let (entry, result, test, command) =
             (get("entry")?, get("result")?, get("test")?, get("command")?);
+        if !super::rows::valid_test(test) {
+            return Err(format!("plan check {n}: malformed test id {test}"));
+        }
         if [entry, result, test]
             .iter()
             .any(|field| field.contains('|'))

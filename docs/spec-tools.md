@@ -24,3 +24,26 @@ For an open item, pass `--link` to use the configured Keeper batch API to set
 `design_ref` and store the `plan_source` link in the definition note. The update is conditional on the Keeper snapshot sequence. The
 files remain available if Keeper refuses the edit, so the operator can fix
 the refusal and retry.
+
+## Validate and render
+
+Run `plangraph spec render KEY` from the checkout containing the spec set.
+A qualified `PROJECT:KEY` also checks the project's identity in the card.
+The command checks the pinned base header, the card and tree digests, the
+scope, and the row links between acceptance results, entry points, and named
+tests. An acceptance row can list multiple entry IDs and matching X rows.
+For a judged criterion, write `judged: REASON / PASS CONDITION / EVIDENCE`
+in the evidence cell. In a mixed row, put `judged E2: REASON / PASS CONDITION / EVIDENCE`
+after a `<br>` and name the entry point it covers.
+
+The JSON result includes the spec, card and tree digests, the shared
+`item_packet` and the `writer`, `review` and `fix_round` briefs. Each
+brief places its role heading first, the item packet next and its run
+metadata last. The spec pins the base and the checkout supplies the default
+head. Use `--head SHA`, `--round N` and `--findings FILE` to render a
+specific round. The shared packet retains the same bytes across these
+options.
+
+Rendering is a local check. Publication and design approval are separate
+steps. A reviewer verifies that cited decisions are still in force and
+resolves the design points before admission.
