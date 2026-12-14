@@ -554,3 +554,6 @@ independently, so an eligible fallback drive can still serve the host.
 Under disk pressure, a displaced Cargo pool slot remains protected when a
 live process names it as its Cargo target. The pressure pass can reclaim
 an idle sibling in the same pool.
+
+On hosts with a configured work root, PR conflict-probe checkouts use the
+repository's managed `review` directory.

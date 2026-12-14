@@ -95,7 +95,12 @@ fn refresh(repo: &Path, github: &str, pr: &Pr, main: &str) -> Result<(), String>
     if head != pr.head_ref_oid {
         return Err("PR head moved since listing".into());
     }
-    let scratch = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let scratch = pg_worker_core::work_disks::checkout_tempdir(
+        repo,
+        pg_worker_core::work_disks::CheckoutKind::Review,
+        "pr-conflict-probe-",
+    )
+    .map_err(|error| error.to_string())?;
     let path = scratch.path().join("checkout");
     let wt = path.to_str().ok_or("non-UTF8 scratch path")?;
     if let Err(error) = output(git(repo, &["worktree", "add", "--detach", wt, &head])) {
