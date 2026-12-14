@@ -521,3 +521,7 @@ object integrity check.
 
 Approved run-directory cleanup keeps nested directories with protected
 project names as well as nested Git checkouts.
+
+On Linux the local drive probe checks the mount table for build and worktree
+roles. A mount directory left behind by an absent drive appears as missing
+in the readiness report.

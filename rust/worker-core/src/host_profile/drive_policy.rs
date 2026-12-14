@@ -20,6 +20,15 @@ impl Drive {
         if !path.is_dir() {
             return None;
         }
+        #[cfg(target_os = "linux")]
+        if self
+            .roles
+            .iter()
+            .any(|role| matches!(role, super::DriveRole::Build | super::DriveRole::Worktree))
+            && !crate::reap_journal::mount_points().ok()?.contains(&path)
+        {
+            return None;
+        }
         crate::disk_runtime::disk_usage(&path)
             .ok()
             .map(|bytes| bytes >> 30)

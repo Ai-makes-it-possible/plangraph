@@ -312,3 +312,19 @@ fn explicit_drive_floors_do_not_inherit_the_legacy_percentage_default() {
     assert!(selected(None).starts_with("/preferred"));
     assert!(selected(Some(OsStr::new("10"))).starts_with("/fallback"));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_unmounted_build_drive_is_not_sampled_as_the_parent_filesystem() {
+    let fixture = tempfile::tempdir().unwrap();
+    let mount = fixture.path().join("mount-stub");
+    std::fs::create_dir(&mount).unwrap();
+    let p = HostProfile::parse(&format!(
+        "host = \"fixture-worker\"\n[[drives]]\npath = {:?}\nroles = [\"build\"]\norder = 1\n",
+        mount.to_str().unwrap(),
+    ))
+    .unwrap();
+    let drives = p.drift(&|drive| drive.local_free_gb(fixture.path()));
+    assert_eq!(drives.len(), 1);
+    assert!(matches!(&drives[0], Drift::Missing(path) if Path::new(path) == mount));
+}
