@@ -1,0 +1,158 @@
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    env, fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+#[path = "../../test_support/python.rs"]
+mod test_python;
+
+/// Submit a batch without contacting a Keeper and collect its command report.
+fn dry_run(ops: Vec<Value>, legacy: bool) -> Output {
+    let fixture = tempfile::tempdir().unwrap();
+    let source = b"synthetic batch source\n";
+    fs::write(fixture.path().join("source.txt"), source).unwrap();
+    fs::write(fixture.path().join("token"), "fixture\n").unwrap();
+    let batch = json!({
+        "batch": "fixture", "principal": "router", "source": "source.txt",
+        "source_sha256": format!("{:x}", Sha256::digest(source)), "ops": ops,
+    });
+    fs::write(fixture.path().join("batch.yaml"), batch.to_string()).unwrap();
+    let binary = Path::new(env!("CARGO_BIN_EXE_plangraph"));
+    let mut command = if legacy {
+        let mut python = test_python::command();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let path = env::var_os("PATH").unwrap_or_default();
+        let path = env::join_paths(
+            std::iter::once(binary.parent().unwrap().to_path_buf()).chain(env::split_paths(&path)),
+        )
+        .unwrap();
+        let shadow = fixture.path().join("shadow/plangraph");
+        fs::create_dir_all(&shadow).unwrap();
+        fs::write(shadow.join("__init__.py"), "").unwrap();
+        python
+            .arg(root.join("tools/apply_batch.py"))
+            .arg("--dry-run")
+            .env("PATH", path)
+            .env("PYTHONPATH", shadow.parent().unwrap())
+            .current_dir(fixture.path());
+        python
+    } else {
+        let mut native = Command::new(binary);
+        native.arg("apply-batch-dry-run");
+        native
+    };
+    command
+        .arg(fixture.path().join("batch.yaml"))
+        .args(["--url", "http://127.0.0.1:0", "--token-file"])
+        .arg(fixture.path().join("token"))
+        .output()
+        .unwrap()
+}
+
+#[test]
+/// The offline port retains Keeper's named-review, credential and tier guards.
+fn dry_run_keeps_existing_definition_guards() {
+    let credential_shape = ["password demo/", "example123"].concat();
+    let output = dry_run(
+        vec![
+            create(1, json!({"description": "Require review by gpt-6.2-sol."})),
+            create(2, json!({"note": credential_shape})),
+            create(
+                3,
+                json!({"done_criteria": "Two seats pass.", "review_tier": "none", "evidence_kinds": ["decision"]}),
+            ),
+            create(4, json!({"review_tier": "invalid fixture tier"})),
+        ],
+        true,
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    for (op, message) in [
+        (1, "names"),
+        (2, "credential"),
+        (3, "review_tier is 'none'"),
+        (4, "review_tier must be one of"),
+    ] {
+        assert!(
+            stdout
+                .lines()
+                .any(|line| line.starts_with(&format!("op {op} ")) && line.contains(message)),
+            "{output:?}"
+        );
+    }
+    let output = dry_run(vec![create(1, json!({}))], true);
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("no calls made"));
+}
+
+/// Assign the given definition fields to the numbered create operation.
+fn create(index: usize, fields: Value) -> Value {
+    let mut item = json!({"project": "plangraph", "id": format!("FIXTURE-{index}"), "title": "Synthetic fixture"});
+    item.as_object_mut()
+        .unwrap()
+        .extend(fields.as_object().unwrap().clone());
+    json!({"op": "create", "item": item})
+}
+
+#[test]
+/// Dry run refuses the same definition limits and tiers as Keeper, with original op numbers.
+fn dry_run_reports_keeper_definition_refusals() {
+    let output = dry_run(
+        vec![
+            create(1, json!({"description": "x".repeat(2001)})),
+            create(2, json!({"done_criteria": "x".repeat(601)})),
+            create(
+                3,
+                json!({"review_tier": "standard", "evidence_kinds": ["decision"]}),
+            ),
+            create(
+                4,
+                json!({"review_tier": "standard", "done_criteria": "Accept by two families."}),
+            ),
+        ],
+        true,
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    for (op, message) in [
+        (1, "description exceeds 2000 characters"),
+        (2, "done_criteria exceeds 600 characters"),
+        (3, "decision-only evidence requires review_tier='none'"),
+        (4, "two seats/families need review_tier 'high'"),
+    ] {
+        assert!(
+            stdout
+                .lines()
+                .any(|line| line.starts_with(&format!("op {op} ")) && line.contains(message)),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+/// Body size is checked on the submitted request and a batch under every cap passes.
+fn dry_run_reports_keeper_body_limit() {
+    let output = dry_run(
+        (1..550)
+            .map(|i| create(i, json!({"description": "x".repeat(2000)})))
+            .collect(),
+        true,
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("op 1 ") && stdout.contains("body exceeds 1048576 bytes"),
+        "{output:?}"
+    );
+    let output = dry_run(
+        vec![create(
+            1,
+            json!({"description": "x".repeat(2000), "done_criteria": "x".repeat(600)}),
+        )],
+        false,
+    );
+    assert!(output.status.success(), "{output:?}");
+}

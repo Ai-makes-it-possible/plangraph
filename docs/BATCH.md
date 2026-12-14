@@ -71,6 +71,12 @@ python3 tools/apply_batch.py BATCH.yaml --url http://127.0.0.1:${KEEPER_PORT} \
 `--dry-run --preview` runs the batch on the keeper in a transaction that is
 rolled back and prints what would be dropped / refused; ends
 `preview: nothing applied (dry run on the keeper)`.
+The offline dry run uses the native `plangraph apply-batch-dry-run` command and
+loads the checkout's Keeper validators through Python. Install or build the
+`plangraph` binary with the checkout's Python runtime available on the host.
+Refusals identify the original batch operation. The dry run checks definition
+text lengths, review tiers and the serialized request body before reporting
+the local plan. Checks depending on stored item definitions use Keeper preview.
 `--from N` resumes at op N (1..ops, else exit 2). A live run first prints
 `acting as <name> (<role>)` from `whoami` and refuses on principal/role
 mismatch. Whoami failures (including no-route) refuse with exit 2 unless
