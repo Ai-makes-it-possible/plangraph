@@ -149,7 +149,7 @@ pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
 
 /// The items of one landed part: the whole list is refused before any route or spawn when it
 /// holds more than the batch maximum or one malformed key, so a seat never names part of a part.
-fn part_items(items: Vec<String>) -> Result<Vec<String>, String> {
+pub(crate) fn part_items(items: Vec<String>) -> Result<Vec<String>, String> {
     use pg_worker_core::run::record::{valid_item_key, MAX_ITEM_KEYS};
     if items.len() > MAX_ITEM_KEYS {
         return Err(format!(
@@ -169,7 +169,8 @@ fn part_items(items: Vec<String>) -> Result<Vec<String>, String> {
     Ok(members)
 }
 
-fn spawner_command(repo_root: &Path) -> Command {
+/// Run the shared spawner CLI with the repository's Python package when available.
+pub(crate) fn spawner_command(repo_root: &Path) -> Command {
     if let Ok(custom) = std::env::var("PLANGRAPH_SPAWNER_CMD") {
         let mut parts = custom.split_whitespace();
         if let Some(bin) = parts.next() {
