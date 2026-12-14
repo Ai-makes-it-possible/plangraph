@@ -184,3 +184,7 @@ cap. A failed check retains the checkout and its quarantine receipt.
 The run-directory walk protects nested directories named for protected
 projects, including folders that contain project data without Git metadata.
 This check covers planning and the final inspection before mutation.
+
+After Git object verification, approved worktree deletion refreshes process,
+unit, claim, and pull-request evidence and checks the checkout again. A
+consumer that appears during verification keeps the quarantined worktree.

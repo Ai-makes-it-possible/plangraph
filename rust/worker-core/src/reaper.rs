@@ -193,9 +193,12 @@ fn run_using(
             crate::sweep_runs::check_original(options.state, original)?;
             let (protection, pulls) = authority(options, branch)?;
             check(options, current, &fresh, original, &protection, &pulls)?;
-            merged_sweep::verify_checkout(current)?;
-            if let Some((slot, _)) = staged {
-                reap_journal::delete(options.state, &slot, approval.id, &row, || {
+            if let Some((slot, _)) = staged.as_ref() {
+                reap_journal::verify_restore_objects(&repo, &row.head, None)?;
+                let (protection, pulls) = authority(options, branch)?;
+                check(options, current, &fresh, original, &protection, &pulls)?;
+                merged_sweep::verify_checkout(current)?;
+                reap_journal::delete(options.state, slot, approval.id, &row, || {
                     crate::cleanup_policy::remove(
                         path,
                         Some(&repo),
@@ -205,6 +208,7 @@ fn run_using(
                     )
                 })
             } else {
+                merged_sweep::verify_checkout(current)?;
                 reap_journal::stage(options.state, &quarantine, approval.id, &row, |dest| {
                     let dest = dest
                         .to_str()

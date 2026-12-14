@@ -230,9 +230,6 @@ pub(crate) fn delete(
     row: &Row,
     remove: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<String> {
-    if row.kind == "worktree" {
-        verify_restore_objects(&row.repo, &row.head, None)?;
-    }
     audit(state, "delete-intent", approval, row)?;
     remove()?;
     audit(state, "deleted", approval, row)?;

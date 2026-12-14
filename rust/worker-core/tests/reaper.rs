@@ -314,6 +314,22 @@ fn deletion_needs_its_own_plan_and_audits_bytes() {
     let (object, good) = corrupt_object.unwrap();
     fs::write(object, good).unwrap();
 
+    let mut post_restore_reads = 0;
+    let report = reap_with_authority(&opts, Some(("D-102", deletion)), |o, branch| {
+        let (mut protection, pulls) = authority(o, branch)?;
+        post_restore_reads += 1;
+        if post_restore_reads == 3 {
+            protection.claims.paths.push(tree.clone());
+        }
+        Ok((protection, pulls))
+    })
+    .unwrap();
+    assert_eq!(post_restore_reads, 3);
+    assert!(
+        report.contains("original path is in use") && slot.exists(),
+        "{report}"
+    );
+
     let report = reap_with_authority(&opts, Some(("D-102", deletion)), authority).unwrap();
     assert!(report.contains("deleted") && !slot.exists(), "{report}");
     let journal = fs::read_to_string(f.state.join("reap.ndjson")).unwrap();
