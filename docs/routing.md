@@ -128,6 +128,28 @@ are descriptive estimates. Paired replay will compare both policies on the
 same work. The sample flag marks rows below ten attempts by default.
 Use `--sample-floor N` to show a different threshold.
 
+## Benchmark cells and the utility shadow
+
+`plangraph bench-fetch` fills the cells the route ranks by. It reads
+`configuration/benchmark_legs.toml` (one cell per route leg model, harness and
+effort, each mapped to an Artificial Analysis slug), fetches the public index
+with the API key in the file named by `PLANGRAPH_BENCH_KEY_FILE` (process
+environment or `plangraph.env`), and upserts `catalog_benchmark_measurements`
+rows with origin `aa-index`: the intelligence index as score, the cost per task
+when the source states it, and price and output speed in `source_record`.
+`--source FILE` reads a saved response instead. Finished runs of the last 30
+days (`--days N`; Keeper telemetry, or `--attempts FILE`, or `--no-own`) add an
+`own` row per cell once it has 20 runs: the share of `ok` exits as score. The
+catalog (`--catalog`, else `PLANGRAPH_CATALOG_DB`, else the default path) must
+already hold the route tables. The command prints a JSON summary and exits 1
+when a configured slug is missing from the source (matched rows are stored).
+`rust/plangraph-cli/tests/bench_fetch.rs` fails when a route candidate has no
+cell. Every route through the spawner daemon appends one line to
+`route-utility-shadow.jsonl` in its state directory: the live leg order, the
+same legs by descending `u_core`, the unmeasured legs and whether both pick the
+same first leg. The live order is unchanged. `plangraph route-shadow --log FILE
+[--json]` summarises the file per role.
+
 ## DeepSeek review identity (D-5641, D-5643)
 
 The `omniroute-deepseek-flash` subscription leg requests
