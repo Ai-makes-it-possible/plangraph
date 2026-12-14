@@ -638,6 +638,7 @@ lease reaper · attack suite at store level: edit/delete/reopen/re-point a DONE 
 insert for DONE, wrong role, other project, reviewer==owner, same family, unknown family, forged actor field in a request (ignored) ·
 attack suite at SQL level through `open_db`: writes against DONE rows abort and the keeper connection refuses DDL.
 Hash chain verification detects changes to the event payload and previous hash in a disposable PostgreSQL schema.
+The PostgreSQL admin CLI reaches configuration validation. The keeper package also resolves the storage API with Python's `fcntl` import blocked.
 `verify_integrity` catches cache drift and detects changes to an evidence row's kind, epoch, or verification status.
 Each verifier has fake-backed tests for successes and failures. Import → export → diff identical on tests/fixtures
 and on data/plan-v3 · API: auth required, refused → 4xx with code, health open · CLI against a live in-process API · MCP: `tools/list`,

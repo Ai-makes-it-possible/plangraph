@@ -1,20 +1,11 @@
 """PG-WIN-MCP (D-884): the MCP client imports without ``fcntl`` (Windows).
-
-``plangraph.keeper`` loads its store core lazily, so ``python -m
-plangraph.keeper.mcp`` pulls in only the stdlib HTTP client.  Each check runs
-in a fresh interpreter with ``fcntl`` blocked, except the name-resolution check,
-which unblocks it to load the whole surface (POSIX hosts only); no network, no
-keeper.
 """
 from __future__ import annotations
 
-import importlib.util
 import os
 import subprocess
 import sys
 from pathlib import Path
-
-import pytest
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 
@@ -59,11 +50,8 @@ def test_mcp_module_entry_starts_without_fcntl():
     assert proc.stdout.strip().endswith("ok")
 
 
-@pytest.mark.skipif(importlib.util.find_spec("fcntl") is None,
-                    reason="loading the DB layer needs fcntl (POSIX)")
 def test_package_names_still_resolve_lazily():
     proc = _run_path(
-        "sys.modules.pop('fcntl')\n"
         "import plangraph.keeper as k\n"
         "assert 'plangraph.keeper.store' not in sys.modules\n"
         "from plangraph.keeper import Store, Principal, Result, Refused\n"
@@ -78,15 +66,3 @@ def test_package_names_still_resolve_lazily():
         "    print('ok')\n")
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == "ok"
-
-
-def test_db_layer_still_needs_fcntl_explicitly():
-    # The lazy surface does not hide the real dependency: the DB layer still
-    # refuses to load where fcntl is missing (keeper hosts are POSIX).
-    proc = _run_path(
-        "try:\n"
-        "    from plangraph.keeper import open_db\n"
-        "except ImportError:\n"
-        "    print('refused')\n")
-    assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.strip() == "refused"
