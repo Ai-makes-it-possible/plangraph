@@ -72,6 +72,7 @@ mod full_stamp;
 pub mod git;
 mod go_collect;
 mod go_collect_cli;
+mod go_document;
 mod go_statement;
 pub use go_statement::run_cli as go_statement_cli;
 #[cfg(test)]

@@ -1,0 +1,1 @@
+The attended skill names the spawner CLI for writers, `plangraph review --seats` for reviews (no hand-built review cards), the review order and the `pg-spawnd serve` prerequisite, and its handoff traps carry them.

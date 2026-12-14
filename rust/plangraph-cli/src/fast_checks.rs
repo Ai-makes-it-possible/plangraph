@@ -168,6 +168,7 @@ fn exit_code(result: &Result<()>) -> i32 {
     match result {
         Ok(()) => 0,
         Err(error) if error.starts_with(POOL_BUSY) => stamp::BUSY_EXIT,
+        Err(error) if error.starts_with(stamp::HOST_BUSY) => stamp::HOST_BUSY_EXIT,
         Err(_) => 1,
     }
 }
@@ -638,6 +639,16 @@ fn execute(args: &[String]) -> Result<()> {
         &failures,
         results.as_deref(),
     );
+    if failures == ["affected-tests"]
+        && !red_tests.is_empty()
+        && red_tests
+            .iter()
+            .all(|row| row.starts_with("pytest-timeout "))
+    {
+        if let Some(busy) = crate::fast_check_dispatch::host_busy_timeout("affected-tests") {
+            return Err(busy);
+        }
+    }
     if !red_tests.is_empty() {
         println!("fast-checks red tests:");
         for test in red_tests {

@@ -11,7 +11,7 @@ use std::{
 const COST_WEIGHT: f64 = 10.0;
 
 #[derive(Debug, Deserialize)]
-pub(super) struct Attempt {
+pub(crate) struct Attempt {
     pub attempt_id: String,
     pub card_key: Option<String>,
     pub role: String,
@@ -28,7 +28,7 @@ pub(super) struct Attempt {
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct Route {
+pub(crate) struct Route {
     pub eligible_n: usize,
     pub pin: bool,
     pub top5: Vec<Candidate>,
@@ -36,13 +36,13 @@ pub(super) struct Route {
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct Candidate {
+pub(crate) struct Candidate {
     pub leg: String,
     pub effort: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct Baselines {
+pub(crate) struct Baselines {
     pub static_v0: Option<String>,
 }
 
@@ -65,7 +65,7 @@ struct Telemetry {
     rows: Vec<Attempt>,
 }
 
-pub(super) fn attempts(
+pub(crate) fn attempts(
     env: &BTreeMap<String, String>,
     file: Option<&Path>,
     since: DateTime<Utc>,

@@ -112,15 +112,24 @@ fn output(command: &mut Command) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&result.stdout).trim().into())
 }
 fn shared_check_error(status: &ExitStatus, output: &str) -> Option<String> {
-    if status.code() == Some(pg_worker_core::fast_check_stamp::BUSY_EXIT) {
-        Some(format!("{}: {output}", native_writer::FAST_CHECKS_BUSY))
-    } else if status.success() {
-        None
-    } else {
-        Some(format!(
-            "plangraph fast-checks failed ({status}):\n{output}"
-        ))
+    match status.code() {
+        Some(0) => None,
+        code => Some(
+            check_busy_error(code, output)
+                .unwrap_or_else(|| format!("plangraph fast-checks failed ({status}):\n{output}")),
+        ),
     }
+}
+
+/// Interpret the exit contract consistently for local checks and host-run.
+fn check_busy_error(code: Option<i32>, output: &str) -> Option<String> {
+    use pg_worker_core::fast_check_stamp::{BUSY_EXIT, HOST_BUSY_EXIT};
+    let reason = match code? {
+        BUSY_EXIT => native_writer::FAST_CHECKS_BUSY,
+        HOST_BUSY_EXIT => native_writer::HOST_BUSY,
+        _ => return None,
+    };
+    Some(format!("{reason}: {output}"))
 }
 
 impl Host {
@@ -439,12 +448,14 @@ impl Host {
             shared.status, if stdout.ends_with('\n') { "" } else { "\n" });
         log.push_str(&block);
         pg_worker_core::run::record_io::atomic_write_private(&stamp.with_extension("log"), log.as_bytes())?;
-        if remote.is_some() && !shared.status.success()
-            && stdout.lines().filter_map(|line| line.strip_prefix("== rc=")).next_back()
-                .and_then(|code| code.parse::<i32>().ok())
-                == Some(pg_worker_core::fast_check_stamp::BUSY_EXIT)
-        {
-            return Err(format!("{}: {block}", native_writer::FAST_CHECKS_BUSY).into());
+        if remote.is_some() && !shared.status.success() {
+            let exit = stdout.lines()
+                .filter_map(|line| line.strip_prefix("== rc="))
+                .next_back()
+                .and_then(|code| code.parse().ok());
+            if let Some(error) = check_busy_error(exit, &block) {
+                return Err(error.into());
+            }
         }
         if let Some(error) = shared_check_error(&shared.status, &block) {
             return Err(error.into());
@@ -582,6 +593,34 @@ fn run_review_stand_in(host: &Host, argv: &[String], head: &str) -> Result<Value
 }
 
 impl Driver for Host {
+    /// Query the shared ledger on the host that owns this writer.
+    fn round_state(&self) -> Option<&Path> {
+        Some(&self.state)
+    }
+
+    /// Keep the actual number of failed receipt steps, with one for a failed early gate.
+    fn failed_check_count(&self, head: &str) -> u64 {
+        pg_worker_core::worktree::fast_check_stamp(&self.cwd, head)
+            .ok()
+            .and_then(|path| fs::read_to_string(path).ok())
+            .filter(|receipt| receipt.lines().next() == Some(&format!("head {head}")))
+            .map_or(1, |receipt| {
+                receipt
+                    .lines()
+                    .filter(|line| line.starts_with("check "))
+                    .filter_map(|line| {
+                        line.split_whitespace()
+                            .nth(2)?
+                            .strip_prefix("rc=")?
+                            .parse::<i32>()
+                            .ok()
+                    })
+                    .filter(|&rc| rc != 0)
+                    .count()
+                    .max(1) as u64
+            })
+    }
+
     fn disk_gb(&mut self) -> Result<u64, String> {
         self.free()
     }
@@ -719,6 +758,11 @@ impl Driver for Host {
             return None;
         }
         Some(self.check_placement(record))
+    }
+
+    fn replace_fast_check_host(&mut self, record: &Value, busy_host: &str) -> Option<Value> {
+        self.choose_check_host(record["host"].as_str()?, Some(busy_host))
+            .ok()
     }
 
     fn fast_checks_at(&mut self, head: &str, placement: &Value) -> Result<(), String> {

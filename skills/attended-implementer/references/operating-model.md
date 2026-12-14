@@ -105,7 +105,7 @@ off (shadow mode) until stability, cost and speed are proven and the owner switc
 ## Placement
 
 Load balancing is the spawner's job, not a habit: every build, test, writer and review goes through the
-plangraph spawner (MCP tool or its CLI), which places it by free RAM, CPU and disk. Nothing is started by hand
+`tools/plangraph-spawn`, which places it by free RAM, CPU and disk. Nothing is started by hand
 on a host because the local checkout or a warm cache is near. When the spawner places work on the controller
 while a connected host has clearly more free capacity, that is a spawner configuration or product defect:
 fix it there (the controller is orchestration-only in the hosts registry; worktrees of a registered public
@@ -129,7 +129,7 @@ The branch names are fixed (owner, 2026-12-11); no other name is made up for a t
 
 | Branch | Holds | Rule |
 |---|---|---|
-| `codex/batch-<topic>` (or another family's prefix) | one writer's batch | starts from green `main`; from a green, frozen `beta` only for a named dependency; 5 to 20 items |
+| `codex/batch-<topic>` (or another family's prefix) | one writer's batch | starts from the newest code it merges into: `alpha` by default, another branch when the work depends on it; 5 to 20 items |
 | `alpha` | all finished work, reviewed or not | gathers heads for review and trains; never a pull request |
 | `beta` | accepted batches only, 4 to 8 | the next train: one pull request, one full CI run, then main |
 | `beta-2` | the second train while `beta` is in CI | becomes `beta` when that has landed or is given up |
@@ -144,9 +144,10 @@ After a landing, main is merged into alpha and `beta` is cut anew. While the bat
   of one growing stack: main, then the waiting trains, then everything newer. Nothing in it waits for what is below.
   1. When a writer ends, in success or failure, merge its committed head into alpha in the same pass, reviewed or not.
      A merge conflict you cannot solve at once is skipped and given to one fixer; the next head goes on.
-  2. Every writer starts from green `main`. A writer that needs a batch still in `beta` starts from `beta` only when
-     that beta is accepted, green and frozen and lands first; the launch records the base and the dependency. Never
-     from alpha: a head from alpha carries all of alpha. A red train is split by `plangraph
+  2. Every writer starts from the newest code its head merges into, so it merges without a rebase (owner,
+     2026-12-14): by default the tip of alpha; `main`, `beta` or another batch when the work belongs there or
+     depends on it. The launch records the base and why, and the batch's change is its diff against that base;
+     trains land stacked heads in order. A red train is split by `plangraph
      land-train`: its green batches land, the red batches leave beta and go back with their failing tests; rounds of
      fixes on the whole train are the failure this rule prevents. A merge writer whose head conflicts starts from
      that head and merges `beta`. While alpha is red, one fixer repairs it.

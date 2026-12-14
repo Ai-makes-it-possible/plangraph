@@ -116,10 +116,12 @@ worktree and cache reports, reclaim eligible data and measure usage below 85%.
 
 ## WSL cache guard
 
-NOTE Host-sync session. Install a root-owned `pg-spawnd` in `/usr/local/bin`.
-Run `host-sync --install-wsl-guard POLICY HOST` as root on the selected host
-using the fleet launch policy and host name. The command installs the system
-unit files only for entries with `memory_source = "windows"` and writes
+Run `plangraph host-sync --install-wsl-guard POLICY HOST --dry-run` on the
+selected host using the fleet launch policy and host name. The preview shows
+the root executable prerequisite and the planned files and floor.
+Install a root-owned `pg-spawnd` in `/usr/local/bin` and run
+`plangraph host-sync --install-wsl-guard POLICY HOST` as root. The command
+installs the system unit files only for entries with `memory_source = "windows"` and writes
 `PG_WSL_FREE_MB` in `/etc/plangraph/wsl-cache-guard.env` from the optional
 `cache_guard_min_free_mb` placement field, which defaults to 20480.
 

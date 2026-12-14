@@ -1,8 +1,28 @@
 use super::{fast_checks_with_fixture_target, git};
-use std::{fs, path::Path, process::Output};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
 use tempfile::TempDir;
 
+#[path = "../../src/fast_check_python.rs"]
+mod pytest_python;
+type Result<T> = std::result::Result<T, String>;
+
 const NODE: &str = "test_example.py::test_example";
+
+/// Give the temporary repository the source checkout's pytest interpreter.
+pub(super) fn fast_checks_with_pytest(target: &Path) -> Command {
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .expect("plangraph-cli lives under the checkout's rust directory");
+    let python = pytest_python::resolve(checkout).expect("resolve pytest in the source checkout");
+    let mut command = fast_checks_with_fixture_target(target);
+    command.env("PLANGRAPH_PYTHON", python);
+    command
+}
 
 /// Install a Cargo fixture at the policy command's production entry point.
 pub(super) fn install_policy_fixture(root: &Path) {
@@ -102,7 +122,7 @@ impl Fixture {
     }
 
     pub(super) fn run(&self, base: &str) -> Output {
-        fast_checks_with_fixture_target(&self.cargo_cache.path().join("target"))
+        fast_checks_with_pytest(&self.cargo_cache.path().join("target"))
             .current_dir(self.dir.path())
             .args(["fast-checks", "--base", base])
             .env("PLANGRAPH_STATE_DIR", self.cargo_cache.path().join("state"))
@@ -368,7 +388,7 @@ fn previous_failure_runs_before_suite_and_stops_it_if_still_red() {
     )
     .unwrap();
     let run = || {
-        std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        std::process::Command::new(super::runtime_paths::plangraph_binary())
             .current_dir(root)
             .env("PATH", &path)
             .env(

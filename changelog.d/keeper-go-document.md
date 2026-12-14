@@ -1,0 +1,1 @@
+Batch keeper GO parsing once per decisions document version. Reuse the index for cached ready, claim, reconciliation and merged-close checks. Preserve ordinary decision reads during GO parser failures and reject GO scopes containing keys with trailing punctuation.

@@ -1,3 +1,4 @@
+mod bootstrap_memory_copy;
 mod router_liveness;
 
 use plangraph_cli::{base_fresh, env, feeder, setup};
@@ -10,6 +11,12 @@ fn main() {
 }
 fn run() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args
+        .first()
+        .is_some_and(|command| command == "bootstrap-memory-copy")
+    {
+        return bootstrap_memory_copy::run(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("brief-tests") {
         return plangraph_cli::brief_tests::run(&args[1..]);
     }
@@ -48,6 +55,9 @@ fn run() -> i32 {
     }
     if args.first().map(String::as_str) == Some("batch-size") {
         return plangraph_cli::batch_size::run(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("bench-fetch") {
+        return plangraph_cli::bench_fetch::cli(&args[1..]);
     }
     if args.first().map(String::as_str) == Some("route-shadow") {
         return plangraph_cli::route_shadow::cli(&args[1..]);

@@ -28,6 +28,7 @@ import re
 from . import auth, context_sources, timing
 from .coverage import writer_families
 from .evidence import deploy_targets, host_sync_deploy_ref
+from .evidence_decisions import go_binding
 from .errors import Refused
 from .evidence_types import Result, as_epoch, has_live_clause, no_runtime_change, valid_commit_ref
 from .store_runs import go_key_scope
@@ -181,21 +182,19 @@ class WaiverMixin:
         if not result.ok:
             raise Refused("evidence_unverified", result.detail)
         try:
-            text = self._ctx(item, now).decisions.text(decision_id)
+            row = self._ctx(item, now).decisions.go_row(decision_id)
         except Exception:  # noqa: BLE001 - absent/unreadable row text never authorizes
-            text = None
-        # Only the router's timestamp prefix may precede the GO verdict.
-        statement = _go_statement(text)
-        if statement is None:
+            row = {}
+        if not row:
             raise Refused("evidence_unverified",
                           f"go_row_not_go: no GO verdict in {decision_id} (merged heads {looked})")
-        text = statement
-        if (scope := go_key_scope(text)) is not None and item["key"] not in scope:
+        text = row["statement"]
+        if (scope := row["keys"]) is not None and item["key"] not in scope:
             raise Refused("evidence_unverified", f"merged_pr_go_scope_mismatch: {item['key']} in {decision_id}")
         pr = r"(?:#[0-9]+|`#[0-9]+`)(?=$|[\s,;:.])"
         projects = (item["project"], project)
-        bindings = [_go_binding(text, candidate)[0] for candidate in projects]
-        if (re.match(rf"^GO\s+{pr}", text) or any(bindings)
+        bound_pr, _ = go_binding(row, *projects)
+        if (re.match(rf"^GO\s+{pr}", text) or bound_pr
                 or any(re.match(rf"^GO\s+{re.escape(candidate)}\s+PR\s+{pr}", text)
                        for candidate in projects)):
             # Review prose may itself discuss a NO GO; authority is the leading
@@ -211,12 +210,12 @@ class WaiverMixin:
                    and head.startswith(bounds[0].lower())}
         if len(matched) != 1:
             if not cross_repo or self._merged_go_scope_matches(decision_id, item, now):
-                matched = self._merged_pr_bound_head(item, text)
+                matched = self._merged_pr_bound_head(item, row)
         if not heads and not matched:
             raise Refused("evidence_unverified", "merged_on_default_missing")
         if named and (matched != {named["head"]} or not _names_item(text, item["key"])):
             raise Refused("evidence_unverified", "merge_repo_go_scope_or_head_mismatch")
-        if named and named["pr"] and any(bindings) and named["pr"] not in bindings:
+        if named and named["pr"] and bound_pr and named["pr"] != bound_pr:
             raise Refused("evidence_unverified", "merge_repo_go_pr_mismatch")
         if len(matched) != 1:
             raise Refused("evidence_unverified",
@@ -224,17 +223,15 @@ class WaiverMixin:
                           f"{', '.join(b[:12] for b in bounds) or 'no head'}, merged heads {looked}")
         return matched.pop(), result
 
-    def _merged_pr_bound_head(self, item, text):
+    def _merged_pr_bound_head(self, item, row):
         """The GO-HEAD of a row that names a merged PR and this item, as a one-head set.
 
         The PR the row names must have merged on the default branch with exactly
         that head, and the row must name the item; the trailer search is not asked.
         """
         project = self._merge_project(item)
-        pr, head = _go_binding(text, project)
-        if pr is None and project != item["project"]:
-            pr, head = _go_binding(text, item["project"])
-        if pr is None or not _names_item(text, item["key"]):
+        pr, head = go_binding(row, project, item["project"])
+        if pr is None or not _names_item(row["statement"], item["key"]):
             return set()
         try:
             merged = context_sources.pr_merge_of(
@@ -511,10 +508,10 @@ class WaiverMixin:
         waiver_only = waive_seats is not None and waive_seats == decision_id
         with self._decisions_snapshot(item, now):
             try:
-                statement = _go_statement(self._ctx(item, now).decisions.text(decision_id))
+                row = self._ctx(item, now).decisions.go_row(decision_id)
             except Exception:  # the GO proof reports unreadable decision text
-                statement = None
-            scoped_train = go_key_scope(statement) is not None
+                row = {}
+            scoped_train = row.get("keys") is not None
             all_work = from_open or scoped_train
             complete_history = all_work or waive_seats is not None
             with timing.outside_request_lock():

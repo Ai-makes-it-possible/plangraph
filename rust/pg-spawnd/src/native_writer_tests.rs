@@ -5,6 +5,9 @@ use serde_json::json;
 
 include!("native_writer_test_driver.rs");
 
+#[path = "native_writer_ledger_tests.rs"]
+mod ledger_tests;
+
 #[path = "native_writer_alpha_tests.rs"]
 mod alpha;
 #[test]
