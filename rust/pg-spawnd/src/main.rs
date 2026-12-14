@@ -40,6 +40,7 @@ mod launch;
 mod leg_ref;
 mod lifecycle_cli;
 mod manage_key_alert;
+mod mcp_receipts;
 mod memory_legs;
 #[cfg(all(test, unix))]
 mod named_host_spawn_tests;

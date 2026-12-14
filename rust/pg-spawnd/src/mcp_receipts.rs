@@ -1,0 +1,237 @@
+//! Compact projections at the MCP boundary.
+use crate::placement::Args;
+use pg_worker_core::run::record::valid_run_id;
+use serde_json::{json, Map, Value};
+use std::path::Path;
+
+const REPLY_BYTES: usize = 4096;
+
+/// Collect fields in priority order within the serialized receipt budget.
+struct Receipt {
+    fields: Map<String, Value>,
+    remaining: usize,
+}
+
+impl Receipt {
+    /// Reserve space for braces and keep the serialized receipt strictly below the limit.
+    fn new() -> Self {
+        Self {
+            fields: Map::new(),
+            remaining: REPLY_BYTES - 3,
+        }
+    }
+
+    /// Admit a field only if it fits, including JSON escaping and separators.
+    fn add(&mut self, key: &str, value: &Value) {
+        if value.is_null() || self.fields.contains_key(key) {
+            return;
+        }
+        let cost = key.len() + value.to_string().len() + 4;
+        if cost <= self.remaining {
+            self.remaining -= cost;
+            self.fields.insert(key.into(), value.clone());
+        }
+    }
+
+    /// Preserve the compact receipt limits even when pretty printing adds whitespace.
+    fn text(self) -> String {
+        let value = Value::Object(self.fields);
+        let pretty = serde_json::to_string_pretty(&value).expect("JSON value");
+        if pretty.len() < REPLY_BYTES && pretty.lines().count() <= 40 {
+            pretty
+        } else {
+            value.to_string()
+        }
+    }
+}
+
+/// Add the selected leg, ordered leg IDs, and bounded skip evidence from a route plan.
+fn plan_fields(receipt: &mut Receipt, plan: &Value) {
+    if let Some(id) = plan["first_leg"]["id"].as_str() {
+        receipt.add("first_leg", &json!({"id": id}));
+    }
+    for key in ["review_seats", "legs"] {
+        if let Some(rows) = plan[key].as_array() {
+            let mut remaining = 512_usize;
+            let ids: Vec<_> = rows
+                .iter()
+                .filter_map(|row| row["id"].as_str())
+                .map(|id| json!({"id": id}))
+                .map_while(|row| {
+                    remaining = remaining.checked_sub(row.to_string().len() + 1)?;
+                    Some(row)
+                })
+                .collect();
+            receipt.add(key, &json!(ids));
+        }
+    }
+    if let Some(skipped) = plan["skipped"].as_array() {
+        receipt.add("skipped_count", &json!(skipped.len()));
+        let summary = skipped
+            .iter()
+            .take(25)
+            .filter_map(|row| {
+                let leg: String = row["leg"]
+                    .as_str()?
+                    .lines()
+                    .next()?
+                    .chars()
+                    .take(80)
+                    .collect();
+                let reason = row["reason"].as_str()?.lines().next()?;
+                let reason: String = pg_worker_core::redact::redact(reason)
+                    .chars()
+                    .take(64)
+                    .collect();
+                Some(format!("{leg}:{reason}"))
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let end = summary.floor_char_boundary(1024);
+        if end > 0 {
+            receipt.add("skipped", &json!(&summary[..end]));
+        }
+    }
+}
+
+/// Render the adapter's full route plan or its compact MCP projection.
+pub(crate) fn route_text(text: String, args: &Args) -> Result<String, crate::errors::ToolError> {
+    if args.get("verbose") == Some(&Value::Bool(true)) {
+        return Ok(text);
+    }
+    let plan: Value = serde_json::from_str(&text)
+        .map_err(|_| crate::errors::ToolError::Internal("invalid route plan".into()))?;
+    let mut receipt = Receipt::new();
+    receipt.add("role", args.get("role").unwrap_or(&json!("implement")));
+    for key in ["work_mode", "work_mode_reason", "ok", "status"] {
+        receipt.add(key, &plan[key]);
+    }
+    let card = args.get("card").unwrap_or(&Value::Null);
+    receipt.add("item_key", card.get("item_key").unwrap_or(&card["item"]));
+    receipt.add("base", &card["diff_ref"]["base"]);
+    receipt.add("head", &card["diff_ref"]["head"]);
+    plan_fields(&mut receipt, &plan);
+    Ok(receipt.text())
+}
+
+/// Render a spawn receipt with route details, or the full saved record on request.
+pub(crate) fn spawn_text(record: Value, state: &Path, verbose: bool) -> String {
+    if verbose {
+        return mcp_run_text(record, state, true);
+    }
+    let mut receipt = Receipt::new();
+    let run = mcp_receipt(&record, state);
+    for key in [
+        "run_id",
+        "status",
+        "host",
+        "leg",
+        "head_sha",
+        "wait_cmd",
+        "record_path",
+    ] {
+        receipt.add(key, &run[key]);
+    }
+    if let Some(id) = record["chosen_leg"]["id"].as_str() {
+        receipt.add("chosen_leg", &json!({"id": id}));
+    }
+    for key in ["role", "item_key", "checked_base_sha"] {
+        receipt.add(key, &record[key]);
+    }
+    receipt.add(
+        "base_sha",
+        record
+            .get("base_sha")
+            .filter(|value| value.is_string())
+            .unwrap_or(&record["run_worktree"]["base_sha"]),
+    );
+    plan_fields(&mut receipt, record.get("plan").unwrap_or(&record));
+    if !receipt.fields.contains_key("skipped_count") {
+        plan_fields(&mut receipt, &record);
+    }
+    for key in ["job_id", "reason", "fetch_cmd", "seat_group", "run_ids"] {
+        receipt.add(key, &run[key]);
+    }
+    receipt.text()
+}
+
+/// Render an MCP receipt without including the route plan or model output.
+fn mcp_receipt(record: &Value, state: &Path) -> Value {
+    let mut receipt = serde_json::Map::new();
+    let fields = [
+        ("run_id", &record["run_id"]),
+        ("job_id", &record["job_id"]),
+        ("status", &record["status"]),
+        ("host", &record["host"]),
+        ("leg", &record["chosen_leg"]["id"]),
+        ("head_sha", &record["final_head"]),
+        ("reason", &record["reason"]),
+        ("fetch_cmd", &record["fetch_cmd"]),
+        ("seat_group", &record["seat_group"]),
+    ];
+    for (key, value) in fields.into_iter().chain([
+        ("leg", &record["completion"]["leg"]),
+        ("leg", &record["plan"]["first_leg"]["id"]),
+        ("head_sha", &record["completion"]["head_sha"]),
+        ("head_sha", &record["head_sha"]),
+        ("head_sha", &record["run_worktree"]["base_sha"]),
+        ("head_sha", &record["base_sha"]),
+        ("reason", &record["error"]),
+        ("reason", &record["placement"]["reason"]),
+    ]) {
+        if let Some(value) = value.as_str().filter(|value| !value.is_empty()) {
+            receipt
+                .entry(key)
+                .or_insert_with(|| Value::String(value.chars().take(2048).collect()));
+        }
+    }
+    if let Some(id) = record["run_id"].as_str().filter(|id| valid_run_id(id)) {
+        let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+        receipt.insert(
+            "wait_cmd".into(),
+            serde_json::json!(format!(
+                "plangraph-spawn --state {} wait {id}",
+                quote(&state.to_string_lossy())
+            )),
+        );
+        receipt.insert(
+            "record_path".into(),
+            serde_json::json!(state.join("runs").join(id).join("record.json")),
+        );
+    }
+    if let Some(seats) = record["seats"]
+        .as_array()
+        .or_else(|| record["writers"].as_array())
+    {
+        let ids: Vec<_> = seats
+            .iter()
+            .filter_map(|row| row["run_id"].as_str())
+            .collect();
+        receipt.insert("run_ids".into(), serde_json::json!(ids));
+    }
+    if let Some(jobs) = record["jobs"].as_array() {
+        receipt.insert(
+            "jobs".into(),
+            serde_json::json!(jobs
+                .iter()
+                .map(|row| mcp_receipt(row, state))
+                .collect::<Vec<_>>()),
+        );
+    }
+    Value::Object(receipt)
+}
+
+/// Encode full records on request, with a 40-line ceiling for compact receipts.
+pub(crate) fn mcp_run_text(payload: Value, state: &Path, verbose: bool) -> String {
+    let record = if verbose {
+        payload
+    } else {
+        mcp_receipt(&payload, state)
+    };
+    let pretty = serde_json::to_string_pretty(&record).expect("JSON value");
+    if !verbose && pretty.lines().count() > 40 {
+        record.to_string()
+    } else {
+        pretty
+    }
+}

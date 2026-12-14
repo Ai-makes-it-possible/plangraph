@@ -193,10 +193,12 @@ fn tools_list_matches_embedded_fixture() {
                 tool["name"].as_str(),
                 Some("plangraph_agent_route" | "plangraph_agent_spawn")
             ) {
-                let selector = tool["inputSchema"]["properties"]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("leg");
+                let route = tool["name"] == "plangraph_agent_route";
+                let properties = tool["inputSchema"]["properties"].as_object_mut().unwrap();
+                let selector = properties.remove("leg");
+                if native && route {
+                    assert_eq!(properties.remove("verbose").unwrap()["type"], "boolean");
+                }
                 if native {
                     let selector = selector.expect("native selector advertised on the wire");
                     assert_eq!(selector["type"], "string");

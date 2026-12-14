@@ -123,7 +123,9 @@ python -m plangraph.spawner.cli spawn --role <role> --card '<json>' <prompt>
 ```
 
 The other verbs are `route` (cheap first pass), `ps`, `wait`, `result`, `status`,
-and `cancel`. The keeper owns lane state: `heartbeat` keeps a claimed lane alive
+and `cancel`. The `pg-spawnd` MCP route and spawn tools return compact receipts by
+default. Pass `verbose: true` to inspect the full route plan or spawn record.
+The keeper owns lane state: `heartbeat` keeps a claimed lane alive
 and `submit` closes it with evidence. A card is the unit of work; its `write_set`,
 `check_cmd`, and prompt travel with the spawn.
 

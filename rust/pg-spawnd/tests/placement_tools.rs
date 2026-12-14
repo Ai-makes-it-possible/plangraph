@@ -192,7 +192,7 @@ fn printed_object_is_unchanged() {
     let printed = r#"{"b":1,"a":2,"f":1e-07}"#;
     for (verb, code) in [("route", 0), ("probe", 0), ("probe", 1)] {
         let mut f = Fixture::new(&format!(" \n{printed}\n "), code, "");
-        let r = f.call(verb, json!({"card":{}}));
+        let r = f.call(verb, json!({"card":{},"verbose":true}));
         if verb == "route" {
             let mut expected: Value = serde_json::from_str(printed).unwrap();
             expected["work_mode"] = json!("batch");
@@ -235,7 +235,7 @@ fn typed_options_precede_card_size() {
 #[test]
 fn argv_and_passthrough() {
     let mut f = Fixture::new(r#"{"ok":false,"plan":1}"#, 0, "skip leg: reason");
-    let r=f.call("route",json!({"card":{"x":1},"role":"review","writer_families":["a","b"],"review_of":"run-a","require_bench":true,"bench_db":"db"}));
+    let r=f.call("route",json!({"card":{"x":1},"role":"review","writer_families":["a","b"],"review_of":"run-a","require_bench":true,"bench_db":"db","verbose":true}));
     assert_eq!(
         serde_json::from_str::<Value>(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap(),
         json!({"ok":false,"plan":1,"work_mode":"batch","work_mode_reason":"manual batch"})
@@ -636,7 +636,7 @@ fn review_route_demotes_a_leg_with_four_missing_verdicts() {
     }
     let route = fixture.call(
         "route",
-        json!({"card":{},"role":"review","writer_families":["gpt"]}),
+        json!({"card":{},"role":"review","writer_families":["gpt"],"verbose":true}),
     );
     let route: Value =
         serde_json::from_str(route["result"]["content"][0]["text"].as_str().unwrap()).unwrap();

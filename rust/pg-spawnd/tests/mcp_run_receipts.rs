@@ -59,3 +59,52 @@ fn explicit_writer_checkout_uses_the_cli_placement_owner() {
     assert_eq!(receipt["run_id"], "run-worktree");
     assert_eq!(receipt["host"], "worker");
 }
+
+/// Exercise the real MCP dispatcher with verbose routing evidence in a fixture adapter.
+#[test]
+fn route_and_spawn_bound_large_plans_by_default() {
+    let mut f = Fixture::new("true", Value::Null, &[]);
+    let leg = json!({"id":"leg","harness":"h","model":"m","family":"f"});
+    let skipped: Vec<_> = (0..25)
+        .map(|n| json!({"leg":format!("skipped-{n}"),"reason":"limited","detail":"x".repeat(1024)}))
+        .collect();
+    let plan = json!({"first_leg":leg,"legs":[leg],"review_seats":[leg],
+                      "skipped":skipped,"candidates":skipped});
+    pg_worker_core::executable_test_support::write_executable(
+        f.state.path().join("route"),
+        format!("#!/bin/sh\nprintf '%s' '{plan}'\n"),
+    );
+    let args = json!({"prompt":"fixture","card":{"estimate_tokens":10,"item_key":"demo:TEST"},"dry_run":true});
+    for verb in ["route", "spawn"] {
+        let reply = f.call(verb, args.clone());
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.len() < 4096, "{verb} emitted {} bytes", text.len());
+        let receipt = payload(reply);
+        assert_eq!(receipt["first_leg"]["id"], "leg");
+        assert_eq!(receipt["review_seats"][0]["id"], "leg");
+        assert!(receipt["skipped"]
+            .as_str()
+            .unwrap()
+            .contains("skipped-0:limited"));
+        assert_eq!(receipt["skipped_count"], 25);
+        assert!(receipt.get("candidates").is_none());
+        if verb == "spawn" {
+            assert_eq!(receipt["role"], "implement");
+            assert_eq!(receipt["item_key"], "demo:TEST");
+            assert_eq!(receipt["leg"], "leg");
+            assert_eq!(receipt["chosen_leg"]["id"], "leg");
+            assert!(receipt["run_id"].is_string());
+        }
+        let mut verbose_args = args.clone();
+        verbose_args["verbose"] = json!(true);
+        let full = payload(f.call(verb, verbose_args));
+        let full_plan = if verb == "spawn" {
+            &full["plan"]
+        } else {
+            &full
+        };
+        for key in ["first_leg", "review_seats", "skipped", "candidates"] {
+            assert_eq!(full_plan[key], plan[key]);
+        }
+    }
+}
