@@ -38,6 +38,31 @@ fn define_check_accepts_a_successful_preview() {
     assert_eq!(output.stdout, b"checked 1 item(s)\n");
 }
 
+/// Both check entry points preview the same parent and tier from a definition file.
+#[test]
+fn define_check_normalizes_the_definition_envelope_in_rust() {
+    let expected = serde_json::json!([{"project":"demo","id":"VALID",
+                                     "under":"demo:GOAL","review_tier":"high"}]);
+    let file = serde_json::json!({"parent":"demo:GOAL",
+                                 "items":[{"project":"demo","id":"VALID"}]});
+    for mut cli in [native_cli(), pg_json_cli()] {
+        cli.args(["--tier", "high"]);
+        let (output, writes) = preview_batch(
+            cli,
+            true,
+            r#"{"checked":["demo:VALID"]}"#,
+            &file,
+            expected.clone(),
+        );
+        assert_eq!(writes, 0);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
 /// The pg entry point uses the same request guard and supports JSON output.
 #[test]
 fn pg_define_check_uses_the_guarded_preview() {
@@ -70,16 +95,27 @@ fn pg_json_cli() -> Command {
 
 /// Serve one request and count creates according to the deployment's dispatch rules.
 fn preview_against(
+    command: Command,
+    previews: bool,
+    success_reply: &'static str,
+) -> (Output, usize) {
+    let items = serde_json::json!([{"project":"demo","id":"VALID"}]);
+    preview_batch(command, previews, success_reply, &items, items.clone())
+}
+
+/// Serve a preview and assert the normalized contents of the request.
+fn preview_batch(
     mut command: Command,
     previews: bool,
     success_reply: &'static str,
+    payload: &serde_json::Value,
+    items: serde_json::Value,
 ) -> (Output, usize) {
     let home = tempfile::tempdir().unwrap();
     let token = home.path().join("token");
     let file = home.path().join("definitions.json");
-    let items = serde_json::json!([{"project":"demo","id":"VALID"}]);
     std::fs::write(&token, "fixture-token").unwrap();
-    std::fs::write(&file, items.to_string()).unwrap();
+    std::fs::write(&file, payload.to_string()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let url = format!("http://{address}");
@@ -90,7 +126,9 @@ fn preview_against(
             .unwrap();
         let mut reader = BufReader::new(&mut connection);
         let mut line = String::new();
-        reader.read_line(&mut line).unwrap();
+        if reader.read_line(&mut line).unwrap() == 0 {
+            return 0;
+        }
         assert_eq!(line.trim_end(), "POST /v1/create_items?fmt=json HTTP/1.1");
         let mut idempotency = false;
         let mut length = 0;

@@ -5,27 +5,118 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+const USAGE: &str =
+    "usage: plangraph keeper define --check --file FILE [--tier standard|high|none] [--json]";
+
+struct Preview<'a> {
+    path: &'a Path,
+    tier: Option<&'a str>,
+    json: bool,
+}
+
+impl<'a> Preview<'a> {
+    /// Parse the same preview options for the native command and the pg bridge.
+    fn parse(args: &'a [String]) -> Result<Self, String> {
+        let mut path = None;
+        let mut tier = None;
+        let mut json = false;
+        let mut check = false;
+        let mut args = args.iter().map(String::as_str);
+        while let Some(flag) = args.next() {
+            match flag {
+                "--file" if path.is_none() => path = Some(Path::new(args.next().ok_or(USAGE)?)),
+                "--tier" if tier.is_none() => {
+                    let value = args.next().ok_or(USAGE)?;
+                    if !matches!(value, "standard" | "high" | "none") {
+                        return Err(USAGE.into());
+                    }
+                    tier = Some(value);
+                }
+                "--json" if !json => json = true,
+                "--check" if !check => check = true,
+                "--edit" => {
+                    return Err(
+                        "--check validates creates and cannot be combined with --edit".into(),
+                    )
+                }
+                _ => return Err(USAGE.into()),
+            }
+        }
+        let path = path.filter(|_| check).ok_or(USAGE)?;
+        Ok(Self { path, tier, json })
+    }
+
+    /// Read the definition envelope and send the normalized create batch to Keeper.
+    fn validate(&self, env: &BTreeMap<String, String>) -> Result<Vec<String>, String> {
+        let input = if self.path == Path::new("-") {
+            std::io::read_to_string(std::io::stdin())
+        } else {
+            std::fs::read_to_string(self.path)
+        }
+        .map_err(|error| format!("read definitions: {error}"))?;
+        let mut payload: Value =
+            serde_json::from_str(&input).map_err(|error| format!("parse definitions: {error}"))?;
+        let parent = payload
+            .get("parent")
+            .filter(|value| !value.is_null())
+            .cloned();
+        if let Some(envelope) = payload.as_object_mut() {
+            payload = envelope.remove("items").unwrap_or(Value::Null);
+        }
+        let items = payload
+            .as_array_mut()
+            .ok_or("definitions must be an array or an object containing an items array")?;
+        let slices = self
+            .path
+            .file_name()
+            .is_some_and(|name| name == "slices.json");
+        for (index, item) in items.iter_mut().enumerate() {
+            normalize(item, parent.as_ref(), self.tier, slices)
+                .map_err(|error| format!("item {}: {error}", index + 1))?;
+        }
+        keeper::http(env)?.check_items(items)
+    }
+}
+
+/// Apply the same attachment and review-tier fields the create client submits.
+fn normalize(
+    item: &mut Value,
+    parent: Option<&Value>,
+    tier: Option<&str>,
+    slices: bool,
+) -> Result<(), &'static str> {
+    let Some(fields) = item.as_object_mut() else {
+        return Ok(());
+    };
+    if let Some(parent) = fields.remove("parent") {
+        if fields.get("under").is_some_and(|under| under != &parent) {
+            return Err("parent and under disagree");
+        }
+        fields.insert("under".into(), parent);
+    } else if let Some(parent) = parent {
+        fields.entry("under").or_insert_with(|| parent.clone());
+    }
+    if slices && fields.get("slice_parent").is_none_or(Value::is_null) {
+        return Err("slices.json entries require slice_parent");
+    }
+    if let Some(tier) = tier {
+        fields.insert("review_tier".into(), tier.into());
+    }
+    Ok(())
+}
+
 /// Validate a create batch and render the Keeper's checked keys or their count.
 pub fn run(env: &BTreeMap<String, String>, args: &[String]) -> i32 {
-    let (args, json) = match args.split_last() {
-        Some((flag, rest)) if flag == "--json" => (rest, true),
-        _ => (args, false),
-    };
-    let result = match args {
-        [check, file, path] if check == "--check" && file == "--file" => {
-            validate(env, Path::new(path))
-        }
-        [file, path, check] if check == "--check" && file == "--file" => {
-            validate(env, Path::new(path))
-        }
-        _ => Err("usage: plangraph keeper define --check --file FILE [--json]".into()),
-    };
+    let result = Preview::parse(args).and_then(|preview| {
+        let keys = preview.validate(env)?;
+        Ok((keys, preview.json))
+    });
     match result {
-        Ok(keys) if json => {
+        Ok((keys, true)) => {
             println!("{}", serde_json::json!({"checked": keys}));
             0
         }
-        Ok(keys) => {
+        Ok((keys, false)) => {
             println!("checked {} item(s)", keys.len());
             0
         }
@@ -34,31 +125,4 @@ pub fn run(env: &BTreeMap<String, String>, args: &[String]) -> i32 {
             2
         }
     }
-}
-
-/// Read a definitions file or the normalized create batch piped in by the pg CLI.
-fn validate(env: &BTreeMap<String, String>, path: &Path) -> Result<Vec<String>, String> {
-    let input = if path == Path::new("-") {
-        std::io::read_to_string(std::io::stdin())
-    } else {
-        std::fs::read_to_string(path)
-    }
-    .map_err(|error| format!("read definitions: {error}"))?;
-    let payload: Value =
-        serde_json::from_str(&input).map_err(|error| format!("parse definitions: {error}"))?;
-    let items = payload
-        .as_array()
-        .or_else(|| payload["items"].as_array())
-        .ok_or("definitions must be an array or an object containing an items array")?;
-    if path.file_name().is_some_and(|name| name == "slices.json") {
-        for (index, item) in items.iter().enumerate() {
-            if item["slice_parent"].is_null() {
-                return Err(format!(
-                    "item {}: slices.json entries require slice_parent",
-                    index + 1
-                ));
-            }
-        }
-    }
-    keeper::http(env)?.check_items(items)
 }
