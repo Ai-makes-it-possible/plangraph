@@ -25,25 +25,45 @@ pub(super) fn land_row(f: &Finish, host: &mut dyn Host, row: &DataRow) -> Result
         "train-data-",
     )
     .map_err(|e| e.to_string())?;
-    let tree = scratch.path().join("data");
+    let tree = scratch.path();
     let tree_arg = tree.to_string_lossy().into_owned();
-    host.run(git(
+    pg_worker_core::work_copies::create(
         &f.data_repo,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "-b",
-            row.branch,
-            &tree_arg,
-            &format!("origin/{BASE}"),
-        ],
-    ))?;
-    let pushed = commit_and_push(f, host, &tree, row);
-    let removed = host.run(git(
-        &f.data_repo,
-        &["worktree", "remove", "--force", &tree_arg],
-    ));
+        tree,
+        pg_worker_core::work_copies::Owner {
+            kind: pg_worker_core::work_disks::CheckoutKind::Trains,
+            run_id: None,
+            item_keys: &[],
+        },
+        || {
+            host.run(git(
+                &f.data_repo,
+                &[
+                    "worktree",
+                    "add",
+                    "-q",
+                    "-b",
+                    row.branch,
+                    &tree_arg,
+                    &format!("origin/{BASE}"),
+                ],
+            ))
+            .map_err(std::io::Error::other)
+        },
+    )
+    .map_err(|error| error.to_string())?;
+    let pushed = commit_and_push(f, host, tree, row);
+    let removed = pg_worker_core::work_copies::remove(tree, || {
+        host.run(git(
+            &f.data_repo,
+            &["worktree", "remove", "--force", &tree_arg],
+        ))
+        .map_err(std::io::Error::other)
+    })
+    .map_err(|error| error.to_string());
+    if removed.is_err() {
+        let _ = scratch.keep();
+    }
     let deleted = host.run(git(&f.data_repo, &["branch", "-D", row.branch]));
     let head = pushed?;
     removed?;

@@ -169,8 +169,12 @@ when its local profile is disabled.
 
 When the destination host profile has worktree drives, `host-run` uses
 `plangraph work-root` on that host. The disposable checkout lives in the
-project's `runs` directory. The `work_dir` setting applies to hosts without
-a worktree drive profile.
+project's `runs` directory. Host-run uses the shared linked checkout lifecycle
+for creation and cleanup and reports a cleanup error in the command result.
+It records checkout removal in the source repository's Git administration directory.
+When the destination has a configured work-copy registry, both operations
+update its checkout row. The `work_dir` setting applies to hosts without a
+worktree drive profile.
 
 Host profiles use the same repository IDs as `hosts.json` for checkout keys,
 including dotted IDs. Profile environment generation and local readiness

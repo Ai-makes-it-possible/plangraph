@@ -274,7 +274,10 @@ fn project_work_root_has_one_directory_per_checkout_kind() {
 
 #[test]
 fn outside_inventory_includes_clones_and_linked_checkouts() {
-    use pg_worker_core::{git::git, work_disks::outside_work_root};
+    use pg_worker_core::{
+        git::git,
+        work_disks::{outside_work_root, outside_work_roots},
+    };
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path().join("managed");
     let inside = root.join("test-project/clones/inside");
@@ -316,6 +319,10 @@ fn outside_inventory_includes_clones_and_linked_checkouts() {
             clone.canonicalize().unwrap(),
             linked.canonicalize().unwrap()
         ]
+    );
+    assert_eq!(
+        outside_work_roots(&[root, linked.clone()], &[fixture.path().to_path_buf()]).unwrap(),
+        [clone.canonicalize().unwrap()]
     );
 }
 

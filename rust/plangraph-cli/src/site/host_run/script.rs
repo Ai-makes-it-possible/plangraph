@@ -97,15 +97,15 @@ pub(super) fn script_with_work_root(
         );
     }
     // The SSH output can vanish before the shell prints the cancelled step's status.
-    s += "cleanup_host_run() {\nset +e\nif [ -n \"$L\" ]; then rm -f \"$L\"; fi\ncd \"$HOME\"\n";
+    s += "cleanup_host_run() {\nset +e\ncleanup_rc=0\nif [ -n \"$L\" ]; then rm -f \"$L\"; fi\ncd \"$HOME\"\n";
     s += &format!(
-        "if [ \"$created\" = 1 ]; then git -C {root} worktree remove --force \"$W\"; fi\n"
+        "if [ \"$created\" = 1 ]; then plangraph work-root --detach {root} \"$W\" || cleanup_rc=$?; fi\n"
     );
     if let Some(bundle) = plan.bundle {
         s += &format!("git -C {root} update-ref -d {}\n", sh_quote(plan.git_ref));
         s += &format!("rm -f {}\n", sh_quote(bundle));
     }
-    s += "}\nL=\ncreated=0\ntrap cleanup_host_run EXIT\ntrap 'exit 1' PIPE\n";
+    s += "return \"$cleanup_rc\"\n}\nL=\ncreated=0\ntrap cleanup_host_run EXIT\ntrap 'exit 1' PIPE\n";
     if let Some(managed) = managed {
         let mounts = remote_value("profile worktree mounts", managed.mounts)?;
         let policy = sh_quote(managed.policy);
@@ -118,7 +118,7 @@ pub(super) fn script_with_work_root(
         s += &format!("W={work}\n");
     }
     s += &format!(
-        "git worktree add -q --detach \"$W\" {}\ncreated=1\ncd \"$W\"\nset +e\n",
+        "PATH=\"{path}$PATH\" plangraph work-root --attach {root} \"$W\" {}\ncreated=1\ncd \"$W\"\nset +e\n",
         sh_quote(plan.git_ref)
     );
     s += &format!("export CARGO_TARGET_DIR={target} PATH=\"{path}$PATH\"\n");
@@ -136,7 +136,7 @@ pub(super) fn script_with_work_root(
             sh_quote(command),
         );
     }
-    s += "cleanup_host_run\ntrap - EXIT\n";
+    s += "cleanup_host_run || fails=$((fails+1))\ntrap - EXIT\n";
     s += &format!(
         "echo \"host-run done commands={} failed=$fails\"\n[ \"$fails\" = 0 ]\n",
         plan.commands.len()

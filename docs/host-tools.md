@@ -502,9 +502,15 @@ Keep run records in the spawner state directory so disk hygiene can verify
 ownership and publication before removing their managed checkouts.
 
 Run `plangraph work-root --outside DIRECTORY...` with the host's source and
-legacy checkout directories. It lists Git work copies outside the selected
-root, including live linked checkouts registered to repositories in the scan.
+legacy checkout directories. It lists Git work copies outside all configured
+drive roots, including live linked checkouts registered to repositories in the scan.
 The exit status is 1 when it finds a copy and 2 when it cannot complete the scan.
+
+Host-run invokes `plangraph work-root --attach REPO PATH REV` and
+`plangraph work-root --detach REPO PATH` for its temporary linked checkout.
+The linked checkout operations use the repository mutation lock and update the
+work-copy registry when configured. Use the project and kind resolver to select
+the checkout parent on the destination host.
 
 The host profile at `configuration/hosts/<host-id>.toml` supplies the ordered
 `[[drives]]` list. Set each drive's `path`, `roles`, `order` and `min_free_gb`,

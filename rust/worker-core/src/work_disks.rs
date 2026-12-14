@@ -18,7 +18,7 @@ mod placement;
 pub use placement::{below_high_water, placement_disk_with_policy};
 #[cfg(windows)]
 mod windows;
-pub use inventory::outside_work_root;
+pub use inventory::{outside_work_root, outside_work_roots};
 
 pub const WORKTREE_MOUNTS: &str = "PLANGRAPH_WORKTREE_MOUNTS";
 pub const MIN_FREE_BYTES: u64 = 5 << 30;
@@ -235,7 +235,22 @@ pub fn mounted_space_before(
 
 /// Return the worktree root selected by the host's configured drive policy.
 pub fn worktree_disk() -> io::Result<Option<(PathBuf, DiskSpace)>> {
-    let selected = worktree_disk_with_policy(
+    runtime_disk(false)
+}
+
+/// Resolve an eligible root for a new spawn, excluding drives above the high-water mark.
+pub fn spawn_disk() -> io::Result<Option<(PathBuf, DiskSpace)>> {
+    runtime_disk(true)
+}
+
+/// Apply the runtime profile and normalize Windows mount spelling.
+fn runtime_disk(for_spawn: bool) -> io::Result<Option<(PathBuf, DiskSpace)>> {
+    let select = if for_spawn {
+        placement_disk_with_policy
+    } else {
+        worktree_disk_with_policy
+    };
+    let selected = select(
         env::var_os(WORKTREE_MOUNTS).as_deref(),
         env::var_os("PLANGRAPH_DISK_MIN_FREE_PERCENT").as_deref(),
         env::var_os(WORKTREE_POLICY).as_deref(),
@@ -365,16 +380,15 @@ pub fn prepare_project_root(root: &Path, project: &str, kind: CheckoutKind) -> i
 
 /// Select and prepare the configured checkout directory for a source repository.
 pub fn repository_directory(repo: &Path, kind: CheckoutKind) -> io::Result<Option<PathBuf>> {
-    let Some((root, _)) = worktree_disk()? else {
+    let Some((root, _)) = (if kind == CheckoutKind::Runs {
+        spawn_disk()
+    } else {
+        worktree_disk()
+    })?
+    else {
         return Ok(None);
     };
-    let origin = crate::git::git(repo, &["remote", "get-url", "origin"]).ok();
-    let project = origin
-        .as_deref()
-        .and_then(crate::host_profile::HostProfile::repo_of_origin)
-        .or_else(|| repo.file_name().and_then(OsStr::to_str))
-        .ok_or_else(|| io::Error::other("repository has no project id"))?;
-    prepare_project_root(&root, project, kind).map(Some)
+    prepare_project_root(&root, &crate::work_copies::project(repo)?, kind).map(Some)
 }
 
 /// Create a disposable checkout directory in the configured project root when available.

@@ -13,6 +13,8 @@ use std::{
 
 mod disposable;
 pub use disposable::Disposable;
+mod linked;
+pub use linked::{attach, detach};
 mod reap;
 pub use reap::{project_usage, reap_disposable};
 mod store;
