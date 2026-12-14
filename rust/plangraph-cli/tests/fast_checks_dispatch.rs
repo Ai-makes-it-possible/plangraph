@@ -1,5 +1,11 @@
 //! `plangraph fast-checks --dispatch`: registry placement, transport outcomes and reporting.
 
+#[cfg(unix)]
+#[path = "support/fast_check_remap.rs"]
+mod remap;
+#[path = "support/fast_check_paths.rs"]
+mod runtime_paths;
+
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -29,13 +35,30 @@ fn registry(dir: &Path, hosts: Vec<Value>) -> PathBuf {
 }
 
 fn dispatch(dir: &Path, hosts: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+    let mut command = Command::new(runtime_paths::plangraph_binary());
     command
         .args(["fast-checks", "--dispatch", "--registry"])
         .arg(hosts)
         .args(["--repo", "plangraph", "--log"])
         .arg(dir.join("dispatch.log"));
     command
+}
+
+/// The dispatch entry point launches the executable from the extracted archive.
+#[cfg(unix)]
+#[test]
+fn dispatch_uses_remapped_cli() {
+    remap::check("dispatch_uses_remapped_cli", |root| {
+        let output = dispatch(&root, &root.join("hosts.json"))
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap().trim_end(),
+            root.to_str().unwrap()
+        );
+    });
 }
 
 #[test]
@@ -51,7 +74,7 @@ fn dispatch_report_counts_busy_attempts_apart_from_test_failures() {
         ),
     )
     .unwrap();
-    let report = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+    let report = Command::new(runtime_paths::plangraph_binary())
         .args(["fast-checks", "--dispatch", "--report"])
         .arg(&log)
         .output()
