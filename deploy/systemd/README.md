@@ -214,6 +214,8 @@ Each clean `main` mirror advances to the same approved revision when its
 `origin/main` agrees. `CHECKOUT` lines report the prior number of commits behind.
 A mirror failure is reported in the host-sync inbox and retried on the next cycle.
 The cycle still attempts every other mirror and retains the primary activation.
+The timer verifies the primary checkout's tracking tip after the mirror work
+before reporting the whole cycle current.
 
 
 After fast-forwarding the main checkout, run `host-sync --install-release REPO`

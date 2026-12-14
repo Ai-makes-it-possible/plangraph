@@ -219,12 +219,12 @@ impl Cycle<'_> {
         self.finish_cycle(release)
     }
 
-    /// Check freshness after publishing the healthy activation receipt.
+    /// Check freshness after publishing the activation receipt and syncing the mirrors.
     fn finish_cycle(&mut self, release: String) -> Result<Option<String>, String> {
-        self.step = "freshness";
-        verify_current(&self.config.repo, &self.sha).map_err(|e| e.to_string())?;
         self.step = "checkout-mirrors";
         mirrors::sync(&self.config.checkout_mirrors, &self.sha)?;
+        self.step = "freshness";
+        verify_current(&self.config.repo, &self.sha).map_err(|e| e.to_string())?;
         if let Err(error) = oversight::release_recovered(self.home, &self.config.host) {
             eprintln!("FAIL host-sync inbox: {error}");
         }
