@@ -63,3 +63,11 @@ Next steps
 - Every decision-driving finding was checked against a contradicting search.
 - Numbers name their sample size.
 - You wrote nothing outside your reply.
+
+## Project fit
+
+Identify the approved source repositories and external tools, evidence access
+limits, where to report the results, and who can commission independent research.
+Record the sample and question with any handoff so another researcher can retrace it.
+
+<!-- end general skill -->

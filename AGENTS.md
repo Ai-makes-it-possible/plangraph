@@ -77,6 +77,9 @@ One set of names for every agent (owner, 2026-12-11). Work moves
 
 ## Other skills, and when to read them
 
+See [General skills and project fits](docs/general-skills.md) when setting up these skills for a project.
+
+- `skills/parallel-work/SKILL.md`: before assigning concurrent writers or integrating their changes.
 - `skills/test-coverage/SKILL.md`: before selecting affected tests, verifying a test
   selector or guard, or investigating coverage, slow tests, or weak assertions.
 - `skills/rust-builds/SKILL.md`: before you run cargo build, check, clippy or test, and when a build

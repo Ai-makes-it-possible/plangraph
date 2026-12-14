@@ -1,9 +1,31 @@
 ---
 name: plangraph-planning
-description: Use when planning and executing multi-step work with layered agents (project, phase, task). Defines the three layers, which model/effort each runs at, how planning and work phases spawn research, implementer and reviewer agents, the one-agent-per-task rule, the task-size contract, failure handling and report schemas, all mirrored as items in the plangraph plan graph; emits execution cards (readiness-gated, routed) for every task in that batch.
+description: Plan and deliver layered work with scoped task contracts and readiness checks. Use when a project needs phases, dependency ordering, independent review, or briefs for multiple workers.
 ---
 
-# plangraph-planning
+# Plan multi-step work
+
+Read the plan graph first and confirm the objective, dependencies, and existing decisions.
+Ask only what the plan leaves open. Research disputed assumptions and have a reviewer
+challenge the plan before staffing it. Give each phase a verifiable outcome and each
+task a closed brief with its why, what it unblocks, scope, dependencies, and acceptance
+checks. Keep write sets disjoint for work that runs concurrently. Gate dispatch on
+prerequisites and review on the exact candidate revision. State retries as facts only.
+
+Trace each task through its callers, data ownership and failure paths before assigning
+it. Put real ordering constraints in dependency edges. If two tasks need the same
+write scope, consolidate them or make the shared change a prerequisite. When a check
+fails, send the owning writer the failing case, reproduction and candidate revision.
+Update the plan when evidence changes a decision or a dependency.
+
+## Project fit
+
+Set the plan's system of record, hierarchy and readiness rules, who can approve
+decisions, brief and report formats, and who assigns and integrates work.
+
+<!-- end general skill -->
+
+### Plangraph
 
 For spawned writers/seats, use `plangraph-spawn wait RUN_ID --timeout SECONDS`.
 Never use `pgrep -f` wait loops; completion is determined by the durable run record.
