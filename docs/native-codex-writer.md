@@ -407,10 +407,10 @@ runs the same completed-head checks used by native writers. It emits a JSON
 diagnostic and can persist it with `--record FILE`. An optional `--words FILE`
 selects the private scrub vocabulary.
 
-Fast checks run affected Python files and named Rust integration targets or unit
-modules. Shared configuration can request broader coverage. The selector records
-that deferral and keeps the affected plan. Use `plangraph fast-checks --train` on a
-checked-out `batch/*`, `train/*` or `land/train-*` branch for full selection.
+Fast checks select affected Python files, named Rust integration targets, and unit
+tests. Unit support is matched by include path. Shared configuration can request
+broader coverage, which the selector defers to `plangraph fast-checks --train` on a
+checked-out `batch/*`, `train/*` or `land/train-*` branch.
 Hosted checks consume the same affected Rust plan and run the full archives only
 for a merge candidate or a trusted full dispatch. The planner batches test-reference
 lookups so train-sized path lists fit within the Windows process command-line limit.
