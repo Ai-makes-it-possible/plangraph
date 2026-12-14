@@ -1,4 +1,5 @@
 use super::input::{Batch, Options, PlanOp};
+use super::preview;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString, PyTuple};
@@ -6,13 +7,25 @@ use std::path::Path;
 
 type Refusals = Vec<(usize, String)>;
 
+pub(super) struct Validated {
+    pub batch: Batch,
+    pub refusals: Refusals,
+    pub preview: Option<preview::Report>,
+}
+
+pub(super) enum Validation {
+    Batch(Validated),
+    PinMismatch(String),
+    UsageError(String),
+}
+
 /// Load the checked-out policy and validate the same serialized body the apply path sends.
-pub(super) fn validate(checkout: &Path, options: &Options) -> Result<(Batch, Refusals), String> {
+pub(super) fn validate(checkout: &Path, options: &Options) -> Result<Validation, String> {
     Python::attach(|py| validate_in(py, checkout, options)).map_err(|error| error.to_string())
 }
 
 /// Share parsing and request encoding with the live apply path during the migration.
-fn validate_in(py: Python<'_>, checkout: &Path, options: &Options) -> PyResult<(Batch, Refusals)> {
+fn validate_in(py: Python<'_>, checkout: &Path, options: &Options) -> PyResult<Validation> {
     let path = py.import("sys")?.getattr("path")?.cast_into::<PyList>()?;
     path.insert(0, checkout.join("src").to_string_lossy().as_ref())?;
     path.insert(0, checkout.join("tools").to_string_lossy().as_ref())?;
@@ -26,14 +39,15 @@ fn validate_in(py: Python<'_>, checkout: &Path, options: &Options) -> PyResult<(
     let source = live.call_method1("resolve_source", (file, required(&batch, "source")?))?;
     let digest = live.call_method1("sha256_of", (&source,))?;
     if !digest.eq(required(&batch, "source_sha256")?)? {
-        return Err(PyValueError::new_err(
-            "sha256 mismatch (refusing before any call)",
-        ));
+        return Ok(Validation::PinMismatch(source.extract()?));
     }
-    live.call_method1("read_token", (&options.token_file,))?;
+    let token = match live.call_method1("read_token", (&options.token_file,)) {
+        Ok(token) => token,
+        Err(error) => return Ok(Validation::UsageError(message(py, error)?)),
+    };
     let ops = required(&batch, "ops")?.cast_into::<PyList>()?;
     if !(1..=ops.len()).contains(&options.from) {
-        return Err(PyValueError::new_err(format!(
+        return Ok(Validation::UsageError(format!(
             "--from must be between 1 and {}",
             ops.len()
         )));
@@ -42,8 +56,8 @@ fn validate_in(py: Python<'_>, checkout: &Path, options: &Options) -> PyResult<(
         .get_item("base_seq")?
         .unwrap_or_else(|| py.None().into_bound(py));
     if options.per_op && !base.is_none() {
-        return Err(PyValueError::new_err(
-            "base_seq needs the atomic mode (drop --per-op)",
+        return Ok(Validation::UsageError(
+            "base_seq needs the atomic mode (drop --per-op)".into(),
         ));
     }
     let mut refusals = Refusals::new();
@@ -72,7 +86,7 @@ fn validate_in(py: Python<'_>, checkout: &Path, options: &Options) -> PyResult<(
                 options.from,
                 &source,
                 &digest,
-                base,
+                &base,
                 false,
                 required(&batch, "batch")?,
             ),
@@ -81,11 +95,38 @@ fn validate_in(py: Python<'_>, checkout: &Path, options: &Options) -> PyResult<(
             refusals.push((options.from, message(py, error)?));
         }
     }
-    let ops = ops
+    let plan_ops: Vec<_> = ops
         .iter()
         .map(|op| plan_op(&live, &op))
         .collect::<PyResult<_>>()?;
-    Ok((Batch { ops }, refusals))
+    let required_preview = options.preview
+        || plan_ops[options.from - 1..]
+            .iter()
+            .any(|op| op.edits_criteria);
+    let preview = if !refusals.is_empty() {
+        None
+    } else if required_preview && options.per_op {
+        Some(preview::Report {
+            code: 2,
+            lines: vec!["error: criteria dry runs need the atomic mode (drop --per-op)".into()],
+        })
+    } else {
+        let request = preview::Request {
+            ops,
+            source,
+            digest,
+            base_seq: base,
+            label: required(&batch, "batch")?,
+            principal: required(&batch, "principal")?,
+            token,
+        };
+        preview::run(&live, request, options, required_preview)?
+    };
+    Ok(Validation::Batch(Validated {
+        batch: Batch { ops: plan_ops },
+        refusals,
+        preview,
+    }))
 }
 
 /// Report operation names and keys through the shared batch display policy.
@@ -95,6 +136,7 @@ fn plan_op(live: &Bound<'_, PyModule>, op: &Bound<'_, PyAny>) -> PyResult<PlanOp
             verb: "?".into(),
             key: "-".into(),
             replaces_dependencies: false,
+            edits_criteria: false,
         });
     };
     let verb = fields
@@ -105,16 +147,24 @@ fn plan_op(live: &Bound<'_, PyModule>, op: &Bound<'_, PyAny>) -> PyResult<PlanOp
         .call_method1("op_key", (op,))?
         .extract()
         .unwrap_or_else(|_| "-".into());
-    let replaces_dependencies = verb == "edit"
-        && fields
+    let mut replaces_dependencies = false;
+    let mut edits_criteria = false;
+    if verb == "edit" {
+        if let Some(fields) = fields
             .get_item("fields")?
             .and_then(|value| value.cast_into::<PyDict>().ok())
-            .and_then(|fields| fields.get_item("depends_on").ok().flatten())
-            .is_some_and(|value| value.is_instance_of::<PyList>());
+        {
+            replaces_dependencies = fields
+                .get_item("depends_on")?
+                .is_some_and(|value| value.is_instance_of::<PyList>());
+            edits_criteria = fields.contains("done_criteria")?;
+        }
+    }
     Ok(PlanOp {
         verb,
         key,
         replaces_dependencies,
+        edits_criteria,
     })
 }
 

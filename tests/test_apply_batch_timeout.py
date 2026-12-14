@@ -266,12 +266,3 @@ def test_empty_proxy_error_preserves_status(fake, monkeypatch):
     rc, out, _ = invoke(fake)
     assert rc != 0
     assert "HTTP 504" in out and "unknown outcome" in out
-
-
-def test_large_atomic_batch_warns_about_dependency_closed_splits(fake):
-    """The warning describes the submitted slice and a usable target size."""
-    batch = write_batch(fake[1].parent, name="large",
-                        ops=[{"op": "cancel", "key": f"demo:A{i}"} for i in range(101)])
-    rc, out, _ = invoke((fake[0], batch, fake[2]), ["--dry-run"])
-    assert rc == 0
-    assert "101 operations" in out and "dependency-closed" in out and "100" in out

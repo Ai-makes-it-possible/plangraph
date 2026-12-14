@@ -243,6 +243,7 @@ def main(argv=None, out=None, err=None):
     args_in = list(sys.argv[1:] if argv is None else argv)
     out = out or sys.stdout
     err = err or sys.stderr
+    if "--dry-run" in args_in: return (out.write((report := __import__("subprocess").run(["plangraph", "apply-batch-dry-run", *args_in, "--checkout", os.path.dirname(os.path.dirname(os.path.realpath(__file__)))], text=True, capture_output=True, env={**os.environ, "PYTHONPATH": os.pathsep.join(path for path in sys.path if os.path.basename(path) in ("site-packages", "dist-packages"))})).stdout), err.write(report.stderr), report.returncode)[-1]
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("batch_file", nargs="?")
     parser.add_argument("--url", default=None)
@@ -407,15 +408,10 @@ def main(argv=None, out=None, err=None):
         criteria_preview = opts.dry_run and any(
             op["op"] == "edit" and "done_criteria" in op["fields"] for op in ops[start - 1:])
         preview = opts.preview or criteria_preview
-        if preview and opts.per_op:
-            line("error: criteria dry runs need the atomic mode (drop --per-op)", refusal=True)
-            return _done(2)
         submitted_count = total - start + 1
         if not opts.per_op and submitted_count > ATOMIC_SPLIT_SIZE:
             line(f"warning: {submitted_count} operations may exceed the proxy deadline; "
                  f"use ordered, dependency-closed batches of at most {ATOMIC_SPLIT_SIZE} operations")
-        if opts.dry_run and not preview:
-            return (out.write((report := __import__("subprocess").run(["plangraph", "apply-batch-dry-run", "--checkout", os.path.dirname(os.path.dirname(os.path.realpath(__file__))), *args_in], text=True, capture_output=True, env={**os.environ, "PYTHONPATH": os.pathsep.join(path for path in sys.path if os.path.basename(path) in ("site-packages", "dist-packages"))})).stdout), err.write(report.stderr), _done(report.returncode))[-1]
         atomic_body = atomic.payload(ops, start, source, digest, base_seq, preview,
                                     name=data["batch"])
         identity = transport.operation_identity(data["principal"], "apply_ops", atomic_body, digest, f"slice {start}-{total}")
@@ -472,7 +468,6 @@ def main(argv=None, out=None, err=None):
             code, report = atomic.send(session, ops, start, source, digest,
                                        (ApiError, BatchError), op_key,
                                        base_seq=base_seq,
-                                       dry_run=preview,
                                        batch_label=data.get("batch"),
                                        identity=identity, submitted=submitted)
         except Exception as exc:
@@ -484,9 +479,6 @@ def main(argv=None, out=None, err=None):
         # refusal_lines()/send() put the error first, so index 0 is the refusal.
         for i, text in enumerate(report):
             line(text, refusal=bool(code and i == 0))
-        if preview and not code:
-            line("preview: nothing applied (dry run on the keeper)")
-            return _done(code)
         if code:
             return _done(code)
     for n, op in enumerate(ops, 1):

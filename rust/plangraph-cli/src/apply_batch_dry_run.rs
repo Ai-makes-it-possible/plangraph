@@ -1,7 +1,9 @@
 //! Read-only batch validation against the checked-out Keeper rules.
 
+mod checkout;
 mod input;
 mod policy;
+mod preview;
 
 use std::collections::BTreeMap;
 
@@ -25,7 +27,22 @@ pub fn run(args: &[String]) -> i32 {
 /// Collect per-operation refusals before reporting any successful plan entries.
 fn validate(options: &input::Options) -> Result<i32, String> {
     let checkout = options.checkout()?;
-    let (batch, refusals) = policy::validate(&checkout, options)?;
+    if !checkout::report(&checkout, options.allow_stale)? {
+        return Ok(4);
+    }
+    let result = match policy::validate(&checkout, options)? {
+        policy::Validation::Batch(result) => result,
+        policy::Validation::PinMismatch(source) => {
+            println!("source {source}: sha256 mismatch (refusing before any call)");
+            return Ok(1);
+        }
+        policy::Validation::UsageError(message) => {
+            eprintln!("error: {message}");
+            return Ok(2);
+        }
+    };
+    let batch = result.batch;
+    let refusals = result.refusals;
     let selected = batch.selected(options.from)?;
     if let Some((first, _)) = refusals.first() {
         for (index, message) in &refusals {
@@ -40,12 +57,26 @@ fn validate(options: &input::Options) -> Result<i32, String> {
         );
         return Ok(1);
     }
-    plan(selected, options.from);
+    if let Some(preview) = result.preview {
+        for line in preview.lines {
+            println!("{line}");
+        }
+        if preview.code != 0 {
+            return Ok(preview.code);
+        }
+        plan(selected, options.from, "checked on Keeper");
+        println!("preview: nothing applied (dry run on the keeper)");
+    } else {
+        plan(selected, options.from, "no calls made");
+    }
     Ok(0)
 }
 
 /// Report the exact slice and flag dependency-list replacement explicitly.
-fn plan(ops: &[input::PlanOp], start: usize) {
+fn plan(ops: &[input::PlanOp], start: usize, outcome: &str) {
+    if ops.len() > 100 {
+        println!("warning: {} operations may exceed the proxy deadline; use ordered, dependency-closed batches of at most 100 operations", ops.len());
+    }
     let mut counts = BTreeMap::new();
     for (index, op) in (start..).zip(ops) {
         let verb = &op.verb;
@@ -60,5 +91,5 @@ fn plan(ops: &[input::PlanOp], start: usize) {
         .into_iter()
         .map(|(verb, count)| format!("{verb} {count}"))
         .collect::<Vec<_>>();
-    println!("dry run: {} (no calls made)", counts.join(", "));
+    println!("dry run: {} ({outcome})", counts.join(", "));
 }

@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -6,12 +8,19 @@ use std::{
     process::{Command, Output},
 };
 
+mod apply_batch_support;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
 /// Submit a batch without contacting a Keeper and collect its command report.
 fn dry_run(ops: Vec<Value>, legacy: bool) -> Output {
     let fixture = tempfile::tempdir().unwrap();
+    apply_batch_support::git(fixture.path(), &["init", "-b", "main"]);
+    apply_batch_support::git(
+        fixture.path(),
+        &["commit", "--allow-empty", "-m", "fixture"],
+    );
+    apply_batch_support::attach_policy(fixture.path());
     let source = b"synthetic batch source\n";
     fs::write(fixture.path().join("source.txt"), source).unwrap();
     fs::write(fixture.path().join("token"), "fixture\n").unwrap();
@@ -23,7 +32,6 @@ fn dry_run(ops: Vec<Value>, legacy: bool) -> Output {
     let binary = Path::new(env!("CARGO_BIN_EXE_plangraph"));
     let mut command = if legacy {
         let mut python = test_python::command();
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let path = env::var_os("PATH").unwrap_or_default();
         let path = env::join_paths(
             std::iter::once(binary.parent().unwrap().to_path_buf()).chain(env::split_paths(&path)),
@@ -33,7 +41,7 @@ fn dry_run(ops: Vec<Value>, legacy: bool) -> Output {
         fs::create_dir_all(&shadow).unwrap();
         fs::write(shadow.join("__init__.py"), "").unwrap();
         python
-            .arg(root.join("tools/apply_batch.py"))
+            .arg(fixture.path().join("tools/apply_batch.py"))
             .arg("--dry-run")
             .env("PATH", path)
             .env("PYTHONPATH", shadow.parent().unwrap())
@@ -46,6 +54,8 @@ fn dry_run(ops: Vec<Value>, legacy: bool) -> Output {
     };
     command
         .arg(fixture.path().join("batch.yaml"))
+        .args(["--checkout"])
+        .arg(fixture.path())
         .args(["--url", "http://127.0.0.1:0", "--token-file"])
         .arg(fixture.path().join("token"))
         .output()
@@ -155,4 +165,27 @@ fn dry_run_reports_keeper_body_limit() {
         false,
     );
     assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+/// An offline plan preserves operation indexes, dependency replacement and size advice.
+fn offline_plan_describes_dependency_replacement_and_size() {
+    let mut ops = vec![
+        json!({"op": "edit", "key": "plangraph:FIXTURE", "fields": {"depends_on": ["plangraph:DEPENDENCY"]}}),
+    ];
+    ops.extend(
+        (0..100).map(|index| json!({"op": "cancel", "key": format!("plangraph:FIXTURE-{index}")})),
+    );
+    let output = dry_run(ops, true);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("plan 1 edit plangraph:FIXTURE"));
+    assert!(stdout.contains(
+        "depends_on list REPLACES the whole list (use {add: [...], remove: [...]} to keep others)"
+    ));
+    assert!(
+        stdout.contains("101 operations")
+            && stdout.contains("dependency-closed batches of at most 100")
+    );
+    assert!(stdout.contains("dry run: cancel 100, edit 1 (no calls made)"));
 }

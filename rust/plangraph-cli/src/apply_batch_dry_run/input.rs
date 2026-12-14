@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: plangraph apply-batch-dry-run BATCH.yaml --token-file PATH [--checkout PATH] [--from N] [--per-op]";
+const USAGE: &str = "usage: plangraph apply-batch-dry-run BATCH.yaml --token-file PATH [--checkout PATH] [--from N] [--per-op] [--allow-stale] [--preview] [--url URL]";
 
 pub(super) struct Options {
     pub batch_file: PathBuf,
@@ -8,6 +8,11 @@ pub(super) struct Options {
     checkout: Option<PathBuf>,
     pub from: usize,
     pub per_op: bool,
+    pub allow_stale: bool,
+    pub preview: bool,
+    pub allow_no_whoami: bool,
+    pub url: String,
+    pub timeout: String,
 }
 
 impl Options {
@@ -18,6 +23,13 @@ impl Options {
         let mut checkout = None;
         let mut from = 1;
         let mut per_op = false;
+        let mut allow_stale = false;
+        let mut preview = false;
+        let mut allow_no_whoami = false;
+        let mut url = None;
+        let mut timeout = "180".to_owned();
+        let mut queue_line = None;
+        let mut queue_file = None;
         let mut args = args.iter().map(String::as_str);
         while let Some(arg) = args.next() {
             let (flag, inline) = arg.split_once('=').unwrap_or((arg, ""));
@@ -33,22 +45,44 @@ impl Options {
                 "--checkout" => checkout = Some(PathBuf::from(value()?)),
                 "--from" => from = value()?.parse().map_err(|_| "--from must be an integer")?,
                 "--per-op" => per_op = true,
-                "--dry-run" | "--allow-no-whoami" => {}
-                "--url" | "--timeout" | "--queue-line" | "--queue-file" => {
-                    value()?;
-                }
+                "--dry-run" => {}
+                "--preview" => preview = true,
+                "--allow-stale" => allow_stale = true,
+                "--allow-no-whoami" => allow_no_whoami = true,
+                "--url" => url = Some(value()?.to_owned()),
+                "--timeout" => timeout = value()?.to_owned(),
+                "--queue-line" => queue_line = Some(value()?),
+                "--queue-file" => queue_file = Some(value()?),
                 _ if !arg.starts_with('-') && batch_file.is_none() => {
                     batch_file = Some(PathBuf::from(arg));
                 }
                 _ => return Err(USAGE.into()),
             }
         }
+        if queue_line.is_some() != queue_file.is_some() {
+            return Err("--queue-line and --queue-file must be given together".into());
+        }
+        if queue_line.is_some_and(|line| line.contains(['\n', '\r'])) {
+            return Err("--queue-line must be a single line".into());
+        }
+        if preview && per_op {
+            return Err("--preview needs the atomic mode (drop --per-op)".into());
+        }
+        let url = url
+            .or_else(|| std::env::var("PG_URL").ok())
+            .filter(|value| !value.is_empty())
+            .ok_or("no keeper URL: pass --url or set PG_URL")?;
         Ok(Self {
             batch_file: batch_file.ok_or(USAGE)?,
             token_file: token_file.ok_or(USAGE)?,
             checkout,
             from,
             per_op,
+            allow_stale,
+            preview,
+            allow_no_whoami,
+            url,
+            timeout,
         })
     }
 
@@ -74,6 +108,7 @@ pub(super) struct PlanOp {
     pub verb: String,
     pub key: String,
     pub replaces_dependencies: bool,
+    pub edits_criteria: bool,
 }
 
 impl Batch {

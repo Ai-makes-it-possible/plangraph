@@ -11,6 +11,8 @@ rust/plangraph-cli/src/fast_check_readiness.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/apply_batch_dry_run.rs -> docs/BATCH.md
 rust/plangraph-cli/src/apply_batch_dry_run/** -> docs/BATCH.md
 rust/plangraph-cli/tests/apply_batch_dry_run.rs -> docs/BATCH.md
+rust/plangraph-cli/tests/apply_batch_freshness.rs -> docs/BATCH.md
+rust/plangraph-cli/tests/apply_batch_support/** -> docs/BATCH.md
 rust/plangraph-cli/tests/fast_checks/paths.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/support/fast_check_paths.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/support/fast_check_remap.rs -> docs/TESTING.md
