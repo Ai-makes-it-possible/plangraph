@@ -1,4 +1,4 @@
-//! Shared host-independent safety boundary. No local fallback or network implementation.
+//! Shared memory safety boundary. Publication uses the central transport.
 use crate::{validate, Capabilities, Envelope, Refusal, Validated};
 #[path = "ledger.rs"]
 mod ledger;
@@ -65,27 +65,43 @@ pub struct Recall<'a> {
     pub graph_commit: String,
     pub retained_blocked: Vec<&'a Blocked>,
     pub stale: bool,
+    pub stale_age_seconds: Option<u64>,
 }
 pub struct Memory<T> {
     pub transport: T,
     pub writes_enabled: bool,
     blocked: Vec<Blocked>,
+    local_copy: Option<(std::path::PathBuf, u64)>,
 }
 
 impl<T: Transport> Memory<T> {
+    /// Start a central-only session with an empty retained-blocked ledger.
     pub fn new(transport: T) -> Self {
         Self {
             transport,
             writes_enabled: true,
             blocked: vec![],
+            local_copy: None,
         }
     }
 
+    /// Enable CLI recall fallback for this instance, with the current Unix time.
+    pub fn set_local_copy(&mut self, directory: std::path::PathBuf, now: u64) {
+        self.local_copy = Some((directory, now));
+    }
+
+    /// Read verified facts and use the CLI copy only when the transport reports an outage.
     pub fn recall(&mut self, project: &str) -> Result<Recall<'_>, Error> {
         if !crate::slug_ok(project) || project.starts_with("routing-") {
             return Err(Error::InvalidScope);
         }
-        let snapshot = self.transport.read(project)?;
+        let (snapshot, age) = match (self.transport.read(project), &self.local_copy) {
+            (Err(Error::Outage), Some((directory, now))) => {
+                let (copy, age) = crate::local_copy::load(directory, project, *now)?;
+                (copy, Some(age))
+            }
+            (result, _) => (result?, None),
+        };
         let (superseded, saved): (Vec<_>, Vec<_>) = snapshot
             .facts
             .into_iter()
@@ -100,7 +116,8 @@ impl<T: Transport> Memory<T> {
                 .iter()
                 .filter(|b| b.project == project)
                 .collect(),
-            stale: false,
+            stale: age.is_some(),
+            stale_age_seconds: age,
         })
     }
 
