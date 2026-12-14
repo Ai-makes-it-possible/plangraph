@@ -553,6 +553,8 @@ def _document_go_rows(text):
             result = subprocess.run([binary, "go-statement", "--document"], input=text,
                                     encoding="utf-8", capture_output=True, check=True, timeout=10)
             rows = json.loads(result.stdout)
+            if not isinstance(rows, dict):
+                raise ValueError("GO document parser did not return an index")
             if len(_GO_ROWS) >= _BOOK_SLOTS:
                 del _GO_ROWS[next(iter(_GO_ROWS))]
             _GO_ROWS[stamp] = rows
@@ -577,6 +579,7 @@ def decision_book(decisions, *, fresh=False):
     Built once per file version (path, inode, mtime, size) or, for an origin-backed
     adapter, per document content; up to three documents kept.
     An unreadable source is an empty book.
+    A failed GO parse leaves the other indexes readable and retries on the next read.
     ``fresh`` bypasses the cache for enforcement without replacing read books.
     """
     if decisions is None:
@@ -589,7 +592,7 @@ def decision_book(decisions, *, fresh=False):
             else:
                 rows = getattr(decisions, "_rows_strict", getattr(decisions, "_rows", dict))()
                 go_rows = {}
-        except (OSError, UnicodeDecodeError, subprocess.SubprocessError):
+        except (OSError, ValueError, subprocess.SubprocessError):
             raise DecisionsUnreadable from None
         book = _build_book({did: tuple(lines) for did, lines in rows.items()})
         book["go_rows"] = go_rows
@@ -624,7 +627,10 @@ def decision_book(decisions, *, fresh=False):
     rows = _read_rows(decisions) if text is None else {
         did: tuple(lines) for did, lines in parse_rows(text).items()}
     book = _build_book(rows)
-    book["go_rows"] = _document_go_rows(text)
+    try:
+        book["go_rows"] = _document_go_rows(text)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return book
     with _BOOK_LOCK:
         for old in [k for k in _BOOKS if k[0] == stamp[0]]:
             del _BOOKS[old]

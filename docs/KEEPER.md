@@ -158,6 +158,8 @@ document version, keyed by the SHA-256 of the document text. Cached `ready` read
 from the decisions book without starting a GO parser process. Claim and reconciliation
 previews use the same index for GO-part delivery. Merged close reads GO rows from its
 decision snapshot, including when it checks the document again under the write lock.
+If the GO parser fails, best-effort reads keep the ordinary decision indexes and retry GO
+parsing on the next read. Enforcement that requires a fresh decisions book fails closed.
 See [Collect GO evidence](landing-train.md#collect-go-evidence) for the input and output format.
 Each `request_timing` log line ends with `principal=<name>` (whitespace in the name becomes `_`).
 

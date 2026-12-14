@@ -4,6 +4,9 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[path = "../../test_support/python.rs"]
+mod test_python;
+
 /// CI uses the Rust verifier as the sole implementation of landing verification.
 #[test]
 fn landing_verification_has_one_entrypoint() {
@@ -73,21 +76,7 @@ fn go_statement_cli_batches_decisions_by_id() {
          | D-7 | demo | GO #12; GO-HEAD {head}; GO-HEAD {head} |\n\
          | D-8 | demo | (18:3xZ, date -u 18:30Z) GO #12 |\n"
     );
-    let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
-        .args(["go-statement", "--document"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(document.as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let rows: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let rows = document_go_rows(&document);
     assert_eq!(
         rows,
         serde_json::json!({
@@ -114,4 +103,120 @@ fn go_statement_cli_batches_decisions_by_id() {
             },
         })
     );
+}
+
+/// Run the shared keeper GO-row table against the document parser in one call.
+#[test]
+fn go_statement_document_matches_shared_go_row_fixtures() {
+    let table: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/go_row_prefixes.json")).unwrap();
+    let cases = table["rows"].as_array().unwrap();
+    let mut document = String::new();
+    for (index, case) in cases.iter().enumerate() {
+        let decision = case["row"]
+            .as_str()
+            .unwrap()
+            .replace("{head}", &"a".repeat(40));
+        document.push_str(&format!("| D-{index} | demo | {decision} |\n"));
+    }
+    let rows = document_go_rows(&document);
+    for (index, case) in cases.iter().enumerate() {
+        let id = format!("D-{index}");
+        let row = rows.get(&id);
+        match case["reason"].as_str() {
+            Some("go_row_not_go") => assert!(row.is_none(), "{}", case["name"]),
+            Some("go_row_key_token" | "go_row_keys_malformed") => {
+                assert_eq!(
+                    row.unwrap()["keys"],
+                    serde_json::json!([]),
+                    "{}",
+                    case["name"]
+                );
+            }
+            None => {
+                assert_eq!(case["accept"], true);
+                let keys = &row.unwrap()["keys"];
+                if case["row"].as_str().unwrap().contains("GO-KEYS") {
+                    assert_eq!(
+                        keys,
+                        &serde_json::json!(["plangraph:A", "plangraph:WS-WORK-DRIVES"])
+                    );
+                } else {
+                    assert!(keys.is_null());
+                }
+            }
+            Some(reason) => panic!("unhandled fixture verdict {reason}"),
+        }
+    }
+}
+
+/// Preserve ordinary decision indexes and retry GO parsing after subprocess failure.
+#[test]
+fn keeper_decision_book_retains_rows_when_go_parser_fails() {
+    let temp = tempfile::tempdir().unwrap();
+    let decisions = temp.path().join("decisions.md");
+    fs::write(&decisions, "| D-1 | demo | GO #12; GO-KEYS [demo:ITEM] |\n").unwrap();
+    let probe = r#"
+import json
+import subprocess
+import sys
+from unittest.mock import patch
+from plangraph.keeper import evidence_decisions as evidence
+
+decisions = evidence.DecisionsAdapter(sys.argv[1])
+results = []
+for failure in (FileNotFoundError(), subprocess.CalledProcessError(2, "plangraph"),
+                subprocess.TimeoutExpired("plangraph", 10), "{", "[]"):
+    outcome = {"side_effect": failure} if isinstance(failure, Exception) else {
+        "return_value": subprocess.CompletedProcess([], 0, stdout=failure)}
+    with patch.object(evidence.subprocess, "run", **outcome):
+        book = evidence.decision_book(decisions)
+        try:
+            evidence.decision_book(decisions, fresh=True)
+        except evidence.DecisionsUnreadable:
+            fresh_refused = True
+        else:
+            fresh_refused = False
+        results.append([list(book["rows"]), sorted(book["index"]["demo:ITEM"]),
+                        book["go_rows"], fresh_refused])
+results.append(evidence.decision_book(decisions)["go_rows"]["D-1"]["keys"])
+print(json.dumps(results))
+"#;
+    let mut command = test_python::command();
+    assert!(test_python::use_cargo_binary(&mut command, "plangraph"));
+    let output = command
+        .arg("-c")
+        .arg(probe)
+        .arg(decisions)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let fallback = serde_json::json!([["D-1"], ["D-1"], {}, true]);
+    let mut expected = vec![fallback; 5];
+    expected.push(serde_json::json!(["demo:ITEM"]));
+    assert_eq!(result, serde_json::Value::Array(expected));
+}
+
+/// Read the document through the Cargo-built command and decode its JSON output.
+fn document_go_rows(document: &str) -> serde_json::Value {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .args(["go-statement", "--document"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(document.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
 }
