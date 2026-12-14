@@ -38,13 +38,17 @@ impl Env {
             },
         }
     }
-    /// Host state used by memory scans, retained inputs and the outage copy.
-    pub fn default_state(&self) -> PathBuf {
+    /// Parent directory for user state, shared by the scan and host outbox.
+    pub fn state_root(&self) -> PathBuf {
         let base = self
             .state_home
             .clone()
             .unwrap_or_else(|| format!("{}/.local/state", self.home));
-        Path::new(&base).join("og-memory")
+        PathBuf::from(base)
+    }
+    /// Host state used by memory scans, retained inputs and the outage copy.
+    pub fn default_state(&self) -> PathBuf {
+        self.state_root().join("og-memory")
     }
 }
 

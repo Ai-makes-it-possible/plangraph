@@ -1,0 +1,1 @@
+- Run the writer startup health check and queue one routing alert per UTC day on an explicit Omnigraph contract mismatch, naming the Omnigraph maintainers.

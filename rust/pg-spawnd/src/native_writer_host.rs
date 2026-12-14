@@ -133,6 +133,16 @@ fn check_busy_error(code: Option<i32>, output: &str) -> Option<String> {
 }
 
 impl Host {
+    /// Select the same public project scope as non-native writer launches.
+    fn memory_scope(&self) -> &str {
+        crate::memory_legs::public_scope(
+            self.repo
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default(),
+        )
+    }
+
     fn cargo_build(&self) -> Result<Placement, String> {
         if let Ok(record) = fs::read(&self.record_path) {
             let record: Value =
@@ -682,6 +692,16 @@ impl Driver for Host {
             }
         }
         session::execute(self, session_id, prompt)
+    }
+    fn memory_brief(&self) -> Option<String> {
+        crate::memory_legs::configured()
+            .then(|| crate::memory_legs::block(self.memory_scope(), &crate::memory_legs::Cli))
+    }
+    fn submit_memory(&self) -> Option<Value> {
+        if !crate::memory_legs::configured() {
+            return None;
+        }
+        crate::memory_legs::submission(self.memory_scope(), &self.cwd, &crate::memory_legs::Cli)
     }
     fn skill(&mut self, name: &str) -> Result<String, String> {
         let shown = self

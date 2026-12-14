@@ -14,9 +14,6 @@ Before a run record is created, target-host admission resolves `cargo`, `git` an
 with `tool_missing: <tool>`. Configure the host's launch environment (the overflow
 host's `env_file` for remote launches) to include the Cargo and nvm Node bin
 paths where needed; admission does not source a login profile or guess paths.
-For structured memory, an optional host environment passes
-`OG_MEMORY_BASE_URL` and `OG_MEMORY_TOKEN_FILE` to the writer. A host without
-these settings can run the writer without recall.
 Records retain `tool_path` and `resolved_tools`. Relative PATH entries are made
 absolute against the caller's directory so they retain their meaning in the
 worktree. The writer, its resumed sessions and final gates all use that recorded
@@ -480,3 +477,16 @@ pins another work base supplies `base_reason`.
 Batch completion reads item dispositions from the same status path published
 in the run record. For an admitted run it uses the lane's recorded membership,
 so headings in the brief body cannot add work to the batch.
+
+## Public memory at turn boundaries
+
+When the host enables `PLANGRAPH_OG_MEMORY_LEGS`, the native writer's first
+turn receives a bounded brief from the public writer graph. The launcher
+holds the connection settings and credentials outside the writer's environment.
+The brief checks Omnigraph health. An explicit contract mismatch queues an alert for routing
+and gives the writer a recall-unavailable banner.
+
+After each successful turn, the host submits public envelopes from
+`.og-memory/remember.jsonl` and stores the submission report in the run
+record. A resume keeps the session's original brief. Graph access and
+promotion use the [memory contract](og-memory-contract.md).

@@ -243,6 +243,8 @@ rust/plangraph-cli/tests/ci_workflow_rules/pytest_selection.rs -> docs/TESTING.m
 rust/pg-spawnd/src/review_check_receipt*.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/native_writer_review_group_tests.rs -> docs/native-codex-writer.md
 rust/worker-core/src/orphan_keepalives/** -> docs/stall-watchdog.md
+rust/og-memory/** -> docs/og-memory-contract.md
+rust/worker-core/src/host_link/omnigraph.rs -> docs/omnigraph/operations.md
 rust/og-memory/src/local_copy*.rs -> docs/og-memory-contract.md
 deploy/systemd/og-memory-copy.* -> deploy/systemd/README.md
 rust/plangraph-cli/src/bootstrap_memory_copy.rs -> deploy/README.md

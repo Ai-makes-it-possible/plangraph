@@ -29,7 +29,9 @@ pub mod legs;
 pub mod local_copy;
 pub mod manifest;
 pub mod memory_file;
+mod secret;
 pub mod sync;
+mod writer_privacy;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -71,6 +73,7 @@ pub enum Refusal {
     MissingSourceHash,
     MissingEdge,
     Secret,
+    Private,
     MissingType(&'static str),
     MissingProperty(&'static str, &'static str),
 }
@@ -197,13 +200,16 @@ fn slug_ok(s: &str) -> bool {
         && !s.ends_with('-')
         && !s.contains("--")
 }
-pub fn validate(e: &Envelope, caps: &Capabilities) -> Result<Validated, Refusal> {
-    if [&e.project, &e.kind, &e.slug, &e.content]
+/// All caller-controlled fields that may carry sensitive text.
+fn text_fields(e: &Envelope) -> impl Iterator<Item = &str> {
+    [&e.project, &e.kind, &e.slug, &e.content]
         .into_iter()
         .chain([&e.source.r#type, &e.source.path, &e.source.hash, &e.actor])
         .chain(e.relations.iter().flat_map(|r| [&r.edge, &r.target_slug]))
-        .any(|s| pg_worker_core::redact::redact(s) != *s)
-    {
+        .map(String::as_str)
+}
+pub fn validate(e: &Envelope, caps: &Capabilities) -> Result<Validated, Refusal> {
+    if text_fields(e).any(secret::contains) {
         return Err(Refusal::Secret);
     }
     if e.version != 1 {

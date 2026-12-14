@@ -163,3 +163,59 @@ fn secrets_in_every_text_field_are_payload_free() {
         }
     }
 }
+
+#[test]
+fn memory_accepts_operational_prose_but_refuses_credentials() {
+    let caps = Capabilities::from_schema(SCHEMA);
+    let mut e = fact();
+    // Synthetic examples model the reported false positives without copying memory files.
+    for text in [
+        "ROUTE-UTILITY-FUNCTION-RANKS-IN-PRODUCTION",
+        "local/share/plangraph/handoffs/20261214/notes.md",
+        "writers-from-main-beat-successor-20261212",
+        "origin/feature/measure-context-per-run-20261214",
+        "TOKEN_BUDGET=bounded for the first turn",
+        "TOKEN_COUNT=12 in the example",
+        "secret: configured through the service",
+        "CHANGE-TO-CHECKPOINT-RECOVERY-WITH-MULTIPLE-RUNNERS",
+        "MIGRATE-SCHEDULED-SCAN-AND-KEEP-RECEIPTS-2026",
+        "RUN-MEMORY-REPLAY-WHEN-THE-TRANSPORT-RECOVERS",
+        "WAIT-UNTIL-SNAPSHOT-HAS-THE-VERIFIED-RECORD",
+        "PUBLISH-BEFORE-READING-SAVED-STATE-FOR-VERIFICATION",
+        "CHECK-LAG-WITH-AN-INJECTED-NOW-AND-NO-SLEEP",
+        "docs/examples/memory/memory-scan-notes-20260201.md",
+        "crates/memory/tests/fixtures/repository-case-20261204",
+        "refs/heads/feature/retry-pending-files-20261212",
+        "fixtures/notes/memory-scan/memory-scan-notes-20261213.md",
+        "memory-writer-retries-on-verified-readback-20261211",
+        "session-instructions-start-at-newest-base-20261210",
+        "test-selector-carries-new-files-through-run-20261209",
+        "replay-after-receipt-on-worker-restart-20261208",
+    ] {
+        e.content = text.into();
+        assert!(validate(&e, &caps).is_ok(), "{text}");
+    }
+    let random = [
+        "aH7mQ9", "XT4cPe", "1DWq6Z", "3fY2Ls", "UJ0bgR", "5NvK8w", "eC9d",
+    ]
+    .concat();
+    for text in [
+        random.clone(),
+        format!("repo/subdir/{random}"),
+        format!("PASSWORD={}!", "short-test"),
+        format!("TOKEN_MODE=normal PASSWORD={}", "short-test"),
+        format!("password: {} for later", "short-test"),
+        format!("API_KEY=\"{}\"", "synthetic"),
+        format!("{}{}", "ghp_", "a".repeat(24)),
+        format!(
+            "{}{}.{}.{}",
+            "eyJ",
+            "a".repeat(8),
+            "b".repeat(8),
+            "c".repeat(8)
+        ),
+    ] {
+        e.content = text;
+        assert_eq!(validate(&e, &caps).unwrap_err(), Refusal::Secret);
+    }
+}

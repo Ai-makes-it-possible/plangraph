@@ -29,7 +29,8 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 pub(crate) fn enabled(env: Option<&str>, config: &Value) -> bool {
     env.or_else(|| config["og_memory_legs"].as_str()) == Some("on")
 }
-fn configured() -> bool {
+/// Read the host setting before starting writer-graph operations.
+pub(crate) fn configured() -> bool {
     let config = std::fs::read(crate::prompt::config_root().join("reliability.json"))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
@@ -85,10 +86,19 @@ pub(crate) fn applies(args: &Args, leg: &Value, on: bool) -> Option<String> {
         .get("role")
         .and_then(Value::as_str)
         .unwrap_or("implement");
-    (on && role != "review" && !is_claude(leg)).then(|| project(args))
+    (on && role != "review" && !is_claude(leg)).then(|| public_scope(&project(args)).into())
 }
 pub(crate) fn applies_configured(args: &Args, leg: &Value) -> Option<String> {
     applies(args, leg, configured())
+}
+
+/// Use the public project scope for Plangraph and generic facts elsewhere.
+pub(crate) fn public_scope(project: &str) -> &str {
+    if project == "plangraph" {
+        "plangraph"
+    } else {
+        "global"
+    }
 }
 
 /// Runs the og-memory CLI. Tests substitute a fake.
@@ -152,7 +162,7 @@ pub(crate) fn block(project: &str, runner: &dyn Runner) -> String {
         "{recall}To remember a durable fact for later runs, append one JSON envelope per line to {SUBMIT_FILE} in the working directory: \
 {{\"version\":1,\"project\":\"{project}\",\"kind\":\"Decision|Rule|Convention|Preference\",\"slug\":\"lowercase-with-dashes\",\
 \"content\":\"the fact\",\"source\":{{\"type\":\"run\",\"path\":\"file or item\",\"hash\":\"any nonblank id\"}},\"actor\":\"your model\",\"relations\":[]}}. \
-A later envelope with the same slug supersedes the earlier one. Never put secrets in it; the launcher submits the file after the run.\n\n"
+A later envelope with the same slug supersedes the earlier one. Include public facts only. Keep private project names, paths, hostnames and secrets out of the file. The launcher submits it after the run.\n\n"
     )
 }
 fn banner(cause: &str) -> String {
@@ -197,18 +207,26 @@ pub(crate) fn after_run(record: &mut RunRecord, runner: &dyn Runner) {
     ) else {
         return;
     };
-    let file = Path::new(&cwd).join(SUBMIT_FILE);
-    if !file.is_file() {
-        return;
+    if let Some(result) = submission(&project, Path::new(&cwd), runner) {
+        record.set("og_memory_submit", result);
     }
-    let path = file.to_string_lossy().into_owned();
-    let result = match runner.run(&["submit", "--project", &project, "--file", &path]) {
-        Ok((code, out, err)) => json!({"code":code,
+}
+
+/// Submit a completed turn's public envelopes from its worktree.
+pub(crate) fn submission(project: &str, cwd: &Path, runner: &dyn Runner) -> Option<Value> {
+    let file = cwd.join(SUBMIT_FILE);
+    if !file.is_file() {
+        return None;
+    }
+    let path = file.to_string_lossy();
+    Some(
+        match runner.run(&["submit", "--project", project, "--file", &path]) {
+            Ok((code, out, err)) => json!({"code":code,
             "report":serde_json::from_str::<Value>(out.trim()).unwrap_or(Value::Null),
             "reason":if code == 0 { Value::Null } else { json!(reason(&err)) }}),
-        Err(cause) => json!({"code":null,"reason":cause}),
-    };
-    record.set("og_memory_submit", result);
+            Err(cause) => json!({"code":null,"reason":cause}),
+        },
+    )
 }
 
 #[cfg(test)]
