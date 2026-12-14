@@ -1,11 +1,9 @@
 //! Read-only keeper planning reports.
-mod weekly_seats;
-
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, Days, NaiveDate, SecondsFormat, Utc, Weekday};
 use postgres::{Client, IsolationLevel, NoTls};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use weekly_seats::WeeklySeats;
+use std::ops::Range;
 
 struct Item {
     project: String,
@@ -205,13 +203,57 @@ fn timestamp(value: &str) -> Option<DateTime<Utc>> {
         .map(|time| time.with_timezone(&Utc))
 }
 
+#[derive(Default)]
+struct WeeklySeats {
+    review_closes: usize,
+    seats_missing: usize,
+    unknown: usize,
+    unknown_time: usize,
+}
+
+impl WeeklySeats {
+    /// Count a completed review event using its recorded close flags.
+    fn observe(&mut self, payload: Option<&str>) {
+        self.review_closes += 1;
+        match payload.and_then(recorded_missing_seats) {
+            Some(true) => self.seats_missing += 1,
+            Some(false) => {}
+            None => self.unknown += 1,
+        }
+    }
+
+    /// Include the sample size and expose incomplete flag data.
+    fn report(&self, week: &Range<NaiveDate>) -> Value {
+        let complete = self.unknown == 0 && self.unknown_time == 0;
+        let share = (self.review_closes != 0 && complete)
+            .then(|| self.seats_missing as f64 / self.review_closes as f64);
+        json!({
+            "since": week.start.to_string(), "until": week.end.to_string(),
+            "review_closes": self.review_closes, "seats_missing": self.seats_missing,
+            "unknown": self.unknown, "unknown_time": self.unknown_time, "share": share,
+        })
+    }
+}
+
+/// A well-formed review payload either carries a seat flag or has no seat flag recorded.
+fn recorded_missing_seats(payload: &str) -> Option<bool> {
+    let payload: Value = serde_json::from_str(payload).ok()?;
+    let Some(flags) = payload.as_object()?.get("flags") else {
+        return Some(false);
+    };
+    flags
+        .as_object()?
+        .get("seats_missing")
+        .map_or(Some(false), |flag| flag.as_object().map(|_| true))
+}
+
 /// What the event log says: the last non-heartbeat time of each key, the event counts inside
 /// the window, and how many events carry no readable time.
 struct EventScan {
     activity: BTreeMap<String, Option<DateTime<Utc>>>,
     counts: BTreeMap<String, usize>,
     bad_events: usize,
-    weekly_seats: WeeklySeats,
+    weekly_seats: Value,
 }
 
 /// Rows are `(key, ts, type, review payload)` in sequence order. Heartbeats count only as
@@ -221,31 +263,40 @@ fn scan_events(
     as_of: DateTime<Utc>,
     since: Option<DateTime<Utc>>,
 ) -> EventScan {
-    let mut scan = EventScan {
-        activity: BTreeMap::new(),
-        counts: BTreeMap::new(),
-        bad_events: 0,
-        weekly_seats: WeeklySeats::new(as_of),
-    };
+    let mut activity = BTreeMap::new();
+    let mut counts = BTreeMap::new();
+    let mut bad_events = 0;
+    let until = as_of.date_naive().week(Weekday::Mon).first_day();
+    let week = (until - Days::new(7))..until;
+    let mut seats = WeeklySeats::default();
     for (key, value, kind, payload) in rows {
         let time = timestamp(&value);
         if kind == "review_passed" {
-            scan.weekly_seats.observe(time, payload.as_deref());
-        }
-        if kind != "heartbeat" {
-            if let Some(key) = key {
-                scan.activity.insert(key, time);
+            match time {
+                Some(time) if week.contains(&time.date_naive()) => {
+                    seats.observe(payload.as_deref())
+                }
+                None => seats.unknown_time += 1,
+                _ => {}
             }
+        }
+        if let Some(key) = key.filter(|_| kind != "heartbeat") {
+            activity.insert(key, time);
         }
         match time {
             Some(time) if time <= as_of && since.is_none_or(|since| time >= since) => {
-                *scan.counts.entry(kind).or_insert(0) += 1
+                *counts.entry(kind).or_insert(0) += 1
             }
-            None => scan.bad_events += 1,
+            None => bad_events += 1,
             _ => {}
         }
     }
-    scan
+    EventScan {
+        activity,
+        counts,
+        bad_events,
+        weekly_seats: seats.report(&week),
+    }
 }
 
 fn quote_schema(schema: &str) -> Result<String, String> {
@@ -333,19 +384,14 @@ pub fn report_client(
         .map_err(|_| "cannot read keeper activity")?
         .into_iter()
         .map(|row| (row.get(0), row.get(1), row.get(2), row.get(3)));
-    let EventScan {
-        activity,
-        counts,
-        bad_events,
-        weekly_seats,
-    } = scan_events(events, as_of, since);
+    let scan = scan_events(events, as_of, since);
     tx.commit().map_err(|_| "cannot finish keeper snapshot")?;
     Ok(json!({
         "as_of": as_of.to_rfc3339_opts(SecondsFormat::Micros, true),
         "q_keeper_flow": keeper_flow(&items, &parents, &children, unmatched),
-        "q_critical_fanout": critical_fanout(&items, &children, &activity, as_of, unmatched),
-        "event_counts": query_result(json!(counts), counts.values().sum(), 0, bad_events),
-        "weekly_seats_missing": weekly_seats.report(),
+        "q_critical_fanout": critical_fanout(&items, &children, &scan.activity, as_of, unmatched),
+        "event_counts": query_result(json!(scan.counts), scan.counts.values().sum(), 0, scan.bad_events),
+        "weekly_seats_missing": scan.weekly_seats,
     }))
 }
 

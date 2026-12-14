@@ -87,7 +87,6 @@ rust/pg-policy/src/main.rs -> docs/ci-gate.md
 rust/pg-policy/src/line_policy.rs -> docs/ci-gate.md
 rust/pg-policy/tests/language_gate.rs -> docs/ci-gate.md
 rust/plangraph-cli/src/throughput/weekly* -> docs/weekly-five-numbers.md
-rust/pg-telemetry/src/weekly_seats.rs -> docs/keeper-postgres.md
 rust/plangraph-cli/tests/weekly_numbers.rs -> docs/weekly-five-numbers.md
 rust/pg-spawnd/src/lab*.rs -> docs/site-config.md
 rust/pg-spawnd/src/native_writer_lab.rs -> docs/site-config.md
