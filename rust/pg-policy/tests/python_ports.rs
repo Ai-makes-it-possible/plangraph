@@ -109,9 +109,8 @@ fn a_batch_can_remove_the_legacy_files_in_a_followup_commit() {
 fn report_identifies_live_leftovers_and_rust_counterparts() {
     let (tmp, _) = fixture();
     let root = tmp.path();
-    fs::create_dir(root.join("configuration")).unwrap();
     fs::write(
-        root.join("configuration/python-port-inventory.tsv"),
+        root.join("rust/pg-policy/python-port-inventory.tsv"),
         format!(
             "{MODULE}\trust/pg-policy/src/main.rs\t{TEST}\trust/pg-policy/tests/language_gate.rs\n"
         ),
@@ -130,7 +129,11 @@ fn report_identifies_live_leftovers_and_rust_counterparts() {
         .output()
         .unwrap();
     let report = String::from_utf8(output.stdout).unwrap();
-    assert!(output.status.success(), "{report}");
+    assert!(
+        output.status.success(),
+        "{report}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert!(
         report.contains("PYTHON MODULE src/plangraph/fixture.py"),
         "{report}"

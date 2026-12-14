@@ -227,6 +227,7 @@ the policy is present at the comparison base.
 
 From the Plangraph checkout, run
 `cargo run --manifest-path rust/Cargo.toml -p pg-policy -- --python-ports`
-to list the tracked inventory of known Rust counterparts and the corresponding
-Python files still present at HEAD. Where the overlap covers one capability in
-a larger module or test file, finish migrating its other callers before deletion.
+to list the known Rust counterparts in `rust/pg-policy/python-port-inventory.tsv`
+and the corresponding Python files still present at HEAD. Where the overlap
+covers one capability in a larger module or test file, finish migrating its
+other callers before deletion.

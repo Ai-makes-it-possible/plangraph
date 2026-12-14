@@ -95,7 +95,7 @@ rust/pg-policy/src/main.rs -> docs/ci-gate.md
 rust/pg-policy/src/line_policy.rs -> docs/ci-gate.md
 rust/pg-policy/src/python_ports.rs -> docs/ci-gate.md
 rust/pg-policy/tests/python_ports.rs -> docs/ci-gate.md
-configuration/python-port-inventory.tsv -> docs/ci-gate.md
+rust/pg-policy/python-port-inventory.tsv -> docs/ci-gate.md
 rust/pg-policy/tests/language_gate.rs -> docs/ci-gate.md
 rust/plangraph-cli/src/throughput/weekly* -> docs/weekly-five-numbers.md
 rust/pg-telemetry/src/weekly_seats.rs -> docs/keeper-postgres.md

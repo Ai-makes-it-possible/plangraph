@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 const MARKER: &str = "rust/pg-policy/src/python_ports.rs";
-const INVENTORY: &str = "configuration/python-port-inventory.tsv";
+const INVENTORY: &str = "rust/pg-policy/python-port-inventory.tsv";
 const TRAILERS: &str =
     "--format=%(trailers:key=Ported-From,key=Ported-Test,key=Port-Caller,key=Python-Edit,only,unfold)";
 
