@@ -352,7 +352,7 @@ min_free_gb = 50
 "#,
     )
     .unwrap();
-    let generated = profile.env("C:/Users/fixture", 0, &|drive| {
+    let generated = profile.env("C:/fixture/state", 0, &|drive| {
         Some(if drive.order == 1 { 20 } else { 60 })
     });
     assert_eq!(generated[crate::work_disks::WORKTREE_MOUNTS], "D:/;G:/");
