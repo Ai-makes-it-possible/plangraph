@@ -458,7 +458,11 @@ Selection checks available memory, CPU load and disk space. The writer's host
 is the fallback when no host qualifies. The selected host starts the check
 with an idle warm Cargo slot or an isolated temporary target. Remote checks run through `plangraph host-run`
 and the writer imports the validated green receipt for the exact head before
-review or push.
+publication. If Cargo preparation or the affected tests time out on a host at
+the load limit, the check reports `host_busy` without a receipt. The writer
+retries the same head once on a different eligible host and records the original
+host in `host_busy_retry_from`. If no replacement qualifies or the retry also
+reports `host_busy`, the run ends blocked with the failure output in its record.
 
 ## Resume a fix round
 

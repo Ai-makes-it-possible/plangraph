@@ -70,7 +70,9 @@ Item-bound reviews request the two seats required by GO. The planner can substit
 for Muse or DeepSeek for SubQ according to admission policy. It refuses the review when it
 cannot fill both slots.
 
-A native writer places its fast checks on the least-loaded eligible fleet host (see [native writer run contract](native-codex-writer.md#fast-check-placement)); `plangraph-spawn resume RUN_ID --prompt-file PATH` resumes a fix round on the owning host ([resume](native-codex-writer.md#resume-a-fix-round)).
+A native writer places its fast checks on the least-loaded eligible fleet host and can retry a loaded-host timeout once elsewhere. The run record keeps both host IDs when that retry occurs. [Fast-check placement](native-codex-writer.md#fast-check-placement)
+
+`plangraph-spawn resume RUN_ID --prompt-file PATH` resumes a fix round on the owning host. [Resume a fix round](native-codex-writer.md#resume-a-fix-round)
 The placement probe receives the writer's Cargo target reservation. The check runner configures Cargo on the host that executes the check.
 The writer also passes its previous named fast-check failures to that host so the tests can replay before the affected suite.
 

@@ -263,6 +263,10 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
         fs::rename(&compiled, stamp.with_extension("compile.json"))
             .map_err(|error| error.to_string())?;
     }
+    if status.code() == Some(receipt::HOST_BUSY_EXIT) {
+        let _ = fs::remove_file(&results);
+        return Err(format!("{}: no receipt for {head}", receipt::HOST_BUSY));
+    }
     if args.iter().any(|arg| arg == "--lane") && status.code() != Some(receipt::BUSY_EXIT) {
         let (checks, _) = read_checks(&results)?;
         receipt::landing_gate::publish(root, &head, &tree, &checks)?;

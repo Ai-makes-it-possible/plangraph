@@ -16,6 +16,7 @@ struct Fake {
     placements: usize,
     selected_hosts: Vec<String>,
     reclaims: Vec<bool>,
+    no_replacement: bool,
 }
 fn fake(checks: Vec<&'static str>) -> Fake {
     Fake {
@@ -30,6 +31,7 @@ fn fake(checks: Vec<&'static str>) -> Fake {
         placements: 0,
         selected_hosts: vec![],
         reclaims: vec![],
+        no_replacement: false,
     }
 }
 impl Driver for Fake {
@@ -73,6 +75,11 @@ impl Driver for Fake {
     fn place_fast_checks(&mut self, _: &Value) -> Option<Value> {
         self.placements += 1;
         Some(json!({"host":"idle","remote":"idle","reason":"spare capacity"}))
+    }
+    fn replace_fast_check_host(&mut self, _: &Value, busy_host: &str) -> Option<Value> {
+        assert_eq!(busy_host, "idle");
+        (!self.no_replacement)
+            .then(|| json!({"host":"alternate","remote":"alternate","reason":"spare capacity"}))
     }
     fn fast_checks_at(&mut self, head: &str, placement: &Value) -> Result<(), String> {
         self.selected_hosts
@@ -245,4 +252,36 @@ fn remote_check_exhausting_its_slot_wait_uses_the_writers_lease() {
     assert_eq!(driver.selected_hosts, ["idle", "writer"]);
     assert_eq!(driver.stamped, ["head-1"]);
     assert!(driver.waits.is_empty());
+}
+
+/// A host that became busy after placement gives the same head one attempt elsewhere.
+#[test]
+fn host_busy_retries_the_same_head_on_one_other_eligible_host() {
+    let busy = "host_busy: affected-tests step exceeded its 240 second bound";
+    let mut driver = fake(vec![busy]);
+    let record = run(&mut driver, json!({"host":"writer"}), "brief");
+    assert_eq!(record["exit_code"], 0, "{record}");
+    assert_eq!(driver.turns, 1);
+    assert_eq!(driver.checked, ["head-1", "head-1"]);
+    assert_eq!(driver.selected_hosts, ["idle", "alternate"]);
+    assert!(driver.waits.is_empty());
+    assert_eq!(
+        record["fast_check_placements"]["head-1"]["host_busy_retry_from"],
+        "idle"
+    );
+
+    let mut driver = fake(vec![busy, busy]);
+    let record = run(&mut driver, json!({"host":"writer"}), "brief");
+    assert_eq!(record["result"], "BLOCKED", "{record}");
+    assert_eq!(driver.turns, 1);
+    assert_eq!(driver.selected_hosts, ["idle", "alternate"]);
+    assert!(record["reason"].as_str().unwrap().starts_with("host_busy:"));
+
+    let mut driver = Fake {
+        no_replacement: true,
+        ..fake(vec![busy])
+    };
+    let record = run(&mut driver, json!({"host":"writer"}), "brief");
+    assert_eq!(record["result"], "BLOCKED", "{record}");
+    assert_eq!(driver.selected_hosts, ["idle"]);
 }

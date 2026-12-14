@@ -5,7 +5,11 @@ use std::process::Output;
 
 impl Host {
     /// Resolve the registered repository before querying the shared placement policy.
-    fn choose_check_host(&self, writer: &str) -> Result<Value, String> {
+    pub(super) fn choose_check_host(
+        &self,
+        writer: &str,
+        exclude: Option<&str>,
+    ) -> Result<Value, String> {
         let path = crate::worker_liveness::registry_path()?;
         let registry =
             pg_worker_core::hosts::HostRegistry::load(&path).map_err(|error| error.to_string())?;
@@ -36,6 +40,9 @@ impl Host {
             .args(["--repo", repo, "--writer-state"])
             .arg(&self.state)
             .current_dir(&self.cwd);
+        if let Some(exclude) = exclude {
+            command.args(["--exclude-host", exclude]);
+        }
         self.apply_cargo_target(&mut command)?;
         let decision = output(&mut command)?;
         let decision: Value = serde_json::from_str(&decision).map_err(|error| error.to_string())?;
@@ -53,7 +60,7 @@ impl Host {
     /// Keep the worker as fallback when fleet placement cannot make a decision.
     pub(super) fn check_placement(&self, record: &Value) -> Value {
         let writer = record["host"].as_str().unwrap_or("local");
-        self.choose_check_host(writer).unwrap_or_else(|error| {
+        self.choose_check_host(writer, None).unwrap_or_else(|error| {
             json!({"host":writer, "reason":format!("writer fallback: {error}"), "remote":null})
         })
     }
