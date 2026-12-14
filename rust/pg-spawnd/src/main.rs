@@ -106,6 +106,7 @@ mod settings_web;
 mod shim;
 mod spawn;
 use pg_spawnd::state;
+mod package_probe;
 #[cfg(test)]
 mod state_tests;
 mod test_inventory;

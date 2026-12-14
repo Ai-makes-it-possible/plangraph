@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 
 /// Shared Python catalogue plus the Rust-only settings tool.
 pub(crate) const TOOLS_JSON: &str = include_str!("tools_list.json");
+const PACKAGE_TOOLS_JSON: &str = include_str!("package_probe_tools.json");
 
 pub(crate) fn tools() -> Vec<Tool> {
     static TOOLS: OnceLock<Vec<Tool>> = OnceLock::new();
@@ -30,7 +31,13 @@ pub(crate) fn tools() -> Vec<Tool> {
                     });
                 }
             }
-            serde_json::from_value(catalogue).expect("valid native tool catalogue")
+            let mut tools: Vec<Tool> =
+                serde_json::from_value(catalogue).expect("valid native tool catalogue");
+            tools.extend(
+                serde_json::from_str::<Vec<Tool>>(PACKAGE_TOOLS_JSON)
+                    .expect("valid package probe catalogue"),
+            );
+            tools
         })
         .clone()
 }
@@ -90,6 +97,15 @@ pub(crate) fn dispatch(
     runs: Option<&crate::runs::Runs>,
 ) -> Result<CallToolResult, McpError> {
     let name = request.name.as_ref();
+    if matches!(name, "plangraph_package_probe" | "plangraph_package_wait") {
+        let args = request.arguments.clone().unwrap_or_default();
+        let payload =
+            crate::package_probe::mcp(state, host, name == "plangraph_package_wait", &args)
+                .map_err(crate::errors::ToolError::into_error_data)?;
+        return Ok(CallToolResult::success(vec![ContentBlock::text(
+            payload.to_string(),
+        )]));
+    }
     let verbose = request
         .arguments
         .as_ref()
@@ -313,6 +329,29 @@ fn python_repr(value: &serde_json::Value) -> String {
 mod tests {
     use super::*;
 
+    /// A blocked package is visible from the MCP entry point.
+    #[test]
+    fn package_probe_reports_a_blocked_prompt() {
+        let state = tempfile::tempdir().unwrap();
+        let run = state.path().join("runs/run-fixture");
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(
+            run.join("record.json"),
+            r#"{"run_id":"run-fixture","role":"implement","status":"needs_input","host":"fixture"}"#,
+        )
+        .unwrap();
+        let request = serde_json::from_value(serde_json::json!({
+            "name":"plangraph_package_probe",
+            "arguments":{"run":"run-fixture"}
+        }))
+        .unwrap();
+        let result = dispatch(&request, state.path(), "fixture", None).unwrap();
+        let reply = serde_json::to_value(result).unwrap();
+        let payload: serde_json::Value =
+            serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(payload["runs"][0]["verdict"], "blocked-prompt");
+    }
+
     #[test]
     fn native_steer_mcp_queues_for_a_running_run_by_run_id() {
         let state = tempfile::tempdir().unwrap();
@@ -391,6 +430,10 @@ mod tests {
     fn lists_the_embedded_fixture() {
         let listed = list_tools().tools;
         let mut fixture: serde_json::Value = serde_json::from_str(TOOLS_JSON).expect("fixture");
+        fixture.as_array_mut().unwrap().extend(
+            serde_json::from_str::<Vec<serde_json::Value>>(PACKAGE_TOOLS_JSON)
+                .expect("package tools"),
+        );
         let mut base = serde_json::to_value(&listed).expect("tools");
         for tool in base.as_array_mut().unwrap() {
             if matches!(
@@ -423,7 +466,7 @@ mod tests {
             }
         }
         assert_eq!(base, fixture);
-        assert_eq!(listed.len(), 16);
+        assert_eq!(listed.len(), 18);
     }
 
     #[test]
