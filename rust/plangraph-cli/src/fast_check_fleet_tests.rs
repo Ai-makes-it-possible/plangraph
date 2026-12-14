@@ -5,6 +5,7 @@ fn host(route: Option<&str>, distro: Option<&str>) -> Candidate {
         name: "worker-a".into(),
         route: route.map(Into::into),
         wsl_distro: distro.map(Into::into),
+        wsl_path: None,
         cwd: "/srv/it's".into(),
         mem_floor_mb: 0,
     }
@@ -83,6 +84,40 @@ fn an_invalid_wsl_distribution_is_refused() {
         assert!(
             remote_command(&host(Some("worker-a"), Some(distro)), &words(&["x"]), true).is_err()
         );
+    }
+}
+
+/// The probe and the in-checkout command both resolve tools on the registry's guest PATH.
+#[test]
+fn wsl_dispatch_uses_the_registry_guest_path() {
+    let mut registry = HostRegistry::from_json_str(include_str!(
+        "../../../docs/schemas/examples/hosts.example.json"
+    ))
+    .unwrap();
+    registry.self_host = "workstation".into();
+    for (path, valid) in [("/opt/worker/bin:/usr/bin", true), ("/bin:%PATH%", false)] {
+        registry
+            .hosts
+            .iter_mut()
+            .find(|h| h.id == "code")
+            .unwrap()
+            .env
+            .insert("PATH".into(), path.into());
+        let available = candidates(&registry, "plangraph", &["code".into()]).unwrap();
+        for in_cwd in [false, true] {
+            let command = remote_command(&available[0], &words(&["pg-spawnd", "probe"]), in_cwd);
+            if valid {
+                assert!(args(&command.unwrap()).ends_with(&words(&[
+                    "--exec",
+                    "/usr/bin/env",
+                    "PATH=/opt/worker/bin:/usr/bin",
+                    "pg-spawnd",
+                    "probe",
+                ])));
+            } else {
+                assert_eq!(command.unwrap_err(), "invalid WSL PATH");
+            }
+        }
     }
 }
 
