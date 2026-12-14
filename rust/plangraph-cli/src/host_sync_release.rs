@@ -4,14 +4,16 @@ use crate::deploy_manifest::stamp::{
     object_id, sha256_file, ArtifactRecord, ReleaseReceipt, ReleaseStamp, EXCEPTIONS_PATH,
 };
 use crate::deploy_manifest::MANIFEST_PATH;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::{env, fs};
 
+#[path = "host_sync_release/build.rs"]
+mod build;
+#[path = "host_sync_release/claude_hooks.rs"]
+mod claude_hooks;
 #[path = "host_sync_release/fleet.rs"]
 pub(super) mod fleet;
 #[path = "host_sync_release/projections.rs"]
@@ -26,38 +28,6 @@ pub(super) use restart_plan::{apply_run as apply_restart, run as plan_restart};
 
 pub(crate) use super::plan::cargo_path;
 pub(super) use crate::deploy_manifest::stamp::git;
-
-fn publish(source: &Path, destination: &Path) -> io::Result<String> {
-    let mut staged = tempfile::NamedTempFile::new_in(destination.parent().unwrap())?;
-    let mut input = fs::File::open(source)?;
-    let mut digest = Sha256::new();
-    let mut buffer = vec![0; 64 * 1024];
-    loop {
-        let count = input.read(&mut buffer)?;
-        if count == 0 {
-            break;
-        }
-        let bytes = &buffer[..count];
-        staged.write_all(bytes)?;
-        digest.update(bytes);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        staged
-            .as_file()
-            .set_permissions(fs::Permissions::from_mode(0o755))?;
-    }
-    staged.as_file().sync_all()?;
-    staged.persist(destination).map_err(|err| err.error)?;
-    if !is_executable(destination) {
-        return Err(io::Error::other(format!(
-            "{} is not executable",
-            destination.display()
-        )));
-    }
-    Ok(format!("{:x}", digest.finalize()))
-}
 
 pub(crate) fn stamp_path(state: &Path, keeper: bool) -> PathBuf {
     state.join(if keeper {
@@ -181,62 +151,34 @@ fn install_with(
             "checkout has local changes to release inputs",
         ));
     }
-    let pin = pg_worker_core::cargo_build_target::resolve_child()?;
-    let explicit = explicit_target(&repo)?;
-    let expected = absolute_target(&pin.primary)?;
-    let explicit = absolute_target(&explicit)?;
-    let target = pg_worker_core::cargo_cache::require_writer_target(
-        &repo,
-        Some(explicit.as_os_str()),
-        &expected,
-    )?;
-    #[cfg(target_os = "linux")]
-    let _lease = pg_worker_core::cargo_cache::build_writer_lease(&pin, &target)?;
-    let artifacts = target.join("release");
-    let mut build = Command::new(cargo);
-    build
-        .current_dir(repo.join("rust"))
-        .args(&build_args)
-        .env("CARGO_TARGET_DIR", &target)
-        .env("CARGO_BUILD_BUILD_DIR", &target);
-    pin.revalidate()?;
-    let status = build.status()?;
-    if !status.success() {
-        return Err(io::Error::other(format!("release build: {status}")));
-    }
-    if ReleaseStamp::from_repo(&repo)? != release || !release_inputs_clean(&repo)? {
-        return Err(io::Error::other(
-            "checkout release inputs changed during release build",
-        ));
-    }
-    for (_, name) in &binaries {
-        let path = artifacts.join(executable(name));
-        if !is_executable(&path) {
-            return Err(io::Error::other(format!(
-                "missing build artifact {}",
-                path.display()
-            )));
+    let digests = build::with_artifacts(&repo, &repo, &cargo, &build_args, |artifacts| {
+        if ReleaseStamp::from_repo(&repo)? != release || !release_inputs_clean(&repo)? {
+            return Err(io::Error::other(
+                "checkout release inputs changed during release build",
+            ));
         }
-    }
-    fs::create_dir_all(&bin)?;
-    let mut installed = Vec::new();
-    let mut digests = BTreeMap::new();
-    for (_, name) in &binaries {
-        let path = executable(name);
-        let out = bin.join(&path);
-        let digest = publish(&artifacts.join(&path), &out)?;
-        digests.insert(
-            path,
-            ArtifactRecord {
-                sha256: digest,
-                release_stamp: release.digest.clone(),
-            },
-        );
-        println!("RELEASE INSTALLED {}", out.display());
-        installed.push(name.clone());
-    }
-    // No stamp without every marked binary installed, so the next run tries again.
-    plan::check_installed(&metadata, &installed, keeper).map_err(io::Error::other)?;
+        build::verify_artifacts(artifacts, &binaries)?;
+        fs::create_dir_all(&bin)?;
+        let mut installed = Vec::new();
+        let mut digests = BTreeMap::new();
+        for (_, name) in &binaries {
+            let path = executable(name);
+            let out = bin.join(&path);
+            let digest = build::publish(&artifacts.join(&path), &out)?;
+            digests.insert(
+                path,
+                ArtifactRecord {
+                    sha256: digest,
+                    release_stamp: release.digest.clone(),
+                },
+            );
+            println!("RELEASE INSTALLED {}", out.display());
+            installed.push(name.clone());
+        }
+        // No stamp without every marked binary installed, so the next run tries again.
+        plan::check_installed(&metadata, &installed, keeper).map_err(io::Error::other)?;
+        Ok(digests)
+    })?;
     projections::refresh(&repo, home)?;
     if ReleaseStamp::from_repo(&repo)? != release || !release_inputs_clean(&repo)? {
         return Err(io::Error::other(
@@ -258,21 +200,6 @@ fn install_with(
     Ok(())
 }
 
-fn absolute_target(path: &Path) -> io::Result<PathBuf> {
-    let mut target = PathBuf::new();
-    for part in path.components() {
-        if part == std::path::Component::ParentDir {
-            target.pop();
-        } else {
-            target.push(part);
-            if target.is_absolute() && target.try_exists()? {
-                target = target.canonicalize()?;
-            }
-        }
-    }
-    Ok(target)
-}
-
 pub(crate) fn executable(name: &str) -> String {
     format!("{name}{}", env::consts::EXE_SUFFIX)
 }
@@ -290,7 +217,12 @@ pub(super) fn run(args: &[OsString]) -> i32 {
     let result = home
         .clone()
         .ok_or_else(|| io::Error::other("HOME is not set"))
-        .and_then(|home| install(Path::new(repo), &home, keeper));
+        .and_then(|home| {
+            let repo = Path::new(repo);
+            let head = git(repo, &["rev-parse", "HEAD"])?;
+            claude_hooks::install(repo, &head, &home, |_| Ok(()))?;
+            install(repo, &home, keeper)
+        });
     match result {
         Ok(()) => {
             // Informational: unmanaged site executables show up in every host-sync log; the
@@ -368,6 +300,7 @@ fn readback(
     }
     let receipt = ReleaseReceipt::load(&stamp, &release)?;
     verify_installed(&binary_dir(home), &receipt)?;
+    claude_hooks::verify(repo, expected, home)?;
     if git(repo, &["rev-parse", "HEAD"])? != *head {
         return Err(io::Error::other(
             "checkout HEAD moved during release readback",
