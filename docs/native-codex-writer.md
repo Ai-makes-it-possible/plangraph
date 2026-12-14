@@ -483,3 +483,7 @@ so headings in the brief body cannot add work to the batch.
 A batch brief prints `TEST_AND_BUILD_HOST` with the host where
 the writer runs its tests and builds. Native launches take that value from
 the admitted run record.
+
+When a late-review receipt owns a disposable checkout, the finisher uses the
+shared cleanup policy and records removal in the site's cleanup journal.
+Protected checkout data stays in place when the receipt is retired.
