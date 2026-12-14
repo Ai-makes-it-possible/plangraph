@@ -8,7 +8,6 @@ use crate::{
     oversight::{self, release_gate},
 };
 use pg_worker_core::redact;
-use serde::Deserialize;
 use std::{
     collections::BTreeSet,
     fs::{self, File},
@@ -30,62 +29,10 @@ mod cli;
 mod revert;
 pub(in crate::host_sync) use cli::run;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Config {
-    repo: PathBuf,
-    shared_state: PathBuf,
-    github_repo: String,
-    host: String,
-    canary: String,
-    whoami: Vec<String>,
-    spawn: Vec<String>,
-    #[serde(default)]
-    units: Vec<String>,
-    #[serde(default)]
-    with_keeper_backup: bool,
-    #[serde(default)]
-    checkout_mirrors: mirrors::Checkouts,
-}
-
-impl Config {
-    /// Require explicit fleet identity, a mounted receipt store, and safe health probes.
-    fn validate(&self) -> Result<(), String> {
-        if !self.repo.is_absolute() || !self.shared_state.is_absolute() {
-            return Err("repo and shared_state must be absolute paths".into());
-        }
-        let slug_words = self.github_repo.split('/').collect::<Vec<_>>();
-        let safe = |word: &str| {
-            !word.is_empty()
-                && !word.starts_with(['.', '-'])
-                && word
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-        };
-        if !safe(&self.host)
-            || !safe(&self.canary)
-            || slug_words.len() != 2
-            || !slug_words.iter().all(|word| safe(word))
-        {
-            return Err("invalid host, canary or GitHub repository identifier".into());
-        }
-        if self.whoami.first().is_none_or(String::is_empty)
-            || !self.whoami.iter().any(|arg| arg == "whoami")
-            || self.spawn.first().is_none_or(String::is_empty)
-            || !self.spawn.iter().any(|arg| arg == "--dry-run")
-        {
-            return Err("health argv must include keeper whoami and spawn --dry-run".into());
-        }
-        if self.units.iter().any(|unit| {
-            !safe(unit)
-                || unit.contains("keeper")
-                || !unit.ends_with(".service") && !unit.ends_with(".timer")
-        }) {
-            return Err("rollout units must be release services or timers outside Keeper".into());
-        }
-        mirrors::validate(&self.checkout_mirrors, &self.repo, safe)
-    }
-}
+#[path = "rollout_config.rs"]
+mod config;
+pub(super) use config::check_mirrors;
+use config::Config;
 
 struct Cycle<'a> {
     config: &'a Config,

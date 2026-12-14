@@ -213,6 +213,13 @@ from WSL, use its mounted root and set `git` to the absolute path of Windows
 `git.exe`. Other mirrors can omit `git` to use the host's default Git executable.
 Each clean `main` mirror advances to the same approved revision when its
 `origin/main` agrees. `CHECKOUT` lines report the prior number of commits behind.
+A dirty or detached mirror keeps its checkout and reports its distance.
+`host-sync --check-release` on the primary checkout reads the local
+`host-sync.json` policy and fails if a listed mirror differs from the primary
+tracking tip. It reads the existing Git refs without fetching.
+The timer looks for other checkouts of the same origin directly under each
+mirror's parent and any absolute directories listed in `checkout_search_dirs`.
+It logs each unregistered path once using a marker in the host's state.
 A mirror failure is reported in the host-sync inbox and retried on the next cycle.
 The cycle still attempts every other mirror and retains the primary activation.
 The timer verifies the primary checkout's tracking tip after the mirror work
