@@ -11,6 +11,7 @@ use std::{
 fn binary(args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_og-memory"));
     command
+        .env("XDG_CONFIG_HOME", "/nonexistent/og-memory-fixture")
         .env_remove("OG_MEMORY_BASE_URL")
         .env_remove("OG_MEMORY_TOKEN_FILE");
     command.args(args);
@@ -214,4 +215,25 @@ fn access_probe_binary_pins_its_output_contract() {
         assert_eq!(output.stderr, expected_stderr.as_bytes());
     }
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn interactive_binary_resolves_transport_from_its_config() {
+    let root = std::env::temp_dir().join(format!("og-config-fixture-{}", std::process::id()));
+    let dir = root.join("plangraph");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("og-memory.env"),
+        format!(
+            "OG_MEMORY_BASE_URL=http://127.0.0.1:1/graphs/local\nOG_MEMORY_TOKEN_FILE={}\n",
+            dir.join("missing-fixture-token").display()
+        ),
+    )
+    .unwrap();
+    let output = binary(&["recall", "--scope", "global"])
+        .env("XDG_CONFIG_HOME", &root)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+    assert_eq!(output.stderr, b"HttpConfigurationUnavailable\n");
 }

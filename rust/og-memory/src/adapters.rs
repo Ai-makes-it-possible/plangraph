@@ -80,6 +80,14 @@ pub fn cli<T: Transport>(
     let mut fields = serde_json::Map::new();
     let (pairs, remainder) = args[1..].as_chunks::<2>();
     for pair in pairs {
+        if pair[0] == "--full" && op == "recall" {
+            if !matches!(pair[1].as_str(), "true" | "false")
+                || fields.insert("full".into(), Value::Null).is_some()
+            {
+                return Err("InvalidFlag".into());
+            }
+            continue;
+        }
         let key = match pair[0].as_str() {
             "--scope" => "scope",
             "--project" => "project",
@@ -104,6 +112,7 @@ pub fn cli<T: Transport>(
         let e: Envelope = serde_json::from_str(body).map_err(|_| "InvalidEnvelope")?;
         fields.insert("envelope".into(), json!(e));
     }
+    fields.remove("full");
     let input = serde_json::from_value(Value::Object(fields)).map_err(|_| "InvalidInput")?;
     dispatch(m, c, op, input)
 }

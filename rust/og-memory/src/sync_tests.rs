@@ -204,3 +204,32 @@ fn a_directory_without_transcripts_waits_for_its_project_map_entry() {
     assert_eq!(mapped.counts.verified, 1);
     assert_eq!(m.recall("lost").unwrap().saved.len(), 1);
 }
+
+#[test]
+fn scanner_retries_secret_refusals_from_previous_policy() {
+    let f = fixture(true);
+    let name = "writers-from-main-beat-successor-20261212.md";
+    let bytes = mem("TOKEN_BUDGET=bounded for the first turn");
+    fs::remove_file(f.memory_dir.join("a.md")).unwrap();
+    fs::write(f.memory_dir.join(name), &bytes).unwrap();
+    let dir = f
+        .memory_dir
+        .parent()
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap();
+    let key = format!("{dir}:{name}");
+    let blocked = serde_json::json!({
+        key.clone(): {"hash": content_hash(bytes.as_bytes()), "reason": "RefusedSecret",
+                      "attempts": MAX_ATTEMPTS, "project": "plangraph"}
+    });
+    write_json_atomic(&f.cfg.state.join("blocked.json"), &blocked).unwrap();
+    let mut m = Memory::new(MockTransport::default());
+    let manifest = ran(run(&mut m, &caps(), &f.cfg, clock()).unwrap());
+    assert_eq!(manifest.counts.verified, 1);
+    let state = State::load(&f.cfg.state).unwrap();
+    assert!(state.blocked.is_empty());
+    assert!(state.checkpoint.contains_key(&key));
+}

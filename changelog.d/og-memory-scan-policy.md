@@ -1,0 +1,2 @@
+- Let the verified memory writer accept ordinary operational text while refusing credentials, and retry retained secret refusals after the policy upgrade.
+- Load the CLI's per-user connection settings and bound recall output by default, with an explicit full-output flag.

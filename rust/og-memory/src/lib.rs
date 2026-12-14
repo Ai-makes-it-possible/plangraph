@@ -28,6 +28,7 @@ pub mod io;
 pub mod legs;
 pub mod manifest;
 pub mod memory_file;
+mod secret;
 pub mod sync;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -201,7 +202,7 @@ pub fn validate(e: &Envelope, caps: &Capabilities) -> Result<Validated, Refusal>
         .into_iter()
         .chain([&e.source.r#type, &e.source.path, &e.source.hash, &e.actor])
         .chain(e.relations.iter().flat_map(|r| [&r.edge, &r.target_slug]))
-        .any(|s| pg_worker_core::redact::redact(s) != *s)
+        .any(|s| secret::contains(s))
     {
         return Err(Refusal::Secret);
     }

@@ -1,20 +1,10 @@
 //! Configured HTTP host; startup failures never expose credential values.
 use og_memory::{adapters, commands, io::Memory};
 use std::io::{self, BufRead, Read};
+mod transport_config;
+use transport_config::configured_transport;
+
 const MAX_INPUT: u64 = 1024 * 1024;
-fn configured_transport() -> Result<og_memory::http::Http, &'static str> {
-    let base = std::env::var("OG_MEMORY_BASE_URL").map_err(|_| "HttpUnconfigured")?;
-    let token = std::env::var_os("OG_MEMORY_TOKEN_FILE").ok_or("HttpUnconfigured")?;
-    if base.is_empty() || token.is_empty() {
-        return Err("HttpUnconfigured");
-    }
-    og_memory::http::Http::new(
-        &base,
-        std::path::Path::new(&token),
-        std::time::Duration::from_secs(10),
-    )
-    .map_err(|_| "HttpConfigurationUnavailable")
-}
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args == ["check-mcp-url"] {
@@ -129,19 +119,15 @@ fn main() {
     match result {
         Err(reason) => eprintln!("{reason}"),
         Ok(value) if args.first().is_some_and(|s| s == "recall") => {
-            println!(
-                "saved\n{}\n\nretained-blocked\n{}",
-                value["saved"], value["retained_blocked"]
-            );
-            if let Some(history) = value.get("superseded") {
-                println!("\nsuperseded\n{history}");
-            }
             let files = recall_project(&args)
                 .map(|p| commands::retained_files(p, &env))
                 .unwrap_or_default();
-            if !files.is_empty() {
-                println!("\nretained-blocked-files\n{}", serde_json::json!(files));
-            }
+            let full = args[1..]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .any(|[key, val]| key == "--full" && val == "true");
+            print!("{}", recall_output(&value, &files, full));
         }
         Ok(value) => println!("{value}"),
     }
@@ -223,4 +209,64 @@ mod tests {
             io::ErrorKind::Other
         );
     }
+}
+
+#[cfg(test)]
+mod recall_output_tests {
+    #[test]
+    fn default_recall_is_bounded_and_reports_omissions() {
+        let content = "é".repeat(100_000);
+        let result = serde_json::json!({
+            "saved": [{"content": content}],
+            "retained_blocked": [{"envelope": {"content": content}}],
+            "superseded": [{"content": content}]
+        });
+        let output = super::recall_output(&result, &[], false);
+        assert!(output.len() <= 24_000);
+        assert_eq!(output.matches("omitted").count(), 3);
+        assert!(super::recall_output(&result, &[], true).contains(&content));
+    }
+}
+
+/// Print complete records under an independent budget for each recall section.
+fn recall_output(value: &serde_json::Value, files: &[(String, String)], full: bool) -> String {
+    let mut output = String::new();
+    let file_values = serde_json::json!(files);
+    for (heading, rows) in [
+        ("saved", &value["saved"]),
+        ("retained-blocked", &value["retained_blocked"]),
+        ("superseded", &value["superseded"]),
+        ("retained-blocked-files", &file_values),
+    ] {
+        let Some(rows) = rows.as_array() else {
+            continue;
+        };
+        if heading == "retained-blocked-files" && rows.is_empty() {
+            continue;
+        }
+        use std::fmt::Write as _;
+        let _ = writeln!(output, "{heading}");
+        let start = output.len();
+        let mut omitted = 0;
+        output.push('[');
+        let mut shown = false;
+        for row in rows {
+            let row = row.to_string();
+            if !full && output.len() - start + row.len() + 2 > 5900 {
+                omitted += 1;
+                continue;
+            }
+            if shown {
+                output.push(',');
+            }
+            output.push_str(&row);
+            shown = true;
+        }
+        output.push_str("]\n");
+        if omitted > 0 {
+            let _ = writeln!(output, "{omitted} omitted (use --full true)");
+        }
+        output.push('\n');
+    }
+    output
 }

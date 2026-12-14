@@ -324,3 +324,20 @@ node MemorySavedState {
   @key(project, kind, slug)
 }
 ```
+
+## Local CLI configuration and recall
+
+The interactive CLI reads `og-memory.env` under `${XDG_CONFIG_HOME:-$HOME/.config}/plangraph`.
+Use `OG_MEMORY_BASE_URL` for the full graph route and `OG_MEMORY_TOKEN_FILE` for
+the path of the protected credential file. Process settings override file settings.
+The CLI reads the file as assignments.
+
+By default, `og-memory recall` limits each output section and reports how many
+records were omitted. Narrow the recall with `--query`, or pass `--full true` to
+print all records returned by the transport. `--history true` includes superseded
+versions.
+
+Memory validation refuses recognizable credentials and high-entropy unlabeled
+tokens. Operational paths, keeper keys, slugs and ordinary configuration prose
+can be stored. The scanner rechecks old secret refusals under the current policy
+with a fresh retry budget. It continues to advance checkpoints only after verification.
