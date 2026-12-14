@@ -86,12 +86,7 @@ pub(super) fn publish(source: &Path, destination: &Path) -> io::Result<String> {
         digest.update(bytes);
     }
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        staged
-            .as_file()
-            .set_permissions(fs::Permissions::from_mode(0o755))?;
-    }
+    crate::atomic::set_executable(staged.as_file())?;
     staged.as_file().sync_all()?;
     staged.persist(destination).map_err(|err| err.error)?;
     if !is_executable(destination) {

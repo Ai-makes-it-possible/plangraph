@@ -268,6 +268,8 @@ step when no policy is installed.
 
 An authorized release install also writes a JSON receipt alongside the tree
 stamp with the build commit and the SHA-256 digest of every published binary.
+On Unix, the installer sets executable permissions on the staged file before
+replacing the installed binary.
 Run `plangraph host-sync --check-release REPO FULL_HEAD` on the target host
 to check the pinned checkout and installed files in one read-only invocation. Use
 `--with-keeper-backup` for the optional keeper release. The check reads the

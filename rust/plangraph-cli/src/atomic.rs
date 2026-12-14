@@ -139,12 +139,17 @@ pub fn write_keeping_permissions(path: &Path, bytes: &[u8]) -> io::Result<()> {
     })
 }
 
+/// Atomically publish bytes with the standard executable mode.
 #[cfg(unix)]
 pub fn write_executable(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_with(path, bytes, set_executable)
+}
+
+/// Set the executable mode on a staged file before publication.
+#[cfg(unix)]
+pub(crate) fn set_executable(file: &File) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    write_with(path, bytes, |file| {
-        file.set_permissions(fs::Permissions::from_mode(0o755))
-    })
+    file.set_permissions(fs::Permissions::from_mode(0o755))
 }
 
 fn write_with(
