@@ -251,3 +251,5 @@ rust/plangraph-cli/src/bootstrap_memory_copy.rs -> deploy/README.md
 rust/plangraph-cli/tests/bootstrap_omnigraph.rs -> deploy/README.md
 rust/plangraph-cli/src/skill_fit.rs -> docs/general-skills.md
 rust/plangraph-cli/tests/skill_fit.rs -> docs/general-skills.md
+rust/plangraph-cli/src/spec/** -> docs/spec-tools.md
+rust/plangraph-cli/tests/spec_tools.rs -> docs/spec-tools.md

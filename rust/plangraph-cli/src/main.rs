@@ -203,6 +203,9 @@ fn run() -> i32 {
             return 2;
         }
     };
+    if args.first().is_some_and(|arg| arg == "spec") {
+        return plangraph_cli::spec::run(&effective, &args[1..]);
+    }
     if matches!(args.as_slice(), [keeper, define, ..] if keeper == "keeper" && define == "define") {
         return plangraph_cli::keeper_define::run(&effective, &args[2..]);
     }
