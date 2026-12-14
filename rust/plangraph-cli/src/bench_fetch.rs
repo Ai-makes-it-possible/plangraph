@@ -1,8 +1,11 @@
 //! Fills the route's benchmark cells: public index rows per leg and effort, and own pass rates.
 //!
-//! Writes `catalog_benchmark_measurements` in the catalog the route reads (origin `aa-index` for
-//! the public source, `own` for finished runs). The catalog must already exist with the route's
-//! tables; this command never creates or migrates it.
+//! Stores every model and effort variant the Artificial Analysis models API lists in
+//! `benchmark_source_models` (see [`source`]), and writes `catalog_benchmark_measurements` in the
+//! catalog the route reads for each configured leg cell (origin `aa-index` for the public source,
+//! `own` for finished runs). The catalog must already exist with the route's tables.
+mod source;
+
 use crate::route_shadow::input::{self, Attempt};
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OpenFlags};
@@ -15,7 +18,7 @@ use std::{
     time::Duration,
 };
 
-const USAGE: &str = "usage: plangraph bench-fetch [--config FILE] [--source FILE] [--catalog DB] [--attempts FILE | --no-own] [--days N]";
+const USAGE: &str = "usage: plangraph bench-fetch [--config FILE] [--source FILE] [--catalog DB] [--attempts FILE | --no-own] [--days N] | bench-fetch [--config FILE] --cells";
 const DEFAULT_CONFIG: &str = "configuration/benchmark_legs.toml";
 /// Own runs on one cell before the pass rate is stored; the planner ranks by it from this count
 /// on (`OWN_P_HAT_MIN_RUNS`).
@@ -26,7 +29,6 @@ const OWN_DAYS: u64 = 30;
 #[serde(deny_unknown_fields)]
 struct Config {
     source_url: String,
-    key_file_env: String,
     index_version: String,
     cell: Vec<CellSpec>,
 }
@@ -38,7 +40,8 @@ struct CellSpec {
     harness: String,
     #[serde(default)]
     efforts: Vec<String>,
-    slug: String,
+    /// Alias: the source slug when it is not the one derived from the model id.
+    slug: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -49,7 +52,7 @@ struct Cell {
 }
 
 #[derive(Serialize)]
-struct Unmatched<'a> {
+struct CellSlug<'a> {
     #[serde(flatten)]
     cell: &'a Cell,
     slug: &'a str,
@@ -58,11 +61,12 @@ struct Unmatched<'a> {
 #[derive(Serialize)]
 struct Report<'a> {
     source: &'a str,
+    source_models_stored: usize,
     rows_written: usize,
     cost_unknown: usize,
     own_rows_written: usize,
     own_below_floor: usize,
-    unmatched: Vec<Unmatched<'a>>,
+    unmatched: Vec<CellSlug<'a>>,
 }
 
 /// The catalog key the route looks a leg up by: a bare model is qualified with its harness.
@@ -71,6 +75,22 @@ fn qualify(model: &str, harness: &str) -> String {
         model.into()
     } else {
         format!("{harness}/{model}")
+    }
+}
+
+/// The source slug a model id names by itself: its last path segment, lowercase, dots as
+/// dashes, with the effort appended when the id does not already end in it.
+fn derived_slug(model: &str, effort: &str) -> String {
+    let name = model
+        .rsplit('/')
+        .next()
+        .unwrap_or(model)
+        .to_lowercase()
+        .replace('.', "-");
+    if effort.is_empty() || name.ends_with(&format!("-{effort}")) {
+        name
+    } else {
+        format!("{name}-{effort}")
     }
 }
 
@@ -97,7 +117,11 @@ fn cells(config: &Config) -> Result<Vec<(Cell, String)>, String> {
                     cell.model, cell.effort, cell.harness
                 ));
             }
-            out.push((cell, spec.slug.replace("{effort}", &effort)));
+            let slug = spec.slug.as_ref().map_or_else(
+                || derived_slug(&cell.model, &effort),
+                |slug| slug.replace("{effort}", &effort),
+            );
+            out.push((cell, slug));
         }
     }
     Ok(out)
@@ -117,10 +141,7 @@ fn finite(value: &Value, low: f64, high: f64) -> Option<f64> {
         .filter(|v| v.is_finite() && *v >= low && *v <= high)
 }
 
-fn source_rows(document: &Value) -> Result<BTreeMap<String, Measured>, String> {
-    let data = document["data"]
-        .as_array()
-        .ok_or("benchmark source has no data array")?;
+fn source_rows(data: &[Value]) -> BTreeMap<String, Measured> {
     let mut out = BTreeMap::new();
     for entry in data {
         let Some(slug) = entry["slug"].as_str() else {
@@ -145,16 +166,15 @@ fn source_rows(document: &Value) -> Result<BTreeMap<String, Measured>, String> {
             record,
         });
     }
-    Ok(out)
+    out
 }
 
-fn fetch_source(config: &Config, env: &BTreeMap<String, String>) -> Result<Value, String> {
-    let name = &config.key_file_env;
-    let key_file = env
-        .get(name)
-        .ok_or_else(|| format!("set {name} to the path of the benchmark API key file"))?;
-    let key = std::fs::read_to_string(key_file)
-        .map_err(|_| format!("cannot read the key file named by {name}"))?;
+fn fetch_source(
+    config: &Config,
+    home: &Path,
+    env: &BTreeMap<String, String>,
+) -> Result<Value, String> {
+    let key = source::key(home, env)?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(60)))
@@ -162,7 +182,7 @@ fn fetch_source(config: &Config, env: &BTreeMap<String, String>) -> Result<Value
         .into();
     agent
         .get(&config.source_url)
-        .header("x-api-key", key.trim())
+        .header("x-api-key", &key)
         .call()
         .map_err(|error| match error {
             ureq::Error::StatusCode(status) => format!("benchmark source returned HTTP {status}"),
@@ -285,6 +305,7 @@ struct Options {
     attempts: Option<PathBuf>,
     own: bool,
     days: u64,
+    list_cells: bool,
 }
 
 fn options(args: &[String]) -> Result<Options, String> {
@@ -294,6 +315,7 @@ fn options(args: &[String]) -> Result<Options, String> {
         catalog: None,
         attempts: None,
         own: true,
+        list_cells: false,
         days: OWN_DAYS,
     };
     let mut args = args.iter();
@@ -305,6 +327,7 @@ fn options(args: &[String]) -> Result<Options, String> {
             "--catalog" => options.catalog = Some(value()?.into()),
             "--attempts" if options.own => options.attempts = Some(value()?.into()),
             "--no-own" if options.attempts.is_none() => options.own = false,
+            "--cells" => options.list_cells = true,
             "--days" => {
                 options.days = value()?
                     .parse()
@@ -329,6 +352,15 @@ fn run(
     let config: Config =
         toml::from_str(&text).map_err(|e| format!("{}: {e}", options.config.display()))?;
     let cells = cells(&config)?;
+    if options.list_cells {
+        let list: Vec<_> = cells
+            .iter()
+            .map(|(cell, slug)| CellSlug { cell, slug })
+            .collect();
+        serde_json::to_writer(&mut *out, &list).map_err(|e| e.to_string())?;
+        writeln!(out).map_err(|e| e.to_string())?;
+        return Ok(true);
+    }
     let catalog = options
         .catalog
         .clone()
@@ -348,9 +380,12 @@ fn run(
             .map_err(|_| format!("{}: invalid JSON", file.display()))?,
             "file",
         ),
-        None => (fetch_source(&config, env)?, "url"),
+        None => (fetch_source(&config, home, env)?, "url"),
     };
-    let measured = source_rows(&document)?;
+    let data = document["data"]
+        .as_array()
+        .ok_or("benchmark source has no data array")?;
+    let measured = source_rows(data);
     let now = Utc::now();
     let own = if options.own {
         let since = now - chrono::Duration::days(options.days as i64);
@@ -361,8 +396,11 @@ fn run(
     };
     let source_url = (source == "url").then_some(config.source_url.as_str());
     let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let source_models_stored =
+        source::store(&tx, data, now).map_err(|e| format!("cannot store source models: {e}"))?;
     let mut report = Report {
         source,
+        source_models_stored,
         rows_written: 0,
         cost_unknown: 0,
         own_rows_written: 0,
@@ -371,7 +409,7 @@ fn run(
     };
     for (cell, slug) in &cells {
         let Some(row) = measured.get(slug) else {
-            report.unmatched.push(Unmatched { cell, slug });
+            report.unmatched.push(CellSlug { cell, slug });
             continue;
         };
         upsert(

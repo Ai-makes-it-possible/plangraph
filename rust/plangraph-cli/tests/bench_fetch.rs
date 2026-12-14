@@ -89,7 +89,6 @@ fn fixture_fetch_writes_one_row_per_effort_and_own_pass_rates_from_twenty_runs()
         &config,
         r#"
 source_url = "https://example.invalid/api/v2/data/llms/models"
-key_file_env = "TEST_BENCH_KEY_FILE"
 index_version = "aa-test"
 
 [[cell]]
@@ -101,7 +100,6 @@ slug = "demo-{effort}"
 [[cell]]
 model = "flat"
 harness = "agy"
-slug = "flat-model"
 
 [[cell]]
 model = "opencode/absent"
@@ -110,18 +108,8 @@ slug = "absent-model"
 "#,
     )
     .unwrap();
-    let source = tmp.path().join("source.json");
-    std::fs::write(
-        &source,
-        json!({"data": [
-            entry("demo-low", json!(41.0), json!(0.2)),
-            entry("demo-high", json!(52.5), Value::Null),
-            entry("flat-model", json!(38.0), json!(0.05)),
-            entry("unused", json!(99.0), json!(9.0))
-        ]})
-        .to_string(),
-    )
-    .unwrap();
+    // A recorded response in the Artificial Analysis v2 models shape.
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/aa_models_v2.json");
     // 20 finished runs on one cell (15 ok) and 19 on another: only the first reaches the floor.
     let now = chrono::Utc::now();
     let attempts: Vec<Value> = (0..39)
@@ -162,6 +150,7 @@ slug = "absent-model"
         String::from_utf8_lossy(&output.stderr)
     );
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["source_models_stored"], 5);
     assert_eq!(report["rows_written"], 3);
     assert_eq!(report["own_rows_written"], 1);
     assert_eq!(report["own_below_floor"], 1);
@@ -233,8 +222,85 @@ slug = "absent-model"
         )
         .unwrap();
     let record: Value = serde_json::from_str(&record).unwrap();
-    assert_eq!(record["slug"], "flat-model");
-    assert_eq!(record["tok_per_s"], 120.0);
+    assert_eq!(record["slug"], "flat");
+    assert_eq!(record["tok_per_s"], 210.0);
+
+    // Every listed model and effort variant is stored, routed or not, with every field.
+    let stored: i64 = conn
+        .query_row("SELECT count(*) FROM benchmark_source_models", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(stored, 5);
+    type Source = (
+        String,
+        String,
+        String,
+        String,
+        Option<f64>,
+        Option<f64>,
+        f64,
+        f64,
+        String,
+    );
+    let unrouted: Source = conn
+        .query_row(
+            "SELECT base_slug, effort, creator, release_date, coding_index, math_index,
+                    price_1m_output, ttft_seconds, evaluations
+             FROM benchmark_source_models WHERE slug = 'unrouted-model-xhigh'",
+            [],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        (
+            &unrouted.0[..],
+            &unrouted.1[..],
+            &unrouted.2[..],
+            &unrouted.3[..]
+        ),
+        ("unrouted-model", "xhigh", "Other Lab", "2026-12-01")
+    );
+    assert_eq!(
+        (unrouted.4, unrouted.5, unrouted.6, unrouted.7),
+        (Some(57.0), Some(90.0), 21.0, 12.0)
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&unrouted.8).unwrap()["gpqa"],
+        0.88
+    );
+    let (index, release): (Option<f64>, Option<String>) = conn
+        .query_row(
+            "SELECT intelligence_index, release_date FROM benchmark_source_models
+             WHERE slug = 'unscored-preview'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((index, release), (None, None));
+    let record: String = conn
+        .query_row(
+            "SELECT record FROM benchmark_source_models WHERE slug = 'demo-low'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&record).unwrap()["evaluations"]["tau2"],
+        0.6
+    );
 }
 
 #[test]
@@ -266,20 +332,43 @@ fn fetch_refuses_a_catalog_without_the_route_tables_and_never_creates_one() {
 }
 
 #[test]
-fn live_fetch_without_a_key_file_names_the_variable_and_prints_no_key() {
+fn live_fetch_without_a_private_key_fails_with_one_line_naming_the_key_file() {
     let tmp = tempfile::tempdir().unwrap();
     let catalog = empty_catalog(tmp.path());
-    let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
-        .args(["bench-fetch", "--no-own", "--catalog"])
-        .arg(&catalog)
-        .arg("--config")
-        .arg(repo().join("configuration/benchmark_legs.toml"))
-        .env_remove("PLANGRAPH_BENCH_KEY_FILE")
-        .env("PLANGRAPH_ENV_FILE", tmp.path().join("absent.env"))
-        .output()
-        .unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .args(["bench-fetch", "--no-own", "--catalog"])
+            .arg(&catalog)
+            .arg("--config")
+            .arg(repo().join("configuration/benchmark_legs.toml"))
+            .env_remove("ARTIFICIALANALYSIS_API_KEY")
+            .env("HOME", tmp.path())
+            .env("PLANGRAPH_ENV_FILE", tmp.path().join("absent.env"))
+            .output()
+            .unwrap()
+    };
+    let output = run();
     assert_eq!(output.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("PLANGRAPH_BENCH_KEY_FILE"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert!(
+        stderr.contains("~/.config/plangraph/artificialanalysis.key"),
+        "{stderr}"
+    );
+    #[cfg(unix)]
+    {
+        // A key file others can read is refused before it is read or sent.
+        use std::os::unix::fs::PermissionsExt;
+        let file = tmp.path().join(".config/plangraph/artificialanalysis.key");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "secret-test-value").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let output = run();
+        assert_eq!(output.status.code(), Some(2));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("mode 0600"), "{stderr}");
+        assert!(!stderr.contains("secret-test-value"));
+    }
 }
 
 /// Every leg the route may rank gets u_core once the configured cells are fetched: a leg added to
@@ -301,29 +390,14 @@ fn every_route_candidate_has_a_benchmark_row_after_a_fixture_fetch() {
         String::from_utf8_lossy(&seeded.stderr)
     );
     let config_path = repo().join("configuration/benchmark_legs.toml");
-    let config: toml::Value =
-        toml::from_str(&std::fs::read_to_string(&config_path).unwrap()).unwrap();
-    let mut data = vec![];
-    for cell in config["cell"].as_array().unwrap() {
-        let slug = cell["slug"].as_str().unwrap();
-        let efforts = cell
-            .get("efforts")
-            .and_then(toml::Value::as_array)
-            .map(|efforts| {
-                efforts
-                    .iter()
-                    .map(|e| e.as_str().unwrap().to_owned())
-                    .collect()
-            })
-            .unwrap_or_else(|| vec![String::new()]);
-        for effort in efforts {
-            data.push(entry(
-                &slug.replace("{effort}", &effort),
-                json!(50.0),
-                json!(0.5),
-            ));
-        }
-    }
+    // One source entry per configured cell, under the slug the command itself maps it to.
+    let cells = fetch(&["--config", config_path.to_str().unwrap(), "--cells"]);
+    assert_eq!(cells.status.code(), Some(0));
+    let cells: Vec<Value> = serde_json::from_slice(&cells.stdout).unwrap();
+    let data: Vec<Value> = cells
+        .iter()
+        .map(|cell| entry(cell["slug"].as_str().unwrap(), json!(50.0), json!(0.5)))
+        .collect();
     let source = tmp.path().join("source.json");
     std::fs::write(&source, json!({ "data": data }).to_string()).unwrap();
     let output = fetch(&[
