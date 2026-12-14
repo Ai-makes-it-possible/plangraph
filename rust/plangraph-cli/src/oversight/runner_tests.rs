@@ -58,16 +58,19 @@ fn stale_heartbeat_prints_runner_stale_on_empty_inbox() {
     );
 }
 
+/// A stale heartbeat produces one durable finding and three healthy observations clear it.
 #[test]
 fn stale_finding_checks_prior_heartbeat_then_clears_after_recovery() {
     let state = tempfile::tempdir().unwrap();
     let store = Store::new(state.path());
+    let mut config = Config::parse(BUILTIN).unwrap();
+    config.check.retain(|row| row.id == "oversight.stale");
     let runtime = Arc::new(Runtime {
         env: Default::default(),
         home: state.path().into(),
         host: "fixture".into(),
         roles: BTreeSet::new(),
-        config: Config::parse(BUILTIN).unwrap(),
+        config,
         probe: Arc::new(FakeProbe::default()),
     });
     let run = |now, forced| {

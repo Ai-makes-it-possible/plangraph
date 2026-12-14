@@ -1,0 +1,29 @@
+# Oversight inbox
+
+The `pg-oversight.timer` user unit runs `plangraph oversight run --due` on
+the keeper host. Each check follows its cadence in
+`rust/plangraph-cli/src/oversight/checks.toml`. The runner updates
+`heartbeat.json` and appends check results to `runs.jsonl` under
+`~/.local/state/plangraph/oversight/`.
+
+Run `plangraph oversight inbox --role overseer --hosts all --actionable`
+at the start of the oversight beat. The command reports an unreachable
+runner as stale and keeps its last available findings. Omit `--hosts all`
+for the local inbox. Run `plangraph oversight collect` to refresh the
+overseer's remote snapshots without displaying the findings.
+
+Use `plangraph oversight ack ID --item KEY` to link a finding to the item
+tracking its fix. An acknowledged finding leaves the actionable view.
+The full inbox retains it and continues to record whether the signal
+persists or recovers. After recovery, use
+`plangraph oversight ack ID --fix SHA` to record the fix commit.
+
+To inspect one signal, run `plangraph oversight run --check ID`.
+Urgent transitions notify the configured recipient roles through
+`fleet-msg`. Delivery failures appear in the runner journal and the
+finding remains readable from the inbox.
+
+Run `plangraph oversight baseline --accept` to accept the current failed
+system and user units on this host. The command replaces the stored
+baseline after both managers answer successfully. New failures outside
+that baseline produce `units.failed` findings.

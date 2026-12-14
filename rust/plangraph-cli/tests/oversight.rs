@@ -144,6 +144,33 @@ fn custom_dedup_template_controls_the_finding_key() {
     );
 }
 
+/// Repeated feeder observations share one inbox entry and acknowledgement clears the action.
+#[test]
+fn feeder_alarm_is_deduplicated_and_acknowledged() {
+    let home = tempfile::tempdir().unwrap();
+    let feeder = home.path().join(".local/state/plangraph/feeder");
+    fs::create_dir_all(&feeder).unwrap();
+    let event = include_str!("fixtures/oversight/feeder-error.jsonl");
+    fs::write(feeder.join("events.jsonl"), event).unwrap();
+    oversight(home.path(), &["run", "--check", "feeder.error"]);
+    fs::write(feeder.join("events.jsonl"), event.repeat(2)).unwrap();
+    oversight(home.path(), &["run", "--check", "feeder.error"]);
+    let actionable = || {
+        let output = oversight(home.path(), &["inbox", "--json", "--actionable"]);
+        serde_json::from_str::<Vec<serde_json::Value>>(output.lines().last().unwrap()).unwrap()
+    };
+    let rows = actionable();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["severity"], "URGENT");
+    let id = rows[0]["id"].as_str().unwrap();
+    oversight(home.path(), &["ack", id, "--item", "plangraph:FIXTURE"]);
+    assert!(actionable().is_empty());
+    let history = oversight(home.path(), &["inbox", "--json"]);
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(history.lines().last().unwrap()).unwrap();
+    assert_eq!(rows[0]["ack"]["item"], "plangraph:FIXTURE");
+}
+
 #[test]
 fn forced_stale_check_records_the_missing_previous_heartbeat() {
     let home = tempfile::tempdir().unwrap();

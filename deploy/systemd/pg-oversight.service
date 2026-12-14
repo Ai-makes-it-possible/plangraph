@@ -1,0 +1,8 @@
+[Unit]
+Description=plangraph host oversight checks
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/plangraph oversight run --due
+TimeoutStartSec=50
+UMask=0077

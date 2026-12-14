@@ -61,7 +61,10 @@ fn cargo_queue_emits_one_finding_per_host_after_ten_minutes() {
     .unwrap();
     let observation = evaluate(&Context {
         check: &Check::test("cargo.queue", 60),
+        config: &super::super::config::Config::parse(super::super::config::BUILTIN).unwrap(),
         probe: &FakeProbe::default(),
+        host: "fixture",
+        roles: &Default::default(),
         home: home.path(),
         env: &Default::default(),
         prior: Value::Null,

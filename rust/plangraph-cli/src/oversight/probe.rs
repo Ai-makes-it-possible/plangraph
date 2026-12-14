@@ -1,9 +1,13 @@
+use pg_worker_core::host_command::capture;
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::Path;
-use std::time::UNIX_EPOCH;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, UNIX_EPOCH};
 
 const FILE_CAP: u64 = 8 * 1024 * 1024;
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(8);
 
 #[derive(Clone, Debug)]
 pub(super) struct Metadata {
@@ -20,16 +24,59 @@ pub(super) struct FileRead {
     pub bytes: Vec<u8>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Disk {
+    pub free: u64,
+    pub total: u64,
+}
+
+#[derive(Debug)]
+pub(super) struct CommandOutput {
+    pub code: Option<i32>,
+    pub stdout: String,
+}
+
 pub(super) trait Probe: Send + Sync {
+    /// Read one effective configuration setting.
+    fn setting(&self, _: &str) -> Option<&str> {
+        None
+    }
+
     fn file_chunk(
         &self,
         path: &Path,
         expected: Option<(u64, u64)>,
         offset: u64,
     ) -> Result<Option<FileRead>, String>;
+    /// Read metadata for a signal path.
+    fn stat(&self, path: &Path) -> Result<Option<Metadata>, String>;
+    /// List the entries of a signal directory.
+    fn list_dir(&self, path: &Path) -> Result<Vec<PathBuf>, String>;
+    /// Capture a bounded read-only observation command.
+    fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, String>;
+    /// Read free and total filesystem bytes.
+    fn statvfs(&self, path: &Path) -> Result<Disk, String>;
+    /// Read a bounded keeper response.
+    fn http_get(&self, path: &str, authenticated: bool) -> Result<Vec<u8>, String>;
+
+    /// Read a complete signal file within the probe limit.
+    fn read_file(&self, path: &Path) -> Result<Option<Vec<u8>>, String> {
+        self.file_chunk(path, None, 0).and_then(|chunk| {
+            chunk
+                .map(|chunk| {
+                    if chunk.bytes.len() as u64 != chunk.meta.len {
+                        return Err("signal file exceeds the read limit".into());
+                    }
+                    Ok(chunk.bytes)
+                })
+                .transpose()
+        })
+    }
 }
 
-pub(super) struct SystemProbe;
+pub(super) struct SystemProbe {
+    pub env: BTreeMap<String, String>,
+}
 
 fn metadata(meta: &fs::Metadata) -> Metadata {
     #[cfg(unix)]
@@ -60,6 +107,11 @@ fn missing<T>(result: io::Result<T>) -> Result<Option<T>, String> {
 }
 
 impl Probe for SystemProbe {
+    /// Read one effective configuration setting.
+    fn setting(&self, name: &str) -> Option<&str> {
+        self.env.get(name).map(String::as_str)
+    }
+
     fn file_chunk(
         &self,
         path: &Path,
@@ -86,4 +138,85 @@ impl Probe for SystemProbe {
             .map_err(|e| e.to_string())?;
         Ok(Some(FileRead { meta, start, bytes }))
     }
+
+    /// Read metadata for a signal path.
+    fn stat(&self, path: &Path) -> Result<Option<Metadata>, String> {
+        missing(fs::symlink_metadata(path)).map(|meta| meta.as_ref().map(metadata))
+    }
+
+    /// List the entries of a signal directory.
+    fn list_dir(&self, path: &Path) -> Result<Vec<PathBuf>, String> {
+        let Some(dir) = missing(fs::read_dir(path))? else {
+            return Ok(Vec::new());
+        };
+        dir.map(|entry| entry.map(|entry| entry.path()).map_err(|e| e.to_string()))
+            .collect()
+    }
+
+    /// Capture a bounded read-only observation command.
+    fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, String> {
+        let mut command = Command::new(program);
+        command
+            .args(args)
+            .envs(&self.env)
+            .env("LC_ALL", "C")
+            .env("TZ", "UTC");
+        let out = capture(&mut command, COMMAND_TIMEOUT).map_err(|e| format!("{program}: {e}"))?;
+        let stdout =
+            String::from_utf8(out.stdout).map_err(|_| format!("{program} returned non-UTF8"))?;
+        Ok(CommandOutput {
+            code: out.status.code(),
+            stdout,
+        })
+    }
+
+    /// Read free and total filesystem bytes.
+    fn statvfs(&self, path: &Path) -> Result<Disk, String> {
+        statvfs(path)
+    }
+
+    /// Read a bounded keeper response.
+    fn http_get(&self, path: &str, authenticated: bool) -> Result<Vec<u8>, String> {
+        if authenticated {
+            let client = crate::keeper_events::Client::new(&self.env)?;
+            let value: serde_json::Value = client.get(path)?;
+            return serde_json::to_vec(&value).map_err(|e| e.to_string());
+        }
+        let url = self.env.get("PG_URL").ok_or("PG_URL required")?;
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .proxy(None)
+            .max_redirects(0)
+            .timeout_global(Some(COMMAND_TIMEOUT))
+            .build()
+            .into();
+        let mut response = agent
+            .get(format!("{}/{path}", url.trim_end_matches('/')))
+            .call()
+            .map_err(|error| match error {
+                ureq::Error::StatusCode(code) => format!("keeper returned HTTP {code}"),
+                _ => "keeper request failed".into(),
+            })?;
+        response
+            .body_mut()
+            .with_config()
+            .limit(FILE_CAP)
+            .read_to_vec()
+            .map_err(|_| "cannot read keeper response body".into())
+    }
+}
+
+#[cfg(unix)]
+/// Read free and total filesystem bytes.
+fn statvfs(path: &Path) -> Result<Disk, String> {
+    let info = pg_worker_core::disk_runtime::disk_space(path).map_err(|e| e.to_string())?;
+    Ok(Disk {
+        free: info.free,
+        total: info.total,
+    })
+}
+
+#[cfg(not(unix))]
+/// Read free and total filesystem bytes.
+fn statvfs(_: &Path) -> Result<Disk, String> {
+    Err("statvfs requires Unix".into())
 }

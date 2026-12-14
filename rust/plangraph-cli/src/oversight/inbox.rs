@@ -49,6 +49,7 @@ impl Reading<'_> {
         template
             .replace("<host>", self.host)
             .replace("<check>", self.probe.unwrap_or(self.check))
+            .replace("<subject>", subject)
             .replace("<normalized reason>", subject)
     }
 
@@ -60,6 +61,11 @@ impl Reading<'_> {
 }
 
 impl Inbox {
+    /// Check whether this host owns the finding ID.
+    pub fn contains(&self, id: &str) -> bool {
+        self.findings.contains_key(id)
+    }
+
     pub fn observe(&mut self, reading: &Reading<'_>, signals: Vec<Signal>) -> Changes {
         self.observe_with_coverage(reading, signals, true)
     }
@@ -74,7 +80,10 @@ impl Inbox {
         let mut changes = Changes::default();
         let mut active = BTreeSet::new();
         for signal in signals {
-            let key = reading.key(&signal.subject);
+            let key = signal
+                .key
+                .clone()
+                .unwrap_or_else(|| reading.key(&signal.subject));
             if active.insert(key.clone()) {
                 self.fire(reading, key, signal, &mut changes);
             }

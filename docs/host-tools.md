@@ -399,6 +399,10 @@ coordinator timer for the fleet to avoid redundant SSH monitors.
 
 ### Oversight handoff
 
+The keeper host's oversight timer runs the regular checks every minute.
+See the [oversight inbox guide](operations/oversight-inbox.md) for the
+check schedule, fleet collection, acknowledgements and failed-unit baseline.
+
 On the keeper host, `plangraph oversight run --due` evaluates local spawner run
 records, native writer push refusals, failed jobs on open main-bound PR heads,
 and failed user units. Failures are grouped by normalized reason over the

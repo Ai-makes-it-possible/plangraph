@@ -99,8 +99,11 @@ pub(super) fn run_checks(
         let task = move || {
             let context = Context {
                 check: &owns_check,
+                config: &runtime.config,
                 probe: runtime.probe.as_ref(),
                 home: &runtime.home,
+                host: &runtime.host,
+                roles: &runtime.roles,
                 env: &runtime.env,
                 prior,
                 now,

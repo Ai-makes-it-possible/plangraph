@@ -1,7 +1,7 @@
 use serde::Deserialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) const BUILTIN: &str = include_str!("checks.toml");
+pub(super) const BUILTIN: &str = concat!(include_str!("checks.toml"), include_str!("timers.toml"));
 pub(super) const RUNNER_PERIOD: i64 = 60;
 
 #[derive(Clone, Debug, Deserialize)]
@@ -39,6 +39,18 @@ pub(super) enum Algorithm {
 #[serde(deny_unknown_fields)]
 pub(super) struct Config {
     pub check: Vec<Check>,
+    #[serde(default)]
+    pub expected_roles: Vec<String>,
+    #[serde(default)]
+    timer: Vec<Timer>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Timer {
+    unit: String,
+    period: i64,
+    checks: Vec<String>,
 }
 
 impl Config {
@@ -59,7 +71,30 @@ impl Config {
                 return Err(format!("invalid or duplicate check row {}", row.id));
             }
         }
+        let mut units = BTreeSet::new();
+        for timer in &config.timer {
+            if !valid_id(&timer.unit)
+                || timer.period <= 0
+                || !units.insert(&timer.unit)
+                || timer
+                    .checks
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<BTreeSet<_>>()
+                    != BTreeSet::from(["timer.failed", "timer.late"])
+            {
+                return Err(format!("invalid or duplicate timer row {}", timer.unit));
+            }
+        }
         Ok(config)
+    }
+
+    /// Return the expected cadence for each monitored systemd timer.
+    pub fn timer_periods(&self) -> BTreeMap<&str, i64> {
+        self.timer
+            .iter()
+            .map(|timer| (timer.unit.as_str(), timer.period))
+            .collect()
     }
 }
 
@@ -138,4 +173,38 @@ fn ci_variables_are_checked_on_the_keeper_oversight_beat() {
     assert_eq!(check.period, 1800);
     assert!(check.applies(&BTreeSet::from(["keeper".into()])));
     assert!(check.to.iter().any(|role| role == "overseer"));
+}
+
+/// The shipped schedule covers the regular oversight checks as well as later additions.
+#[cfg(test)]
+#[test]
+fn regular_oversight_schedule_is_complete() {
+    let config = Config::parse(BUILTIN).unwrap();
+    let scheduled: BTreeSet<_> = config.check.iter().map(|row| row.id.as_str()).collect();
+    let required = BTreeSet::from([
+        "feeder.error",
+        "feeder.refusal",
+        "feeder.stuck",
+        "feeder.silent",
+        "hold.unowned",
+        "timer.failed",
+        "timer.late",
+        "timer.noisy",
+        "units.failed",
+        "disk.free",
+        "disk.growth",
+        "session.silent",
+        "session.expected",
+        "session.ctx",
+        "bus.unanswered",
+        "bus.spool",
+        "ci.main-red",
+        "integration.unproven",
+        "quota.runway",
+        "keeper.health",
+        "oversight.blind",
+        "oversight.stale",
+    ]);
+    let missing: Vec<_> = required.difference(&scheduled).collect();
+    assert!(missing.is_empty(), "missing regular checks: {missing:?}");
 }

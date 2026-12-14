@@ -3,7 +3,7 @@ use crate::oversight::finding::{one_line, Severity, Signal};
 use crate::oversight::probe::FileRead;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 #[derive(Default, Deserialize, Serialize)]
@@ -13,23 +13,46 @@ struct Cursor {
     streak: i64,
     last_event: Option<i64>,
     #[serde(default)]
+    reason_streaks: BTreeMap<String, i64>,
+    watching_since: Option<i64>,
+    #[serde(default)]
     idle_places: BTreeMap<String, Value>,
 }
 
+/// Observe the selected feeder check from the stored event cursor.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let mut cursor: Cursor = if ctx.prior.is_null() {
         Cursor::default()
     } else {
         serde_json::from_value(ctx.prior.clone()).map_err(|_| "invalid feeder cursor")?
     };
+    let id = ctx.check.id.as_str();
+    if id == "hold.unowned" {
+        return result(holds(ctx)?, cursor, true);
+    }
+    if id == "feeder.silent" && !enabled(ctx)? {
+        return result(vec![], Cursor::default(), true);
+    }
     let path = ctx.home.join(".local/state/plangraph/feeder/events.jsonl");
     let rows = read_events(ctx, &path, &mut cursor)?;
+    if id == "feeder.silent" {
+        return silence(ctx, cursor);
+    }
     let mut signals = BTreeMap::new();
+    let mut complete = !rows.is_empty();
     for row in &rows {
-        for signal in [observe_error(ctx, &mut cursor, row), observe_pool_pace(row)]
-            .into_iter()
-            .flatten()
-        {
+        let observed = if id == "feeder.error" {
+            Some(
+                [observe_error(ctx, &mut cursor, row), observe_pool_pace(row)]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>(),
+            )
+        } else {
+            observe_refusals(ctx, &mut cursor, row)
+        };
+        complete = observed.is_some();
+        for signal in observed.into_iter().flatten() {
             let current = signals
                 .entry(signal.subject.clone())
                 .or_insert_with(|| signal.clone());
@@ -37,12 +60,45 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
                 *current = signal;
             }
         }
-        observe_idle_places(&mut cursor, row);
+        if id == "feeder.error" {
+            observe_idle_places(&mut cursor, row);
+        }
     }
-    signals.extend(cursor.idle_places.values().filter_map(|row| {
-        super::alpha::idle_alarm(row, ctx.now).map(|signal| (signal.subject.clone(), signal))
-    }));
-    result(signals.into_values().collect(), cursor, !rows.is_empty())
+    if id == "feeder.error" {
+        signals.extend(cursor.idle_places.values().filter_map(|row| {
+            super::alpha::idle_alarm(row, ctx.now).map(|signal| (signal.subject.clone(), signal))
+        }));
+    }
+    result(signals.into_values().collect(), cursor, complete)
+}
+
+/// Determine whether the feeder is expected to emit periodic events.
+fn enabled(ctx: &Context<'_>) -> Result<bool, String> {
+    let output = ctx
+        .probe
+        .run("systemctl", &["--user", "is-enabled", "pg-feeder.timer"])?;
+    match output.stdout.trim() {
+        "enabled" | "enabled-runtime" => Ok(true),
+        "disabled" | "masked" | "masked-runtime" | "not-found" => Ok(false),
+        _ => Err("cannot determine whether pg-feeder.timer is enabled".into()),
+    }
+}
+
+/// Alarm when an enabled feeder stops emitting ticks for the configured period.
+fn silence(ctx: &Context<'_>, mut cursor: Cursor) -> Result<Observation, String> {
+    let start = *cursor.watching_since.get_or_insert(ctx.now);
+    let last = cursor.last_event.unwrap_or(start);
+    let elapsed = ctx.now.saturating_sub(last);
+    let signal = (elapsed >= ctx.check.limit.saturating_mul(ctx.check.period)).then(|| {
+        let mut signal = Signal::new(
+            "",
+            Severity::Urgent,
+            "enabled feeder has stopped logging ticks",
+        );
+        signal.evidence = json!({"last_event": cursor.last_event, "observed_seconds": elapsed});
+        signal
+    });
+    result(signal.into_iter().collect(), cursor, true)
 }
 
 /// Accumulate consecutive feeder samples with free slots and remaining eligible work.
@@ -189,6 +245,7 @@ fn observe_error(ctx: &Context<'_>, cursor: &mut Cursor, row: &Value) -> Option<
         .then(|| event_signal(&grouping, &reason, severity, cursor.streak))
 }
 
+/// Redact and bound a reason before it enters the inbox.
 fn safe_reason(reason: &str) -> String {
     one_line(&pg_worker_core::redact::redact(reason), 130)
 }
@@ -214,4 +271,123 @@ fn event_signal(subject: &str, reason: &str, severity: Severity, streak: i64) ->
     );
     signal.evidence = json!({"path": "feeder/events.jsonl", "consecutive": streak});
     signal
+}
+
+/// Track consecutive refusals by classification using complete feeder events.
+fn observe_refusals(ctx: &Context<'_>, cursor: &mut Cursor, row: &Value) -> Option<Vec<Signal>> {
+    let mut previous = std::mem::take(&mut cursor.reason_streaks);
+    if row["decision"] != "refused" || row["error"] == true {
+        return Some(Vec::new());
+    }
+
+    let mut all = match row.get("refusals") {
+        Some(reasons) => reason_set(reasons)?,
+        None => BTreeSet::new(),
+    };
+    if let Some(reason) = row["reason"].as_str().filter(|reason| !reason.is_empty()) {
+        all.insert(reason);
+    }
+    let live_writers = row["capacity"]["running_writers"].as_u64();
+    let routine = match row.get("routine_reasons") {
+        Some(reasons) => reason_set(reasons)?,
+        None if live_writers.is_some() => all
+            .iter()
+            .copied()
+            .filter(|reason| {
+                // The current feeder records resource constraints as named refusal codes.
+                matches!(
+                    *reason,
+                    "ram"
+                        | "disk"
+                        | "max_writers"
+                        | "provider_quota"
+                        | "kill_switch"
+                        | "canary_in_progress"
+                ) || reason.starts_with("cpu_pressure ")
+            })
+            .collect(),
+        // Rows without classification or live capacity are incomplete evidence.
+        None => return None,
+    };
+    if all.is_empty() || !routine.is_subset(&all) {
+        return None;
+    }
+
+    let relevant: Vec<_> = if ctx.check.id == "feeder.refusal" {
+        all.difference(&routine).copied().collect()
+    } else {
+        // A mixed refusal has an unexplained blocker. Only a routine-only refusal
+        // with confirmed waiting work and zero writers counts toward the stall.
+        if all != routine {
+            return Some(Vec::new());
+        }
+        // Live admission logs use "refused" when eligible work reached admission.
+        let eligible = row["eligible_item_count"]
+            .as_u64()
+            .or(live_writers.map(|_| 1))?;
+        let running = row["running_writer_count"].as_u64().or(live_writers)?;
+        if eligible == 0 || running != 0 {
+            return Some(Vec::new());
+        }
+        routine.into_iter().collect()
+    };
+
+    let reasons: BTreeSet<_> = relevant.into_iter().map(safe_reason).collect();
+    let mut signals = Vec::new();
+    for reason in reasons {
+        let streak = previous.remove(&reason).unwrap_or(0).saturating_add(1);
+        if streak >= ctx.check.limit {
+            signals.push(event_signal(&reason, &reason, Severity::Warn, streak));
+        }
+        cursor.reason_streaks.insert(reason, streak);
+    }
+    Some(signals)
+}
+
+/// Validate the recorded list of refusal codes.
+fn reason_set(value: &Value) -> Option<BTreeSet<&str>> {
+    value.as_array()?.iter().map(Value::as_str).collect()
+}
+
+#[derive(Deserialize)]
+struct Owner {
+    owner: String,
+    lift: String,
+    deadline: String,
+}
+
+/// Report holds without current ownership evidence.
+fn holds(ctx: &Context<'_>) -> Result<Vec<Signal>, String> {
+    let config = ctx.home.join(".config/plangraph");
+    let state = ctx.home.join(".local/state/plangraph");
+    let mut signals = Vec::new();
+    for (marker, location) in [("feeder.off", config), ("quota-pause", state)] {
+        let Some(meta) = ctx.probe.stat(&location.join(marker))? else {
+            continue;
+        };
+        let age = ctx.now.saturating_sub(meta.modified).max(0);
+        let owner = ctx
+            .probe
+            .read_file(&location.join(format!("{marker}.owner")))?;
+        let valid_owner = owner
+            .as_deref()
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .and_then(|text| toml::from_str::<Owner>(text).ok())
+            .is_some_and(|owner| {
+                !owner.owner.trim().is_empty()
+                    && !owner.lift.trim().is_empty()
+                    && chrono::DateTime::parse_from_rfc3339(&owner.deadline).is_ok()
+            });
+        if !valid_owner || age > ctx.check.limit {
+            let mut signal = Signal::new(
+                marker,
+                Severity::Warn,
+                &format!("{marker} lacks valid ownership or has exceeded its age limit"),
+            );
+            signal.key = Some(format!("hold.unowned:{marker}:{}", ctx.host));
+            signal.evidence = json!({"age_seconds": age, "owner_record_valid": valid_owner});
+            signals.push(signal);
+        }
+    }
+    Ok(signals)
 }
