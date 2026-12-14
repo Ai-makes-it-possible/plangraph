@@ -136,7 +136,7 @@ slug = "absent-model"
                 "requested_model": model, "harness": harness,
                 "effort": if effort.is_empty() { Value::Null } else { json!(effort) },
                 "started_at": (now - chrono::Duration::hours(1)).to_rfc3339(),
-                "exit_class": if i < 15 || i >= 20 { "ok" } else { "check_fail" },
+                "exit_class": if !(15..20).contains(&i) { "ok" } else { "check_fail" },
                 "cost": if i < 20 { json!(0.5) } else { Value::Null }
             })
         })
