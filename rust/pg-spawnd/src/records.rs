@@ -5,6 +5,9 @@ use pg_worker_core::run::record::{run_dir, valid_run_id};
 use serde_json::{json, Value};
 use std::path::Path;
 
+#[path = "records_reap.rs"]
+pub(crate) mod reap;
+
 pub(crate) fn valid_item(value: &str) -> bool {
     pg_spawnd::lane_guard::valid_key(value)
 }
@@ -68,6 +71,61 @@ pub(crate) fn annotate_item(base: &mut Value, card: &Value, events: &mut Vec<Val
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// ps settles proven dead local records and status reports a dead owner before reaping.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ps_and_status_reconcile_dead_run_records() {
+        use pg_worker_core::run::group_unix::proc_start_time;
+        let state = tempfile::tempdir().unwrap();
+        let pid = std::process::id();
+        let start = proc_start_time(Path::new("/proc"), pid).unwrap();
+        for (id, child_start, supervisor_start) in [
+            ("run-dead", start + 1, start + 1),
+            ("run-livechild", start, start + 1),
+            ("run-livesupervisor", start + 1, start),
+        ] {
+            let dir = run_dir(state.path(), id).unwrap();
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("record.json"),
+                json!({"run_id":id, "status":"running", "started":1, "pid":pid,
+                    "pid_start":child_start, "supervisor_pid":pid,
+                    "supervisor_pid_start":supervisor_start, "note":"preserve this"})
+                .to_string(),
+            )
+            .unwrap();
+        }
+        let call = |name, arguments| {
+            let request =
+                serde_json::from_value(json!({"name":name,"arguments":arguments})).unwrap();
+            let result = crate::tools::dispatch(&request, state.path(), "fixture", None).unwrap();
+            let reply = serde_json::to_value(result).unwrap();
+            serde_json::from_str::<Value>(reply["content"][0]["text"].as_str().unwrap()).unwrap()
+        };
+        let status = call(
+            "plangraph_agent_status",
+            json!({"run_id":"run-dead","verbose":true}),
+        );
+        assert_eq!(status["status"], "exited");
+        assert_eq!(status["reason"], "pid_gone");
+        let ps = call("plangraph_agent_ps", json!({}));
+        for row in ps["runs"].as_array().unwrap() {
+            let path = run_dir(state.path(), row["run_id"].as_str().unwrap()).unwrap();
+            let saved = read_record_file(&path.join("record.json"))
+                .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+            assert_eq!(saved["note"], "preserve this");
+            if saved["run_id"] == "run-dead" {
+                assert_eq!(row["status"], "stalled");
+                assert_eq!(saved["status"], "stalled");
+                assert_eq!(saved["reason"], "dead_pid");
+                assert!(saved["ended"].as_f64().unwrap() >= 1.0);
+            } else {
+                assert_eq!(saved["status"], "running");
+                assert!(saved["ended"].is_null());
+            }
+        }
+    }
 
     #[test]
     fn mcp_status_list_stays_within_receipt_line_limit() {
@@ -183,12 +241,22 @@ pub(crate) fn read_record_file(path: &Path) -> Result<Value, ToolError> {
 }
 
 pub(crate) fn read_record(state: &Path, run_id: &Value) -> Result<Value, ToolError> {
+    refresh_remote(state, local_record(state, run_id)?.1)
+}
+
+/// Validate the run ID and read its local record before consulting a remote owner.
+fn local_record(state: &Path, run_id: &Value) -> Result<(std::path::PathBuf, Value), ToolError> {
     let id = run_id
         .as_str()
         .filter(|id| valid_run_id(id))
         .ok_or_else(|| ToolError::Value("unknown run id".into()))?;
     let path = run_dir(state, id).map_err(|_| ToolError::Value("unknown run id".into()))?;
     let record = read_record_file(&path.join("record.json"))?;
+    Ok((path, record))
+}
+
+/// Forward an active receipt to the state directory that owns its run.
+fn refresh_remote(state: &Path, record: Value) -> Result<Value, ToolError> {
     if (record["run_kind"] == "native-codex" || record["placed_checkout"].is_string())
         && record["overflow_remote"] == true
         && (record["status"] == "running" || record["ended"].is_null())
@@ -279,7 +347,8 @@ pub(crate) fn mcp_run_text(payload: Value, state: &Path, verbose: bool) -> Strin
     }
 }
 
-pub(crate) fn list_runs(state: &Path) -> Vec<Value> {
+/// Enumerate candidate record paths in stable order.
+fn record_paths(state: &Path) -> Vec<std::path::PathBuf> {
     let mut paths: Vec<_> = std::fs::read_dir(state.join("runs"))
         .into_iter()
         .flatten()
@@ -288,8 +357,13 @@ pub(crate) fn list_runs(state: &Path) -> Vec<Value> {
         .map(|e| e.path().join("record.json"))
         .collect();
     paths.sort();
+    paths
+}
+
+/// List stored records and project display-only completion metadata.
+pub(crate) fn list_runs(state: &Path) -> Vec<Value> {
     let mut runs = Vec::new();
-    for path in paths {
+    for path in record_paths(state) {
         let Ok(mut record) = read_record_file(&path) else {
             continue;
         };

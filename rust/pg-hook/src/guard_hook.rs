@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use pg_hook::controller;
+
 const OUTPUT_LIMIT: u64 = 1024 * 1024;
 
 struct GuardOutput {
@@ -30,11 +32,12 @@ fn state_dir() -> io::Result<PathBuf> {
     Ok(base.join("guard-outages"))
 }
 
+/// Execute a policy within its deadline and capture its bounded output.
 fn run(
     program: &OsString,
     args: &[OsString],
     timeout: Duration,
-    input: Option<File>,
+    stdin: Option<File>,
 ) -> Result<GuardOutput, &'static str> {
     let stdout = tempfile::tempfile().map_err(|_| "capture unavailable")?;
     let stderr = tempfile::tempfile().map_err(|_| "capture unavailable")?;
@@ -49,8 +52,8 @@ fn run(
     } else {
         Command::new(guard)
     };
-    if let Some(input) = input {
-        command.stdin(input);
+    if let Some(stdin) = stdin {
+        command.stdin(stdin);
     }
     let mut child = command
         .args(args)
@@ -120,6 +123,68 @@ fn incident(path: &std::path::Path, guard: &str, reason: &str) -> io::Result<boo
     Ok(true)
 }
 
+/// Apply the controller and process-wait rules, then replay the exact payload to the Bash guard.
+fn bash_input() -> Result<File, String> {
+    let host = std::env::var_os(controller::TEST_HOST_ENV);
+    let host = host
+        .as_deref()
+        .map(|host| {
+            host.to_str()
+                .filter(|host| controller::valid_test_host(host))
+                .ok_or("guard-hook: invalid controller test host")
+        })
+        .transpose()?;
+    let mut payload = Vec::new();
+    io::stdin()
+        .take(controller::INPUT_LIMIT + 1)
+        .read_to_end(&mut payload)
+        .map_err(|_| {
+            if host.is_some() {
+                "guard-hook: Bash input unavailable"
+            } else {
+                "bash-guard: could not read hook input"
+            }
+        })?;
+    if payload.len() as u64 > controller::INPUT_LIMIT {
+        return Err(if host.is_some() {
+            "guard-hook: Bash input exceeds the inspection limit".into()
+        } else {
+            format!(
+                "bash-guard: DENIED - hook input is larger than {} bytes; the guard fails closed.",
+                controller::INPUT_LIMIT
+            )
+        });
+    }
+    if let Some(reason) = host.and_then(|host| controller::refusal(&payload, host)) {
+        return Err(reason);
+    }
+    let refusal = serde_json::from_slice::<serde_json::Value>(&payload)
+        .ok()
+        .filter(|value| value["tool_name"] == "Bash")
+        .and_then(|value| {
+            value["tool_input"]["command"]
+                .as_str()
+                .and_then(pg_worker_core::turn_budget::process_wait_refusal)
+        });
+    if let Some(reason) = refusal {
+        return Err(reason.to_owned());
+    }
+    let capture = || -> io::Result<File> {
+        let mut file = tempfile::tempfile()?;
+        file.write_all(&payload)?;
+        file.rewind()?;
+        Ok(file)
+    };
+    capture().map_err(|_| {
+        if host.is_some() {
+            "guard-hook: Bash input replay unavailable".into()
+        } else {
+            "bash-guard: could not preserve hook input".into()
+        }
+    })
+}
+
+/// Run the named guard and preserve its stdout, stderr and decision.
 fn run_hook() -> i32 {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let [guard, millis, program, args @ ..] = args.as_slice() else {
@@ -139,9 +204,9 @@ fn run_hook() -> i32 {
         return 2;
     };
     let marker = state_dir().map(|dir| dir.join(format!("{guard}.alert")));
-    let input = if guard == "bash" {
-        match controller_input() {
-            Ok(input) => input,
+    let stdin = if guard == "bash" {
+        match bash_input() {
+            Ok(stdin) => Some(stdin),
             Err(reason) => {
                 eprintln!("{reason}");
                 return 2;
@@ -150,7 +215,7 @@ fn run_hook() -> i32 {
     } else {
         None
     };
-    let outcome = run(program, args, Duration::from_millis(millis), input);
+    let outcome = run(program, args, Duration::from_millis(millis), stdin);
     match outcome {
         Ok(GuardOutput {
             code,
@@ -182,34 +247,4 @@ fn run_hook() -> i32 {
 
 fn main() {
     std::process::exit(run_hook());
-}
-
-/// Inspect the controller's Bash input and replay the identical bytes to the existing policy hook.
-fn controller_input() -> Result<Option<File>, String> {
-    use pg_hook::controller;
-    let Some(host) = std::env::var_os(controller::TEST_HOST_ENV) else {
-        return Ok(None);
-    };
-    let host = host
-        .to_str()
-        .filter(|host| controller::valid_test_host(host))
-        .ok_or("guard-hook: invalid controller test host")?;
-    let mut input = Vec::new();
-    io::stdin()
-        .take(controller::INPUT_LIMIT + 1)
-        .read_to_end(&mut input)
-        .map_err(|_| "guard-hook: Bash input unavailable")?;
-    if input.len() as u64 > controller::INPUT_LIMIT {
-        return Err("guard-hook: Bash input exceeds the inspection limit".into());
-    }
-    if let Some(reason) = controller::refusal(&input, host) {
-        return Err(reason);
-    }
-    let mut replay =
-        tempfile::tempfile().map_err(|_| "guard-hook: Bash input replay unavailable")?;
-    replay
-        .write_all(&input)
-        .and_then(|_| replay.rewind())
-        .map_err(|_| "guard-hook: Bash input replay unavailable")?;
-    Ok(Some(replay))
 }

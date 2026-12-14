@@ -6,3 +6,14 @@ The model-less `--role check` (SPAWNER-CHECK-ROLE-WITH-ENV-PREFLIGHT); linked fr
 
 `pg-spawnd check` first makes the sha present in the target checkout through the step engine's `ensure_commit` (a missing commit is fetched from `origin` by sha, so an unpushed head refuses as `commit`), then tests it in a disposable detached worktree of that sha (`worktree::Detached`, shared with `plangraph fast-checks`), never in the checkout itself, and removes the worktree afterwards. There, before any command, it runs `plangraph env check --repo <worktree> --python <interpreter> --require <clis>`, which checks the toolchain pin, the interpreter and required CLIs (`git`, every command program named without a path, `cargo` for a class that may run Rust, plus the card's optional `required_clis`); a failure prints `env check failed: <named check>` and exits 20, and the run is saved `refused` with that check named (`commit`, `checkout`, `toolchain`, `venv` or `cli`; a missing registry interpreter or `plangraph` CLI refuses the same way before `pg-spawnd` starts). Commands run through the same shell-free `pg-spawnd steps` plan (preflight step, then one argv step per command), with each step's stderr kept in the tail. The result JSON carries `run_kind: "check"`, `head_sha`, `status`, `exit_code`, `checks`, the redacted `tail`/`output_hash`, and `stamp`; the receipt is also published for that exact sha through the fast-check stamp, so `spawner wait`/`result` and review seats read the same verdict. Raw results are the record fields `checks`, `check_preflight`, `check_stamp` and `stdout_tail`. Exit 20 is the preflight refusal; other nonzero exits are command failures.
 A check placed on another host is refreshed from that host like a native Codex run or a review (`remote_ps.refreshed_remotely`), so `spawner wait`/`result` on the placing host return the target's terminal record. On Windows the CLI lookup also tries each `PATHEXT` suffix, so `git` finds `git.exe`.
+
+## Guest step plan diagnostics
+
+An unknown field in a `pg-spawnd steps` plan causes exit 2 before any step
+runs. The refusal on stderr identifies the unknown field and the runner's
+package version so the operator can match the guest binary to the sender.
+
+When a plan requests `host_env_defaults`, the guest fills missing settings
+from valid lines of its `plangraph.env`. It skips malformed lines and reports
+the source line number and reason on stderr without printing the assignment.
+A plan's explicit `env_file` still requires valid assignments throughout.

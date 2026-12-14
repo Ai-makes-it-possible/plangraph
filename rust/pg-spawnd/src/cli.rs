@@ -193,7 +193,14 @@ pub(crate) fn execute(
         if !rest.is_empty() {
             return Err("steps takes its JSON plan on stdin".into());
         }
-        let code = pg_worker_core::remote_steps::execute(std::io::stdin(), &mut std::io::stdout())?;
+        let code = pg_worker_core::remote_steps::execute(std::io::stdin(), &mut std::io::stdout())
+            .map_err(|error| {
+                format!(
+                    "REFUSE steps pg-spawnd {}: {}",
+                    env!("CARGO_PKG_VERSION"),
+                    error.escape_debug()
+                )
+            })?;
         if code != 0 {
             let _ = out.flush();
             std::process::exit(code);

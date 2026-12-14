@@ -1,4 +1,16 @@
 //! Only transparent, literal wrappers; unknown options are not guessed.
+
+/// Skip leading assignments and transparent wrappers to find the invoked program.
+pub(super) fn command_words(command: &[String]) -> Vec<String> {
+    let assignments = command.iter().take_while(|word| assignment(word)).count();
+    peel(
+        command
+            .get(assignments..)
+            .filter(|words| !words.is_empty())
+            .unwrap_or(command),
+    )
+}
+
 pub(super) fn peel(command: &[String]) -> Vec<String> {
     let mut c = command;
     for _ in 0..16 {
