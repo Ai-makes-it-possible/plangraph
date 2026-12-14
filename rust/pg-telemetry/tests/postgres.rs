@@ -32,12 +32,13 @@ fn keeper_queries_share_the_full_graph_and_report_unknown_idle() {
     let mut fixture = Client::connect(&dsn, NoTls).unwrap();
     fixture
         .batch_execute(
-            "CREATE SCHEMA baseline_fixture;
+            r#"CREATE SCHEMA baseline_fixture;
              CREATE ROLE baseline_fixture_reader;
              CREATE TABLE baseline_fixture.items
                (key text, project text, state text, kind text, operator bigint, priority bigint, estimate_h float8);
              CREATE TABLE baseline_fixture.edges (src text, dst text);
-             CREATE TABLE baseline_fixture.events (key text, ts text, type text, seq bigint);
+             CREATE TABLE baseline_fixture.events
+               (key text, ts text, type text, seq bigint, payload text DEFAULT '{}');
              INSERT INTO baseline_fixture.items VALUES
                ('a:HIGH','a','open','lane',0,9,3), ('a:TIE','a','open','lane',0,9,1),
                ('a:MANUAL','a','open','operator_task',0,10,0), ('b:LOW','b','open','lane',0,2,1),
@@ -49,12 +50,19 @@ fn keeper_queries_share_the_full_graph_and_report_unknown_idle() {
                ('a:MIDDLE','b:LOW'), ('a:TAIL','a:MIDDLE'), ('a:TAIL','b:LOW'),
                ('a:HIGH','a:OLD'), ('b:BLOCKED','a:DEAD'),
                ('a:CYCLE1','b:CYCLE2'), ('b:CYCLE2','a:CYCLE1');
-             INSERT INTO baseline_fixture.events VALUES
+             INSERT INTO baseline_fixture.events (key, ts, type, seq) VALUES
                ('b:LOW','2020-01-01T00:00:00Z','created',1),
                ('b:LOW','2025-01-01T00:00:00Z','heartbeat',2),
                ('a:MIDDLE','2025-01-01T00:00:00Z','heartbeat',3);
+             INSERT INTO baseline_fixture.events
+             SELECT key, to_char(date_trunc('week', transaction_timestamp() AT TIME ZONE 'UTC')
+                              - days_ago, 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                    'review_passed', seq + week_seq, payload
+             FROM (VALUES ('a:OLD', 4, '{"flags":{"seats_missing":{"reason":"coverage"}}}'),
+                          ('a:OLD', 5, '{}')) AS closes(key, seq, payload)
+             CROSS JOIN (VALUES (interval '4 days', 0), (interval '0 days', 2)) AS weeks(days_ago, week_seq);
              GRANT USAGE ON SCHEMA baseline_fixture TO baseline_fixture_reader;
-             GRANT SELECT ON ALL TABLES IN SCHEMA baseline_fixture TO baseline_fixture_reader;",
+             GRANT SELECT ON ALL TABLES IN SCHEMA baseline_fixture TO baseline_fixture_reader;"#,
         )
         .unwrap();
 
@@ -75,8 +83,13 @@ fn keeper_queries_share_the_full_graph_and_report_unknown_idle() {
     let recent = recent.unwrap();
     let flow = &report["q_keeper_flow"]["value"];
     assert_eq!(recent["q_keeper_flow"], report["q_keeper_flow"]);
-    assert_eq!(recent["event_counts"]["n"], 2);
-    assert_eq!(report["event_counts"]["n"], 3);
+    assert_eq!(recent["event_counts"]["n"], 6);
+    assert_eq!(report["event_counts"]["n"], 7);
+    let weekly = &report["weekly_seats_missing"];
+    assert_eq!(weekly["review_closes"], 2);
+    assert_eq!(weekly["seats_missing"], 1);
+    assert_eq!(weekly["share"], 0.5);
+    assert_eq!(weekly["unknown"], 0);
     assert_eq!(flow["ready"], parity[0]);
     assert_eq!(flow["ready_agent"], parity[1]);
     assert_eq!(
