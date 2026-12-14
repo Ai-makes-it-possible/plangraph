@@ -205,6 +205,16 @@ The timer reports a verified cycle as `at <main> installed <release>`. If main
 advances during activation, the cycle exits nonzero and reports the newer tip.
 The host keeps the healthy activation and its receipt for the revision it installed.
 
+The rollout policy can register additional source checkouts in `checkout_mirrors`,
+keyed by the name shown in the timer digest. Each entry needs an absolute `root`
+accessible to the host running the timer. For a Windows-native checkout reached
+from WSL, use its mounted root and set `git` to the absolute path of Windows
+`git.exe`. Other mirrors can omit `git` to use the host's default Git executable.
+Each clean `main` mirror advances to the same approved revision when its
+`origin/main` agrees. `CHECKOUT` lines report the prior number of commits behind.
+A mirror failure is reported in the host-sync inbox and retried on the next cycle.
+The cycle still attempts every other mirror and retains the primary activation.
+
 
 After fast-forwarding the main checkout, run `host-sync --install-release REPO`
 with the host's shared `CARGO_TARGET_DIR` in the environment. On the first

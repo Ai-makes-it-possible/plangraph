@@ -19,6 +19,8 @@ use std::{
 
 #[path = "rollout_health.rs"]
 mod health_checks;
+#[path = "rollout_mirrors.rs"]
+mod mirrors;
 #[path = "rollout_restore.rs"]
 mod restore;
 use health_checks::{binary_health, failed_units, health};
@@ -42,6 +44,8 @@ struct Config {
     units: Vec<String>,
     #[serde(default)]
     with_keeper_backup: bool,
+    #[serde(default)]
+    checkout_mirrors: mirrors::Checkouts,
 }
 
 impl Config {
@@ -79,7 +83,7 @@ impl Config {
         }) {
             return Err("rollout units must be release services or timers outside Keeper".into());
         }
-        Ok(())
+        mirrors::validate(&self.checkout_mirrors, &self.repo, safe)
     }
 }
 
@@ -219,6 +223,8 @@ impl Cycle<'_> {
     fn finish_cycle(&mut self, release: String) -> Result<Option<String>, String> {
         self.step = "freshness";
         verify_current(&self.config.repo, &self.sha).map_err(|e| e.to_string())?;
+        self.step = "checkout-mirrors";
+        mirrors::sync(&self.config.checkout_mirrors, &self.sha)?;
         if let Err(error) = oversight::release_recovered(self.home, &self.config.host) {
             eprintln!("FAIL host-sync inbox: {error}");
         }
