@@ -137,7 +137,7 @@ slug = "absent-model"
                 "effort": if effort.is_empty() { Value::Null } else { json!(effort) },
                 "started_at": (now - chrono::Duration::hours(1)).to_rfc3339(),
                 "exit_class": if i < 15 || i >= 20 { "ok" } else { "check_fail" },
-                "cost": if i < 20 { json!(0.4) } else { Value::Null }
+                "cost": if i < 20 { json!(0.5) } else { Value::Null }
             })
         })
         .collect();
@@ -199,7 +199,7 @@ slug = "absent-model"
                 s("codex"),
                 s("own"),
                 Some(75.0),
-                Some(0.4),
+                Some(0.5),
                 Some(20)
             ),
             (
