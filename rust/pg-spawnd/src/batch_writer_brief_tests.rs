@@ -301,3 +301,41 @@ fn writer_brief_refuses_an_incomplete_required_test_list() {
         "missing required test files: rust/worker-core/tests/preflight_cases.rs"
     );
 }
+
+/// Admission requires all declared payloads and a verified, sanitized procedure fixture.
+#[test]
+fn required_writer_inputs_are_verified_before_rendering_or_admission() {
+    use sha2::{Digest, Sha256};
+
+    let mut input = fixture();
+    input["items"][0]["required_inputs"] = json!([{"name":"rollout", "operator_owned":true}]);
+    let check = |input: &Value, expected: &str| {
+        let text = format!("{PREFIX}{input}");
+        let error = typed_keys(&text).unwrap().unwrap_err();
+        assert!(error.contains(expected), "{error}");
+        assert_eq!(render(&text).unwrap_err(), error);
+        assert_eq!(
+            crate::lane_guard::launch_keys(&text, &[]).unwrap_err(),
+            error
+        );
+    };
+    check(&input, "missing required writer input rollout");
+
+    let payload = |text: &str| json!({"text":text,"sha256":format!("{:x}", Sha256::digest(text))});
+    input["required_input_manifest"] = json!({
+        "rollout": {"payload":payload("Public rollout contract")}
+    });
+    check(&input, "missing sanitized fixture for rollout");
+    input["required_input_manifest"]["rollout"]["fixture"] = payload("Fixture rollout order");
+    input["required_input_manifest"]["rollout"]["fixture"]["text"] = json!("Changed fixture");
+    check(&input, "hash mismatch");
+
+    let unsafe_fixture = ["Authorization: Bearer ", "fixture-secret-value"].concat();
+    input["required_input_manifest"]["rollout"]["fixture"] = payload(&unsafe_fixture);
+    check(&input, "must be sanitized");
+    input["required_input_manifest"]["rollout"]["fixture"] = payload("Fixture rollout order");
+    let text = format!("{PREFIX}{input}");
+    assert!(typed_keys(&text).unwrap().is_ok());
+    let brief = render(&text).unwrap();
+    assert!(brief.contains("Public rollout contract") && brief.contains("Fixture rollout order"));
+}

@@ -2,6 +2,8 @@
 
 use serde::Deserialize;
 use std::{borrow::Cow, fmt::Write, path::Path};
+#[path = "batch_writer_inputs.rs"]
+mod inputs;
 
 const PREFIX: &str = "PLANGRAPH-BATCH-INPUT-V1\n";
 const FAST_CHECKS_COMMAND: &str = "plangraph fast-checks --owned-worktree";
@@ -14,6 +16,8 @@ struct BatchInput {
     run: RunValues,
     #[serde(default)]
     lane_override: Option<String>,
+    #[serde(default)]
+    required_input_manifest: inputs::Manifest,
 }
 
 #[derive(Deserialize)]
@@ -22,6 +26,8 @@ struct Item {
     key: String,
     title: String,
     brief: String,
+    #[serde(default)]
+    required_inputs: Vec<inputs::Requirement>,
 }
 
 #[derive(Deserialize)]
@@ -246,6 +252,7 @@ pub fn ensure_expanded(brief: &str) -> Result<(), String> {
 pub fn typed_keys(text: &str) -> Option<Result<Vec<String>, String>> {
     Some(parse(text)?.and_then(|input| {
         check_items(&input.items)?;
+        inputs::check(&input.items, &input.required_input_manifest)?;
         Ok(input.items.into_iter().map(|item| item.key).collect())
     }))
 }
@@ -280,8 +287,10 @@ pub(crate) fn render_input<'a>(
         items,
         run,
         lane_override,
+        required_input_manifest,
     } = parsed?;
     check_items(&items)?;
+    inputs::check(&items, &required_input_manifest)?;
     let lane_override = lane_override.map(|reason| reason.trim().to_owned());
     if lane_override
         .as_deref()
@@ -304,6 +313,7 @@ pub(crate) fn render_input<'a>(
             item.brief.trim_end()
         )
         .unwrap();
+        inputs::render(&mut rendered, &item, &required_input_manifest);
     }
     rendered.push('\n');
     run.render(&mut rendered, checkout)?;

@@ -238,3 +238,4 @@ rust/og-memory/src/local_copy*.rs -> docs/og-memory-contract.md
 deploy/systemd/og-memory-copy.* -> deploy/systemd/README.md
 rust/plangraph-cli/src/bootstrap_memory_copy.rs -> deploy/README.md
 rust/plangraph-cli/tests/bootstrap_omnigraph.rs -> deploy/README.md
+rust/pg-spawnd/src/batch_writer_inputs.rs -> docs/operations/spawner-prompt-rules.md
