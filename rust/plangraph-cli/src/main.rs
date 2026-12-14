@@ -207,6 +207,10 @@ fn run() -> i32 {
             return 2;
         }
     };
+    if matches!(args.as_slice(), [keeper, remap, ..] if keeper == "keeper" && remap == "commit-remap")
+    {
+        return plangraph_cli::keeper_commit_remap::run(&effective, &args[2..]);
+    }
     if matches!(args.as_slice(), [keeper, define, ..] if keeper == "keeper" && define == "define") {
         return plangraph_cli::keeper_define::run(&effective, &args[2..]);
     }

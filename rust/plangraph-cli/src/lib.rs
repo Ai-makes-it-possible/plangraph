@@ -21,6 +21,7 @@ pub mod gate_alert;
 pub mod handoff_form;
 pub mod host_link_bridge;
 pub mod host_sync;
+pub mod keeper_commit_remap;
 pub mod keeper_define;
 pub mod keeper_deploy;
 pub mod keeper_events;
