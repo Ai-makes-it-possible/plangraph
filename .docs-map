@@ -227,3 +227,5 @@ rust/plangraph-cli/tests/baseline_test_replay.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/ci_workflow_rules/pytest_selection.rs -> docs/TESTING.md
 rust/pg-spawnd/src/review_check_receipt*.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/native_writer_review_group_tests.rs -> docs/native-codex-writer.md
+rust/og-memory/src/local_copy*.rs -> docs/og-memory-contract.md
+deploy/systemd/og-memory-copy.* -> deploy/systemd/README.md

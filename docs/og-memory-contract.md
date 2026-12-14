@@ -324,3 +324,26 @@ node MemorySavedState {
   @key(project, kind, slug)
 }
 ```
+
+## Read-only outage copy
+
+On Linux hosts with `OG_MEMORY_BASE_URL` and `OG_MEMORY_TOKEN_FILE` configured in
+`~/.config/plangraph/og-memory.env`, bootstrap installs `og-memory-copy.timer`
+through the deploy manifest. The timer runs `og-memory snapshot-pull` every
+fifteen minutes.
+The pull uses Omnigraph 0.13's [change baseline endpoint](https://github.com/ModernRelay/omnigraph/blob/v0.13.0/docs/user/branching/changes.md)
+on the `plangraph` graph. The configured bearer needs the graph's export grant.
+The response streams records at a single commit and ends with its commit ID.
+The client requires the terminal record and a complete response before
+atomically replacing the 0600 copy under `$XDG_STATE_HOME/og-memory` (default
+`~/.local/state/og-memory`). A failed pull keeps the previous copy. The pull
+respects the host disk alarm floor and caps the copy at 64 MiB. Run
+`og-memory snapshot-pull --dry-run` for a plan without network or file writes.
+
+`og-memory recall` tries central access first. During an outage, the CLI can
+give results from the copy, with a `stale` line stating its commit and age in
+seconds. An authorization refusal stays an error. The MCP keeps using the
+central graph. `og-memory doctor` reports the local copy's commit and age.
+A CLI `remember` that encounters an outage fails and retains the validated input
+in the private `unsynced` directory, where it stays until an operator chooses
+whether to submit it after recovery.

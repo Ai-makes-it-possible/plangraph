@@ -5,7 +5,7 @@ use crate::{
     Envelope, Source, Validated,
 };
 use serde_json::{json, Value};
-use std::{collections::BTreeSet, sync::OnceLock};
+use std::{collections::BTreeMap, sync::OnceLock};
 
 #[path = "approved_schema.rs"]
 mod approved_schema;
@@ -74,6 +74,7 @@ impl Http {
     pub(super) fn read_at(&self, project: &str, commit: &str) -> Result<Snapshot, Error> {
         self.read_snapshot(project, Some(commit))
     }
+    /// Reconstruct one scope from records and states pinned to a single commit.
     fn read_snapshot(&self, project: &str, pinned: Option<&str>) -> Result<Snapshot, Error> {
         if !crate::slug_ok(project) || project.starts_with("routing-") {
             return Err(Error::InvalidScope);
@@ -99,68 +100,79 @@ impl Http {
         }
         let states = self.post_snapshot(STATES, project, commit)?;
         let (state_commit, states) = rows(&states)?;
-        if state_commit != commit || records.len() != states.len() {
+        if state_commit != commit {
             return Err(Error::Unverified);
         }
-        let caps = CAPS.get_or_init(|| crate::Capabilities::from_schema(SCHEMA));
-        let mut seen = BTreeSet::new();
-        let mut facts = Vec::new();
-        for row in records {
-            let identity = key(row)?;
-            if identity.0 != project || !seen.insert(identity) {
-                return Err(Error::Unverified);
-            }
-            let matches = states
-                .iter()
-                .filter(|s| key(s).ok() == Some(identity))
-                .collect::<Vec<_>>();
-            if matches.len() != 1 {
-                return Err(Error::Unverified);
-            }
-            let state = matches[0];
-            let relations_text = text(row, "relationsJson")?;
-            let envelope = Envelope {
-                version: row["version"]
-                    .as_u64()
-                    .and_then(|v| v.try_into().ok())
-                    .ok_or(Error::Unverified)?,
-                project: identity.0.into(),
-                kind: identity.1.into(),
-                slug: identity.2.into(),
-                content: text(row, "content")?.into(),
-                source: Source {
-                    r#type: text(row, "sourceType")?.into(),
-                    path: text(row, "sourcePath")?.into(),
-                    hash: text(row, "sourceHash")?.into(),
-                },
-                actor: text(row, "actor")?.into(),
-                relations: serde_json::from_str(relations_text).map_err(|_| Error::Unverified)?,
-            };
-            crate::validate(&envelope, caps).map_err(|_| Error::Unverified)?;
-            if serde_json::to_string(&envelope.relations).map_err(|_| Error::Unverified)?
-                != relations_text
-            {
-                return Err(Error::Unverified);
-            }
-            let receipt = text(state, "receiptJson")?;
-            let parsed: Value = serde_json::from_str(receipt).map_err(|_| Error::Unverified)?;
-            if text(&parsed, "graph_commit_id")?.is_empty()
-                || !parsed["created_at"].is_number()
-                || !parsed["graph_manifest_version"].is_number()
-            {
-                return Err(Error::Unverified);
-            }
-            facts.push(Saved {
-                envelope,
-                receipt: Receipt(receipt.into()),
-                superseded: state["superseded"].as_bool().ok_or(Error::Unverified)?,
-            });
-        }
-        Ok(Snapshot {
-            graph_commit: commit.into(),
-            facts,
-        })
+        decode(project, commit, records, states)
     }
+}
+
+/// Reconstruct verified envelopes shared by the HTTP reader and the local copy.
+pub(crate) fn decode(
+    project: &str,
+    commit: &str,
+    records: &[Value],
+    states: &[Value],
+) -> Result<Snapshot, Error> {
+    if records.len() != states.len() {
+        return Err(Error::Unverified);
+    }
+    let caps = CAPS.get_or_init(|| crate::Capabilities::from_schema(SCHEMA));
+    let mut by_identity = BTreeMap::new();
+    for state in states {
+        if by_identity.insert(key(state)?, state).is_some() {
+            return Err(Error::Unverified);
+        }
+    }
+    let mut facts = Vec::new();
+    for row in records {
+        let identity = key(row)?;
+        if identity.0 != project {
+            return Err(Error::Unverified);
+        }
+        let state = by_identity.remove(&identity).ok_or(Error::Unverified)?;
+        let relations_text = text(row, "relationsJson")?;
+        let envelope = Envelope {
+            version: row["version"]
+                .as_u64()
+                .and_then(|v| v.try_into().ok())
+                .ok_or(Error::Unverified)?,
+            project: identity.0.into(),
+            kind: identity.1.into(),
+            slug: identity.2.into(),
+            content: text(row, "content")?.into(),
+            source: Source {
+                r#type: text(row, "sourceType")?.into(),
+                path: text(row, "sourcePath")?.into(),
+                hash: text(row, "sourceHash")?.into(),
+            },
+            actor: text(row, "actor")?.into(),
+            relations: serde_json::from_str(relations_text).map_err(|_| Error::Unverified)?,
+        };
+        crate::validate(&envelope, caps).map_err(|_| Error::Unverified)?;
+        if serde_json::to_string(&envelope.relations).map_err(|_| Error::Unverified)?
+            != relations_text
+        {
+            return Err(Error::Unverified);
+        }
+        let receipt = text(state, "receiptJson")?;
+        let parsed: Value = serde_json::from_str(receipt).map_err(|_| Error::Unverified)?;
+        if text(&parsed, "graph_commit_id")?.is_empty()
+            || !parsed["created_at"].is_number()
+            || !parsed["graph_manifest_version"].is_number()
+        {
+            return Err(Error::Unverified);
+        }
+        facts.push(Saved {
+            envelope,
+            receipt: Receipt(receipt.into()),
+            superseded: state["superseded"].as_bool().ok_or(Error::Unverified)?,
+        });
+    }
+    Ok(Snapshot {
+        graph_commit: commit.into(),
+        facts,
+    })
 }
 
 #[test]

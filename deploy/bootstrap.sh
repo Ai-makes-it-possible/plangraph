@@ -324,4 +324,13 @@ else
   "$PYTHON_CMD" "$SCRIPT_DIR/omnigraph_step.py" --dry-run "$DRY_RUN" || echo "Omnigraph skipped: helper unavailable"
 fi
 
+if [[ "$OSTYPE" == linux* ]]; then
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    echo "[DRY-RUN] Omnigraph copy: would install og-memory-copy.timer for a configured host"
+  elif [[ -r "$HOME/.config/plangraph/og-memory.env" ]]; then
+    plangraph land-train deploy-host --op install --unit og-memory-copy.timer --repo "$SCRIPT_DIR/.." --rev HEAD ||
+      echo "Omnigraph copy: timer installation failed" >&2
+  fi
+fi
+
 echo "Plangraph bootstrap completed successfully."

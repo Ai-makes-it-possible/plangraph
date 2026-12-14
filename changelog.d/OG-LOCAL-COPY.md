@@ -1,0 +1,1 @@
+Add a read-only Omnigraph outage copy and a refresh timer. CLI recall reports the copy's commit and age when central reads fail, and CLI remember retains validated unsynced input for explicit replay.
