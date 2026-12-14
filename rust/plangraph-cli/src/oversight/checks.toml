@@ -74,7 +74,7 @@ signal = "GitHub repository variables for tested fast-forward and self-hosted CI
 algorithm = "absence"
 period = 1800
 hosts = ["keeper"]
-dedup = "ci.variables:<host>:<subject>"
+dedup = "ci.variables:<host>:<normalized reason>"
 to = ["overseer"]
 clear_after = 1
 

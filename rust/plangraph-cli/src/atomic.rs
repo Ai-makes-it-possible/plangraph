@@ -155,14 +155,20 @@ pub(crate) fn publish_executable_with(
         write(file)?;
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            file.set_permissions(fs::Permissions::from_mode(0o755))
+            set_executable(file)
         }
         #[cfg(not(unix))]
         {
             Ok(())
         }
     })
+}
+
+/// Set the executable mode on a staged file before publication.
+#[cfg(unix)]
+fn set_executable(file: &File) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    file.set_permissions(fs::Permissions::from_mode(0o755))
 }
 
 fn write_with(
