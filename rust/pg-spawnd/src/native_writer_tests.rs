@@ -715,3 +715,29 @@ mod push;
 #[cfg(test)]
 #[path = "native_writer_quota_tests.rs"]
 mod quota_tests;
+
+#[test]
+fn native_turn_persists_public_memory_receipt_only_after_success() {
+    let report = json!({"code":0, "report":{"verified":1,"blocked":[]}});
+    let mut ok = Fake {
+        memory: Some(report.clone()),
+        memory_brief: Some("OG-MEMORY RECALL fixture\n".into()),
+        ..Fake::default()
+    };
+    let mut record = json!({});
+    super::timing::execute_turn(&mut ok, &mut record, None, "fixture brief").unwrap();
+    assert_eq!(record["og_memory_submit"], report);
+    assert_eq!(record["writer_turns"][0]["og_memory_submit"], report);
+    assert_eq!(ok.prompts[0], "OG-MEMORY RECALL fixture\nfixture brief");
+    super::timing::execute_turn(&mut ok, &mut record, Some("same-session"), "follow-up").unwrap();
+    assert_eq!(ok.prompts[1], "follow-up");
+
+    let mut failed = Fake {
+        memory: Some(report),
+        failures: 1,
+        ..Fake::default()
+    };
+    let mut record = json!({});
+    assert!(super::timing::execute_turn(&mut failed, &mut record, None, "fixture brief").is_err());
+    assert!(record["og_memory_submit"].is_null());
+}

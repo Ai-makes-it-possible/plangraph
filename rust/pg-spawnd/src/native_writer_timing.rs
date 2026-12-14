@@ -38,8 +38,19 @@ pub(crate) fn execute_turn(
     turns.push(json!({"started": chrono::Utc::now().to_rfc3339()}));
     driver.save(record).map_err(|e| (6, e))?;
     let started = super::stage::now();
-    let result = driver.execute(session, prompt);
+    let prompt_with_memory = session
+        .is_none()
+        .then(|| driver.memory_brief())
+        .flatten()
+        .map(|brief| format!("{brief}{prompt}"));
+    let result = driver.execute(session, prompt_with_memory.as_deref().unwrap_or(prompt));
     record["writer_turns"][index]["ended"] = json!(chrono::Utc::now().to_rfc3339());
+    if result.is_ok() {
+        if let Some(report) = driver.submit_memory() {
+            record["writer_turns"][index]["og_memory_submit"] = report.clone();
+            record["og_memory_submit"] = report;
+        }
+    }
     if let (None, Ok(session_id)) = (session, &result) {
         record["session_id"] = json!(session_id);
         record["resumes"] = json!(0);

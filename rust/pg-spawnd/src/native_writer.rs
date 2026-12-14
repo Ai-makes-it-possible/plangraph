@@ -42,6 +42,14 @@ pub(crate) trait Driver {
         Ok(())
     }
     fn execute(&mut self, session: Option<&str>, prompt: &str) -> Result<String, String>;
+    /// Load the public-memory prompt prefix on the writer host.
+    fn memory_brief(&self) -> Option<String> {
+        None
+    }
+    /// Submit public envelopes after a completed writer turn and return its receipt report.
+    fn submit_memory(&self) -> Option<Value> {
+        None
+    }
     fn head(&mut self) -> Result<String, String>;
     /// Report staged or unstaged tracked changes in the writer worktree.
     fn tracked_changes(&mut self) -> Result<bool, String> {
