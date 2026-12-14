@@ -188,15 +188,16 @@ impl Policy {
 
     /// Refuse a protected path, owner, or a configured path-glob match within a removal tree.
     pub fn check(&self, path: &Path, repo: Option<&Path>) -> io::Result<()> {
-        if self.protects_path(path)
-            || repo
-                .map(|repo| self.protects_repo(repo))
-                .transpose()?
-                .unwrap_or(false)
-        {
+        if self.protects_path(path) {
             return Err(protected());
         }
         let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let owners = [repo, enclosing_repo(path)?, enclosing_repo(&resolved)?];
+        for owner in owners.into_iter().flatten().collect::<BTreeSet<_>>() {
+            if self.protects_repo(owner)? {
+                return Err(protected());
+            }
+        }
         let resolved = git_worktree_path(&resolved);
         if self.globs.iter().any(|glob| glob.intersects(&resolved)) {
             self.check_subtree(&resolved)?;
@@ -240,7 +241,14 @@ fn checkout_marker(path: &Path) -> io::Result<bool> {
         Ok(meta) if meta.is_file() => Ok(true),
         Ok(meta) if meta.is_dir() => marker.join("HEAD").try_exists(),
         Ok(_) => Ok(false),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(false)
+        }
         Err(error) => Err(error),
     }
 }
@@ -376,3 +384,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "keep");
     }
 }
+
+#[cfg(test)]
+#[path = "cleanup_policy_owner_tests.rs"]
+mod inferred_owner_tests;

@@ -490,3 +490,6 @@ RAM and swap. It raises a finding when a host has less than 25% RAM available
 and a peer has more than 75%. Recent process names come from the fleet series.
 On the controller, configure the Bash guard with the remote test host's
 registry id as described in [Rust hooks](rust-hooks.md).
+
+Cleanup checks the caller's repository hint and the Git checkout enclosing
+the candidate.
