@@ -10,7 +10,24 @@ mod keeper_postgres;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 #[cfg(unix)]
+#[path = "keeper_events/token_integrity.rs"]
+mod token_integrity;
+#[cfg(unix)]
 use serde_json::{json, Value};
+
+/// Check that the admin entry point loads the storage layer and validates configuration.
+#[cfg(unix)]
+#[test]
+fn keeper_admin_reaches_configuration_validation() {
+    let admin = test_python::command()
+        .env_remove("PG_CONFIG")
+        .args(["-m", "plangraph.keeper.cli", "admin", "verify"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&admin.stderr);
+    assert_eq!(admin.status.code(), Some(2), "{stderr}");
+    assert_eq!(stderr.trim(), "admin needs --config or PG_CONFIG");
+}
 
 #[test]
 fn keeper_events_reads_a_page_using_the_principal_token() {

@@ -9,9 +9,6 @@ Public surface for other keeper modules:
 """
 import importlib
 
-# Names load on first use (PEP 562): ``plangraph.keeper.mcp`` is a pure HTTP
-# client and must import where the store core cannot (no ``fcntl`` on Windows,
-# PG-WIN-MCP / D-884).
 _LAZY = {
     "Principal": "auth", "add_principal": "auth", "authenticate": "auth",
     "revoke": "auth",

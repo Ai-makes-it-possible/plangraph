@@ -190,6 +190,7 @@ rust/plangraph-cli/tests/land_deploy_handoff.rs -> docs/landing-train.md
 rust/test_support/keeper_postgres.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/inbox_watermark.rs -> docs/projector.md
 rust/plangraph-cli/tests/keeper_events.rs -> docs/KEEPER.md
+rust/plangraph-cli/tests/keeper_events/token_integrity.rs -> docs/KEEPER.md
 rust/plangraph-cli/tests/keeper_storage_schema.rs -> docs/keeper-postgres.md
 rust/plangraph-cli/src/throughput/ancestry.rs -> docs/throughput-telemetry.md
 rust/plangraph-cli/src/throughput/readiness*.rs -> docs/throughput-telemetry.md
