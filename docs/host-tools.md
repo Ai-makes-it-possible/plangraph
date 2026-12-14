@@ -529,3 +529,6 @@ in the readiness report.
 Fleet memory reporting covers registered work hosts regardless of checkout
 placement. Hosts without a usable capacity probe appear as unavailable in
 the findings check.
+
+The Codex readiness commit probe creates its disposable source and linked
+checkout inside the managed project runs directory on a configured host.

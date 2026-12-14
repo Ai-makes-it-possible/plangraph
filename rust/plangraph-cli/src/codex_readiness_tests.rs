@@ -17,7 +17,10 @@ fn workspace_write_commit_uses_fixture_sandbox_and_cleans_up() {
         let argv = std::fs::read_to_string(&log).unwrap();
         let mut lines = argv.lines();
         let cwd = Path::new(lines.next().unwrap());
-        assert_eq!(cwd.parent(), Some(parent.as_path()));
+        let expected = std::env::var_os("PG_READINESS_EXPECTED_PARENT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| parent.clone());
+        assert_eq!(cwd.parent(), Some(expected.as_path()));
         assert_eq!(
             lines.collect::<Vec<_>>().join("\n"),
             format!("sandbox\n-c\nsandbox_mode=\"workspace-write\"\n--\ngit\n-C\n{}/work\ncommit\n--allow-empty\n-m\nreadiness probe", cwd.display())
@@ -51,6 +54,8 @@ exec "$@"
     let child = Command::new(&executable)
         .args(["--exact", NODE])
         .env(CHILD, root.path())
+        .env_remove(pg_worker_core::work_disks::WORKTREE_MOUNTS)
+        .env_remove(pg_worker_core::host_profile::WORKTREE_POLICY)
         .env("PATH", root.path().join("bin"))
         .env("HOME", root.path().join("home"))
         .env("CODEX_HOME", root.path().join("codex-home"))
@@ -61,6 +66,34 @@ exec "$@"
         "{}",
         String::from_utf8_lossy(&child.stdout)
     );
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::remove_file(root.path().join("refuse")).unwrap();
+        let mount = root.path().join("fixture-drive");
+        let managed = mount.join("plangraph/worktrees");
+        std::fs::create_dir_all(&managed).unwrap();
+        pg_worker_core::executable_test_support::write_executable(
+            root.path().join("bin/mountpoint"),
+            "#!/bin/sh\nexit 0\n",
+        );
+        let child = Command::new(&executable)
+            .args(["--exact", NODE])
+            .env(CHILD, root.path())
+            .env("PATH", root.path().join("bin"))
+            .env("HOME", root.path().join("home"))
+            .env("CODEX_HOME", root.path().join("codex-home"))
+            .env(pg_worker_core::work_disks::WORKTREE_MOUNTS, &mount)
+            .env(pg_worker_core::host_profile::WORKTREE_POLICY, "ordered:0")
+            .env_remove("PLANGRAPH_DISK_MIN_FREE_PERCENT")
+            .env("PG_READINESS_EXPECTED_PARENT", managed.join("repo/runs"))
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success(),
+            "{}",
+            String::from_utf8_lossy(&child.stdout)
+        );
+    }
     let ignored = Command::new(executable)
         .args(["--ignored", "--list"])
         .output()
@@ -110,6 +143,8 @@ fn scratch_commit_is_isolated_from_inherited_git_metadata() {
             "codex_readiness::tests::scratch_commit_is_isolated_from_inherited_git_metadata",
         ])
         .env(CHILD, "1")
+        .env_remove(pg_worker_core::work_disks::WORKTREE_MOUNTS)
+        .env_remove(pg_worker_core::host_profile::WORKTREE_POLICY)
         .env("PG_READINESS_TEST_ROOT", &work)
         .env("GIT_DIR", &sentinel)
         .env("GIT_WORK_TREE", &sentinel)
