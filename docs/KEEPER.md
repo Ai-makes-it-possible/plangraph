@@ -47,6 +47,28 @@ priority, source, note, description, host, corrects, state, epoch, claimed_by, d
 `audit_log(id PK, ts, actor, role, action, key, ok, code, msg)` — **every** attempt incl. refused ones; never locked ·
 `audit_findings(id PK, ts, key, code, msg)`.
 
+### Audit a Git history rewrite
+
+On Unix, use the Keeper database's `PG_DSN` and set `PG_SCHEMA` to the
+specific Keeper schema. Preview the filter-repo map with a read-only database
+connection, then omit `--dry-run` to import it with an administrator connection.
+
+```sh
+plangraph keeper commit-map load --project example --file .git/filter-repo/commit-map --dry-run
+```
+
+The report includes the SHA-256 digest of the exact file, the number of evidence
+rows whose commit names are represented in the map, and sorted lists of
+unmapped and removed object names. Import retains every pair with the source
+digest and leaves the original evidence intact. Re-importing the same map is
+idempotent. Imports refuse ambiguous or cyclic alias graphs.
+
+`plangraph keeper commit-map ancestor --project NAME --repo DIR --ancestor SHA --descendant SHA`
+resolves both full object names through the imported maps before comparing
+them in Git. Its JSON result records the resolved names and whether the
+ancestor is reachable. Keeper's regular evidence verification still needs
+to consume these aliases before a production rewrite can rely on them.
+
 Committed snapshot readers use an independent PostgreSQL read-only transaction
 at repeatable-read isolation. Oversight checks inspect the PostgreSQL catalog for
 optional tables. Keeper storage error groups report PostgreSQL driver errors. The PostgreSQL adapter supports portable store queries and returns rows addressable by index or column name.
