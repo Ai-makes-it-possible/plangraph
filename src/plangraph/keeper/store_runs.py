@@ -11,7 +11,7 @@ import re
 
 from . import context_sources, timing
 from .errors import Refused, failure_site
-from .evidence_decisions import close_commit_scope, go_part_entries, go_part_tokens
+from .evidence_decisions import close_commit_scope, go_binding, go_part_entries, go_part_tokens
 from .evidence_git import plan_items
 from .evidence_pr import indexed_revision, landed_go_part
 from .evidence_runs import RunRecordAdapter
@@ -111,8 +111,6 @@ def go_row_check(text, *, delivered=None, deferred=(), plan_key=None, expected_m
 
 def merged_decision_delivery(indexes, book, key, project):
     """Match a landed revision explicitly scoped to the key in a decision row."""
-    from .store_waiver import _go_binding, _go_statement
-
     for did in sorted(book["index"].get(key, ()), key=lambda value: int(value[2:]), reverse=True):
         rows = book["rows"][did]
         if len(rows) != 1 or did in book["superseded"]:
@@ -131,11 +129,12 @@ def merged_decision_delivery(indexes, book, key, project):
                 if commit and (commit.get("merge") or {}).get("sha") == sha:
                     return {**commit, "source": f"Close decision {did}"}
             return None
-        statement = _go_statement(cells[2]) or ""
-        pr, head = _go_binding(statement, cells[1])
-        scope = go_key_scope(statement)
+        go_row = book["go_rows"].get(did, {})
+        pr, head = go_binding(go_row, cells[1])
+        scope = go_row.get("keys")
         if head is None or scope is not None and key not in scope:
             continue
+        statement = go_row["statement"]
         entries = list(go_part_entries(statement))
         for n, entry in enumerate(entries):
             end = entries[n + 1].start() if n + 1 < len(entries) else len(statement)
@@ -471,8 +470,10 @@ class RunsMixin:
         if len(cells) < 3 or cells[1] not in (item["project"], project):
             return False, None
         text = cells[2]
-        from .store_waiver import _go_statement
-        declared = go_key_scope(_go_statement(text))
+        go_row = decisions.go_row(decision_id)
+        if not go_row:
+            return False, None
+        declared = go_row["keys"]
         if declared is not None:
             return item["key"] in declared, None
         keys = re.findall(r"(?<![\w:-])[A-Za-z][A-Za-z0-9_.-]*:[A-Za-z0-9_.-]+", text)
@@ -486,7 +487,7 @@ class RunsMixin:
         bare = item["key"].split(":", 1)[1]
         if not keys and re.search(r"(?<![\w:-])" + re.escape(bare) + r"(?![\w:-])", text):
             return True, None
-        part = self._merged_go_part(item, text)
+        part = self._merged_go_part(item, go_row["statement"])
         return part is not None, part
 
     def _merged_go_part(self, item, text):
@@ -495,8 +496,6 @@ class RunsMixin:
         Only the heads the row names after ``head``/``heads`` count, never the GO-HEAD itself (it would
         vouch for every key of the train); a commit with the exact trailer must be an ancestor of that part.
         """
-        from .store_waiver import _go_statement  # lazy: store_waiver imports this module
-        text = _go_statement(text) or ""  # only the accepted GO ruling speaks, never a sibling ruling of the row
         go_heads = {h.lower() for h in _GO_HEAD_TOKEN.findall(text)}
         tokens = list(dict.fromkeys(t for entry in go_part_entries(text) for t in go_part_tokens(entry)))
         if len(go_heads) != 1 or not tokens:
@@ -542,13 +541,12 @@ class RunsMixin:
             raise Refused("evidence_unverified", "unmerged_work_or_lanes_unknown")
         commits = context_sources.plan_item_commits(
             git, project, item["key"], fetch=False, limit=None, head=default_head)
-        from .store_waiver import _go_binding, _go_statement, _names_item
+        from .store_waiver import _names_item
         go_pr = go_head = statement = None
         try:
-            statement = _go_statement(self._ctx(item, now).decisions.text(decision_id))
-            go_pr, go_head = _go_binding(statement, project)
-            if go_pr is None and project != item["project"]:
-                go_pr, go_head = _go_binding(statement, item["project"])
+            row = self._ctx(item, now).decisions.go_row(decision_id)
+            statement = row.get("statement")
+            go_pr, go_head = go_binding(row, project, item["project"])
         except Exception:  # noqa: BLE001 - unreadable GO row falls back to None
             pass
         named = self._named_merge_proof(item)
@@ -628,7 +626,7 @@ class RunsMixin:
         decisions = self._ctx(item, now).decisions
         dated = {h: self._go_row_dated(decisions, p["decision_id"])
                  for h, p in proofs.items() if "decision_id" in p}
-        for did in sorted(decisions.decisions()):
+        for did in sorted(decisions.go_rows()):
             if all(dated.get(h) for h in proofs):
                 break
             if not self._merged_go_scope_matches(did, item, now, decisions=decisions):
