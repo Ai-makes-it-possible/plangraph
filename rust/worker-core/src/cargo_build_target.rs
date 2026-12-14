@@ -1,5 +1,10 @@
 //! Cargo placement for a build run.
-use crate::{cargo_cache, disk_runtime::DiskSpace, work_disks as disks};
+use crate::{
+    cargo_cache,
+    disk_runtime::DiskSpace,
+    host_profile::{drive_policy::DrivePolicy, BUILD_POLICY},
+    work_disks as disks,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -68,9 +73,10 @@ pub trait MountProbe {
 
 /// Resolve a new admission or revalidate the headroom on a saved run's mount.
 pub fn resolve(pin: Option<&Placement>) -> io::Result<Placement> {
-    resolve_with(
+    resolve_with_policy(
         env::var_os(BUILD_MOUNTS).as_deref(),
         env::var_os(FREE_PERCENT).as_deref(),
+        env::var_os(BUILD_POLICY).as_deref(),
         pin,
         || Ok(cargo_cache::shared_cache_roots()?.remove(0)),
         &crate::host_readiness::BuildMountProbe,
@@ -164,16 +170,48 @@ pub fn resolve_with(
     legacy: impl FnOnce() -> io::Result<PathBuf>,
     probe: &impl MountProbe,
 ) -> io::Result<Placement> {
+    resolve_with_policy(list, percent, None, pin, legacy, probe)
+}
+
+/// Admit a build against a generated drive policy or the legacy mount rule.
+fn resolve_with_policy(
+    list: Option<&OsStr>,
+    percent: Option<&OsStr>,
+    policy: Option<&OsStr>,
+    pin: Option<&Placement>,
+    legacy: impl FnOnce() -> io::Result<PathBuf>,
+    probe: &impl MountProbe,
+) -> io::Result<Placement> {
+    let paths = configured_mounts(list);
+    let policy = policy
+        .map(|value| DrivePolicy::parse(value, paths.as_ref().map_or(0, Vec::len)))
+        .transpose()?;
     if let Some(pin) = pin {
         pin.validate_with(probe)?;
         if let Some(mount) = &pin.mount {
-            disks::select_with(&[mount], disks::minimum_percent(percent)?, |path| {
-                probe.sample(path)
-            })?;
+            if let Some(policy) = &policy {
+                let i = paths
+                    .as_ref()
+                    .and_then(|paths| paths.iter().position(|path| path == mount))
+                    .ok_or_else(|| pin.lost_mount())?;
+                if !probe
+                    .sample(mount)?
+                    .meets_floor(policy.floor(i), disks::minimum_percent(percent)?)
+                {
+                    return Err(io::Error::other(format!(
+                        "disk_low: pinned build mount below configured floor: {}",
+                        mount.display()
+                    )));
+                }
+            } else {
+                disks::select_with(&[mount], disks::minimum_percent(percent)?, |path| {
+                    probe.sample(path)
+                })?;
+            }
         }
         return Ok(pin.clone());
     }
-    let Some(paths) = configured_mounts(list) else {
+    let Some(paths) = paths else {
         return legacy().map(Placement::legacy);
     };
     let percent = disks::minimum_percent(percent)?;
@@ -182,42 +220,46 @@ pub fn resolve_with(
     let mut samples = Vec::new();
     let mut skipped = Vec::new();
     let mut identities = HashMap::new();
-    let (mount, space) = disks::select_with(&paths, percent, |mount| {
-        let result = verify(mount, &points, probe, true)
-            .map_err(io::Error::other)
-            .and_then(|identity| {
-                let space = probe
-                    .sample(mount)
-                    .map_err(|_| io::Error::other(UNAVAILABLE))?;
-                identities.insert(mount.to_path_buf(), identity);
-                Ok(space)
-            });
-        let mut sample = Sample {
-            mount: PathBuf::from(mount.to_string_lossy().as_ref()),
-            ..Sample::default()
-        };
-        match &result {
-            Ok(space) => {
-                sample.free_bytes = Some(space.free);
-                sample.total_bytes = Some(space.total);
-                sample.eligible = Some(space.meets_floor(disks::MIN_FREE_BYTES, percent));
+    let (mount, space) =
+        disks::select_with_policy(&paths, percent, policy.as_ref(), "build", |mount| {
+            let result = verify(mount, &points, probe, true)
+                .map_err(io::Error::other)
+                .and_then(|identity| {
+                    let space = probe
+                        .sample(mount)
+                        .map_err(|_| io::Error::other(UNAVAILABLE))?;
+                    identities.insert(mount.to_path_buf(), identity);
+                    Ok(space)
+                });
+            let mut sample = Sample {
+                mount: PathBuf::from(mount.to_string_lossy().as_ref()),
+                ..Sample::default()
+            };
+            match &result {
+                Ok(space) => {
+                    sample.free_bytes = Some(space.free);
+                    sample.total_bytes = Some(space.total);
+                    let floor = policy
+                        .as_ref()
+                        .map_or(disks::MIN_FREE_BYTES, |policy| policy.floor(samples.len()));
+                    sample.eligible = Some(space.meets_floor(floor, percent));
+                }
+                Err(error) => sample.reason = Some(error.to_string()),
             }
-            Err(error) => sample.reason = Some(error.to_string()),
-        }
-        if sample.eligible != Some(true) {
-            let reason = sample
-                .reason
-                .clone()
-                .or_else(|| Some("below disk floor".into()));
-            skipped.push(Sample {
-                reason,
-                eligible: None,
-                ..sample.clone()
-            });
-        }
-        samples.push(sample);
-        result
-    })?;
+            if sample.eligible != Some(true) {
+                let reason = sample
+                    .reason
+                    .clone()
+                    .or_else(|| Some("below disk floor".into()));
+                skipped.push(Sample {
+                    reason,
+                    eligible: None,
+                    ..sample.clone()
+                });
+            }
+            samples.push(sample);
+            result
+        })?;
     let (device, inode) = identities[mount];
     Ok(Placement {
         schema: 1,

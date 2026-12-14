@@ -2,6 +2,8 @@
 //! selection rule, its traits and its python environment. Placement, the build pool, host
 //! readiness and `host-run` read the profile; the unit environment is generated from it.
 use serde::Deserialize;
+pub(crate) mod drive_policy;
+pub use drive_policy::{BUILD_POLICY, WORKTREE_POLICY};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -64,6 +66,9 @@ pub struct Drive {
     pub order: u32,
     #[serde(default)]
     pub min_free_gb: u64,
+    /// Whether this drive is solid-state.
+    #[serde(default)]
+    pub ssd: bool,
 }
 
 /// What the host is, for placement beside its free CPU, RAM and disk.
@@ -319,29 +324,11 @@ impl HostProfile {
         free_gb: &dyn Fn(&Drive) -> Option<u64>,
     ) -> Option<&Drive> {
         let all = self.drives_for(role);
-        let eligible: Vec<(&Drive, u64)> = all
+        let eligible: Vec<_> = all
             .iter()
-            .filter_map(|d| free_gb(d).filter(|f| *f >= d.min_free_gb).map(|f| (*d, f)))
+            .map(|d| free_gb(d).filter(|free| *free >= d.min_free_gb))
             .collect();
-        match self.rule(role) {
-            Selection::MostFree => eligible
-                .iter()
-                .rev()
-                .max_by_key(|(_, free)| *free)
-                .map(|(d, _)| *d),
-            Selection::RoundRobin => {
-                let at = (cursor % eligible.len().max(1) as u64) as usize;
-                eligible.get(at).map(|(d, _)| *d)
-            }
-            Selection::Ordered => eligible.first().map(|(d, _)| *d),
-            Selection::Pinned => {
-                let first = all.first()?;
-                eligible
-                    .iter()
-                    .find(|(d, _)| std::ptr::eq(*d, *first))
-                    .map(|(d, _)| *d)
-            }
-        }
+        self.rule(role).choose(&eligible, cursor).map(|i| all[i])
     }
 
     /// Every configured drive that is missing or below its `min_free_gb`, in drive order.
@@ -371,19 +358,32 @@ impl HostProfile {
         free_gb: &dyn Fn(&Drive) -> Option<u64>,
     ) -> BTreeMap<String, String> {
         let mut env = BTreeMap::new();
-        let list = |role: DriveRole| {
-            self.drives_for(role)
-                .iter()
-                .map(|d| d.path.trim_end_matches('/').to_owned())
-                .collect::<Vec<_>>()
-        };
-        for (key, role) in [
-            ("PLANGRAPH_BUILD_MOUNTS", DriveRole::Build),
-            ("PLANGRAPH_WORKTREE_MOUNTS", DriveRole::Worktree),
+        for (key, policy_key, role) in [
+            (
+                crate::cargo_build_target::BUILD_MOUNTS,
+                BUILD_POLICY,
+                DriveRole::Build,
+            ),
+            (
+                crate::work_disks::WORKTREE_MOUNTS,
+                WORKTREE_POLICY,
+                DriveRole::Worktree,
+            ),
         ] {
-            let mounts = list(role);
-            if !mounts.is_empty() {
-                env.insert(key.into(), mounts.join(":"));
+            let drives = self.drives_for(role);
+            if !drives.is_empty() {
+                let mounts = drives
+                    .iter()
+                    .map(|drive| drive.path.trim_end_matches('/'))
+                    .collect::<Vec<_>>()
+                    .join(":");
+                let mut policy = self.rule(role).name().to_owned();
+                for drive in drives {
+                    policy.push(':');
+                    policy.push_str(&drive.min_free_gb.to_string());
+                }
+                env.insert(key.into(), mounts);
+                env.insert(policy_key.into(), policy);
             }
         }
         let root = |role, tail: &str| {

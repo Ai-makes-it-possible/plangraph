@@ -236,3 +236,49 @@ fn every_checked_in_profile_passes_the_schema() {
         "configuration/hosts holds at least the example profile"
     );
 }
+
+#[test]
+fn generated_environment_carries_drive_policy_for_runtime_placement() {
+    let p = profile("ordered");
+    let table = [];
+    let env = p.env("/fixture/home", 0, &free(&table));
+    assert_eq!(
+        env.get("PLANGRAPH_BUILD_DRIVE_POLICY").map(String::as_str),
+        Some("ordered:50:50")
+    );
+}
+
+#[test]
+fn persisted_mount_order_and_floors_apply_to_runtime_disk_selection() {
+    use crate::{disk_runtime::DiskSpace, work_disks};
+    use std::{ffi::OsStr, path::Path};
+
+    let p = profile("ordered");
+    let env = p.env("/fixture/home", 0, &free(&[]));
+    let probe = |free_a| {
+        move |path: &Path| {
+            let free = if path == Path::new("/mnt/a") {
+                free_a
+            } else {
+                90
+            };
+            Ok(DiskSpace {
+                total: 100 << 30,
+                free: free << 30,
+            })
+        }
+    };
+    let selected = |free_a| {
+        work_disks::worktree_disk_with_policy(
+            Some(OsStr::new("/mnt/a:/mnt/b")),
+            None,
+            env.get("PLANGRAPH_BUILD_DRIVE_POLICY").map(OsStr::new),
+            probe(free_a),
+        )
+        .unwrap()
+        .unwrap()
+        .0
+    };
+    assert_eq!(selected(50), Path::new("/mnt/a/plangraph/worktrees"));
+    assert_eq!(selected(49), Path::new("/mnt/b/plangraph/worktrees"));
+}

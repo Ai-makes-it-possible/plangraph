@@ -236,3 +236,4 @@ rust/plangraph-cli/tests/ci_workflow_rules/pytest_selection.rs -> docs/TESTING.m
 rust/pg-spawnd/src/review_check_receipt*.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/native_writer_review_group_tests.rs -> docs/native-codex-writer.md
 rust/plangraph-cli/src/work_root.rs -> docs/host-tools.md
+rust/worker-core/src/host_profile/drive_policy.rs -> docs/host-tools.md

@@ -470,3 +470,11 @@ Run `plangraph work-root --outside DIRECTORY...` with the host's source and
 legacy checkout directories. It lists Git work copies outside the selected
 root, including live linked checkouts registered to repositories in the scan.
 The exit status is 1 when it finds a copy and 2 when it cannot complete the scan.
+
+The host profile at `configuration/hosts/<host-id>.toml` supplies the ordered
+`[[drives]]` list. Set each drive's `path`, `roles`, `order` and `min_free_gb`,
+and set `ssd = true` for an SSD. Under `[selection]`, set `worktree`, `build`
+and `tmp` to `ordered` to use the first eligible configured drive.
+`plangraph host-profile env` generates the mount lists and their matching
+drive policies. Pre-create the worktree and Cargo pool roots on the mounted
+filesystems before installing the generated environment.
