@@ -75,11 +75,11 @@ on main are eligible, not their second-parent commits.
 Check results are selected by completed/started (or status updated/created)
 timestamp, not API response order; equal-time conflicting results fail closed.
 
-`genconfig write --registry PATH` derives ps-hosts.json and overflow-hosts.json
+`plangraph genconfig write --registry PATH` derives ps-hosts.json and overflow-hosts.json
 under `$XDG_CONFIG_HOME/plangraph` (default `~/.config/plangraph`). Each file is
-atomically replaced; the pair is not a transaction. `genconfig check` exits 1
+atomically replaced; the pair is not a transaction. `plangraph genconfig check` exits 1
 on semantic drift, including hand edits. Both print a one-line summary.
-The installed `pg-spawnd` binary generates both projections. For a rejected
+The native command generates both projections. For a rejected
 registry field, the command prints its path and bounded value on one error
 line before writing either projection. Release installation uses the same
 generator and includes the diagnostic in its failure log.
@@ -99,7 +99,7 @@ sets `remote_placement: true`; the default is off and the host refuses with
 "remote placement closed". The generated overflow
 projection retains `floor_mb` from the registry for status consumers.
 `host-sync --install-release` regenerates both projections from `hosts.json`,
-including when its binaries are already current. Use `genconfig write` to
+including when its binaries are already current. Use `plangraph genconfig write` to
 apply a registry edit between installs. See
 [post-merge verification](host-tools.md#three-host-writer-and-review-rollout).
 
