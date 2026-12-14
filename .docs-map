@@ -275,3 +275,4 @@ rust/worker-core/tests/pilot_preflight.rs -> docs/plan/rtp1-live-run.md
 rust/worker-core/tests/pilot_preflight.rs -> docs/setup.md
 rust/worker-core/src/remote_steps_env.rs -> docs/operations/spawner-check-role.md
 rust/pg-spawnd/src/review_silence*.rs -> docs/spawner-seats.md
+rust/pg-spawnd/src/uv_guard*.rs -> docs/spawner-sessions.md
