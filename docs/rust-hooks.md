@@ -280,6 +280,15 @@ The scanner reports an unreadable credential by basename on stderr and
 continues matching readable files. Use zero for the initial scan or after
 transcript rotation.
 
+## Agent implementer route guard
+
+`pg-hook agent-writer-route` runs on `PreToolUse` for `Agent` in this
+checkout. An implementer role header requires a `Route-Run: <run-id>` line
+in the opening paragraph. The hook reads that run from the spawner state
+directory and admits the prompt when the implement route recorded a no-leg
+refusal. A missing or ineligible record produces an exit-2 diagnostic.
+The registration blocks when the hook binary is unavailable.
+
 ## Session credential read guard
 
 The project Claude settings register `pg-hook secret-read` as a blocking

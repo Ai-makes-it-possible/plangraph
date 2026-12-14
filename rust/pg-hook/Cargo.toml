@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+pg-worker-core = { path = "../worker-core" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 globset = "0.4"
 regex = "1"
