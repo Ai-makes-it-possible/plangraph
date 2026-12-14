@@ -23,7 +23,10 @@ fn execute(args: &[String]) -> Result<bool, String> {
             let kind = CheckoutKind::parse(kind).ok_or(USAGE)?;
             let root = work_disks::prepare_project_root(&selected()?, project, kind)
                 .map_err(|error| error.to_string())?;
-            println!("{}", root.display());
+            println!(
+                "{}",
+                pg_worker_core::workspace_launch::git_worktree_path(&root).display()
+            );
             Ok(false)
         }
         ["--outside", dirs @ ..] if !dirs.is_empty() => {

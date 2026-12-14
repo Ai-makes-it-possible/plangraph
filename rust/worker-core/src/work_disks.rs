@@ -13,6 +13,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod inventory;
+#[cfg(windows)]
+mod windows;
+pub use inventory::outside_work_root;
+
 pub const WORKTREE_MOUNTS: &str = "PLANGRAPH_WORKTREE_MOUNTS";
 pub const MIN_FREE_BYTES: u64 = 5 << 30;
 
@@ -90,11 +95,14 @@ pub fn worktree_root(mount: &Path) -> PathBuf {
     mount.join("plangraph/worktrees")
 }
 
-/// Worktree roots corresponding to every configured mount, including offline mounts.
+/// Worktree roots corresponding to the configured mount list.
 pub fn configured_roots() -> impl Iterator<Item = PathBuf> {
-    configured_mounts()
-        .into_iter()
-        .map(|mount| worktree_root(&mount))
+    let mounts = configured_mounts().into_iter();
+    #[cfg(windows)]
+    let roots = mounts.filter_map(|mount| windows::checked_root(&mount).ok());
+    #[cfg(not(windows))]
+    let roots = mounts.map(|mount| worktree_root(&mount));
+    roots
 }
 
 pub fn configured_mounts() -> Vec<PathBuf> {
@@ -196,23 +204,52 @@ pub fn mounted_space_before(
     crate::disk_runtime::disk_space(&root)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub fn mounted_space_before(
+    mount: &Path,
+    deadline: Option<std::time::Instant>,
+    _: Option<&OsStr>,
+) -> io::Result<DiskSpace> {
+    if deadline.is_some_and(|end| std::time::Instant::now() >= end) {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "work mount deadline",
+        ));
+    }
+    let root = windows::checked_root(mount)?;
+    crate::disk_runtime::disk_space(&root)
+}
+
+#[cfg(not(any(unix, windows)))]
 pub fn mounted_space_before(
     _: &Path,
     _: Option<std::time::Instant>,
     _: Option<&OsStr>,
 ) -> io::Result<DiskSpace> {
-    Err(io::Error::other("configured work mounts require Unix"))
+    Err(io::Error::other(
+        "configured work mounts are unavailable on this platform",
+    ))
 }
 
-/// Return the worktree root on the largest eligible disk.
+/// Return the worktree root selected by the host's configured drive policy.
 pub fn worktree_disk() -> io::Result<Option<(PathBuf, DiskSpace)>> {
-    worktree_disk_with_policy(
+    let selected = worktree_disk_with_policy(
         env::var_os(WORKTREE_MOUNTS).as_deref(),
         env::var_os("PLANGRAPH_DISK_MIN_FREE_PERCENT").as_deref(),
         env::var_os(WORKTREE_POLICY).as_deref(),
         mounted_space,
-    )
+    )?;
+    #[cfg(windows)]
+    let selected = selected
+        .map(|(root, space)| -> io::Result<_> {
+            let mount = root
+                .ancestors()
+                .nth(2)
+                .ok_or_else(|| io::Error::other("work drive path unavailable"))?;
+            Ok((windows::checked_root(mount)?, space))
+        })
+        .transpose()?;
+    Ok(selected)
 }
 
 /// Resolve a mount list and percentage from host configuration using the supplied disk probe.
@@ -345,48 +382,7 @@ pub fn checkout_tempdir(
     let mut builder = tempfile::Builder::new();
     builder.prefix(prefix);
     match repository_directory(repo, kind)? {
-        Some(root) => builder.tempdir_in(root),
+        Some(root) => builder.tempdir_in(crate::workspace_launch::git_worktree_path(&root)),
         None => builder.tempdir(),
     }
-}
-
-/// Inventory clones and linked worktrees reachable from explicit scan directories.
-/// The scan follows neither directory symlinks nor Git administrative directories.
-pub fn outside_work_root(root: &Path, scan: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
-    use std::{collections::BTreeSet, fs};
-    let root = root.canonicalize()?;
-    let mut pending: Vec<_> = scan
-        .iter()
-        .map(|path| path.canonicalize())
-        .collect::<io::Result<_>>()?;
-    let mut visited = BTreeSet::new();
-    let mut outside = BTreeSet::new();
-    while let Some(path) = pending.pop() {
-        if !visited.insert(path.clone()) {
-            continue;
-        }
-        if path
-            .join(".git")
-            .symlink_metadata()
-            .is_ok_and(|meta| meta.is_file() || meta.is_dir())
-        {
-            for worktree in crate::merged_sweep::inventory(&path)? {
-                match Path::new(&worktree.path).canonicalize() {
-                    Ok(tree) if !tree.starts_with(&root) => {
-                        outside.insert(tree);
-                    }
-                    Ok(_) => {}
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(error),
-                }
-            }
-        }
-        for entry in fs::read_dir(&path)? {
-            let entry = entry?;
-            if entry.file_name() != ".git" && entry.file_type()?.is_dir() {
-                pending.push(entry.path());
-            }
-        }
-    }
-    Ok(outside.into_iter().collect())
 }

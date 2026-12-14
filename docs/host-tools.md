@@ -537,3 +537,8 @@ A native Windows host profile uses fixed drive roots such as `D:/` in
 `[[drives]]`. Generated worktree mount lists use semicolons and retain the
 configured drive order. Profile generation selects the initial Cargo target
 and supplies `TEMP` and `TMP` for the selected temporary drive.
+
+For a native Windows work root, prepare `plangraph/worktrees` on each
+eligible fixed drive. The resolver checks that the volume is writable and
+the checkout root stays on that drive. `plangraph work-root` prints a path
+in the native spelling accepted by Git.
