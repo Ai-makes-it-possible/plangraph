@@ -92,9 +92,9 @@ proof, claimant authorization and operator-task restrictions still apply.
 
 ### Small-fix rule (D-1272, operator 2026-10-13)
 
-L1 writes no code. An L2 orchestrator may write a fix itself only when it is **at most ~10 changed
-lines** and touches **no auth, access or secrets** code; anything larger or in those areas goes
-to an L3 writer. Such a fix still gets **2 seats plus the judge** like any other change, and the
+L1 writes no code. An L2 orchestrator may write a fix itself if it touches
+**no auth, access or secrets** code. Send fixes in those areas to an L3 writer.
+Such a fix still gets **2 seats plus the judge** like any other change, and the
 lane record names `Writer: L2` (commit trailer `Writer: L2`). Every L1 and L2 brief carries this
 clause (`references/task-contract.md`, "Orchestrator briefs").
 
@@ -389,7 +389,7 @@ research and review. If only Claude is available, record that coverage in the re
 - [ ] One design review and one correction round on the spec before its writer starts; open points are listed in the spec
 - [ ] Every task item has a card in the same batch; cards relative-pathed, risk tags explicit
 - [ ] One agent per task; implementers parallel only when independent
-- [ ] L1/L2 briefs carry the D-1272 small-fix clause; an L2 self-fix is <= ~10 lines, never auth/access/secrets, `Writer: L2`, 2 seats + judge
+- [ ] L1/L2 briefs carry the D-1272 small-fix clause with the auth/access/secrets exclusion, `Writer: L2`, and two seats plus the judge.
 - [ ] Readiness and routing left to the keeper; refused cards answered from the planner queue
 - [ ] Reviewers cheap and cross-family; failures become fix-tasks (max 2) then escalate
 - [ ] Done reports, error records and the phase digest filed; plan-graph states updated

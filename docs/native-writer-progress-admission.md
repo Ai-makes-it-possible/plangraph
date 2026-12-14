@@ -84,8 +84,8 @@ item for item text. They define slices under that parent item and close the PR
 unmerged. The replan job runs the strongest available planning leg in a
 disposable worktree and supplies the item text, counted files, confirmed
 findings and recorded failing-check counts. The planner groups files by failing
-area, targets about 1,500 changed lines per slice and identifies shared test
-selection, execution or setup changes for their own slices. The job rejects a
+area and puts shared test selection, execution or setup changes in their own
+slices. The job rejects a
 plan with missing or duplicated files or a shared test path mixed into another
 slice. Lockfiles and generated files are excluded. An invalid response leaves
 the job pending. Saved steps let retries skip completed work.

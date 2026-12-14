@@ -7,8 +7,7 @@
   environment from `skills/batch-writer/SKILL.md` step 4. Run authorized tests for
   touched crates in the shared cargo target. The full suite is the pipeline's job.
 - Check each regression's `Class-Search:` with `pg-policy --class-search FIX_SHA`.
-- Require split review for an assigned part or a head over about 400 changed lines
-  or 12 files. Use `VERDICT: PASS` for a clear merge
+- Use the spawner's part assignments when it splits a review. Use `VERDICT: PASS` for a clear merge
   delta when the prompt asks for it, and `VERDICT: REQUEST_CHANGES` when blocked.
 - The driver sends missing evidence to the writer, who reports a BLOCKED line when
   the orchestrator owns the evidence. Follow the train rule for any open MED follow-up.

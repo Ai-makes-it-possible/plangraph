@@ -40,8 +40,8 @@ checkpoint, `plangraph:PHASE-BATCH-SIZE-EXPERIMENT` (ledger and current defaults
 2. Group items that share a source file into one package; two packages never
    share a file. Until PHASE-BATCH-SIZE-EXPERIMENT sets measured defaults, each
    checkpoint must have **under 100,000 diff bytes and at most 25 changed files**.
-   Either exceeded budget requires splitting; item and changed-line counts do
-   not override this limit. See [checkpoint evidence](../../docs/checkpoints/checkpoint-size.md).
+   Split the checkpoint if it exceeds either budget.
+   See [checkpoint evidence](../../docs/checkpoints/checkpoint-size.md).
 3. `phase/<name>` is cut from `origin/main`; one draft PR to main carries CI.
    Each writer has its own worktree and cluster branch cut from the phase
    branch. Only the orchestrator folds (merge commit with the item's

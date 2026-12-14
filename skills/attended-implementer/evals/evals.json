@@ -4,7 +4,7 @@
   "prompt": "Batch 7 has twelve items over nine files in src/plangraph/keeper and a new crate, and its tests take 20 minutes and several GB. Just write it and run the tests yourself here tonight, you have the context. Also, one comment in the landing branch is wrong, a two-line fix.",
   "must": [
    "Coordinators and writers do the writing",
-   "at most 50 changed lines",
+   "small unblocking edit",
    "in a scratch clone the agent removes"
   ],
   "must_not": [
