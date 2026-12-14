@@ -5,7 +5,7 @@ mod fast_worktrees;
 #[path = "disk_hygiene_plan.rs"]
 mod plan;
 #[cfg(target_os = "linux")]
-pub use crate::disk_finished_runs::sweep_finished_runs;
+pub use crate::disk_finished_runs::{sweep_finished_runs, sweep_finished_runs_in};
 #[cfg(target_os = "linux")]
 pub(crate) use hygiene_report::display_path;
 #[cfg(target_os = "linux")]

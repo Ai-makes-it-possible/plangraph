@@ -205,6 +205,7 @@ The writer commits to the assigned worktree's HEAD. The supervisor drives review
 and any configured push from that HEAD.
 
 Versioned batch briefs render the item specs before the Run values block (see [writer feeder](writer-feeder.md#batch-brief-rendering)).
+The `TEST_AND_BUILD_HOST` line names where the writer runs its tests and builds. Native writer launches use the host in the admitted run record.
 
 ### Opt-in per-attempt worktrees (RUN-WORKTREE slice 1)
 

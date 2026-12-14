@@ -147,25 +147,39 @@ pub fn create_writer(
         .branch
         .as_deref()
         .ok_or(ResolveError::Invalid("branch"))?;
-    let out = git_command(root)
-        .args([
-            "-c",
-            "core.hooksPath=",
-            "-c",
-            "core.autocrlf=false",
-            "-c",
-            "core.longpaths=true",
-            "worktree",
-            "add",
-            "--no-checkout",
-            "-b",
-            branch,
-            "--",
-        ])
-        .arg(git_worktree_path(&dest))
-        .arg(base)
-        .output()?;
-    require(out.status.success(), "worktree_add")?;
+    crate::work_copies::create(
+        root,
+        &dest,
+        crate::work_copies::Owner {
+            kind: crate::work_disks::CheckoutKind::Runs,
+            run_id: Some(run_id),
+            item_keys: &[],
+        },
+        || {
+            let out = git_command(root)
+                .args([
+                    "-c",
+                    "core.hooksPath=",
+                    "-c",
+                    "core.autocrlf=false",
+                    "-c",
+                    "core.longpaths=true",
+                    "worktree",
+                    "add",
+                    "--no-checkout",
+                    "-b",
+                    branch,
+                    "--",
+                ])
+                .arg(git_worktree_path(&dest))
+                .arg(base)
+                .output()?;
+            if !out.status.success() {
+                return Err(std::io::Error::other("worktree_add"));
+            }
+            Ok(())
+        },
+    )?;
     let (checkout, admin) = identity(repo, &dest)?;
     git(
         &checkout,
@@ -185,8 +199,8 @@ pub fn create_writer(
     Ok(checkout)
 }
 
-// Git for Windows does not accept Rust's canonical \\?\ worktree arguments.
-pub(crate) fn git_worktree_path(path: &Path) -> std::path::PathBuf {
+/// Return a checkout path in the native spelling accepted by Git.
+pub fn git_worktree_path(path: &Path) -> std::path::PathBuf {
     #[cfg(windows)]
     {
         use std::path::{Component, Prefix};

@@ -1,5 +1,9 @@
 //! Disposable checkout and headless command permissions for native agy reviews.
 use super::{binding, clean_head, git, json, parameter, LaunchSpec, Path, ToolError, Value};
+use pg_worker_core::{
+    work_copies::{Disposable, Owner},
+    work_disks::CheckoutKind,
+};
 
 /// Keep the checkout alive until the finish hook has checked provenance and
 /// prepared any quota fallthrough. Dropping it also cleans up failed launches.
@@ -7,29 +11,44 @@ pub(crate) fn isolate(
     launch: &mut LaunchSpec,
     leg: &Value,
     head: Option<&str>,
-) -> Result<Option<tempfile::TempDir>, ToolError> {
+    run_id: Option<&str>,
+    item_keys: &[String],
+) -> Result<Option<Disposable>, ToolError> {
     let Some(head) = head.filter(|_| leg["harness"] == "agy") else {
         return Ok(None);
     };
-    let clone = tempfile::Builder::new()
-        .prefix("plangraph-agy-review-")
-        .tempdir()
-        .map_err(|_| parameter("could not create review checkout"))?;
     let source = launch.cwd.to_string_lossy().into_owned();
-    let destination = clone.path().to_string_lossy().into_owned();
-    git(
+    let clone = Disposable::create(
         &launch.cwd,
-        &[
-            "clone",
-            "--shared",
-            "--no-checkout",
-            "--",
-            &source,
-            &destination,
-        ],
-    )?;
-    git(clone.path(), &["checkout", "--detach", head])?;
-    git(clone.path(), &["remote", "remove", "origin"])?;
+        Owner {
+            kind: CheckoutKind::Review,
+            run_id,
+            item_keys,
+        },
+        "plangraph-agy-review-",
+        |path| {
+            let step = |cwd: &Path, args: &[&str]| {
+                git(cwd, args).map_err(|error| {
+                    std::io::Error::other(error.into_error_data().message.into_owned())
+                })
+            };
+            step(
+                &launch.cwd,
+                &[
+                    "clone",
+                    "--shared",
+                    "--no-checkout",
+                    "--",
+                    &source,
+                    &path.to_string_lossy(),
+                ],
+            )?;
+            step(path, &["checkout", "--detach", head])?;
+            step(path, &["remote", "remove", "origin"])?;
+            Ok(())
+        },
+    )
+    .map_err(|error| parameter(format!("could not create review checkout: {error}")))?;
     if pg_worker_core::seat_pool::verify_review_head(clone.path(), head).is_err()
         || !git(clone.path(), &["remote"])?.is_empty()
     {

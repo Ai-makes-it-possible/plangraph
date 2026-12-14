@@ -216,7 +216,18 @@ impl Runs {
             review.apply(&mut base);
         }
         let pre_isolate_cwd = launch.cwd.clone();
-        let checkout = crate::cli_review::isolate(&mut launch, leg, base["head_sha"].as_str())?;
+        let item_keys: Vec<_> = args["card"]["item_key"]
+            .as_str()
+            .map(str::to_owned)
+            .into_iter()
+            .collect();
+        let checkout = crate::cli_review::isolate(
+            &mut launch,
+            leg,
+            base["head_sha"].as_str(),
+            Some(run_id),
+            &item_keys,
+        )?;
         if checkout.is_some() {
             base["review_checkout"] = json!(launch.cwd);
         }
@@ -232,7 +243,9 @@ impl Runs {
                 requested,
                 previous: None,
                 head: base["head_sha"].as_str(),
-                checkout: checkout.as_ref().map(tempfile::TempDir::path),
+                checkout: checkout
+                    .as_ref()
+                    .map(pg_worker_core::work_copies::Disposable::path),
                 dry_run: dry,
             }
             .admit()?;

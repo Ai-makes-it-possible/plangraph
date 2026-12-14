@@ -163,11 +163,16 @@ pub fn fast_check_stamp(repo: &Path, head: &str) -> Result<PathBuf, GitError> {
 
 /// Locate the shared directory for fast-check receipts and disposable worktrees.
 pub fn fast_check_state_dir(repo: &Path) -> Result<PathBuf, GitError> {
+    Ok(repository_state_dir(repo)?.join("fast-checks"))
+}
+
+/// Resolve the shared state owned by this repository's Git administration directory.
+pub(crate) fn repository_state_dir(repo: &Path) -> Result<PathBuf, GitError> {
     git(
         repo,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )
-    .map(|common| Path::new(&common).join("plangraph-state/fast-checks"))
+    .map(|common| Path::new(&common).join("plangraph-state"))
 }
 
 /// Create a worktree at `dest` for `id`, on a new branch starting at `base_sha`.
@@ -181,18 +186,30 @@ pub fn create(
     let _creation = mutation_lock(repo)?;
     let dest_s = dest.to_string_lossy();
     // `--`: nothing after it can be taken for an option.
-    git(
+    crate::work_copies::create(
         repo,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "-b",
-            &id.branch(),
-            "--",
-            &dest_s,
-            base_sha,
-        ],
+        dest,
+        crate::work_copies::Owner {
+            kind: crate::work_disks::CheckoutKind::Runs,
+            run_id: None,
+            item_keys: std::slice::from_ref(&id.card),
+        },
+        || {
+            git(
+                repo,
+                &[
+                    "worktree",
+                    "add",
+                    "-q",
+                    "-b",
+                    &id.branch(),
+                    "--",
+                    &dest_s,
+                    base_sha,
+                ],
+            )
+            .map_err(std::io::Error::other)
+        },
     )?;
     Ok(AttemptWorktree {
         id: id.clone(),
@@ -206,19 +223,21 @@ pub fn remove(repo: &Path, path: &Path) -> Result<(), GitError> {
     let _lock = mutation_lock(repo)?;
     crate::cleanup_policy::Policy::load()?.check(path, Some(repo))?;
     disk::remove_legacy_target(path)?;
-    crate::cleanup_policy::remove(path, Some(repo), None, "attempt-worktree", || {
-        git(
-            repo,
-            &[
-                "worktree",
-                "remove",
-                "--force",
-                "--",
-                &path.to_string_lossy(),
-            ],
-        )
-        .map(drop)
-        .map_err(std::io::Error::other)
+    crate::work_copies::remove(path, || {
+        crate::cleanup_policy::remove(path, Some(repo), None, "attempt-worktree", || {
+            git(
+                repo,
+                &[
+                    "worktree",
+                    "remove",
+                    "--force",
+                    "--",
+                    &path.to_string_lossy(),
+                ],
+            )
+            .map(drop)
+            .map_err(std::io::Error::other)
+        })
     })?;
     Ok(())
 }

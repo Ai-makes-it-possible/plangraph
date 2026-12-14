@@ -58,6 +58,7 @@ rust/pg-spawnd/src/native_writer_round.rs -> docs/native-writer-progress-admissi
 rust/pg-spawnd/src/native_writer_ledger_tests.rs -> docs/native-writer-progress-admission.md
 rust/pg-spawnd/src/round_replan* -> docs/native-writer-progress-admission.md
 rust/pg-spawnd/src/native_writer_cargo.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/native_writer_worktree.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/head_gate*.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/external_run_gate_tests.rs -> docs/operations/spawner-prompt-rules.md
 rust/pg-spawnd/src/native_writer_test_driver.rs -> docs/native-codex-writer.md
@@ -242,6 +243,16 @@ rust/plangraph-cli/tests/baseline_test_replay.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/ci_workflow_rules/pytest_selection.rs -> docs/TESTING.md
 rust/pg-spawnd/src/review_check_receipt*.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/native_writer_review_group_tests.rs -> docs/native-codex-writer.md
+rust/plangraph-cli/src/work_root.rs -> docs/host-tools.md
+rust/worker-core/src/host_profile/drive_policy.rs -> docs/host-tools.md
+rust/worker-core/src/disk_growth.rs -> docs/host-tools.md
+rust/worker-core/src/disk_watermark_tests.rs -> docs/host-tools.md
+rust/worker-core/src/cleanup_policy_owner_tests.rs -> docs/host-tools.md
+rust/plangraph-cli/tests/site_host_run/work_root.rs -> docs/site-config.md
+rust/worker-core/src/disk_runtime_windows.rs -> docs/host-tools.md
+rust/worker-core/src/work_disks/windows.rs -> docs/host-tools.md
+rust/worker-core/src/work_disks/inventory.rs -> docs/host-tools.md
+rust/worker-core/src/host_profile/environment.rs -> docs/host-tools.md
 rust/worker-core/src/orphan_keepalives/** -> docs/stall-watchdog.md
 rust/og-memory/** -> docs/og-memory-contract.md
 rust/worker-core/src/host_link/omnigraph.rs -> docs/omnigraph/operations.md
@@ -251,3 +262,7 @@ rust/plangraph-cli/src/bootstrap_memory_copy.rs -> deploy/README.md
 rust/plangraph-cli/tests/bootstrap_omnigraph.rs -> deploy/README.md
 rust/plangraph-cli/src/skill_fit.rs -> docs/general-skills.md
 rust/plangraph-cli/tests/skill_fit.rs -> docs/general-skills.md
+rust/worker-core/src/work_copies.rs -> docs/host-tools.md
+rust/worker-core/src/work_copies/** -> docs/host-tools.md
+rust/worker-core/src/work_copies_tests.rs -> docs/host-tools.md
+rust/worker-core/src/work_disks/placement.rs -> docs/host-tools.md

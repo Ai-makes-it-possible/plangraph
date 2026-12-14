@@ -8,6 +8,12 @@
 [scrub]
 
 [[scrub.allow_value]]
+path = "rust/worker-core/Cargo.toml"
+rule = "high-entropy"
+value_sha256 = "bb3b3d7638b28268a58bc889b43bceccab8873e479c262f6e537857c30751760"
+why = "Public Windows SDK feature for worker-core process APIs"
+
+[[scrub.allow_value]]
 path = "rust/worker-core/src/host_command.rs"
 rule = "ipv6"
 value_sha256 = "eff8e7ca506627fe15dda5e0e512fcaad70b6d520f37cc76597fdb4f2d83a1a3"

@@ -79,12 +79,26 @@ impl<R: CommandRunner> ShellSteps<R> {
         let prune = argv(&["git", "worktree", "prune"]);
         self.runner.run(&repo, &prune)?;
         let add = argv(&["git", "worktree", "add", "-b", &branch, &dir, base]);
-        if let Err(err) = self.runner.run(&repo, &add) {
+        let create = pg_worker_core::work_copies::create(
+            &repo,
+            &self.config.worktree_dir,
+            pg_worker_core::work_copies::Owner {
+                kind: pg_worker_core::work_disks::CheckoutKind::Runs,
+                run_id: None,
+                item_keys: &[],
+            },
+            || self.runner.run(&repo, &add).map_err(std::io::Error::other),
+        );
+        if let Err(err) = create {
             // Cleanup is best effort; the add error is the one to report.
-            let _ = self.runner.run(
-                &repo,
-                &argv(&["git", "worktree", "remove", "--force", &dir]),
-            );
+            let _ = pg_worker_core::work_copies::remove(&self.config.worktree_dir, || {
+                self.runner
+                    .run(
+                        &repo,
+                        &argv(&["git", "worktree", "remove", "--force", &dir]),
+                    )
+                    .map_err(std::io::Error::other)
+            });
             let _ = self.runner.run(&repo, &prune);
             let at = self.runner.run(
                 &repo,
@@ -95,7 +109,7 @@ impl<R: CommandRunner> ShellSteps<R> {
                     .runner
                     .run(&repo, &argv(&["git", "branch", "-D", &branch]));
             }
-            return Err(err);
+            return Err(err.to_string());
         }
         Ok(Worktree { worktree: dir })
     }

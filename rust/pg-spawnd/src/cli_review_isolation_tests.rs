@@ -182,7 +182,7 @@ fn cli_completion_refuses_mutated_seats_without_a_diff_binding() {
             .ok()
             .flatten()
             .unwrap();
-        let checkout = isolate(&mut launch, &leg, Some(&head))
+        let checkout = isolate(&mut launch, &leg, Some(&head), None, &[])
             .ok()
             .flatten()
             .unwrap();
@@ -286,9 +286,15 @@ fn agy_review_commands_run_in_remote_free_clone_at_stamped_detached_head() {
         .map(|review| review.head),
         Some(detached.clone())
     );
-    let checkout = isolate(&mut launch, &json!({"harness":"agy"}), Some(&detached))
-        .ok()
-        .unwrap();
+    let checkout = isolate(
+        &mut launch,
+        &json!({"harness":"agy"}),
+        Some(&detached),
+        None,
+        &[],
+    )
+    .ok()
+    .unwrap();
     assert_ne!(launch.cwd, repo.path());
     assert_eq!(
         git(&launch.cwd, &["rev-parse", "HEAD"]).ok().unwrap(),

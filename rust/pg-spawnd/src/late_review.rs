@@ -72,7 +72,7 @@ pub(crate) fn recover(state: &Path, pending: &Path, head: &str) -> Result<Option
     let record = match read_run(state, &request) {
         Ok(record) => record,
         Err(_) => {
-            discard(pending, &request)?;
+            discard(state, pending, &request)?;
             return Ok(None);
         }
     };
@@ -178,24 +178,35 @@ fn finish_pending(
     if let (Some(result), Some(ready)) = (&result, ready) {
         save_pending(ready, result)?;
     }
-    discard(pending, request)?;
+    discard(state, pending, request)?;
     Ok(result)
 }
 
-fn discard(pending: &Path, request: &Value) -> Result<(), String> {
+fn discard(state: &Path, pending: &Path, request: &Value) -> Result<(), String> {
     remove(pending)?;
-    clean_checkout(pending, request);
+    clean_checkout(state, pending, request);
     Ok(())
 }
 
-fn clean_checkout(pending: &Path, request: &Value) {
+/// Retire the receipt-owned checkout through the shared cleanup policy and journal.
+fn clean_checkout(state: &Path, pending: &Path, request: &Value) {
     if let Some(checkout) = request["checkout"].as_str().map(Path::new).filter(|p| {
         p.parent() == pending.parent()
             && p.file_name()
                 .and_then(|name| name.to_str())
                 .is_some_and(|n| n.starts_with("checkout-"))
     }) {
-        let _ = fs::remove_dir_all(checkout);
+        let owner = request["repo"]
+            .as_str()
+            .map(Path::new)
+            .filter(|path| path.is_absolute());
+        let _ = pg_worker_core::cleanup_policy::remove(
+            checkout,
+            owner,
+            Some(state),
+            "late-review-checkout",
+            || fs::remove_dir_all(checkout),
+        );
     }
 }
 
@@ -233,7 +244,7 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
             let record = match read_run(state, &request) {
                 Ok(record) => record,
                 Err(error) => {
-                    discard(pending, &request)?;
+                    discard(state, pending, &request)?;
                     return Err(error);
                 }
             };
@@ -345,6 +356,11 @@ mod tests {
             }
             assert!(!pending.exists());
             assert!(!checkout.exists());
+            let journal = fs::read_to_string(dir.path().join("cleanup.ndjson")).unwrap();
+            let completed: Value = serde_json::from_str(journal.lines().last().unwrap()).unwrap();
+            assert_eq!(completed["event"], "removed");
+            assert_eq!(completed["rule"], "late-review-checkout");
+            assert_eq!(completed["path"].as_str(), checkout.to_str());
             assert!(!pending.with_extension("txt").exists());
             assert!(!pending.with_extension("ready.json").exists());
             assert!(recover(dir.path(), &pending, "abc").unwrap().is_none());
