@@ -301,13 +301,10 @@ fn rebuild(
         base: main.tip.clone(),
         name: name.clone(),
         parts,
-        accept: accept::AcceptGate::new(
+        accept: accept::AcceptGate::configured(
             request.accept_dir.clone(),
-            request
-                .single_seat
-                .as_deref()
-                .unwrap_or(accept::DEFAULT_SINGLE_SEAT),
-        ),
+            request.single_seat.as_deref(),
+        )?,
         attributes: request.attributes.clone(),
         cap: None,
         out: request.out.clone(),

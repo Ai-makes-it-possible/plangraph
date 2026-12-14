@@ -468,6 +468,10 @@ A worker card claimed against an accepted landing-train part receives the train 
 
 Review seats per leg are bounded by `route_policy.json` `review_seat_admission`; the review route carries it as `seat_admission` and the native spawner queues seats beyond the bound: [seat admission](checkpoints/LE-SEAT-BURST-DRAINS-SMART-REVIEW-LEG.md).
 
+The same policy file carries `_train_part_single_seat` for the landing gate.
+It names single seats that can admit a part, along with any family, effort,
+decision, or expiry requirements. [Train part single-seat rules](SPAWNER.md#train-part-single-seat-rules)
+
 ## Planner pack order
 
 `planner.context_pack` puts the card and files first and the check-output tail last, so a

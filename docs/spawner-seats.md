@@ -79,8 +79,17 @@ fails verification before any checkout operation.
 Run `plangraph review inspect-run STATE RUN_ID` with the spawner state directory
 and a completed review run ID. It reads `runs/RUN_ID/record.json` and its saved
 `live.log`, then prints the chosen leg, harness, verdict, and finding lines as JSON.
+GPT reviews carry a `reviewer` field with the observed model ID or `codex` when
+the serving model is unknown. The route leg ID remains available for replay.
 Run the reader against an archived state directory to inspect a historical seat
 without contacting its provider.
+
+`plangraph review` books terminal seats that return no verdict in
+`no_verdict.jsonl` under the review state directory. Two distinct runs with the
+same normalized cause within 30 minutes form an incident. `alerts.jsonl` holds
+the current incidents, and one booking can announce several new incidents.
+`alert_announcements.jsonl` retains the announced seat pairs when late bookings
+move the incident boundaries or temporarily remove an incident.
 
 The reader handles rendered Claude, AGY, OpenCode, and Codex session output.
 Broken AGY progress frames can be skipped. The final result must still parse.

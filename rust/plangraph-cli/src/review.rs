@@ -16,6 +16,8 @@ use std::process::Command;
 
 #[path = "review_seat_completion.rs"]
 mod completion;
+#[path = "review_no_verdict.rs"]
+mod no_verdict;
 #[path = "review_outcome.rs"]
 mod outcome;
 #[path = "review_part_report.rs"]
@@ -52,6 +54,7 @@ pub struct SeatOutcome {
     pub reason: Option<String>,
     pub exit_code: i64,
     pub leg: String,
+    pub reviewer: Option<String>,
     pub family: String,
     pub harness: String,
     pub files_read: Option<String>,
@@ -426,6 +429,11 @@ fn spawn_one_seat(
                 &record,
                 run_dir.as_deref(),
             );
+            if !args.dry_run {
+                if let Some(state) = state_dir {
+                    no_verdict::book(state, &seat, &record);
+                }
+            }
             if !args.dry_run && seat.verdict == Some(SeatVerdict::Pending) {
                 let state = state_dir.ok_or("review state directory unavailable")?;
                 let (path, expected_end) =
@@ -485,8 +493,12 @@ pub fn format_approval(
     ];
     for s in outcomes {
         let v_str = s.verdict.map(SeatVerdict::as_str).unwrap_or("MISSING");
+        let reviewer = s
+            .reviewer
+            .as_deref()
+            .map_or_else(String::new, |name| format!(" reviewer={name}"));
         lines.push(format!(
-            "SEAT {}/{} run={} status={} exit={} leg={} family={} verdict={} test_gaming={} harness={} files_read={:?} paths={}",
+            "SEAT {}/{} run={} status={} exit={} leg={} family={} verdict={} test_gaming={} harness={} files_read={:?} paths={}{reviewer}",
             s.index,
             s.total,
             s.run_id,

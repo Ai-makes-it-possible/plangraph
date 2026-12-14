@@ -50,9 +50,13 @@ recomputed), `--open`, `--freeze` and `--result`.
 Pass `build --accept-dir DIR` the launcher's review answers. The build requires a completed
 `VERDICT: ACCEPT` with `FILES READ:` and one full `HEAD:` for each receipt. A run belongs to exactly
 one answer across the directory, including answers on older heads. Unreadable answers refuse the
-check. The default single-seat leg is Hydrogen. Use `--single-seat LEGS` with an approved list of
-exact leg IDs to override it. The two required OpenCode legs can qualify together on distinct runs
-at the same head. The build prints one line per part with its review run and answer filename.
+check. Single seats use the [train part rules](SPAWNER.md#train-part-single-seat-rules) in the
+review route policy. Set `PLANGRAPH_ROUTE_POLICY` to load a replacement policy at runtime.
+A missing file or entry triggers a logged fallback to the legacy Hydrogen leg. Use
+`--single-seat LEGS` with an approved list of exact leg IDs to override the policy.
+The two required OpenCode legs can qualify together on distinct runs at the
+same head. The manifest's `review_rules` maps each merged part's PR number to its
+admitting entry. The build prints each review run and answer filename.
 
 To combine waiting trains, pass `build --combine MANIFESTS.json` with a JSON array of their manifests
 and `--parts` with the current READY selection. The selection must match the union of source parts,

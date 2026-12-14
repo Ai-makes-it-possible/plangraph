@@ -151,6 +151,9 @@ pub struct Manifest {
     pub base: String,
     /// Parts in stack order.
     pub parts: Vec<Part>,
+    /// Review rule used for each merged part, indexed by pull request number.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub review_rules: BTreeMap<u64, String>,
     /// (child pr, parent pr) edges among the parts.
     pub graph: Vec<(u64, u64)>,
     /// Every READY head left out, with its reason.

@@ -1,5 +1,5 @@
 //! Bind a train part to a counted review answer and a uniquely owned launcher run.
-use super::train::PartIn;
+use super::{accept_policy::SingleSeats, train::PartIn};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ const MAX_ANSWER_BYTES: u64 = 1024 * 1024;
 #[derive(Clone, Debug)]
 pub struct AcceptGate {
     dir: PathBuf,
-    single_seat: Vec<String>,
+    single_seat: SingleSeats,
 }
 
 impl AcceptGate {
@@ -23,20 +23,24 @@ impl AcceptGate {
     pub fn new(dir: PathBuf, single_seat: &str) -> Self {
         Self {
             dir,
-            single_seat: single_seat
-                .split(',')
-                .map(|entry| entry.trim().to_ascii_lowercase())
-                .filter(|entry| !entry.is_empty())
-                .collect(),
+            single_seat: SingleSeats::exact(single_seat, "override"),
+        }
+    }
+
+    /// Use the route policy unless an operator supplies explicit single-seat legs.
+    pub(crate) fn configured(dir: PathBuf, seats: Option<&str>) -> Result<Self, String> {
+        match seats {
+            Some(seats) => Ok(Self::new(dir, seats)),
+            None => Ok(Self {
+                dir,
+                single_seat: SingleSeats::configured()?,
+            }),
         }
     }
 
     /// Identify the effective acceptance rule independently of the answer directory.
     pub(crate) fn policy_key(&self) -> String {
-        let mut single = self.single_seat.clone();
-        single.sort_unstable();
-        single.dedup();
-        format!("{REQUIRED_LEGS:?} {single:?}")
+        format!("{REQUIRED_LEGS:?} {}", self.single_seat.key())
     }
 }
 
@@ -220,22 +224,33 @@ fn unique(owners: &Owners) -> Accepted<'_> {
         .collect()
 }
 
-/// Count either an allowed single seat or an answer from the complete current seat pair.
-fn counts(gate: &AcceptGate, accepted: &Accepted<'_>, answer: &Accept) -> bool {
-    answer.leg == "joined"
-        || gate.single_seat.contains(&answer.leg)
-        || (REQUIRED_LEGS
-            .iter()
-            .any(|(legs, _)| legs.contains(&answer.leg.as_str()))
-            && REQUIRED_LEGS.iter().all(|(legs, _)| {
-                accepted
-                    .values()
-                    .filter(|(_, review)| {
-                        review.head == answer.head && legs.contains(&review.leg.as_str())
-                    })
-                    .count()
-                    == 1
-            }))
+/// Identify the rule that counts the exact review run.
+fn counting_rule<'a>(
+    gate: &'a AcceptGate,
+    accepted: &Accepted<'_>,
+    run: &str,
+    answer: &Accept,
+) -> Option<&'a str> {
+    if answer.leg == "joined" {
+        return Some("joined-review");
+    }
+    gate.single_seat
+        .admitting(&answer.leg, run, &answer.head)
+        .or_else(|| {
+            (REQUIRED_LEGS
+                .iter()
+                .any(|(legs, _)| legs.contains(&answer.leg.as_str()))
+                && REQUIRED_LEGS.iter().all(|(legs, _)| {
+                    accepted
+                        .values()
+                        .filter(|(_, review)| {
+                            review.head == answer.head && legs.contains(&review.leg.as_str())
+                        })
+                        .count()
+                        == 1
+                }))
+            .then_some("required-seat-pair")
+        })
 }
 
 /// Identify heads with available historical receipts for which every observed ACCEPT has stopped counting.
@@ -252,16 +267,22 @@ pub(crate) fn uncounted_heads(
                     .get(run.as_str())
                     .is_some_and(|(_, answer)| answer.head == head)
             });
-            let counted = accepted
-                .values()
-                .any(|(_, answer)| answer.head == head && counts(gate, &accepted, answer));
+            let counted = accepted.iter().any(|(run, (_, answer))| {
+                answer.head == head && counting_rule(gate, &accepted, run, answer).is_some()
+            });
             (observed && !counted).then_some(head)
         })
         .collect())
 }
 
-/// List the counted ACCEPT for each part or name the part, head and run that could not be verified.
-pub(super) fn require(gate: &AcceptGate, parts: &[PartIn]) -> Result<Vec<String>, String> {
+#[derive(Debug)]
+pub(super) struct Admission {
+    pub line: String,
+    pub rule: String,
+}
+
+/// List each counted ACCEPT and the entry that admitted it, or name the unverified part and run.
+pub(super) fn require(gate: &AcceptGate, parts: &[PartIn]) -> Result<Vec<Admission>, String> {
     let owners = all_answers(&gate.dir)?;
     let accepted = unique(&owners);
     let mut lines = Vec::new();
@@ -270,17 +291,20 @@ pub(super) fn require(gate: &AcceptGate, parts: &[PartIn]) -> Result<Vec<String>
             .get(part.receipt.run_id.as_str())
             .filter(|(_, answer)| answer.head == part.head);
         if let Some((path, answer)) = found {
-            if counts(gate, &accepted, answer) {
+            if let Some(rule) = counting_rule(gate, &accepted, &part.receipt.run_id, answer) {
                 let file = path
                     .file_name()
                     .unwrap_or_default()
                     .to_string_lossy()
                     .escape_default()
                     .to_string();
-                lines.push(format!(
-                    "accept #{} head {} run {} file {file}",
-                    part.pr, part.head, part.receipt.run_id
-                ));
+                lines.push(Admission {
+                    line: format!(
+                        "accept #{} head {} run {} file {file}",
+                        part.pr, part.head, part.receipt.run_id
+                    ),
+                    rule: rule.into(),
+                });
                 continue;
             }
         }
@@ -314,7 +338,8 @@ pub(super) fn counted_parts(
             accepted
                 .get(part.receipt.run_id.as_str())
                 .is_some_and(|(_, answer)| {
-                    answer.head == part.head && counts(gate, &accepted, answer)
+                    answer.head == part.head
+                        && counting_rule(gate, &accepted, &part.receipt.run_id, answer).is_some()
                 })
         })
         .map(|part| part.pr)

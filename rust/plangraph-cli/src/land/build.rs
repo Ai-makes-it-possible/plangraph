@@ -407,6 +407,7 @@ fn build_selected(input: &BuildInput, complete: bool) -> Result<Outcome, String>
         },
         base: input.base.clone(),
         parts,
+        review_rules: BTreeMap::new(),
         graph,
         left_out,
         merges,
@@ -472,6 +473,14 @@ pub fn verify_manifest_with(
 ) -> Result<Delta, String> {
     for part in selection {
         part.check_receipt()?;
+    }
+    if !m.review_rules.is_empty()
+        && (m.parts.len() != m.review_rules.len()
+            || m.parts
+                .iter()
+                .any(|part| m.review_rules.get(&part.pr).is_none_or(String::is_empty)))
+    {
+        return Err("manifest review rules do not cover its merged parts".into());
     }
     if m.policy.version != POLICY_VERSION {
         return Err(format!(
