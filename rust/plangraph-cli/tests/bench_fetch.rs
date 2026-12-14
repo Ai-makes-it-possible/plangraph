@@ -1,6 +1,10 @@
 #[cfg(test)]
+#[path = "bench_fetch/http.rs"]
+mod http;
 #[path = "../../test_support/python.rs"]
 mod test_python;
+
+include!("bench_fetch/route_coverage.rs");
 
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -11,19 +15,6 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// A catalog with the schema the route reads, without any seeded rows.
-fn empty_catalog(dir: &Path) -> PathBuf {
-    let path = dir.join("catalog.db");
-    let schema =
-        std::fs::read_to_string(repo().join("src/plangraph/routing_support/catalog_schema.sql"))
-            .unwrap();
-    Connection::open(&path)
-        .unwrap()
-        .execute_batch(&schema)
-        .unwrap();
-    path
-}
-
 fn fetch(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_plangraph"))
         .arg("bench-fetch")
@@ -31,17 +22,6 @@ fn fetch(args: &[&str]) -> Output {
         .env_remove("PLANGRAPH_CATALOG_DB")
         .output()
         .unwrap()
-}
-
-fn entry(slug: &str, score: Value, cost: Value) -> Value {
-    json!({
-        "slug": slug,
-        "evaluations": {"artificial_analysis_intelligence_index": score},
-        "pricing": {"price_1m_blended_3_to_1": 1.5},
-        "median_output_tokens_per_second": 120.0,
-        "median_time_to_first_token_seconds": 2.5,
-        "cost_per_task_usd": cost
-    })
 }
 
 type Row = (
@@ -84,11 +64,19 @@ fn rows(catalog: &Path) -> Vec<Row> {
 fn fixture_fetch_writes_one_row_per_effort_and_own_pass_rates_from_twenty_runs() {
     let tmp = tempfile::tempdir().unwrap();
     let catalog = empty_catalog(tmp.path());
+    Connection::open(&catalog)
+        .unwrap()
+        .execute(
+            "INSERT INTO catalog_benchmark_measurements (model_id, harness, origin, score)
+             VALUES ('agy/unscored-preview', 'agy', 'aa-index', 15.0)",
+            [],
+        )
+        .unwrap();
     let config = tmp.path().join("bench.toml");
     std::fs::write(
         &config,
         r#"
-source_url = "https://example.invalid/api/v2/data/llms/models"
+source_url = "https://example.invalid/api/v2/language/models"
 index_version = "aa-test"
 
 [[cell]]
@@ -105,6 +93,10 @@ harness = "agy"
 model = "opencode/absent"
 harness = "opencode"
 slug = "absent-model"
+
+[[cell]]
+model = "unscored-preview"
+harness = "agy"
 "#,
     )
     .unwrap();
@@ -151,10 +143,22 @@ slug = "absent-model"
     );
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["source_models_stored"], 5);
-    assert_eq!(report["rows_written"], 3);
+    assert_eq!(report["tier"], "free");
+    assert_eq!(report["index_version"], "5");
+    assert_eq!(report["source_models_with_intelligence"], 4);
+    assert_eq!(report["source_models_with_price"], 4);
+    assert_eq!(
+        report["rows_written"], 3,
+        "unscored cells keep prior measurements"
+    );
     assert_eq!(report["own_rows_written"], 1);
     assert_eq!(report["own_below_floor"], 1);
     assert_eq!(report["cost_unknown"], 1);
+    assert_eq!(
+        report["unscored"],
+        json!([{"model": "agy/unscored-preview", "effort": "", "harness": "agy",
+                "slug": "unscored-preview"}])
+    );
     assert_eq!(
         report["unmatched"],
         json!([{"model": "opencode/absent", "effort": "", "harness": "opencode",
@@ -171,6 +175,15 @@ slug = "absent-model"
                 s("aa-index"),
                 Some(38.0),
                 Some(0.05),
+                None
+            ),
+            (
+                s("agy/unscored-preview"),
+                s(""),
+                s("agy"),
+                s("aa-index"),
+                Some(15.0),
+                None,
                 None
             ),
             (
@@ -301,6 +314,17 @@ slug = "absent-model"
         serde_json::from_str::<Value>(&record).unwrap()["evaluations"]["tau2"],
         0.6
     );
+    let original: Value = serde_json::from_str(&std::fs::read_to_string(source).unwrap()).unwrap();
+    for model in original["data"].as_array().unwrap() {
+        let stored: String = conn
+            .query_row(
+                "SELECT record FROM benchmark_source_models WHERE slug = ?1",
+                [model["slug"].as_str().unwrap()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&stored).unwrap(), *model);
+    }
 }
 
 #[test]
@@ -369,102 +393,4 @@ fn live_fetch_without_a_private_key_fails_with_one_line_naming_the_key_file() {
         assert!(stderr.contains("mode 0600"), "{stderr}");
         assert!(!stderr.contains("secret-test-value"));
     }
-}
-
-/// Every leg the route may rank gets u_core once the configured cells are fetched: a leg added to
-/// the route without a cell in configuration/benchmark_legs.toml fails here.
-#[test]
-fn every_route_candidate_has_a_benchmark_row_after_a_fixture_fetch() {
-    let tmp = tempfile::tempdir().unwrap();
-    let db = tmp.path().join("catalog.sqlite");
-    let seeded = test_python::command()
-        .current_dir(repo())
-        .args(["-m", "plangraph.routing_support.catalog_db", "--db-path"])
-        .arg(&db)
-        .arg("init-and-seed")
-        .output()
-        .unwrap();
-    assert!(
-        seeded.status.success(),
-        "{}",
-        String::from_utf8_lossy(&seeded.stderr)
-    );
-    let config_path = repo().join("configuration/benchmark_legs.toml");
-    // One source entry per configured cell, under the slug the command itself maps it to.
-    let cells = fetch(&["--config", config_path.to_str().unwrap(), "--cells"]);
-    assert_eq!(cells.status.code(), Some(0));
-    let cells: Vec<Value> = serde_json::from_slice(&cells.stdout).unwrap();
-    let data: Vec<Value> = cells
-        .iter()
-        .map(|cell| entry(cell["slug"].as_str().unwrap(), json!(50.0), json!(0.5)))
-        .collect();
-    let source = tmp.path().join("source.json");
-    std::fs::write(&source, json!({ "data": data }).to_string()).unwrap();
-    let output = fetch(&[
-        "--config",
-        config_path.to_str().unwrap(),
-        "--source",
-        source.to_str().unwrap(),
-        "--catalog",
-        db.to_str().unwrap(),
-        "--no-own",
-    ]);
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-
-    let state = tmp.path().join("state");
-    let mut missing = vec![];
-    let mut seen = 0;
-    for (role, extra) in [
-        ("implement", vec![]),
-        ("research", vec![]),
-        ("orchestrate", vec![]),
-        ("review", vec!["--exclude-family", "openai"]),
-    ] {
-        let output = test_python::command()
-            .current_dir(repo())
-            .env("PLANGRAPH_OWN_HARNESS", "off")
-            .env("PLANGRAPH_OMNIROUTE_LEG_STATE", "0")
-            .env("PLANGRAPH_CATALOG_DB", &db)
-            .env("XDG_STATE_HOME", &state)
-            .env_remove("PLANGRAPH_REQUIRE_BENCH")
-            .env_remove("PLANGRAPH_ROUTE_POLICY")
-            .arg("tools/plangraph-spawn")
-            .arg("--state")
-            .arg(&state)
-            .args(["route", "--role", role, "--json", "--bench-db"])
-            .arg(&db)
-            .args(["--card", r#"{"estimate_tokens":60000}"#])
-            .args(&extra)
-            .output()
-            .unwrap();
-        let plan: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|_| {
-            panic!(
-                "{role}: {}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            )
-        });
-        for candidate in plan["candidates"].as_array().unwrap() {
-            seen += 1;
-            if !candidate["u_core"].is_number() {
-                missing.push(format!("{role}:{}", candidate["leg"]));
-            }
-        }
-        assert!(
-            plan["gaps"].as_array().is_none_or(Vec::is_empty),
-            "{role}: {}",
-            plan["gaps"]
-        );
-    }
-    assert!(seen > 10, "the routes named only {seen} candidates");
-    assert!(
-        missing.is_empty(),
-        "legs without a benchmark row: {missing:?}"
-    );
 }

@@ -10,8 +10,7 @@
 # ARTIFICIALANALYSIS_API_KEY, never from this file.
 # rust/plangraph-cli/tests/bench_fetch.rs fails when a route candidate has no cell.
 
-source_url = "https://artificialanalysis.ai/api/v2/data/llms/models"
-index_version = "aa-intelligence-index-v4"
+source_url = "https://artificialanalysis.ai/api/v2/language/models"
 
 # OpenAI GPT via the Codex harness.
 [[cell]]
@@ -22,8 +21,15 @@ slug = "gpt-6-2-sol"
 [[cell]]
 model = "omniroute/cx-gpt-6.2-sol-{effort}"
 harness = "codex"
-efforts = ["low", "medium", "high", "xhigh", "max"]
+efforts = ["low", "medium", "high", "xhigh"]
 slug = "gpt-6-2-sol-{effort}"
+
+# Artificial Analysis uses the unsuffixed slug for the Max variant.
+[[cell]]
+model = "omniroute/cx-gpt-6.2-sol-max"
+harness = "codex"
+efforts = ["max"]
+slug = "gpt-6-2-sol"
 
 [[cell]]
 model = "codex/gpt-6.2-sol-medium"
@@ -68,7 +74,7 @@ slug = "gpt-6-luna-xhigh"
 [[cell]]
 model = "omniroute/cx-gpt-6-luna-max"
 harness = "codex"
-slug = "gpt-6-luna-max"
+slug = "gpt-6-luna"
 
 # Anthropic Claude via Antigravity and the Claude harness.
 [[cell]]
@@ -99,6 +105,7 @@ efforts = ["low"]
 [[cell]]
 model = "agy/claude-opus-4-6-thinking"
 harness = "agy"
+slug = "claude-opus-4-6-adaptive"
 
 [[cell]]
 model = "claude/claude-sonnet-5-5-{effort}"
@@ -165,7 +172,7 @@ harness = "opencode"
 [[cell]]
 model = "opencode-go/beam-free"
 harness = "opencode"
-slug = "beam"
+slug = "reflection-beam"
 
 [[cell]]
 model = "mimo/mimo-v2.6-flash"
@@ -191,6 +198,8 @@ slug = "muse-spark-1-3-contributor"
 [[cell]]
 model = "opencode-go/muse-spark-1.3-contributor"
 harness = "opencode"
+efforts = ["", "xhigh"]
+slug = "muse-spark-1-3-xhigh"
 
 [[cell]]
 model = "console-meta/muse-spark-1.3-contributor"

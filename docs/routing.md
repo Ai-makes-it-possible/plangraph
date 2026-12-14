@@ -130,25 +130,32 @@ Use `--sample-floor N` to show a different threshold.
 
 ## Benchmark cells and the utility shadow
 
-`plangraph bench-fetch` fetches the Artificial Analysis models API (v2, header
-`x-api-key`; the key comes from `ARTIFICIALANALYSIS_API_KEY` or the mode-0600
-file `~/.config/plangraph/artificialanalysis.key`). It stores every listed model
-and effort variant, routed or not, in `benchmark_source_models` with its creator,
-release date, the intelligence, coding and math indices, every per-benchmark
-score, input, output, blended and cached prices per 1M tokens, output speed and
-latency. It then fills the cells the route ranks by:
+`plangraph bench-fetch` uses the Artificial Analysis V2 language models API
+with the `x-api-key` header. The key comes from `ARTIFICIALANALYSIS_API_KEY` or the
+mode-0600 file `~/.config/plangraph/artificialanalysis.key`. It tries the Pro
+endpoint, switches to the free endpoint on an initial HTTP 403, and follows
+`pagination.has_more` until the last page. It records the reported tier and
+index version and stores each model's full JSON record, including nulls, in
+`benchmark_source_models`. It also stores queryable index, pricing and
+performance columns. Performance V3 means take precedence over older medians.
+
 `configuration/benchmark_legs.toml` names one cell per route leg model, harness
 and effort; its source slug is the model id's last segment (lowercase, dots as
 dashes, effort appended) unless an alias `slug` is given. Each matched cell
-becomes a `catalog_benchmark_measurements` row with origin `aa-index`: the
-intelligence index as score, the cost per task when the source states it, and
-price and output speed in `source_record`. `--cells` prints the cells with
+with a score becomes a `catalog_benchmark_measurements` row with origin `aa-index`. The
+score uses the intelligence index, the task cost uses the published
+Intelligence Index cost per task, and `source_record` includes price and output
+speed when available. The report lists matched slugs with null scores in
+`unscored` and their existing route measurements remain available.
+`--cells` prints the cells with
 their slugs. `--source FILE` reads a saved response instead. Finished runs of the last 30
 days (`--days N`; Keeper telemetry, or `--attempts FILE`, or `--no-own`) add an
 `own` row per cell once it has 20 runs: the share of `ok` exits as score. The
 catalog (`--catalog`, else `PLANGRAPH_CATALOG_DB`, else the default path) must
-already hold the route tables. The command prints a JSON summary and exits 1
-when a configured slug is missing from the source (matched rows are stored).
+already hold the route tables. The JSON summary counts models with an
+intelligence score and models with an input or output token price. The command
+exits 1 when a configured slug is missing from the source. Matched rows are
+stored and missing slugs are listed in `unmatched`.
 `rust/plangraph-cli/tests/bench_fetch.rs` fails when a route candidate has no
 cell. Every route through the spawner daemon appends one line to
 `route-utility-shadow.jsonl` in its state directory: the live leg order, the
