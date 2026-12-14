@@ -51,3 +51,34 @@ fn pytest_option_values_do_not_count_as_test_selectors() {
     let payload = json!({"tool_name":"Bash","tool_input":{"command":"pytest -c fixture.py tests/test_example.py"}});
     assert!(refusal(payload.to_string().as_bytes(), "worker-a").is_none());
 }
+
+#[test]
+fn controller_routes_workspace_cargo_and_nextest_runs() {
+    for command in [
+        "cargo test --workspace -p fixture",
+        "cargo nextest run --workspace",
+        "cargo nextest run --workspace -E 'all()'",
+        "cargo +stable nextest run",
+    ] {
+        let payload = json!({"tool_name":"Bash","tool_input":{"command":command}});
+        let denial = refusal(payload.to_string().as_bytes(), "worker-a")
+            .unwrap_or_else(|| panic!("allowed {command}"));
+        assert!(
+            denial.contains("plangraph host-run --host worker-a"),
+            "{denial}"
+        );
+        if command.contains("nextest") {
+            assert!(denial.contains("cargo nextest run"), "{denial}");
+        }
+    }
+    for command in [
+        "cargo test --workspace named_test",
+        "cargo nextest run -p fixture",
+    ] {
+        let payload = json!({"tool_name":"Bash","tool_input":{"command":command}});
+        assert!(
+            refusal(payload.to_string().as_bytes(), "worker-a").is_none(),
+            "{command}"
+        );
+    }
+}

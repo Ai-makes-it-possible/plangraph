@@ -307,3 +307,7 @@ regular Bash policy still checks commands that pass the controller rule.
 
 The controller's pytest guard recognizes explicit test paths and selectors
 and skips configuration, exclusion, and report option values.
+
+Workspace-wide `cargo test` and `cargo nextest run` use the same controller
+rule. The guard applies workspace routing when `--workspace` and package
+arguments appear together.

@@ -38,13 +38,18 @@ fn whole_suite(command: &str, depth: u8) -> Option<&'static str> {
         };
         let args = command_operands(&words[at + 1..]);
         let args = args.as_slice();
-        if verb == "cargo"
-            && args
+        if verb == "cargo" {
+            if let Some(at) = args.windows(2).position(|pair| pair == ["nextest", "run"]) {
+                if !cargo_filter(&args[at + 2..]) {
+                    return Some("cargo nextest run --manifest-path rust/Cargo.toml");
+                }
+            } else if args
                 .iter()
                 .position(|arg| arg == "test")
-                .is_some_and(|tests| !cargo_filter(&args[tests + 1..]))
-        {
-            return Some("cargo test --manifest-path rust/Cargo.toml");
+                .is_some_and(|at| !cargo_filter(&args[at + 1..]))
+            {
+                return Some("cargo test --manifest-path rust/Cargo.toml");
+            }
         }
         let pytest = if verb == "pytest" {
             Some(args)
@@ -86,18 +91,33 @@ fn command_operands(words: &[String]) -> Vec<String> {
 
 /// Detect an explicit Cargo test target or name, ignoring values of build options.
 fn cargo_filter(args: &[String]) -> bool {
+    let options = args.iter().take_while(|arg| arg.as_str() != "--");
+    let all_packages = options
+        .clone()
+        .any(|arg| matches!(arg.as_str(), "--workspace" | "--all"));
     let mut value = false;
-    for arg in args.iter().take_while(|arg| arg.as_str() != "--") {
+    for arg in options {
         if value {
             value = false;
             continue;
         }
-        if matches!(
-            arg.as_str(),
-            "-p" | "--package" | "--test" | "--bin" | "--example" | "--bench"
-        ) || ["--package=", "--test=", "--bin=", "--example=", "--bench="]
-            .iter()
-            .any(|flag| arg.starts_with(flag))
+        if matches!(arg.as_str(), "-p" | "--package") {
+            if !all_packages {
+                return true;
+            }
+            value = true;
+            continue;
+        }
+        if arg.starts_with("--package=") || (arg.starts_with("-p") && arg.len() > 2) {
+            if !all_packages {
+                return true;
+            }
+            continue;
+        }
+        if matches!(arg.as_str(), "--test" | "--bin" | "--example" | "--bench")
+            || ["--test=", "--bin=", "--example=", "--bench="]
+                .iter()
+                .any(|flag| arg.starts_with(flag))
             || !arg.starts_with('-')
         {
             return true;
@@ -114,6 +134,15 @@ fn cargo_filter(args: &[String]) -> bool {
                 | "--exclude"
                 | "--config"
                 | "-Z"
+                | "-E"
+                | "--filterset"
+                | "--config-file"
+                | "--cargo-profile"
+                | "--status-level"
+                | "--final-status-level"
+                | "--test-threads"
+                | "--retries"
+                | "--partition"
         );
     }
     false
