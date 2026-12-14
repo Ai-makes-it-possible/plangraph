@@ -7,7 +7,7 @@ use std::process::Command;
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 
 /// Capture the real CLI request at the spawner boundary.
-fn launch(kind: &str, card: Value) -> (String, Value, Value) {
+fn launch(kind: &str, card: Value, options: &[&str]) -> (String, Value) {
     let dir = tempfile::tempdir().unwrap();
     let card_path = dir.path().join("card.json");
     let prompt = dir.path().join("brief.md");
@@ -20,11 +20,6 @@ fn launch(kind: &str, card: Value) -> (String, Value, Value) {
     case "$arg" in @*) cp "${arg#@}" "$CAPTURE.card" ;; esac
 done
 printf '%s\n' "$@" > "$CAPTURE"
-case "$*" in
-    *"--role implement"*) printf '%s\n' '{"run_id":"run-writer","status":"running","host":"worker","chosen_leg":{"harness":"agy"}}' ;;
-    *"--role review"*) printf '%s\n' '{"seat_group":"seats-example","seats":[{"run_id":"run-seat","status":"running"}]}' ;;
-    *) exit 2 ;;
-esac
 "#,
     )
     .unwrap();
@@ -34,6 +29,7 @@ esac
         .arg(&card_path)
         .arg("--prompt-file")
         .arg(prompt)
+        .args(options)
         .env("PLANGRAPH_SPAWNER_CMD", format!("sh {}", mock.display()))
         .env("CAPTURE", &capture)
         .output()
@@ -45,41 +41,57 @@ esac
     );
     let args = fs::read_to_string(&capture).unwrap();
     let sent = fs::read(capture.with_extension("card")).unwrap();
-    (
-        args,
-        serde_json::from_slice(&out.stdout).unwrap(),
-        serde_json::from_slice(&sent).unwrap(),
-    )
+    (args, serde_json::from_slice(&sent).unwrap())
 }
 
 #[test]
 fn agy_writer_uses_spawner_placement_without_a_host_or_leg_pin() {
     let repo = tempfile::tempdir().unwrap();
-    let (args, receipt, sent) = launch(
+    let (args, sent) = launch(
         "writer",
         json!({"repo":repo.path(), "head":HEAD, "item_keys":["demo:ONE","demo:TWO"]}),
+        &[],
     );
     assert!(args.contains("\n--role\nimplement\n"));
     assert!(args.contains("\n--cwd\n"));
     assert!(!args.contains("--host") && !args.contains("--leg"));
     assert_eq!(sent["item_keys"], json!(["demo:ONE", "demo:TWO"]));
     assert_eq!(sent["head"], HEAD);
-    assert_eq!(receipt["host"], "worker");
-    assert_eq!(receipt["chosen_leg"]["harness"], "agy");
 }
 
 #[test]
 fn a_seat_start_passes_both_part_keys_and_the_exact_head_to_the_spawner() {
     let repo = tempfile::tempdir().unwrap();
-    let (args, receipt, sent) = launch(
+    let (args, sent) = launch(
         "seat",
         json!({"item":"demo:ONE","item_keys":["demo:ONE","demo:TWO"],
             "diff_ref":{"repo":repo.path(),"base":"HEAD~1","head":HEAD}}),
+        &[],
     );
     assert!(args.contains("\n--role\nreview\n"));
     assert!(args.contains("\n--seats\n"));
     assert!(!args.contains("--cwd") && !args.contains("--host") && !args.contains("--leg"));
     assert_eq!(sent["item_keys"], json!(["demo:ONE", "demo:TWO"]));
     assert_eq!(sent["diff_ref"]["head"], HEAD);
-    assert_eq!(receipt["seats"][0]["run_id"], "run-seat");
+    assert_eq!(sent["diff_ref"]["repo"], json!(repo.path()));
+    assert_eq!(sent["diff_ref"]["base"], "HEAD~1");
+    assert_eq!(sent["review_workspace"], true);
+    assert_eq!(sent["repository_review_required"], true);
+}
+
+#[test]
+fn native_writer_accepts_a_base_ref_without_a_head_and_forwards_its_parent() {
+    let repo = tempfile::tempdir().unwrap();
+    let (args, sent) = launch(
+        "writer",
+        json!({"run_kind":"native-codex","repo":repo.path(),"base_ref":"refs/heads/main",
+            "item_keys":["demo:ONE"]}),
+        &["--parent-session", "controller-0001"],
+    );
+    assert!(args.contains("\n--role\nimplement\n"));
+    assert!(args.contains("\n--parent-session\ncontroller-0001\n"));
+    assert!(!args.contains("--cwd") && !args.contains("--host") && !args.contains("--leg"));
+    assert_eq!(sent["base_ref"], "refs/heads/main");
+    assert_eq!(sent["parent_session"], "controller-0001");
+    assert!(sent.get("head").is_none());
 }

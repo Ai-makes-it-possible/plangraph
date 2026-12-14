@@ -155,15 +155,15 @@ Named hosts, the host launch policy, explicit overflow and the remote launch
 
 `plangraph launch writer --card part.json --prompt-file brief.md` submits the
 prepared writer brief to the implement route. The card names the source
-checkout in `repo`, the full commit in `head`, and the ordered part roster
-in `item_keys`. Use a native writer card with `run_kind: "native-codex"`
-and its normal base and review fields to request the native supervisor.
+checkout in `repo` and the ordered part roster in `item_keys`. A regular
+writer card gives the full commit in `head`. A native writer card uses
+`run_kind: "native-codex"` and `base_ref`, with an optional full `head`.
 
 `plangraph launch seat --card part.json --prompt-file review.md` sends the
 part roster and the exact `diff_ref.head` with the review request. Include
-`diff_ref.repo` and `diff_ref.base` in the card. The spawner starts the
-seats selected by its review route and places them using repository and host
-readiness. Both commands return the spawner's JSON receipt and exit status,
+`diff_ref.repo` and `diff_ref.base` in the card. The spawner selects seats
+that can inspect a repository and starts them in a disposable checkout of
+the requested head. Both commands return the spawner's JSON receipt and exit status,
 and accept `--state` and `--parent-session`. The launcher starts with a
 zero-second completion wait. Use the receipt's run IDs to follow the runs.
 

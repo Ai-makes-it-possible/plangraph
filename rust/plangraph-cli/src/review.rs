@@ -243,7 +243,7 @@ fn make_card(
 /// cargo and pytest runs must not load the host that runs the review. The card asks the
 /// spawner for a review workspace: it picks a worker host by free RAM and disk, cuts the
 /// checkout there, and records the placement (the review host only as the logged last resort).
-fn place_on_worker_host(card: &mut Value) {
+pub(crate) fn place_on_worker_host(card: &mut Value) {
     card["review_workspace"] = json!(true);
     card["repository_review_required"] = json!(true);
 }

@@ -1,6 +1,6 @@
 //! Submit a prepared plan-order part to the spawner's normal route and placement.
 
-use crate::review::{part_items, spawner_command};
+use crate::review::{part_items, place_on_worker_host, spawner_command};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;
@@ -56,9 +56,12 @@ fn launch(args: &[String]) -> Result<i32, String> {
         serde_json::from_slice(&raw).map_err(|error| format!("read card: {error}"))?;
     normalize_part(&mut card)?;
     let seat = role == "review";
-    let native = card["run_kind"] == "native-codex";
-    if let Some(parent) = parent.filter(|_| native && !seat) {
+    let native = !seat && card["run_kind"] == "native-codex";
+    if let Some(parent) = parent.filter(|_| native) {
         card["parent_session"] = json!(parent);
+    }
+    if seat {
+        place_on_worker_host(&mut card);
     }
     let source = if seat { &card["diff_ref"] } else { &card };
     let repo = source["repo"]
@@ -66,9 +69,17 @@ fn launch(args: &[String]) -> Result<i32, String> {
         .map(Path::new)
         .filter(|repo| repo.is_absolute() && repo.is_dir())
         .ok_or("card must name an absolute source checkout")?;
-    if !source["head"]
-        .as_str()
-        .is_some_and(|head| head.len() == 40 && head.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    if native
+        && card["base_ref"]
+            .as_str()
+            .is_none_or(|base| base.trim().is_empty())
+    {
+        return Err("native writer card must name base_ref".into());
+    }
+    if (!native || source.get("head").is_some())
+        && !source["head"].as_str().is_some_and(|head| {
+            head.len() == 40 && head.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
     {
         return Err("card must name a full commit SHA for the part head".into());
     }
