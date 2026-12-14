@@ -142,6 +142,10 @@ the selected GO statement as a JSON string, or `null` when the cell has no singl
 The keeper calls this command. The train collector and landing verifier use the same parser
 for timestamp prefixes and numbered rulings.
 
+For schema-raising batches, `merge_batch land --go-row FILE` uses `plangraph go-statement` to
+read the GO for the exact PR and head. The Rust batch landing fixture puts the Cargo-built CLI
+on `PATH` so it exercises this parser with an isolated home and forge.
+
 The Rust GO-row fixtures use the `plangraph` executable beside their Cargo test binaries.
 For a local package-only test run, build it first with
 `cargo build -p plangraph-cli --bin plangraph` from `rust/`.

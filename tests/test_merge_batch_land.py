@@ -447,36 +447,12 @@ def test_keeper_migration_needs_a_head_bound_go_marker(env):
     migrations = "MIGRATIONS = (Migration(1, 'baseline', DDL),{} )\nLATEST = MIGRATIONS[-1].version\n"
     env.seed({schema: migrations.format("")})
     st = go_ready(env, first_files={schema: migrations.format(" Migration(2, 'add table', NEW_DDL),")})
-    head = st["head"]
     result = env.run("go-req", "--name", "g1")
     assert result.returncode == 0, result.stderr
     assert "; MIGRATION 2;" in result.stdout
     assert "plangraph keeper-restart CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE" in result.stdout
     pr_body = env.load()["prs"]["100"]["body"]
     assert "\nMIGRATION 2\n" in pr_body and "plangraph keeper-restart" in pr_body
-
-    approval = env.tmp / "approval.txt"
-    approval.write_text(f"HEAD: {head}\nVERDICT: PASS\n")
-    env.load()["checks"]["100"] = [{"name": "ci-gate", "bucket": "pass"}]
-    env.save()
-    refused = land(env, approval, name="g1")
-    assert refused.returncode == 1 and "must include MIGRATION 2" in refused.stderr
-    assert not env.calls("pr", "merge")
-    row = env.tmp / "go-row.txt"
-    for text in (
-        f"GO owner/proj PR #100 GO-HEAD {head}; MIGRATION 1",
-        f"GO owner/proj PR #100 GO-HEAD {'f' * 40}; MIGRATION 2",
-        f"NO GO owner/proj PR #100 GO-HEAD {head}; MIGRATION 2",
-        f"GO owner/proj PR #100 GO-HEAD {head}\nMIGRATION 2",
-    ):
-        row.write_text(text)
-        refused = land(env, approval, "--go-row", str(row), name="g1")
-        assert refused.returncode == 1 and f"MIGRATION 2" in refused.stderr
-        assert not env.calls("pr", "merge")
-    row.write_text(f"| D-123 | proj | (15:46Z, date -u) GO #100 proj at GO-HEAD {head}; MIGRATION 2 | ROUTER |\n")
-    accepted = land(env, approval, "--go-row", str(row), name="g1")
-    assert accepted.returncode == 0, accepted.stderr
-    assert len(env.calls("pr", "merge")) == 1
 
 
 def test_land_refuses_legacy_batch_without_a_saved_base(env):
