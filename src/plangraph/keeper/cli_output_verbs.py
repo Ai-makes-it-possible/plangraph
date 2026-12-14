@@ -161,7 +161,8 @@ def cmd_define(args, session):
             if isinstance(definition, dict):
                 definition["review_tier"] = tier
     if check:
-        return __import__("subprocess").run(["plangraph", "keeper", "define", "--check", "--file", "-", *(["--json"] if session.json_mode else [])], input=json.dumps(items), text=True, env=os.environ | ({"PG_URL": session._url} if session._url else {})).returncode
+        return write(session, "create_items", {"items": items, "check": True},
+                     lambda r: f"checked {len(r['checked'])} item(s)")
     return write(session, "create_items", {"items": items},
                   lambda r: fmt.result_text("create_items", r))
 
