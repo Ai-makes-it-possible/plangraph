@@ -1,10 +1,13 @@
 //! Select stale Windows shell keepalives and report each stop outcome.
+use crate::run::record_io::{append_private, atomic_write_private};
 use serde::Serialize;
+use std::{io, path::Path};
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod windows;
 
 const MIN_AGE_SECONDS: u64 = 12 * 60 * 60;
+const JOURNAL_NAME: &str = "orphan-keepalives.ndjson";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Shape {
@@ -65,6 +68,33 @@ struct Report {
     pub(super) stale: usize,
     pub(super) resident_bytes: u64,
     pub(super) rows: Vec<Row>,
+}
+
+impl Report {
+    /// Publish the latest report and retain each scheduled sample, including zero counts.
+    fn publish(
+        &self,
+        directory: &Path,
+        observed_at: chrono::DateTime<chrono::Utc>,
+        scheduled: bool,
+    ) -> io::Result<()> {
+        atomic_write_private(
+            &directory.join("orphan-keepalives.json"),
+            &serde_json::to_vec(self)?,
+        )?;
+        if scheduled {
+            let mut sample = serde_json::to_vec(&serde_json::json!({
+                "event": "sample",
+                "time": observed_at.to_rfc3339(),
+                "stale": self.stale,
+                "resident_bytes": self.resident_bytes,
+                "stopped": self.rows.iter().filter(|row| row.stopped).count(),
+            }))?;
+            sample.push(b'\n');
+            append_private(&directory.join(JOURNAL_NAME), &sample)?;
+        }
+        Ok(())
+    }
 }
 
 /// Select only old, idle, unprotected orphans and record each stop outcome.

@@ -147,3 +147,8 @@ Run `plangraph orphan-keepalives` for a report-only sample. In the Plangraph sta
 directory, `watchdog/orphan-keepalives.json` reports the stale count, working-set
 bytes observed before termination, and each PID, age, command and stop outcome.
 `watchdog/orphan-keepalives.ndjson` records stop requests and their outcomes.
+Use its timestamped `sample` records to check the seven-day observation window.
+Each completed apply-mode check records the stale count and working-set bytes
+observed before any stops, plus the number of successful stop requests.
+Zero-count samples are retained. Report-only checks update the latest JSON
+without adding an observation to the journal.

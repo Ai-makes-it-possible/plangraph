@@ -1,11 +1,11 @@
 //! Same-bitness Windows process inventory. Keep a process handle through the
 //! observation and stop so a recycled PID cannot select another process.
-use super::{sweep, Process, Report, Shape, MIN_AGE_SECONDS};
+use super::{sweep, Process, Report, Shape, JOURNAL_NAME, MIN_AGE_SECONDS};
 #[path = "parameters.rs"]
 mod parameters;
 use crate::{
     cleanup_policy::{enclosing_repo, site_state, Policy},
-    run::record_io::{append_private, atomic_write_private},
+    run::record_io::append_private,
 };
 use parameters::parameters;
 use std::{
@@ -84,11 +84,11 @@ struct Candidate {
     sampled_cpu: u64,
 }
 
-/// Take an inventory and write the latest summary and a journal of stop attempts.
+/// Take an inventory and write the latest report, scheduled sample and stop attempts.
 pub(super) fn run(apply: bool) -> io::Result<Report> {
     let policy = Policy::load()?;
     let report_dir = site_state()?.join("watchdog");
-    let journal = report_dir.join("orphan-keepalives.ndjson");
+    let journal = report_dir.join(JOURNAL_NAME);
     let mut candidates: Vec<_> = keepalives()?
         .into_iter()
         .filter_map(|(pid, shape)| inspect(pid, shape, &policy))
@@ -110,6 +110,7 @@ pub(super) fn run(apply: bool) -> io::Result<Report> {
         .collect::<std::collections::BTreeMap<_, _>>();
     let rows: Vec<_> = candidates.values().map(|candidate| candidate.row).collect();
     let mut journal_error = None;
+    let observed_at = chrono::Utc::now();
     let report = sweep(rows, |row| {
         if !apply || journal_error.is_some() {
             return false;
@@ -149,10 +150,7 @@ pub(super) fn run(apply: bool) -> io::Result<Report> {
         }
         stopped
     });
-    atomic_write_private(
-        &report_dir.join("orphan-keepalives.json"),
-        &serde_json::to_vec(&report)?,
-    )?;
+    report.publish(&report_dir, observed_at, apply && journal_error.is_none())?;
     if let Some(error) = journal_error {
         return Err(error);
     }
