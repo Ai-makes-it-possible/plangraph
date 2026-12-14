@@ -85,11 +85,22 @@ impl Snapshot {
 
     /// Capture every binary the candidate installer can create or replace.
     pub(super) fn capture_binaries(&mut self, bin: &Path, names: &[String]) -> Result<(), String> {
+        let mut paths = Vec::new();
         for name in names {
             if Path::new(name).file_name() != Some(OsStr::new(name)) {
                 return Err("invalid candidate binary name".into());
             }
-            self.capture(bin.join(name))?;
+            paths.push(bin.join(name));
+        }
+        self.capture_paths(&paths)
+    }
+
+    /// Save the original files before publishing any candidate executable.
+    pub(super) fn capture_paths(&mut self, paths: &[PathBuf]) -> Result<(), String> {
+        for path in paths {
+            if !self.files.iter().any(|backup| backup.target == *path) {
+                self.capture(path.clone())?;
+            }
         }
         self.save()
     }

@@ -205,6 +205,16 @@ The timer reports a verified cycle as `at <main> installed <release>`. If main
 advances during activation, the cycle exits nonzero and reports the newer tip.
 The host keeps the healthy activation and its receipt for the revision it installed.
 
+Host sync reads the candidate's `.claude/settings.json` and deploy manifest
+before moving main. Rollout builds the registered command hooks from the
+candidate and installs them at their manifest paths before advancing the
+checkout. Rollout restores the previous hook
+binaries if activation fails. `--install-release` also installs the hooks
+for the supplied checkout, and `--check-release` checks their executability.
+Declare every command hook's destination in the manifest for all roles.
+Use a literal executable path or the `sh -c '…; exec "$1" MODE' _ "$HOME/…"`
+form in the settings so host sync can resolve the path without executing the hook.
+
 
 After fast-forwarding the main checkout, run `host-sync --install-release REPO`
 with the host's shared `CARGO_TARGET_DIR` in the environment. On the first

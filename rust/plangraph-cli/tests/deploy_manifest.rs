@@ -12,6 +12,25 @@ fn repo() -> PathBuf {
 }
 
 #[test]
+fn claude_hook_paths_are_deployed_on_every_host() {
+    let repo = repo();
+    let mut manifest = Manifest::load_from_repo(&repo).unwrap();
+    let settings = std::fs::read_to_string(repo.join(".claude/settings.json")).unwrap();
+    let hooks = manifest.claude_hook_binaries(&settings).unwrap();
+    let path = "~/.local/share/plangraph/hooks/pg-hook";
+    assert_eq!(hooks.get(path), Some(&("pg-hook", "pg-hook")));
+    manifest
+        .binary
+        .iter_mut()
+        .find(|entry| entry.bin == "pg-hook")
+        .unwrap()
+        .install_paths
+        .retain(|entry| entry.path != path);
+    let error = manifest.claude_hook_binaries(&settings).unwrap_err();
+    assert!(error.contains(path), "{error}");
+}
+
+#[test]
 fn deploy_manifest_names_every_unit_file_and_binary_target() {
     let repo = repo();
     let manifest = Manifest::load_from_repo(&repo).unwrap();
