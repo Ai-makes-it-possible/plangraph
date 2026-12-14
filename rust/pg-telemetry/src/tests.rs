@@ -166,32 +166,60 @@ fn event(
     (key.map(String::from), ts.into(), kind.into(), None)
 }
 
+fn review_close(ts: &str, payload: &str) -> (Option<String>, String, String, Option<String>) {
+    (
+        None,
+        ts.into(),
+        "review_passed".into(),
+        Some(payload.into()),
+    )
+}
+
 #[test]
 fn weekly_seat_share_uses_the_closed_utc_week_and_exposes_unreadable_flags() {
     let as_of = timestamp("2026-01-15T00:00:00Z").unwrap();
-    let mut seats = WeeklySeats::new(as_of);
-    assert!(seats.report()["share"].is_null());
+    assert!(scan_events([], as_of, None).weekly_seats["share"].is_null());
     let flagged = r#"{"flags":{"seats_missing":{"reason":"coverage"}}}"#;
-    for (when, payload) in [
+    let mut rows: Vec<_> = [
         ("2026-01-04T23:59:59Z", flagged),
         ("2026-01-05T00:00:00Z", flagged),
         ("2026-01-11T23:59:59Z", "{}"),
         ("2026-01-12T00:00:00Z", flagged),
-    ] {
-        seats.observe(timestamp(when), Some(payload));
-    }
+    ]
+    .into_iter()
+    .map(|(when, payload)| review_close(when, payload))
+    .collect();
     assert_eq!(
-        seats.report(),
+        scan_events(rows.clone(), as_of, None).weekly_seats,
         json!({
             "since": "2026-01-05", "until": "2026-01-12", "review_closes": 2,
             "seats_missing": 1, "share": 0.5, "unknown": 0, "unknown_time": 0,
         })
     );
 
-    seats.observe(timestamp("2026-01-06T00:00:00Z"), Some(r#"{"flags":[]}"#));
-    seats.observe(None, Some(flagged));
-    let report = seats.report();
+    rows.push(review_close("2026-01-06T00:00:00Z", r#"{"flags":[]}"#));
+    rows.push(review_close("unreadable", flagged));
+    let report = scan_events(rows, as_of, None).weekly_seats;
     assert_eq!(report["unknown"], 1);
+    assert_eq!(report["unknown_time"], 1);
+    assert!(report["share"].is_null());
+}
+
+#[test]
+fn an_unplaced_review_close_prevents_a_weekly_zero() {
+    let as_of = timestamp("2026-01-15T00:00:00Z").unwrap();
+    let placed = review_close("2026-01-07T00:00:00Z", "{}");
+    assert_eq!(
+        scan_events([placed.clone()], as_of, None).weekly_seats["share"],
+        0.0
+    );
+
+    let undated = review_close(
+        "unreadable",
+        r#"{"flags":{"seats_missing":{"reason":"coverage"}}}"#,
+    );
+    let report = scan_events([placed, undated], as_of, None).weekly_seats;
+    assert_eq!(report["review_closes"], 1);
     assert_eq!(report["unknown_time"], 1);
     assert!(report["share"].is_null());
 }
