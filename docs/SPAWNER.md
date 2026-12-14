@@ -254,6 +254,10 @@ requested and served IDs, including when an effort variant serves its base model
 A writer child holds the gateway API key and session tag and can submit calls
 with that tag. The witness proves the model served for tagged gateway calls;
 it does not prove independence from the child or bind a response to its answer.
+For a gateway leg, the host reads `~/.config/plangraph/omniroute-client.key`
+when the launch environment has no `AUTOOS_OMNIROUTE_KEY` value. The child
+receives the key under that environment name. See [OpenCode gateway credentials](opencode-gateway.md#client-and-management-credentials)
+for file permissions and fallback behavior.
 The management log credential stays in the parent. The child-writable OpenCode
 store remains review-only request-side evidence.
 The provider-state snapshot behind leg routing (`routing_support/quota_snapshots.py`)
