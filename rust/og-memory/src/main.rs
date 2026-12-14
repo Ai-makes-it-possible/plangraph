@@ -25,7 +25,17 @@ fn main() {
                 eprintln!("{reason}");
                 std::process::exit(1);
             });
-            commands::run(Some(&mut Memory::new(transport)), &caps, &args, &env)
+            if args.first().is_some_and(|arg| arg == "brief") {
+                if let Err(reason) = transport.check_health() {
+                    report_contract(&transport, &env);
+                    eprintln!("{reason:?}");
+                    std::process::exit(1);
+                }
+            }
+            let mut memory = Memory::new(transport);
+            let output = commands::run(Some(&mut memory), &caps, &args, &env);
+            report_contract(&memory.transport, &env);
+            output
         } else {
             commands::run::<og_memory::http::Http>(None, &caps, &args, &env)
         };
@@ -40,7 +50,9 @@ fn main() {
         std::process::exit(1);
     });
     if args == ["probe-access"] {
-        match transport.probe_access() {
+        let result = transport.probe_access();
+        report_contract(&transport, &env);
+        match result {
             Ok(()) => println!("HealthOk AuthenticatedReadOk plangraph HTTP 0.13"),
             Err(reason) => {
                 eprintln!("{reason:?}");
@@ -116,6 +128,7 @@ fn main() {
         std::process::exit(1);
     };
     let result = adapters::cli(&mut m, &c, &args, &body);
+    report_contract(&m.transport, &env);
     let code = adapters::exit_code(&result);
     match result {
         Err(reason) => eprintln!("{reason}"),
@@ -134,6 +147,23 @@ fn main() {
     }
     std::process::exit(code);
 }
+/// Forward explicit compatibility failures through the host routing outbox.
+fn report_contract(transport: &og_memory::http::Http, env: &commands::Env) {
+    if !transport.contract_mismatch() {
+        return;
+    }
+    let host = std::env::var("HOST_LINK_ID")
+        .ok()
+        .filter(|host| pg_worker_core::fleet_series::valid_host(host))
+        .unwrap_or_else(|| "local".into());
+    let state = env.state_root().join("plangraph");
+    if let Err(error) =
+        pg_worker_core::host_link::enqueue_omnigraph_contract_mismatch(&state, &host, (env.now)())
+    {
+        eprintln!("OmnigraphContractAlertUnavailable ({})", error.kind());
+    }
+}
+
 /// The scope a recall named: `global`, or the value of `--project`.
 fn recall_project(args: &[String]) -> Option<&str> {
     let value = |flag: &str| {

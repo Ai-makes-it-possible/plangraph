@@ -360,3 +360,6 @@ for the read, reviews the whole envelope and records the source graph commit,
 then submits the reviewed envelope with private graph access through
 `og-memory remember --scope project --project plangraph`. The same verified
 writer provides read-back in both graphs. Use global scope for a global fact.
+
+The startup brief checks Omnigraph health before recall. An explicit
+compatibility error goes to the [routing alert outbox](omnigraph/operations.md).
