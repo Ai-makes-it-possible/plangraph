@@ -1,0 +1,1 @@
+- Prepare standalone local writer clones with independent Git objects and pack indexes, and check commits in packed clones and linked worktrees before admitting a Codex writer.

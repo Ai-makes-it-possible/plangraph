@@ -5,9 +5,10 @@ use pg_worker_core::{
 };
 use std::{
     env, io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
+/// Prepare a standalone clone or report readiness for the selected host.
 fn run() -> io::Result<bool> {
     let mut args = env::args().skip(1);
     let first = args.next();
@@ -16,6 +17,16 @@ fn run() -> io::Result<bool> {
     }
     if first.as_deref() == Some("--child-commit") {
         host_readiness::commit_child(&env::current_dir()?)?;
+        return Ok(true);
+    }
+    if first.as_deref() == Some("--clone-writer") {
+        let paths: Vec<_> = args.collect();
+        let [source, destination] = paths.as_slice() else {
+            return Err(io::Error::other(
+                "usage: pg-host-readiness --clone-writer SOURCE DESTINATION",
+            ));
+        };
+        host_readiness::clone_writer_checkout(Path::new(source), Path::new(destination))?;
         return Ok(true);
     }
     let home = env::var_os("CODEX_HOME")
