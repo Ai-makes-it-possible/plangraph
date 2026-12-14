@@ -1,0 +1,1 @@
+- Check declared Rust ports for surviving Python implementation and tests, report known Python leftovers, and show the dated committed Python line count in the resume digest.

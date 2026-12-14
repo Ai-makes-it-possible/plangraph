@@ -1,7 +1,7 @@
 # Python to Rust migration plan (D-5912)
 
 New code is Rust with Rust tests; no new Python or shell file; an allowlist line
-needs an operator D-id. Existing Python fixes remain allowed until each port.
+needs an operator D-id. D-7207 freezes existing Python while its callers migrate.
 
 The language gate now runs in `rust/pg-policy`; `tools/check_new_code_lang.py`
 is its compatibility launcher. Both policy and allowlist come from the selected
@@ -19,6 +19,8 @@ First remaining ports, preserving the three accepted in-flight PRs from D-5912:
 - base-fresh-gate: `src/plangraph/spawner/base_fresh.py`.
 
 Each port needs Rust behavioral tests, parity against existing callers, then
-caller migration and removal of its obsolete allowlist entry. No future-port
-promise authorizes another Python file. The spawner pack and planner brief
-include the language line above.
+caller migration and removal of its obsolete allowlist entry. The port trailers
+and leftover inventory are documented in [the CI gate](ci-gate.md#python-port-cleanup).
+
+No future-port promise authorizes another Python file. The spawner pack and
+planner brief include the language line above.

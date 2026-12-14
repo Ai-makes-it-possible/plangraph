@@ -1,0 +1,7 @@
+# Python module	Rust implementation	Python test	Rust test
+src/plangraph/keeper/evidence_decisions.py	rust/plangraph-cli/src/land/go_document.rs	tests/test_go_row_check.py	rust/plangraph-cli/tests/go_verifier_entrypoint.rs
+src/plangraph/keeper/store_runs.py	rust/plangraph-cli/src/land/go_document.rs	tests/test_keeper_close_merged.py	rust/plangraph-cli/tests/go_verifier_entrypoint.rs
+src/plangraph/keeper/store_waiver.py	rust/plangraph-cli/src/land/go_statement.rs	tests/test_keeper_landing_authority.py	rust/plangraph-cli/src/land/go_statement_tests.rs
+src/plangraph/routing_support/catalog_seed.py	rust/plangraph-cli/src/bench_fetch/catalog.rs	tests/test_benchmark_data_regressions.py	rust/plangraph-cli/tests/bench_fetch/route_coverage.rs
+src/plangraph/catalog_data.py	rust/plangraph-cli/src/bench_fetch/catalog.rs	tests/test_benchmark_data_contract.py	rust/plangraph-cli/tests/bench_fetch/route_coverage.rs
+src/plangraph/spawner/base_fresh.py	rust/plangraph-cli/src/base_fresh.rs	tests/test_spawner_base_fresh.py	rust/plangraph-cli/tests/base_fresh.rs

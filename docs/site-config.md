@@ -112,6 +112,9 @@ role holds with lease state (`EXPIRED`), `LAPSED` claims the card lists that the
 does not, the project's ready list, open operator tasks for `routing`, and per tree the
 branch, ahead/behind `--base`, dirty count and commits since `--since`. `--job` adds the
 watcher outcomes of `plangraph resume-digest JOB`.
+Each Git tree also shows dated Python line counts for the committed tip and the
+previous UTC day's closing revision when available. These counts cover tracked
+`.py` files and exclude working-tree edits and untracked files.
 
 `doctor site` walks every `site_check.dirs` entry to its depth, skips directories that hold
 a `.git` entry (checkout copies), and reports each executable or script that is not
