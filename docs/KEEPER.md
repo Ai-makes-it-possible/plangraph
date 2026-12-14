@@ -153,6 +153,9 @@ A store inside its own open write transaction reads uncommitted rows without the
 `show` does not read the whole plan; its cost was the decision clock, rebuilt from every definition event on each committed-read
 view. The clock is now shared by the store and its read views (keyed by its own event stamp).
 The decisions book is cached per document content in origin mode as well (keyed by a hash of the text read once from the origin).
+The Rust `plangraph go-statement --document` command can index GO evidence for an entire
+decisions snapshot in one call. It uses the same ruling parser as the single-cell command.
+See [Collect GO evidence](landing-train.md#collect-go-evidence) for the input and output format.
 Each `request_timing` log line ends with `principal=<name>` (whitespace in the name becomes `_`).
 
 ## Verbs (Store) — role rules, state machine, errors

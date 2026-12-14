@@ -146,6 +146,13 @@ For schema-raising batches, `merge_batch land --go-row FILE` uses `plangraph go-
 read the GO for the exact PR and head. The Rust batch landing fixture puts the Cargo-built CLI
 on `PATH` so it exercises this parser with an isolated home and forge.
 
+`plangraph go-statement --document` reads an entire decisions log on standard input and
+writes a JSON object keyed by canonical decision ID. It omits duplicate IDs and rows
+without an unambiguous GO. Each record includes the selected statement, optional timestamp
+prefix, GO-KEYS scope, optional PR number and repository qualifier, and the full GO-HEAD
+when exactly one is present. An absent GO-KEYS block yields a null scope. A malformed block
+yields an empty scope.
+
 The Rust GO-row fixtures use the `plangraph` executable beside their Cargo test binaries.
 For a local package-only test run, build it first with
 `cargo build -p plangraph-cli --bin plangraph` from `rust/`.
