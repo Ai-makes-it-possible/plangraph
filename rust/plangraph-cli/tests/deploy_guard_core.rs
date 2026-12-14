@@ -9,6 +9,10 @@ use serde_json::json;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+#[cfg(unix)]
+#[path = "deploy_guard_core/migration.rs"]
+mod migration;
+
 #[test]
 fn guard_fixture_uses_the_shared_classified_view() {
     let mut registry = pg_worker_core::hosts::HostRegistry::from_json_str(include_str!(
@@ -191,14 +195,59 @@ fn assert_landing_modes_refuse_overdue_release(
     base: &str,
     path: &std::ffi::OsStr,
 ) {
+    with_batch_landing(home, repo, base, path, |_, land| {
+        for mode in ["train-pr-merge", "tested-ff"] {
+            let output = land(mode, None);
+            assert_eq!(output.status.code(), Some(1), "{mode}: {output:?}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                stderr.contains("deploy_not_live: fixture binary:fixture-tool/fixture-tool"),
+                "{mode}: {stderr}"
+            );
+            assert_eq!(
+                fixture_git(repo, &["rev-parse", "refs/heads/main"]),
+                base,
+                "{mode}"
+            );
+        }
+        assert_eq!(merge_calls(home), 0);
+    });
+}
+
+/// Run Git with temporary repository configuration and return its trimmed output.
+#[cfg(unix)]
+fn fixture_git(repo: &std::path::Path, args: &[&str]) -> String {
+    let output = pg_worker_core::git_test_support::command(repo)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{args:?}: {output:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// Count calls to the forge merge endpoint made by the landing fixture.
+#[cfg(unix)]
+fn merge_calls(home: &std::path::Path) -> usize {
+    std::fs::read_to_string(home.join("forge/calls.jsonl"))
+        .unwrap()
+        .lines()
+        .filter(|line| line.starts_with("[\"pr\", \"merge\","))
+        .count()
+}
+
+/// Build a green forge fixture and expose the batch land entry point for its exact head.
+#[cfg(unix)]
+fn with_batch_landing(
+    home: &std::path::Path,
+    repo: &std::path::Path,
+    base: &str,
+    path: &std::ffi::OsStr,
+    check: impl FnOnce(&str, &dyn Fn(&str, Option<&std::path::Path>) -> std::process::Output),
+) {
     use pg_worker_core::{executable_test_support::write_executable, git_test_support};
     use std::{env, fs, path::Path};
 
-    let git = |args: &[&str]| {
-        let output = git_test_support::command(repo).args(args).output().unwrap();
-        assert!(output.status.success(), "{args:?}: {output:?}");
-        String::from_utf8(output.stdout).unwrap().trim().to_owned()
-    };
+    let git = |args: &[&str]| fixture_git(repo, args);
     let tree = git(&["rev-parse", "HEAD^{tree}"]);
     let mut head = base.to_owned();
     let parts: Vec<_> = (1..=2)
@@ -226,7 +275,7 @@ fn assert_landing_modes_refuse_overdue_release(
                 "-m",
                 &format!("Land-Base: {base}"),
             ]);
-            json!({"pr": pr, "head": part, "merge": head, "items": [key]})
+            json!({"pr": pr, "head": part, "merge": head, "items": [key], "resolved": false})
         })
         .collect();
     git(&["update-ref", "refs/heads/main", base]);
@@ -260,15 +309,28 @@ fn assert_landing_modes_refuse_overdue_release(
             json!({"name": name, "status": "completed", "conclusion": "success", "steps": steps})
         })
         .collect();
+    let mut prs = json!({"100": {
+        "number": 100, "title": "train", "state": "OPEN", "headRefOid": head,
+        "headRefName": "batch/fixture", "baseRefName": "main", "isDraft": false,
+        "statusCheckRollup": [{"conclusion": "SUCCESS"}]
+    }});
+    let saved_parts: serde_json::Map<_, _> = parts
+        .iter()
+        .map(|part| {
+            let pr = part["pr"].to_string();
+            let branch = format!("part-{pr}");
+            prs[&pr] = json!({
+                "number": part["pr"], "title": branch, "state": "OPEN", "headRefOid": part["head"],
+                "headRefName": branch, "baseRefName": "main", "isDraft": false,
+                "statusCheckRollup": [{"conclusion": "SUCCESS"}]
+            });
+            (pr, json!({"ref": branch}))
+        })
+        .collect();
     fs::write(
         forge.join("state.json"),
         json!({
-            "repo": "example/repo", "origin": git_dir,
-            "prs": {"100": {
-                "number": 100, "title": "train", "state": "OPEN", "headRefOid": head,
-                "headRefName": "batch/fixture", "baseRefName": "main", "isDraft": false,
-                "statusCheckRollup": [{"conclusion": "SUCCESS"}]
-            }},
+            "repo": "example/repo", "origin": git_dir, "prs": prs, "no_auto_merge": [],
             "checks": {"100": [{"name": "ci-gate", "bucket": "pass"}]},
             "run_jobs": {"100": jobs}
         })
@@ -284,13 +346,14 @@ fn assert_landing_modes_refuse_overdue_release(
 
     let tool_path =
         env::join_paths(std::iter::once(forge.clone()).chain(env::split_paths(path))).unwrap();
-    for mode in ["train-pr-merge", "tested-ff"] {
+    let land = |mode: &str, row: Option<&Path>| {
         fs::write(
             batch_dir.join("fixture.json"),
             json!({
                 "name": "fixture", "repo": "example/repo", "pr": 100, "status": "pushed",
                 "base": "main", "base_head": base, "head": head, "branch": "batch/fixture",
-                "worktree": repo, "merged": parts, "landing_attempt": {"head": head, "mode": mode}
+                "worktree": repo, "merged": parts, "prs": saved_parts, "skipped": [],
+                "landing_attempt": {"head": head, "mode": mode}
             })
             .to_string(),
         )
@@ -298,7 +361,7 @@ fn assert_landing_modes_refuse_overdue_release(
         let mut python = test_python::command();
         python.env_clear();
         git_test_support::configure(&mut python, repo);
-        let output = python
+        python
             .env("HOME", home)
             .env("XDG_CONFIG_HOME", home.join(".config"))
             .env("XDG_STATE_HOME", home.join(".local/state"))
@@ -308,6 +371,7 @@ fn assert_landing_modes_refuse_overdue_release(
             .env("GIT_CONFIG_KEY_0", "remote.origin.url")
             .env("GIT_CONFIG_VALUE_0", repo)
             .env("GH_STUB_DIR", &forge)
+            .env("PLANGRAPH_BIN", "true")
             .env("PG_HOST_ROLES", "worker")
             .env("PG_MERGE_CLOSE_REQUIRE_SEATS", "off")
             .args([
@@ -316,17 +380,11 @@ fn assert_landing_modes_refuse_overdue_release(
             ])
             .args(["--name", "fixture", "--batch-pr", "100", "--approval"])
             .arg(&approval)
-            .args(["--wait", "0"])
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(1), "{mode}: {output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            stderr.contains("deploy_not_live: fixture binary:fixture-tool/fixture-tool"),
-            "{mode}: {stderr}"
-        );
-        assert_eq!(git(&["rev-parse", "refs/heads/main"]), base, "{mode}");
-    }
-    let calls = fs::read_to_string(forge.join("calls.jsonl")).unwrap();
-    assert!(!calls.contains("\"pr\", \"merge\""), "{calls}");
+            .args(["--wait", "0"]);
+        if let Some(row) = row {
+            python.arg("--go-row").arg(row);
+        }
+        python.output().unwrap()
+    };
+    check(&head, &land);
 }
