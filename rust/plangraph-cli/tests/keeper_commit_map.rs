@@ -114,13 +114,13 @@ fn imports_a_digest_and_audits_unmapped_evidence_without_rewriting_rows() {
         serde_json::from_str::<Value>(&evidence).unwrap()["commit"],
         OLD
     );
-    check_rewritten_history(dir.path(), &dsn, &schema);
+    check_rewritten_history(dir.path(), &dsn, &schema, &mut db);
     db.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
         .unwrap();
 }
 
 /// Rehearse a parent rewrite and compare both former object names after GC.
-fn check_rewritten_history(root: &Path, dsn: &OsStr, schema: &str) {
+fn check_rewritten_history(root: &Path, dsn: &OsStr, schema: &str, db: &mut postgres::Client) {
     let repo = root.join("fixture-repo");
     std::fs::create_dir(&repo).unwrap();
     git(&repo, &["init", "--initial-branch=main"]);
@@ -130,6 +130,11 @@ fn check_rewritten_history(root: &Path, dsn: &OsStr, schema: &str) {
         &repo,
         &["commit-tree", &tree, "-p", &old_base, "-m", "item evidence"],
     );
+    db.execute(
+        &format!("INSERT INTO {schema}.evidence VALUES ('example:A', $1)"),
+        &[&serde_json::json!({"commit": old_head}).to_string()],
+    )
+    .unwrap();
     let new_base = git(&repo, &["commit-tree", &tree, "-m", "rewritten base"]);
     let new_head = git(
         &repo,
@@ -155,14 +160,26 @@ fn check_rewritten_history(root: &Path, dsn: &OsStr, schema: &str) {
         command.env("PG_DSN", dsn).env("PG_SCHEMA", schema);
         command
     };
-    let load = |file: &Path| {
-        command()
+    let load = |file: &Path, dry_run: bool| {
+        let mut child = command();
+        child
             .args(["load", "--project", "example", "--file"])
-            .arg(file)
-            .output()
-            .unwrap()
+            .arg(file);
+        if dry_run {
+            child.arg("--dry-run");
+        }
+        child.output().unwrap()
     };
-    let imported = load(&file);
+    let preview = load(&file, true);
+    assert!(
+        preview.status.success(),
+        "{}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    let report: Value = serde_json::from_slice(&preview.stdout).unwrap();
+    assert_eq!(report["mapped_evidence_rows"], 2);
+    assert_eq!(report["unmapped_shas"], serde_json::json!([MISSING]));
+    let imported = load(&file, false);
     assert!(
         imported.status.success(),
         "{}",
@@ -171,7 +188,7 @@ fn check_rewritten_history(root: &Path, dsn: &OsStr, schema: &str) {
 
     // A conflicting rewrite must leave the usable alias graph unchanged.
     std::fs::write(&file, format!("old new\n{old_base} {new_head}\n")).unwrap();
-    let conflict = load(&file);
+    let conflict = load(&file, false);
     assert_eq!(conflict.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&conflict.stderr).contains("conflicting commit aliases"));
 
@@ -191,6 +208,33 @@ fn check_rewritten_history(root: &Path, dsn: &OsStr, schema: &str) {
         serde_json::json!({"project": "example", "ancestor": new_base,
                            "descendant": new_head, "is_ancestor": true})
     );
+    let schema_evidence = native(root)
+        .env("PG_DSN", dsn)
+        .env("PG_SCHEMA", schema)
+        .args(["land-train", "keeper-schema", "--repo"])
+        .arg(&repo)
+        .args(["--base", &old_base, "--head", &old_head])
+        .args(["--pr", "5", "--slug", "owner/example", "--go-statement"])
+        .arg(format!("GO #5 GO-HEAD {old_head}; MIGRATION 3"))
+        .output()
+        .unwrap();
+    assert!(
+        schema_evidence.status.success(),
+        "{}",
+        String::from_utf8_lossy(&schema_evidence.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&schema_evidence.stdout).unwrap(),
+        serde_json::json!({"keeper_schema": {"base": 0, "head": 0}, "migration": 3})
+    );
+    let historical: i64 = db
+        .query_one(
+            &format!("SELECT count(*) FROM {schema}.evidence WHERE ref::jsonb->>'commit' = $1"),
+            &[&old_head],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(historical, 1);
 }
 
 /// Build fixture commits without relying on the caller's Git identity.
@@ -220,11 +264,17 @@ fn git(repo: &Path, args: &[&str]) -> String {
 
 /// Invoke the native admin command without reading the host's Plangraph configuration.
 fn admin(root: &Path) -> Command {
+    let mut command = native(root);
+    command.args(["keeper", "commit-map"]);
+    command
+}
+
+/// Invoke the fixture binary with an isolated environment file.
+fn native(root: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
     command
         .env("PLANGRAPH_ENV_FILE", root.join("empty.env"))
         .env_remove("PG_DSN")
-        .env_remove("PG_SCHEMA")
-        .args(["keeper", "commit-map"]);
+        .env_remove("PG_SCHEMA");
     command
 }

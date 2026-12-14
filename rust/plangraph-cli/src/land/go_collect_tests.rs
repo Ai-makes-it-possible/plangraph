@@ -232,6 +232,7 @@ fn replays_archived_ci_attempts() {
 
 #[test]
 fn approvals_stay_bound_to_the_project_pr_head_and_decision() {
+    let aliases = Default::default();
     let e = green();
     let head = &e.head;
     let row = format!(
@@ -240,20 +241,45 @@ fn approvals_stay_bound_to_the_project_pr_head_and_decision() {
     let wrong_project = row.replace("| name |", "| other |");
     let wrong_pr = row.replace("GO #9", "GO #10");
     let same = format!("{wrong_project}\n{wrong_pr}\n{row}\n{row}");
-    let found = super::super::go_collect_cli::approvals(&same, &e.observed).unwrap();
+    let found = super::super::go_collect_cli::approvals(&same, &e.observed, &aliases).unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].migration, Some(28));
     let numbered = row.replace("GO #9", "RULINGS: (1) HOLD #8 (2) GO #9");
     assert_eq!(
-        super::super::go_collect_cli::approvals(&numbered, &e.observed).unwrap(),
+        super::super::go_collect_cli::approvals(&numbered, &e.observed, &aliases).unwrap(),
         found
     );
     let ambiguous = numbered.replace("HOLD #8", "GO #8");
     assert!(
-        super::super::go_collect_cli::approvals(&ambiguous, &e.observed)
+        super::super::go_collect_cli::approvals(&ambiguous, &e.observed, &aliases)
             .unwrap()
             .is_empty()
     );
     let conflict = format!("{row}\n{}", row.replace("MIGRATION 28", "MIGRATION 29"));
-    assert!(super::super::go_collect_cli::approvals(&conflict, &e.observed).is_err());
+    assert!(super::super::go_collect_cli::approvals(&conflict, &e.observed, &aliases).is_err());
+}
+
+/// A recorded GO remains usable after a rewrite of its exact PR head.
+#[cfg(unix)]
+#[test]
+fn approvals_resolve_a_historical_go_head() {
+    use crate::keeper_commit_map::Aliases;
+
+    let e = green();
+    let old = "a".repeat(40);
+    let removed = "b".repeat(40);
+    let zero = "0".repeat(40);
+    assert_ne!(old, e.observed.pr_head);
+    let aliases = Aliases::from_pairs([(&old, &e.observed.pr_head), (&removed, &zero)]).unwrap();
+    let rows = format!(
+        "| D-100 | name | GO #9 GO-HEAD {old}; MIGRATION 28 |\n\
+         | D-101 | other | GO #9 GO-HEAD {old}; MIGRATION 28 |\n\
+         | D-102 | name | GO #10 GO-HEAD {old}; MIGRATION 28 |\n\
+         | D-103 | name | GO #9 GO-HEAD {removed}; MIGRATION 28 |"
+    );
+    let approvals = super::super::go_collect_cli::approvals(&rows, &e.observed, &aliases).unwrap();
+    assert_eq!(approvals.len(), 1);
+    assert_eq!(approvals[0].d_id, "D-100");
+    assert_eq!(approvals[0].head, e.observed.pr_head);
+    assert_eq!(approvals[0].migration, Some(28));
 }

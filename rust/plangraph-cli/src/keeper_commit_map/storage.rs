@@ -167,6 +167,20 @@ pub(super) fn load(
     }))
 }
 
+/// Read the project's alias graph in one read-only database transaction.
+pub(super) fn read(env: &BTreeMap<String, String>, project: &str) -> Result<Aliases, String> {
+    let (mut client, schema) = connect(env, project)?;
+    let mut tx = client
+        .build_transaction()
+        .read_only(true)
+        .start()
+        .map_err(|_| "cannot start keeper alias read")?;
+    prepare(&mut tx, &schema)?;
+    let pairs = stored(&mut tx, project)?;
+    tx.commit().map_err(|_| "cannot finish keeper alias read")?;
+    Aliases::from_pairs(pairs.iter().map(|(old, new)| (old, new)))
+}
+
 /// Compare the canonical forms of two recorded commits in the rewritten Git history.
 pub(super) fn ancestor(
     env: &BTreeMap<String, String>,
@@ -181,23 +195,9 @@ pub(super) fn ancestor(
     {
         return Err("ancestry requires full lowercase commit SHAs".into());
     }
-    let (mut client, schema) = connect(env, project)?;
-    let mut tx = client
-        .build_transaction()
-        .read_only(true)
-        .start()
-        .map_err(|_| "cannot start keeper alias read")?;
-    prepare(&mut tx, &schema)?;
-    let pairs = stored(&mut tx, project)?;
-    tx.commit().map_err(|_| "cannot finish keeper alias read")?;
-    let aliases = Aliases::from_pairs(pairs.iter().map(|(old, new)| (old, new)))?;
-    let resolved = |sha| {
-        aliases
-            .resolve(sha)
-            .ok_or_else(|| format!("commit {sha} was removed"))
-    };
-    let old = resolved(ancestor)?;
-    let new = resolved(descendant)?;
+    let aliases = read(env, project)?;
+    let old = aliases.required(ancestor)?;
+    let new = aliases.required(descendant)?;
     let is_ancestor = crate::land::git::is_ancestor(repo, old, new)?;
     Ok(json!({"project": project, "ancestor": old, "descendant": new, "is_ancestor": is_ancestor}))
 }

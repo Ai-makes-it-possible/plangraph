@@ -66,8 +66,10 @@ idempotent. Imports refuse ambiguous or cyclic alias graphs.
 `plangraph keeper commit-map ancestor --project NAME --repo DIR --ancestor SHA --descendant SHA`
 resolves both full object names through the imported maps before comparing
 them in Git. Its JSON result records the resolved names and whether the
-ancestor is reachable. Keeper's regular evidence verification still needs
-to consume these aliases before a production rewrite can rely on them.
+ancestor is reachable. The Rust train GO collector, finish command, and
+keeper-schema reader also read the project map when given `PG_DSN` and `PG_SCHEMA`.
+The Keeper server's evidence and closure verifiers still require migration
+before a production rewrite can rely on these maps.
 
 Committed snapshot readers use an independent PostgreSQL read-only transaction
 at repeatable-read isolation. Oversight checks inspect the PostgreSQL catalog for

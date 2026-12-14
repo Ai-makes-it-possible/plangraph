@@ -1,19 +1,28 @@
 //! Import commit identities from a git-filter-repo rewrite without editing keeper evidence.
 
+#[cfg(unix)]
 mod storage;
 
+#[cfg(unix)]
 use serde::Serialize;
+#[cfg(unix)]
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+#[cfg(unix)]
+use std::collections::BTreeSet;
+#[cfg(unix)]
 use std::path::Path;
 
+#[cfg(unix)]
 type Pairs = BTreeMap<String, String>;
 
+#[cfg(unix)]
 struct CommitMap {
     digest: String,
     pairs: Pairs,
 }
 
+#[cfg(unix)]
 impl CommitMap {
     /// Hash the exact file and validate its header and full object names.
     fn parse(bytes: &[u8]) -> Result<Self, String> {
@@ -57,6 +66,7 @@ impl CommitMap {
 }
 
 /// A full lowercase Git SHA-1 or SHA-256 object name.
+#[cfg(unix)]
 fn is_oid(value: &str) -> bool {
     matches!(value.len(), 40 | 64)
         && value
@@ -65,18 +75,23 @@ fn is_oid(value: &str) -> bool {
 }
 
 /// Git filter-repo uses the all-zero object name for a removed commit.
+#[cfg(unix)]
 fn is_zero(value: &str) -> bool {
     value.bytes().all(|byte| byte == b'0')
 }
 
-struct Aliases {
+/// A project-scoped snapshot of the recorded history rewrites.
+#[derive(Default)]
+pub struct Aliases {
+    #[cfg(unix)]
     pairs: Pairs,
     resolved: BTreeMap<String, Option<String>>,
 }
 
 impl Aliases {
     /// Combine prior and proposed aliases, keeping identity rows as audit records.
-    fn from_pairs<'a>(
+    #[cfg(unix)]
+    pub(crate) fn from_pairs<'a>(
         rows: impl IntoIterator<Item = (&'a String, &'a String)>,
     ) -> Result<Self, String> {
         let mut pairs = Pairs::new();
@@ -116,14 +131,41 @@ impl Aliases {
     }
 
     /// Return the usable Git object name, preserving unmapped object names.
-    fn resolve<'a>(&'a self, sha: &'a str) -> Option<&'a str> {
+    pub(crate) fn resolve<'a>(&'a self, sha: &'a str) -> Option<&'a str> {
         match self.resolved.get(sha) {
             Some(target) => target.as_deref(),
             None => Some(sha),
         }
     }
 
+    /// Load one project's map when the caller selects a Keeper schema.
+    pub(crate) fn configured(project: &str) -> Result<Self, String> {
+        if std::env::var_os("PG_SCHEMA").is_none() {
+            return Ok(Self::default());
+        }
+        #[cfg(unix)]
+        return storage::read(&std::env::vars().collect(), project);
+        #[cfg(not(unix))]
+        {
+            let _ = project;
+            Err("Keeper commit aliases require a Unix client".into())
+        }
+    }
+
+    /// Resolve a recorded object name required by a Git operation.
+    pub(crate) fn required<'a>(&'a self, sha: &'a str) -> Result<&'a str, String> {
+        self.resolve(sha)
+            .ok_or_else(|| format!("commit {sha} was removed"))
+    }
+
+    /// Compare two recorded identities, excluding commits removed by the rewrite.
+    pub(crate) fn same(&self, left: &str, right: &str) -> bool {
+        self.resolve(left)
+            .is_some_and(|left| self.resolve(right) == Some(left))
+    }
+
     /// Summarize evidence coverage under this alias graph.
+    #[cfg(unix)]
     fn audit(&self, evidence: impl IntoIterator<Item = String>) -> Audit {
         let mut report = Audit::default();
         for sha in evidence {
@@ -140,6 +182,7 @@ impl Aliases {
     }
 }
 
+#[cfg(unix)]
 #[derive(Default, Serialize)]
 struct Audit {
     evidence_rows: usize,
@@ -148,9 +191,11 @@ struct Audit {
     removed_shas: BTreeSet<String>,
 }
 
+#[cfg(unix)]
 const USAGE: &str = "usage: plangraph keeper commit-map load --project NAME --file FILE [--dry-run]\n       plangraph keeper commit-map ancestor --project NAME --repo DIR --ancestor SHA --descendant SHA";
 
 /// Load a filter-repo map or compare two historical object names in a rewritten checkout.
+#[cfg(unix)]
 pub fn cli(env: &BTreeMap<String, String>, args: &[String]) -> Result<serde_json::Value, String> {
     let (verb, options) = args.split_first().ok_or(USAGE)?;
     match (verb.as_str(), options) {
