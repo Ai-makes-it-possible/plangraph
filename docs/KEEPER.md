@@ -153,6 +153,12 @@ A store inside its own open write transaction reads uncommitted rows without the
 `show` does not read the whole plan; its cost was the decision clock, rebuilt from every definition event on each committed-read
 view. The clock is now shared by the store and its read views (keyed by its own event stamp).
 The decisions book is cached per document content in origin mode as well (keyed by a hash of the text read once from the origin).
+The keeper builds the GO index with one `plangraph go-statement --document` call per cached
+document version, keyed by the SHA-256 of the document text. Cached `ready` reads the index
+from the decisions book without starting a GO parser process. Claim and reconciliation
+previews use the same index for GO-part delivery. Merged close reads GO rows from its
+decision snapshot, including when it checks the document again under the write lock.
+See [Collect GO evidence](landing-train.md#collect-go-evidence) for the input and output format.
 Each `request_timing` log line ends with `principal=<name>` (whitespace in the name becomes `_`).
 
 ## Verbs (Store) — role rules, state machine, errors
