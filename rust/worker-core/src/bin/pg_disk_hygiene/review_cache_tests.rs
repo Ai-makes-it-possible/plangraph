@@ -250,9 +250,10 @@ fn pressure_reclaims_displaced_default_cache_and_its_idle_pool_slot() {
     let pool = pg_worker_core::cargo_pool::pool_root(&legacy).unwrap();
     let idle = pool.join("slot-1");
     let busy = pool.join("slot-2");
+    let active = pool.join("slot-3");
     let mount = home.join("fixture-build-mount");
     let mounted = mount.join("target");
-    for target in [&legacy, &idle, &busy, &mounted] {
+    for target in [&legacy, &idle, &busy, &active, &mounted] {
         slot(target);
     }
     use std::os::unix::fs::MetadataExt;
@@ -291,7 +292,13 @@ fn pressure_reclaims_displaced_default_cache_and_its_idle_pool_slot() {
         vec![],
         &Budget::new(Instant::now(), &Instant::now),
         Duration::ZERO,
-        |_| Ok(HygieneInventory::default()),
+        |_| {
+            Ok(serde_json::from_value(serde_json::json!({
+                "version": 1, "cwds": [], "open_paths": [],
+                "cargo_targets": [active.as_os_str().as_encoded_bytes()]
+            }))
+            .unwrap())
+        },
         |_| {
             Ok(disk_runtime::DiskSpace {
                 free: 0,
@@ -308,6 +315,14 @@ fn pressure_reclaims_displaced_default_cache_and_its_idle_pool_slot() {
     );
     assert!(idle.is_dir() && !idle.join("debug").exists(), "{report:?}");
     assert!(busy.join("debug").exists());
+    assert!(active.join("debug").exists(), "{report:?}");
+    assert!(
+        report
+            .kept
+            .iter()
+            .any(|row| row.path.starts_with(&active) && row.reason == "busy"),
+        "{report:?}"
+    );
     assert!(
         report
             .kept

@@ -550,3 +550,7 @@ journal. A refused cleanup retains the registered checkout.
 Native readiness records saved with `--registry` and `--state` retain the
 host profile's drive drift findings. Placement reads the readiness result
 independently, so an eligible fallback drive can still serve the host.
+
+Under disk pressure, a displaced Cargo pool slot remains protected when a
+live process names it as its Cargo target. The pressure pass can reclaim
+an idle sibling in the same pool.
