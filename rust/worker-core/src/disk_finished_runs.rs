@@ -86,16 +86,7 @@ pub fn sweep_finished_runs(
                 .ok_or_else(|| io::Error::other("linked worktree unavailable or locked"))?;
             reap_journal::check_mounts(&worktree)?;
             merged_sweep::verify_checkout(&registration)?;
-            git(
-                &repo,
-                &[
-                    "merge-base",
-                    "--is-ancestor",
-                    &registration.head,
-                    "refs/remotes/origin/main",
-                ],
-            )
-            .map_err(|_| io::Error::other("run worktree HEAD is not contained in origin/main"))?;
+            verify_published_head(&repo, &registration.head)?;
             let (bytes, newest) = scan_until(&worktree, &mut |_| Instant::now() < end)?;
             if now.duration_since(newest).unwrap_or_default() <= IDLE {
                 return Ok(None);
@@ -112,6 +103,9 @@ pub fn sweep_finished_runs(
                     Some(state),
                     "finished-run-worktree",
                     || {
+                        if git(&worktree, &["rev-parse", "HEAD"])?.trim() != registration.head {
+                            return Err(io::Error::other("run worktree HEAD changed"));
+                        }
                         crate::git::git(&repo, &["worktree", "remove", "--", &registration.path])
                             .map(drop)
                             .map_err(io::Error::other)
@@ -138,6 +132,31 @@ pub fn sweep_finished_runs(
         }
     }
     Ok(report)
+}
+
+/// Require local evidence of publication to origin, including a pushed lane awaiting merge.
+fn verify_published_head(repo: &Path, head: &str) -> io::Result<()> {
+    // Ignore origin's default-branch alias. Ask for one extra match in case it appears first.
+    let references = git(
+        repo,
+        &[
+            "--no-replace-objects",
+            "for-each-ref",
+            "--count=2",
+            "--format=%(refname)",
+            &format!("--contains={head}"),
+            "refs/remotes/origin/",
+        ],
+    )?;
+    if !references
+        .lines()
+        .any(|reference| reference != "refs/remotes/origin/HEAD")
+    {
+        return Err(io::Error::other(
+            "run worktree HEAD has no origin tracking ref",
+        ));
+    }
+    Ok(())
 }
 
 /// Read the terminal run and its recorded checkout and repository identity.

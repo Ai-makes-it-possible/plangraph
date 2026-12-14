@@ -78,6 +78,101 @@ fn scheduled_run_reaper_keeps_protected_projects_and_removes_eligible_siblings()
     }
 }
 
+/// A published lane and an unpublished local branch receive different cleanup decisions.
+#[test]
+fn scheduled_run_reaper_requires_an_origin_ref_and_logs_published_removal() {
+    let (tmp, repo, _) = fixture();
+    let state = tmp.path().join("state");
+    let published = run_checkout(&repo, &state, "run-published");
+    let unpublished = run_checkout(&repo, &state, "run-unpublished");
+    for (tree, reference, message) in [
+        (&published, "refs/remotes/origin/lane/finished", "published"),
+        (&unpublished, "refs/heads/unpublished", "unpublished"),
+    ] {
+        git(tree, &["commit", "--allow-empty", "-qm", message]);
+        git(tree, &["update-ref", reference, "HEAD"]);
+        age_checkout(tree);
+    }
+    git(
+        &repo,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/heads/unpublished",
+        ],
+    );
+    let pins = tmp.path().join("pins.json");
+    fs::write(&pins, "[]").unwrap();
+    let journal = state.join("cleanup.ndjson");
+    for apply in [false, true] {
+        let report = pg_worker_core::disk_hygiene::sweep_finished_runs(
+            &state,
+            &pins,
+            SystemTime::now(),
+            std::time::Instant::now() + Duration::from_secs(20),
+            apply,
+            |_| Ok(Default::default()),
+        )
+        .unwrap();
+        assert_eq!(report.actions.len(), 1, "{report:?}");
+        assert!(report.actions[0].contains("run-published"), "{report:?}");
+        assert!(report
+            .skipped
+            .iter()
+            .any(|line| line.contains("run-unpublished")));
+        assert!(unpublished.is_dir());
+        assert_eq!(published.is_dir(), !apply);
+        assert_eq!(journal.is_file(), apply);
+    }
+    let contents = fs::read_to_string(journal).unwrap();
+    let rows: Vec<serde_json::Value> = contents
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for (row, event) in rows.iter().zip(["removal-started", "removed"]) {
+        assert_eq!(row["event"], event);
+        assert_eq!(row["path"].as_str(), published.to_str());
+        assert_eq!(row["repo"].as_str(), repo.to_str());
+        assert_eq!(row["rule"], "finished-run-worktree");
+        assert!(row.get("time").is_some());
+    }
+}
+
+/// The final probe must keep a checkout whose HEAD changed after publication was checked.
+#[test]
+fn scheduled_run_reaper_keeps_a_head_changed_during_process_inventory() {
+    let (tmp, repo, _) = fixture();
+    let state = tmp.path().join("state");
+    let tree = run_checkout(&repo, &state, "run-changed");
+    let pins = tmp.path().join("pins.json");
+    fs::write(&pins, "[]").unwrap();
+    let report = pg_worker_core::disk_hygiene::sweep_finished_runs(
+        &state,
+        &pins,
+        SystemTime::now(),
+        std::time::Instant::now() + Duration::from_secs(20),
+        true,
+        |_| {
+            git(
+                &tree,
+                &["commit", "--allow-empty", "-qm", "new local commit"],
+            );
+            Ok(Default::default())
+        },
+    )
+    .unwrap();
+    assert!(tree.is_dir(), "{report:?}");
+    assert!(report.actions.is_empty(), "{report:?}");
+    assert!(
+        report
+            .skipped
+            .iter()
+            .any(|line| line.contains("HEAD changed")),
+        "{report:?}"
+    );
+}
+
 /// Register an aged, clean terminal worktree with a contained detached head.
 fn run_checkout(repo: &Path, state: &Path, id: &str) -> std::path::PathBuf {
     let run = state.join("runs").join(id);
@@ -100,11 +195,16 @@ fn run_checkout(repo: &Path, state: &Path, id: &str) -> std::path::PathBuf {
             .unwrap(),
     )
     .unwrap();
-    for path in [&tree, &tree.join(".git"), &tree.join(".gitignore")] {
+    age_checkout(&tree);
+    tree
+}
+
+/// Backdate the terminal checkout and its contents past the retention window.
+fn age_checkout(tree: &Path) {
+    for path in [tree, &tree.join(".git"), &tree.join(".gitignore")] {
         fs::File::open(path)
             .unwrap()
             .set_modified(SystemTime::now() - Duration::from_secs(4 * 86_400))
             .unwrap();
     }
-    tree
 }

@@ -138,12 +138,14 @@ for unassigned shared caches), `rule`, `time`, and `event`. A
 interrupted or unconfirmed removal.
 
 The disk hygiene timer checks terminal native worktrees under the run-state
-directory. A checkout must be clean, idle for three days, registered to its
-recorded repository, and contained in that repository's local
-`refs/remotes/origin/main`. Mounts, pins, process references and writer
-locks keep their existing protection. Run records and refs stay available
-for the separate approved reaper. When rolling out this version, retire the
-old site-local scheduled run-worktree reaper after verifying the Rust dry run.
+directory. A checkout must be clean, idle for three days, and registered to
+its recorded repository. Its HEAD must be reachable from a locally recorded
+`refs/remotes/origin/` branch, including `origin/main` and pushed lanes.
+The timer uses local Git evidence and checks HEAD again immediately before
+removing the checkout. Mounts, pins, process references and writer locks
+protect it. Run records and refs stay available for the separate approved
+reaper. When rolling out this version, retire the old site-local scheduled
+run-worktree reaper after verifying the Rust dry run.
 
 Install the service and 30-minute timer under `~/.config/systemd/user/` and the
 binary under `~/.local/bin`. Set `PG_REPO`, `PG_WORKTREES`, `PG_PINS` in
