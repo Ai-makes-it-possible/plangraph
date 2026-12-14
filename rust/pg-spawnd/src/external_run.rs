@@ -29,10 +29,23 @@ fn gone(identity: &Value) -> bool {
     let Some(start) = identity["start"].as_u64() else {
         return false;
     };
-    match proc_start_time(Path::new("/proc"), pid) {
-        Some(current) => start != current,
-        None => !Path::new("/proc").join(pid.to_string()).exists(),
+    pid_gone(pid, Some(start))
+}
+
+/// Prove a recorded PID exited or was reused, preserving unknown identities.
+pub fn pid_gone(pid: u32, started: Option<u64>) -> bool {
+    let Ok(pid) = i32::try_from(pid) else {
+        return false;
+    };
+    if pid == 0 {
+        return false;
     }
+    if let Some(current) = proc_start_time(Path::new("/proc"), pid as u32) {
+        return started.is_some_and(|start| start != current);
+    }
+    // SAFETY: the positive PID and signal zero probe existence without sending a signal.
+    let absent = unsafe { libc::kill(pid, 0) } == -1;
+    absent && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
 pub struct Registered {

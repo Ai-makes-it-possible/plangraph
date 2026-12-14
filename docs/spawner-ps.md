@@ -35,3 +35,11 @@ exposing configuration contents. A missing file or an empty hosts list remains
 local-only. Fan-out uses at most 16 workers; stdout is capped at 1 MiB and stderr
 is discarded. MCP performs the fan-out off the event loop. Only unknown rows
 expose reasons.
+
+On Linux, the Rust MCP `plangraph_agent_ps` and `pg-spawnd record-recover`
+settle local running records whose recorded supervisor and child are gone.
+They check process start times for reused PIDs and preserve records owned by
+scope recovery or a remote host. Settlement publishes `stalled` with reason
+`dead_pid` and an end time through the lifecycle journal. Before settlement,
+`plangraph_agent_status` with a run ID shows the same dead run as `exited`
+with reason `pid_gone`.

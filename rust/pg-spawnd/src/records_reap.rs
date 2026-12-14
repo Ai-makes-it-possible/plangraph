@@ -1,0 +1,94 @@
+//! Reconcile local running records against their recorded process identities.
+use crate::errors::ToolError;
+use pg_worker_core::run::lifecycle;
+use serde_json::{json, Value};
+use std::path::Path;
+
+/// Show a dead run immediately while leaving terminal publication to ps or recovery.
+pub(crate) fn status(state: &Path, id: &Value) -> Result<Value, ToolError> {
+    let (dir, mut record) = super::local_record(state, id)?;
+    if dead(&record, &dir) {
+        record["status"] = json!("exited");
+        record["reason"] = json!("pid_gone");
+        return Ok(record);
+    }
+    super::refresh_remote(state, record)
+}
+
+/// Settle only unchanged snapshots so a concurrent completion or resume keeps its result.
+pub(crate) fn reap(state: &Path) -> Result<(), ToolError> {
+    for path in super::record_paths(state) {
+        let Some(dir) = path.parent() else {
+            continue;
+        };
+        let Ok(record) = super::read_record_file(&path) else {
+            continue;
+        };
+        if !dead(&record, dir) {
+            continue;
+        }
+        let mut terminal = record.clone();
+        terminal["status"] = json!("stalled");
+        terminal["reason"] = json!("dead_pid");
+        terminal["ended"] = json!(pg_worker_core::run::finalize::now()
+            .max(record["started"].as_f64().unwrap_or_default()));
+        lifecycle::publish_recovered(state, &path, &record, &terminal)
+            .map_err(|err| ToolError::Internal(format!("could not reap run record: {err}")))?;
+    }
+    Ok(())
+}
+
+/// Only local PID evidence can settle a record without a scope or external owner.
+#[cfg(target_os = "linux")]
+fn dead(record: &Value, dir: &Path) -> bool {
+    if record["status"] != "running"
+        || !record["ended"].is_null()
+        || record["run_id"].as_str() != dir.file_name().and_then(|name| name.to_str())
+        || !dir
+            .symlink_metadata()
+            .is_ok_and(|metadata| metadata.is_dir())
+        || pg_worker_core::run::review_signal::is_origin_copy(record)
+        || !record["external_owner"].is_null()
+        || (!record["survivors"].is_null()
+            && !record["survivors"].as_array().is_some_and(Vec::is_empty))
+        || !record["proc"].is_null()
+        || record["attempts"].as_array().is_some_and(|attempts| {
+            attempts
+                .iter()
+                .any(|attempt| attempt["status"] == "running" && !attempt["proc"].is_null())
+        })
+    {
+        return false;
+    }
+    let log = dir.join("live.log");
+    let activity = || log.metadata().and_then(|metadata| metadata.modified()).ok();
+    let before = activity();
+    let child = gone(&record["pid"], &record["pid_start"]);
+    let supervisor =
+        if record["supervisor_pid"].is_null() && record["supervisor_stderr_path"].is_null() {
+            // The native writer records the supervisor itself in the pid field.
+            record["run_kind"] == "native-codex"
+        } else {
+            gone(&record["supervisor_pid"], &record["supervisor_pid_start"])
+        };
+    child && supervisor && activity() == before
+}
+
+/// A missing process or a replacement with a different start time proves the recorded PID gone.
+#[cfg(target_os = "linux")]
+fn gone(pid: &Value, started: &Value) -> bool {
+    let Some(pid) = pid
+        .as_u64()
+        .and_then(|pid| i32::try_from(pid).ok())
+        .filter(|&pid| pid > 0)
+    else {
+        return false;
+    };
+    pg_spawnd::external_run::pid_gone(pid as u32, started.as_u64())
+}
+
+/// Retain records when the local process identity cannot be proven with this backend.
+#[cfg(not(target_os = "linux"))]
+fn dead(_: &Value, _: &Path) -> bool {
+    false
+}

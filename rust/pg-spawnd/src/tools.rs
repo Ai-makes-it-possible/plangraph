@@ -182,10 +182,13 @@ pub(crate) fn dispatch(
         let payload = (|| {
             use serde_json::json;
             match name {
-                "plangraph_agent_ps" => Ok(json!({"runs": crate::records::list_runs(state)})),
+                "plangraph_agent_ps" => {
+                    crate::records::reap::reap(state)?;
+                    Ok(json!({"runs": crate::records::list_runs(state)}))
+                }
                 "plangraph_agent_result" => crate::records::read_record(state, required("run_id")?),
                 "plangraph_agent_status" if args.contains_key("run_id") => {
-                    crate::records::read_record(state, required("run_id")?)
+                    crate::records::reap::status(state, required("run_id")?)
                 }
                 "plangraph_agent_status" => {
                     if let Some(id) = args.get("job_id") {

@@ -18,6 +18,8 @@ RUST-HOOKS slice 1 is Unix-only; non-Unix test branches are gated with `cfg(unix
 A new `rust/pg-hook/tests/*.rs` file starts with `#![cfg(unix)]` unless `tests/portable.txt` lists it;
 `cargo test -p pg-hook` (`tests/unix_header.rs`) and the Windows-job pytest both name the file that lacks the line.
 The guard-hook tests give a guard that must finish a 20 s budget, so a loaded host reports "crashed", not "timed out".
+The deployed Bash runner checks for full-command-line process waits before
+passing the original payload to Python. See the [PreToolUse guard](guard-hooks.md).
 Python's exit code, stdout and stderr remain authoritative; Rust errors, unwind panics
 and log-write failures cannot change that result. Logs append JSONL `{entry, same, py, rust}`;
 successful outputs use the existing parity fields `exit`, `stdout`, `stderr`.
