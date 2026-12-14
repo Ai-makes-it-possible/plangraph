@@ -2583,6 +2583,7 @@ dependencies = [
  "libc",
  "pg-reap",
  "pg-worker-core",
+ "postgres",
  "rand 0.9.5",
  "regex",
  "serde",
@@ -2708,6 +2709,8 @@ dependencies = [
  "bytes",
  "fallible-iterator 0.2.0",
  "postgres-protocol",
+ "serde_core",
+ "serde_json",
 ]
 
 [[package]]

@@ -472,6 +472,18 @@ days and items with a verified operator decision and no recorded start after
 
 ### Host work root
 
+Configure each producer with `PLANGRAPH_WORK_COPY_DSN` pointing to the same
+PostgreSQL database and `PLANGRAPH_WORK_COPY_HOST` set to its fleet host id
+(`HOST_LINK_ID` is accepted when already configured). Use a local PostgreSQL
+socket or a protected tunnel. The registry connects without PostgreSQL TLS and
+creates the `plangraph_work_copies` table in the connection search path on first
+use. Keep the connection string in the host service environment.
+
+`plangraph work-root --copies` prints one JSON row per checkout on all hosts.
+Run `plangraph work-root --reconcile` on the host that owns the paths. It records
+newly discovered or vanished copies as orphans and refreshes size and HEAD for
+present copies. It prints changed rows and exits 1 when it finds drift.
+
 `plangraph work-root --project PROJECT --kind runs|clones|trains|review` prints and
 prepares the checkout parent inside the selected host work filesystem. Native
 spawns, train builds and disposable review clones use the same project layout.

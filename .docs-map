@@ -257,3 +257,7 @@ rust/og-memory/src/local_copy*.rs -> docs/og-memory-contract.md
 deploy/systemd/og-memory-copy.* -> deploy/systemd/README.md
 rust/plangraph-cli/src/bootstrap_memory_copy.rs -> deploy/README.md
 rust/plangraph-cli/tests/bootstrap_omnigraph.rs -> deploy/README.md
+rust/worker-core/src/work_copies.rs -> docs/host-tools.md
+rust/worker-core/src/work_copies/** -> docs/host-tools.md
+rust/worker-core/src/work_copies_tests.rs -> docs/host-tools.md
+rust/plangraph-cli/src/work_root.rs -> docs/host-tools.md

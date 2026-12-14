@@ -105,6 +105,7 @@ pub use sweep_runs::finished as run_finished;
 #[cfg(windows)]
 mod disk_runtime_windows;
 pub mod unit_refs;
+pub mod work_copies;
 pub mod work_disks;
 pub mod worker_host;
 /// Minimum body length redacted for the `gh[pousr]_` token family.

@@ -513,14 +513,27 @@ impl Host {
         {
             let _creation =
                 pg_worker_core::worktree::mutation_lock(&self.repo).map_err(|e| e.to_string())?;
-            output(
-                self.command("git")
-                    .arg("-C")
-                    .arg(&self.repo)
-                    .args(["worktree", "add", "--detach"])
-                    .arg(&self.cwd)
-                    .arg(&base),
-            )?;
+            pg_worker_core::work_copies::create(
+                &self.repo,
+                &self.cwd,
+                pg_worker_core::work_copies::Owner {
+                    kind: pg_worker_core::work_disks::CheckoutKind::Runs,
+                    run_id: Some(&self.run_id),
+                    item_keys: &context::item_keys(&self.brief),
+                },
+                || {
+                    output(
+                        self.command("git")
+                            .arg("-C")
+                            .arg(&self.repo)
+                            .args(["worktree", "add", "--detach", "--"])
+                            .arg(&self.cwd)
+                            .arg(&base),
+                    )
+                    .map_err(std::io::Error::other)
+                },
+            )
+            .map_err(|error| error.to_string())?;
         }
         fs::create_dir_all(&self.reviews).map_err(|e| e.to_string())?;
         Ok(base)
@@ -884,6 +897,15 @@ impl Driver for Host {
             record["attempt_capture"] = json!(1);
         }
         lifecycle::publish(&self.state, &self.record_path, &record).map_err(|e| e.to_string())?;
+        if self.cwd.join(".git").is_file() {
+            use pg_worker_core::work_copies::{observe, CopyState};
+            let state = if record["ended"].is_number() {
+                CopyState::Ended
+            } else {
+                CopyState::Live
+            };
+            observe(&self.cwd, state).map_err(|error| error.to_string())?;
+        }
         let ledger = if record["ended"].is_number() {
             self.ledger_row(&record).and_then(|row| {
                 crate::writer_ledger::append(

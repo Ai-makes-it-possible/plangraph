@@ -291,7 +291,8 @@ pub fn worktree_disk_with_policy(
 }
 
 /// The kind of Git checkout stored under a project's host work directory.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CheckoutKind {
     Runs,
     Clones,
@@ -300,6 +301,7 @@ pub enum CheckoutKind {
 }
 
 impl CheckoutKind {
+    pub const ALL: [Self; 4] = [Self::Runs, Self::Clones, Self::Trains, Self::Review];
     /// Parse the checkout directory name accepted by the CLI and project adapters.
     pub fn parse(name: &str) -> Option<Self> {
         match name {

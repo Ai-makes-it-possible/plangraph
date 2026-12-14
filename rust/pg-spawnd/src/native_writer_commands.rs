@@ -255,6 +255,9 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
     }
     #[cfg(target_os = "linux")]
     super::batch_steps::check_legacy(&prior)?;
+    let id = prior["run_id"].as_str().ok_or("run id missing")?;
+    let cwd = Path::new(prior["cwd"].as_str().ok_or("worktree path missing")?);
+    pg_worker_core::work_copies::existing_run(id, cwd).map_err(|error| error.to_string())?;
     let placement = cargo_admission(prior.get("cargo_build"), true)?;
     let mut resumed = crate::writer_control::take_resume(record)?;
     resumed.as_object().ok_or("invalid saved writer record")?;
@@ -428,6 +431,7 @@ fn reopen(state: &Path, id: &str, mode: ResumeMode<'_>) -> Result<Value, String>
         return Err("native request belongs to another host".into());
     }
     let mut host = Host::from_request(&request, &record, path)?;
+    pg_worker_core::work_copies::existing_run(id, &host.cwd).map_err(|error| error.to_string())?;
     if !host.cwd.is_dir() {
         return Err("native writer worktree is gone".into());
     }
