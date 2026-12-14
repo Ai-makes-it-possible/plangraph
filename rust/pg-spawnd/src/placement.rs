@@ -160,6 +160,7 @@ pub(crate) fn route(state: &Path, args: &Args) -> Result<String, ToolError> {
     crate::route_utility_shadow::record(state, role, &text);
     Ok(text)
 }
+/// Select the local route and apply host-specific review evidence.
 fn route_plan(state: &Path, args: &Args) -> Result<String, ToolError> {
     crate::card_sandbox::check(args)?;
     let args = &crate::leg_ref::admit(&crate::leg_ref::AdapterCatalog::new(state), args)?;
@@ -199,7 +200,13 @@ fn route_plan(state: &Path, args: &Args) -> Result<String, ToolError> {
     }
     let mut plan: Value = serde_json::from_str(&text)
         .map_err(|_| ToolError::Internal("invalid review plan".into()))?;
-    crate::review_health::demote(state, &mut plan, &crate::records::list_runs(state));
+    let records = crate::records::list_runs(state);
+    crate::review_health::suppress_silent(
+        &mut plan,
+        &records,
+        pg_worker_core::run::finalize::now(),
+    );
+    crate::review_health::demote(state, &mut plan, &records);
     Ok(plan.to_string())
 }
 
