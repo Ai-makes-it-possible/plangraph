@@ -21,6 +21,8 @@ rust/pg-probe/** -> docs/context-probes.md
 rust/pg-reap/** -> docs/pg-reap.md
 rust/test_support/keeper_schema.rs -> docs/keeper-postgres.md
 rust/worker-core/src/host_readiness_hooks.rs -> docs/host-tools.md
+rust/worker-core/src/host_readiness_native.rs -> docs/host-tools.md
+rust/worker-core/tests/host_readiness/** -> docs/host-tools.md
 rust/worker-core/src/bin/pg-host-readiness.rs -> docs/host-tools.md
 rust/worker-core/src/bin/pg-package-host.rs -> docs/host-tools.md
 rust/plangraph-cli/src/handoff_form.rs -> docs/SESSION-LIFECYCLE.md
@@ -237,6 +239,7 @@ rust/plangraph-cli/tests/baseline_test_replay.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/ci_workflow_rules/pytest_selection.rs -> docs/TESTING.md
 rust/pg-spawnd/src/review_check_receipt*.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/native_writer_review_group_tests.rs -> docs/native-codex-writer.md
+rust/worker-core/src/orphan_keepalives/** -> docs/stall-watchdog.md
 rust/og-memory/src/local_copy*.rs -> docs/og-memory-contract.md
 deploy/systemd/og-memory-copy.* -> deploy/systemd/README.md
 rust/plangraph-cli/src/bootstrap_memory_copy.rs -> deploy/README.md

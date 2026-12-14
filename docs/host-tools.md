@@ -279,9 +279,14 @@ Run `pg-host-readiness --project PATH --registry FILE --state DIR` on each
 candidate. The registry's `self` entry sets the recorded host. The default
 sandbox is `workspace-write`, matching the native Codex writer. The tool
 checks configuration trust, login, CLI version, and sandbox startup in a
-temporary directory. After startup succeeds, it checks commit access in a
-temporary linked Git worktree with both Git directories named as writable
-roots. The probes make no model call. Use `--scratch-root` for a
+temporary directory. After startup succeeds, it commits in both a linked Git
+worktree and a packed local clone. The probe gives the sandbox writable access
+to the Git directories for each checkout and fails admission if either commit
+fails. For writers launched in a standalone local clone, prepare the checkout
+with `pg-host-readiness --clone-writer SOURCE DESTINATION` before running
+readiness. This transfers objects into the destination without hard links or
+alternates, including when the source itself is a local clone. The probes make
+no model call. Use `--scratch-root` for a
 filesystem matching the intended worktree. Readiness accepts configured hooks
 with an entry in the user's Codex `[hooks.state]` for the existing source file
 and handler. The configured and canonical project paths identify the same
