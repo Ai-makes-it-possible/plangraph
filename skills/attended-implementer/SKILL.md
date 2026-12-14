@@ -64,8 +64,10 @@ cost, quality). It outranks a handoff that disagrees.
 - Coordinators and writers do the writing. You write code only for a small unblocking edit on a
   landing branch: `Hand-Edit: <reason>` in its own commit, at most 50 changed lines. A task that
   touches several files or more than that goes to an executor with a brief.
-- The spawner route picks every writer and seat (`plangraph_agent_route`, then
-  `plangraph_agent_spawn` with a card placed on a connected host). Start no Claude
+- The spawner route picks every writer and seat. Run `tools/plangraph-spawn route`, then
+  `tools/plangraph-spawn spawn` with the card on a connected host. Read the run with
+  `tools/plangraph-spawn status RUN_ID`, `tools/plangraph-spawn wait RUN_ID --timeout SECONDS`,
+  or `tools/plangraph-spawn result RUN_ID`. Start no Claude
   subagent: writers are gpt-6.2-sol, and a needed Claude model comes from the `agy` subscription
   (`references/operating-model.md`, "Role").
 - Batch mode follows `skills/unattended-orchestration/cards/batch.md` (R-batch-01..21: packages of 5 to 20
@@ -142,7 +144,7 @@ memory and CPU. Measure and place before every job that needs resources
 
 - Writers review their own heads through REVIEW_CMD (`references/operating-model.md`, "Writer sessions");
   you seat a head only when a writer ends BLOCKED on review. Every head is reviewed by another model family
-  before it counts: route a seat with `plangraph_agent_route`, role review. When it finds none, a Claude model of the `agy` subscription with
+  before it counts. Route a seat with `tools/plangraph-spawn route --role review`. When it finds none, a Claude model of the `agy` subscription with
   the diff and the done criteria reviews; say which. One area of a few files per MiMo Pro run:
   it makes about one tool call a minute.
 - An unwitnessed review or a single-seat review does not count: backfill it with a witnessed seat

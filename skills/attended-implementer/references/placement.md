@@ -10,8 +10,7 @@ Read before you start a job that needs memory, CPU or disk, and at each oversigh
 
 ## Measure
 
-Per host, from the host itself (through the spawner's host health,
-`plangraph_agent_health`, or a short remote command):
+Per host, collect these readings on the host itself with a short remote command:
 
 - available memory: `free -m`, the `available` column;
 - swap in use: `free -m`, the swap row; any swap use on a host is a warning;
@@ -27,9 +26,9 @@ Read the numbers the same turn you place; a number from an earlier beat is histo
 - The brief names the host in its "where it runs" field. A brief without it is not sent.
 - A job on a connected host works in a scratch clone (`git clone` or a worktree on that host),
   with its own `CARGO_TARGET_DIR`, and removes it when it reports. Never run in a live checkout.
-- Sessions that need a checkout and tests are launched there through the spawner
-  (`plangraph_agent_spawn`, `plangraph_session_launch`) with the host set, not as subagents of
-  your own process.
+- On the assigned host, launch a run with `tools/plangraph-spawn spawn` or a coordinator
+  session through the launcher in the coordination reference. Keep those processes
+  outside your own session.
 - On the controller no in-process Claude subagent runs; the attended session only reads, thinks and edits.
 
 ## Spread finding
