@@ -484,6 +484,14 @@ fn receipt_text(text: &str) -> &str {
     let actual = rows.try_fold(0, |n, row| row.strip_prefix("skip ")?.split_once(" reason=").map(|_| n + 1));
     if actual.is_some() && actual == count { receipt } else { text }
 }
+
+/// Validate the exact-head receipt while allowing the native report's appended skip inventory.
+fn stamp_is_green(path: &Path, head: &str) -> bool {
+    fs::read_to_string(path).is_ok_and(|text| {
+        pg_worker_core::fast_check_stamp::text_is_green(receipt_text(&text), head)
+    })
+}
+
 impl Host {
     fn prepare_at(&self, expected: Option<&str>) -> Result<String, String> {
         if !self.base_ref.starts_with("refs/heads/") && !self.base_ref.starts_with("refs/tags/") {
@@ -749,11 +757,8 @@ impl Driver for Host {
         let Ok(_guard) = crate::writer_control::mutation_guard(&self.record_path) else {
             return false;
         };
-        self.stamp(head).is_ok_and(|stamp| {
-            fs::read_to_string(stamp).is_ok_and(|text| {
-                pg_worker_core::fast_check_stamp::text_is_green(receipt_text(&text), head)
-            })
-        })
+        self.stamp(head)
+            .is_ok_and(|stamp| stamp_is_green(&stamp, head))
     }
     fn review(&mut self, head: &str, previous: Option<&Value>) -> Result<Value, String> {
         #[cfg(test)]

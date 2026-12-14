@@ -82,6 +82,9 @@ The basis records the destination base, the upstream fork, the observed main and
 the selected diff base. The review worker checks the upstream fork against its own
 upstream ref and checks the destination SHA against the writer's Git pin. If main
 advances during admission, the worker prepares the basis again.
+The seat brief reports the check status for its exact review head. A proposed
+ACCEPT stays `needs-check` in the round history until a passing stamp exists
+for that head. The head acceptance records the check result and the seat runs.
 The worker requests the Muse and SubQ seats through the spawner CLI (role
 `review`, one `--writer-family` per family in the Writer trailers of base..head plus the
 served writer model's family, read by `pg_worker_core::writer_families`, the reader
