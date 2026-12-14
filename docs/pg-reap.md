@@ -180,3 +180,7 @@ quarantine for manual inspection. The daily timer remains report-only.
 Before deleting an approved quarantined worktree, the reaper verifies the
 recorded Git commit and object database. The check has a 30-second operation
 cap. A failed check retains the checkout and its quarantine receipt.
+
+The run-directory walk protects nested directories named for protected
+projects, including folders that contain project data without Git metadata.
+This check covers planning and the final inspection before mutation.

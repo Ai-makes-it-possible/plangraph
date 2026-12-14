@@ -117,7 +117,7 @@ impl Policy {
     }
 
     /// Check a repository name from a path, including bare repositories ending in .git.
-    fn named(&self, name: &str) -> bool {
+    pub(crate) fn protects_project_name(&self, name: &str) -> bool {
         let lower = name.to_ascii_lowercase();
         self.names
             .contains(lower.strip_suffix(".git").unwrap_or(&lower))
@@ -132,7 +132,7 @@ impl Policy {
             .path
             .rsplit(['/', '\\'])
             .next()
-            .is_some_and(|name| self.named(name))
+            .is_some_and(|name| self.protects_project_name(name))
     }
 
     /// Check a path and its ancestors as written and after symlink resolution.
@@ -142,7 +142,7 @@ impl Policy {
                 ancestor
                     .file_name()
                     .and_then(|name| name.to_str())
-                    .is_some_and(|name| self.named(name))
+                    .is_some_and(|name| self.protects_project_name(name))
                     || self.globs.iter().any(|glob| glob.matches(ancestor))
             })
         };
@@ -189,7 +189,7 @@ impl Policy {
             .rsplit(['/', '\\', ':'])
             .next()
             .unwrap_or_default();
-        Ok(self.named(name))
+        Ok(self.protects_project_name(name))
     }
 
     /// Refuse a protected path, owner, or a configured path-glob match within a removal tree.

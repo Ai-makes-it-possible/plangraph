@@ -518,3 +518,6 @@ a regular detached checkout.
 
 Scheduled retirement and approved quarantine deletion share the same Git
 object integrity check.
+
+Approved run-directory cleanup keeps nested directories with protected
+project names as well as nested Git checkouts.
