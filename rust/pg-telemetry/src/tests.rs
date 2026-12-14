@@ -197,6 +197,22 @@ fn weekly_seat_share_uses_the_closed_utc_week_and_exposes_unreadable_flags() {
 }
 
 #[test]
+fn an_unplaced_review_close_prevents_a_weekly_zero() {
+    let mut seats = WeeklySeats::new(timestamp("2026-01-15T00:00:00Z").unwrap());
+    seats.observe(timestamp("2026-01-07T00:00:00Z"), Some("{}"));
+    assert_eq!(seats.report()["share"], 0.0);
+
+    seats.observe(
+        None,
+        Some(r#"{"flags":{"seats_missing":{"reason":"coverage"}}}"#),
+    );
+    let report = seats.report();
+    assert_eq!(report["review_closes"], 1);
+    assert_eq!(report["unknown_time"], 1);
+    assert!(report["share"].is_null());
+}
+
+#[test]
 fn a_heartbeat_is_counted_but_is_not_activity_and_since_filters_counts_only() {
     let as_of = timestamp("2026-01-01T00:00:00Z").unwrap();
     let rows = [

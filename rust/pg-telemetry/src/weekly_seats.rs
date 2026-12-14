@@ -44,7 +44,8 @@ impl WeeklySeats {
 
     /// Include the sample size and expose incomplete flag data.
     pub(super) fn report(&self) -> Value {
-        let share = (self.review_closes != 0 && self.unknown == 0)
+        let complete = self.unknown == 0 && self.unknown_time == 0;
+        let share = (self.review_closes != 0 && complete)
             .then(|| self.seats_missing as f64 / self.review_closes as f64);
         json!({
             "since": self.start.to_string(), "until": self.end.to_string(),
