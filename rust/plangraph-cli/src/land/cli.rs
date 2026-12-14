@@ -142,7 +142,7 @@ fn build_train_inner(
         resolutions: b.resolutions.clone(),
         protected: b.protected.clone(),
     };
-    let outcome = if let Some(artifacts) = &mut artifacts {
+    let mut outcome = if let Some(artifacts) = &mut artifacts {
         let outcome = build::build_complete(&input)?;
         artifacts.held(
             outcome
@@ -154,6 +154,15 @@ fn build_train_inner(
     } else {
         build::build(&input)?
     };
+    if let Some(manifest) = &mut outcome.manifest {
+        manifest.review_rules = b
+            .parts
+            .iter()
+            .zip(&accepted)
+            .filter(|(part, _)| outcome.result.merged.contains(&part.pr))
+            .map(|(part, admission)| (part.pr, admission.rule.clone()))
+            .collect();
+    }
     // The proof comes first; the branch is published only for a train that passed it.
     if let Some(m) = &outcome.manifest {
         build::verify_manifest_with(&b.repo, m, &b.parts, &b.resolutions, &b.protected)?;
@@ -203,7 +212,7 @@ fn build_train_inner(
             .iter()
             .zip(accepted)
             .filter(|(part, _)| outcome.result.merged.contains(&part.pr))
-            .map(|(_, line)| line),
+            .map(|(_, admission)| admission.line),
     );
     Ok(lines)
 }
@@ -485,12 +494,10 @@ pub(super) fn run_inner(
     match cmd.as_str() {
         "build" => {
             let repo_dir = PathBuf::from(need("repo")?);
-            let accept = super::accept::AcceptGate::new(
+            let accept = super::accept::AcceptGate::configured(
                 PathBuf::from(need("accept-dir")?),
-                flags
-                    .get("single-seat")
-                    .map_or(super::accept::DEFAULT_SINGLE_SEAT, String::as_str),
-            );
+                flags.get("single-seat").map(String::as_str),
+            )?;
             // Main is read for the repository this checkout belongs to.
             let origin = super::git::out(&repo_dir, &["remote", "get-url", "origin"])?;
             let slug = crate::ci_watch::github::repository(&origin)?;

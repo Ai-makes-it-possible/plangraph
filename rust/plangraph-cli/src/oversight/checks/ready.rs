@@ -32,10 +32,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let mut requests = BTreeMap::new();
     let mut queue_error = None;
     if let Some(dir) = accept_dir {
-        let gate = AcceptGate::new(
-            dir.to_owned(),
-            single.unwrap_or(accept::DEFAULT_SINGLE_SEAT),
-        );
+        let gate = AcceptGate::configured(dir.to_owned(), single)?;
         let state = ctx.home.join(".local/state/plangraph");
         let repository = if rows
             .iter()
@@ -120,10 +117,7 @@ pub(crate) fn observe(
     }
     let uncounted = accept_dir
         .map(|dir| {
-            let gate = AcceptGate::new(
-                dir.to_owned(),
-                single.unwrap_or(accept::DEFAULT_SINGLE_SEAT),
-            );
+            let gate = AcceptGate::configured(dir.to_owned(), single)?;
             accept::uncounted_heads(
                 &gate,
                 receipts

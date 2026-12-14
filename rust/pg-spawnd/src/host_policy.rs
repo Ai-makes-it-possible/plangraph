@@ -138,7 +138,8 @@ pub fn named_spawn_refusal(host: &str) -> Option<String> {
     })
 }
 
-fn valid_decision(id: &str) -> bool {
+/// Recognize an operator decision ID.
+pub fn valid_decision(id: &str) -> bool {
     id.strip_prefix("D-").is_some_and(|number| {
         !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
     })

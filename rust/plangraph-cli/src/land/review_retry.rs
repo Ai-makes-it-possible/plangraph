@@ -1,5 +1,5 @@
 //! Durable requests for an exact accepted head that stopped counting under a seat policy.
-use super::accept::{AcceptGate, DEFAULT_SINGLE_SEAT};
+use super::accept::AcceptGate;
 use super::waiting::{Status, Waiting};
 use super::{chain, git};
 use crate::atomic;
@@ -127,7 +127,7 @@ pub(super) fn run(
     }
     let origin = git::out(&repo, &["remote", "get-url", "origin"])?;
     let repository = crate::ci_watch::github::repository(&origin)?;
-    let gate = AcceptGate::new(accept_dir.to_owned(), single.unwrap_or(DEFAULT_SINGLE_SEAT));
+    let gate = AcceptGate::configured(accept_dir.to_owned(), single)?;
     let path = ticket_path(home, &repository, &head, &gate);
     let state = dispatch(
         &path,

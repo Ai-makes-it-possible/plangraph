@@ -231,13 +231,7 @@ fn tick_mode(
             serde_json::json!({"tick":"wait","main":main.tip,"reason":main.state}).to_string(),
         ]);
     }
-    let accept = AcceptGate::new(
-        config.accept_dir.clone(),
-        config
-            .single_seat
-            .as_deref()
-            .unwrap_or(accept::DEFAULT_SINGLE_SEAT),
-    );
+    let accept = AcceptGate::configured(config.accept_dir.clone(), config.single_seat.as_deref())?;
     let saved = if beta_only {
         None
     } else {

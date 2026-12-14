@@ -476,6 +476,10 @@ fn the_command_builds_nothing_while_main_is_red_or_pending_and_otherwise_writes_
     let m: Manifest =
         serde_json::from_slice(&std::fs::read(out.path().join("b1.manifest.json")).unwrap())
             .unwrap();
+    assert_eq!(
+        m.review_rules.get(&1).map(String::as_str),
+        Some("override:agy-gemini-4-hydrogen-high")
+    );
     assert_eq!(g(fx.path(), &["rev-parse", "land/build/b1"]), m.train_sha);
     // The build record was written before the merges.
     let open: BuildOpen =

@@ -206,6 +206,14 @@ impl Runs {
             base["route_reason"] = json!("codex_limited");
         }
         if role == "review" {
+            base["given_writer_families"] =
+                args.get("writer_families").cloned().unwrap_or(json!([]));
+            if let Some(decision) = args["card"]["effort_decision"]
+                .as_str()
+                .filter(|id| pg_spawnd::host_policy::valid_decision(id))
+            {
+                base["effort_decision"] = json!(decision);
+            }
             base["review_base"] = args["card"]["diff_ref"]
                 .get("base_sha")
                 .or_else(|| args["card"]["diff_ref"].get("base"))

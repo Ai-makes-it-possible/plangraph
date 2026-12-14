@@ -435,6 +435,9 @@ current state and age of the repository’s accepted heads, including those with
 draft, red, conflicting, or missing pull requests. An acceptance voided by
 policy is queued for native recheck on its owning worker. Without a local
 owner, the finding links to a durable review request for manual dispatch.
+The inbox and recheck queue use the same single-seat rules as the train builder.
+Set `PLANGRAPH_ROUTE_POLICY` consistently on the landing and oversight processes
+when using a replacement review policy.
 A green PR remains pending while the forge computes mergeability.
 
 `alpha.intake` reports writer heads that have waited 15 minutes outside alpha,
