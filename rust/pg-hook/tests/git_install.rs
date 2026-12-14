@@ -190,3 +190,91 @@ fn installing_and_removing_a_lane_preserves_other_worktrees_hooks() {
     assert!(!invalid.status.success());
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("missing Writer trailer"));
 }
+
+/// Catch a staged private word through the installed hook and the CI tree scanner.
+#[test]
+fn installed_public_scrub_and_ci_refuse_private_words_without_echoing_them() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools");
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    assert!(git(root, &["init", "-b", "main"]).status.success());
+    std::fs::create_dir_all(root.join("tools/hooks")).unwrap();
+    std::fs::create_dir(root.join("tools/split")).unwrap();
+    for file in [
+        "ci_commit_gate.py",
+        "preflight_private_scrub.py",
+        "split/make_public.py",
+        "split/scrub_check.py",
+        "split/manifest.toml",
+        "split/scrub_ci.toml",
+    ] {
+        let contents = std::fs::read(source.join(file)).unwrap();
+        std::fs::write(root.join("tools").join(file), contents).unwrap();
+    }
+    assert!(git(root, &["commit", "--allow-empty", "-m", "fixture"])
+        .status
+        .success());
+    let install = Command::new(env!("CARGO_BIN_EXE_commit-msg"))
+        .args(["--install", root.to_str().unwrap()])
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(install.status.success(), "{install:?}");
+
+    let word = "fixture-violet-parade";
+    let config = tempfile::tempdir().unwrap();
+    let words = config.path().join("plangraph/scrub-words.txt");
+    std::fs::create_dir(words.parent().unwrap()).unwrap();
+    std::fs::write(&words, word).unwrap();
+    let file = root.join("fixture.txt");
+    std::fs::write(&file, word).unwrap();
+    assert!(git(root, &["add", "fixture.txt"]).status.success());
+
+    // The worktree was cleaned after staging. Git must still refuse the index.
+    std::fs::write(&file, "clean\n").unwrap();
+    let hook = pg_worker_core::git_test_support::command(root)
+        .args(["commit", "-m", "fixture\n\nWriter: codex"])
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .env_remove("PG_WRITER_PLAN_ITEMS")
+        .env_remove("PLANGRAPH_SCRUB_WORDS")
+        .env("XDG_CONFIG_HOME", config.path())
+        .output()
+        .unwrap();
+    let refuse = |output: Output| {
+        assert!(!output.status.success());
+        let streams = [output.stdout, output.stderr].concat();
+        let diagnostic = String::from_utf8_lossy(&streams);
+        assert!(!diagnostic.contains(word));
+        assert!(
+            diagnostic.contains("fixture.txt:1: private-word"),
+            "{diagnostic}"
+        );
+    };
+    refuse(hook);
+
+    let scan = || {
+        test_python::command()
+            .current_dir(root)
+            .args([
+                "tools/split/scrub_check.py",
+                ".",
+                "--rules",
+                "tools/split/manifest.toml",
+                "--rules",
+                "tools/split/scrub_ci.toml",
+                "--words",
+            ])
+            .arg(&words)
+            .output()
+            .unwrap()
+    };
+    assert!(scan().status.success());
+    std::fs::write(&file, word).unwrap();
+    refuse(scan());
+    std::fs::remove_file(&words).unwrap();
+    assert_eq!(scan().status.code(), Some(2));
+}
