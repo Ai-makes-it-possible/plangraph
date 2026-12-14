@@ -1,5 +1,7 @@
 //! Bind the binary's batch command to an admitted native run under its supervisor lock.
-use super::{batch_services::Services, batch_steps_actions::Actions, commands, output, Host};
+use super::{
+    batch_services::Services, batch_steps_actions::Actions, commands, output, Driver, Host,
+};
 use pg_spawnd::batch_steps_cli::{self, Admitted, Args};
 use pg_worker_core::run::record::{run_dir, valid_run_id};
 use serde_json::{json, Value};
@@ -199,6 +201,11 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     pg_spawnd::lane_guard::publish_marker(&request, &mut record);
     let mut host = Host::from_request(&request, &record, path)?;
     host.configure(&request)?;
+    if !resume && record["round_cause"].is_null() {
+        let admission = crate::native_writer::rounds::admit(&state, &request, &mut record)?;
+        host.save(&record)?;
+        drop(admission);
+    }
     let adoption = request
         .get("batch_claims")
         .map(|value| serde_json::from_value(value.clone()))

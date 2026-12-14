@@ -22,7 +22,7 @@ mod report;
 #[path = "round_replan_return.rs"]
 mod returns;
 pub(super) use report::TOO_LARGE;
-pub(crate) use returns::enqueue_return;
+pub(crate) use returns::{enqueue_native_return, enqueue_return};
 
 #[cfg(test)]
 #[path = "round_replan_tests.rs"]

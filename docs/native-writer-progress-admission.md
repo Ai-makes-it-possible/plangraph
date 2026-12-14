@@ -122,10 +122,12 @@ the fingerprint.
 Progress tests use isolated Rust Git fixtures so inherited hook repository
 variables cannot redirect fixture commits into the pushing checkout.
 
-The native-codex worker's in-session review loop also uses
-`round_progress::stop_reason`, with confirmed HIGH and MED counts from
-`REQUEST_CHANGES` rounds and the same maximum of eight review rounds. See
-[native-codex writer](native-codex-writer.md).
+A native Codex writer with an item identity takes the host admission lock
+before its first turn. Its run record stores numbered `native_fix_rounds`
+with the head, failure cause, blocker count and redacted failure output.
+Admission reads them alongside standalone rounds. Failed checks and review
+findings share the eight-round ceiling across sessions. A stall queues the
+existing PR replan or PR-less return job.
 
 Native submit and typed fleet writer briefs use the same host run and Keeper lane
 checks. The fleet launch checks again before registering a new run.

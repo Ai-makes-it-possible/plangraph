@@ -14,6 +14,8 @@ mod push;
 pub(crate) mod quota;
 #[path = "native_writer_review_record.rs"]
 mod review_record;
+#[path = "native_writer_round.rs"]
+pub(crate) mod rounds;
 pub(crate) use review_record::{record_head_acceptance, record_review};
 #[path = "native_writer_stage.rs"]
 mod stage;
@@ -54,6 +56,14 @@ pub(crate) trait Driver {
     }
     /// Run the fast checks on `head`; success writes that head's stamp.
     fn fast_checks(&mut self, head: &str) -> Result<(), String>;
+    /// Count the failed check steps for this head.
+    fn failed_check_count(&self, _head: &str) -> u64 {
+        1
+    }
+    /// Return the host state that owns this writer's round ledger.
+    fn round_state(&self) -> Option<&std::path::Path> {
+        None
+    }
     /// Release the build target and reclaim it after a terminal run.
     fn end_cargo_target(&mut self, _completed: bool) {}
     /// Collect the admission record for this run, including wait duration and holder identity.
@@ -582,6 +592,9 @@ fn latest_push_failure(record: &Value) -> Option<&str> {
 }
 
 fn round_cap(record: &Value) -> bool {
+    if rounds::tracked(record) {
+        return rounds::at_cap(record);
+    }
     record["review_rounds"].as_u64().unwrap_or(0) >= crate::round_progress::MAX_ROUNDS
 }
 
