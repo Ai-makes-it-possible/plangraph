@@ -6,17 +6,23 @@
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    env, fs,
+    fs,
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Stdio},
     time::Instant,
 };
+#[path = "remote_steps_env.rs"]
+mod environment;
+
+use environment::host_env_defaults;
+pub use environment::parse_env_file;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
     /// Load the guest's missing Keeper connection settings and host identity.
+    /// Report malformed guest settings and continue with the valid ones.
     #[serde(default)]
     pub host_env_defaults: bool,
     /// KEY=VALUE lines (optional `export`, quotes, `#` comments) applied to every step.
@@ -80,77 +86,6 @@ pub struct EnsureCommit {
 pub struct Receipt {
     pub begin: String,
     pub end: String,
-}
-
-/// The `KEY=VALUE` pairs of an environment file; a line that is not one is an error.
-pub fn parse_env_file(text: &str) -> Result<Vec<(String, String)>, String> {
-    let mut pairs = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let line = line.strip_prefix("export ").unwrap_or(line).trim_start();
-        let (key, value) = line.split_once('=').ok_or("env file line without =")?;
-        if key.is_empty()
-            || key.as_bytes()[0].is_ascii_digit()
-            || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        {
-            return Err("env file key invalid".into());
-        }
-        let value = value.trim();
-        let value = match value.as_bytes() {
-            [q @ (b'"' | b'\''), .., last] if q == last && value.len() >= 2 => {
-                &value[1..value.len() - 1]
-            }
-            _ => value,
-        };
-        pairs.push((key.to_owned(), value.to_owned()));
-    }
-    Ok(pairs)
-}
-
-fn host_env_defaults() -> Result<Vec<(String, String)>, String> {
-    let missing: Vec<_> = [
-        "PG_URL",
-        "PG_TOKEN_FILE",
-        "PLANGRAPH_HOST_NAME",
-        "CLAUDE_CODE_SHELL",
-    ]
-    .into_iter()
-    .filter(|key| env::var_os(key).is_none())
-    .collect();
-    if missing.is_empty() {
-        return Ok(Vec::new());
-    }
-    let path = env::var_os("PLANGRAPH_ENV_FILE")
-        .filter(|path| !path.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            env::var_os("XDG_CONFIG_HOME")
-                .filter(|root| !root.is_empty())
-                .map(PathBuf::from)
-                .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-                .map(|root| root.join("plangraph/plangraph.env"))
-        });
-    let Some(path) = path else {
-        return Ok(Vec::new());
-    };
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(_) => return Err("guest plangraph.env is unreadable".into()),
-    };
-    let mut pairs = parse_env_file(&text)?;
-    pairs.retain(|(key, _)| missing.contains(&key.as_str()));
-    for (key, value) in &pairs {
-        if value.contains('\0')
-            || (key == "PG_TOKEN_FILE" && !Path::new(&expand_home(value)).is_absolute())
-        {
-            return Err("invalid guest plangraph.env value".into());
-        }
-    }
-    Ok(pairs)
 }
 
 fn decode_hex(text: &str) -> Result<Vec<u8>, String> {
@@ -352,7 +287,7 @@ pub struct RunReport {
 }
 
 /// Run the plan; the result is the exit code (the first failing step's, else 0).
-/// A step that cannot start or a bad env file counts as code 1 and is reported on stderr.
+/// A step that cannot start or an invalid explicit env file counts as code 1.
 pub fn run(plan: &Plan, out: &mut dyn Write) -> i32 {
     run_collect(plan, out).exit_code
 }
