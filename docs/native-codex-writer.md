@@ -479,3 +479,7 @@ pins another work base supplies `base_reason`.
 Batch completion reads item dispositions from the same status path published
 in the run record. For an admitted run it uses the lane's recorded membership,
 so headings in the brief body cannot add work to the batch.
+
+A batch brief prints `TEST_AND_BUILD_HOST` with the host where
+the writer runs its tests and builds. Native launches take that value from
+the admitted run record.

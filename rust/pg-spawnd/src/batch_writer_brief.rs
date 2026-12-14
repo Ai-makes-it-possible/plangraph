@@ -57,7 +57,7 @@ fn single_line(value: &str) -> bool {
 
 impl RunValues {
     /// Render the run-specific instructions within the word budget.
-    fn render(self, brief: &mut String, checkout: &Path) -> Result<(), String> {
+    fn render(self, brief: &mut String, checkout: &Path, host: &str) -> Result<(), String> {
         let worktree = self.worktree.clone();
         let name = self.name.clone();
         let fields = [
@@ -65,6 +65,7 @@ impl RunValues {
             ("WORKTREE", self.worktree),
             ("BASE", self.base),
             ("WRITER_FAMILY", self.writer_family),
+            ("TEST_AND_BUILD_HOST", host.to_owned()),
             ("STATUS_FILE", self.status_file),
         ];
         if fields.iter().any(|(_, value)| !single_line(value))
@@ -81,8 +82,6 @@ impl RunValues {
         for (label, value) in fields {
             writeln!(brief, "{label}: {value}").unwrap();
         }
-        // One command runs every fast check of the head and writes its receipt; a list of
-        // separate commands is how a failing early batch was once read past.
         writeln!(brief, "FAST_CHECKS: {FAST_CHECKS_COMMAND}").unwrap();
         if self.push {
             let target = format!("refs/heads/lane/{}", name.replace('\'', "'\"'\"'"));
@@ -101,10 +100,7 @@ impl RunValues {
         for trailer in self.trailers {
             writeln!(brief, "{trailer}").unwrap();
         }
-        // The live list of the checkout, never a copy: an edit of one of these needs a router Gate-Edit D-id.
-        // The real checkout of the caller is read first; `WORKTREE` may be a display value.
-        // The word budget bounds the prose of the run values; the item trailers grow with the batch and
-        // the gate path list is the checkout's own, so neither counts.
+        // Read gate paths from the checkout and omit them and item trailers from the word count.
         let words = brief[run_start..]
             .lines()
             .filter(|line| !line.starts_with("Plan-Item:"))
@@ -261,6 +257,16 @@ pub fn render_in<'a>(text: &'a str, checkout: &Path) -> Result<Cow<'a, str>, Str
     render_input(text, checkout).map(|(brief, _)| brief)
 }
 
+/// Render with the destination host from the admitted run record.
+pub fn render_for_host(text: &str, checkout: &Path, host: &str) -> Result<String, String> {
+    let (brief, batch) = render_input_on_host(text, checkout, host)?;
+    Ok(if batch.is_some() {
+        brief.into_owned()
+    } else {
+        format!("{brief}\n\nTEST_AND_BUILD_HOST: {host}\n")
+    })
+}
+
 /// Launch metadata from the typed input, independently of rendered item prose.
 pub(crate) struct BatchMetadata {
     pub base: String,
@@ -273,6 +279,21 @@ pub(crate) fn render_input<'a>(
     text: &'a str,
     checkout: &Path,
 ) -> Result<(Cow<'a, str>, Option<BatchMetadata>), String> {
+    let host = std::env::var("PLANGRAPH_HOST_NAME")
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .unwrap_or_else(|_| pg_worker_core::cargo_pool::host_name());
+    render_input_on_host(text, checkout, &host)
+}
+
+/// Render with the host known at launch so controller identity cannot substitute for the writer.
+fn render_input_on_host<'a>(
+    text: &'a str,
+    checkout: &Path,
+    host: &str,
+) -> Result<(Cow<'a, str>, Option<BatchMetadata>), String> {
+    if !pg_worker_core::fleet_series::valid_host(host) {
+        return Err("invalid test and build host".into());
+    }
     let Some(parsed) = parse(text) else {
         return Ok((Cow::Borrowed(text), None));
     };
@@ -306,7 +327,7 @@ pub(crate) fn render_input<'a>(
         .unwrap();
     }
     rendered.push('\n');
-    run.render(&mut rendered, checkout)?;
+    run.render(&mut rendered, checkout, host)?;
     if let Some(reason) = &metadata.lane_override {
         writeln!(rendered, "LANE_OVERRIDE: {reason}").unwrap();
     }

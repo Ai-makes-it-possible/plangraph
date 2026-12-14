@@ -116,3 +116,29 @@ fn assert_incident(guard: &str) {
         assert!(!marker.exists());
     }
 }
+
+#[test]
+fn configured_controller_guard_refuses_a_whole_cargo_suite_at_tool_entry() {
+    use std::io::Write;
+
+    let state = tempfile::tempdir().unwrap();
+    let mut guard = Command::new(env!("CARGO_BIN_EXE_guard-hook"))
+        .args(["bash", FINISH_MS])
+        .arg(state.path().join("delegate-must-not-run"))
+        .env("FLEET_STATE_DIR", state.path())
+        .env(pg_hook::controller::TEST_HOST_ENV, "worker-a")
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    guard
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(br#"{"tool_name":"Bash","tool_input":{"command":"cargo test --workspace"}}"#)
+        .unwrap();
+    let result = guard.wait_with_output().unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&result.stderr)
+        .contains("plangraph host-run --host worker-a . cargo test"));
+}

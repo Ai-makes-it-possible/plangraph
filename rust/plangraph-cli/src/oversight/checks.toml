@@ -77,3 +77,13 @@ hosts = ["keeper"]
 dedup = "retirement.overdue:<host>:<subject>"
 to = ["attended-impl"]
 clear_after = 1
+
+[[check]]
+id = "host.memory"
+signal = "memory available across work hosts with swap and resident process evidence"
+algorithm = "threshold"
+period = 120
+hosts = ["keeper"]
+dedup = "host.memory:<host>:<subject>"
+to = ["orchestrator", "overseer"]
+clear_after = 1

@@ -1,0 +1,133 @@
+//! Route whole-suite Bash test commands away from a configured controller.
+use crate::{
+    shell_argv::{shell_scripts, verb_index},
+    shell_words::{base, simple_commands},
+};
+
+/// Set only on the controller, to the registry id of its test host.
+pub const TEST_HOST_ENV: &str = "PLANGRAPH_CONTROLLER_TEST_HOST";
+/// Match the existing Bash hook's input limit while preserving the delegated input bytes.
+pub const INPUT_LIMIT: u64 = 8 * 1024 * 1024;
+
+/// Return the refusal and concrete remote command for a whole-suite Bash tool call.
+pub fn refusal(payload: &[u8], host: &str) -> Option<String> {
+    let input: serde_json::Value = serde_json::from_slice(payload).ok()?;
+    let command = input["tool_input"]["command"].as_str()?;
+    if input["tool_name"] != "Bash" {
+        return None;
+    }
+    whole_suite(command, 0).map(|remote| {
+        format!("guard-hook: whole-suite tests use the configured remote host. Run plangraph host-run --host {host} . {remote}")
+    })
+}
+
+/// Reject a malformed registry id before using it in the remote command.
+pub fn valid_test_host(host: &str) -> bool {
+    let mut bytes = host.bytes();
+    host.len() <= 32
+        && bytes.next().is_some_and(|b| b.is_ascii_lowercase())
+        && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// Locate the first broad test invocation, including standard wrappers and shell command mode.
+fn whole_suite(command: &str, depth: u8) -> Option<&'static str> {
+    for words in simple_commands(command) {
+        let (at, _) = verb_index(&words);
+        let Some(verb) = words.get(at).map(|word| base(word)) else {
+            continue;
+        };
+        let args = command_operands(&words[at + 1..]);
+        let args = args.as_slice();
+        if verb == "cargo"
+            && args
+                .iter()
+                .position(|arg| arg == "test")
+                .is_some_and(|tests| !cargo_filter(&args[tests + 1..]))
+        {
+            return Some("cargo test --manifest-path rust/Cargo.toml");
+        }
+        let pytest = if verb == "pytest" {
+            Some(args)
+        } else if verb.starts_with("python") {
+            args.windows(2)
+                .position(|pair| pair == ["-m", "pytest"])
+                .map(|i| &args[i + 2..])
+        } else {
+            None
+        };
+        if pytest.is_some_and(|args| !pytest_filter(args)) {
+            return Some("python3 -m pytest");
+        }
+        if depth < 3 && matches!(verb, "bash" | "sh" | "zsh" | "dash" | "ksh") {
+            if let Some(remote) = shell_scripts(args)
+                .into_iter()
+                .find_map(|script| whole_suite(script, depth + 1))
+            {
+                return Some(remote);
+            }
+        }
+    }
+    None
+}
+
+/// Ignore redirection targets when identifying test selectors.
+fn command_operands(words: &[String]) -> Vec<String> {
+    let mut words = words.iter();
+    let mut operands = Vec::new();
+    while let Some(word) = words.next() {
+        if matches!(word.as_str(), "<" | ">") {
+            words.next();
+        } else {
+            operands.push(word.clone());
+        }
+    }
+    operands
+}
+
+/// Detect an explicit Cargo test target or name, ignoring values of build options.
+fn cargo_filter(args: &[String]) -> bool {
+    let mut value = false;
+    for arg in args.iter().take_while(|arg| arg.as_str() != "--") {
+        if value {
+            value = false;
+            continue;
+        }
+        if matches!(
+            arg.as_str(),
+            "-p" | "--package" | "--test" | "--bin" | "--example" | "--bench"
+        ) || ["--package=", "--test=", "--bin=", "--example=", "--bench="]
+            .iter()
+            .any(|flag| arg.starts_with(flag))
+            || !arg.starts_with('-')
+        {
+            return true;
+        }
+        value = matches!(
+            arg.as_str(),
+            "-j" | "--jobs"
+                | "--profile"
+                | "--manifest-path"
+                | "--target"
+                | "--target-dir"
+                | "--features"
+                | "-F"
+                | "--exclude"
+                | "--config"
+                | "-Z"
+        );
+    }
+    false
+}
+
+/// Detect an explicit pytest path, node or marker selection.
+fn pytest_filter(args: &[String]) -> bool {
+    args.iter().any(|arg| {
+        matches!(arg.as_str(), "-k" | "-m")
+            || !arg.starts_with('-')
+                && (arg.ends_with(".py") || arg.contains("::") || arg.starts_with("tests/"))
+    })
+}
+
+#[cfg(test)]
+#[path = "controller_tests.rs"]
+mod tests;

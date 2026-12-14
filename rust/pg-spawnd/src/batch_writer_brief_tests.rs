@@ -301,3 +301,22 @@ fn writer_brief_refuses_an_incomplete_required_test_list() {
         "missing required test files: rust/worker-core/tests/preflight_cases.rs"
     );
 }
+
+#[test]
+fn the_brief_names_the_admitted_test_and_build_host() {
+    let rendered =
+        super::render_for_host(FIXTURE, std::path::Path::new("."), "fixture-worker").unwrap();
+    assert!(rendered.contains("\nTEST_AND_BUILD_HOST: fixture-worker\n"));
+    let plain =
+        super::render_for_host("plain brief", std::path::Path::new("."), "fixture-worker").unwrap();
+    assert_eq!(
+        plain,
+        "plain brief\n\nTEST_AND_BUILD_HOST: fixture-worker\n"
+    );
+    assert!(super::render_for_host(
+        FIXTURE,
+        std::path::Path::new("."),
+        "invalid\nHOST: injected"
+    )
+    .is_err());
+}

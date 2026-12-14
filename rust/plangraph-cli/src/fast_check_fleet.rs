@@ -81,22 +81,25 @@ fn read_probe(mut command: Command, timeout: Duration, cutoff: Instant) -> Optio
     serde_json::from_slice(&bytes).ok()
 }
 
+/// Use the same local or routed capacity probe for placement and fleet findings.
+fn probe_capacity(host: &Candidate, cutoff: Instant) -> Option<HostProbe> {
+    let probe = match &host.route {
+        None => host_probe::probe(&host.name).ok()?,
+        Some(_) => {
+            let probe = words(&["pg-spawnd", "probe", "--json", "--host-id", &host.name]);
+            read_probe(
+                remote_command(host, &probe, false).ok()?,
+                PROBE_TIMEOUT,
+                cutoff,
+            )?
+        }
+    };
+    (probe.host_id == host.name).then_some(probe)
+}
+
 impl Fleet for Machines {
     fn sample(&self, host: &Candidate, cutoff: Instant) -> Option<Sample> {
-        let probe: HostProbe = match &host.route {
-            None => host_probe::probe(&self.local).ok()?,
-            Some(_) => {
-                let probe = words(&["pg-spawnd", "probe", "--json", "--host-id", &host.name]);
-                read_probe(
-                    remote_command(host, &probe, false).ok()?,
-                    PROBE_TIMEOUT,
-                    cutoff,
-                )?
-            }
-        };
-        if probe.host_id != host.name {
-            return None;
-        }
+        let probe = probe_capacity(host, cutoff)?;
         let unavailable = self.writer_state.as_ref().and_then(|state| {
             if host.route.is_some() {
                 if let Some(reason) =
@@ -345,3 +348,23 @@ fn verdict_error(verdict: Verdict, code: i32) -> String {
 #[cfg(test)]
 #[path = "fast_check_fleet_tests.rs"]
 mod tests;
+
+/// Read the capacity of configured fleet hosts with one shared deadline.
+pub(crate) fn registry_capacity(
+    registry: &HostRegistry,
+    repo: &str,
+) -> Result<Vec<(String, Option<HostProbe>)>, String> {
+    let hosts = candidates(registry, repo, &[])?;
+    let cutoff = Instant::now() + PROBE_TIMEOUT;
+    Ok(std::thread::scope(|scope| {
+        let reads: Vec<_> = hosts
+            .iter()
+            .map(|host| scope.spawn(move || probe_capacity(host, cutoff)))
+            .collect();
+        hosts
+            .iter()
+            .zip(reads)
+            .map(|(host, task)| (host.name.clone(), task.join().ok().flatten()))
+            .collect()
+    }))
+}

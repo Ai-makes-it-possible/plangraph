@@ -12,6 +12,7 @@ mod feeder;
 #[cfg(test)]
 mod feeder_tests;
 pub(super) mod friction;
+mod memory;
 pub(crate) mod ready;
 mod retirement;
 pub(super) use alpha::ID as ALPHA_ID;
@@ -22,6 +23,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     friction::ID,
     ready::ID,
     cargo_queue::ID,
+    memory::ID,
     alpha::ID,
     retirement::ID,
 ];
@@ -56,6 +58,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         friction::ID => friction::evaluate(ctx),
         ready::ID => ready::evaluate(ctx),
         cargo_queue::ID => cargo_queue::evaluate(ctx),
+        memory::ID => memory::evaluate(ctx),
         alpha::ID => alpha::evaluate(ctx),
         retirement::ID => retirement::evaluate(ctx),
         "feeder.error" => feeder::evaluate(ctx),
