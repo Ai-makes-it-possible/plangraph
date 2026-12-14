@@ -128,3 +128,14 @@ fn checks_toml_matches_registry() {
         assert!(row.dedup.starts_with(&row.id), "{}", row.id);
     }
 }
+
+#[cfg(test)]
+#[test]
+fn ci_variables_are_checked_on_the_keeper_oversight_beat() {
+    let config = Config::parse(BUILTIN).unwrap();
+    let check = config.check.iter().find(|row| row.id == "ci.variables");
+    let check = check.expect("repository variables must have a scheduled check");
+    assert_eq!(check.period, 1800);
+    assert!(check.applies(&BTreeSet::from(["keeper".into()])));
+    assert!(check.to.iter().any(|role| role == "overseer"));
+}

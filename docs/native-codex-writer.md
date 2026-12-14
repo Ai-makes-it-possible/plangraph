@@ -133,9 +133,10 @@ before the follow-up instructions and review text. Later rounds review
 the delta from the previous head when it is an ancestor. If that delta would
 omit a previously accepted head recorded after final gates, the worker uses the
 full destination-based range unless the destination already contains that head. After a rebase they
-review the full diff and carry forward the previous findings. The HIGH+MED count of each round goes to
-`round_counts`; `native_writer::round_stop` applies the round progress rule of
-`round_progress.rs` to the round just finished and caps the run at that file's
+review the full diff and carry forward the previous findings. The HIGH+MED count of each review
+goes to `round_counts`. Identified writers also record failed checks and review changes in
+the shared batch ledger before starting a fix. The progress rule in
+`round_progress.rs` uses that ledger and caps it at
 `MAX_ROUNDS` (exit 3 with `round_stop` `round_cap`, `no_progress` or
 `slow_progress`; `no_session` when Codex
 reported no session ID to resume). ACCEPT starts the affected tests and lints.
@@ -407,10 +408,10 @@ runs the same completed-head checks used by native writers. It emits a JSON
 diagnostic and can persist it with `--record FILE`. An optional `--words FILE`
 selects the private scrub vocabulary.
 
-Fast checks run affected Python files and named Rust integration targets or unit
-modules. Shared configuration can request broader coverage. The selector records
-that deferral and keeps the affected plan. Use `plangraph fast-checks --train` on a
-checked-out `batch/*`, `train/*` or `land/train-*` branch for full selection.
+Fast checks select affected Python files, named Rust integration targets, and unit
+tests. Unit support is matched by include path. Shared configuration can request
+broader coverage, which the selector defers to `plangraph fast-checks --train` on a
+checked-out `batch/*`, `train/*` or `land/train-*` branch.
 Hosted checks consume the same affected Rust plan and run the full archives only
 for a merge candidate or a trusted full dispatch. The planner batches test-reference
 lookups so train-sized path lists fit within the Windows process command-line limit.
@@ -458,7 +459,11 @@ Selection checks available memory, CPU load and disk space. The writer's host
 is the fallback when no host qualifies. The selected host starts the check
 with an idle warm Cargo slot or an isolated temporary target. Remote checks run through `plangraph host-run`
 and the writer imports the validated green receipt for the exact head before
-review or push.
+publication. If Cargo preparation or the affected tests time out on a host at
+the load limit, the check reports `host_busy` without a receipt. The writer
+retries the same head once on a different eligible host and records the original
+host in `host_busy_retry_from`. If no replacement qualifies or the retry also
+reports `host_busy`, the run ends blocked with the failure output in its record.
 
 ## Resume a fix round
 

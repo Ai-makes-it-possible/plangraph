@@ -279,18 +279,20 @@ fn the_report_counts_busy_retries_apart_from_test_failures() {
 /// Writer checks use a ready remote pool and fall back to the writer when the fleet is full.
 #[test]
 fn writer_checks_choose_once_with_a_local_fallback() {
+    assert_eq!(HOST_BUSY, pg_worker_core::fast_check_stamp::HOST_BUSY);
     let hosts = [host("writer", 1), host("idle", 1)];
     let mut full = sample(10_000, 8, Some(0.0));
     full.unavailable = Some("no Cargo slots".into());
     let idle = sample(10_000, 8, Some(1.0));
     let fleet = Fixture::new(&[("writer", full.clone()), ("idle", idle)], &[]);
-    let decision = place_writer(&fleet, &hosts, "writer");
+    let decision = place_writer(&fleet, &hosts, "writer", &[]).unwrap();
     assert_eq!(decision.host, "idle");
     assert!(decision.reason.contains("load"));
     assert_eq!(fleet.sampled.lock().unwrap().len(), 2);
 
     let fleet = Fixture::new(&[("writer", full.clone()), ("idle", full)], &[]);
-    let decision = place_writer(&fleet, &hosts, "writer");
+    let decision = place_writer(&fleet, &hosts, "writer", &[]).unwrap();
     assert_eq!(decision.host, "writer");
     assert!(decision.reason.contains("no Cargo slots"));
+    assert!(place_writer(&fleet, &hosts, "writer", &["idle".into()]).is_err());
 }

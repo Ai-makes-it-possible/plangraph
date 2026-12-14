@@ -1,102 +1,14 @@
 //! Review the completed writer batch before running its affected checks.
 use super::{
-    fast_checks_through_infra, final_gates, high_med, prompt_text, push, push_failure,
+    fast_checks_through_infra, final_gates, prompt_text, push, push_failure,
     record_head_acceptance, record_review, resume, resume_review_fix, review_round, round_cap,
-    round_stop, stage, timing, verify_round_head, Driver, FAST_CHECK_FIXES, NO_COMMIT_RESUMES,
+    rounds, stage, timing, verify_round_head, Driver, FAST_CHECK_FIXES, NO_COMMIT_RESUMES,
     PUSH_FIXES, REVIEW_DEFERRED, REVIEW_TRIES, STOPPED,
 };
 use serde_json::{json, Value};
-use std::{io::Read, path::Path};
 #[path = "native_writer_report.rs"]
 mod report;
-
-/// Collect outstanding items or report why the writer cannot finish them.
-fn unreported_items(record: &Value) -> Result<Vec<String>, (i32, String)> {
-    let brief = record["manifest"]["brief"].as_str().unwrap_or_default();
-    if crate::role_header::skill_name(brief) != "batch-writer" {
-        return Ok(Vec::new());
-    }
-    let mut declared = pg_spawnd::lane_guard::record_keys(record);
-    let mut status = String::new();
-    if let Some(path) = record["writer_status_path"].as_str() {
-        use pg_spawnd::record_file::{open_record, MAX_RECORD_BYTES};
-        match open_record(Path::new(path)) {
-            Ok(file) => {
-                file.take(MAX_RECORD_BYTES + 1)
-                    .read_to_string(&mut status)
-                    .map_err(|error| (7, format!("writer status: {error}")))?;
-                if status.len() as u64 > MAX_RECORD_BYTES {
-                    return Err((7, "writer status exceeds the file size limit".into()));
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err((7, format!("writer status: {error}"))),
-        }
-    }
-    report::lint(&status).map_err(|reason| (7, reason))?;
-    for row in status.lines() {
-        let Some((key, detail)) = ["DONE ", "SKIPPED ", "ALREADY DONE "]
-            .into_iter()
-            .find_map(|prefix| row.strip_prefix(prefix))
-            .and_then(|row| row.split_once(' '))
-        else {
-            continue;
-        };
-        if !detail.trim().is_empty() {
-            declared.remove(key);
-        }
-    }
-    let outstanding: Vec<_> = declared.into_iter().collect();
-    if !outstanding.is_empty() {
-        let blocked = status
-            .lines()
-            .filter_map(|row| row.strip_prefix("BLOCKED ").map(str::trim))
-            .find(|reason| !reason.is_empty());
-        if let Some(reason) = blocked {
-            return Err((
-                7,
-                format!(
-                    "batch blocked with {} outstanding: {reason}",
-                    outstanding.join(", ")
-                ),
-            ));
-        }
-    }
-    Ok(outstanding)
-}
-
-/// Continue a batch after a commit or the first time an admitted key needs a status line.
-fn continue_batch(
-    driver: &mut impl Driver,
-    record: &mut Value,
-    session: &str,
-    committed: bool,
-) -> Result<bool, (i32, String)> {
-    let open = unreported_items(record)?;
-    if open.is_empty() {
-        return Ok(false);
-    }
-    let next = open.join(", ");
-    let admitted = crate::native_writer_scope::admitted_keys(record);
-    let previous = record["unreported_items"].as_array();
-    let new_admission = open.iter().any(|key| {
-        admitted.contains(key)
-            && !previous.is_some_and(|keys| keys.iter().any(|entry| entry == key.as_str()))
-    });
-    record["unreported_items"] = json!(open);
-    let used = record["batch_continuations"].as_u64().unwrap_or(0);
-    if !(committed || new_admission) || used >= 6 || session.is_empty() {
-        return Err((
-            7,
-            format!("batch incomplete: missing writer status for {next}"),
-        ));
-    }
-    record["batch_continuations"] = json!(used + 1);
-    resume(driver, record, session, &format!(
-        "Continue with {next}. Write and check those items, record DONE or SKIPPED for each item and end your turn."
-    ))?;
-    Ok(true)
-}
+use report::continue_batch;
 
 /// Run the exact-head affected checks after review and retain the full failure output for repairs.
 fn run_checked_head(
@@ -307,7 +219,16 @@ pub(super) fn writer_attempt(
         if let Err((code, failure)) = final_gates(driver, record, &head) {
             record["pre_review_gate_failure"] = json!({"head":head, "output":failure});
             record["head_gate"] = pg_spawnd::head_gate::diagnostic(&base, &head, false, &failure);
-            if failure == STOPPED || session.is_empty() || gate_fixes == FAST_CHECK_FIXES {
+            if failure == STOPPED || session.is_empty() {
+                return Err((code, failure));
+            }
+            if rounds::observe(driver, record, &head, "fast_check", 1, &failure)
+                .map_err(|reason| (7, reason))?
+                .is_some()
+            {
+                return Ok(3);
+            }
+            if !rounds::tracked(record) && gate_fixes == FAST_CHECK_FIXES {
                 return Err((code, failure));
             }
             gate_fixes += 1;
@@ -375,22 +296,8 @@ pub(super) fn writer_attempt(
         }
         if record["review"]["verdict"] == "REQUEST_CHANGES" {
             let text = record["review"]["text"].as_str().unwrap_or("").to_owned();
-            if record["round_counts"].as_array().is_none() {
-                record["round_counts"] = json!([]);
-            }
-            record["round_counts"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!(high_med(&text)));
-            let counts: Vec<u64> = record["round_counts"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter_map(Value::as_u64)
-                .collect();
-            if let Some(reason) =
-                round_stop(&counts).or_else(|| round_cap(record).then_some("round_cap"))
-            {
+            let stop = rounds::review_stop(driver, record, &head, &text)?;
+            if let Some(reason) = stop {
                 record["round_stop"] = json!(reason);
                 return Ok(3);
             }
@@ -415,7 +322,17 @@ pub(super) fn writer_attempt(
             }
             if let Err(failure) = run_checked_head(driver, record, &head)? {
                 fixes += 1;
-                if fixes > FAST_CHECK_FIXES || session.is_empty() {
+                if session.is_empty() {
+                    return Err((7, format!("fast checks failed on {head}: {failure}")));
+                }
+                let failed = driver.failed_check_count(&head);
+                if rounds::observe(driver, record, &head, "fast_check", failed, &failure)
+                    .map_err(|reason| (7, reason))?
+                    .is_some()
+                {
+                    return Ok(3);
+                }
+                if !rounds::tracked(record) && fixes > FAST_CHECK_FIXES {
                     return Err((7, format!("fast checks failed on {head}: {failure}")));
                 }
                 record["check_fix_from"] = record["review"]["head"].clone();
@@ -438,6 +355,12 @@ pub(super) fn writer_attempt(
                     }
                     if failures > PUSH_FIXES || round_cap(record) || session.is_empty() {
                         return Err((7, format!("push failed on {head}: {failure}")));
+                    }
+                    if rounds::observe(driver, record, &head, "push_gate", 1, &failure)
+                        .map_err(|reason| (7, reason))?
+                        .is_some()
+                    {
+                        return Ok(3);
                     }
                     resume(driver, record, &session, &format!(
                         "The push of your accepted head {head} was refused:\n{failure}\nFix the cause, commit and end your turn; keep this session."

@@ -1,5 +1,5 @@
 //! Gate and activate the exact landed release on one host.
-use super::refresh_main::{fetch_main, verify_current};
+use super::refresh_main::fetch_main;
 use super::{binary_dir, git, install_with, plan, readback, stamp_path, state_path};
 use crate::{
     atomic,
@@ -19,6 +19,8 @@ use std::{
 
 #[path = "rollout_health.rs"]
 mod health_checks;
+#[path = "rollout_mirrors.rs"]
+mod mirrors;
 #[path = "rollout_restore.rs"]
 mod restore;
 use health_checks::{binary_health, failed_units, health};
@@ -42,6 +44,8 @@ struct Config {
     units: Vec<String>,
     #[serde(default)]
     with_keeper_backup: bool,
+    #[serde(default)]
+    checkout_mirrors: mirrors::Checkouts,
 }
 
 impl Config {
@@ -79,7 +83,7 @@ impl Config {
         }) {
             return Err("rollout units must be release services or timers outside Keeper".into());
         }
-        Ok(())
+        mirrors::validate(&self.checkout_mirrors, &self.repo, safe)
     }
 }
 
@@ -215,10 +219,9 @@ impl Cycle<'_> {
         self.finish_cycle(release)
     }
 
-    /// Check freshness after publishing the healthy activation receipt.
+    /// Check freshness after publishing the activation receipt and syncing the mirrors.
     fn finish_cycle(&mut self, release: String) -> Result<Option<String>, String> {
-        self.step = "freshness";
-        verify_current(&self.config.repo, &self.sha).map_err(|e| e.to_string())?;
+        mirrors::sync(self)?;
         if let Err(error) = oversight::release_recovered(self.home, &self.config.host) {
             eprintln!("FAIL host-sync inbox: {error}");
         }
@@ -234,6 +237,11 @@ impl Cycle<'_> {
     ) -> Result<String, String> {
         let config = self.config;
         let repo = &config.repo;
+        self.step = "install-hooks";
+        super::claude_hooks::install(repo, &self.sha, self.home, |paths| {
+            snapshot.capture_paths(paths).map_err(io::Error::other)
+        })
+        .map_err(|e| e.to_string())?;
         self.step = "advance";
         git(repo, &["merge", "--ff-only", &self.sha]).map_err(|e| e.to_string())?;
         if git(repo, &["rev-parse", "HEAD"]).map_err(|e| e.to_string())? != self.sha {

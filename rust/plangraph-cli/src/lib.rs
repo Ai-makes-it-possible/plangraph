@@ -4,6 +4,7 @@ pub mod baseline;
 pub mod batch_audit;
 pub mod batch_merge;
 pub mod batch_size;
+pub mod bench_fetch;
 pub mod brief_tests;
 pub mod ci_watch;
 pub mod codex_readiness;
@@ -47,6 +48,8 @@ pub mod runner;
 pub mod setup;
 pub mod site;
 pub mod slices;
+#[cfg(test)]
+mod spawner_cli_skill_tests;
 pub mod state_shadow;
 /// The one copy of the shared Python test launcher for this crate's unit tests.
 #[cfg(test)]

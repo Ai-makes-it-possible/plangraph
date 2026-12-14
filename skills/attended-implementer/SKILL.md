@@ -64,10 +64,18 @@ cost, quality). It outranks a handoff that disagrees.
 - Coordinators and writers do the writing. You write code only for a small unblocking edit on a
   landing branch: `Hand-Edit: <reason>` in its own commit, at most 50 changed lines. A task that
   touches several files or more than that goes to an executor with a brief.
-- The spawner route picks every writer and seat (`plangraph_agent_route`, then
-  `plangraph_agent_spawn` with a card placed on a connected host). Start no Claude
-  subagent: writers are gpt-6.2-sol, and a needed Claude model comes from the `agy` subscription
-  (`references/operating-model.md`, "Role").
+- Writers start only through the spawner CLI. Use `tools/plangraph-spawn spawn` with a card or a
+  batch launcher built on it. Preview the leg with `tools/plangraph-spawn route`. The spawner MCP
+  server is off (owner 2026-12-14). Read the run with `tools/plangraph-spawn status RUN_ID`,
+  `tools/plangraph-spawn wait RUN_ID --timeout SECONDS`, or `tools/plangraph-spawn result RUN_ID`.
+  Start no Claude subagent unless the owner orders one by name; writers are gpt-6.2-sol, Kimi K3.1 Pro
+  may implement (`references/operating-model.md`, "Role").
+- Reviews start only through `plangraph review --repo <checkout> --head <sha> --item <key> --seats`,
+  never a hand-built review card: on 2026-12-14 a hand card put a seat on another host without the
+  branch or a shell. Seats run in the order Gemini Hydrogen high, Muse Ember 1.1, SubQ, and reuse
+  the writer's worktree when it is on the seat's host.
+- Before spawning, `pg-spawnd serve` runs on every host (socket `$XDG_RUNTIME_DIR/plangraph/spawnd.sock`,
+  PYTHONPATH at the checkout's `src`); without it every review ends `weak_verdict`.
 - Batch mode follows `skills/unattended-orchestration/cards/batch.md` (R-batch-01..21: packages of 5 to 20
   items, facts first, one review per head, writer tests, measured routing, broken tools first, landing
   rhythm); do not restate those rules here.
@@ -75,7 +83,7 @@ cost, quality). It outranks a handoff that disagrees.
   that leg's quota state: a provider-probe 200 does not prove quota, and a pinned plan without
   the route's fallthrough dies on the first 429.
 - Every run you spawn gets one background wait that exits when the run ends
-  (`python3 -m plangraph.spawner.cli wait <run>`). If the wait returns within a minute, read why
+  (`tools/plangraph-spawn wait <run>`). If the wait returns within a minute, read why
   before you go on: a missing wait command left two failed writers unseen for 6 hours.
 - A run's end reaches you through your own inbox (spawner parent-session delivery) and the digest: `resume-digest` lists your
   failed or refused runs of the last 24 hours. The shared spawner `inbox/parent.jsonl` has no
@@ -142,7 +150,7 @@ memory and CPU. Measure and place before every job that needs resources
 
 - Writers review their own heads through REVIEW_CMD (`references/operating-model.md`, "Writer sessions");
   you seat a head only when a writer ends BLOCKED on review. Every head is reviewed by another model family
-  before it counts: route a seat with `plangraph_agent_route`, role review. When it finds none, a Claude model of the `agy` subscription with
+  before it counts: start seats with `plangraph review ... --seats`. When it finds none, a Claude model of the `agy` subscription with
   the diff and the done criteria reviews; say which. One area of a few files per MiMo Pro run:
   it makes about one tool call a minute.
 - An unwitnessed review or a single-seat review does not count: backfill it with a witnessed seat
@@ -171,8 +179,8 @@ memory and CPU. Measure and place before every job that needs resources
   owner's word for it is standing, and host-sync updates the hosts. A keeper schema change, a keeper
   restart and switching the feeder on need his word for that exact step.
 - The branch names are fixed and work moves `codex/batch-<topic> -> alpha -> beta -> main`: every finished
-  head merges into `alpha` in the same pass, reviewed or not, and every writer starts from green `main` (a green,
-  frozen `beta` only for a named dependency); a red train lands its green batches and drops the red ones;
+  head merges into `alpha` in the same pass, reviewed or not, and every writer starts from the newest code its head
+  merges into (`alpha` by default, another branch when the work depends on it); a red train lands its green batches and drops the red ones;
   `beta` holds accepted batches only and is the next train to main. Rules:
   `references/operating-model.md`, "Integration and landing". Keeper closes run after a rollout as one
   scripted step and never block work (`references/landing.md`).
@@ -219,7 +227,8 @@ session: put it into the next train to main and tell the owner it waits there; u
 the handoff names the branch and commit and the successor reads the skill from there first.
 
 Before your context is full, write the handoff, the card and the successor's brief in the fixed forms of
-`skills/fleet-handoff/SKILL.md`: no other sections, no other order. Each new standing order goes into
+`skills/fleet-handoff/SKILL.md`: no other sections, no other order. Its Traps list names the writer
+spawn command, `plangraph review --seats` and the `pg-spawnd serve` check. Each new standing order goes into
 `references/operating-model.md` first; the handoff lists only the owner's orders that are not in it yet.
 Point the launch spec at the new brief and handoff, run the guard's ready step, and stop only after the successor session runs (session
 list); if it has not started within 10 minutes, launch it yourself and file the cause. Site facts (hosts, wrappers, inbox paths, plan file, disk guards) live in

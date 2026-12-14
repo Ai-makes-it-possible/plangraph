@@ -243,6 +243,11 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
         return Err("saved writer request names another record".into());
     }
     crate::card_sandbox::refuse(&request["card"])?;
+    if let Some(reason) = native_writer::rounds::resume_stop(&prior) {
+        return Err(format!(
+            "{reason}: native writer stopped by the batch ledger"
+        ));
+    }
     #[cfg(target_os = "linux")]
     super::batch_steps::check_legacy(&prior)?;
     let placement = cargo_admission(prior.get("cargo_build"), true)?;
@@ -296,7 +301,16 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
             return host.save(&record);
         }
     }
+    let admission = if record["round_cause"].is_null() {
+        match native_writer::rounds::admit(&host.state, request, &mut record) {
+            Ok(admission) => Some(admission),
+            Err(reason) => return refuse_card(record, &host.record_path, reason),
+        }
+    } else {
+        None
+    };
     host.save(&record)?;
+    drop(admission);
     let brief = host.brief.clone();
     native_writer::run(&mut host, record, &brief);
     Ok(())
@@ -438,6 +452,13 @@ fn reopen(state: &Path, id: &str, mode: ResumeMode<'_>) -> Result<Value, String>
         ResumeMode::Request(request, _) => request.recheck,
         ResumeMode::PromptFile(_) => false,
     };
+    if !recheck {
+        if let Some(reason) = native_writer::rounds::resume_stop(&record) {
+            return Err(format!(
+                "{reason}: native writer stopped by the batch ledger"
+            ));
+        }
+    }
     let prompt = match &mode {
         ResumeMode::PromptFile(path) => read_prompt(path)?,
         #[cfg(unix)]

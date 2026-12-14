@@ -1,4 +1,4 @@
-use super::{git, install, readback, Env};
+use super::{claude_hooks, git, install, readback, Env};
 use std::{ffi::OsString, io, path::Path};
 
 const MAIN: &str = "refs/remotes/origin/main";
@@ -31,10 +31,16 @@ pub(super) fn verify_current(repo: &Path, expected: &str) -> io::Result<()> {
 
 /// Retry a failed fetch unless a concurrent fetch advanced the exact ref we need.
 pub(super) fn fetch_main(repo: &Path) -> io::Result<String> {
+    fetch_main_with(|args| git(repo, args))
+}
+
+/// Fetch the main tip with the Git client that owns the checkout.
+pub(super) fn fetch_main_with(git: impl Fn(&[&str]) -> io::Result<String>) -> io::Result<String> {
+    let main_tip = || git(&["rev-parse", "--verify", MAIN]);
     for attempt in 1..=FETCH_ATTEMPTS {
-        let before = main_tip(repo).ok();
-        match git(repo, &["fetch", "--no-tags", "origin", REFSPEC]) {
-            Ok(_) => return main_tip(repo),
+        let before = main_tip().ok();
+        match git(&["fetch", "--no-tags", "origin", REFSPEC]) {
+            Ok(_) => return main_tip(),
             Err(error) => {
                 let detail = error.to_string();
                 let lost_lock = detail.lines().any(|line| {
@@ -43,7 +49,7 @@ pub(super) fn fetch_main(repo: &Path) -> io::Result<String> {
                         && line.contains(" but expected ")
                 });
                 if lost_lock {
-                    let advanced = main_tip(repo)
+                    let advanced = main_tip()
                         .ok()
                         .filter(|after| before.as_deref() != Some(after.as_str()));
                     if let Some(tip) = advanced {
@@ -61,12 +67,14 @@ pub(super) fn fetch_main(repo: &Path) -> io::Result<String> {
     unreachable!("every last fetch attempt returns its result")
 }
 
-/// Fast-forward the host checkout, install its release, and verify the tracking tip.
+/// Install candidate hooks, fast-forward the checkout, and verify the complete release.
 fn refresh(repo: &Path, home: &Path, keeper: bool) -> io::Result<(String, String)> {
     if git(repo, &["symbolic-ref", "--quiet", "HEAD"])? != "refs/heads/main" {
         return Err(io::Error::other("host checkout must be on main"));
     }
     let expected = fetch_main(repo)?;
+    git(repo, &["merge-base", "--is-ancestor", "HEAD", &expected])?;
+    claude_hooks::install(repo, &expected, home, |_| Ok(()))?;
     git(repo, &["merge", "--ff-only", &expected])?;
     if git(repo, &["rev-parse", "HEAD"])? != expected {
         return Err(io::Error::other("checkout main differs from origin/main"));

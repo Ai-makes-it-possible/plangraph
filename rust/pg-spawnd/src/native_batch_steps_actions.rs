@@ -336,6 +336,17 @@ impl StepActions for Actions {
             _ => return Err("native reviewer did not provide an exact, actionable verdict".into()),
         };
         self.record["batch_review_receipts"][&id] = run.clone();
+        if matches!(verdict, Verdict::RequestChanges) {
+            let text = run["text"].as_str().ok_or("missing review findings")?;
+            native_writer::rounds::observe(
+                &mut self.host,
+                &mut self.record,
+                head,
+                "review_finding",
+                native_writer::high_med(text),
+                text,
+            )?;
+        }
         self.save_review(run, verdict);
         self.host.save(&self.record)?;
         Ok(Review {
@@ -352,7 +363,12 @@ impl StepActions for Actions {
         if self.record["session_id"] != session {
             return Err("fix requested another writer session".into());
         }
-        if let Some(reason) = native_writer::round_stop(&self.counts) {
+        let stop = if native_writer::rounds::tracked(&self.record) {
+            self.record["round_stop"].as_str()
+        } else {
+            native_writer::round_stop(&self.counts)
+        };
+        if let Some(reason) = stop {
             return Err(format!("round_stop: {reason}"));
         }
         let receipt = self.load_review(head, review, Verdict::RequestChanges)?;

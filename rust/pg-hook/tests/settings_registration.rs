@@ -114,14 +114,7 @@ fn a_host_without_the_installed_binary_sends_the_message() {
 fn the_registered_credential_guard_blocks_a_fixture_read() {
     let home = tempfile::tempdir().unwrap();
     install(home.path());
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.claude/settings.json");
-    let settings: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    let hook = &settings["hooks"]["PreToolUse"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|group| group["matcher"] == "Bash|Read|Grep")
-        .expect("credential read matcher")["hooks"][0];
+    let hook = credential_read_hook();
     assert_eq!(hook["onFailure"], "block");
     let mut child = Command::new("sh")
         .args(["-c", hook["command"].as_str().unwrap()])
@@ -146,4 +139,41 @@ fn the_registered_credential_guard_blocks_a_fixture_read() {
     assert!(String::from_utf8(output.stderr)
         .unwrap()
         .contains("fixture.key"));
+}
+
+/// Read the registered credential guard, including its configured failure behavior.
+fn credential_read_hook() -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.claude/settings.json");
+    let settings: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let hook = &settings["hooks"]["PreToolUse"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|group| group["matcher"] == "Bash|Read|Grep")
+        .expect("credential read matcher")["hooks"][0];
+    hook.clone()
+}
+
+#[test]
+fn missing_credential_guard_blocks_with_one_recovery_instruction() {
+    let home = tempfile::tempdir().unwrap();
+    let hook = credential_read_hook();
+    assert_eq!(hook["onFailure"], "block");
+    let output = Command::new("sh")
+        .args(["-c", hook["command"].as_str().unwrap()])
+        .env("HOME", home.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(error.lines().count(), 1, "{error:?}");
+    assert!(error.contains(
+        &home
+            .path()
+            .join(".local/share/plangraph/hooks/pg-hook")
+            .display()
+            .to_string()
+    ));
+    assert!(error.contains("tools/hooks/install_hooks.sh"));
 }
