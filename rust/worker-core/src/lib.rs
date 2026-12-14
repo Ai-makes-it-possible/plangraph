@@ -88,6 +88,8 @@ pub mod private_targets;
 pub mod probe;
 #[cfg(unix)]
 mod proc_mounts;
+#[cfg(target_os = "linux")]
+pub use proc_mounts::filesystem_type_at;
 #[cfg(unix)]
 mod reap_journal;
 #[cfg(unix)]
@@ -109,7 +111,11 @@ pub mod work_copies;
 pub mod work_disks;
 pub mod worker_host;
 /// Minimum body length redacted for the `gh[pousr]_` token family.
-pub const GITHUB_TOKEN_BODY_FLOOR: usize = redact_tokens::SPECS[1].floor;
+pub const GITHUB_TOKEN_BODY_FLOOR: usize =
+    match redact_tokens::github_token_body_floor(redact_tokens::SPECS) {
+        Some(floor) => floor,
+        None => panic!("missing gh[pousr]_ token policy"),
+    };
 pub mod fast_check_stamp;
 mod redact_wrapped;
 pub mod reset;

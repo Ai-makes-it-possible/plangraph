@@ -37,6 +37,14 @@ fn unescape(field: &[u8]) -> io::Result<PathBuf> {
 
 /// Parse a mountinfo table in kernel order (a later row shadows an earlier one at its point).
 pub(crate) fn parse(table: &[u8]) -> io::Result<Vec<Mount>> {
+    parse_rows(table, |mount, _| mount)
+}
+
+/// Parse mount geometry and the optional filesystem byte string from each row.
+fn parse_rows<'a, T>(
+    table: &'a [u8],
+    mut map: impl FnMut(Mount, Option<&'a [u8]>) -> T,
+) -> io::Result<Vec<T>> {
     let invalid = || io::Error::other("invalid mount inventory");
     let mut mounts = Vec::new();
     for line in table.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
@@ -49,13 +57,30 @@ pub(crate) fn parse(table: &[u8]) -> io::Result<Vec<Mount>> {
             .and_then(|dev| dev.split_once(':'))
             .and_then(|(major, minor)| Some((major.parse().ok()?, minor.parse().ok()?)))
             .ok_or_else(invalid)?;
-        mounts.push(Mount {
-            dev: libc::makedev(major, minor),
-            root: unescape(root)?,
-            point: unescape(point)?,
-        });
+        let filesystem = line
+            .split(|byte| *byte == b' ')
+            .skip_while(|field| *field != b"-")
+            .nth(1);
+        mounts.push(map(
+            Mount {
+                dev: libc::makedev(major, minor),
+                root: unescape(root)?,
+                point: unescape(point)?,
+            },
+            filesystem,
+        ));
     }
     Ok(mounts)
+}
+
+/// Return the filesystem type of the deepest mount containing a resolved path.
+#[cfg(target_os = "linux")]
+pub fn filesystem_type_at(table: &[u8], path: &Path) -> io::Result<Option<Vec<u8>>> {
+    Ok(parse_rows(table, |mount, filesystem| (mount, filesystem))?
+        .into_iter()
+        .filter(|(mount, _)| path.starts_with(&mount.point))
+        .max_by_key(|(mount, _)| mount.point.components().count())
+        .and_then(|(_, filesystem)| filesystem.map(<[u8]>::to_vec)))
 }
 
 pub(crate) fn read(pid: &Path) -> io::Result<Vec<Mount>> {

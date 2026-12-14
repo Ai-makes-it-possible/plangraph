@@ -268,3 +268,9 @@ rust/worker-core/src/work_copies.rs -> docs/host-tools.md
 rust/worker-core/src/work_copies/** -> docs/host-tools.md
 rust/worker-core/src/work_copies_tests.rs -> docs/host-tools.md
 rust/worker-core/src/work_disks/placement.rs -> docs/host-tools.md
+rust/worker-core/src/redact_token_tests.rs -> docs/plan/rtp1-live-run.md
+rust/worker-core/src/bin/pg-pilot-preflight.rs -> docs/plan/rtp1-live-run.md
+rust/worker-core/src/bin/pilot_preflight/** -> docs/plan/rtp1-live-run.md
+rust/worker-core/tests/pilot_preflight.rs -> docs/plan/rtp1-live-run.md
+rust/worker-core/tests/pilot_preflight.rs -> docs/setup.md
+rust/worker-core/src/remote_steps_env.rs -> docs/operations/spawner-check-role.md

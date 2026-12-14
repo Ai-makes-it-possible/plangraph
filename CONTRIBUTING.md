@@ -16,7 +16,7 @@ shared target still exceeds its cap.
 
 Rust packages outside the `rust/` workspace (including `rust/worker`) run through
 their owning `Cargo.toml` with `--manifest-path`, including excluded packages
-without a `[workspace]` table. Worker tests use `--lib --bins` to stay offline.
+without a `[workspace]` table. Worker tests use `--lib --bins` to stay offline. See the [Temporal pilot command setup](docs/setup.md#temporal-pilot-preparation).
 
 Small checks have a 60-second timeout; cargo clippy/test have 600 seconds each and
 file-only affected preflight has 420 seconds (`TEST_TIMEOUT`) for selection and pytest together. Preflight sizes pytest-xdist from the host using half the cores, at most one worker per 2 GiB of available memory, and between 2 and 16 workers. If available memory cannot be read, preflight uses the core count alone. `PREFLIGHT_TEST_WORKERS` overrides the count. A timeout reports the step, deadline, and selected test count. A scrub FAIL skips the test step (summary line `SKIP tests`). The hook has no additional overall preflight bound.
