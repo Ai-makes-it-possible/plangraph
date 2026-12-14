@@ -178,6 +178,11 @@ impl Host {
         &self,
         words: Option<&Path>,
     ) -> Result<(String, Vec<pg_worker_core::fast_check_stamp::Check>), String> {
+        if let Ok(record) = super::commands::read_record(&self.record_path) {
+            if let Some(failure) = record["gitconfig_gate_failure"].as_str() {
+                return Err(failure.into());
+            }
+        }
         let pin = self.base_pin();
         let head = self.git(&["rev-parse", "HEAD"])?;
         let keys = self.gate_item_keys()?;

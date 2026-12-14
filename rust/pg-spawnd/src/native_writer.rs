@@ -393,7 +393,9 @@ fn finish(
 
 /// Send only commits made beyond the original writer base to alpha.
 pub(super) fn collect_terminal_head(driver: &mut impl Driver, record: &mut Value, head: &str) {
-    if record["writer_fix_round"]["status"] == "running" {
+    if record["writer_fix_round"]["status"] == "running"
+        || record["gitconfig_gate_failure"].is_string()
+    {
         return;
     }
     let Some(base) = record["admitted_base_sha"]

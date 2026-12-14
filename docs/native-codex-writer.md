@@ -21,6 +21,9 @@ Records retain `tool_path` and `resolved_tools`. Relative PATH entries are made
 absolute against the caller's directory so they retain their meaning in the
 worktree. The writer, its resumed sessions and final gates all use that recorded
 PATH, including tools launched by gate scripts.
+The native worker snapshots repository Git configuration around each writer
+turn. A change ends the run with `GATEFAIL git config` and records the previous
+and current `core.hooksPath` values before head admission.
 
 ## Host preflight
 
