@@ -20,6 +20,8 @@ pub mod cpu;
 #[cfg(target_os = "linux")]
 pub mod cpu_linux;
 pub mod diffscan;
+#[cfg(target_os = "linux")]
+mod disk_growth;
 pub mod disk_hygiene;
 pub mod disk_runtime;
 #[cfg(target_os = "linux")]
@@ -100,6 +102,8 @@ mod shared_target;
 pub mod sweep_facts;
 mod sweep_runs;
 pub use sweep_runs::finished as run_finished;
+#[cfg(windows)]
+mod disk_runtime_windows;
 pub mod unit_refs;
 pub mod work_disks;
 pub mod worker_host;

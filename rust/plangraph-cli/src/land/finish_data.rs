@@ -19,7 +19,12 @@ pub(super) struct DataRow<'a> {
 /// Commit the row on its branch in a temporary worktree (removed with the local branch in every
 /// case), push it, then merge its PR.
 pub(super) fn land_row(f: &Finish, host: &mut dyn Host, row: &DataRow) -> Result<u64, String> {
-    let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let scratch = pg_worker_core::work_disks::checkout_tempdir(
+        &f.data_repo,
+        pg_worker_core::work_disks::CheckoutKind::Trains,
+        "train-data-",
+    )
+    .map_err(|e| e.to_string())?;
     let tree = scratch.path().join("data");
     let tree_arg = tree.to_string_lossy().into_owned();
     host.run(git(

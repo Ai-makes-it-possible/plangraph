@@ -1,0 +1,123 @@
+//! Generate the ordered mount lists and paths consumed by host units.
+use super::{
+    home_form, windows_drive_letter, Drive, DriveRole, HostProfile, BUILD_POLICY, WORKTREE_POLICY,
+};
+use std::collections::BTreeMap;
+
+/// Expand the home-relative prefix of a single path.
+fn expand_home(value: &str, home: &str) -> String {
+    match home_form(value).strip_prefix("$HOME/") {
+        Some(rest) => format!("{}/{rest}", home.trim_end_matches(['/', '\\'])),
+        None => value.to_owned(),
+    }
+}
+
+impl HostProfile {
+    /// The environment the host's units run with, from the profile, `home` substituted for `$HOME`
+    /// and `~`. For a round-robin role the picks use `free_gb` and `cursor` as in [`pick`].
+    pub fn env(
+        &self,
+        home: &str,
+        cursor: u64,
+        free_gb: &dyn Fn(&Drive) -> Option<u64>,
+    ) -> BTreeMap<String, String> {
+        let mut env = BTreeMap::new();
+        let native = self
+            .drives
+            .iter()
+            .any(|drive| windows_drive_letter(&drive.path).is_some());
+        for (key, policy_key, role) in [
+            (
+                crate::cargo_build_target::BUILD_MOUNTS,
+                BUILD_POLICY,
+                DriveRole::Build,
+            ),
+            (
+                crate::work_disks::WORKTREE_MOUNTS,
+                WORKTREE_POLICY,
+                DriveRole::Worktree,
+            ),
+        ] {
+            let drives = self.drives_for(role);
+            if !drives.is_empty() && !(native && role == DriveRole::Build) {
+                let mounts = drives
+                    .iter()
+                    .map(|drive| match windows_drive_letter(&drive.path) {
+                        Some(letter) => format!("{}:/", char::from(letter)),
+                        None => expand_home(drive.path.trim_end_matches('/'), home),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(if native { ";" } else { ":" });
+                let mut policy = self.rule(role).name().to_owned();
+                for drive in drives {
+                    policy.push(':');
+                    policy.push_str(&drive.min_free_gb.to_string());
+                }
+                env.insert(key.into(), mounts);
+                env.insert(policy_key.into(), policy);
+            }
+        }
+        let root = |role, tail: &str| {
+            self.pick(role, cursor, free_gb)
+                .map(|drive| match windows_drive_letter(&drive.path) {
+                    Some(letter) => format!("{}:/{tail}", char::from(letter)),
+                    None => format!("{}/{tail}", drive.path.trim_end_matches('/')),
+                })
+        };
+        if let Some(path) = root(DriveRole::Build, "plangraph/cargo-target") {
+            env.insert("PLANGRAPH_CARGO_TARGET_DIR".into(), path);
+        }
+        if let Some(path) = root(DriveRole::Tmp, "plangraph/tmp") {
+            if native {
+                env.insert("TEMP".into(), path.clone());
+                env.insert("TMP".into(), path.clone());
+            }
+            env.insert("TMPDIR".into(), path);
+        }
+        if let Some(path) = root(DriveRole::Cache, "plangraph/cache") {
+            env.insert("XDG_CACHE_HOME".into(), path);
+        }
+        if let Some(slots) = self.pool_slots {
+            env.insert("PLANGRAPH_POOL_SLOTS".into(), slots.to_string());
+        }
+        if let Some(python) = &self.python_env {
+            env.insert(
+                "PREFLIGHT_PYTHON".into(),
+                format!("{}/bin/python", python.trim_end_matches('/')),
+            );
+        }
+        let rb = &self.rust_build;
+        for (key, value) in [
+            (
+                crate::rust_build::ENV_INCREMENTAL,
+                rb.incremental.map(|v| v.to_string()),
+            ),
+            (
+                crate::rust_build::ENV_MIN_JOBS,
+                rb.min_jobs.map(|v| v.to_string()),
+            ),
+            (crate::rust_build::ENV_DEBUG_INFO, rb.debug_info.clone()),
+        ] {
+            if let Some(value) = value {
+                env.insert(key.into(), value);
+            }
+        }
+        env.values_mut()
+            .for_each(|value| *value = expand_home(value, home));
+        env
+    }
+
+    /// `KEY="value"` lines for a systemd `EnvironmentFile=` (whose values are literal, so `home`
+    /// is substituted), sorted by key.
+    pub fn env_file(
+        &self,
+        home: &str,
+        cursor: u64,
+        free_gb: &dyn Fn(&Drive) -> Option<u64>,
+    ) -> String {
+        self.env(home, cursor, free_gb)
+            .iter()
+            .map(|(key, value)| format!("{key}=\"{}\"\n", value.replace('"', "\\\"")))
+            .collect()
+    }
+}

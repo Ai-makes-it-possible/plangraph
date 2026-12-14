@@ -1,5 +1,11 @@
 //! Admission for a configured pool of mounted worktree filesystems.
-use crate::disk_runtime::DiskSpace;
+use crate::{
+    disk_runtime::DiskSpace,
+    host_profile::{
+        drive_policy::{minimum_percent, DrivePolicy},
+        Selection, WORKTREE_POLICY,
+    },
+};
 use std::{
     env,
     ffi::OsStr,
@@ -7,27 +13,46 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod inventory;
+#[cfg(windows)]
+mod windows;
+pub use inventory::outside_work_root;
+
 pub const WORKTREE_MOUNTS: &str = "PLANGRAPH_WORKTREE_MOUNTS";
 pub const MIN_FREE_BYTES: u64 = 5 << 30;
 
 pub fn select_with<'a>(
     mounts: &[&'a Path],
     min_free_percent: u8,
+    sample: impl FnMut(&Path) -> io::Result<DiskSpace>,
+) -> io::Result<(&'a Path, DiskSpace)> {
+    select_with_policy(mounts, min_free_percent, None, "worktree", sample)
+}
+
+/// Filter and select mount readings using the generated policy, or the legacy floor.
+pub(crate) fn select_with_policy<'a>(
+    mounts: &[&'a Path],
+    min_free_percent: u8,
+    policy: Option<&DrivePolicy>,
+    role: &str,
     mut sample: impl FnMut(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<(&'a Path, DiskSpace)> {
-    if !(1..100).contains(&min_free_percent) {
+    if min_free_percent >= 100 || (min_free_percent == 0 && policy.is_none()) {
         return Err(io::Error::other(
             "disk_low: free percentage must be in 1..=99",
         ));
     }
-    let mut best = None;
+    let mut spaces = Vec::new();
     let mut failures = Vec::new();
-    for &mount in mounts {
+    for (i, &mount) in mounts.iter().enumerate() {
+        let floor = policy.map_or(MIN_FREE_BYTES, |policy| policy.floor(i));
         match sample(mount) {
-            Ok(space) if space.meets_floor(MIN_FREE_BYTES, min_free_percent) => {
-                if best.is_none_or(|(_, previous): (&Path, DiskSpace)| space.free > previous.free) {
-                    best = Some((mount, space));
+            Ok(space) if space.meets_floor(floor, min_free_percent) => {
+                if policy.is_some_and(DrivePolicy::stops_at_first_eligible) {
+                    return Ok((mount, space));
                 }
+                spaces.push(Some(space));
+                continue;
             }
             Ok(space) => failures.push(format!(
                 "{}: {} of {} bytes free",
@@ -37,24 +62,47 @@ pub fn select_with<'a>(
             )),
             Err(error) => failures.push(format!("{}: {error}", mount.display())),
         }
+        spaces.push(None);
+        if policy.is_some_and(DrivePolicy::pinned) {
+            break;
+        }
     }
-    best.ok_or_else(|| {
-        io::Error::other(format!(
-            "disk_low: no work mount meets 5 GiB and {min_free_percent}% free ({})",
-            failures.join("; ")
-        ))
-    })
+    let free: Vec<_> = spaces
+        .iter()
+        .map(|space| space.map(|space| space.free))
+        .collect();
+    let index = match policy {
+        Some(policy) => policy.select(&free, role)?,
+        None => Selection::MostFree.choose(&free, 0),
+    };
+    index
+        .and_then(|i| spaces[i].map(|space| (mounts[i], space)))
+        .ok_or_else(|| {
+            if policy.is_some() {
+                return io::Error::other(format!(
+                    "disk_low: no work mount satisfies generated {role} policy ({})",
+                    failures.join("; ")
+                ));
+            }
+            io::Error::other(format!(
+                "disk_low: no work mount meets 5 GiB and {min_free_percent}% free ({})",
+                failures.join("; ")
+            ))
+        })
 }
 
 pub fn worktree_root(mount: &Path) -> PathBuf {
     mount.join("plangraph/worktrees")
 }
 
-/// Worktree roots corresponding to every configured mount, including offline mounts.
+/// Worktree roots corresponding to the configured mount list.
 pub fn configured_roots() -> impl Iterator<Item = PathBuf> {
-    configured_mounts()
-        .into_iter()
-        .map(|mount| worktree_root(&mount))
+    let mounts = configured_mounts().into_iter();
+    #[cfg(windows)]
+    let roots = mounts.filter_map(|mount| windows::checked_root(&mount).ok());
+    #[cfg(not(windows))]
+    let roots = mounts.map(|mount| worktree_root(&mount));
+    roots
 }
 
 pub fn configured_mounts() -> Vec<PathBuf> {
@@ -146,25 +194,62 @@ pub fn mounted_space_before(
             "worktree root is outside its work filesystem",
         ));
     }
+    #[cfg(target_os = "linux")]
+    {
+        use crate::cargo_build_target::MountProbe;
+        if !crate::host_readiness::BuildMountProbe.writable(&root, true) {
+            return Err(io::Error::other("worktree root is not writable"));
+        }
+    }
     crate::disk_runtime::disk_space(&root)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub fn mounted_space_before(
+    mount: &Path,
+    deadline: Option<std::time::Instant>,
+    _: Option<&OsStr>,
+) -> io::Result<DiskSpace> {
+    if deadline.is_some_and(|end| std::time::Instant::now() >= end) {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "work mount deadline",
+        ));
+    }
+    let root = windows::checked_root(mount)?;
+    crate::disk_runtime::disk_space(&root)
+}
+
+#[cfg(not(any(unix, windows)))]
 pub fn mounted_space_before(
     _: &Path,
     _: Option<std::time::Instant>,
     _: Option<&OsStr>,
 ) -> io::Result<DiskSpace> {
-    Err(io::Error::other("configured work mounts require Unix"))
+    Err(io::Error::other(
+        "configured work mounts are unavailable on this platform",
+    ))
 }
 
-/// Return the worktree root on the largest eligible disk.
+/// Return the worktree root selected by the host's configured drive policy.
 pub fn worktree_disk() -> io::Result<Option<(PathBuf, DiskSpace)>> {
-    worktree_disk_with(
+    let selected = worktree_disk_with_policy(
         env::var_os(WORKTREE_MOUNTS).as_deref(),
         env::var_os("PLANGRAPH_DISK_MIN_FREE_PERCENT").as_deref(),
+        env::var_os(WORKTREE_POLICY).as_deref(),
         mounted_space,
-    )
+    )?;
+    #[cfg(windows)]
+    let selected = selected
+        .map(|(root, space)| -> io::Result<_> {
+            let mount = root
+                .ancestors()
+                .nth(2)
+                .ok_or_else(|| io::Error::other("work drive path unavailable"))?;
+            Ok((windows::checked_root(mount)?, space))
+        })
+        .transpose()?;
+    Ok(selected)
 }
 
 /// Resolve a mount list and percentage from host configuration using the supplied disk probe.
@@ -173,21 +258,131 @@ pub fn worktree_disk_with(
     percent: Option<&OsStr>,
     sample: impl Fn(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
+    worktree_disk_with_policy(configured, percent, None, sample)
+}
+
+/// Apply generated per-drive floors and selection to the live mount probe.
+pub fn worktree_disk_with_policy(
+    configured: Option<&OsStr>,
+    percent: Option<&OsStr>,
+    policy: Option<&OsStr>,
+    sample: impl Fn(&Path) -> io::Result<DiskSpace>,
+) -> io::Result<Option<(PathBuf, DiskSpace)>> {
     let Some(mounts) = configured_list(configured) else {
+        if policy.is_some() {
+            return Err(io::Error::other(
+                "disk_low: generated worktree policy has no mount list",
+            ));
+        }
         return Ok(None);
     };
     let candidates: Vec<_> = mounts.iter().map(PathBuf::as_path).collect();
-    let (mount, space) = select_with(&candidates, minimum_percent(percent)?, sample)?;
+    let policy = policy
+        .map(|value| DrivePolicy::parse(value, mounts.len()))
+        .transpose()?;
+    let (mount, space) = select_with_policy(
+        &candidates,
+        minimum_percent(percent, policy.is_some())?,
+        policy.as_ref(),
+        "worktree",
+        sample,
+    )?;
     Ok(Some((worktree_root(mount), space)))
 }
 
-pub(crate) fn minimum_percent(percent: Option<&OsStr>) -> io::Result<u8> {
-    let percent = match percent {
-        Some(value) => value
-            .to_str()
-            .and_then(|value| value.parse().ok())
-            .ok_or_else(|| io::Error::other("disk_low: invalid free percentage"))?,
-        None => 10,
+/// The kind of Git checkout stored under a project's host work directory.
+#[derive(Clone, Copy, Debug)]
+pub enum CheckoutKind {
+    Runs,
+    Clones,
+    Trains,
+    Review,
+}
+
+impl CheckoutKind {
+    /// Parse the checkout directory name accepted by the CLI and project adapters.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "runs" => Some(Self::Runs),
+            "clones" => Some(Self::Clones),
+            "trains" => Some(Self::Trains),
+            "review" => Some(Self::Review),
+            _ => None,
+        }
+    }
+}
+
+/// Compute the project directory for one checkout kind inside the selected host root.
+pub fn project_root(root: &Path, project: &str, kind: CheckoutKind) -> io::Result<PathBuf> {
+    let project = project.to_ascii_lowercase();
+    if !crate::hosts::valid_repo_id(&project) || project.ends_with('.') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid work-root project id",
+        ));
+    }
+    let kind = match kind {
+        CheckoutKind::Runs => "runs",
+        CheckoutKind::Clones => "clones",
+        CheckoutKind::Trains => "trains",
+        CheckoutKind::Review => "review",
     };
-    Ok(percent)
+    Ok(root.join(project).join(kind))
+}
+
+/// Return the selected host root or report missing disk configuration.
+pub fn required_work_root() -> io::Result<PathBuf> {
+    worktree_disk()?
+        .map(|(root, _)| root)
+        .ok_or_else(|| io::Error::other("no host work root configured"))
+}
+
+/// Create the project and kind directories under a verified host root.
+pub fn prepare_project_root(root: &Path, project: &str, kind: CheckoutKind) -> io::Result<PathBuf> {
+    let path = project_root(root, project, kind)?;
+    for dir in [
+        path.parent().expect("project root has parent"),
+        path.as_path(),
+    ] {
+        match std::fs::create_dir(dir) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+        if !dir.symlink_metadata()?.is_dir() || dir.canonicalize()? != dir {
+            return Err(io::Error::other(format!(
+                "checkout directory escapes host root: {}",
+                dir.display()
+            )));
+        }
+    }
+    Ok(path)
+}
+
+/// Select and prepare the configured checkout directory for a source repository.
+pub fn repository_directory(repo: &Path, kind: CheckoutKind) -> io::Result<Option<PathBuf>> {
+    let Some((root, _)) = worktree_disk()? else {
+        return Ok(None);
+    };
+    let origin = crate::git::git(repo, &["remote", "get-url", "origin"]).ok();
+    let project = origin
+        .as_deref()
+        .and_then(crate::host_profile::HostProfile::repo_of_origin)
+        .or_else(|| repo.file_name().and_then(OsStr::to_str))
+        .ok_or_else(|| io::Error::other("repository has no project id"))?;
+    prepare_project_root(&root, project, kind).map(Some)
+}
+
+/// Create a disposable checkout directory in the configured project root when available.
+pub fn checkout_tempdir(
+    repo: &Path,
+    kind: CheckoutKind,
+    prefix: &str,
+) -> io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(prefix);
+    match repository_directory(repo, kind)? {
+        Some(root) => builder.tempdir_in(crate::workspace_launch::git_worktree_path(&root)),
+        None => builder.tempdir(),
+    }
 }

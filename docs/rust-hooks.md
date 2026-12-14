@@ -299,3 +299,15 @@ The changelog job fetches `origin/main` on manual dispatch and lets the checker
 resolve the merge base. The Rust fixture exercises a multi-commit lane after
 main advances, with and without a changelog fragment in its first commit.
 The same test target checks the required jobs and the file-size ratchet.
+
+On the controller, set `PLANGRAPH_CONTROLLER_TEST_HOST` to the registry id of
+the remote test host. The Bash guard refuses whole-suite Cargo and pytest
+commands and prints the corresponding `plangraph host-run` invocation. The
+regular Bash policy still checks commands that pass the controller rule.
+
+The controller's pytest guard recognizes explicit test paths and selectors
+and skips configuration, exclusion, and report option values.
+
+Workspace-wide `cargo test` and `cargo nextest run` use the same controller
+rule. The guard applies workspace routing when `--workspace` and package
+arguments appear together.

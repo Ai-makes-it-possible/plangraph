@@ -2,6 +2,9 @@
 //! selection rule, its traits and its python environment. Placement, the build pool, host
 //! readiness and `host-run` read the profile; the unit environment is generated from it.
 use serde::Deserialize;
+pub(crate) mod drive_policy;
+mod environment;
+pub use drive_policy::{reserve_drive_cursor, BUILD_POLICY, WORKTREE_POLICY};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -64,6 +67,9 @@ pub struct Drive {
     pub order: u32,
     #[serde(default)]
     pub min_free_gb: u64,
+    /// Whether this drive is solid-state.
+    #[serde(default)]
+    pub ssd: bool,
 }
 
 /// What the host is, for placement beside its free CPU, RAM and disk.
@@ -169,17 +175,14 @@ pub fn home_form(value: &str) -> String {
     }
 }
 
-/// `$HOME/` and `~/` replaced by `home` at the start of every `:`-separated entry.
-fn expand_home(value: &str, home: &str) -> String {
-    let home = home.trim_end_matches('/');
-    value
-        .split(':')
-        .map(|entry| match home_form(entry).strip_prefix("$HOME/") {
-            Some(rest) => format!("{home}/{rest}"),
-            None => entry.to_owned(),
-        })
-        .collect::<Vec<_>>()
-        .join(":")
+/// Accept absolute native drive roots while rejecting drive-relative paths.
+pub(crate) fn windows_drive_letter(path: &str) -> Option<u8> {
+    match path.as_bytes() {
+        [letter, b':', b'/' | b'\\'] if letter.is_ascii_alphabetic() => {
+            Some(letter.to_ascii_uppercase())
+        }
+        _ => None,
+    }
 }
 
 impl HostProfile {
@@ -217,11 +220,18 @@ impl HostProfile {
             return Err("host profile: rust_build.min_jobs must be at least 1".into());
         }
         let (mut paths, mut orders) = (BTreeSet::new(), BTreeSet::new());
+        let native = self
+            .drives
+            .iter()
+            .any(|drive| windows_drive_letter(&drive.path).is_some());
         for drive in &self.drives {
+            let letter = windows_drive_letter(&drive.path);
             let rooted = drive.path.starts_with('/')
                 || drive.path.starts_with("~/")
                 || drive.path.starts_with("$HOME/");
-            if !plain_path(&drive.path) || !rooted || drive.path == "/" {
+            if letter.is_some() != native
+                || (!native && (!plain_path(&drive.path) || !rooted || drive.path == "/"))
+            {
                 return Err(format!(
                     "host profile: drive path {:?} is not a plain absolute path",
                     drive.path
@@ -230,7 +240,11 @@ impl HostProfile {
             if drive.roles.is_empty() {
                 return Err(format!("host profile: drive {} has no role", drive.path));
             }
-            if !paths.insert(drive.path.trim_end_matches('/')) {
+            let key = letter.map_or_else(
+                || drive.path.trim_end_matches('/').to_owned(),
+                |letter| format!("{}:/", char::from(letter)),
+            );
+            if !paths.insert(key) {
                 return Err(format!(
                     "host profile: drive {} is listed twice",
                     drive.path
@@ -276,7 +290,7 @@ impl HostProfile {
         for (repo, path) in &self.checkouts {
             let rooted =
                 path.starts_with('/') || path.starts_with("~/") || path.starts_with("$HOME/");
-            if !valid_host(repo) || !plain_path(path) || !rooted {
+            if !crate::hosts::valid_repo_id(repo) || !plain_path(path) || !rooted {
                 return Err(format!(
                     "host profile: checkout of {repo:?} is not a plain absolute path"
                 ));
@@ -319,29 +333,11 @@ impl HostProfile {
         free_gb: &dyn Fn(&Drive) -> Option<u64>,
     ) -> Option<&Drive> {
         let all = self.drives_for(role);
-        let eligible: Vec<(&Drive, u64)> = all
+        let eligible: Vec<_> = all
             .iter()
-            .filter_map(|d| free_gb(d).filter(|f| *f >= d.min_free_gb).map(|f| (*d, f)))
+            .map(|d| free_gb(d).filter(|free| *free >= d.min_free_gb))
             .collect();
-        match self.rule(role) {
-            Selection::MostFree => eligible
-                .iter()
-                .rev()
-                .max_by_key(|(_, free)| *free)
-                .map(|(d, _)| *d),
-            Selection::RoundRobin => {
-                let at = (cursor % eligible.len().max(1) as u64) as usize;
-                eligible.get(at).map(|(d, _)| *d)
-            }
-            Selection::Ordered => eligible.first().map(|(d, _)| *d),
-            Selection::Pinned => {
-                let first = all.first()?;
-                eligible
-                    .iter()
-                    .find(|(d, _)| std::ptr::eq(*d, *first))
-                    .map(|(d, _)| *d)
-            }
-        }
+        self.rule(role).choose(&eligible, cursor).map(|i| all[i])
     }
 
     /// Every configured drive that is missing or below its `min_free_gb`, in drive order.
@@ -362,92 +358,13 @@ impl HostProfile {
             .collect()
     }
 
-    /// The environment the host's units run with, from the profile, `home` substituted for `$HOME`
-    /// and `~`. For a round-robin role the picks use `free_gb` and `cursor` as in [`pick`].
-    pub fn env(
-        &self,
-        home: &str,
-        cursor: u64,
-        free_gb: &dyn Fn(&Drive) -> Option<u64>,
-    ) -> BTreeMap<String, String> {
-        let mut env = BTreeMap::new();
-        let list = |role: DriveRole| {
-            self.drives_for(role)
-                .iter()
-                .map(|d| d.path.trim_end_matches('/').to_owned())
-                .collect::<Vec<_>>()
-        };
-        for (key, role) in [
-            ("PLANGRAPH_BUILD_MOUNTS", DriveRole::Build),
-            ("PLANGRAPH_WORKTREE_MOUNTS", DriveRole::Worktree),
-        ] {
-            let mounts = list(role);
-            if !mounts.is_empty() {
-                env.insert(key.into(), mounts.join(":"));
-            }
-        }
-        let root = |role, tail: &str| {
-            self.pick(role, cursor, free_gb)
-                .map(|d| format!("{}/{tail}", d.path.trim_end_matches('/')))
-        };
-        if let Some(path) = root(DriveRole::Build, "plangraph/cargo-target") {
-            env.insert("PLANGRAPH_CARGO_TARGET_DIR".into(), path);
-        }
-        if let Some(path) = root(DriveRole::Tmp, "plangraph/tmp") {
-            env.insert("TMPDIR".into(), path);
-        }
-        if let Some(path) = root(DriveRole::Cache, "plangraph/cache") {
-            env.insert("XDG_CACHE_HOME".into(), path);
-        }
-        if let Some(slots) = self.pool_slots {
-            env.insert("PLANGRAPH_POOL_SLOTS".into(), slots.to_string());
-        }
-        if let Some(python) = &self.python_env {
-            env.insert(
-                "PREFLIGHT_PYTHON".into(),
-                format!("{}/bin/python", python.trim_end_matches('/')),
-            );
-        }
-        let rb = &self.rust_build;
-        for (key, value) in [
-            (
-                crate::rust_build::ENV_INCREMENTAL,
-                rb.incremental.map(|v| v.to_string()),
-            ),
-            (
-                crate::rust_build::ENV_MIN_JOBS,
-                rb.min_jobs.map(|v| v.to_string()),
-            ),
-            (crate::rust_build::ENV_DEBUG_INFO, rb.debug_info.clone()),
-        ] {
-            if let Some(value) = value {
-                env.insert(key.into(), value);
-            }
-        }
-        env.values_mut()
-            .for_each(|value| *value = expand_home(value, home));
-        env
-    }
-
-    /// `KEY="value"` lines for a systemd `EnvironmentFile=` (whose values are literal, so `home`
-    /// is substituted), sorted by key.
-    pub fn env_file(
-        &self,
-        home: &str,
-        cursor: u64,
-        free_gb: &dyn Fn(&Drive) -> Option<u64>,
-    ) -> String {
-        self.env(home, cursor, free_gb)
-            .iter()
-            .map(|(key, value)| format!("{key}=\"{}\"\n", value.replace('"', "\\\"")))
-            .collect()
-    }
-
     /// The repository id an origin URL names: its last path segment without `.git`.
     pub fn repo_of_origin(origin: &str) -> Option<&str> {
-        let name = origin.trim().trim_end_matches('/');
+        let name = origin.trim().trim_end_matches(['/', '\\']);
         let name = name.strip_suffix(".git").unwrap_or(name);
-        name.rsplit(['/', ':']).next().filter(|n| !n.is_empty())
+        name.rsplit(['/', ':', '\\'])
+            .next()
+            .filter(|n| !n.is_empty())
     }
 
     /// The repository id and this host's checkout for a local checkout's origin, when the profile

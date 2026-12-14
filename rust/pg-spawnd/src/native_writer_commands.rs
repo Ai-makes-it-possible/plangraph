@@ -125,12 +125,13 @@ impl Host {
         crate::card_sandbox::refuse(&request["card"])?;
         super::check_push_ref(&request["card"])?;
         self.configure_lab(&request["card"])?;
-        self.brief = pg_spawnd::batch_writer_brief::render_in(
-            request["prompt"].as_str().ok_or("prompt missing")?,
-            // A fresh launch renders before its worktree exists: the host repository is the checkout.
-            &self.repo,
-        )?
-        .into_owned();
+        let prompt = request["prompt"].as_str().ok_or("prompt missing")?;
+        // A fresh launch renders before its worktree exists: use the admitted host and repository.
+        self.brief = if let Some(host) = request["record"]["host"].as_str() {
+            pg_spawnd::batch_writer_brief::render_for_host(prompt, &self.repo, host)?
+        } else {
+            pg_spawnd::batch_writer_brief::render_in(prompt, &self.repo)?.into_owned()
+        };
         if let Some(files) = request["card"]["files"].as_array() {
             let paths = files.iter().filter_map(Value::as_str).collect::<Vec<_>>();
             let required =
@@ -174,9 +175,13 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     let default = directory.join("worktree");
     let admission = (|| {
         let placement = cargo_admission(request.get("cargo_build"), false)?;
-        let cwd = pg_worker_core::work_disks::worktree_disk()
-            .map_err(|error| error.to_string())?
-            .map_or_else(|| default.clone(), |(root, _)| root.join(id));
+        let repo = Path::new(record["repo"].as_str().ok_or("repo missing")?);
+        let cwd = pg_worker_core::work_disks::repository_directory(
+            repo,
+            pg_worker_core::work_disks::CheckoutKind::Runs,
+        )
+        .map_err(|error| error.to_string())?
+        .map_or_else(|| default.clone(), |root| root.join(id));
         Ok::<_, String>((cwd, placement))
     })();
     let (cwd, placement) = match admission {

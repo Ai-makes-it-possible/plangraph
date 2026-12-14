@@ -185,8 +185,8 @@ pub fn create_writer(
     Ok(checkout)
 }
 
-// Git for Windows does not accept Rust's canonical \\?\ worktree arguments.
-pub(crate) fn git_worktree_path(path: &Path) -> std::path::PathBuf {
+/// Return a checkout path in the native spelling accepted by Git.
+pub fn git_worktree_path(path: &Path) -> std::path::PathBuf {
     #[cfg(windows)]
     {
         use std::path::{Component, Prefix};

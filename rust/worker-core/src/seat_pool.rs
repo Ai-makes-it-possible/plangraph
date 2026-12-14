@@ -59,8 +59,10 @@ fn owned(repo: &RepoEntry, path: &Path) -> Result<(), WriterError> {
     }
     verify_owned(repo, path).map_err(|_| WriterError::Verify)
 }
+/// Reset an owned review seat only after checking site protection.
 pub(crate) fn reset(repo: &RepoEntry, path: &Path, sha: &str) -> Result<(), WriterError> {
     owned(repo, path)?;
+    crate::cleanup_policy::Policy::load()?.check(path, Some(Path::new(&repo.root)))?;
     git(path, &["checkout", "-f", "--detach", sha])?;
     owned(repo, path)?;
     git(path, &["clean", "-ffdx"])?;
@@ -194,11 +196,13 @@ pub fn prepare_seat(
             .canonicalize()?
             .join(format!("seat-{slot:02}"));
         match fs::symlink_metadata(&checkout) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => create(repo, &checkout, sha)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                create(repo, &checkout, sha)?;
+                git(&checkout, &["checkout", "--detach", sha])?;
+            }
             Err(e) => return Err(e.into()),
-            Ok(_) => (),
+            Ok(_) => reset(repo, &checkout, sha)?,
         }
-        reset(repo, &checkout, sha)?;
         clean(repo, &checkout, sha)?;
         Ok(SeatProof {
             checkout,

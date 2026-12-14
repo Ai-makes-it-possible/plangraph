@@ -1,0 +1,216 @@
+use super::*;
+use std::cell::Cell;
+
+fn roots() -> BTreeMap<PathBuf, u64> {
+    BTreeMap::from([
+        (PathBuf::from("/fixture/worktrees"), 1),
+        (PathBuf::from("/fixture/build"), 1),
+        (PathBuf::from("/fixture/scratch"), 1),
+        (PathBuf::from("/fixture/pool"), 1),
+        (PathBuf::from("/fixture/tmp"), 1),
+        (PathBuf::from("/fixture/cache"), 1),
+        (PathBuf::from("/offline/build"), 2),
+    ])
+}
+
+fn pulse(
+    active: &mut BTreeMap<u64, Alert>,
+    free: &Cell<u64>,
+    now: u64,
+    measure: impl Fn(&Path, u64) -> u64,
+) -> Vec<u64> {
+    observe(
+        active,
+        &roots(),
+        now,
+        |path| {
+            Ok((
+                if path.starts_with("/fixture") {
+                    free.get()
+                } else {
+                    20
+                },
+                100,
+            ))
+        },
+        measure,
+    )
+}
+
+fn sizes(path: &Path, device: u64) -> u64 {
+    assert_eq!(device, 1);
+    match path.file_name().unwrap().to_str().unwrap() {
+        "tmp" => 50,
+        "build" => 40,
+        "scratch" => 30,
+        "worktrees" => 20,
+        "pool" => 10,
+        "cache" => 5,
+        _ => panic!("root on a separate filesystem"),
+    }
+}
+
+#[test]
+fn watermark_ranks_five_same_filesystem_roots_at_86_percent() {
+    let free = Cell::new(16);
+    let mut active = BTreeMap::new();
+    assert!(pulse(&mut active, &free, 1, sizes).is_empty());
+    free.set(14);
+    assert_eq!(pulse(&mut active, &free, 2, sizes), [1]);
+    let alert = &active[&1];
+    assert_eq!(
+        (alert.free, alert.total, alert.measured_at),
+        (14, 100, Some(2))
+    );
+    assert_eq!(
+        alert
+            .directories
+            .iter()
+            .map(|row| (row.path.as_path(), row.bytes))
+            .collect::<Vec<_>>(),
+        [
+            (Path::new("/fixture/tmp"), 50),
+            (Path::new("/fixture/build"), 40),
+            (Path::new("/fixture/scratch"), 30),
+            (Path::new("/fixture/worktrees"), 20),
+            (Path::new("/fixture/pool"), 10),
+        ]
+    );
+}
+
+#[test]
+fn watermark_rearms_at_exactly_85_percent() {
+    let free = Cell::new(14);
+    let mut active = BTreeMap::new();
+    assert_eq!(pulse(&mut active, &free, 1, sizes), [1]);
+    free.set(15);
+    assert!(pulse(&mut active, &free, 2, sizes).is_empty());
+    assert!(active.is_empty(), "85% used is recovery");
+    free.set(14);
+    assert_eq!(pulse(&mut active, &free, 3, sizes), [1]);
+}
+
+#[test]
+fn a_hot_filesystem_is_measured_again_on_every_pass() {
+    let free = Cell::new(10);
+    let mut active = BTreeMap::new();
+    assert_eq!(pulse(&mut active, &free, 1, sizes), [1]);
+    assert!(pulse(&mut active, &free, 2, |_, _| 7).is_empty());
+    let alert = &active[&1];
+    assert_eq!(alert.measured_at, Some(2));
+    assert!(alert.directories.iter().all(|row| row.bytes == 7));
+}
+
+#[test]
+fn rows_without_a_timestamp_still_load_and_the_next_hot_pass_replaces_them() {
+    let mut active: BTreeMap<u64, Alert> = serde_json::from_str(
+        r#"{"1":{"free":10,"total":100,"directories":[{"path":"/old","bytes":1}]}}"#,
+    )
+    .unwrap();
+    assert_eq!(active[&1].measured_at, None);
+    let free = Cell::new(10);
+    assert!(pulse(&mut active, &free, 9, sizes).is_empty());
+    assert_eq!(active[&1].measured_at, Some(9));
+    assert_ne!(active[&1].directories[0].path, Path::new("/old"));
+}
+
+#[test]
+fn record_crossings_refreshes_the_file_while_the_device_key_stays_the_same() {
+    let state = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let device = root.path().metadata().unwrap().dev().to_string();
+    let hot = |_: &Path| Ok((10, 100));
+    let paths = [root.path()];
+    let events = record_sampled(state.path(), paths, 100, hot, &|| true, &[]).unwrap();
+    assert_eq!(events.len(), 1);
+    let file = state.path().join("disk-watermarks.json");
+    let read =
+        || -> serde_json::Value { serde_json::from_slice(&fs::read(&file).unwrap()).unwrap() };
+    assert_eq!(read()[&device]["measured_at"], 100);
+    assert!(record_sampled(state.path(), paths, 200, hot, &|| true, &[])
+        .unwrap()
+        .is_empty());
+    assert_eq!(read()[&device]["measured_at"], 200);
+    let cool = |_: &Path| Ok((15, 100));
+    assert!(
+        record_sampled(state.path(), paths, 300, cool, &|| true, &[])
+            .unwrap()
+            .is_empty()
+    );
+    assert!(read().as_object().unwrap().is_empty());
+}
+
+#[test]
+fn fast_growth_names_the_directories_even_below_the_usage_watermark() {
+    let state = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let busy = root.path().join("compiler-cache");
+    let idle = root.path().join("stable-cache");
+    fs::create_dir(&busy).unwrap();
+    fs::create_dir(&idle).unwrap();
+    let device = busy.metadata().unwrap().dev();
+    let kept = |bytes| {
+        [
+            KeptPath {
+                path: busy.clone(),
+                device: Some(device),
+                bytes: Some(bytes),
+                bytes_is_lower_bound: false,
+                reason: "fixture",
+            },
+            KeptPath {
+                path: idle.clone(),
+                device: Some(device),
+                bytes: Some(4096),
+                bytes_is_lower_bound: false,
+                reason: "fixture",
+            },
+        ]
+    };
+    let sample = |_: &Path| Ok((40 << 30, 100 << 30));
+    let paths = [busy.as_path(), idle.as_path()];
+    assert!(
+        record_sampled(state.path(), paths, 100, sample, &|| true, &kept(4096))
+            .unwrap()
+            .is_empty()
+    );
+    let events =
+        record_sampled(state.path(), paths, 160, sample, &|| true, &kept(2 << 30)).unwrap();
+    assert_eq!(events.len(), 1);
+    assert!(events[0].contains("disk growth"));
+    assert!(events[0].contains("compiler-cache"));
+    assert!(!events[0].contains("stable-cache"));
+}
+
+#[test]
+fn an_interrupted_second_removal_leaves_the_first_result_durable() {
+    let state = tempfile::tempdir().unwrap();
+    let first = state.path().join("fixture-first");
+    let second = state.path().join("fixture-second");
+    fs::write(&first, "first").unwrap();
+    fs::write(&second, "second").unwrap();
+
+    let remove = crate::cleanup_policy::remove;
+    remove(&first, None, Some(state.path()), "fixture", || {
+        fs::remove_file(&first)
+    })
+    .unwrap();
+    let stopped = std::panic::catch_unwind(|| {
+        crate::cleanup_policy::remove::<()>(&second, None, Some(state.path()), "fixture", || {
+            panic!("fixture interrupted after authorization")
+        })
+    });
+    assert!(stopped.is_err());
+
+    let journal = fs::read_to_string(state.path().join("cleanup.ndjson")).unwrap();
+    let records: Vec<serde_json::Value> = journal
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(records.len(), 3);
+    assert_eq!(records[1]["event"], "removed");
+    assert_eq!(records[1]["path"].as_str(), first.to_str());
+    assert_eq!(records[2]["event"], "removal-started");
+    assert_eq!(records[2]["path"].as_str(), second.to_str());
+    assert!(second.is_file());
+}

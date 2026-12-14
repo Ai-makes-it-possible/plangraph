@@ -8,14 +8,6 @@ use std::path::{Path, PathBuf};
 
 const USAGE: &str = "usage: plangraph host-profile (check|env|drift) PROFILE_FILE_OR_HOST";
 
-/// `$HOME/x` and `~/x` stand for the home directory; other values stay as they are.
-pub fn expand_home(home: &Path, value: &str) -> PathBuf {
-    match value.strip_prefix("$HOME/") {
-        Some(rest) => home.join(rest),
-        None => expand(home, value),
-    }
-}
-
 /// The profile of `host` in the product checkout, when it has one.
 pub fn load_for_host(
     home: &Path,
@@ -29,15 +21,6 @@ pub fn load_for_host(
     HostProfile::load(&path).map(Some)
 }
 
-fn free_gb(home: &Path) -> impl Fn(&Drive) -> Option<u64> + '_ {
-    move |drive| {
-        let path = expand_home(home, &drive.path);
-        pg_worker_core::disk_runtime::disk_usage(&path)
-            .ok()
-            .map(|bytes| bytes >> 30)
-    }
-}
-
 pub fn run(home: &Path, cfg: &SiteConfig, args: &[String]) -> Result<i32, String> {
     let [action, target, rest @ ..] = args else {
         return Err(USAGE.into());
@@ -48,7 +31,7 @@ pub fn run(home: &Path, cfg: &SiteConfig, args: &[String]) -> Result<i32, String
         HostProfile::path_in(&expand(home, &cfg.paths.checkout), target)
     };
     let profile = HostProfile::load(&path)?;
-    let free = free_gb(home);
+    let free = |drive: &Drive| drive.local_free_gb(home);
     match (action.as_str(), rest) {
         ("check", []) => {
             println!("OK host={} drives={}", profile.host, profile.drives.len());

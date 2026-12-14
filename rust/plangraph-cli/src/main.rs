@@ -1,5 +1,6 @@
 mod bootstrap_memory_copy;
 mod router_liveness;
+mod work_root;
 
 use plangraph_cli::{base_fresh, env, feeder, setup};
 use std::path::PathBuf;
@@ -11,6 +12,9 @@ fn main() {
 }
 fn run() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "work-root") {
+        return plangraph_cli::site::observe_command("work-root", || work_root::run(&args[1..]));
+    }
     if args
         .first()
         .is_some_and(|command| command == "bootstrap-memory-copy")

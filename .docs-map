@@ -242,6 +242,16 @@ rust/plangraph-cli/tests/baseline_test_replay.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/ci_workflow_rules/pytest_selection.rs -> docs/TESTING.md
 rust/pg-spawnd/src/review_check_receipt*.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/native_writer_review_group_tests.rs -> docs/native-codex-writer.md
+rust/plangraph-cli/src/work_root.rs -> docs/host-tools.md
+rust/worker-core/src/host_profile/drive_policy.rs -> docs/host-tools.md
+rust/worker-core/src/disk_growth.rs -> docs/host-tools.md
+rust/worker-core/src/disk_watermark_tests.rs -> docs/host-tools.md
+rust/worker-core/src/cleanup_policy_owner_tests.rs -> docs/host-tools.md
+rust/plangraph-cli/tests/site_host_run/work_root.rs -> docs/site-config.md
+rust/worker-core/src/disk_runtime_windows.rs -> docs/host-tools.md
+rust/worker-core/src/work_disks/windows.rs -> docs/host-tools.md
+rust/worker-core/src/work_disks/inventory.rs -> docs/host-tools.md
+rust/worker-core/src/host_profile/environment.rs -> docs/host-tools.md
 rust/worker-core/src/orphan_keepalives/** -> docs/stall-watchdog.md
 rust/og-memory/src/local_copy*.rs -> docs/og-memory-contract.md
 deploy/systemd/og-memory-copy.* -> deploy/systemd/README.md

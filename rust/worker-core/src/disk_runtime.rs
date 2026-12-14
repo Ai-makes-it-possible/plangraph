@@ -116,7 +116,10 @@ pub fn disk_space(path: &Path) -> io::Result<DiskSpace> {
         total: bytes(stat.f_blocks),
     })
 }
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub use crate::disk_runtime_windows::disk_space;
+
+#[cfg(not(any(unix, windows)))]
 pub fn disk_space(_: &Path) -> io::Result<DiskSpace> {
     Err(io::Error::other("disk hygiene requires a Unix host"))
 }

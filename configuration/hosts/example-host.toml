@@ -19,12 +19,14 @@ low_power = false
 [selection]
 build = "round-robin"
 worktree = "ordered"
+tmp = "ordered"
 
 [[drives]]
 path = "/mnt/build-a"
 roles = ["build", "worktree"]
 order = 1
 min_free_gb = 100
+ssd = true
 
 [[drives]]
 path = "/mnt/build-b"

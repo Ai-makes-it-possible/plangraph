@@ -34,6 +34,7 @@ fn run(
     program: &OsString,
     args: &[OsString],
     timeout: Duration,
+    input: Option<File>,
 ) -> Result<GuardOutput, &'static str> {
     let stdout = tempfile::tempfile().map_err(|_| "capture unavailable")?;
     let stderr = tempfile::tempfile().map_err(|_| "capture unavailable")?;
@@ -48,6 +49,9 @@ fn run(
     } else {
         Command::new(guard)
     };
+    if let Some(input) = input {
+        command.stdin(input);
+    }
     let mut child = command
         .args(args)
         .env("PLANGRAPH_GUARD_FAIL_CLOSED", "1")
@@ -135,7 +139,18 @@ fn run_hook() -> i32 {
         return 2;
     };
     let marker = state_dir().map(|dir| dir.join(format!("{guard}.alert")));
-    let outcome = run(program, args, Duration::from_millis(millis));
+    let input = if guard == "bash" {
+        match controller_input() {
+            Ok(input) => input,
+            Err(reason) => {
+                eprintln!("{reason}");
+                return 2;
+            }
+        }
+    } else {
+        None
+    };
+    let outcome = run(program, args, Duration::from_millis(millis), input);
     match outcome {
         Ok(GuardOutput {
             code,
@@ -167,4 +182,34 @@ fn run_hook() -> i32 {
 
 fn main() {
     std::process::exit(run_hook());
+}
+
+/// Inspect the controller's Bash input and replay the identical bytes to the existing policy hook.
+fn controller_input() -> Result<Option<File>, String> {
+    use pg_hook::controller;
+    let Some(host) = std::env::var_os(controller::TEST_HOST_ENV) else {
+        return Ok(None);
+    };
+    let host = host
+        .to_str()
+        .filter(|host| controller::valid_test_host(host))
+        .ok_or("guard-hook: invalid controller test host")?;
+    let mut input = Vec::new();
+    io::stdin()
+        .take(controller::INPUT_LIMIT + 1)
+        .read_to_end(&mut input)
+        .map_err(|_| "guard-hook: Bash input unavailable")?;
+    if input.len() as u64 > controller::INPUT_LIMIT {
+        return Err("guard-hook: Bash input exceeds the inspection limit".into());
+    }
+    if let Some(reason) = controller::refusal(&input, host) {
+        return Err(reason);
+    }
+    let mut replay =
+        tempfile::tempfile().map_err(|_| "guard-hook: Bash input replay unavailable")?;
+    replay
+        .write_all(&input)
+        .and_then(|_| replay.rewind())
+        .map_err(|_| "guard-hook: Bash input replay unavailable")?;
+    Ok(Some(replay))
 }

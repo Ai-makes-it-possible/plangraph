@@ -35,7 +35,7 @@ pub(super) fn fresh_prompt_with(
     let (brief, batch) =
         crate::batch_writer_brief::render_input(&text, &cwd).map_err(io::Error::other)?;
     let Some(batch) = batch else {
-        return Ok((text, json!({})));
+        return Ok((plain_writer_prompt(&text, &cwd)?, json!({})));
     };
     let base = pin_base(&cwd, &batch.base)?;
     let keys = crate::lane_guard::canonical_keys(&batch.item_keys);
@@ -45,6 +45,12 @@ pub(super) fn fresh_prompt_with(
         "brief_path":prompt.canonicalize()?, "cwd":cwd,
     });
     Ok((super::compose_batch(&brief), admitted))
+}
+
+/// Label a plain brief with the host executing its tests and builds.
+pub(super) fn plain_writer_prompt(text: &str, cwd: &Path) -> io::Result<String> {
+    let host = crate::host_policy::test_build_host();
+    crate::batch_writer_brief::render_for_host(text, cwd, &host).map_err(io::Error::other)
 }
 
 /// Use the same host roster and Keeper checks as the native writer adapter.
