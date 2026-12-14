@@ -19,7 +19,7 @@ R-batch-04: Start an other-family review with repository access on the exact hea
   Stop rule (one owner): 3 rounds in a row that bring the count no lower than the best so far refuse the next writer with `no_progress`;
   from round 3 on a count still above half of the round-1 count refuses with `slow_progress`; round 9 always refuses with `round_cap`.
   See `docs/SPAWNER.md` for verdict-file binding and the single narrow fix exception.
-  At the cap, close the PR unmerged and have the strongest available planner define slices <=800 changed lines (excluding Cargo.lock and generated files) with all open findings verbatim.
+  At the round cap, close the PR unmerged and have the strongest available planner group work into slices by failure area. Exclude Cargo.lock and generated files and include all open findings verbatim.
   Exception: one or two confirmed MED findings with clear fixes permit one narrow fix round. A HIGH, three or more MED, or a second miss closes and replans.
   (why: an in-session fix loop avoids relaunch cost; source: routing DECISIONS 3.35, D-5909, D-5927, D-5964)
 R-batch-05: Reviews run first on Muse Ember, then SubQ Savant; OpenCode DeepSeek (deepseek-v4.1-flash) substitutes only when SubQ is capped or times out, without waiting.

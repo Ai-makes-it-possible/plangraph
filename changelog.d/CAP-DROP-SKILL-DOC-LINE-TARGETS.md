@@ -1,0 +1,1 @@
+Remove changed-line targets from slice planning, review guidance and hand-edit instructions under D-6114. Preserve checkpoint byte and file budgets and the review requirements for plans, specs and decisions.

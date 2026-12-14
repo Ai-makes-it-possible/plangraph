@@ -62,8 +62,8 @@ cost, quality). It outranks a handoff that disagrees.
 ## Orchestrate
 
 - Coordinators and writers do the writing. You write code only for a small unblocking edit on a
-  landing branch: `Hand-Edit: <reason>` in its own commit, at most 50 changed lines. A task that
-  touches several files or more than that goes to an executor with a brief.
+  landing branch. Use `Hand-Edit: <reason>` in its own commit and keep auth, access and
+  secrets work with a writer. Send a task that touches several files to an executor with a brief.
 - Writers start only through the spawner CLI. Use `tools/plangraph-spawn spawn` with a card or a
   batch launcher built on it. Preview the leg with `tools/plangraph-spawn route`. The spawner MCP
   server is off (owner 2026-12-14). Read the run with `tools/plangraph-spawn status RUN_ID`,

@@ -44,7 +44,7 @@ role card.
 | R-orch-10 | card | role card: orchestrator | privileged changes get Sonnet final |
 | R-orch-11 | code | none (gap) | grep every route-id consumer |
 | R-orch-12 | code | none (gap) | trust_worktree before first session |
-| R-orch-13 | card | role card: planner | cross-family review for big diffs |
+| R-orch-13 | card | role card: planner | cross-family review for plans, specs and decisions |
 | R-orch-14 | card | role card: planner | record writer, reviewer, verdict |
 | R-orch-15 | card | role card: planner | one lesson line per bug |
 | R-orch-16 | card | role card: planner | re-audit code that gates |

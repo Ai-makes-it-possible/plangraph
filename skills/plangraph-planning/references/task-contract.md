@@ -72,9 +72,9 @@ No exit footer is supplied here. The static task budget stays on the card.
 Every L1 and L2 brief carries this clause verbatim (D-1272, operator 2026-10-13):
 
 ```
-Small fixes: L1 writes no code. An L2 may write a fix itself only if it is <= ~10 changed lines
-and touches no auth, access or secrets code; larger or such changes go to an L3 writer. The fix
-needs 2 seats + the judge like any change, and the lane record and commit trailer say
+L1 writes no code. An L2 may write a fix itself if it touches no auth, access or secrets code.
+Send fixes in those areas to an L3 writer. The fix needs two seats plus the judge like any
+change, and the lane record and commit trailer say
 `Writer: L2`.
 ```
 
