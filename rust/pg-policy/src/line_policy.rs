@@ -1,6 +1,13 @@
 //! Check changed lines per commit once the comparison base contains the policy.
-use super::{blocked_language, git, matches, BlockedLanguage};
+use super::{
+    blob, blocked, blocked_language, enter_repository_root, git, keeper_collection, matches,
+    python_ports, test_sources, BlockedLanguage, BLOCKED,
+};
 use regex::Regex;
+use std::{collections::HashMap, env, path::Path};
+
+const ALLOWLIST: &str = "tools/new_code_allowlist.txt";
+const INDEX: &str = "tools/new_code_decisions_index.txt";
 
 const INSTALL_PATH: &str = "rust/pg-policy/src/line_policy.rs";
 
@@ -217,5 +224,123 @@ pub(super) fn check(
             }
         }
     }
+    Ok(errors)
+}
+
+fn entries(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    text.lines()
+        .enumerate()
+        .map(|(n, s)| (n + 1, s.trim()))
+        .filter(|(_, s)| !s.is_empty() && !s.starts_with('#'))
+}
+
+/// Check language policy over the caller's range using the base's operator index.
+pub(super) fn run(args: &[String]) -> Result<Vec<String>, String> {
+    if args.first().is_some_and(|arg| arg == "--test-sources") {
+        let root = args.get(1).map_or(".", String::as_str);
+        return test_sources::check(Path::new(root));
+    }
+    // Native writers provide the admitted base through the wrapper's Class-Search pin.
+    // An explicit language-policy base still controls CI and direct invocations.
+    let mut base = env::var("NEWCODE_BASE")
+        .or_else(|_| env::var("CLASS_SEARCH_BASE"))
+        .unwrap_or_else(|_| "origin/main".into());
+    let mut head = String::from("HEAD");
+    let mut args = args.iter().cloned();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--base" => base = args.next().ok_or("--base needs a revision")?,
+            "--head" => head = args.next().ok_or("--head needs a revision")?,
+            "-h" | "--help" => {
+                println!("check-new-code-lang [--base REV] [--head REV]");
+                return Ok(vec![]);
+            }
+            _ => return Err(format!("unknown argument {arg}")),
+        }
+    }
+    enter_repository_root()?;
+    let base = git(&["rev-parse", "--verify", &format!("{base}^{{commit}}")])?;
+    let head = git(&["rev-parse", "--verify", &format!("{head}^{{commit}}")])?;
+    let (base, head) = (base.trim(), head.trim());
+    if base == head {
+        return Err("base is HEAD itself".into());
+    }
+    let old = git(&["merge-base", base, head])?;
+    let old = old.trim();
+    let text = blob(head, ALLOWLIST)?;
+    let prior = blob(old, ALLOWLIST).unwrap_or_default();
+    let mut counts = HashMap::<&str, usize>::new();
+    for (_, entry) in entries(&prior) {
+        *counts.entry(entry).or_default() += 1;
+    }
+    // A PR cannot invent its own operator decision: the index comes from base.
+    let index = blob(old, INDEX).unwrap_or_default();
+    let operators: Vec<_> = entries(&index)
+        .filter_map(|(_, line)| {
+            let (id, authority) = line.split_once('|')?;
+            (authority.trim() == "OPERATOR" && !["D-5840", "D-5830"].contains(&id.trim()))
+                .then_some(id.trim())
+        })
+        .collect();
+    let did = Regex::new(r"\bD-[0-9]+\b").unwrap();
+    let mut allowed = Vec::new();
+    let mut operator_patterns = Vec::new();
+    let mut errors = Vec::new();
+    for (number, entry) in entries(&text) {
+        let Some((pattern, reason)) = entry
+            .split_once('|')
+            .filter(|(p, r)| !p.trim().is_empty() && !r.trim().is_empty())
+        else {
+            errors.push(format!("{ALLOWLIST}:{number}: entry needs a glob | reason"));
+            continue;
+        };
+        let approved = did
+            .find_iter(reason)
+            .any(|m| operators.contains(&m.as_str()));
+        if approved {
+            operator_patterns.push(pattern.trim());
+        }
+        let count = counts.entry(entry).or_default();
+        if *count > 0 {
+            *count -= 1;
+        } else if !approved {
+            errors.push(format!("{ALLOWLIST}:{number}: added entry needs an OPERATOR D-id from base {INDEX}; D-5840 and D-5830 do not count"));
+        }
+        allowed.push(pattern.trim());
+    }
+    let changes = git(&[
+        "diff",
+        "--find-renames",
+        "--find-copies",
+        "--find-copies-harder",
+        "--diff-filter=ARC",
+        "--name-status",
+        "-z",
+        &format!("{old}..{head}"),
+        "--",
+    ])?;
+    let mut fields = changes.trim_end_matches('\0').split('\0');
+    while let Some(status) = fields.next().filter(|s| !s.is_empty()) {
+        let original = fields.next().ok_or("malformed diff")?;
+        let path = if status.starts_with(['R', 'C']) {
+            fields.next().ok_or("malformed rename")?
+        } else {
+            original
+        };
+        if status.starts_with('R') && blocked(original, old) {
+            continue;
+        }
+        if blocked(path, head) && !allowed.iter().any(|g| matches(path, g)) {
+            errors.push(format!("FAIL {path}: new code must be Rust (D-4691); blocked suffixes: {}; Python/shell/Node shebangs are also blocked", BLOCKED.join(", ")));
+        }
+    }
+    errors.extend(check(old, head, &operators, &operator_patterns)?);
+    errors.extend(pg_worker_core::retired::regressions(
+        Path::new("."),
+        old,
+        head,
+    )?);
+    errors.extend(keeper_collection::regressions(Path::new("."), old, head)?);
+    errors.extend(python_ports::check(old, head)?);
     Ok(errors)
 }

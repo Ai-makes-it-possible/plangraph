@@ -207,3 +207,27 @@ changes that remove or weaken an existing row. Existing matches can be removed
 and the corresponding allowances reduced. The PostgreSQL keeper collection
 hook may name individual tests with reasons. The policy refuses new hooks that
 read test source to decide whether to skip an entire file.
+
+### Python port cleanup
+
+A Rust port declares each legacy module with a `Ported-From: path/to/module.py`
+commit trailer. The range gate checks the final batch tree, so a follow-up commit
+in the same batch may perform the deletion. It checks tests that directly import
+the module, conventionally named pytest files, and any additional file identified
+with `Ported-Test: path/to/test_file.py`. Declare tests that exercise the capability
+indirectly with `Ported-Test`. Port their coverage to Rust before deleting them.
+
+If existing production callers still need the module, list each retained caller
+with `Port-Caller: path/to/caller.py`. The gate checks those paths against the
+imports at the batch tip. Only production callers qualify for this exception.
+The same check infers paths from Python edits in new commits marked
+`Python-Edit: port …` or `Python-Edit: D-7215 …` once their parent contains the
+cleanup policy. The gate rejects a net increase in committed `.py` lines once
+the policy is present at the comparison base.
+
+From the Plangraph checkout, run
+`cargo run --manifest-path rust/Cargo.toml -p pg-policy -- --python-ports`
+to list the known Rust counterparts in `rust/pg-policy/python-port-inventory.tsv`
+and the corresponding Python files still present at HEAD. Where the overlap
+covers one capability in a larger module or test file, finish migrating its
+other callers before deletion.
