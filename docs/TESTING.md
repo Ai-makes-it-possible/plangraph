@@ -15,6 +15,12 @@ affected selection and the general and PostgreSQL test partition.
 The CI dependency test checks that both Linux Rust jobs use the shared hashed lockfile when
 running the fast-check integration tests.
 
+`pg-host-readiness --project PATH` checks that Cargo starts for both the
+checkout's `rust-toolchain.toml` pin and `stable`. A broken stable Cargo
+component appears in its errors with the rustup repair commands. Fast-check
+pytest subprocesses inherit the checkout pin when they invoke Cargo from
+temporary fixture repositories.
+
 The selector's optional PostgreSQL pass needs both the server binaries and
 `psycopg` in the test interpreter to start a throwaway cluster. It reports a
 skip when either dependency is missing. An explicit `PG_DSN` still selects

@@ -223,6 +223,9 @@ same sandbox overrides as the writer. On Linux, the writer account's AppArmor po
 must allow Codex's Bubblewrap helper to create its user namespace. A denied sandbox
 startup marks the host unready.
 
+Fast-check pytest steps pass the checkout's Rust toolchain pin to Cargo
+subprocesses, including those started in temporary repositories.
+
 Run the live write-boundary and Git fixtures on a candidate host:
 
 ```sh

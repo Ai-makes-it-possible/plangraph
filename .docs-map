@@ -24,6 +24,8 @@ rust/worker-core/src/host_readiness_hooks.rs -> docs/host-tools.md
 rust/worker-core/src/host_readiness_native.rs -> docs/host-tools.md
 rust/worker-core/tests/host_readiness/** -> docs/host-tools.md
 rust/worker-core/src/bin/pg-host-readiness.rs -> docs/host-tools.md
+rust/worker-core/src/env_check.rs -> docs/TESTING.md
+rust/worker-core/tests/host_cargo_readiness.rs -> docs/TESTING.md
 rust/worker-core/src/bin/pg-package-host.rs -> docs/host-tools.md
 rust/plangraph-cli/src/handoff_form.rs -> docs/SESSION-LIFECYCLE.md
 rust/plangraph-cli/src/feeder/form.rs -> docs/writer-feeder.md

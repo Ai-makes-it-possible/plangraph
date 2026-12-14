@@ -1,6 +1,7 @@
 //! Test failures reported by Cargo and pytest.
 
 use std::io::{self, BufRead, BufReader, Write};
+use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 
 /// The observations from Cargo's streamed libtest output, grouped by test binary.
@@ -61,8 +62,15 @@ pub(super) fn cargo_target(line: &str) -> Option<String> {
     )
 }
 
-/// Run a pytest step with the caller's environment, forwarding output and retaining failing nodes.
+/// Run a pytest step under the checkout's toolchain and retain failing nodes.
 pub(super) fn pytest(command: &mut Command, failures: &mut Vec<String>) -> io::Result<ExitStatus> {
+    let checkout = command.get_current_dir().unwrap_or_else(|| Path::new("."));
+    // Rustup cannot discover the checkout pin after a fixture changes into its own repository.
+    if let Some(channel) =
+        pg_worker_core::env_check::pinned_channel(checkout).map_err(io::Error::other)?
+    {
+        command.env("RUSTUP_TOOLCHAIN", channel);
+    }
     let mut child = pg_worker_core::stall::spawn_retrying(command.stdout(Stdio::piped()))?;
     let mut stdout = BufReader::new(child.stdout.take().expect("piped pytest stdout"));
     let mut line = Vec::new();
@@ -98,6 +106,27 @@ pub(super) fn pytest(command: &mut Command, failures: &mut Vec<String>) -> io::R
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// Cargo launched by pytest from a temporary repository still uses the checked-out pin.
+    #[test]
+    fn pytest_inherits_the_checkout_toolchain_pin() {
+        let checkout = tempfile::tempdir().unwrap();
+        std::fs::write(
+            checkout.path().join("rust-toolchain.toml"),
+            "[toolchain]\nchannel = \"1.2.3\"\n",
+        )
+        .unwrap();
+        let fixture = tempfile::tempdir().unwrap();
+        let mut command = Command::new("sh");
+        command
+            .current_dir(checkout.path())
+            .env("RUSTUP_TOOLCHAIN", "stable")
+            .arg("-c")
+            .arg("cd \"$1\" && test \"$RUSTUP_TOOLCHAIN\" = 1.2.3")
+            .arg("fixture")
+            .arg(fixture.path());
+        assert!(pytest(&mut command, &mut Vec::new()).unwrap().success());
+    }
 
     /// A timed-out node is recorded under its own prefix, which the replay never accepts.
     #[test]
