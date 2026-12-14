@@ -139,7 +139,11 @@ or write receipts. The check is a preview of the current graph, so a later
 create runs the validators again.
 
 Run `plangraph keeper define --check --file FILE` or `pg define --check --file FILE`
-before submitting a definition file. Both commands use the Keeper service.
+before submitting a definition file. Both commands send an intentionally invalid
+`Idempotency-Key: define preview` header. Keeper releases with preview support
+route checks directly to validation. Earlier releases with idempotency support
+reject the header before dispatching the create. Sync the Keeper server and the
+CLI to the same release before enabling definition previews.
 
 ### `POST /v1/import_items`
 Router. Same body; honours `state` = `open|claimed|in_review` (claimed items get

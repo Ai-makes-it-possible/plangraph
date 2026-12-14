@@ -615,7 +615,9 @@ plangraph implementation target.
 
 Use `pg define --check --file FILE` or `plangraph keeper define --check --file FILE`
 to validate a create batch before submission. Keeper reports row errors and
-validates the candidate graph in preview mode. [Keeper API contract](contract/keeper-contract-v1-routes.md#post-v1create_items)
+validates the candidate graph in preview mode. Keep the CLI and the Keeper service
+on the same release. A service that refuses the preview needs a release sync
+before retrying the check. [Keeper API contract](contract/keeper-contract-v1-routes.md#post-v1create_items)
 
 When running `pg define --file slices.json`, each entry must set `slice_parent`
 to the Keeper key of the item being sliced. Use

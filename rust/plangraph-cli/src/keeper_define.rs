@@ -5,8 +5,12 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// Validate a create batch and print the number of definitions Keeper checked.
+/// Validate a create batch and render the Keeper's checked keys or their count.
 pub fn run(env: &BTreeMap<String, String>, args: &[String]) -> i32 {
+    let (args, json) = match args.split_last() {
+        Some((flag, rest)) if flag == "--json" => (rest, true),
+        _ => (args, false),
+    };
     let result = match args {
         [check, file, path] if check == "--check" && file == "--file" => {
             validate(env, Path::new(path))
@@ -14,9 +18,13 @@ pub fn run(env: &BTreeMap<String, String>, args: &[String]) -> i32 {
         [file, path, check] if check == "--check" && file == "--file" => {
             validate(env, Path::new(path))
         }
-        _ => Err("usage: plangraph keeper define --check --file FILE".into()),
+        _ => Err("usage: plangraph keeper define --check --file FILE [--json]".into()),
     };
     match result {
+        Ok(keys) if json => {
+            println!("{}", serde_json::json!({"checked": keys}));
+            0
+        }
         Ok(keys) => {
             println!("checked {} item(s)", keys.len());
             0
@@ -28,11 +36,16 @@ pub fn run(env: &BTreeMap<String, String>, args: &[String]) -> i32 {
     }
 }
 
-/// Read the same array or items envelope accepted by the existing define command.
+/// Read a definitions file or the normalized create batch piped in by the pg CLI.
 fn validate(env: &BTreeMap<String, String>, path: &Path) -> Result<Vec<String>, String> {
-    let input = std::fs::read(path).map_err(|error| format!("read definitions: {error}"))?;
+    let input = if path == Path::new("-") {
+        std::io::read_to_string(std::io::stdin())
+    } else {
+        std::fs::read_to_string(path)
+    }
+    .map_err(|error| format!("read definitions: {error}"))?;
     let payload: Value =
-        serde_json::from_slice(&input).map_err(|error| format!("parse definitions: {error}"))?;
+        serde_json::from_str(&input).map_err(|error| format!("parse definitions: {error}"))?;
     let items = payload
         .as_array()
         .or_else(|| payload["items"].as_array())
