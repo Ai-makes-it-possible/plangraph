@@ -86,6 +86,8 @@ pub mod private_targets;
 pub mod probe;
 #[cfg(unix)]
 mod proc_mounts;
+#[cfg(target_os = "linux")]
+pub use proc_mounts::filesystem_type_at;
 #[cfg(unix)]
 mod reap_journal;
 #[cfg(unix)]

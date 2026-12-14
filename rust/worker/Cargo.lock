@@ -1395,6 +1395,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "toml 0.8.23",
+ "url",
  "windows-sys 0.61.2",
 ]
 

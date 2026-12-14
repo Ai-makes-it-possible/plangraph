@@ -242,12 +242,14 @@ fn run_argv(
 }
 
 #[cfg(not(unix))]
-fn write_file(_: &WriteFile, _: Option<&Path>, _: &[u8]) -> Result<(), String> {
+/// Write bytes to a plan path with the exact requested Unix mode.
+pub fn write_file(_: &WriteFile, _: Option<&Path>, _: &[u8]) -> Result<(), String> {
     Err("write_file needs a Unix host".into())
 }
 
 #[cfg(unix)]
-fn write_file(spec: &WriteFile, cwd: Option<&Path>, content: &[u8]) -> Result<(), String> {
+/// Write bytes to a plan path with the exact requested Unix mode.
+pub fn write_file(spec: &WriteFile, cwd: Option<&Path>, content: &[u8]) -> Result<(), String> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let path = Path::new(&expand_home(&spec.path)).to_path_buf();
     let path = match cwd {
