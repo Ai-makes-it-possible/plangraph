@@ -1,3 +1,4 @@
+mod bootstrap_memory_copy;
 mod router_liveness;
 mod work_root;
 
@@ -13,6 +14,12 @@ fn run() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|arg| arg == "work-root") {
         return plangraph_cli::site::observe_command("work-root", || work_root::run(&args[1..]));
+    }
+    if args
+        .first()
+        .is_some_and(|command| command == "bootstrap-memory-copy")
+    {
+        return bootstrap_memory_copy::run(&args[1..]);
     }
     if args.first().map(String::as_str) == Some("brief-tests") {
         return plangraph_cli::brief_tests::run(&args[1..]);

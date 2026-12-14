@@ -8,6 +8,7 @@ mod alpha;
 mod cargo_queue;
 #[cfg(test)]
 mod cargo_queue_tests;
+mod ci_variables;
 mod feeder;
 #[cfg(test)]
 mod feeder_tests;
@@ -24,6 +25,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     ready::ID,
     cargo_queue::ID,
     memory::ID,
+    ci_variables::ID,
     alpha::ID,
     retirement::ID,
 ];
@@ -53,12 +55,14 @@ pub(super) struct Observation {
     pub blind: Option<String>,
 }
 
+/// Run the registered evaluator for the check in the supplied context.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     match ctx.check.id.as_str() {
         friction::ID => friction::evaluate(ctx),
         ready::ID => ready::evaluate(ctx),
         cargo_queue::ID => cargo_queue::evaluate(ctx),
         memory::ID => memory::evaluate(ctx),
+        ci_variables::ID => ci_variables::evaluate(),
         alpha::ID => alpha::evaluate(ctx),
         retirement::ID => retirement::evaluate(ctx),
         "feeder.error" => feeder::evaluate(ctx),

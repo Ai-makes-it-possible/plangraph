@@ -81,10 +81,14 @@ there. Refusals leave a run record. Dry runs skip enqueueing.
 Terminal PR replans are queued by the same batch ledger and PR, so one batch
 has one terminal job per PR; the job keeps the triggering member as the Keeper
 item for item text. They define slices under that parent item and close the PR
-unmerged. The strongest available planning leg groups counted files into
-slices targeting about 1,500 changed lines each. The plan excludes lockfiles and
-generated files and covers every counted file once. Saved steps let retries
-skip completed work.
+unmerged. The replan job runs the strongest available planning leg in a
+disposable worktree and supplies the item text, counted files, confirmed
+findings and recorded failing-check counts. The planner groups files by failing
+area, targets about 1,500 changed lines per slice and identifies shared test
+selection, execution or setup changes for their own slices. The job rejects a
+plan with missing or duplicated files or a shared test path mixed into another
+slice. Lockfiles and generated files are excluded. An invalid response leaves
+the job pending. Saved steps let retries skip completed work.
 The report uses one delivery ID per job and reaches `sent` only after a
 receiver receipt of the form `sent <id> seq=<n>`.
 
@@ -118,10 +122,12 @@ the fingerprint.
 Progress tests use isolated Rust Git fixtures so inherited hook repository
 variables cannot redirect fixture commits into the pushing checkout.
 
-The native-codex worker's in-session review loop also uses
-`round_progress::stop_reason`, with confirmed HIGH and MED counts from
-`REQUEST_CHANGES` rounds and the same maximum of eight review rounds. See
-[native-codex writer](native-codex-writer.md).
+A native Codex writer with an item identity takes the host admission lock
+before its first turn. Its run record stores numbered `native_fix_rounds`
+with the head, failure cause, blocker count and redacted failure output.
+Admission reads them alongside standalone rounds. Failed checks and review
+findings share the eight-round ceiling across sessions. A stall queues the
+existing PR replan or PR-less return job.
 
 Native submit and typed fleet writer briefs use the same host run and Keeper lane
 checks. The fleet launch checks again before registering a new run.

@@ -212,9 +212,11 @@ The same report includes `weekly_seats_missing` for the last complete
 Monday-to-Monday UTC week, independent of `--since`. It counts
 `review_passed` events and how many carry the `seats_missing` flag. A
 reopened item that passes review again contributes another close event.
-The share is null for an empty week or unreadable close flags. The report
-counts review closes with unreadable timestamps separately because their
-week cannot be determined. The metric measures recorded flags.
+The share is null for an empty week, unreadable close flags in that week,
+or review closes with unreadable timestamps. The report counts those
+timestamps separately because the closes could belong to the reporting
+week. The metric measures flags recorded in the same event snapshot as the
+baseline counts.
 
 The PostgreSQL fixture runs with
 `cargo test -p pg-telemetry -- --ignored` from `rust`; a plain `cargo test` compiles it and skips it.
