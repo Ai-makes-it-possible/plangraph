@@ -7,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
 };
+#[path = "host_sync_rollout/hooks.rs"]
+mod hooks;
 #[path = "../../test_support/keeper_schema.rs"]
 mod keeper_schema_fixture;
 #[path = "host_sync_rollout/review.rs"]

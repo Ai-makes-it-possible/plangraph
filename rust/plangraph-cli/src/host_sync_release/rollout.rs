@@ -1,5 +1,5 @@
 //! Gate and activate the exact landed release on one host.
-use super::refresh_main::{fetch_main, verify_current};
+use super::refresh_main::fetch_main;
 use super::{binary_dir, git, install_with, plan, readback, stamp_path, state_path};
 use crate::{
     atomic,
@@ -221,10 +221,7 @@ impl Cycle<'_> {
 
     /// Check freshness after publishing the activation receipt and syncing the mirrors.
     fn finish_cycle(&mut self, release: String) -> Result<Option<String>, String> {
-        self.step = "checkout-mirrors";
-        mirrors::sync(&self.config.checkout_mirrors, &self.sha)?;
-        self.step = "freshness";
-        verify_current(&self.config.repo, &self.sha).map_err(|e| e.to_string())?;
+        mirrors::sync(self)?;
         if let Err(error) = oversight::release_recovered(self.home, &self.config.host) {
             eprintln!("FAIL host-sync inbox: {error}");
         }
@@ -240,6 +237,11 @@ impl Cycle<'_> {
     ) -> Result<String, String> {
         let config = self.config;
         let repo = &config.repo;
+        self.step = "install-hooks";
+        super::claude_hooks::install(repo, &self.sha, self.home, |paths| {
+            snapshot.capture_paths(paths).map_err(io::Error::other)
+        })
+        .map_err(|e| e.to_string())?;
         self.step = "advance";
         git(repo, &["merge", "--ff-only", &self.sha]).map_err(|e| e.to_string())?;
         if git(repo, &["rev-parse", "HEAD"]).map_err(|e| e.to_string())? != self.sha {

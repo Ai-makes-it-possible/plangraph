@@ -1,4 +1,4 @@
-use super::{git, install, readback, Env};
+use super::{claude_hooks, git, install, readback, Env};
 use std::{ffi::OsString, io, path::Path};
 
 const MAIN: &str = "refs/remotes/origin/main";
@@ -67,12 +67,14 @@ pub(super) fn fetch_main_with(git: impl Fn(&[&str]) -> io::Result<String>) -> io
     unreachable!("every last fetch attempt returns its result")
 }
 
-/// Fast-forward the host checkout, install its release, and verify the tracking tip.
+/// Install candidate hooks, fast-forward the checkout, and verify the complete release.
 fn refresh(repo: &Path, home: &Path, keeper: bool) -> io::Result<(String, String)> {
     if git(repo, &["symbolic-ref", "--quiet", "HEAD"])? != "refs/heads/main" {
         return Err(io::Error::other("host checkout must be on main"));
     }
     let expected = fetch_main(repo)?;
+    git(repo, &["merge-base", "--is-ancestor", "HEAD", &expected])?;
+    claude_hooks::install(repo, &expected, home, |_| Ok(()))?;
     git(repo, &["merge", "--ff-only", &expected])?;
     if git(repo, &["rev-parse", "HEAD"])? != expected {
         return Err(io::Error::other("checkout main differs from origin/main"));

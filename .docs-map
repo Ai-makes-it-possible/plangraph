@@ -77,6 +77,9 @@ rust/pg-repo-sync/src/preserve.rs -> docs/host-tools.md
 rust/worker-core/src/cargo_pool_command.rs -> docs/operations/spawner-disk-admission.md
 rust/worker-core/src/cargo_cache_windows.rs -> docs/operations/spawner-disk-admission.md
 rust/plangraph-cli/src/host_sync_release/refresh_main.rs -> deploy/systemd/README.md
+rust/plangraph-cli/src/host_sync_release/build.rs -> deploy/systemd/README.md
+rust/plangraph-cli/src/host_sync_release/claude_hooks.rs -> deploy/systemd/README.md
+rust/plangraph-cli/src/deploy_manifest/claude_hooks.rs -> deploy/systemd/README.md
 rust/plangraph-cli/tests/host_sync_release/refresh_main.rs -> deploy/systemd/README.md
 rust/plangraph-cli/src/land/finish_close.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/finish_trailer_tests.rs -> docs/landing-train.md

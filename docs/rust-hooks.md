@@ -166,6 +166,13 @@ the same entries in the fleet launch settings of the data repository
 (slice `plangraph:LE-SENDMESSAGE-HOOKS-REGISTERED-ON-FLEET-HOSTS`). `rust/pg-hook/tests/settings_registration.rs` runs the registered commands. The
 fleet client and `fleet_msg_send` check the text themselves.
 
+The `Bash|Read|Grep` hook blocks on failure. If its executable is absent,
+the hook prints its path and the recovery command
+`tools/hooks/install_hooks.sh --session-rust` on stderr. Run the recovery
+command from the checkout with the host's shared Cargo target configured.
+`host-sync --refresh-main REPO` installs the hooks for the candidate
+revision before advancing the checkout during a manual refresh.
+
 Read git times as UTC: `git log --date=iso-strict` or `TZ=UTC git log --date=format-local:%H:%MZ`.
 A bare `--date=format:` prints the committer's offset (`+01:00`), which is not `Z`.
 

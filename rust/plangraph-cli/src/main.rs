@@ -49,6 +49,9 @@ fn run() -> i32 {
     if args.first().map(String::as_str) == Some("batch-size") {
         return plangraph_cli::batch_size::run(&args[1..]);
     }
+    if args.first().map(String::as_str) == Some("bench-fetch") {
+        return plangraph_cli::bench_fetch::cli(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("route-shadow") {
         return plangraph_cli::route_shadow::cli(&args[1..]);
     }

@@ -96,6 +96,7 @@ mod review_test_evidence;
 mod round_progress;
 mod round_replan;
 mod round_replan_ports;
+mod route_utility_shadow;
 mod runs;
 mod seat_admission;
 mod seat_fallback;

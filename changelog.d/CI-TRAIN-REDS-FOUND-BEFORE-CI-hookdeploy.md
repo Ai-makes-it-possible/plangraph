@@ -1,0 +1,1 @@
+Host sync installs the candidate Claude hook binaries at their declared paths before moving the checkout. A missing credential guard prints its path and the recovery command while continuing to block the tool call.

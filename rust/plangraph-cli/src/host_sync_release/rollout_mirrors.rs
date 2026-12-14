@@ -1,6 +1,6 @@
 //! Advance source checkouts after the host has activated the approved main revision.
-use super::super::refresh_main::fetch_main_with;
-use super::health_checks;
+use super::super::refresh_main::{fetch_main_with, verify_current};
+use super::{health_checks, Cycle};
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -36,10 +36,12 @@ pub(super) fn validate(
     Ok(())
 }
 
-/// Give each mirror an independent attempt and include its drift in the host digest.
-pub(super) fn sync(checkouts: &Checkouts, revision: &str) -> Result<(), String> {
+/// Sync each mirror independently and verify the primary before reporting a current cycle.
+pub(super) fn sync(cycle: &mut Cycle<'_>) -> Result<(), String> {
+    cycle.step = "checkout-mirrors";
+    let revision = &cycle.sha;
     let mut failures = Vec::new();
-    for (name, checkout) in checkouts {
+    for (name, checkout) in &cycle.config.checkout_mirrors {
         match advance(checkout, revision) {
             Ok(behind) => {
                 let status = if behind == 0 { "current" } else { "advanced" };
@@ -48,11 +50,11 @@ pub(super) fn sync(checkouts: &Checkouts, revision: &str) -> Result<(), String> 
             Err(error) => failures.push(format!("{name}: {error}")),
         }
     }
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(failures.join(" | "))
+    if !failures.is_empty() {
+        return Err(failures.join(" | "));
     }
+    cycle.step = "freshness";
+    verify_current(&cycle.config.repo, revision).map_err(|error| error.to_string())
 }
 
 /// Fast-forward clean main to the approved revision only if the mirror tracks that revision.

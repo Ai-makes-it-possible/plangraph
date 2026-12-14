@@ -63,7 +63,7 @@ unverified host.
 | plangraph-projector-reconcile.timer | nightly timer (03:30) starting the reconcile service | keeper host |
 | plangraph-oversight-check.service + .timer | oversight check (digest files + projector_alarms) every 30 min | keeper host |
 | plangraph-quota-alarms.service + .timer | quota 50/75/90 % alarms from the gateway quota_snapshots to routing every 15 min (read-only; require `QUOTA_SNAPSHOT_DB` in `~/.config/plangraph/quota-alarms.env` to a read-only mount or copy of the gateway sqlite so no docker group is needed; the service fails if this setting is missing; `systemctl --user enable --now plangraph-quota-alarms.timer` on the gateway host after copying both files) | gateway host |
-| plangraph-review-probe.service + .timer | probe every routed review leg (`REVIEW_ORDER`) with a tiny OK prompt every 15 min (30 min maximum per run), booking down legs that fail and emitting a one-time `missing_manage_key` alert via `pg-spawnd check-manage-key` | spawner host |
+| plangraph-review-probe.service + .timer | probe every routed review leg (`REVIEW_ORDER`) with a tiny OK prompt on a 15 min timer, allowing the full sequential probe budget plus overhead, booking down legs that fail and emitting a one-time `missing_manage_key` alert via `pg-spawnd check-manage-key` | spawner host |
 | plangraph-render.service | one tick: follow the gated head, render the static page, check the stamp | render host |
 | plangraph-render.timer | timer driving plangraph-render.service every 5 min | render host |
 | pg-wsl-cache-guard.service + .timer | sample Windows free physical memory every three minutes and reclaim WSL page cache below the configured floor | WSL worker, system units |
@@ -216,6 +216,16 @@ A mirror failure is reported in the host-sync inbox and retried on the next cycl
 The cycle still attempts every other mirror and retains the primary activation.
 The timer verifies the primary checkout's tracking tip after the mirror work
 before reporting the whole cycle current.
+
+Host sync reads the candidate's `.claude/settings.json` and deploy manifest
+before moving main. Rollout builds the registered command hooks from the
+candidate and installs them at their manifest paths before advancing the
+checkout. Rollout restores the previous hook
+binaries if activation fails. `--install-release` also installs the hooks
+for the supplied checkout, and `--check-release` checks their executability.
+Declare every command hook's destination in the manifest for all roles.
+Use a literal executable path or the `sh -c '…; exec "$1" MODE' _ "$HOME/…"`
+form in the settings so host sync can resolve the path without executing the hook.
 
 
 After fast-forwarding the main checkout, run `host-sync --install-release REPO`

@@ -2,8 +2,10 @@
 
 use super::Result;
 use pg_worker_core::writer_families::python_command;
+use regex::Regex;
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::LazyLock;
 
 /// Find repository tests that explicitly refer to a changed path or module.
 pub(super) fn references(root: &Path, paths: &[String]) -> Result<BTreeSet<String>> {
@@ -122,14 +124,44 @@ pub(super) fn targets<'a>(
     selection
 }
 
-/// Unit modules can include Rust support files from the package's test directory.
+/// Select support tests only when a source module includes that specific file.
 fn included_unit_source(root: &Path, owner: &str, path: &str) -> Option<String> {
     let file = Path::new(path).file_name()?.to_str()?;
-    let source = std::fs::read_to_string(root.join(path)).ok()?;
+    let support = root.join(path);
+    let source = std::fs::read_to_string(&support).ok()?;
     unit_test_names(&source).next()?;
-    let sources = format!("{owner}/src");
-    pg_worker_core::git::git(root, &["grep", "-q", "-F", "-e", file, "--", &sources]).ok()?;
-    Some(source)
+    let support = support.canonicalize().ok()?;
+    let sources = format!(":(glob){owner}/src/**/*.rs");
+    let candidates = pg_worker_core::git::git_bytes(
+        root,
+        &["grep", "-l", "-z", "-F", "-e", file, "--", &sources],
+    )
+    .ok()?;
+    candidates
+        .split(|byte| *byte == 0)
+        .filter_map(|path| std::str::from_utf8(path).ok())
+        .any(|path| source_includes(&root.join(path), &support))
+        .then_some(source)
+}
+
+/// Resolve literal include and path directives relative to the declaring source file.
+fn source_includes(source: &Path, support: &Path) -> bool {
+    static INCLUDE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r##"(?:#\s*\[\s*path\s*=|\binclude\s*!\s*[(\[{])\s*(?:r#*)?"([^"]+)""##)
+            .expect("valid Rust include pattern")
+    });
+    let Some(directory) = source.parent() else {
+        return false;
+    };
+    let Ok(text) = std::fs::read_to_string(source) else {
+        return false;
+    };
+    INCLUDE.captures_iter(&text).any(|reference| {
+        directory
+            .join(&reference[1])
+            .canonicalize()
+            .is_ok_and(|path| path == support)
+    })
 }
 
 /// Extract test names to pass as libtest filters, including tests in path-named modules.
@@ -156,6 +188,47 @@ fn unit_test_names(source: &str) -> impl Iterator<Item = String> + '_ {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Integration support can share a basename with a source module without owning unit tests.
+    #[test]
+    fn unit_support_selection_follows_the_included_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let owner = "rust/demo";
+        pg_worker_core::git::git(root, &["init", "-q"]).unwrap();
+        let fixture_test = |name| format!("#[test]\nfn {name}() {{}}\n");
+        for (path, contents) in [
+            (
+                "src/lib.rs",
+                "#[path = \"replay.rs\"]\nmod replay;\ninclude!(\"../tests/support/included.rs\");\n#[path = \"../tests/support/shared.rs\"]\nmod shared;\n".to_owned(),
+            ),
+            ("src/replay.rs", String::new()),
+            (
+                "tests/harness.rs",
+                "#[path = \"support/replay.rs\"]\nmod replay;\n".to_owned(),
+            ),
+            ("tests/support/replay.rs", fixture_test("integration")),
+            ("tests/support/included.rs", fixture_test("included")),
+            ("tests/support/shared.rs", fixture_test("shared")),
+        ] {
+            let file = root.join(owner).join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, contents).unwrap();
+        }
+        pg_worker_core::git::git(root, &["add", "."]).unwrap();
+        let changed = [
+            format!("{owner}/tests/harness.rs"),
+            format!("{owner}/tests/support/replay.rs"),
+            format!("{owner}/tests/support/included.rs"),
+            format!("{owner}/tests/support/shared.rs"),
+        ];
+        let selected = targets(root, owner, changed.iter());
+        assert_eq!(selected.integration, BTreeSet::from(["harness".into()]));
+        assert_eq!(
+            selected.unit,
+            BTreeSet::from(["included".into(), "shared".into()])
+        );
+    }
 
     /// A train-sized diff must find references from both ends of the path list.
     #[test]

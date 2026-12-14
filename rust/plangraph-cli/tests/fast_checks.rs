@@ -415,7 +415,7 @@ fn owned_fast_checks_removes_checkout_and_keeps_exact_head_stamp() {
     // A host with a data drive configures the one setting; the home cache is never created.
     let home = tempfile::tempdir().unwrap();
     let run = |fail: &str| {
-        fast_checks_with_fixture_target(&cache.path().join("cargo"))
+        replay::fast_checks_with_pytest(&cache.path().join("cargo"))
             .current_dir(root)
             .args(["fast-checks", "--owned-worktree", "--base", &base])
             .env("HOME", home.path())
