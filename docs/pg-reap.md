@@ -176,3 +176,7 @@ The common `STATE/cleanup.ndjson` filesystem journal records those removals
 with their paths, repositories, rules and timestamps.
 A move interrupted before the retention timestamp is recorded stays in
 quarantine for manual inspection. The daily timer remains report-only.
+
+Before deleting an approved quarantined worktree, the reaper verifies the
+recorded Git commit and object database. The check has a 30-second operation
+cap. A failed check retains the checkout and its quarantine receipt.

@@ -515,3 +515,6 @@ the host registry.
 Reusing a pooled review seat checks the owning project's cleanup policy
 before a forced checkout or clean. A new seat populates its checkout with
 a regular detached checkout.
+
+Scheduled retirement and approved quarantine deletion share the same Git
+object integrity check.

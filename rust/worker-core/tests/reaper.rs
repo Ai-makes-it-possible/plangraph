@@ -286,6 +286,34 @@ fn deletion_needs_its_own_plan_and_audits_bytes() {
         report.contains("original path is in use") && slot.exists(),
         "{report}"
     );
+    let source = f.state.join("restore-fixture");
+    fs::write(&source, "fixture restoration bytes").unwrap();
+    let mut corrupt_object = None;
+    let mut reads = 0;
+    let report = reap_with_authority(&opts, Some(("D-102", deletion)), |opts, branch| {
+        let state = authority(opts, branch)?;
+        reads += 1;
+        if reads == 2 {
+            let oid = git(&f.repo, &["hash-object", "-w", source.to_str().unwrap()]);
+            let oid = oid.trim();
+            git(&f.repo, &["update-ref", "refs/restore-fixture", oid]);
+            let object = f.repo.join(".git/objects").join(&oid[..2]).join(&oid[2..]);
+            let good = fs::read(&object)?;
+            fs::remove_file(&object)?;
+            fs::write(&object, b"invalid restore bytes")?;
+            corrupt_object = Some((object, good));
+        }
+        Ok(state)
+    })
+    .unwrap();
+    assert_eq!(reads, 2);
+    assert!(
+        report.contains("restore integrity") && slot.exists(),
+        "{report}"
+    );
+    let (object, good) = corrupt_object.unwrap();
+    fs::write(object, good).unwrap();
+
     let report = reap_with_authority(&opts, Some(("D-102", deletion)), authority).unwrap();
     assert!(report.contains("deleted") && !slot.exists(), "{report}");
     let journal = fs::read_to_string(f.state.join("reap.ndjson")).unwrap();
