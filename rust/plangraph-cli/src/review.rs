@@ -16,6 +16,8 @@ use std::process::Command;
 
 #[path = "review_seat_completion.rs"]
 mod completion;
+#[path = "review_no_verdict.rs"]
+mod no_verdict;
 #[path = "review_outcome.rs"]
 mod outcome;
 #[path = "review_part_report.rs"]
@@ -427,6 +429,11 @@ fn spawn_one_seat(
                 &record,
                 run_dir.as_deref(),
             );
+            if !args.dry_run {
+                if let Some(state) = state_dir {
+                    no_verdict::book(state, &seat, &record);
+                }
+            }
             if !args.dry_run && seat.verdict == Some(SeatVerdict::Pending) {
                 let state = state_dir.ok_or("review state directory unavailable")?;
                 let (path, expected_end) =

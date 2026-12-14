@@ -84,6 +84,11 @@ the serving model is unknown. The route leg ID remains available for replay.
 Run the reader against an archived state directory to inspect a historical seat
 without contacting its provider.
 
+`plangraph review` books terminal seats that return no verdict in
+`no_verdict.jsonl` under the review state directory. Two distinct runs with the
+same normalized cause within 30 minutes form an incident. `alerts.jsonl` holds
+the current incidents, and one booking can announce several new incidents.
+
 The reader handles rendered Claude, AGY, OpenCode, and Codex session output.
 Broken AGY progress frames can be skipped. The final result must still parse.
 In OpenCode archives, a redacted tool frame or a withheld overlong line clears
