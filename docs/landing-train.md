@@ -139,8 +139,15 @@ caller-supplied snapshots and had no production entry point.
 
 `plangraph go-statement [--json]` reads one UTF-8 decision cell from standard input and writes
 the selected GO statement as a JSON string, or `null` when the cell has no single GO ruling.
-The keeper calls this command. The train collector and landing verifier use the same parser
-for timestamp prefixes and numbered rulings.
+The keeper, train collector and landing verifier use the same parser for timestamp prefixes
+and numbered rulings.
+
+`plangraph go-statement --document` reads an entire decisions log on standard input.
+It writes one JSON object keyed by canonical decision id, omitting duplicate ids and rows
+without an unambiguous GO. Each record contains the statement, timestamp prefix, GO-KEYS
+scope, PR number, optional PR repository qualifier, and full GO-HEAD. A missing GO-KEYS block
+has a null scope, while a malformed block has an empty scope. Keeper snapshots share the index
+by document SHA-256. Cached ready reads use the index already stored in the decision book.
 
 The Rust GO-row fixtures use the `plangraph` executable beside their Cargo test binaries.
 For a local package-only test run, build it first with

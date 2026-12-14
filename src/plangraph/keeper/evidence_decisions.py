@@ -30,6 +30,8 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
+import shutil
 import threading
 import os
 import re
@@ -466,6 +468,19 @@ class DecisionsAdapter:
                 return collapsed
         return ""
 
+    def go_rows(self):
+        """Read the Rust GO index for this snapshot's exact document version."""
+        snap = getattr(self._local, "snapshot", None)
+        if snap is None:
+            return _document_go_rows(self._document(_strict=True))
+        if "go_rows" not in snap:
+            snap["go_rows"] = _document_go_rows(self._document(_strict=True))
+        return snap["go_rows"]
+
+    def go_row(self, decision_id):
+        """Look up the unique parsed GO for a decision id in the current snapshot."""
+        return self.go_rows().get(self._canonical(decision_id), {})
+
     def _scoped_tokens(self, decision_id: str, pattern: re.Pattern):
         """The whole tokens in the DECISION cell of *decision_id*'s rows."""
         canonical = self._canonical(decision_id)
@@ -512,6 +527,8 @@ class DecisionsAdapter:
 _BOOK_LOCK = threading.Lock()
 _BOOKS = {}
 _BOOK_SLOTS = 3
+_GO_ROWS_LOCK = threading.Lock()
+_GO_ROWS = {}
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_.:-]+")
 # Unkeyed prose after a confirmation could still amend the same item's scope.
 _UNCHANGED_PREMISE_RE = re.compile(
@@ -525,6 +542,30 @@ class DecisionsUnreadable(Exception):
     """The decisions authority could not be read for enforcement."""
 
 
+def _document_go_rows(text):
+    """Cache one Rust index per document SHA-256, shared by reads and enforcement."""
+    if not text:
+        return {}
+    stamp = hashlib.sha256(text.encode("utf-8")).digest()
+    with _GO_ROWS_LOCK:
+        if stamp not in _GO_ROWS:
+            binary = shutil.which("plangraph") or os.path.expanduser("~/.local/bin/plangraph")
+            result = subprocess.run([binary, "go-statement", "--document"], input=text,
+                                    encoding="utf-8", capture_output=True, check=True, timeout=10)
+            rows = json.loads(result.stdout)
+            if len(_GO_ROWS) >= _BOOK_SLOTS:
+                del _GO_ROWS[next(iter(_GO_ROWS))]
+            _GO_ROWS[stamp] = rows
+        return _GO_ROWS[stamp]
+
+
+def go_binding(row, *projects):
+    """The stored PR and full head when the GO names one of the accepted projects."""
+    if row.get("pr") is not None and row.get("head") and row["pr_project"] in (None, *projects):
+        return row["pr"], row["head"]
+    return None, None
+
+
 def decision_book(decisions, *, fresh=False):
     """Raw rows and claim authority indexes for a :class:`DecisionsAdapter`.
 
@@ -532,6 +573,7 @@ def decision_book(decisions, *, fresh=False):
     and ``index`` maps key-like tokens in decision cells to their D-ids.
     ``premise_index`` omits key tokens in operational lists and confirmations.
     ``retired_items`` maps exact item keys to their newest active Supersedes decision.
+    ``go_rows`` is the parsed GO index for the same version of the document.
     Built once per file version (path, inode, mtime, size) or, for an origin-backed
     adapter, per document content; up to three documents kept.
     An unreadable source is an empty book.
@@ -541,11 +583,16 @@ def decision_book(decisions, *, fresh=False):
         return _build_book({})
     if fresh:
         try:
-            rows = getattr(decisions, "_rows_strict", getattr(decisions, "_rows", dict))()
-        except (OSError, UnicodeDecodeError):
+            if isinstance(decisions, DecisionsAdapter):
+                with decisions.snapshot():
+                    rows, go_rows = decisions._rows_strict(), decisions.go_rows()
+            else:
+                rows = getattr(decisions, "_rows_strict", getattr(decisions, "_rows", dict))()
+                go_rows = {}
+        except (OSError, UnicodeDecodeError, subprocess.SubprocessError):
             raise DecisionsUnreadable from None
-        return _build_book({did: tuple(lines) for did, lines in rows.items()})
-    rows = None
+        return _build_book({did: tuple(lines) for did, lines in rows.items()}, go_rows)
+    text = None
     if getattr(decisions, "_from_origin", False):
         # Origin rows change independently of the working-tree file's stat, so the
         # document content is the identity; one read serves stamp and rows.
@@ -554,7 +601,6 @@ def decision_book(decisions, *, fresh=False):
         except Exception:  # noqa: BLE001
             return _build_book({})      # unreadable origin: empty, never cached
         stamp = ("origin:" + str(decisions._path), hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest())
-        rows = text
     else:
         path = getattr(decisions, "_path", None)
         try:
@@ -568,8 +614,14 @@ def decision_book(decisions, *, fresh=False):
         book = _BOOKS.get(stamp)
     if book is not None:
         return book
-    book = _build_book(_read_rows(decisions) if rows is None else {
-        did: tuple(lines) for did, lines in parse_rows(rows).items()})
+    if text is None and isinstance(decisions, DecisionsAdapter):
+        try:
+            text = decisions._document()
+        except (OSError, UnicodeDecodeError):
+            return _build_book({})
+    rows = _read_rows(decisions) if text is None else {
+        did: tuple(lines) for did, lines in parse_rows(text).items()}
+    book = _build_book(rows, _document_go_rows(text))
     with _BOOK_LOCK:
         for old in [k for k in _BOOKS if k[0] == stamp[0]]:
             del _BOOKS[old]
@@ -586,7 +638,8 @@ def _read_rows(decisions):
         return {}
 
 
-def _build_book(rows):
+def _build_book(rows, go_rows=None):
+    """Index the decision rows and publish their GO evidence as one read book."""
     index, premise_index, retired_items = {}, {}, {}
     superseded = superseded_map(rows)
     for did, lines in rows.items():
@@ -609,7 +662,7 @@ def _build_book(rows):
                     index.setdefault(token, set()).add(did)
                     if word.start() not in non_premise_starts:
                         premise_index.setdefault(token, set()).add(did)
-    return {"rows": rows, "superseded": superseded, "index": index,
+    return {"rows": rows, "go_rows": go_rows or {}, "superseded": superseded, "index": index,
             "premise_index": premise_index, "retired_items": retired_items}
 
 

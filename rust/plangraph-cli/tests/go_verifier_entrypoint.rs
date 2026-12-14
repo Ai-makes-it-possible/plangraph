@@ -56,3 +56,62 @@ fn assert_go_statement_json(flags: &[&str]) {
         assert_eq!(actual.as_deref(), expected, "{input:?}");
     }
 }
+
+/// Read a whole decisions document through one CLI invocation.
+#[test]
+fn go_statement_cli_batches_decisions_by_id() {
+    let head = "ABCDEF0123456789ABCDEF0123456789ABCDEF01";
+    let document = format!(
+        "| ID | Project | Decision |\n\
+         | D-001 | demo | (~18:3xZ, date -u) GO demo PR #12; GO-HEAD {head}; GO-KEYS [demo:A, demo:B] |\n\
+         | D-2 | demo | RULINGS (1) NO GO (2) GO abcdef12 |\n\
+         | D-3 | demo | RULINGS (1) GO #12 (2) GO #13 |\n\
+         | D-4 | demo | GO #12 |\n\
+         | D-004 | demo | NO GO |\n\
+         ```markdown\n| D-5 | demo | GO #12 |\n```\n\
+         | D-6 | demo | GO #12; GO-HEAD {head}; Batch 4, part head abcdef12, keys [demo:A]; GO-KEYS [demo:A, broken] |\n\
+         | D-7 | demo | GO #12; GO-HEAD {head}; GO-HEAD {head} |\n\
+         | D-8 | demo | (18:3xZ, date -u 18:30Z) GO #12 |\n"
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .args(["go-statement", "--document"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(document.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let rows: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        rows,
+        serde_json::json!({
+            "D-1": {
+                "statement": format!("GO demo PR #12; GO-HEAD {head}; GO-KEYS [demo:A, demo:B]"),
+                "prefix": "(~18:3xZ, date -u)",
+                "keys": ["demo:A", "demo:B"],
+                "pr": 12,
+                "pr_project": "demo",
+                "head": head.to_lowercase(),
+            },
+            "D-2": {
+                "statement": "GO abcdef12", "prefix": null, "keys": null,
+                "pr": null, "pr_project": null, "head": null,
+            },
+            "D-6": {
+                "statement": format!("GO #12; GO-HEAD {head}; Batch 4, part head abcdef12, keys [demo:A]; GO-KEYS [demo:A, broken]"),
+                "prefix": null, "keys": [], "pr": 12, "pr_project": null,
+                "head": head.to_lowercase(),
+            },
+            "D-7": {
+                "statement": format!("GO #12; GO-HEAD {head}; GO-HEAD {head}"),
+                "prefix": null, "keys": null, "pr": 12, "pr_project": null, "head": null,
+            },
+        })
+    );
+}
