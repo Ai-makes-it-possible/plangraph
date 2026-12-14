@@ -282,3 +282,33 @@ fn persisted_mount_order_and_floors_apply_to_runtime_disk_selection() {
     assert_eq!(selected(50), Path::new("/mnt/a/plangraph/worktrees"));
     assert_eq!(selected(49), Path::new("/mnt/b/plangraph/worktrees"));
 }
+
+#[test]
+fn explicit_drive_floors_do_not_inherit_the_legacy_percentage_default() {
+    use crate::{disk_runtime::DiskSpace, work_disks};
+    use std::ffi::OsStr;
+    let mounts = std::env::join_paths(["/preferred", "/fallback"]).unwrap();
+    let probe = |path: &Path| {
+        Ok(DiskSpace {
+            free: if path.ends_with("preferred") {
+                8 << 30
+            } else {
+                50 << 30
+            },
+            total: 100 << 30,
+        })
+    };
+    let selected = |percent| {
+        work_disks::worktree_disk_with_policy(
+            Some(&mounts),
+            percent,
+            Some(OsStr::new("ordered:8:8")),
+            probe,
+        )
+        .unwrap()
+        .unwrap()
+        .0
+    };
+    assert!(selected(None).starts_with("/preferred"));
+    assert!(selected(Some(OsStr::new("10"))).starts_with("/fallback"));
+}

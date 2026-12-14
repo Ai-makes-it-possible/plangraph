@@ -1,7 +1,10 @@
 //! Admission for a configured pool of mounted worktree filesystems.
 use crate::{
     disk_runtime::DiskSpace,
-    host_profile::{drive_policy::DrivePolicy, Selection, WORKTREE_POLICY},
+    host_profile::{
+        drive_policy::{minimum_percent, DrivePolicy},
+        Selection, WORKTREE_POLICY,
+    },
 };
 use std::{
     env,
@@ -29,7 +32,7 @@ pub(crate) fn select_with_policy<'a>(
     role: &str,
     mut sample: impl FnMut(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<(&'a Path, DiskSpace)> {
-    if !(1..100).contains(&min_free_percent) {
+    if min_free_percent >= 100 || (min_free_percent == 0 && policy.is_none()) {
         return Err(io::Error::other(
             "disk_low: free percentage must be in 1..=99",
         ));
@@ -242,23 +245,12 @@ pub fn worktree_disk_with_policy(
         .transpose()?;
     let (mount, space) = select_with_policy(
         &candidates,
-        minimum_percent(percent)?,
+        minimum_percent(percent, policy.is_some())?,
         policy.as_ref(),
         "worktree",
         sample,
     )?;
     Ok(Some((worktree_root(mount), space)))
-}
-
-pub(crate) fn minimum_percent(percent: Option<&OsStr>) -> io::Result<u8> {
-    let percent = match percent {
-        Some(value) => value
-            .to_str()
-            .and_then(|value| value.parse().ok())
-            .ok_or_else(|| io::Error::other("disk_low: invalid free percentage"))?,
-        None => 10,
-    };
-    Ok(percent)
 }
 
 /// The kind of Git checkout stored under a project's host work directory.

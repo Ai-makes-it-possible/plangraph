@@ -2,7 +2,10 @@
 use crate::{
     cargo_cache,
     disk_runtime::DiskSpace,
-    host_profile::{drive_policy::DrivePolicy, BUILD_POLICY},
+    host_profile::{
+        drive_policy::{minimum_percent, DrivePolicy},
+        BUILD_POLICY,
+    },
     work_disks as disks,
 };
 use serde::{Deserialize, Serialize};
@@ -196,7 +199,7 @@ fn resolve_with_policy(
                     .ok_or_else(|| pin.lost_mount())?;
                 if !probe
                     .sample(mount)?
-                    .meets_floor(policy.floor(i), disks::minimum_percent(percent)?)
+                    .meets_floor(policy.floor(i), minimum_percent(percent, true)?)
                 {
                     return Err(io::Error::other(format!(
                         "disk_low: pinned build mount below configured floor: {}",
@@ -204,7 +207,7 @@ fn resolve_with_policy(
                     )));
                 }
             } else {
-                disks::select_with(&[mount], disks::minimum_percent(percent)?, |path| {
+                disks::select_with(&[mount], minimum_percent(percent, false)?, |path| {
                     probe.sample(path)
                 })?;
             }
@@ -214,7 +217,7 @@ fn resolve_with_policy(
     let Some(paths) = paths else {
         return legacy().map(Placement::legacy);
     };
-    let percent = disks::minimum_percent(percent)?;
+    let percent = minimum_percent(percent, policy.is_some())?;
     let points = probe.mount_points();
     let paths: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
     let mut samples = Vec::new();

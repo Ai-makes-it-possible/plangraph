@@ -493,3 +493,7 @@ registry id as described in [Rust hooks](rust-hooks.md).
 
 Cleanup checks the caller's repository hint and the Git checkout enclosing
 the candidate.
+
+Profile-based admission applies each drive's configured byte floor. An
+explicit `PLANGRAPH_DISK_MIN_FREE_PERCENT` adds a percentage floor. The
+implicit 10% threshold applies to legacy mount lists.

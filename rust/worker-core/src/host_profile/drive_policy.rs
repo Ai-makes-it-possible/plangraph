@@ -109,6 +109,25 @@ fn take_cursor(role: &str) -> io::Result<u64> {
     Ok(cursor)
 }
 
+/// Resolve an explicit safety floor, or use the legacy default only for unprofiled mounts.
+pub(crate) fn minimum_percent(percent: Option<&OsStr>, profiled: bool) -> io::Result<u8> {
+    match percent {
+        Some(value) => value
+            .to_str()
+            .and_then(|value| value.parse().ok())
+            .ok_or_else(|| io::Error::other("disk_low: invalid free percentage"))
+            .and_then(|value| {
+                if !(1..100).contains(&value) {
+                    return Err(io::Error::other(
+                        "disk_low: free percentage must be in 1..=99",
+                    ));
+                }
+                Ok(value)
+            }),
+        None => Ok(if profiled { 0 } else { 10 }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
