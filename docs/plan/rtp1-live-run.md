@@ -70,6 +70,9 @@ Same asserts as locally, plus: no `unknown_shape` alarm, `answer_question` repor
 `sent`, the card outcome is `done` (detail `merged`), and the projector watermark is current.
 
 ## Pilot step A
+The worker refuses empty or whitespace-only claims before starting a harness or
+creating a worktree. Pilot leak checks use the redactor’s GitHub token body floor.
+
 
 Run `python3 tools/pilot_preflight.py preflight` on the pilot host before starting the pilot.
 An unset or empty `PLANGRAPH_TEMPORAL_HTTP` is a refusal: the stub leg must not

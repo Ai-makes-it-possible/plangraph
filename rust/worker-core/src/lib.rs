@@ -104,7 +104,11 @@ pub mod unit_refs;
 pub mod work_disks;
 pub mod worker_host;
 /// Minimum body length redacted for the `gh[pousr]_` token family.
-pub const GITHUB_TOKEN_BODY_FLOOR: usize = redact_tokens::SPECS[1].floor;
+pub const GITHUB_TOKEN_BODY_FLOOR: usize =
+    match redact_tokens::github_token_body_floor(redact_tokens::SPECS) {
+        Some(floor) => floor,
+        None => panic!("missing gh[pousr]_ token policy"),
+    };
 pub mod fast_check_stamp;
 mod redact_wrapped;
 pub mod reset;
