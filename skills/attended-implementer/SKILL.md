@@ -185,8 +185,8 @@ memory and CPU. Measure and place before every job that needs resources
   `references/operating-model.md`, "Integration and landing". Keeper closes run after a rollout as one
   scripted step and never block work (`references/landing.md`).
 - Use `plangraph land-train tick` to build and publish the next train and `land-train drive` to
-  recover a red one. Run only the named failing tests first. After they pass, run the affected
-  checks and then one full CI run on the train. Send a Python fix to a writer to port the
+  recover a red one. Use [test-coverage](../test-coverage/SKILL.md) for fix checks before
+  one full CI run on the train. Send a Python fix to a writer to port the
   behavior and its tests to Rust, switch callers and delete the Python. Keep main merges on
   the train. See `references/operating-model.md` and `references/landing.md`.
 - The rollout and its rollback run only through code: each step has a precondition, a change, a
@@ -197,7 +197,7 @@ memory and CPU. Measure and place before every job that needs resources
   switches it on; say so in every landing report.
 
 - Small continuous trains through the land driver; a red train lands its green part and only the red batch goes
-  back. Fix rounds run the last failing tests first, then the full selection. Python that must change is ported to
+  back. Python that must change is ported to
   Rust, never worked around (owner, 2026-12-12; details in the operating model, "Integration and landing").
 
 ## Report to the owner
