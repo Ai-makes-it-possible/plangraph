@@ -128,6 +128,34 @@ are descriptive estimates. Paired replay will compare both policies on the
 same work. The sample flag marks rows below ten attempts by default.
 Use `--sample-floor N` to show a different threshold.
 
+## Benchmark cells and the utility shadow
+
+`plangraph bench-fetch` fetches the Artificial Analysis models API (v2, header
+`x-api-key`; the key comes from `ARTIFICIALANALYSIS_API_KEY` or the mode-0600
+file `~/.config/plangraph/artificialanalysis.key`). It stores every listed model
+and effort variant, routed or not, in `benchmark_source_models` with its creator,
+release date, the intelligence, coding and math indices, every per-benchmark
+score, input, output, blended and cached prices per 1M tokens, output speed and
+latency. It then fills the cells the route ranks by:
+`configuration/benchmark_legs.toml` names one cell per route leg model, harness
+and effort; its source slug is the model id's last segment (lowercase, dots as
+dashes, effort appended) unless an alias `slug` is given. Each matched cell
+becomes a `catalog_benchmark_measurements` row with origin `aa-index`: the
+intelligence index as score, the cost per task when the source states it, and
+price and output speed in `source_record`. `--cells` prints the cells with
+their slugs. `--source FILE` reads a saved response instead. Finished runs of the last 30
+days (`--days N`; Keeper telemetry, or `--attempts FILE`, or `--no-own`) add an
+`own` row per cell once it has 20 runs: the share of `ok` exits as score. The
+catalog (`--catalog`, else `PLANGRAPH_CATALOG_DB`, else the default path) must
+already hold the route tables. The command prints a JSON summary and exits 1
+when a configured slug is missing from the source (matched rows are stored).
+`rust/plangraph-cli/tests/bench_fetch.rs` fails when a route candidate has no
+cell. Every route through the spawner daemon appends one line to
+`route-utility-shadow.jsonl` in its state directory: the live leg order, the
+same legs by descending `u_core`, the unmeasured legs and whether both pick the
+same first leg. The live order is unchanged. `plangraph route-shadow --log FILE
+[--json]` summarises the file per role.
+
 ## DeepSeek review identity (D-5641, D-5643)
 
 The `omniroute-deepseek-flash` subscription leg requests
