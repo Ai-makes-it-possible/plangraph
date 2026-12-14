@@ -64,6 +64,10 @@ pub(crate) trait Driver {
     fn place_fast_checks(&mut self, _record: &Value) -> Option<Value> {
         None
     }
+    /// Choose an eligible replacement after a timed-out check reports host load.
+    fn replace_fast_check_host(&mut self, _record: &Value, _busy_host: &str) -> Option<Value> {
+        None
+    }
     /// Run on the host previously selected for this head.
     fn fast_checks_at(&mut self, head: &str, _placement: &Value) -> Result<(), String> {
         self.fast_checks(head)
@@ -140,6 +144,7 @@ const NO_COMMIT_RESUMES: usize = 2;
 /// BLOCKED `gate_unavailable` (resumable; never `no_commit`).
 const INFRA_RERUNS: u32 = 4;
 pub(crate) const FAST_CHECKS_BUSY: &str = "fast_checks_busy";
+pub(crate) use pg_worker_core::fast_check_stamp::HOST_BUSY;
 const FAST_CHECK_BUSY_TRIES: u32 = 3;
 /// Refusals of the build infrastructure, not of the change: a cargo pool slot or the cargo
 /// lease stayed busy, or the disk is below its floor.
@@ -192,12 +197,35 @@ fn fast_checks_through_infra(
         if failure == STOPPED {
             return Err((10, STOPPED.into()));
         }
+        if failure
+            .strip_prefix(HOST_BUSY)
+            .is_some_and(|body| body.starts_with(':'))
+        {
+            if let Some(busy_host) = placement["host"]
+                .as_str()
+                .filter(|_| placement["host_busy_retry_from"].is_null())
+            {
+                if let Some(mut replacement) = driver.replace_fast_check_host(record, busy_host) {
+                    replacement["host_busy_retry_from"] = json!(busy_host);
+                    placement = replacement;
+                    record["fast_check_placements"][head] = placement.clone();
+                    driver.save(record).map_err(|error| (6, error))?;
+                    continue;
+                }
+            }
+            record["fast_checks"] =
+                json!({"head":head, "status":"unavailable", "cause":HOST_BUSY, "output":failure});
+            return Err((4, failure));
+        }
         if failure.starts_with(FAST_CHECKS_BUSY) {
             // Older workers can still return a busy outcome. Retry the same head
             // on the writer's host, where checks can allocate an isolated target.
             let no_slot = failure.contains("none is reserved for checks; nothing to wait for");
             let waited = failure.contains(&format!("nothing checked; no receipt for {head}"));
-            if let Some(remote) = placement["remote"].as_str().filter(|_| no_slot || waited) {
+            if let Some(remote) = placement["remote"]
+                .as_str()
+                .filter(|_| (no_slot || waited) && placement["host_busy_retry_from"].is_null())
+            {
                 placement = json!({
                     "host": record["host"].as_str().unwrap_or("local"),
                     "remote": null,

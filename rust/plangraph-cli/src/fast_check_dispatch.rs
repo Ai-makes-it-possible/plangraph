@@ -90,8 +90,28 @@ pub trait Fleet: Sync {
 
 /// One-minute load divided by the available CPUs; `None` when either is unknown.
 pub fn load_per_cpu(sample: &Sample) -> Option<f64> {
-    let load = sample.load1.filter(|l| l.is_finite() && *l >= 0.0)?;
-    (sample.cpus > 0).then(|| load / sample.cpus as f64)
+    normalized_load(sample.load1, sample.cpus)
+}
+
+/// Use the same measurement and threshold at placement and after a timeout.
+fn normalized_load(load1: Option<f64>, cpus: usize) -> Option<f64> {
+    let load = load1.filter(|l| l.is_finite() && *l >= 0.0)?;
+    (cpus > 0).then(|| load / cpus as f64)
+}
+
+/// Report a timed-out step as host contention when local load reaches the admission limit.
+pub(super) fn host_busy_timeout(step: &str) -> Option<String> {
+    let probe = pg_worker_core::host_probe::probe("local").ok()?;
+    let load = normalized_load(probe.load1, probe.cpus)?;
+    (load >= MAX_LOAD_PER_CPU).then(|| {
+        eprintln!(
+            "{}",
+            serde_json::json!({
+                "reason": HOST_BUSY, "step": step, "load_per_cpu": load, "cpus": probe.cpus
+            })
+        );
+        format!("{HOST_BUSY}: {step} timed out at {load:.2} load per CPU")
+    })
 }
 
 /// Why a host may not run the checks; `None` means eligible. An unknown load is never eligible.
@@ -217,16 +237,18 @@ pub(super) fn place_writer(
     fleet: &dyn Fleet,
     hosts: &[Candidate],
     writer: &str,
-) -> WriterPlacement {
-    match place(fleet, hosts, &[]) {
-        Ok((host, load)) => WriterPlacement {
+    excluded: &[String],
+) -> Result<WriterPlacement, String> {
+    match place(fleet, hosts, excluded) {
+        Ok((host, load)) => Ok(WriterPlacement {
             host: host.name.clone(),
             reason: format!("eligible host with least load ({load:.2} per CPU)"),
-        },
-        Err(reason) => WriterPlacement {
+        }),
+        Err(reason) if excluded.is_empty() => Ok(WriterPlacement {
             host: writer.to_owned(),
             reason: format!("writer fallback: {reason}"),
-        },
+        }),
+        Err(reason) => Err(reason),
     }
 }
 

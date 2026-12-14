@@ -162,14 +162,10 @@ pub(super) fn prepare(
         }
         Err(error) if error.kind() == io::ErrorKind::TimedOut => {
             phase("compile", "timed_out", started, slot, step, Value::Null);
-            eprintln!(
-                "{}",
-                json!({"reason": "host_busy", "stage": "cargo_prepare", "tests_started": 0})
-            );
-            Err(format!(
-                "{}: preparation timed out for {label}",
-                super::POOL_BUSY
+            Err(crate::fast_check_dispatch::host_busy_timeout(&format!(
+                "Cargo preparation for {label}"
             ))
+            .unwrap_or_else(|| format!("{}: preparation timed out for {label}", super::POOL_BUSY)))
         }
         Err(error) => Err(format!("Cargo preparation for {label}: {error}")),
     }

@@ -243,6 +243,7 @@ pub(super) fn run(args: &[String]) -> super::Result<()> {
     let mut only: Vec<String> = Vec::new();
     let mut command: Vec<String> = Vec::new();
     let mut writer_state = None;
+    let mut excluded = Vec::new();
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
@@ -251,6 +252,7 @@ pub(super) fn run(args: &[String]) -> super::Result<()> {
             "--log" => log = Some(take(args, &mut index)?),
             "--report" => report = Some(take(args, &mut index)?),
             "--writer-state" => writer_state = Some(take(args, &mut index)?),
+            "--exclude-host" => excluded.push(take(args, &mut index)?),
             "--hosts" => {
                 only = take(args, &mut index)?
                     .split(',')
@@ -275,6 +277,9 @@ pub(super) fn run(args: &[String]) -> super::Result<()> {
     }
     if command.is_empty() && writer_state.is_none() {
         return Err("--dispatch needs a command after --".into());
+    }
+    if !excluded.is_empty() && writer_state.is_none() {
+        return Err("--exclude-host requires --writer-state".into());
     }
     let registry = HostRegistry::load(Path::new(
         &registry.ok_or("--dispatch needs --registry FILE")?,
@@ -303,7 +308,7 @@ pub(super) fn run(args: &[String]) -> super::Result<()> {
         writer_state: writer_state.map(Into::into),
     };
     if fleet.writer_state.is_some() {
-        let decision = place_writer(&fleet, &hosts, &fleet.local);
+        let decision = place_writer(&fleet, &hosts, &fleet.local, &excluded)?;
         println!(
             "{}",
             serde_json::to_string(&decision).map_err(|error| error.to_string())?
