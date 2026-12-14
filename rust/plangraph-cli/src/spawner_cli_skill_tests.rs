@@ -38,3 +38,31 @@ fn project_skills_use_the_spawner_cli() {
         }
     }
 }
+
+/// Keep the writer and landing workflows attached to the shared test-selection rule.
+#[test]
+fn writer_and_landing_skills_link_to_test_coverage() {
+    let skills = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills");
+    let entry = "test-coverage/SKILL.md";
+    let workflows = [
+        ("batch-writer/SKILL.md", ".."),
+        ("implement/SKILL.md", ".."),
+        ("attended-implementer/SKILL.md", ".."),
+        (
+            "attended-implementer/references/operating-model.md",
+            "../..",
+        ),
+    ];
+    let missing: Vec<_> = workflows
+        .into_iter()
+        .filter_map(|(path, parent)| {
+            let source = fs::read_to_string(skills.join(path)).unwrap();
+            let link = format!("]({parent}/{entry})");
+            (!source.contains(&link)).then_some(path)
+        })
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "missing test-coverage links: {missing:?}"
+    );
+}

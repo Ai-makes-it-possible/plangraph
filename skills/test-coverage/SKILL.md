@@ -7,7 +7,7 @@ description: Select affected tests and improve coverage with comparable evidence
 
 ## Choose the smallest informative run
 
-1. When a check, CI job, or review names failures, run only the named failing tests
+1. When a brief, check, CI job, or review names failures, run only the named failing tests
    first. Record the exact invocation and failure cause. Fix and rerun that selection
    until green, then run the affected suite once.
 2. For any change, select changed tests and tests that can reach the changed behavior.

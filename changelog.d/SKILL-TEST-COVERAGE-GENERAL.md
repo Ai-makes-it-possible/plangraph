@@ -1,1 +1,2 @@
 - Added the general `test-coverage` skill for affected-test selection, comparable coverage reports, and targeted timing and mutation checks in Rust and Python.
+- Linked the piecewise writer and attended landing workflows to the shared failing-tests-first rule and added a Rust check for the links.

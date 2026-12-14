@@ -157,8 +157,8 @@ After a landing, main is merged into alpha and `beta` is cut anew. While the bat
   5. A batch that still fails after two fix rounds or 30 minutes is taken out by a revert on alpha; its items reopen
      and the batches after it stay. A later repair restores the change explicitly: git remembers the reverted merge.
   6. Reviews and small tests run on the batch's own change; the full test run only on beta.
-     Every fix round, of a batch or of a train, runs the tests that failed last first and only those until they are
-     green, then the full selection once (owner, 2026-12-12). A brief for a red names the failing test ids and the
+     Use [test-coverage](../../test-coverage/SKILL.md) for batch and train fix rounds.
+     A brief for a red names the failing test ids and the
      command that runs just them; one writer per cause, not one writer for every red at once.
   6a. Beta is cut and published by the land driver (`plangraph land-train`), never by hand. A red train lands its
      green part: the batches the failing tests do not touch go on, the red batch goes back to one writer with its
