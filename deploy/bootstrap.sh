@@ -318,19 +318,9 @@ install_worktree_sweep() {
 install_worktree_sweep
 
 # Omnigraph: site config, cache client, session environment, health verification.
-if [[ "$DRY_RUN" -eq 1 ]]; then
-  echo "Omnigraph dry-run: read site config; cache client; install session environment; verify health"
-else
-  "$PYTHON_CMD" "$SCRIPT_DIR/omnigraph_step.py" --dry-run "$DRY_RUN" || echo "Omnigraph skipped: helper unavailable"
-fi
-
-if [[ "$OSTYPE" == linux* ]]; then
-  if [[ "$DRY_RUN" -eq 1 ]]; then
-    echo "[DRY-RUN] Omnigraph copy: would install og-memory-copy.timer for a configured host"
-  elif [[ -r "$HOME/.config/plangraph/og-memory.env" ]]; then
-    plangraph land-train deploy-host --op install --unit og-memory-copy.timer --repo "$SCRIPT_DIR/.." --rev HEAD ||
-      echo "Omnigraph copy: timer installation failed" >&2
-  fi
+"$PYTHON_CMD" "$SCRIPT_DIR/omnigraph_step.py" --dry-run "$DRY_RUN" || echo "Omnigraph skipped: helper unavailable"
+if command -v plangraph >/dev/null; then
+  plangraph bootstrap-memory-copy "$SCRIPT_DIR/.." --dry-run "$DRY_RUN" || echo "Omnigraph copy: setup unavailable" >&2
 fi
 
 echo "Plangraph bootstrap completed successfully."

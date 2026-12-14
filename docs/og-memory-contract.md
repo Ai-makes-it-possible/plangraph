@@ -329,8 +329,8 @@ node MemorySavedState {
 
 On Linux hosts with `OG_MEMORY_BASE_URL` and `OG_MEMORY_TOKEN_FILE` configured in
 `~/.config/plangraph/og-memory.env`, bootstrap installs `og-memory-copy.timer`
-through the deploy manifest. The timer runs `og-memory snapshot-pull` every
-fifteen minutes.
+through the deploy manifest via `plangraph bootstrap-memory-copy`. The timer
+runs `og-memory snapshot-pull` every fifteen minutes.
 The pull sends `POST changes/baseline` relative to the `plangraph` graph URL
 using Omnigraph HTTP 0.13. The configured bearer needs the graph's export grant.
 The response streams records at a single commit and ends with its commit ID.
