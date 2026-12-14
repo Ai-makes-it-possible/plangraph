@@ -1,0 +1,1 @@
+- Preview the WSL cache guard installation, including its root executable, system units and memory floor, before activating the disk hygiene rollout.

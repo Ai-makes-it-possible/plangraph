@@ -266,7 +266,7 @@ the authorized installer to build and republish the expected files. For live
 evidence, also record the configured unit and run the deployment smoke check.
 
 
-On disk-hygiene workers, run `host-sync --install-env disk-hygiene` to create
+On disk-hygiene workers, run `plangraph host-sync --install-env disk-hygiene` to create
 `~/.config/plangraph/disk-hygiene-service.env` with the checkout at
 `~/code/plangraph`, its `.claude/worktrees` directory and
 `~/.config/plangraph/pins.json`. The pins producer must publish that file
@@ -280,13 +280,20 @@ disk-specific files. Configure `PLANGRAPH_BUILD_MOUNTS` in the per-worker
 See [disk admission and build mounts](../../docs/operations/spawner-disk-admission.md)
 for filesystem requirements and rollout checks.
 
-On the WSL worker, an operator installs the trusted release artifact at
-`/usr/local/bin/pg-spawnd` with `install -o root -g root -m 0755`, then runs
-`host-sync --install-wsl-guard POLICY HOST` as root. The installer checks
-that executable and writes the system units and the memory floor if the
-floor file is absent. The policy's default floor is 20480 MiB. Include
-retirement of the temporary WSL cache timer after replacement verification
-and check for overlap with existing disk cleanup timers in the deploy ask.
+On the WSL worker, preview the system install with
+`plangraph host-sync --install-wsl-guard POLICY HOST --dry-run`. The plan
+lists the unit and environment paths and reports whether the root executable
+is ready. From the account that installed the release, an operator runs
+`sudo install -o root -g root -m 0755 "$HOME/.local/bin/pg-spawnd" /usr/local/bin/pg-spawnd`,
+then runs
+`sudo "$HOME/.local/bin/plangraph" host-sync --install-wsl-guard POLICY HOST`. The installer
+checks the executable, installs the units and writes the memory floor if its
+file is absent. The policy's default floor is 20480 MiB.
+
+After verifying the new system timer, retire the temporary user timer in the
+same deploy with `systemctl --user disable --now plangraph-ws-cache-guard.timer`
+on the host where it ran. Check `plangraph-disk-clean.timer` for overlapping
+cleanup roots before enabling the disk hygiene timer.
 
 
 On the keeper host, include `--with-keeper-backup` in the release install and
