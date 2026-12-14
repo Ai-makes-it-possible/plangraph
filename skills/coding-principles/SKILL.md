@@ -27,6 +27,9 @@ then refactor. Defers to `superpowers:test-driven-development` when present.
 - Red → Green → Refactor, one behavior at a time; a bug fix starts with a test that reproduces it.
   Never write implementation before a test demands it.
 
+Use [test-coverage](../test-coverage/SKILL.md) when choosing which tests to run or
+using coverage evidence to find the next behavior to exercise.
+
 ## Principle 3 — Single Responsibility
 
 Each module, file, function, and skill does one thing and has one reason to change.
