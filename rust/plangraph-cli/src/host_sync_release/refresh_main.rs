@@ -31,10 +31,16 @@ pub(super) fn verify_current(repo: &Path, expected: &str) -> io::Result<()> {
 
 /// Retry a failed fetch unless a concurrent fetch advanced the exact ref we need.
 pub(super) fn fetch_main(repo: &Path) -> io::Result<String> {
+    fetch_main_with(|args| git(repo, args))
+}
+
+/// Fetch the main tip with the Git client that owns the checkout.
+pub(super) fn fetch_main_with(git: impl Fn(&[&str]) -> io::Result<String>) -> io::Result<String> {
+    let main_tip = || git(&["rev-parse", "--verify", MAIN]);
     for attempt in 1..=FETCH_ATTEMPTS {
-        let before = main_tip(repo).ok();
-        match git(repo, &["fetch", "--no-tags", "origin", REFSPEC]) {
-            Ok(_) => return main_tip(repo),
+        let before = main_tip().ok();
+        match git(&["fetch", "--no-tags", "origin", REFSPEC]) {
+            Ok(_) => return main_tip(),
             Err(error) => {
                 let detail = error.to_string();
                 let lost_lock = detail.lines().any(|line| {
@@ -43,7 +49,7 @@ pub(super) fn fetch_main(repo: &Path) -> io::Result<String> {
                         && line.contains(" but expected ")
                 });
                 if lost_lock {
-                    let advanced = main_tip(repo)
+                    let advanced = main_tip()
                         .ok()
                         .filter(|after| before.as_deref() != Some(after.as_str()));
                     if let Some(tip) = advanced {

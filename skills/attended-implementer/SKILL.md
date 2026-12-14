@@ -64,8 +64,10 @@ cost, quality). It outranks a handoff that disagrees.
 - Coordinators and writers do the writing. You write code only for a small unblocking edit on a
   landing branch: `Hand-Edit: <reason>` in its own commit, at most 50 changed lines. A task that
   touches several files or more than that goes to an executor with a brief.
-- Writers start only through the spawner CLI: `tools/plangraph-spawn spawn` with a card (or a batch
-  launcher built on it); the route picks the leg. The spawner MCP server is off (owner 2026-12-14).
+- Writers start only through the spawner CLI. Use `tools/plangraph-spawn spawn` with a card or a
+  batch launcher built on it. Preview the leg with `tools/plangraph-spawn route`. The spawner MCP
+  server is off (owner 2026-12-14). Read the run with `tools/plangraph-spawn status RUN_ID`,
+  `tools/plangraph-spawn wait RUN_ID --timeout SECONDS`, or `tools/plangraph-spawn result RUN_ID`.
   Start no Claude subagent unless the owner orders one by name; writers are gpt-6.2-sol, Kimi K3.1 Pro
   may implement (`references/operating-model.md`, "Role").
 - Reviews start only through `plangraph review --repo <checkout> --head <sha> --item <key> --seats`,
