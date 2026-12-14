@@ -107,6 +107,7 @@ pub fn sweep_finished_runs_in(
             if now.duration_since(newest).unwrap_or_default() <= IDLE {
                 return Ok(None);
             }
+            verify_restore_objects(&repo, &registration.head, end)?;
             if inventory(end)?.blocks(&worktree) || Instant::now() >= end {
                 return Err(io::Error::other(
                     "process inventory or cleanup budget protects run",
@@ -176,6 +177,26 @@ fn verify_published_head(repo: &Path, head: &str) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Verify object bytes for the published checkout within the remaining hygiene budget.
+fn verify_restore_objects(repo: &Path, head: &str, end: Instant) -> io::Result<()> {
+    crate::host_command::output_before(
+        crate::workspace_resolver::git_command(repo).args([
+            "--no-replace-objects",
+            "fsck",
+            "--full",
+            "--no-reflogs",
+            "--no-dangling",
+            "--no-progress",
+            "--",
+            head,
+        ]),
+        Duration::from_secs(30),
+        Some(end),
+    )
+    .map(drop)
+    .map_err(|error| io::Error::other(format!("run restore integrity unavailable: {error}")))
 }
 
 /// Read the terminal run and its recorded checkout and repository identity.

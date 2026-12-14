@@ -497,3 +497,7 @@ the candidate.
 Profile-based admission applies each drive's configured byte floor. An
 explicit `PLANGRAPH_DISK_MIN_FREE_PERCENT` adds a percentage floor. The
 implicit 10% threshold applies to legacy mount lists.
+
+Scheduled run cleanup verifies the local Git object database before removing
+a linked checkout. It retains the checkout if Git cannot confirm integrity
+within the remaining cleanup budget.

@@ -287,3 +287,34 @@ fn scheduled_run_reaper_removes_a_managed_checkout_and_counts_its_device() {
     let log = fs::read_to_string(state.join("cleanup.ndjson")).unwrap();
     assert!(log.contains("finished-run-worktree"));
 }
+
+#[test]
+fn scheduled_run_reaper_preserves_a_checkout_with_corrupt_restore_objects() {
+    let (tmp, repo, _) = fixture();
+    let state = tmp.path().join("state");
+    let tree = run_checkout(&repo, &state, "run-corrupt");
+    let pins = tmp.path().join("pins.json");
+    fs::write(&pins, "[]").unwrap();
+    let oid = pg_worker_core::git::git(&repo, &["rev-parse", "HEAD:.gitignore"]).unwrap();
+    let object = repo.join(".git/objects").join(&oid[..2]).join(&oid[2..]);
+    fs::remove_file(&object).unwrap();
+    fs::write(object, "invalid object bytes").unwrap();
+    let report = pg_worker_core::disk_hygiene::sweep_finished_runs(
+        &state,
+        &pins,
+        SystemTime::now(),
+        std::time::Instant::now() + Duration::from_secs(120),
+        true,
+        |_| Ok(Default::default()),
+    )
+    .unwrap();
+    assert!(tree.is_dir(), "{report:?}");
+    assert!(report.actions.is_empty(), "{report:?}");
+    assert!(
+        report
+            .skipped
+            .iter()
+            .any(|line| line.contains("restore integrity")),
+        "{report:?}"
+    );
+}
