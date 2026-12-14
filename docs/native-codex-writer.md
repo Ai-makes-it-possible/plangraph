@@ -406,6 +406,10 @@ diffs, including when a writer restarts with open findings.
 runs the same completed-head checks used by native writers. It emits a JSON
 diagnostic and can persist it with `--record FILE`. An optional `--words FILE`
 selects the private scrub vocabulary.
+Changelog and docs-map admission uses the admitted base and the completed
+head for the write set. A mapping retired on the default branch still applies
+if the admitted merge base carries it. A new item fragment in the mapped
+documentation area satisfies the reference-document requirement.
 
 Fast checks select affected Python files, named Rust integration targets, and unit
 tests. Unit support is matched by include path. Shared configuration can request

@@ -87,3 +87,66 @@ fn head_gate_cli_writes_record_and_returns_nonzero() {
     assert_eq!(diagnostic["head"], head);
     assert_eq!(diagnostic["ok"], false);
 }
+
+/// The admitted base retains docs obligations even when the default ref has advanced.
+#[test]
+fn head_gate_checks_stale_docs_map_at_the_admitted_base() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    let write = |path, contents| std::fs::write(cwd.join(path), contents).unwrap();
+    git(cwd, &["init", "-q"]);
+    write(".docs-map", "source.txt -> docs/SPAWNER.md\n");
+    git(cwd, &["add", "."]);
+    git(cwd, &["commit", "-qm", "admitted base"]);
+    let base = git(cwd, &["rev-parse", "HEAD"]);
+    write(".docs-map", "# retired rule\n");
+    git(cwd, &["commit", "-qam", "retire rule"]);
+    git(cwd, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    write("source.txt", "changed\n");
+    git(cwd, &["add", "source.txt"]);
+    git(
+        cwd,
+        &["commit", "-qm", "change\n\nChangelog: skip (fixture)"],
+    );
+
+    std::fs::create_dir(cwd.join("tools")).unwrap();
+    write(
+        "tools/check_changelog_docs.py",
+        include_str!("../../../tools/check_changelog_docs.py"),
+    );
+    let check = || {
+        run_with(
+            &Gate {
+                cwd,
+                base: &base,
+                head: &git(cwd, &["rev-parse", "HEAD"]),
+                keys: &[],
+                words: None,
+            },
+            |program| {
+                if matches!(program, "python3" | "python") {
+                    let mut command = crate::test_python::command();
+                    command.env_remove("CHANGELOG_BASE").env(
+                        "PYTHONPATH",
+                        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools"),
+                    );
+                    command
+                } else {
+                    Command::new(program)
+                }
+            },
+            |_| Ok(None),
+        )
+    };
+    let error = check().unwrap_err();
+    assert!(
+        error.contains("source.txt") && error.contains("docs/SPAWNER.md"),
+        "{error}"
+    );
+
+    std::fs::create_dir_all(cwd.join("docs/spawner")).unwrap();
+    write("docs/spawner/FIXTURE.md", "document the change\n");
+    git(cwd, &["add", "docs"]);
+    git(cwd, &["commit", "-qm", "document"]);
+    assert!(check().is_ok());
+}
