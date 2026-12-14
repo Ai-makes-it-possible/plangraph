@@ -255,3 +255,4 @@ rust/worker-core/src/redact_token_tests.rs -> docs/plan/rtp1-live-run.md
 rust/worker-core/src/bin/pg-pilot-preflight.rs -> docs/plan/rtp1-live-run.md
 rust/worker-core/src/bin/pilot_preflight/** -> docs/plan/rtp1-live-run.md
 rust/worker-core/tests/pilot_preflight.rs -> docs/plan/rtp1-live-run.md
+rust/worker-core/tests/pilot_preflight.rs -> docs/setup.md

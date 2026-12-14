@@ -164,3 +164,81 @@ fn test_secret_absent_every_subcommand() {
     }
     assert_eq!(lines.next(), None);
 }
+
+/// Check the named refusal of a preflight input.
+fn refusal_guard(output: &Output, key: &str) -> Result<(), &'static str> {
+    if output.status.code() != Some(2) {
+        return Err("expected refusal exit code 2");
+    }
+    let expected = format!("REFUSE {key} ");
+    if !String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .any(|line| line.starts_with(&expected))
+    {
+        return Err("expected setting refusal missing");
+    }
+    Ok(())
+}
+
+/// Malformed build IDs and unreadable allowlists must actually return a refusal.
+#[test]
+fn test_refusal_vectors_reject_success_exit() {
+    use std::os::unix::process::ExitStatusExt;
+    let root = tempfile::tempdir_in("/tmp").unwrap();
+    let allow = root.path().join("cards.allow");
+    fs::write(&allow, [255]).unwrap();
+    for (key, value) in [
+        ("PG_BUILD_ID", std::ffi::OsStr::new("bad build")),
+        ("PG_CARD_ALLOWLIST", allow.as_os_str()),
+    ] {
+        let mut output = Command::new(env!("CARGO_BIN_EXE_pg-pilot-preflight"))
+            .env_clear()
+            .env(key, value)
+            .arg("preflight")
+            .output()
+            .unwrap();
+        assert_eq!(refusal_guard(&output, key), Ok(()));
+        output.status = std::process::ExitStatus::from_raw(0);
+        assert_eq!(
+            refusal_guard(&output, key),
+            Err("expected refusal exit code 2")
+        );
+    }
+}
+
+/// A setup error or another setting's refusal cannot satisfy the selected vector.
+#[test]
+fn test_refusal_meta_test_rejects_unrelated_assertion() {
+    use std::os::unix::process::ExitStatusExt;
+    let output = Output {
+        status: std::process::ExitStatus::from_raw(2 << 8),
+        stdout: b"REFUSE setup unrelated setup failure\n".to_vec(),
+        stderr: Vec::new(),
+    };
+    for key in ["PG_BUILD_ID", "PG_CARD_ALLOWLIST"] {
+        assert_eq!(
+            refusal_guard(&output, key),
+            Err("expected setting refusal missing")
+        );
+    }
+}
+
+const HARD_LINK_SENTENCE: &str =
+    "Setup reports `REFUSE setup-repo publishing the allowlist requires hard links` when the filesystem cannot publish the allowlist.";
+
+/// Require the complete hard-link refusal in the host setup guide.
+fn has_hard_link_refusal(doc: &str) -> bool {
+    doc.lines().any(|line| line == HARD_LINK_SENTENCE)
+}
+
+/// The guide must name the exact command refusal, even when it still mentions hard links elsewhere.
+#[test]
+fn test_setup_hardlink_requirement_documented() {
+    let docs = include_str!("../../../docs/setup.md");
+    assert!(
+        has_hard_link_refusal(docs),
+        "document the hard-link refusal"
+    );
+    let without_refusal = docs.replace(HARD_LINK_SENTENCE, "Setup uses hard links.");
+    assert!(!has_hard_link_refusal(&without_refusal));
+}

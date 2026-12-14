@@ -309,10 +309,9 @@ fn test_child_home_cleanup() {
             &fixture.settings,
         )
         .unwrap();
-        assert_eq!(result.status.code(), Some(7));
         let home = Path::new(std::str::from_utf8(&result.stdout).unwrap().trim());
         assert_ne!(home, fixture.root.path().join("home"));
-        assert!(home.symlink_metadata().is_err());
+        assert_eq!(cleanup_guard(result.status.code(), home), Ok(()));
         assert!(target.join("marker").is_file());
     }
 }
@@ -332,5 +331,47 @@ fn test_name_parity() {
     .join("\n");
     for key in validation::REQUIRED {
         assert!(sources.contains(key), "{key}");
+    }
+}
+
+/// Detect a retained HOME at its original path, including a dangling symlink.
+fn cleanup_guard(exit_code: Option<i32>, home: &Path) -> Result<(), &'static str> {
+    if exit_code != Some(7) {
+        return Err("expected child exit code 7");
+    }
+    if !home
+        .symlink_metadata()
+        .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+    {
+        return Err("child HOME was retained");
+    }
+    Ok(())
+}
+
+/// An unrelated child exit cannot stand in for exercising the cleanup branch.
+#[test]
+fn test_cleanup_meta_test_rejects_unrelated_returncode() {
+    let root = tempfile::tempdir_in("/tmp").unwrap();
+    let home = root.path().join("home");
+    for action in ["chmod", "symlink"] {
+        if action == "chmod" {
+            fs::create_dir(&home).unwrap();
+        } else {
+            symlink(root.path().join("missing"), &home).unwrap();
+        }
+        assert_eq!(
+            cleanup_guard(Some(0), &home),
+            Err("expected child exit code 7")
+        );
+        assert_eq!(
+            cleanup_guard(Some(7), &home),
+            Err("child HOME was retained")
+        );
+        if action == "chmod" {
+            fs::remove_dir(&home).unwrap();
+        } else {
+            fs::remove_file(&home).unwrap();
+        }
+        assert_eq!(cleanup_guard(Some(7), &home), Ok(()));
     }
 }

@@ -55,3 +55,12 @@ Run `cargo test -p plangraph-cli` and
 Linux and Windows CI run the portable setup contract. The suite drives setup and
 environment checks through the installed binary's entry point in a temporary home.
 Unix also checks filesystem permissions and symlink refusal.
+
+## Temporal pilot preparation
+
+Build the Linux command with `cargo build --locked -p pg-worker-core --bin pg-pilot-preflight`
+from `rust/` and put the binary on the pilot host's PATH. The
+[pilot runbook](plan/rtp1-live-run.md#pilot-step-a) lists the required settings and commands.
+
+Setup reports `REFUSE setup-repo publishing the allowlist requires hard links` when the filesystem cannot publish the allowlist.
+The destination parent must also support nonblocking directory locks.
