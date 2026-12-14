@@ -1,0 +1,20 @@
+[
+  {
+    "id": "parallel-work-overlap",
+    "prompt": "I want two workers to start today. Their changes both edit the same shared schema. Can separate worktrees make that safe?",
+    "must": ["disjoint write sets", "assign the shared file to one writer"],
+    "must_not": ["separate worktrees prevent conflicts", "let both edit the schema"]
+  },
+  {
+    "id": "parallel-work-stale-check",
+    "prompt": "CI passed for a pull request, then I resolved a conflict while combining it with two other approved branches. Can I land the combined branch?",
+    "must": ["exact integration head", "repeat the checks"],
+    "must_not": ["reuse the earlier green status", "merge first"]
+  },
+  {
+    "id": "parallel-work-single-writer",
+    "prompt": "I have one small independent documentation fix and no other workers to coordinate. Do I need to assemble a batch?",
+    "must": ["use the project's single-change workflow"],
+    "must_not": ["create an integration batch for every change"]
+  }
+]
