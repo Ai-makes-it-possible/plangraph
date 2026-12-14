@@ -281,6 +281,7 @@ impl HostEntry {
 }
 
 mod validate;
+pub(crate) use validate::valid_id;
 
 #[cfg(test)]
 pub(crate) use validate::canonicalize_prefix;

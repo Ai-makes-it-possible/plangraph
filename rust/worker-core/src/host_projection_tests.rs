@@ -1,0 +1,125 @@
+use super::*;
+use serde_json::json;
+
+fn registry() -> Value {
+    json!({
+        "self": "coordinator",
+        "hosts": [
+            {
+                "id": "local", "aliases": ["COORDINATOR"], "transport": "local",
+                "repos": {"plangraph": {"root": "/srv/local"}, "other": {"root": "/srv/other"}}
+            },
+            {
+                "id": "worker", "transport": "ssh", "os": "linux",
+                "ssh_target": "remote@example.invalid", "wsl_distro": "Ubuntu",
+                "env": {"PATH": "/usr/bin", "PLANGRAPH_WORK_MOUNTS": "one:two"},
+                "roles": ["review"], "state_dir": "/srv/state",
+                "repos": {"plangraph": {"root": "/srv/tree/"}, "other": {"root": "/srv/other"}},
+                "caps": {"mem_floor_mb": 6144}
+            },
+            {
+                "id": "windows", "transport": "ssh", "os": "windows",
+                "repos": {"plangraph": {"root": "C:\\fleet\\current"}}
+            }
+        ]
+    })
+}
+
+#[test]
+fn routes_preserve_transport_fields_and_public_repositories() {
+    let mut registry = registry();
+    let result = generate(&registry).unwrap();
+    assert_eq!(
+        result[PS]["hosts"],
+        json!([
+            {
+                "name": "worker", "target": "remote@example.invalid", "src": "/srv/tree/src",
+                "wsl_distro": "Ubuntu", "env": {"PATH": "/usr/bin"}, "state_dir": "/srv/state"
+            },
+            {"name": "windows", "target": "windows", "win_src": "C:\\fleet\\current/src"}
+        ])
+    );
+    let overflow = &result[OVERFLOW];
+    assert_eq!(
+        overflow["public_repo_ids"],
+        json!({"plangraph": "/srv/local"})
+    );
+    assert_eq!(overflow["public_repos"], json!(["/srv/local"]));
+    assert_eq!(
+        overflow["hosts"]["worker"],
+        json!({
+            "ssh": "remote@example.invalid", "repo": "/srv/tree/", "spawner_src": "/srv/tree/src",
+            "floor_mb": 6144, "wsl_distro": "Ubuntu", "env": {"PATH": "/usr/bin"},
+            "roles": ["review"], "state_dir": "/srv/state", "placement_fallback": false,
+            "repos": {"plangraph": "/srv/tree/"}, "session_unit": null, "registry": true,
+            "remote_placement": false, "work_mounts": ["one", "two"]
+        })
+    );
+    assert!(overflow["hosts"].get("windows").is_none());
+
+    registry["public_repos"] = json!([]);
+    assert_eq!(
+        generate(&registry).unwrap()[OVERFLOW]["public_repos"],
+        json!([])
+    );
+    registry["public_repos"] = json!(["other"]);
+    registry["hosts"][1]["remote_placement"] = json!(true);
+    let result = generate(&registry).unwrap();
+    let overflow = &result[OVERFLOW];
+    assert_eq!(overflow["public_repo_ids"], json!({"other": "/srv/other"}));
+    assert_eq!(
+        overflow["hosts"]["worker"]["repos"],
+        json!({"other": "/srv/other"})
+    );
+    assert_eq!(overflow["hosts"]["worker"]["remote_placement"], json!(true));
+    registry["hosts"][1]["remote_placement"] = json!("yes");
+    assert_eq!(
+        generate(&registry).unwrap()[OVERFLOW]["hosts"]["worker"]["remote_placement"],
+        json!(false)
+    );
+}
+
+#[test]
+fn check_and_write_share_projection_and_refuse_invalid_fields_before_writing() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut registry = registry();
+    assert_eq!(
+        sync(&registry, directory.path(), false).unwrap(),
+        [PS, OVERFLOW]
+    );
+    assert!(!directory.path().join(PS).exists());
+    assert_eq!(
+        sync(&registry, directory.path(), true).unwrap(),
+        [PS, OVERFLOW]
+    );
+    assert!(sync(&registry, directory.path(), false).unwrap().is_empty());
+    let ps = directory.path().join(PS);
+    fs::write(
+        &ps,
+        r#"{"hosts":[{"name":"worker","win_src":"C:/old/src"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(sync(&registry, directory.path(), true).unwrap(), [PS]);
+    let original = fs::read(&ps).unwrap();
+
+    registry["hosts"][1]["id"] = json!("a.b");
+    let error = sync(&registry, directory.path(), true)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("hosts[1].id") && error.contains("a.b"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&ps).unwrap(), original);
+    registry["hosts"][1]["id"] = json!("worker");
+    registry["hosts"][1]["repos"]["plangraph"]["root"] = json!("bad\npath");
+    let error = sync(&registry, directory.path(), true)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("hosts[1].repos.plangraph.root") && error.contains(r"bad\npath"),
+        "{error}"
+    );
+    assert_eq!(error.lines().count(), 1);
+    assert_eq!(fs::read(&ps).unwrap(), original);
+}
