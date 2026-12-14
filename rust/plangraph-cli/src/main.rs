@@ -160,6 +160,10 @@ fn run() -> i32 {
     if args.first().is_some_and(|s| s == "codex-host-readiness") {
         return plangraph_cli::codex_readiness::run(&args[1..]);
     }
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    if args.first().is_some_and(|s| s == "orphan-keepalives") {
+        return pg_worker_core::orphan_keepalives::cli(&args[1..]);
+    }
     if let [command, repo] = args.as_slice() {
         if command == "base-fresh" {
             return base_fresh::run(repo);
