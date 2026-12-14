@@ -542,3 +542,7 @@ For a native Windows work root, prepare `plangraph/worktrees` on each
 eligible fixed drive. The resolver checks that the volume is writable and
 the checkout root stays on that drive. `plangraph work-root` prints a path
 in the native spelling accepted by Git.
+
+The PR conflict probe uses the shared cleanup policy before creating a
+disposable checkout. Its checkout removal is recorded in the cleanup
+journal. A refused cleanup retains the registered checkout.

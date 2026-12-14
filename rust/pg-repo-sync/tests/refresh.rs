@@ -101,9 +101,11 @@ esac"#,
         &repo.join(".git/hooks/pre-merge-commit"),
         "echo merge >> \"$FIXTURE/merges\"",
     );
+    let state = root.join("state");
     let invoke = || {
         Command::new(env!("CARGO_BIN_EXE_pg-repo-sync"))
             .env("HOME", root)
+            .env("PLANGRAPH_SPAWN_STATE", &state)
             .env("XDG_CONFIG_HOME", root.join(".config"))
             .args([
                 "refresh-prs",
@@ -147,6 +149,17 @@ esac"#,
             .count(),
         1
     );
+
+    let journal = fs::read_to_string(state.join("cleanup.ndjson")).unwrap();
+    let completed: Vec<_> = journal
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|row| row["event"] == "removed")
+        .collect();
+    assert_eq!(completed.len(), 2);
+    assert!(completed
+        .iter()
+        .all(|row| row["rule"] == "pr-refresh-checkout" && row["repo"] == repo.to_str().unwrap()));
 
     // Without the conflicting PR a sweep succeeds.
     fs::write(&prs, format!(r#"[{{"number":1,"headRefName":"union","headRefOid":"{union}","isCrossRepository":false}}]"#)).unwrap();
@@ -205,4 +218,13 @@ esac"#,
             .count(),
         1
     );
+    let config = root.join(".config/plangraph");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("protected-projects.json"), r#"["repo"]"#).unwrap();
+    let before = fs::read(state.join("cleanup.ndjson")).unwrap();
+    assert_eq!(invoke().status.code(), Some(1));
+    assert_eq!(fs::read(state.join("cleanup.ndjson")).unwrap(), before);
+    assert!(fs::read_to_string(root.join("alerts"))
+        .unwrap()
+        .contains("protected project"));
 }
