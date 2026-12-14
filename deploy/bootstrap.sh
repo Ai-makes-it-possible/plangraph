@@ -319,8 +319,6 @@ install_worktree_sweep
 
 # Omnigraph: site config, cache client, session environment, health verification.
 "$PYTHON_CMD" "$SCRIPT_DIR/omnigraph_step.py" --dry-run "$DRY_RUN" || echo "Omnigraph skipped: helper unavailable"
-if command -v plangraph >/dev/null; then
-  plangraph bootstrap-memory-copy "$SCRIPT_DIR/.." --dry-run "$DRY_RUN" || echo "Omnigraph copy: setup unavailable" >&2
-fi
+command -v plangraph >/dev/null && plangraph bootstrap-memory-copy "$SCRIPT_DIR/.." --dry-run "$DRY_RUN" || :
 
 echo "Plangraph bootstrap completed successfully."
