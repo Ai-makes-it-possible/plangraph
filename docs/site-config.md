@@ -163,3 +163,8 @@ jail against the checked head. `writer_home` identifies a dedicated Codex
 directory with the approved provider's credentials and settings. Configure the
 same profile on the dispatch and target hosts. The target refuses a lab request
 when its local profile is disabled.
+
+When the destination host profile has worktree drives, `host-run` uses
+`plangraph work-root` on that host. The disposable checkout lives in the
+project's `runs` directory. The `work_dir` setting applies to hosts without
+a worktree drive profile.

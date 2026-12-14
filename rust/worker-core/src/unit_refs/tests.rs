@@ -205,3 +205,26 @@ fn percent_percent_before_h_is_a_literal_percent_not_the_home_specifier() {
     let refs = refs_of("[Service]\nExecStart=%h/code/run %%%h/x\n");
     assert!(exact(&refs, "/h/code/run"), "{refs:?}");
 }
+
+#[test]
+fn the_managed_layout_reports_a_missing_checkout_inside_an_existing_project() {
+    let fixture = tempfile::tempdir().unwrap();
+    let project = fixture.path().join("plangraph/worktrees/fixture");
+    for kind in ["runs", "clones", "trains", "review"] {
+        fs::create_dir_all(project.join(kind).join("present")).unwrap();
+        let present = UnitRef {
+            unit: "present.service".into(),
+            path: project.join(kind).join("present/start"),
+            exact: true,
+        };
+        let missing = UnitRef {
+            unit: "missing.service".into(),
+            path: project.join(kind).join("missing/start"),
+            exact: true,
+        };
+        assert_eq!(
+            missing_worktree_refs(&[present, missing.clone()]),
+            [missing]
+        );
+    }
+}

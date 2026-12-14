@@ -8,14 +8,12 @@
 use super::config::{expand, SiteConfig};
 
 mod script;
-use pg_worker_core::host_profile::{
-    home_form, Drive,
-    DriveRole::{Build, Worktree},
-};
+use pg_worker_core::host_profile::{home_form, Drive, DriveRole::Build, HostProfile};
 use pg_worker_core::hosts::{HostEntry, HostRegistry, Transport};
 use pg_worker_core::run::record::new_run_id;
 use pg_worker_core::{cargo_cache, cargo_pool, host_command};
 pub use script::{script, sh_quote, Plan};
+use script::{script_with_work_root, ManagedRoot};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -287,25 +285,27 @@ pub fn run(home: &Path, cfg: &SiteConfig, req: &Request) -> Result<Outcome, Stri
         }
         // Each role takes the profile's rule over the drives as they measure on that host now.
         let free = |drive: &Drive| remote_free_gb(&prefix, &drive.path);
-        for (role, tail) in [(Build, "plangraph/cargo-target"), (Worktree, "plangraph")] {
-            if profile.drives_for(role).is_empty() {
-                continue;
-            }
-            let cursor = next_cursor(home, &host.id, role.name());
-            let drive = profile.pick(role, cursor, &free).ok_or_else(|| {
-                format!(
-                    "host profile: no {} drive with room on {}",
-                    role.name(),
-                    host.id
-                )
-            })?;
-            let dir = format!("{}/{tail}", home_form(drive.path.trim_end_matches('/')));
-            match role {
-                Build => effective.target_dir = dir,
-                _ => effective.work_dir = dir,
-            }
+        if !profile.drives_for(Build).is_empty() {
+            let cursor = next_cursor(home, &host.id, Build.name());
+            let drive = profile
+                .pick(Build, cursor, &free)
+                .ok_or_else(|| format!("host profile: no build drive with room on {}", host.id))?;
+            effective.target_dir = format!(
+                "{}/plangraph/cargo-target",
+                home_form(drive.path.trim_end_matches('/'))
+            );
         }
     }
+    let env = profile
+        .as_ref()
+        .map(|profile| profile.env("$HOME", 0, &|_| None));
+    let project = origin
+        .as_deref()
+        .and_then(HostProfile::repo_of_origin)
+        .unwrap_or(&cfg.host_run.repo);
+    let managed = env
+        .as_ref()
+        .and_then(|env| ManagedRoot::from_env(project, env));
     let head = git(&req.checkout, &["rev-parse", "HEAD"])?;
     if !head.status.success() {
         return Err("checkout has no HEAD commit".into());
@@ -358,7 +358,7 @@ pub fn run(home: &Path, cfg: &SiteConfig, req: &Request) -> Result<Outcome, Stri
             text += &format!("export {key}={}\n", sh_quote(&value));
         }
     }
-    text += &script(
+    text += &script_with_work_root(
         &effective,
         &Plan {
             root: &root,
@@ -368,6 +368,7 @@ pub fn run(home: &Path, cfg: &SiteConfig, req: &Request) -> Result<Outcome, Stri
             commands: &req.commands,
             full_output: req.full_output,
         },
+        managed,
     )?;
     if text.contains('\0') {
         return Err("host-run script contains a NUL byte".into());
