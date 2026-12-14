@@ -13,8 +13,14 @@ use std::{
 
 mod disposable;
 pub use disposable::Disposable;
+mod reap;
+pub use reap::{project_usage, reap_disposable};
 mod store;
 pub use store::Registry;
+#[cfg(windows)]
+mod windows_acl;
+#[cfg(windows)]
+pub use windows_acl::restore_managed_cache_acl;
 #[cfg(test)]
 #[path = "work_copies_tests.rs"]
 mod tests;
@@ -38,6 +44,8 @@ pub struct WorkCopy {
     pub run_id: Option<String>,
     pub item_keys: Vec<String>,
     pub head: Option<String>,
+    #[serde(default)]
+    pub creation_head: Option<String>,
     pub state: CopyState,
     pub size_bytes: u64,
     pub last_use: i64,
@@ -114,6 +122,7 @@ pub fn create<T>(
         run_id: owner.run_id.map(str::to_owned),
         item_keys: owner.item_keys.to_vec(),
         head: None,
+        creation_head: None,
         state: CopyState::Live,
         size_bytes: 0,
         last_use: now(),
@@ -197,6 +206,7 @@ pub fn discover(root: &Path, host: &str) -> io::Result<Vec<WorkCopy>> {
                     host: host.to_owned(),
                     project: project.to_owned(),
                     head: head(&path).ok(),
+                    creation_head: None,
                     size_bytes: crate::disk_hygiene::scan(&path)?.0,
                     path,
                     repository: None,

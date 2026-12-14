@@ -443,7 +443,8 @@ impl Host {
             .filter(|row| row.head.as_deref() == Some(head))
             .filter(|row| {
                 pg_worker_core::disk_runtime::disk_space(&row.path).is_ok_and(|space| {
-                    space.meets_floor(pg_worker_core::work_disks::MIN_FREE_BYTES, 10)
+                    pg_worker_core::work_disks::below_high_water(space)
+                        && space.meets_floor(pg_worker_core::work_disks::MIN_FREE_BYTES, 0)
                 })
             });
         let review_command = |host: &Self| {

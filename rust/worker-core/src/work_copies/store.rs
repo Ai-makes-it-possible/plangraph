@@ -64,6 +64,15 @@ impl Registry {
         )
     }
 
+    /// List one host's current and historical copies for disk hygiene.
+    pub fn local_copies(&mut self, host: &str) -> io::Result<Vec<WorkCopy>> {
+        read(
+            &mut self.0,
+            "SELECT record FROM plangraph_work_copies WHERE host = $1 ORDER BY path",
+            &[&host],
+        )
+    }
+
     /// Find usable run checkout records across the fleet.
     pub fn run_copies(&mut self, id: &str) -> io::Result<Vec<WorkCopy>> {
         read(
@@ -96,6 +105,7 @@ impl Registry {
         let result = operation();
         if result.is_ok() || row.path.join(".git").symlink_metadata().is_ok() {
             row.head = head(&row.path).ok();
+            row.creation_head = row.head.clone();
             if result.is_err() || row.head.is_none() {
                 row.state = CopyState::Orphan;
             }
@@ -140,6 +150,25 @@ impl Registry {
         }
         tx.commit().map_err(db)?;
         Ok(result)
+    }
+
+    /// Delete only if the fresh registry row still authorizes scheduled cleanup.
+    pub(super) fn reap_ended(
+        &mut self,
+        host: &str,
+        path: &Path,
+        operation: impl FnOnce(&WorkCopy) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let mut tx = self.0.transaction().map_err(db)?;
+        lock(&mut tx, host)?;
+        let mut row = get(&mut tx, host, path)?
+            .filter(|row| row.present && matches!(row.state, CopyState::Ended | CopyState::Merged))
+            .ok_or_else(|| io::Error::other("checkout is no longer eligible for cleanup"))?;
+        operation(&row)?;
+        row.present = false;
+        row.size_bytes = 0;
+        put(&mut tx, &row)?;
+        tx.commit().map_err(db)
     }
 
     /// Discover unmanaged rows and flag vanished paths on this host, preserving their metadata.

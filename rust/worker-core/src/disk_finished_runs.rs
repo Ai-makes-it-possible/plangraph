@@ -50,6 +50,17 @@ pub fn sweep_finished_runs_in(
     };
     reap_journal::directory(&root)?;
     let guards = Guards::load(pins, state)?;
+    let registered: BTreeMap<_, _> =
+        if let Some(mut registry) = crate::work_copies::Registry::configured()? {
+            registry
+                .local_copies(&crate::work_copies::local_host()?)?
+                .into_iter()
+                .filter(|row| row.present)
+                .map(|row| (row.path, row.state))
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
     for entry in entries {
         if Instant::now() >= end {
             report
@@ -67,9 +78,15 @@ pub fn sweep_finished_runs_in(
             continue;
         }
         let result = (|| -> io::Result<Option<(u64, u64)>> {
+            use crate::work_copies::CopyState;
+            let finished = match registered.get(&worktree) {
+                Some(CopyState::Ended | CopyState::Merged) => true,
+                Some(_) => return Err(io::Error::other("registry has no verified end state")),
+                None => false,
+            };
             reap_journal::directory(&run)?;
             let meta = reap_journal::directory(&worktree)?;
-            if now.duration_since(meta.modified()?).unwrap_or_default() <= IDLE {
+            if !finished && now.duration_since(meta.modified()?).unwrap_or_default() <= IDLE {
                 return Ok(None);
             }
             let Some(repo) = owner(&run, &worktree)? else {
@@ -104,7 +121,7 @@ pub fn sweep_finished_runs_in(
             merged_sweep::verify_checkout(&registration)?;
             verify_published_head(&repo, &registration.head)?;
             let (bytes, newest) = scan_until(&worktree, &mut |_| Instant::now() < end)?;
-            if now.duration_since(newest).unwrap_or_default() <= IDLE {
+            if !finished && now.duration_since(newest).unwrap_or_default() <= IDLE {
                 return Ok(None);
             }
             reap_journal::verify_restore_objects(&repo, &registration.head, Some(end))?;
@@ -115,20 +132,25 @@ pub fn sweep_finished_runs_in(
             }
             if apply {
                 verify_published_head(&repo, &registration.head)?;
-                cleanup_policy::remove(
-                    &worktree,
-                    Some(&repo),
-                    Some(state),
-                    "finished-run-worktree",
-                    || {
-                        if git(&worktree, &["rev-parse", "HEAD"])?.trim() != registration.head {
-                            return Err(io::Error::other("run worktree HEAD changed"));
-                        }
-                        crate::git::git(&repo, &["worktree", "remove", "--", &registration.path])
+                crate::work_copies::remove(&worktree, || {
+                    cleanup_policy::remove(
+                        &worktree,
+                        Some(&repo),
+                        Some(state),
+                        "finished-run-worktree",
+                        || {
+                            if git(&worktree, &["rev-parse", "HEAD"])?.trim() != registration.head {
+                                return Err(io::Error::other("run worktree HEAD changed"));
+                            }
+                            crate::git::git(
+                                &repo,
+                                &["worktree", "remove", "--", &registration.path],
+                            )
                             .map(drop)
                             .map_err(io::Error::other)
-                    },
-                )?;
+                        },
+                    )
+                })?;
             }
             Ok(Some((meta.dev(), bytes)))
         })();

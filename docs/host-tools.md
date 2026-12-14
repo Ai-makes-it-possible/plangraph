@@ -484,6 +484,17 @@ Run `plangraph work-root --reconcile` on the host that owns the paths. It record
 newly discovered or vanished copies as orphans and refreshes size and HEAD for
 present copies. It prints changed rows and exits 1 when it finds drift.
 
+`plangraph work-root --usage` reports measured checkout bytes and copy counts
+by host and project using the registry samples. Disk hygiene considers terminal
+registered writer checkouts and disposable clones, records what it removes,
+and keeps work copies whose publication, ownership or process checks fail.
+A managed Windows checkout can restore inherited permissions on its pytest cache
+when its worker finishes or its clone is removed.
+
+The feeder skips work drives above 85% used before applying profile drive order
+and free-space floors. When all configured work drives are above the high-water
+mark, the host has no eligible work drive for new feeder placements.
+
 `plangraph work-root --project PROJECT --kind runs|clones|trains|review` prints and
 prepares the checkout parent inside the selected host work filesystem. Native
 spawns, train builds and disposable review clones use the same project layout.

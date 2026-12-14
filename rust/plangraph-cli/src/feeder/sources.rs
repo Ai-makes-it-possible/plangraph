@@ -268,7 +268,7 @@ pub(super) fn facts(
     read_quota: LocalQuota,
 ) -> Result<(FactsOutcome, Vec<Value>), String> {
     check_work()?;
-    let mounts = work_disks::worktree_disk_with_policy(
+    let mounts = work_disks::placement_disk_with_policy(
         env.get(work_disks::WORKTREE_MOUNTS).map(OsStr::new),
         env.get("PLANGRAPH_DISK_MIN_FREE_PERCENT").map(OsStr::new),
         env.get(pg_worker_core::host_profile::WORKTREE_POLICY)

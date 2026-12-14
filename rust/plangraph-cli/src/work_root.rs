@@ -1,9 +1,9 @@
 //! Resolve the selected host's checkout directory and inspect legacy locations.
-use pg_worker_core::work_copies::{local_host, Registry, WorkCopy};
+use pg_worker_core::work_copies::{local_host, project_usage, Registry, WorkCopy};
 use pg_worker_core::work_disks::{self, CheckoutKind};
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: plangraph work-root --project ID --kind runs|clones|trains|review | --outside DIRECTORY... | --copies | --reconcile";
+const USAGE: &str = "usage: plangraph work-root --project ID --kind runs|clones|trains|review | --outside DIRECTORY... | --copies | --reconcile | --usage";
 
 /// Print a managed checkout directory or list work copies outside it in the supplied inventory.
 pub(crate) fn run(args: &[String]) -> i32 {
@@ -22,6 +22,16 @@ fn execute(args: &[String]) -> Result<bool, String> {
     match args.as_slice() {
         ["--copies"] => {
             print_copies(registry()?.list().map_err(|error| error.to_string())?)?;
+            Ok(false)
+        }
+        ["--usage"] => {
+            let rows = registry()?.list().map_err(|error| error.to_string())?;
+            for row in project_usage(&rows) {
+                println!(
+                    "{}",
+                    serde_json::to_string(&row).map_err(|error| error.to_string())?
+                );
+            }
             Ok(false)
         }
         ["--reconcile"] => {

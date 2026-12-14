@@ -1,6 +1,6 @@
 //! Checkout ownership for producers that keep a disposable clone alive in-process.
 
-use super::{create, remove, Owner};
+use super::{create, observe, reap::delete_clone, remove, CopyState, Owner};
 use crate::work_disks::checkout_tempdir;
 use std::{io, path::Path};
 use tempfile::TempDir;
@@ -42,6 +42,11 @@ impl Disposable {
     pub fn close(mut self) -> io::Result<()> {
         delete(&self.0.take().expect("disposable directory is owned").keep())
     }
+
+    /// Preserve the checkout and its live row when a child process still owns it.
+    pub fn retain(mut self) {
+        let _ = self.0.take().expect("disposable directory is owned").keep();
+    }
 }
 
 impl Drop for Disposable {
@@ -59,5 +64,6 @@ impl Drop for Disposable {
 
 /// Keep an interrupted checkout available to reconciliation until deletion has succeeded.
 fn delete(path: &Path) -> io::Result<()> {
-    remove(path, || std::fs::remove_dir_all(path))
+    observe(path, CopyState::Ended)?;
+    remove(path, || delete_clone(path))
 }

@@ -14,6 +14,8 @@ use std::{
 };
 
 mod inventory;
+mod placement;
+pub use placement::{below_high_water, placement_disk_with_policy};
 #[cfg(windows)]
 mod windows;
 pub use inventory::outside_work_root;

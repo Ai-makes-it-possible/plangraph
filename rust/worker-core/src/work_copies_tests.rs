@@ -55,6 +55,7 @@ fn postgres_tracks_creation_use_removal_and_vanishing_across_connections() {
                 run_id: Some(run_id.clone()),
                 item_keys: vec!["sample:ITEM".into()],
                 head: None,
+                creation_head: None,
                 state: CopyState::Live,
                 size_bytes: 0,
                 last_use: 0,
@@ -80,6 +81,9 @@ fn postgres_tracks_creation_use_removal_and_vanishing_across_connections() {
     assert_eq!(row.head.as_deref(), Some(head.as_str()));
     assert_eq!(row.host, host);
     assert_eq!(row.item_keys, ["sample:ITEM"]);
+    assert!(creator
+        .reap_ended(host, &path, |_| panic!("live row must never be reaped"))
+        .is_err());
     assert!(reader.reconcile(host, &[dir.path()]).unwrap().is_empty());
     creator.observe(host, &path, CopyState::Ended).unwrap();
     let row = reader.run_copies(&run_id).unwrap().pop().unwrap();

@@ -52,7 +52,7 @@ fn observe(
             continue;
         }
         // Used strictly above 85% crosses; exactly 85% is recovery, as in the watchdog.
-        if u128::from(free) * 100 >= u128::from(total) * 15 {
+        if crate::work_disks::below_high_water(crate::disk_runtime::DiskSpace { free, total }) {
             active.remove(&device);
             continue;
         }

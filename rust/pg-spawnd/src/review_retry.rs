@@ -17,7 +17,14 @@ pub(crate) fn hook_with_group(
     mut followup: Option<crate::seat_fallback::Followup>,
 ) -> FinishHook {
     FinishHook::new(move |record, status| {
-        let _checkout = checkout;
+        let _checkout = if record.get("survivors").is_some() {
+            if let Some(checkout) = checkout {
+                checkout.retain();
+            }
+            None
+        } else {
+            checkout
+        };
         let quota = if record.get("role") == Some(&json!("review")) {
             pg_worker_core::run::review_quota::reason(
                 record
