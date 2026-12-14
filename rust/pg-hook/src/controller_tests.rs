@@ -33,3 +33,21 @@ fn controller_allows_targeted_tests_and_commands_that_only_quote_them() {
         );
     }
 }
+
+#[test]
+fn pytest_option_values_do_not_count_as_test_selectors() {
+    for command in [
+        "pytest -c fixture.py",
+        "python3 -m pytest --ignore tests/test_example.py",
+        "pytest --junitxml tests/report.py",
+        "pytest -k ''",
+    ] {
+        let payload = json!({"tool_name":"Bash","tool_input":{"command":command}});
+        assert!(
+            refusal(payload.to_string().as_bytes(), "worker-a").is_some(),
+            "{command}"
+        );
+    }
+    let payload = json!({"tool_name":"Bash","tool_input":{"command":"pytest -c fixture.py tests/test_example.py"}});
+    assert!(refusal(payload.to_string().as_bytes(), "worker-a").is_none());
+}

@@ -121,11 +121,51 @@ fn cargo_filter(args: &[String]) -> bool {
 
 /// Detect an explicit pytest path, node or marker selection.
 fn pytest_filter(args: &[String]) -> bool {
-    args.iter().any(|arg| {
-        matches!(arg.as_str(), "-k" | "-m")
-            || !arg.starts_with('-')
-                && (arg.ends_with(".py") || arg.contains("::") || arg.starts_with("tests/"))
-    })
+    let mut options = true;
+    let mut args = args.iter().map(String::as_str);
+    while let Some(arg) = args.next() {
+        if options && arg == "--" {
+            options = false;
+        } else if options && matches!(arg, "-k" | "-m") {
+            if args
+                .next()
+                .is_some_and(|value| !value.trim().is_empty() && !value.starts_with('-'))
+            {
+                return true;
+            }
+        } else if options
+            && matches!(
+                arg,
+                "-c" | "-o"
+                    | "-p"
+                    | "-n"
+                    | "--override-ini"
+                    | "--rootdir"
+                    | "--ignore"
+                    | "--ignore-glob"
+                    | "--deselect"
+                    | "--junitxml"
+                    | "--junit-xml"
+                    | "--log-file"
+                    | "--basetemp"
+                    | "--confcutdir"
+                    | "--tb"
+                    | "--capture"
+                    | "--maxfail"
+                    | "--dist"
+                    | "--cov"
+                    | "--cov-config"
+                    | "--cov-report"
+            )
+        {
+            args.next();
+        } else if (!options || !arg.starts_with('-'))
+            && (arg.ends_with(".py") || arg.contains("::") || arg.starts_with("tests/"))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]

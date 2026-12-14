@@ -304,3 +304,6 @@ On the controller, set `PLANGRAPH_CONTROLLER_TEST_HOST` to the registry id of
 the remote test host. The Bash guard refuses whole-suite Cargo and pytest
 commands and prints the corresponding `plangraph host-run` invocation. The
 regular Bash policy still checks commands that pass the controller rule.
+
+The controller's pytest guard recognizes explicit test paths and selectors
+and skips configuration, exclusion, and report option values.
