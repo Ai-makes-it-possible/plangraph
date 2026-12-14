@@ -27,20 +27,18 @@ fn words(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| s.to_string()).collect()
 }
 
-/// `ssh` to the host's route (validated, option-safe) running `argv`; a WSL host goes
-/// through `wsl.exe --distribution D --exec`, in `cwd` when `in_cwd`.
+/// Run `argv` over SSH, with the registry's guest PATH on WSL and the checkout as requested.
 fn remote_command(host: &Candidate, argv: &[String], in_cwd: bool) -> Result<Command, String> {
     let route = host.route.as_deref().ok_or("host has no SSH route")?;
     let mut command = host_command::ssh(route).map_err(|_| "invalid SSH route".to_string())?;
     if let Some(distro) = host.wsl_distro.as_deref() {
-        if !host_command::valid_wsl_distro(distro) {
-            return Err("invalid WSL distribution".into());
-        }
-        command.args(["wsl.exe", "--distribution", distro]);
+        let mut hop = host_command::wsl_exec(distro, host.wsl_path.as_deref())
+            .map_err(|error| error.to_string())?;
         if in_cwd {
-            command.arg("--cd").arg(windows_word(&host.cwd)?);
+            // WSL consumes --cd as a launcher option before --exec.
+            hop.splice(3..3, ["--cd".into(), windows_word(&host.cwd)?]);
         }
-        command.arg("--exec");
+        command.args(hop);
         for word in argv {
             command.arg(windows_word(word)?);
         }
@@ -185,6 +183,7 @@ pub(super) fn check_capacity(checkout: &Path) -> Result<(), String> {
     disk(&target.primary)
 }
 
+/// Resolve eligible checkouts with their SSH route and configured WSL guest PATH.
 fn candidates(
     registry: &HostRegistry,
     repo: &str,
@@ -205,6 +204,7 @@ fn candidates(
                 name: h.id.clone(),
                 route,
                 wsl_distro: h.wsl_distro.clone(),
+                wsl_path: h.env.get("PATH").cloned(),
                 cwd: h.repo(repo)?.root.clone(),
                 mem_floor_mb: h.caps.mem_floor_mb,
             })

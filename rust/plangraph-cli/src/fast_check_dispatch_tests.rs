@@ -7,6 +7,7 @@ fn host(name: &str, floor: u64) -> Candidate {
         name: name.into(),
         route: None,
         wsl_distro: None,
+        wsl_path: None,
         cwd: ".".into(),
         mem_floor_mb: floor,
     }

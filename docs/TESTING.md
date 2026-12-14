@@ -144,6 +144,10 @@ read repository files resolve their checkout from the runner's
 `CARGO_MANIFEST_DIR`. Plain Cargo test runs can use the paths provided at
 compilation.
 
+Fleet fast-check dispatch applies the registry's `env.PATH` to capacity probes
+and check commands on remote WSL hosts. The WSL launcher accepts a
+colon-separated list of absolute guest directories.
+
 `tools/preflight.py` runs its Rust family with a private `CARGO_TARGET_DIR`
 (`preflight-cargo-*` under `PLANGRAPH_PREFLIGHT_RUN_DIR`, default the parent of
 the shared target) so concurrent pushes do not wait on one cargo lock, but only

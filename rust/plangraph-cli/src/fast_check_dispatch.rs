@@ -27,6 +27,8 @@ pub struct Candidate {
     pub route: Option<String>,
     /// WSL distribution on a Windows SSH host.
     pub wsl_distro: Option<String>,
+    /// Registry PATH for programs run in the WSL guest.
+    pub wsl_path: Option<String>,
     /// Checkout the command runs in.
     pub cwd: String,
     pub mem_floor_mb: u64,
