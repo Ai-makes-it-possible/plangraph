@@ -447,6 +447,7 @@ first_run = "pg-keeper-backup dump --verify passes and the restore test passes"
 [[binary]]
 package = "pg-hook"
 bin = "pg-hook"
+install_paths = [{ path = "~/.local/share/plangraph/hooks/pg-hook", hosts = ["all"] }]
 hosts = ["all"]
 first_run = "pg-hook answers a policy request"
 

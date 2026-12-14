@@ -234,6 +234,11 @@ impl Cycle<'_> {
     ) -> Result<String, String> {
         let config = self.config;
         let repo = &config.repo;
+        self.step = "install-hooks";
+        super::claude_hooks::install(repo, &self.sha, self.home, |paths| {
+            snapshot.capture_paths(paths).map_err(io::Error::other)
+        })
+        .map_err(|e| e.to_string())?;
         self.step = "advance";
         git(repo, &["merge", "--ff-only", &self.sha]).map_err(|e| e.to_string())?;
         if git(repo, &["rev-parse", "HEAD"]).map_err(|e| e.to_string())? != self.sha {
