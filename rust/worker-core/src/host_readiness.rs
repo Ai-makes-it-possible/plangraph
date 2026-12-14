@@ -196,6 +196,9 @@ pub trait Runner {
 #[derive(Default, serde::Serialize)]
 pub struct Report {
     pub errors: Vec<String>,
+    /// Drive findings from the host profile, independent of admission failures.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub profile_drift: Vec<String>,
     pub cargo_build: Option<crate::cargo_build_target::Placement>,
     #[serde(flatten)]
     pub sandbox_status: SandboxStatus,
@@ -245,6 +248,7 @@ pub fn check(config: &Config, scratch: &Path, runner: &mut impl Runner) -> Repor
         errors,
         sandbox_status,
         cargo_build: None,
+        profile_drift: Vec::new(),
     }
 }
 

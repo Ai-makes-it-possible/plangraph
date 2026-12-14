@@ -501,3 +501,9 @@ implicit 10% threshold applies to legacy mount lists.
 Scheduled run cleanup verifies the local Git object database before removing
 a linked checkout. It retains the checkout if Git cannot confirm integrity
 within the remaining cleanup budget.
+
+`pg-host-readiness --profile PROFILE` reports local drive drift. With
+`--registry` and `--state`, it also looks for the registered host's profile
+under the project checkout. The JSON report carries `profile_drift`; the
+text report prints each finding as `DRIFT`. These findings stay separate
+from the readiness result so placement can use an eligible fallback drive.

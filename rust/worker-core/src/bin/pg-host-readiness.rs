@@ -1,5 +1,6 @@
 use pg_worker_core::{
     cargo_build_target,
+    host_profile::HostProfile,
     host_readiness::{self, Native, Record, Report, WRITER_SANDBOX},
     hosts::HostRegistry,
 };
@@ -26,6 +27,7 @@ fn run() -> io::Result<bool> {
     let mut json = false;
     let mut sandbox = WRITER_SANDBOX.to_string();
     let mut registry = None;
+    let mut profile = None;
     let mut state = None;
     let mut codex = PathBuf::from("codex");
     let mut scratch_root = env::temp_dir();
@@ -40,6 +42,7 @@ fn run() -> io::Result<bool> {
             .ok_or_else(|| io::Error::other("missing option value"))?;
         match flag.as_str() {
             "--project" => project = value.into(),
+            "--profile" => profile = Some(PathBuf::from(value)),
             "--registry" => registry = Some(PathBuf::from(value)),
             "--state" => state = Some(PathBuf::from(value)),
             "--sandbox" => sandbox = value,
@@ -93,6 +96,31 @@ fn run() -> io::Result<bool> {
             ..Report::default()
         },
     };
+    let profile = profile.or_else(|| {
+        let (host, _) = destination.as_ref()?;
+        let path = HostProfile::path_in(&project, host);
+        path.is_file().then_some(path)
+    });
+    if let Some(path) = profile {
+        let profile = HostProfile::load(&path).map_err(io::Error::other)?;
+        if destination
+            .as_ref()
+            .is_some_and(|(host, _)| *host != profile.host)
+        {
+            return Err(io::Error::other(
+                "host profile does not match the readiness host",
+            ));
+        }
+        let home = env::var_os("HOME")
+            .or_else(|| env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+            .ok_or_else(|| io::Error::other("HOME required for drive readiness"))?;
+        report.profile_drift = profile
+            .drift(&|drive| drive.local_free_gb(&home))
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+    }
     report.cargo_build = build.ok();
     if let Some((host, state)) = destination {
         Record {
@@ -110,6 +138,9 @@ fn run() -> io::Result<bool> {
     if json {
         println!("{}", serde_json::to_string(&report)?);
         return Ok(true);
+    }
+    for finding in &report.profile_drift {
+        println!("DRIFT {finding}");
     }
     let sandbox_refusal = report.sandbox_status.refusal();
     let ready = report.errors.is_empty() && sandbox_refusal.is_none();

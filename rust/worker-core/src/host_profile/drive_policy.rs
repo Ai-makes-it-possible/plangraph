@@ -1,9 +1,30 @@
 //! Drive selection shared by profile environment generation and live admission.
-use super::Selection;
-use std::{ffi::OsStr, fs, io, time::Duration};
+use super::{home_form, Drive, Selection};
+use std::{
+    ffi::OsStr,
+    fs, io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 pub const BUILD_POLICY: &str = "PLANGRAPH_BUILD_DRIVE_POLICY";
 pub const WORKTREE_POLICY: &str = "PLANGRAPH_WORKTREE_DRIVE_POLICY";
+
+impl Drive {
+    /// Read free GiB from the configured local path, expanding its home-relative prefix.
+    pub fn local_free_gb(&self, home: &Path) -> Option<u64> {
+        let path = home_form(&self.path);
+        let path = path
+            .strip_prefix("$HOME/")
+            .map_or_else(|| PathBuf::from(&path), |tail| home.join(tail));
+        if !path.is_dir() {
+            return None;
+        }
+        crate::disk_runtime::disk_usage(&path)
+            .ok()
+            .map(|bytes| bytes >> 30)
+    }
+}
 
 impl Selection {
     /// Return the index of an eligible drive. Missing and under-floor drives have no reading.

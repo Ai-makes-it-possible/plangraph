@@ -331,3 +331,43 @@ fn failed_bwrap_probe_is_persisted_and_refuses_placement() {
     assert!(reason.starts_with("sandbox_unavailable: bwrap: setting up uid map: Permission denied"));
     assert!(reason.contains("AppArmor"));
 }
+
+#[test]
+#[cfg(unix)]
+fn readiness_reports_a_missing_profile_drive() {
+    let fixture = tempfile::tempdir().unwrap();
+    let missing = fixture.path().join("missing-drive");
+    let profile = fixture.path().join("profile.toml");
+    std::fs::write(&profile, format!(
+        "host = \"fixture-worker\"\n[[drives]]\npath = {:?}\nroles = [\"tmp\"]\norder = 1\nmin_free_gb = 1\n",
+        missing.to_str().unwrap(),
+    )).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_pg-host-readiness"))
+        .args(["--json", "--profile"])
+        .arg(&profile)
+        .arg("--project")
+        .arg(fixture.path())
+        .arg("--codex")
+        .arg(fixture.path().join("fixture-no-codex"))
+        .env("CODEX_HOME", fixture.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        report["profile_drift"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|error| {
+                error.as_str().is_some_and(|error| {
+                    error.contains("drive missing") && error.contains("missing-drive")
+                })
+            }),
+        "{report}"
+    );
+}
