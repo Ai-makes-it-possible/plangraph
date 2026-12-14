@@ -280,3 +280,6 @@ rust/worker-core/src/bin/pilot_preflight/** -> docs/plan/rtp1-live-run.md
 rust/worker-core/tests/pilot_preflight.rs -> docs/plan/rtp1-live-run.md
 rust/worker-core/tests/pilot_preflight.rs -> docs/setup.md
 rust/worker-core/src/remote_steps_env.rs -> docs/operations/spawner-check-role.md
+rust/pg-spawnd/src/batch_writer_inputs.rs -> docs/operations/spawner-prompt-rules.md
+rust/pg-spawnd/src/gitconfig_guard_turn.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/native_writer_gitconfig_tests.rs -> docs/native-codex-writer.md

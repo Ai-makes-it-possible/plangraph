@@ -118,7 +118,7 @@ pub fn run_with(
     }
     let mut gates = vec![
         ("check_file_size.py", vec![]),
-        ("check_changelog_docs.py", vec![]),
+        ("check_changelog_docs.py", range(&[])),
         ("ci_commit_gate.py", range(&["check"])),
     ];
     if let Some(words) = gate.words {

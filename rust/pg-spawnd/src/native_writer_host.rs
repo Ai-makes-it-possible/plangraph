@@ -642,14 +642,15 @@ impl Driver for Host {
         self.save(record)?;
         outcome
     }
+    /// Run one writer turn with its Git configuration pinned.
     fn execute(&mut self, session_id: Option<&str>, prompt: &str) -> Result<String, String> {
-        #[cfg(test)]
-        {
+        crate::gitconfig_guard::turn::guard(&self.cwd, || {
+            #[cfg(test)]
             if let Some(argv) = test_seam::turn() {
                 return run_turn_stand_in(self, &argv, session_id);
             }
-        }
-        session::execute(self, session_id, prompt)
+            session::execute(self, session_id, prompt)
+        })
     }
     fn memory_brief(&self) -> Option<String> {
         crate::memory_legs::configured()
@@ -942,6 +943,10 @@ mod tests;
 #[cfg(test)]
 #[path = "native_writer_host_sandbox_tests.rs"]
 mod sandbox_tests;
+
+#[cfg(test)]
+#[path = "native_writer_gitconfig_tests.rs"]
+mod gitconfig_tests;
 
 #[path = "native_writer_slices.rs"]
 mod slices;

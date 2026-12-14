@@ -83,6 +83,15 @@ writer, start the prompt file or prompt text with the line
 lists the fields, including the fast-check commands, review command and wait in
 seconds, round cap and commit trailers.
 
+Items that depend on material outside the checkout declare `required_inputs`
+as an array of objects with a logical `name` and an optional
+`operator_owned` boolean. The top-level `required_input_manifest` maps each
+declared name to a `payload` object with `text` and the lowercase SHA-256
+digest of its UTF-8 bytes in `sha256`. An operator-owned procedure requires
+a public contract as its payload and a separate sanitized `fixture` object
+of the same shape. Admission refuses missing, altered or unsanitized data
+before a writer starts. The brief includes the verified text for each item.
+
 Both launchers render Items and Run values with the same Rust renderer. The
 fleet launcher adds the Claude role header and the batch-writer skill bundled
 with the binary. Native Codex adds its own role header, skill and worker

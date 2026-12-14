@@ -22,7 +22,7 @@ fn state_dir() -> Option<PathBuf> {
 }
 
 /// `$XDG_STATE_HOME`, else `~/.local/state`.
-fn home_state() -> Option<PathBuf> {
+pub(crate) fn home_state() -> Option<PathBuf> {
     std::env::var_os("XDG_STATE_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)

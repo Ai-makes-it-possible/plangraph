@@ -3,6 +3,16 @@
   "hooks": {
     "PreToolUse": [
       {
+        "matcher": "Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'if ! test -x \"$1\"; then printf \"Missing executable %s. Run tools/hooks/install_hooks.sh --session-rust from the checkout.\\n\" \"$1\" >&2; exit 1; fi; exec \"$1\" agent-writer-route' _ \"$HOME/.local/share/plangraph/hooks/pg-hook\"",
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
         "matcher": "SendMessage",
         "hooks": [
           {

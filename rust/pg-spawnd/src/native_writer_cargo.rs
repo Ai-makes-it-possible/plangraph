@@ -1,7 +1,40 @@
 //! The native writer's exclusive target and build-mount handoff for checks and push.
 use super::{Host, Placement, PIN_ENV};
-use pg_worker_core::{cargo_cache, cargo_pool, cargo_run_target};
-use std::{path::Path, process::Command, time::Duration};
+use pg_worker_core::{cargo_cache, cargo_pool, cargo_run_target, redact::redacted_tail};
+use std::{
+    io,
+    path::Path,
+    process::{Command, Output},
+    time::Duration,
+};
+
+/// Run an admitted pre-review Cargo command and report its result.
+fn run_pre_review_lint(
+    cargo: &mut Command,
+    command: &str,
+    capture: impl FnOnce(&mut Command, Duration) -> io::Result<Output>,
+) -> Result<(), String> {
+    let budget = Duration::from_secs(900);
+    let output = capture(cargo, budget).map_err(|error| {
+        if error.kind() == io::ErrorKind::TimedOut {
+            format!(
+                "cargo {command} timed out after {} seconds",
+                budget.as_secs()
+            )
+        } else {
+            format!("cargo {command}: {error}")
+        }
+    })?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "cargo {command} exited {}: {}\n{}",
+        output.status,
+        redacted_tail(&String::from_utf8_lossy(&output.stdout), 40, 16 * 1024),
+        redacted_tail(&String::from_utf8_lossy(&output.stderr), 40, 16 * 1024)
+    ))
+}
 
 /// Preserve the pool admission and set both Cargo directories to the selected target.
 pub(super) fn configure_build(
@@ -154,15 +187,7 @@ impl Host {
             lint.args(command.split_ascii_whitespace())
                 .current_dir(&self.cwd);
             self.apply_cargo_build(&mut lint)?;
-            let (code, stdout, stderr) =
-                crate::adapter::run_command(lint, Duration::from_secs(120))
-                    .map_err(|error| error.into_error_data().message.into_owned())?;
-            if code != 0 {
-                return Err(format!(
-                    "{command} exited {code}: {}\n{stderr}",
-                    String::from_utf8_lossy(&stdout)
-                ));
-            }
+            run_pre_review_lint(&mut lint, command, pg_worker_core::host_command::capture)?;
         }
         Ok(())
     }
@@ -299,6 +324,23 @@ mod tests {
         let jobs = settings.jobs(cargo_pool::host_cores(), 1).to_string();
         assert_eq!(setting("CARGO_BUILD_JOBS"), Some(jobs.as_str()));
         assert_eq!(setting("RUST_TEST_THREADS"), Some(jobs.as_str()));
+    }
+
+    /// A cold lint receives the Cargo budget and identifies the failing check on timeout.
+    #[test]
+    fn pre_review_lint_reports_the_cargo_operation_and_budget() {
+        let args = "clippy -p pg-spawnd";
+        let mut cargo = Command::new("cargo");
+        cargo.args(args.split_ascii_whitespace());
+        let error = run_pre_review_lint(&mut cargo, args, |_, budget| {
+            assert_eq!(budget, Duration::from_secs(900));
+            Err(io::Error::new(io::ErrorKind::TimedOut, "command timed out"))
+        })
+        .unwrap_err();
+        assert_eq!(
+            error,
+            "cargo clippy -p pg-spawnd timed out after 900 seconds"
+        );
     }
 
     #[test]

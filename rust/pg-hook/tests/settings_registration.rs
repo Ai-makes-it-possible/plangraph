@@ -177,3 +177,67 @@ fn missing_credential_guard_blocks_with_one_recovery_instruction() {
     ));
     assert!(error.contains("tools/hooks/install_hooks.sh"));
 }
+
+/// An implementer prompt must cite a persisted no-leg refusal from the implement route.
+#[test]
+fn agent_writer_route_registration_checks_the_attached_route_run() {
+    let home = tempfile::tempdir().unwrap();
+    install(home.path());
+    let state = tempfile::tempdir().unwrap();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.claude/settings.json");
+    let settings: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let hook = settings["hooks"]["PreToolUse"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|group| group["matcher"] == "Agent")
+        .expect("Agent route guard")["hooks"][0]
+        .clone();
+    assert_eq!(hook["onFailure"], "block");
+    let run = |prompt: &str| {
+        let mut child = Command::new("sh")
+            .args(["-c", hook["command"].as_str().unwrap()])
+            .env("HOME", home.path())
+            .env("PLANGRAPH_SPAWN_STATE", state.path())
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(
+            &mut child.stdin.take().unwrap(),
+            "{}",
+            json!({
+                "hook_event_name": "PreToolUse", "tool_name": "Agent",
+                "tool_input": {"prompt":prompt}
+            })
+        )
+        .unwrap();
+        child.wait_with_output().unwrap()
+    };
+
+    let prompt = "Role: implementer\n\nImplement this fixture.";
+    let refused = run(prompt);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("Route-Run"));
+    assert!(run("Role: reviewer\n\nReview this fixture.")
+        .status
+        .success());
+
+    let id = format!("run-{}", "a".repeat(32));
+    let prompt = format!("Role: implementer\nRoute-Run: {id}\n\nImplement this fixture.");
+    assert_eq!(run(&prompt).status.code(), Some(2));
+    let directory = state.path().join("runs").join(&id);
+    std::fs::create_dir_all(&directory).unwrap();
+    let mut receipt = json!({
+        "run_id":id, "role":"implement", "status":"refused", "exit_code":2,
+        "refusal":"SpawnRefused", "ended":1.0,
+        "error":"no eligible leg for 1m (effective 123): all candidates paused",
+        "legs":[{"id":"available"}]
+    });
+    let record = directory.join("record.json");
+    std::fs::write(&record, receipt.to_string()).unwrap();
+    assert_eq!(run(&prompt).status.code(), Some(2));
+    receipt["legs"] = json!([]);
+    std::fs::write(&record, receipt.to_string()).unwrap();
+    assert!(run(&prompt).status.success());
+}
