@@ -99,7 +99,10 @@ impl DrivePolicy {
             return Ok(None);
         }
         let cursor = if self.rule == Selection::RoundRobin {
-            take_cursor(role)?
+            let path = crate::cleanup_policy::site_state()?
+                .join("drive-selection")
+                .join(format!("{role}.cursor"));
+            reserve_drive_cursor(&path)?
         } else {
             0
         };
@@ -107,24 +110,25 @@ impl DrivePolicy {
     }
 }
 
-/// Reserve the next cursor under the same lock for this host and drive role.
-fn take_cursor(role: &str) -> io::Result<u64> {
-    let dir = crate::cleanup_policy::site_state()?.join("drive-selection");
-    crate::run::record_io::ensure_private_dir(&dir)?;
+/// Reserve the next round-robin cursor under an exclusive lock and persist it atomically.
+pub fn reserve_drive_cursor(path: &Path) -> io::Result<u64> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| io::Error::other("drive cursor has no parent"))?;
+    crate::run::record_io::ensure_private_dir(dir)?;
     let _lock = crate::lockfile::lock_with_retry(
-        &dir.join(format!("{role}.lock")),
+        &path.with_extension("lock"),
         Duration::from_secs(2),
         &mut rand::rng(),
     )
     .map_err(io::Error::other)?;
-    let path = dir.join(format!("{role}.cursor"));
-    let cursor = match fs::read_to_string(&path) {
-        Ok(value) => value.parse::<u64>().map_err(io::Error::other)?,
+    let cursor = match fs::read_to_string(path) {
+        Ok(value) => value.trim().parse::<u64>().map_err(io::Error::other)?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
         Err(error) => return Err(error),
     };
     crate::run::record_io::atomic_write_private(
-        &path,
+        path,
         cursor.wrapping_add(1).to_string().as_bytes(),
     )?;
     Ok(cursor)

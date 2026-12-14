@@ -172,3 +172,7 @@ a worktree drive profile.
 Host profiles use the same repository IDs as `hosts.json` for checkout keys,
 including dotted IDs. Profile environment generation and local readiness
 measure available space from the same configured drive paths.
+
+For round-robin build selection, `host-run` reserves its cursor under the
+shared drive lock and reports failures to persist it. The cursor is reserved only for
+round-robin selection.

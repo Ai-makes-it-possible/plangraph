@@ -31,3 +31,24 @@ fn a_profiled_host_run_uses_the_managed_work_root() {
     );
     assert_eq!(fs::read_dir(managed).unwrap().count(), 0);
 }
+
+#[test]
+fn ordered_build_ignores_the_round_robin_counter_but_round_robin_reports_write_errors() {
+    for (rule, success) in [("ordered", true), ("round-robin", false)] {
+        let w = profile_world(rule);
+        let state = w.dir.path().join("xdg-state/plangraph/host-profile-cursor");
+        fs::create_dir_all(state.parent().unwrap()).unwrap();
+        fs::write(&state, "the cursor directory is obstructed").unwrap();
+        let checkout = w.local();
+        let out = w.run(&[checkout.to_str().unwrap(), "true"]);
+        assert_eq!(
+            out.status.success(),
+            success,
+            "{rule}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        if !success {
+            assert!(String::from_utf8_lossy(&out.stderr).contains("drive cursor"));
+        }
+    }
+}

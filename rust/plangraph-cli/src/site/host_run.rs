@@ -8,7 +8,9 @@
 use super::config::{expand, SiteConfig};
 
 mod script;
-use pg_worker_core::host_profile::{home_form, Drive, DriveRole::Build, HostProfile};
+use pg_worker_core::host_profile::{
+    home_form, reserve_drive_cursor, Drive, DriveRole::Build, HostProfile, Selection,
+};
 use pg_worker_core::hosts::{HostEntry, HostRegistry, Transport};
 use pg_worker_core::run::record::new_run_id;
 use pg_worker_core::{cargo_cache, cargo_pool, host_command};
@@ -218,21 +220,6 @@ fn remote_free_gb(prefix: &[String], path: &str) -> Option<u64> {
     Some(kib >> 20)
 }
 
-/// The running pick count of a host's role, kept in the state directory so round-robin rotates
-/// across runs; it is advanced by this call.
-fn next_cursor(home: &Path, host: &str, role: &str) -> u64 {
-    let dir = crate::paths::state(home).join("host-profile-cursor");
-    let file = dir.join(format!("{host}-{role}"));
-    let current = std::fs::read_to_string(&file)
-        .ok()
-        .and_then(|text| text.trim().parse().ok())
-        .unwrap_or(0);
-    if std::fs::create_dir_all(&dir).is_ok() {
-        let _ = std::fs::write(&file, (current + 1).to_string());
-    }
-    current
-}
-
 pub struct Outcome {
     pub host: String,
     pub head: String,
@@ -286,7 +273,15 @@ pub fn run(home: &Path, cfg: &SiteConfig, req: &Request) -> Result<Outcome, Stri
         // Each role takes the profile's rule over the drives as they measure on that host now.
         let free = |drive: &Drive| remote_free_gb(&prefix, &drive.path);
         if !profile.drives_for(Build).is_empty() {
-            let cursor = next_cursor(home, &host.id, Build.name());
+            let cursor = if profile.rule(Build) == Selection::RoundRobin {
+                let path = crate::paths::state(home)
+                    .join("host-profile-cursor")
+                    .join(format!("{}-{}", host.id, Build.name()));
+                reserve_drive_cursor(&path)
+                    .map_err(|error| format!("host profile drive cursor: {error}"))?
+            } else {
+                0
+            };
             let drive = profile
                 .pick(Build, cursor, &free)
                 .ok_or_else(|| format!("host profile: no build drive with room on {}", host.id))?;

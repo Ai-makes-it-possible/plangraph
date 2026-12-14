@@ -3,7 +3,7 @@
 //! readiness and `host-run` read the profile; the unit environment is generated from it.
 use serde::Deserialize;
 pub(crate) mod drive_policy;
-pub use drive_policy::{BUILD_POLICY, WORKTREE_POLICY};
+pub use drive_policy::{reserve_drive_cursor, BUILD_POLICY, WORKTREE_POLICY};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
