@@ -399,6 +399,13 @@ and failed user units. Failures are grouped by normalized reason over the
 preceding 24 hours. A currently failed unit stays visible until it recovers.
 An unreadable source produces a blind finding.
 
+The keeper host's `ci.variables` check reads the GitHub Actions repository
+variable names for the checkout's `origin` every 30 minutes. It reports
+missing `LAND_CREATOR_ID`, `CI_SELF_HOSTED`, and `CI_SELF_HOSTED_WIN` in the
+oversight inbox. A failed read produces a blind finding. Run
+`plangraph oversight run --check ci.variables` from the repository to refresh
+the check. Variable values are excluded from the observation.
+
 To link a fix, copy the finding's `evidence.signature` from the JSON inbox into
 the open keeper item's description or note on a line beginning
 `Friction-Signature: `. The same line in a `plangraph lessons seen` note
