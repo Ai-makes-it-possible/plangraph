@@ -1,8 +1,11 @@
 //! Read-only keeper planning reports.
+mod weekly_seats;
+
 use chrono::{DateTime, SecondsFormat, Utc};
 use postgres::{Client, IsolationLevel, NoTls};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use weekly_seats::WeeklySeats;
 
 struct Item {
     project: String,
@@ -208,12 +211,13 @@ struct EventScan {
     activity: BTreeMap<String, Option<DateTime<Utc>>>,
     counts: BTreeMap<String, usize>,
     bad_events: usize,
+    weekly_seats: WeeklySeats,
 }
 
-/// Rows are `(key, ts, type)` in sequence order. A heartbeat is counted but is not activity;
-/// `since` filters the counts only, never the activity.
+/// Rows are `(key, ts, type, review payload)` in sequence order. Heartbeats count only as
+/// events. `since` filters event counts, and the seat report uses its own weekly window.
 fn scan_events(
-    rows: impl IntoIterator<Item = (Option<String>, String, String)>,
+    rows: impl IntoIterator<Item = (Option<String>, String, String, Option<String>)>,
     as_of: DateTime<Utc>,
     since: Option<DateTime<Utc>>,
 ) -> EventScan {
@@ -221,9 +225,13 @@ fn scan_events(
         activity: BTreeMap::new(),
         counts: BTreeMap::new(),
         bad_events: 0,
+        weekly_seats: WeeklySeats::new(as_of),
     };
-    for (key, value, kind) in rows {
+    for (key, value, kind, payload) in rows {
         let time = timestamp(&value);
+        if kind == "review_passed" {
+            scan.weekly_seats.observe(time, payload.as_deref());
+        }
         if kind != "heartbeat" {
             if let Some(key) = key {
                 scan.activity.insert(key, time);
@@ -316,16 +324,20 @@ pub fn report_client(
     }
     let events = tx
         .query(
-            &format!("SELECT key, ts, type FROM {schema}.events ORDER BY seq"),
+            &format!(
+                "SELECT key, ts, type, CASE WHEN type='review_passed' THEN payload END
+                 FROM {schema}.events ORDER BY seq"
+            ),
             &[],
         )
         .map_err(|_| "cannot read keeper activity")?
         .into_iter()
-        .map(|row| (row.get(0), row.get(1), row.get(2)));
+        .map(|row| (row.get(0), row.get(1), row.get(2), row.get(3)));
     let EventScan {
         activity,
         counts,
         bad_events,
+        weekly_seats,
     } = scan_events(events, as_of, since);
     tx.commit().map_err(|_| "cannot finish keeper snapshot")?;
     Ok(json!({
@@ -333,6 +345,7 @@ pub fn report_client(
         "q_keeper_flow": keeper_flow(&items, &parents, &children, unmatched),
         "q_critical_fanout": critical_fanout(&items, &children, &activity, as_of, unmatched),
         "event_counts": query_result(json!(counts), counts.values().sum(), 0, bad_events),
+        "weekly_seats_missing": weekly_seats.report(),
     }))
 }
 

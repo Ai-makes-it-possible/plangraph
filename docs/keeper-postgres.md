@@ -208,6 +208,14 @@ Both ready lists sort by inherited priority, then by direct unblock count,
 estimate and item key. The tie and lower-priority dependency gauges use the
 stored priority.
 
+The same report includes `weekly_seats_missing` for the last complete
+Monday-to-Monday UTC week, independent of `--since`. It counts
+`review_passed` events and how many carry the `seats_missing` flag. A
+reopened item that passes review again contributes another close event.
+The share is null for an empty week or unreadable close flags. The report
+counts review closes with unreadable timestamps separately because their
+week cannot be determined. The metric measures recorded flags.
+
 The PostgreSQL fixture runs with
 `cargo test -p pg-telemetry -- --ignored` from `rust`; a plain `cargo test` compiles it and skips it.
 Set `PG_TELEMETRY_TEST_DSN` to a disposable PostgreSQL database for fixture

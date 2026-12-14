@@ -158,8 +158,42 @@ fn schema_names_are_validated_before_quoting() {
     assert!(quote_schema("").is_err());
 }
 
-fn event(key: Option<&str>, ts: &str, kind: &str) -> (Option<String>, String, String) {
-    (key.map(String::from), ts.into(), kind.into())
+fn event(
+    key: Option<&str>,
+    ts: &str,
+    kind: &str,
+) -> (Option<String>, String, String, Option<String>) {
+    (key.map(String::from), ts.into(), kind.into(), None)
+}
+
+#[test]
+fn weekly_seat_share_uses_the_closed_utc_week_and_exposes_unreadable_flags() {
+    let as_of = timestamp("2026-01-15T00:00:00Z").unwrap();
+    let mut seats = WeeklySeats::new(as_of);
+    assert!(seats.report()["share"].is_null());
+    let flagged = r#"{"flags":{"seats_missing":{"reason":"coverage"}}}"#;
+    for (when, payload) in [
+        ("2026-01-04T23:59:59Z", flagged),
+        ("2026-01-05T00:00:00Z", flagged),
+        ("2026-01-11T23:59:59Z", "{}"),
+        ("2026-01-12T00:00:00Z", flagged),
+    ] {
+        seats.observe(timestamp(when), Some(payload));
+    }
+    assert_eq!(
+        seats.report(),
+        json!({
+            "since": "2026-01-05", "until": "2026-01-12", "review_closes": 2,
+            "seats_missing": 1, "share": 0.5, "unknown": 0, "unknown_time": 0,
+        })
+    );
+
+    seats.observe(timestamp("2026-01-06T00:00:00Z"), Some(r#"{"flags":[]}"#));
+    seats.observe(None, Some(flagged));
+    let report = seats.report();
+    assert_eq!(report["unknown"], 1);
+    assert_eq!(report["unknown_time"], 1);
+    assert!(report["share"].is_null());
 }
 
 #[test]
