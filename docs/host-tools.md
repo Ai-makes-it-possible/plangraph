@@ -525,3 +525,7 @@ project names as well as nested Git checkouts.
 On Linux the local drive probe checks the mount table for build and worktree
 roles. A mount directory left behind by an absent drive appears as missing
 in the readiness report.
+
+Fleet memory reporting covers registered work hosts regardless of checkout
+placement. Hosts without a usable capacity probe appear as unavailable in
+the findings check.

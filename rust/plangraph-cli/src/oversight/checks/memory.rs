@@ -68,7 +68,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let now = ctx.now.max(0) as u64;
     let mut missing = Vec::new();
     let mut rows = Vec::new();
-    for (host, probe) in fleet::registry_capacity(&registry, &site.host_run.repo)? {
+    for (host, probe) in fleet::registry_capacity(&registry)? {
         let Some(probe) = probe
             .filter(|probe| probe.mem_total_mb > 0 && probe.mem_available_mb <= probe.mem_total_mb)
         else {

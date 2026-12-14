@@ -11,7 +11,7 @@ use crate::fast_check_dispatch::{
 };
 use pg_worker_core::host_command;
 use pg_worker_core::host_probe::{self, HostProbe};
-use pg_worker_core::hosts::HostRegistry;
+use pg_worker_core::hosts::{HostEntry, HostRegistry};
 use std::io::Write;
 use std::path::Path;
 use std::process::Command;
@@ -188,6 +188,21 @@ pub(super) fn check_capacity(checkout: &Path) -> Result<(), String> {
     disk(&target.primary)
 }
 
+/// Resolve a registered host's probe and command route.
+fn candidate(host: &HostEntry, local: &str, cwd: String) -> Option<Candidate> {
+    Some(Candidate {
+        name: host.id.clone(),
+        route: if host.id == local {
+            None
+        } else {
+            Some(host.ssh_route()?)
+        },
+        wsl_distro: host.wsl_distro.clone(),
+        cwd,
+        mem_floor_mb: host.caps.mem_floor_mb,
+    })
+}
+
 fn candidates(
     registry: &HostRegistry,
     repo: &str,
@@ -198,20 +213,7 @@ fn candidates(
         .hosts
         .iter()
         .filter(|h| !h.inventory_only() && (only.is_empty() || only.contains(&h.id)))
-        .filter_map(|h| {
-            let route = if h.id == me {
-                None
-            } else {
-                Some(h.ssh_route()?)
-            };
-            Some(Candidate {
-                name: h.id.clone(),
-                route,
-                wsl_distro: h.wsl_distro.clone(),
-                cwd: h.repo(repo)?.root.clone(),
-                mem_floor_mb: h.caps.mem_floor_mb,
-            })
-        })
+        .filter_map(|h| candidate(h, &me, h.repo(repo)?.root.clone()))
         .collect();
     if found.is_empty() {
         return Err(format!("no registry host carries repo {repo}"));
@@ -352,19 +354,32 @@ mod tests;
 /// Read the capacity of configured fleet hosts with one shared deadline.
 pub(crate) fn registry_capacity(
     registry: &HostRegistry,
-    repo: &str,
 ) -> Result<Vec<(String, Option<HostProbe>)>, String> {
-    let hosts = candidates(registry, repo, &[])?;
+    let local = &registry.self_host().id;
+    let hosts: Vec<_> = registry
+        .hosts
+        .iter()
+        .filter(|host| !host.inventory_only())
+        .collect();
+    if hosts.is_empty() {
+        return Err("registry has no work hosts to sample".into());
+    }
     let cutoff = Instant::now() + PROBE_TIMEOUT;
     Ok(std::thread::scope(|scope| {
         let reads: Vec<_> = hosts
             .iter()
-            .map(|host| scope.spawn(move || probe_capacity(host, cutoff)))
+            .map(|host| {
+                candidate(host, local, String::new())
+                    .map(|route| scope.spawn(move || probe_capacity(&route, cutoff)))
+            })
             .collect();
         hosts
             .iter()
             .zip(reads)
-            .map(|(host, task)| (host.name.clone(), task.join().ok().flatten()))
+            .map(|(host, task)| {
+                let sample = task.and_then(|task| task.join().ok().flatten());
+                (host.id.clone(), sample)
+            })
             .collect()
     }))
 }
