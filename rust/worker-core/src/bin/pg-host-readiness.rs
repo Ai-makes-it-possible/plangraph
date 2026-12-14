@@ -107,6 +107,11 @@ fn run() -> io::Result<bool> {
             ..Report::default()
         },
     };
+    report.errors.extend(
+        pg_worker_core::env_check::cargo_readiness(&project)
+            .into_iter()
+            .map(|failure| failure.0),
+    );
     let profile = profile.or_else(|| {
         let (host, _) = destination.as_ref()?;
         let path = HostProfile::path_in(&project, host);

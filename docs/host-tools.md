@@ -280,7 +280,8 @@ candidate. The registry's `self` entry sets the recorded host. The default
 sandbox is `workspace-write`, matching the native Codex writer. The tool
 checks configuration trust, login, CLI version, and sandbox startup in a
 temporary directory. After startup succeeds, it commits in both a linked Git
-worktree and a packed local clone. The probe gives the sandbox writable access
+worktree and a packed local clone. For pinned Rust checkouts it also checks
+[Cargo toolchain readiness](TESTING.md#fast-writer-l2-and-pr-checks). The probe gives the sandbox writable access
 to the Git directories for each checkout and fails admission if either commit
 fails. For writers launched in a standalone local clone, prepare the checkout
 with `pg-host-readiness --clone-writer SOURCE DESTINATION` before running

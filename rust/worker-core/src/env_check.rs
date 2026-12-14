@@ -7,6 +7,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 /// The exit code both `plangraph env check` and the check role use for a failed preflight.
 pub const PREFLIGHT_EXIT: i32 = 20;
@@ -23,7 +24,7 @@ impl Failure {
 }
 
 /// The toolchain channel a `rust-toolchain.toml` pins, if the file exists.
-fn pinned_channel(root: &Path) -> Result<Option<String>, String> {
+pub fn pinned_channel(root: &Path) -> Result<Option<String>, String> {
     let path = root.join("rust-toolchain.toml");
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
@@ -37,6 +38,40 @@ fn pinned_channel(root: &Path) -> Result<Option<String>, String> {
     channel
         .map(Some)
         .ok_or_else(|| "rust-toolchain.toml has no channel".into())
+}
+
+/// Verify that the checkout's pin and the stable fallback can both launch Cargo.
+pub fn cargo_readiness(root: &Path) -> Vec<Failure> {
+    let channel = match pinned_channel(root) {
+        Ok(Some(channel)) => channel,
+        Ok(None) => return Vec::new(),
+        Err(error) => return vec![Failure(format!("toolchain: {error}"))],
+    };
+    let mut failures = Vec::new();
+    if channel != "stable" && !cargo_version(root, &channel) {
+        failures.push(Failure(format!(
+            "toolchain: cargo +{channel} --version failed; install the checkout's pinned toolchain"
+        )));
+    }
+    if !cargo_version(root, "stable") {
+        failures.push(Failure(
+            "toolchain: cargo +stable --version failed; run rustup toolchain uninstall stable && rustup toolchain install stable --profile minimal"
+                .to_owned(),
+        ));
+    }
+    failures
+}
+
+/// Check the requested rustup component without forwarding its output into readiness records.
+fn cargo_version(root: &Path, channel: &str) -> bool {
+    crate::host_command::output(
+        Command::new("cargo")
+            .arg(format!("+{channel}"))
+            .arg("--version")
+            .current_dir(root),
+        Duration::from_secs(5),
+    )
+    .is_ok()
 }
 
 /// `rustc` reports the pinned channel when run from the pinned checkout.
