@@ -140,10 +140,28 @@ pub fn write_keeping_permissions(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 #[cfg(unix)]
+/// Replace a regular file with executable bytes.
 pub fn write_executable(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    write_with(path, bytes, |file| {
-        file.set_permissions(fs::Permissions::from_mode(0o755))
+    regular(path)?;
+    publish_executable_with(path, |file| file.write_all(bytes))
+}
+
+/// Stream an executable into a staging file, then replace the destination directory entry.
+pub(crate) fn publish_executable_with(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
+    replace_with(path, |file| {
+        write(file)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o755))
+        }
+        #[cfg(not(unix))]
+        {
+            Ok(())
+        }
     })
 }
 
@@ -152,6 +170,7 @@ fn write_with(
     bytes: &[u8],
     prepare: impl FnOnce(&File) -> io::Result<()>,
 ) -> io::Result<()> {
+    regular(path)?;
     replace_with(path, |file| {
         file.write_all(bytes)?;
         prepare(file)
@@ -163,6 +182,7 @@ pub(crate) fn copy(from: &Path, to: &Path) -> io::Result<()> {
     regular(from)?;
     let mut source = File::open(from)?;
     let permissions = source.metadata()?.permissions();
+    regular(to)?;
     replace_with(to, |file| {
         io::copy(&mut source, file)?;
         file.set_permissions(permissions)
@@ -171,7 +191,6 @@ pub(crate) fn copy(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Stage file contents next to their destination before replacing the name.
 fn replace_with(path: &Path, prepare: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
-    regular(path)?;
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("missing parent"))?;

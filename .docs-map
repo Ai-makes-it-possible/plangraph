@@ -8,6 +8,10 @@ rust/pg-spawnd/src/context_usage.rs -> docs/rust-hooks.md
 rust/pg-spawnd/tests/context_guard.rs -> docs/rust-hooks.md
 tools/hooks/context_guard.py -> docs/rust-hooks.md
 rust/plangraph-cli/src/fast_check_readiness.rs -> CONTRIBUTING.md
+rust/plangraph-cli/tests/fast_checks/paths.rs -> docs/TESTING.md
+rust/plangraph-cli/tests/support/fast_check_paths.rs -> docs/TESTING.md
+rust/plangraph-cli/tests/support/fast_check_remap.rs -> docs/TESTING.md
+rust/test_support/cargo_manifest.rs -> docs/TESTING.md
 rust/plangraph-cli/src/fast_check_compile_baseline.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/fast_check_python.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/fast_check_lane_gate.rs -> CONTRIBUTING.md
@@ -28,6 +32,7 @@ src/plangraph/keeper/** -> docs/KEEPER.md
 src/plangraph/routing_support/clients.py -> docs/lean-review-harness.md
 src/plangraph/routing_support/review_mode.py -> docs/lean-review-harness.md
 src/plangraph/spawner/** -> docs/SPAWNER.md
+rust/plangraph-cli/src/spawner_cli_skill_tests.rs -> docs/SPAWNER.md
 rust/worker-core/src/writer_* -> docs/SPAWNER.md
 rust/worker-core/src/turn_budget/** -> docs/turn-budget-hook.md
 rust/worker-core/src/shadow_follow.rs -> docs/state-shadow.md
@@ -47,6 +52,9 @@ src/plangraph/routing_support/opencode_render.py -> docs/opencode-gateway.md
 src/plangraph/routing_support/opencode_overlay.py -> docs/opencode-gateway.md
 src/plangraph/planner/** -> docs/routing.md
 rust/pg-spawnd/src/round_progress* -> docs/native-writer-progress-admission.md
+rust/pg-spawnd/src/native_writer_round.rs -> docs/native-writer-progress-admission.md
+rust/pg-spawnd/src/native_writer_ledger_tests.rs -> docs/native-writer-progress-admission.md
+rust/pg-spawnd/src/round_replan* -> docs/native-writer-progress-admission.md
 rust/pg-spawnd/src/native_writer_cargo.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/head_gate*.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/external_run_gate_tests.rs -> docs/operations/spawner-prompt-rules.md
@@ -206,6 +214,8 @@ rust/plangraph-cli/src/site/host_run/script.rs -> docs/site-config.md
 rust/plangraph-cli/tests/site_host_run/e2e.rs -> docs/site-config.md
 rust/plangraph-cli/src/land/ci_full.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/go_collect*.rs -> docs/landing-train.md
+rust/plangraph-cli/src/land/go_document.rs -> docs/landing-train.md
+rust/plangraph-cli/src/land/go_statement.rs -> docs/landing-train.md
 rust/plangraph-cli/tests/go_verifier_entrypoint.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/fixtures/go-ci-*.json -> docs/landing-train.md
 rust/plangraph-cli/tests/site_host_run/disconnect.rs -> docs/site-config.md
@@ -229,3 +239,7 @@ rust/pg-spawnd/src/review_check_receipt*.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/native_writer_review_group_tests.rs -> docs/native-codex-writer.md
 rust/og-memory/** -> docs/og-memory-contract.md
 rust/worker-core/src/host_link/omnigraph.rs -> docs/omnigraph/operations.md
+rust/og-memory/src/local_copy*.rs -> docs/og-memory-contract.md
+deploy/systemd/og-memory-copy.* -> deploy/systemd/README.md
+rust/plangraph-cli/src/bootstrap_memory_copy.rs -> deploy/README.md
+rust/plangraph-cli/tests/bootstrap_omnigraph.rs -> deploy/README.md

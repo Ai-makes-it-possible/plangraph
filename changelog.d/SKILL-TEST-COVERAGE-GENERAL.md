@@ -1,0 +1,1 @@
+- Added the general `test-coverage` skill for affected-test selection, comparable coverage reports, and targeted timing and mutation checks in Rust and Python.

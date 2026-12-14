@@ -48,6 +48,8 @@ pub mod runner;
 pub mod setup;
 pub mod site;
 pub mod slices;
+#[cfg(test)]
+mod spawner_cli_skill_tests;
 pub mod state_shadow;
 /// The one copy of the shared Python test launcher for this crate's unit tests.
 #[cfg(test)]

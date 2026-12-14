@@ -46,7 +46,8 @@ impl Env {
             .unwrap_or_else(|| format!("{}/.local/state", self.home));
         PathBuf::from(base)
     }
-    fn default_state(&self) -> PathBuf {
+    /// Host state used by memory scans, retained inputs and the outage copy.
+    pub fn default_state(&self) -> PathBuf {
         self.state_root().join("og-memory")
     }
 }

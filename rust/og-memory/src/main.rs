@@ -1,10 +1,11 @@
 //! Configured HTTP host; startup failures never expose credential values.
-use og_memory::{adapters, commands, io::Memory};
+use og_memory::{adapters, commands, io::Memory, local_copy};
 use std::io::{self, BufRead, Read};
 mod transport_config;
 use transport_config::configured_transport;
 
 const MAX_INPUT: u64 = 1024 * 1024;
+/// Dispatch host commands, central operations, and CLI-only outage reads.
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args == ["check-mcp-url"] {
@@ -17,6 +18,26 @@ fn main() {
         return;
     }
     let env = commands::Env::from_process();
+    let state = env.default_state();
+    if args == ["snapshot-pull", "--dry-run"] {
+        println!("og-memory snapshot-pull dry-run graph=plangraph");
+        return;
+    }
+    if args == ["doctor"] {
+        match local_copy::doctor(&state) {
+            Ok(Some(info)) => println!(
+                "og-memory copy commit={} age_seconds={}",
+                info.commit,
+                info.age((env.now)())
+            ),
+            Ok(None) => println!("og-memory copy missing"),
+            Err(reason) => {
+                eprintln!("og-memory copy unavailable: {reason}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     if let Some(needs_transport) = commands::wants_transport(&args, &env) {
         let caps = og_memory::http::capabilities();
         let output = if needs_transport {
@@ -49,6 +70,24 @@ fn main() {
         eprintln!("{reason}");
         std::process::exit(1);
     });
+    if args == ["snapshot-pull"] {
+        let started = std::time::Instant::now();
+        match local_copy::refresh(&transport, &state, env.now) {
+            Ok(info) => println!(
+                "og-memory snapshot-pull saved commit={} duration_ms={}",
+                info.commit,
+                started.elapsed().as_millis()
+            ),
+            Err(reason) => {
+                eprintln!(
+                    "og-memory snapshot-pull failed reason={reason} duration_ms={}",
+                    started.elapsed().as_millis()
+                );
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     if args == ["probe-access"] {
         let result = transport.probe_access();
         report_contract(&transport, &env);
@@ -127,12 +166,33 @@ fn main() {
         eprintln!("InvalidEnvelope");
         std::process::exit(1);
     };
+    let copy_enabled = m.transport.is_plangraph();
+    if copy_enabled && args.first().is_some_and(|s| s == "recall") {
+        m.set_local_copy(state.clone(), (env.now)());
+    }
     let result = adapters::cli(&mut m, &c, &args, &body);
     report_contract(&m.transport, &env);
     let code = adapters::exit_code(&result);
     match result {
+        Err(reason)
+            if reason == "Outage"
+                && copy_enabled
+                && args.first().is_some_and(|op| op == "remember") =>
+        {
+            if local_copy::retain_unsynced(&state, body.as_bytes()).is_ok() {
+                eprintln!("Outage: unsynced input retained");
+            } else {
+                eprintln!("Outage: unable to retain unsynced input");
+            }
+        }
         Err(reason) => eprintln!("{reason}"),
         Ok(value) if args.first().is_some_and(|s| s == "recall") => {
+            if let Some(age) = value["stale_age_seconds"].as_u64() {
+                println!(
+                    "stale commit={} age_seconds={age}",
+                    value["graph_commit"].as_str().unwrap_or_default()
+                );
+            }
             let files = recall_project(&args)
                 .map(|p| commands::retained_files(p, &env))
                 .unwrap_or_default();

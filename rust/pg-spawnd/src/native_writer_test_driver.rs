@@ -2,6 +2,7 @@
 
 #[derive(Default)]
 struct Fake {
+    round_state: Option<std::path::PathBuf>,
     calls: Vec<Option<String>>,
     heads: usize,
     stale: bool,
@@ -58,6 +59,9 @@ struct Fake {
     memory_brief: Option<String>,
 }
 impl Driver for Fake {
+    fn round_state(&self) -> Option<&std::path::Path> {
+        self.round_state.as_deref()
+    }
     fn prepare(&mut self) -> Result<String, String> {
         if self.stale {
             Err("stale base".into())

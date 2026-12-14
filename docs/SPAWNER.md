@@ -103,6 +103,11 @@ See [doctor checks](operations/spawner-doctor.md). To check Omnigraph health and
 On Linux, doctor and MCP skip Windows-mounted PATH entries (see [doctor checks](operations/spawner-doctor.md#linux-tool-search)).
 
 ## Spawn by card
+
+Use `tools/plangraph-spawn spawn` to start runs from a checkout. Read the returned
+run ID with `tools/plangraph-spawn status`, `tools/plangraph-spawn result`, or
+`tools/plangraph-spawn wait`. Project MCP configuration omits the spawner server
+so source updates require no server reconnect before the next run.
 Fleet sessions disable Superpowers with launch-local `--settings` on Linux and Windows; attended argv and user config stay unchanged. See [session stop and Linux tool cleanup](spawner-sessions.md).
 
 CLI and overflow admission use the worker-core memory rule:

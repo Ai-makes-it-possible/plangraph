@@ -217,102 +217,158 @@ fn access_probe_binary_pins_its_output_contract() {
     std::fs::remove_file(path).unwrap();
 }
 
+include!("binary_http/writer_integration.rs");
+
 #[test]
-fn interactive_binary_resolves_transport_from_its_config() {
-    let root = std::env::temp_dir().join(format!("og-config-fixture-{}", std::process::id()));
-    let dir = root.join("plangraph");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("og-memory.env"),
-        format!(
-            "OG_MEMORY_BASE_URL=http://127.0.0.1:1/graphs/local\nOG_MEMORY_TOKEN_FILE={}\n",
-            dir.join("missing-fixture-token").display()
-        ),
-    )
-    .unwrap();
-    let output = binary(&["recall", "--scope", "global"])
-        .env("XDG_CONFIG_HOME", &root)
-        .output()
+fn recall_uses_the_copy_only_during_an_outage() {
+    let state = tempfile::tempdir().unwrap();
+    let directory = state.path().join("og-memory");
+    std::fs::create_dir(&directory).unwrap();
+    let snapshot = directory.join("graph-copy.jsonl");
+    let previous = concat!(
+        "{\"version\":1,\"commit\":\"copied-position\",\"pulled_at_unix\":1}\n",
+        "{\"type\":\"MemoryRecord\",\"data\":{\"project\":\"global\",\"kind\":\"Decision\",\"slug\":\"cache-case\",\"content\":\"Fixture decision\",\"version\":1,\"sourceType\":\"file\",\"sourcePath\":\"notes.md\",\"sourceHash\":\"sample\",\"actor\":\"test\",\"relationsJson\":\"[]\"}}\n",
+        "{\"type\":\"MemorySavedState\",\"data\":{\"project\":\"global\",\"kind\":\"Decision\",\"slug\":\"cache-case\",\"receiptJson\":\"{\\\"graph_commit_id\\\":\\\"receipt\\\",\\\"created_at\\\":1,\\\"graph_manifest_version\\\":1}\",\"superseded\":false}}\n",
+        "{\"baseline\":{\"snapshot_commit_id\":\"copied-position\",\"resume_cursor\":\"fixture-marker\"}}\n"
+    );
+    std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&snapshot)
+        .unwrap()
+        .write_all(previous.as_bytes())
         .unwrap();
-    std::fs::remove_dir_all(root).unwrap();
-    assert_eq!(output.stderr, b"HttpConfigurationUnavailable\n");
+    let token = directory.join("token");
+    std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&token)
+        .unwrap()
+        .write_all(b"fixture")
+        .unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/graphs/plangraph", listener.local_addr().unwrap());
+    let command = |args: &[&str]| {
+        let mut cmd = binary(args);
+        cmd.env("XDG_STATE_HOME", state.path())
+            .env("OG_MEMORY_BASE_URL", &base)
+            .env("OG_MEMORY_TOKEN_FILE", &token);
+        cmd
+    };
+    listener.set_nonblocking(true).unwrap();
+    let server = thread::spawn(move || {
+        for step in 0..4 {
+            let (mut stream, headers, _) = receive_request(&listener);
+            assert!(headers.starts_with("post /graphs/plangraph/query "));
+            let (status, response) = match step {
+                0 => ("403 Forbidden", "{}"),
+                1 => ("200 OK", r#"{"graph_commit_id":"fresh"}"#),
+                _ => (
+                    "200 OK",
+                    r#"{"graph_commit_id":"fresh","row_count":0,"rows":[]}"#,
+                ),
+            };
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+                response.len()
+            )
+            .unwrap();
+        }
+    });
+    let args = ["recall", "--scope", "global"];
+    let denied = command(&args).output().unwrap();
+    assert!(!denied.status.success());
+    assert!(denied.stdout.is_empty());
+    let healthy = command(&args).output().unwrap();
+    assert!(healthy.status.success());
+    assert!(healthy.stdout.starts_with(b"saved\n[]"));
+    server.join().unwrap();
+
+    let mut child = command(&["remember", "--scope", "global"])
+        .stdin(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let envelope = br#"{"version":1,"project":"global","kind":"Decision","slug":"pending","content":"Retain this fact","source":{"type":"file","path":"notes.md","hash":"sample"},"actor":"test","relations":[]}"#;
+    child.stdin.take().unwrap().write_all(envelope).unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8(result.stderr)
+        .unwrap()
+        .contains("unsynced"));
+    let directory_entries = directory
+        .join("unsynced")
+        .read_dir()
+        .unwrap()
+        .collect::<Vec<_>>();
+    assert_eq!(directory_entries.len(), 1);
+    assert_eq!(
+        std::fs::read(directory_entries[0].as_ref().unwrap().path()).unwrap(),
+        envelope
+    );
+    assert_eq!(std::fs::read_to_string(&snapshot).unwrap(), previous);
+
+    let stale = command(&args).output().unwrap();
+    assert!(stale.status.success(), "{:?}", stale.stderr);
+    let output = String::from_utf8(stale.stdout).unwrap();
+    assert!(output.starts_with("stale commit=copied-position age_seconds="));
+    assert!(output.contains("Fixture decision"));
+    let doctor = command(&["doctor"]).output().unwrap();
+    assert!(doctor.status.success());
+    assert!(String::from_utf8(doctor.stdout)
+        .unwrap()
+        .contains("commit=copied-position age_seconds="));
 }
 
 #[test]
-fn contract_mismatch_queues_owned_routing_alert() {
+fn snapshot_baseline_uses_the_read_only_graph_export_route() {
+    let temp = tempfile::tempdir().unwrap();
+    let token = temp.path().join("token");
+    std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&token)
+        .unwrap()
+        .write_all(b"fixture")
+        .unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let base = format!("http://{}/graphs/plangraph", listener.local_addr().unwrap());
-    let root = std::env::temp_dir().join(format!("og-alert-fixture-{}", std::process::id()));
-    std::fs::create_dir_all(&root).unwrap();
-    let path = root.join("token");
-    let mut token = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)
-        .unwrap();
-    writeln!(token, "fixture-{}", std::process::id()).unwrap();
     let server = thread::spawn(move || {
-        for mismatch in [false, true] {
-            let (mut stream, headers, _) = receive_request(&listener);
-            assert!(headers.starts_with("get /healthz "));
-            write_response(&mut stream, "200 OK", r#"{"status":"ok"}"#);
-            drop(stream);
-            let (mut stream, headers, _) = receive_request(&listener);
-            assert!(headers.starts_with("post /graphs/plangraph/query "));
-            if mismatch {
-                write_response(
-                    &mut stream,
-                    "400 Bad Request",
-                    r#"{"code":"api_contract_mismatch"}"#,
-                );
-            } else {
-                write_response(
-                    &mut stream,
-                    "200 OK",
-                    r#"{"graph_commit_id":"probe","row_count":1,"rows":[{"slug":"plangraph"}]}"#,
-                );
-            }
-        }
+        let (mut stream, headers, body) = receive_request(&listener);
+        assert!(headers.starts_with("post /graphs/plangraph/changes/baseline "));
+        assert!(headers.contains("omnigraph-http-api: 0.13\r\n"));
+        assert_eq!(body, b"{}");
+        let body =
+            "{\"baseline\":{\"snapshot_commit_id\":\"fixture\",\"resume_cursor\":\"present\"}}\n";
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
     });
-    let outbox = root.join("plangraph/watchdog/outbox");
-    for mismatch in [false, true] {
-        let output = binary(&["probe-access"])
-            .env("XDG_STATE_HOME", &root)
-            .env("OG_MEMORY_BASE_URL", &base)
-            .env("OG_MEMORY_TOKEN_FILE", &path)
-            .env("HOST_LINK_ID", "fixture")
-            .output()
-            .unwrap();
-        assert_eq!(output.status.success(), !mismatch);
-        let paths: Vec<_> = std::fs::read_dir(&outbox)
-            .into_iter()
-            .flatten()
-            .map(|entry| entry.unwrap().path())
-            .collect();
-        assert_eq!(paths.len(), usize::from(mismatch));
-        if mismatch {
-            let event: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(&paths[0]).unwrap()).unwrap();
-            assert_eq!(event["recipient"], "routing");
-            assert_eq!(event["item_key"], "plangraph:LE-OMNIGRAPH-CONTRACT-ALERT");
-            assert!(event["command"]
-                .as_str()
-                .unwrap()
-                .contains("owner omnigraph-maintainers"));
-        }
-    }
+    let http = og_memory::http::Http::new(&base, &token, Duration::from_secs(30)).unwrap();
+    let mut observed = String::new();
+    http.graph_baseline()
+        .unwrap()
+        .read_to_string(&mut observed)
+        .unwrap();
+    assert!(observed.contains("\"snapshot_commit_id\":\"fixture\""));
     server.join().unwrap();
-    std::fs::remove_dir_all(root).unwrap();
 }
 
-/// Answer a fixture request without retaining response bodies in logs.
-fn write_response(stream: &mut TcpStream, status: &str, body: &str) {
-    write!(
-        stream,
-        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    )
-    .unwrap();
+#[test]
+fn snapshot_pull_dry_run_has_no_configuration_or_state_dependency() {
+    let temp = tempfile::tempdir().unwrap();
+    let output = binary(&["snapshot-pull", "--dry-run"])
+        .env("XDG_STATE_HOME", temp.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        output.stdout,
+        b"og-memory snapshot-pull dry-run graph=plangraph\n"
+    );
+    assert_eq!(temp.path().read_dir().unwrap().count(), 0);
 }

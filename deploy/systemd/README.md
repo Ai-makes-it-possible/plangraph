@@ -47,6 +47,7 @@ unverified host.
 | --- | --- | --- |
 | pg-snapshot-pull.service | reader-host local plan copy refresh every 5 min | reader host |
 | pg-snapshot-pull.timer | timer driving pg-snapshot-pull.service every 5 min | reader host |
+| og-memory-copy.service + .timer | Refreshes the private Omnigraph outage copy every 15 min. Check age with `og-memory doctor`. | Linux hosts with Omnigraph configured |
 | pg-host-link.service + .timer | Tailscale link to the coordinator | worker host |
 | pg-host-ssh-link@.service + @.timer | SSH link and outage evidence for each configured worker | coordinator |
 | pg-ci-watch.service + .timer | Rust CI failure scan and keeper fix tasks every 5 min; see [CI watch](../../docs/ci-watch.md) | CI watcher host |
@@ -204,6 +205,18 @@ rollout lock defer the cycle. A successful activation clears prior findings.
 The timer reports a verified cycle as `at <main> installed <release>`. If main
 advances during activation, the cycle exits nonzero and reports the newer tip.
 The host keeps the healthy activation and its receipt for the revision it installed.
+
+The rollout policy can register additional source checkouts in `checkout_mirrors`,
+keyed by the name shown in the timer digest. Each entry needs an absolute `root`
+accessible to the host running the timer. For a Windows-native checkout reached
+from WSL, use its mounted root and set `git` to the absolute path of Windows
+`git.exe`. Other mirrors can omit `git` to use the host's default Git executable.
+Each clean `main` mirror advances to the same approved revision when its
+`origin/main` agrees. `CHECKOUT` lines report the prior number of commits behind.
+A mirror failure is reported in the host-sync inbox and retried on the next cycle.
+The cycle still attempts every other mirror and retains the primary activation.
+The timer verifies the primary checkout's tracking tip after the mirror work
+before reporting the whole cycle current.
 
 Host sync reads the candidate's `.claude/settings.json` and deploy manifest
 before moving main. Rollout builds the registered command hooks from the

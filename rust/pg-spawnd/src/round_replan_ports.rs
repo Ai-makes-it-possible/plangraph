@@ -15,9 +15,16 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+#[path = "round_replan_findings.rs"]
+mod findings;
+pub(crate) use findings::last_round_findings;
+
+#[path = "round_replan_planner.rs"]
+mod planner;
+
 #[cfg(test)]
 #[path = "round_replan_ports_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 /// Pause between two passes over the queued jobs.
 const PASS_INTERVAL: Duration = Duration::from_secs(30);
@@ -49,6 +56,7 @@ fn python() -> Command {
 }
 
 impl Exec for SystemExec<'_> {
+    /// Allow a planning turn its own deadline while keeping metadata queries short.
     fn run(&self, tool: Tool, args: &[String]) -> Result<String, ToolError> {
         let module = |name: &str| {
             let mut cmd = python();
@@ -56,7 +64,14 @@ impl Exec for SystemExec<'_> {
             cmd
         };
         let (code, stdout, stderr) = match tool {
-            Tool::Spawner => Adapter(self.0).run(args, COMMAND_TIMEOUT)?,
+            Tool::Spawner => {
+                let timeout = if args.first().is_some_and(|verb| verb == "spawn") {
+                    Duration::from_secs(planner::WAIT_SECONDS + 30)
+                } else {
+                    COMMAND_TIMEOUT
+                };
+                Adapter(self.0).run(args, timeout)?
+            }
             Tool::Gh => {
                 let mut cmd = Command::new("gh");
                 cmd.args(args);
@@ -105,55 +120,6 @@ impl CommandPorts<'_> {
             "keeper",
         )
     }
-}
-
-/// The confirmed findings of the latest validated review round of `item` on `pr`, verbatim,
-/// `<SEVERITY> <text>`. The rounds are the admission's own history (voided and refused attempts
-/// left out); a round whose verdict is missing or invalid is skipped for the one before it.
-pub(crate) fn last_round_findings(
-    state: &Path,
-    item: &str,
-    pr: Option<&str>,
-) -> Result<Vec<String>, ToolError> {
-    let history = crate::round_progress::round_history(state, item)?;
-    let pr_value = json!(pr);
-    for record in history.iter().rev().filter(|r| r["round_pr"] == pr_value) {
-        let run = record["run_id"].as_str().unwrap_or("");
-        let Ok(dir) = pg_worker_core::run::record::run_dir(state, run) else {
-            continue;
-        };
-        let snapshot = dir.join("round-verdict.json");
-        let verdict = if snapshot.exists() {
-            crate::round_progress::read_json(&snapshot).map(|saved| saved["verdict"].clone())
-        } else {
-            crate::round_progress::read_json(Path::new(
-                record["round_verdict_file"].as_str().unwrap_or(""),
-            ))
-        };
-        let Ok(verdict) = verdict else { continue };
-        let Some(review_item) = crate::round_progress::recorded_item(record) else {
-            continue;
-        };
-        if crate::round_progress::summarize(&verdict, run, review_item, &pr_value).is_err() {
-            continue;
-        }
-        return Ok(verdict["findings"]
-            .as_array()
-            .map(|all| {
-                all.iter()
-                    .filter(|f| f["confirmed"] == true)
-                    .filter_map(|f| {
-                        Some(format!(
-                            "{} {}",
-                            f["severity"].as_str()?,
-                            f["text"].as_str()?
-                        ))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default());
-    }
-    Ok(vec![])
 }
 
 impl Ports for CommandPorts<'_> {
@@ -227,10 +193,9 @@ impl Ports for CommandPorts<'_> {
         last_round_findings(self.state, item, Some(pr))
     }
 
-    /// The deterministic grouping stands in for the leg's own: it already honours the line
-    /// target and covers every counted file once.
-    fn plan(&self, _leg: &Leg, input: &PlanInput) -> Result<Vec<Vec<String>>, ToolError> {
-        Ok(input.proposal.to_vec())
+    /// Start the selected planner and translate its answer into the job's slice paths.
+    fn plan(&self, leg: &Leg, input: &PlanInput) -> Result<Vec<Vec<String>>, ToolError> {
+        planner::run(self, leg, input)
     }
 
     fn define_slice(&self, slice: &Slice) -> Result<(), ToolError> {

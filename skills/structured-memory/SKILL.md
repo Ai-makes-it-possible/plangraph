@@ -104,7 +104,7 @@ Exit 1 is a transport or verification failure, exit 2 a content refusal (import,
 
 | Output | Meaning and next step |
 |---|---|
-| `Outage`, brief banner | Work without recall and say so; absence of a fact is not evidence. No fallback store, no side channel: remember once the server is back. |
+| `Outage`, brief banner | The attended CLI can return a copy labelled stale. When a brief is unavailable, tell the reader. The absence of a fact is not evidence. No fallback store, no side channel for writes: retry the same fact once the server is back. |
 | `HttpUnconfigured` | Set `OG_MEMORY_BASE_URL` and `OG_MEMORY_TOKEN_FILE` in `~/.config/plangraph/og-memory.env`; never read the token. Native writers without both settings skip recall and report the missing configuration in one line. |
 | `Unknown`, `Unverified` | The write may have committed. Run the same remember again: read-back reconciles without a second write. Never edit the content to retry. |
 | `Conflict` | Three conditional attempts lost to concurrent writes; rerun later. |

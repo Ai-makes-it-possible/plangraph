@@ -26,6 +26,7 @@ pub mod http;
 pub mod import;
 pub mod io;
 pub mod legs;
+pub mod local_copy;
 pub mod manifest;
 pub mod memory_file;
 mod secret;

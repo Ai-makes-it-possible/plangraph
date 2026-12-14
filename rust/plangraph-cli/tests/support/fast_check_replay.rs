@@ -388,7 +388,7 @@ fn previous_failure_runs_before_suite_and_stops_it_if_still_red() {
     )
     .unwrap();
     let run = || {
-        std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        std::process::Command::new(super::runtime_paths::plangraph_binary())
             .current_dir(root)
             .env("PATH", &path)
             .env(

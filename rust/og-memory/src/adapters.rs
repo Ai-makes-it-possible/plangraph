@@ -22,6 +22,7 @@ pub struct Input {
     /// Recall only: also return superseded earlier versions.
     pub history: Option<bool>,
 }
+/// Bind a typed operation to the caller's scope and serialize the verified result.
 pub fn dispatch<T: Transport>(
     m: &mut Memory<T>,
     c: &Capabilities,
@@ -62,6 +63,9 @@ pub fn dispatch<T: Transport>(
                 .collect();
             let mut out = json!({"saved":saved,"retained_blocked":blocked,"stale":r.stale,
                 "graph_commit":r.graph_commit});
+            if let Some(age) = r.stale_age_seconds {
+                out["stale_age_seconds"] = json!(age);
+            }
             if input.history == Some(true) {
                 out["superseded"] = json!(r.superseded);
             }

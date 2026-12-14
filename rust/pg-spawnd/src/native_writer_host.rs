@@ -603,6 +603,34 @@ fn run_review_stand_in(host: &Host, argv: &[String], head: &str) -> Result<Value
 }
 
 impl Driver for Host {
+    /// Query the shared ledger on the host that owns this writer.
+    fn round_state(&self) -> Option<&Path> {
+        Some(&self.state)
+    }
+
+    /// Keep the actual number of failed receipt steps, with one for a failed early gate.
+    fn failed_check_count(&self, head: &str) -> u64 {
+        pg_worker_core::worktree::fast_check_stamp(&self.cwd, head)
+            .ok()
+            .and_then(|path| fs::read_to_string(path).ok())
+            .filter(|receipt| receipt.lines().next() == Some(&format!("head {head}")))
+            .map_or(1, |receipt| {
+                receipt
+                    .lines()
+                    .filter(|line| line.starts_with("check "))
+                    .filter_map(|line| {
+                        line.split_whitespace()
+                            .nth(2)?
+                            .strip_prefix("rc=")?
+                            .parse::<i32>()
+                            .ok()
+                    })
+                    .filter(|&rc| rc != 0)
+                    .count()
+                    .max(1) as u64
+            })
+    }
+
     fn disk_gb(&mut self) -> Result<u64, String> {
         self.free()
     }
