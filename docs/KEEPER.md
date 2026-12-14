@@ -640,6 +640,7 @@ attack suite at SQL level through `open_db`: writes against DONE rows abort and 
 Hash chain verification detects changes to the event payload and previous hash in a disposable PostgreSQL schema.
 The PostgreSQL admin CLI reaches configuration validation. The keeper package also resolves the storage API with Python's `fcntl` import blocked.
 `verify_integrity` catches cache drift and detects changes to an evidence row's kind, epoch, or verification status.
+The same verifier checks token rows against their mint and revocation events. The PostgreSQL fixture exercises changed and forged rows, missing tokens, and a damaged table through `pg admin verify`.
 Each verifier has fake-backed tests for successes and failures. Import → export → diff identical on tests/fixtures
 and on data/plan-v3 · API: auth required, refused → 4xx with code, health open · CLI against a live in-process API · MCP: `tools/list`,
 `tools/call` round trip over pipes.

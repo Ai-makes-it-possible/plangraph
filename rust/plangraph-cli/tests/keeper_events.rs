@@ -10,6 +10,9 @@ mod keeper_postgres;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 #[cfg(unix)]
+#[path = "keeper_events/token_integrity.rs"]
+mod token_integrity;
+#[cfg(unix)]
 use serde_json::{json, Value};
 
 /// Check that the admin entry point loads the storage layer and validates configuration.
