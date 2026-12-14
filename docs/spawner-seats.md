@@ -88,6 +88,8 @@ without contacting its provider.
 `no_verdict.jsonl` under the review state directory. Two distinct runs with the
 same normalized cause within 30 minutes form an incident. `alerts.jsonl` holds
 the current incidents, and one booking can announce several new incidents.
+`alert_announcements.jsonl` retains the announced seat pairs when late bookings
+move the incident boundaries or temporarily remove an incident.
 
 The reader handles rendered Claude, AGY, OpenCode, and Codex session output.
 Broken AGY progress frames can be skipped. The final result must still parse.

@@ -98,6 +98,43 @@ fn an_incident_is_announced_once_whichever_seat_joins_it_late() {
     }
 }
 
+/// An announcement keeps the pair that caused it even when later seats move both timestamps.
+#[test]
+fn an_announced_seat_pair_survives_changes_to_both_timestamps() {
+    let seats = [
+        ("run-a", 1001),
+        ("run-b", 2500),
+        ("run-c", 2801),
+        ("run-d", 1000),
+    ];
+    assert_eq!(announcements(&[0, 1, 2, 3], &seats), 1);
+}
+
+/// A previously announced pair can disappear from the current incidents and later reappear.
+#[test]
+fn a_returning_incident_keeps_its_announcement() {
+    let seats = [
+        ("run-a", 1000),
+        ("run-b", 1001),
+        ("run-c", 2801),
+        ("run-d", 2802),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let pairs: Vec<_> = [2, 3, 1, 0]
+        .into_iter()
+        .flat_map(|index| note(dir.path(), seats[index].0, CAUSE, seats[index].1))
+        .map(|row| row["seats"].clone())
+        .collect();
+    assert_eq!(
+        pairs,
+        [
+            json!(["run-c", "run-d"]),
+            json!(["run-b", "run-c"]),
+            json!(["run-a", "run-b"]),
+        ]
+    );
+}
+
 #[test]
 fn every_final_incident_is_announced_and_only_a_true_interim_pair_is_extra() {
     // The middle two seats can form an incident before the earlier seat is known.
