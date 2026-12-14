@@ -331,8 +331,8 @@ On Linux hosts with `OG_MEMORY_BASE_URL` and `OG_MEMORY_TOKEN_FILE` configured i
 `~/.config/plangraph/og-memory.env`, bootstrap installs `og-memory-copy.timer`
 through the deploy manifest. The timer runs `og-memory snapshot-pull` every
 fifteen minutes.
-The pull uses Omnigraph 0.13's [change baseline endpoint](https://github.com/ModernRelay/omnigraph/blob/v0.13.0/docs/user/branching/changes.md)
-on the `plangraph` graph. The configured bearer needs the graph's export grant.
+The pull sends `POST changes/baseline` relative to the `plangraph` graph URL
+using Omnigraph HTTP 0.13. The configured bearer needs the graph's export grant.
 The response streams records at a single commit and ends with its commit ID.
 The client requires the terminal record and a complete response before
 atomically replacing the 0600 copy under `$XDG_STATE_HOME/og-memory` (default
