@@ -281,7 +281,7 @@ impl HostProfile {
         for (repo, path) in &self.checkouts {
             let rooted =
                 path.starts_with('/') || path.starts_with("~/") || path.starts_with("$HOME/");
-            if !valid_host(repo) || !plain_path(path) || !rooted {
+            if !crate::hosts::valid_repo_id(repo) || !plain_path(path) || !rooted {
                 return Err(format!(
                     "host profile: checkout of {repo:?} is not a plain absolute path"
                 ));

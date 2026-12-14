@@ -318,3 +318,30 @@ fn outside_inventory_includes_clones_and_linked_checkouts() {
         ]
     );
 }
+
+#[test]
+fn a_registered_project_with_dots_uses_a_single_work_root_component() {
+    use pg_worker_core::work_disks::{project_root, CheckoutKind};
+    let root = Path::new("/fixture/worktrees");
+    let profile = pg_worker_core::host_profile::HostProfile::parse(
+        r#"host = "fixture-worker"
+[checkouts]
+"example.project" = "/fixture/checkout"
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        profile.checkout_for_origin("https://example.invalid/fixture/example.project.git"),
+        Some(("example.project", "/fixture/checkout"))
+    );
+    assert_eq!(
+        project_root(root, "Example.Project", CheckoutKind::Review).unwrap(),
+        root.join("example.project/review")
+    );
+    for project in [".", "..", "project.", "a/../outside", "a\\b"] {
+        assert!(
+            project_root(root, project, CheckoutKind::Review).is_err(),
+            "{project}"
+        );
+    }
+}

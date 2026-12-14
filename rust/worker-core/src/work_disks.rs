@@ -277,7 +277,8 @@ impl CheckoutKind {
 
 /// Compute the project directory for one checkout kind inside the selected host root.
 pub fn project_root(root: &Path, project: &str, kind: CheckoutKind) -> io::Result<PathBuf> {
-    if !crate::writer_result::safe_id(project) {
+    let project = project.to_ascii_lowercase();
+    if !crate::hosts::valid_repo_id(&project) || project.ends_with('.') {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "invalid work-root project id",
@@ -289,7 +290,7 @@ pub fn project_root(root: &Path, project: &str, kind: CheckoutKind) -> io::Resul
         CheckoutKind::Trains => "trains",
         CheckoutKind::Review => "review",
     };
-    Ok(root.join(project.to_ascii_lowercase()).join(kind))
+    Ok(root.join(project).join(kind))
 }
 
 /// Return the selected host root or report missing disk configuration.

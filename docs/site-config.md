@@ -168,3 +168,7 @@ When the destination host profile has worktree drives, `host-run` uses
 `plangraph work-root` on that host. The disposable checkout lives in the
 project's `runs` directory. The `work_dir` setting applies to hosts without
 a worktree drive profile.
+
+Host profiles use the same repository IDs as `hosts.json` for checkout keys,
+including dotted IDs. Profile environment generation and local readiness
+measure available space from the same configured drive paths.

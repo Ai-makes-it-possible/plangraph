@@ -507,3 +507,7 @@ within the remaining cleanup budget.
 under the project checkout. The JSON report carries `profile_drift`; the
 text report prints each finding as `DRIFT`. These findings stay separate
 from the readiness result so placement can use an eligible fallback drive.
+
+Dotted repository IDs use one lowercase project directory under the managed
+work root. Host profile checkout keys use the same repository ID grammar as
+the host registry.

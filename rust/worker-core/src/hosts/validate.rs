@@ -161,7 +161,7 @@ pub(super) fn valid_id(id: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-fn valid_repo_id(id: &str) -> bool {
+pub(crate) fn valid_repo_id(id: &str) -> bool {
     let first = id.chars().next().unwrap_or(' ');
     (first.is_ascii_lowercase() || first.is_ascii_digit())
         && id.len() <= 64
