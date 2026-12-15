@@ -222,6 +222,34 @@ impl Actions {
             "worktree":self.host.cwd, "brief":self.host.brief, "effort":self.host.effort, "try_count":1});
         self.host.save(&self.record)
     }
+    /// Admit a worktree before and after creation using the host disk guard.
+    fn worktree_with_disk(
+        &mut self,
+        claim: &str,
+        base: &str,
+        mut check_disk: impl FnMut(&mut Host) -> Result<(), String>,
+    ) -> Result<Worktree, String> {
+        if self.claim.as_ref().is_none_or(|saved| saved.claim != claim) {
+            return Err("worktree step requested another batch claim".into());
+        }
+        self.renew()?;
+        check_disk(&mut self.host)?;
+        let _guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
+        self.host.prepare_at(Some(base))?;
+        // Worktree creation can consume disk after admission, exactly as in the native driver.
+        check_disk(&mut self.host)?;
+        self.record["base_admitted"] = json!(true);
+        self.record["admitted_base_sha"] = json!(base);
+        self.host.save(&self.record)?;
+        Ok(Worktree {
+            worktree: self
+                .host
+                .cwd
+                .to_str()
+                .ok_or("worktree path is not UTF-8")?
+                .into(),
+        })
+    }
 }
 
 impl StepActions for Actions {
@@ -251,30 +279,10 @@ impl StepActions for Actions {
         Ok(claim)
     }
 
+    /// Use the live disk guard for both admission checks in the production step.
     fn worktree(&mut self, claim: &str, base: &str) -> Result<Worktree, String> {
-        if self.claim.as_ref().is_none_or(|saved| saved.claim != claim) {
-            return Err("worktree step requested another batch claim".into());
-        }
-        self.renew()?;
-        self.host
-            .disk_free()?
-            .require(native_writer::DISK_FLOOR_GB)?;
-        let _guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
-        self.host.prepare_at(Some(base))?;
-        // Worktree creation can consume disk after admission, exactly as in the native driver.
-        self.host
-            .disk_free()?
-            .require(native_writer::DISK_FLOOR_GB)?;
-        self.record["base_admitted"] = json!(true);
-        self.record["admitted_base_sha"] = json!(base);
-        self.host.save(&self.record)?;
-        Ok(Worktree {
-            worktree: self
-                .host
-                .cwd
-                .to_str()
-                .ok_or("worktree path is not UTF-8")?
-                .into(),
+        self.worktree_with_disk(claim, base, |host| {
+            host.check_disk_floor(native_writer::DISK_FLOOR_GB)
         })
     }
 
@@ -700,21 +708,7 @@ mod tests {
         (root, run, tools)
     }
 
-    /// A fake `df` that reports `first_gb` on its first call and `second_gb` afterwards.
-    fn write_df(tools: &Path, counter: &Path, first_gb: u64, second_gb: u64) {
-        write_private_executable(
-            tools.join("df"),
-            format!(
-                "#!/bin/sh\ncount=0\nif [ -f '{}' ]; then count=$(cat '{}'); fi\ncount=$((count+1))\nprintf '%s\\n' \"$count\" > '{}'\nif [ \"$count\" -gt 1 ]; then avail={}; else avail={}; fi\nprintf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'\nprintf 'fixture 1000 0 %s 0%% /\\n' \"$avail\"\n",
-                counter.display(),
-                counter.display(),
-                counter.display(),
-                second_gb * 1024 * 1024,
-                first_gb * 1024 * 1024,
-            ),
-        );
-    }
-
+    /// Verify that both admission checks act on the worktree at the correct stage.
     #[test]
     fn worktree_start_checks_the_disk_floor_before_and_after_prepare() {
         // The pre-check refuses before a worktree exists; the post-check catches the disk a
@@ -729,7 +723,6 @@ mod tests {
             write_private_executable(&provider, "#!/bin/sh\nexit 0\n");
             let base = git(&repo, &["rev-parse", "HEAD"]);
             fs::create_dir_all(run.join("cargo")).unwrap();
-            write_df(&tools, &root.path().join("df-count"), first_gb, second_gb);
             let record = json!({
                 "run_id":"run-fixture","run_kind":"native-codex","host":"fixture","status":"running",
                 "repo":repo,"cwd":worktree,"review_dir":run.join("reviews"),
@@ -748,8 +741,26 @@ mod tests {
                 "lane/fixture".into(),
             );
             let claim = actions.claim(&items).unwrap();
-            let error = actions.worktree(&claim.claim, &base).unwrap_err();
-            assert!(error.contains("need 5 GB"), "{error}");
+            let mut readings = [first_gb, second_gb].into_iter();
+            let error = actions
+                .worktree_with_disk(&claim.claim, &base, |host| {
+                    let bytes = readings.next().expect("unexpected disk check") << 30;
+                    native_writer::DiskSample {
+                        path: host.cwd.clone(),
+                        bytes,
+                    }
+                    .require(native_writer::DISK_FLOOR_GB)
+                })
+                .unwrap_err();
+            assert_eq!(
+                error,
+                format!(
+                    "disk_low: need 5 GiB free at {}; available_bytes={}",
+                    worktree.display(),
+                    4_u64 << 30
+                )
+            );
+            assert_eq!(readings.len(), usize::from(!created));
             assert_eq!(worktree.exists(), created);
         }
     }

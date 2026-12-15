@@ -1,5 +1,7 @@
 //! Target-host execution for the placed native-Codex run kind.
 use crate::native_writer::{self, DiskSample, Driver};
+#[path = "native_writer_host_disk.rs"]
+mod disk;
 #[path = "native_writer_lab.rs"]
 mod lab;
 use pg_worker_core::cargo_build_target::{Placement, PIN_ENV};
@@ -624,6 +626,10 @@ impl Driver for Host {
     /// Report the limiting filesystem and its available bytes.
     fn disk_free(&mut self) -> Result<DiskSample, String> {
         self.free()
+    }
+    /// Confirm low readings before an admission refusal.
+    fn check_disk_floor(&mut self, floor_gib: u64) -> Result<(), String> {
+        self.confirm_disk_floor(floor_gib, || self.free())
     }
     fn prepare(&mut self) -> Result<String, String> {
         self.prepare_at(None)

@@ -450,8 +450,7 @@ fn reopen(state: &Path, id: &str, mode: ResumeMode<'_>) -> Result<Value, String>
         return Err("native worktree HEAD differs from the ended run".into());
     }
     let placement = cargo_admission(record.get("cargo_build"), true)?;
-    host.worktree_free()?
-        .require(native_writer::DISK_FLOOR_GB)?;
+    host.confirm_disk_floor(native_writer::DISK_FLOOR_GB, || host.worktree_free())?;
     let recheck = match &mode {
         #[cfg(unix)]
         ResumeMode::Request(request, _) => request.recheck,

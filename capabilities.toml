@@ -6,3 +6,6 @@ documentation = "docs/spec-tools.md#validate-and-render"
 
 ["pg-policy --known-plan-item-keys"]
 documentation = "docs/ci-gate.md#keeper-key-membership"
+
+["native writer disk-floor watchdog"]
+documentation = "docs/operations/spawner-disk-admission.md#native-writer-disk-floor-watchdog"

@@ -36,6 +36,10 @@ pub(crate) trait Driver {
     }
     /// Sample the filesystem that limits this writer's available space.
     fn disk_free(&mut self) -> Result<DiskSample, String>;
+    /// Check the requested floor using this driver's disk measurements.
+    fn check_disk_floor(&mut self, floor_gib: u64) -> Result<(), String> {
+        self.disk_free()?.require(floor_gib)
+    }
     /// Build or load the navigation index for `commit` before a writer turn: the record entry
     /// naming its identity and commit, or None when the host has no index builder.
     fn prepare_context(&mut self, _commit: &str) -> Result<Option<Value>, String> {
@@ -466,10 +470,7 @@ impl DiskSample {
 
 /// Apply the start floor to the writer's limiting filesystem.
 fn admit_disk(driver: &mut impl Driver) -> Result<(), (i32, String)> {
-    driver
-        .disk_free()
-        .and_then(|sample| sample.require(DISK_FLOOR_GB))
-        .map_err(|e| (8, e))
+    driver.check_disk_floor(DISK_FLOOR_GB).map_err(|e| (8, e))
 }
 fn lifecycle(
     driver: &mut impl Driver,

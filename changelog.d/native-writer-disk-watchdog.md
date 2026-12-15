@@ -1,0 +1,1 @@
+- Confirm native writer disk-floor refusals and alert when three low readings are contradicted within an hour.
