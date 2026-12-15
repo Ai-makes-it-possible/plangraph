@@ -141,8 +141,8 @@ ends BLOCKED with exit 4. The review text is kept in `review_dir` as
 `<head8>-<n>-<run-id>.txt`.
 REQUEST_CHANGES resumes the same session with a pointer to a private receipt in the run directory.
 It preserves the original brief byte for byte before the follow-up instructions and review text.
-An Items, Item map or Work items section at either of the first two heading levels needs an
-assigned key unless the brief declares `Scope: review-only` before it.
+An Items, Item map or Work items section at either of the first two heading levels needs an assigned key
+outside fenced code blocks and block quotes, unless `Scope: review-only` appears before the section.
 Later rounds review the delta from the previous head when it is an ancestor. If that delta would
 omit a previously accepted head recorded after final gates, the worker uses the
 full destination-based range unless the destination already contains that head. After a rebase they

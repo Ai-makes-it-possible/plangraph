@@ -12,9 +12,9 @@ use std::{
 
 /// Check the assigned scope in the original brief before publishing a fix-turn receipt.
 fn follow_up_has_scope(brief: &str) -> bool {
-    let mut batch = false;
-    let mut review_only = false;
-    let mut lines = brief.lines().map(str::trim_end);
+    let (mut batch, mut review_only) = (false, false);
+    let unquoted: Vec<_> = pg_worker_core::review_split::unquoted_lines(brief).collect();
+    let mut lines = unquoted.iter().copied().map(str::trim_end);
     let item_heading = lines.by_ref().find_map(|line| {
         batch |= matches!(line, "# Batch writer" | "# Batch writer brief");
         review_only |= line == "Scope: review-only";
@@ -35,7 +35,7 @@ fn follow_up_has_scope(brief: &str) -> bool {
         return !super::context::item_keys(&assignment).is_empty();
     }
     if batch || pg_spawnd::role_header::skill_name(brief) == "batch-writer" {
-        return !super::context::item_keys(brief).is_empty();
+        return !super::context::item_keys(&unquoted.join("\n")).is_empty();
     }
     !brief.trim().is_empty()
 }
@@ -305,9 +305,9 @@ mod tests {
         let receipts = &host.reviews;
         for missing in [
             "",
-            "# Batch writer brief\n\n# Run values\nNAME: fixture",
+            "# Batch writer brief\n\n# Run values\nNAME: fixture\n```md\n### demo:UNASSIGNED\n```",
             "# Run values\nNAME: fixture\n\n# Items\n\n# Notes\n### demo:UNASSIGNED",
-            "# Item map\n\n# Follow-up notes\nScope: review-only",
+            "# Item map\n\n```md\n### demo:UNASSIGNED\n```\n\n# Follow-up notes\nScope: review-only",
         ] {
             host.brief = missing.into();
             let error = follow_up_payload(&host, receipts, Some("fixture"), "fix").unwrap_err();
