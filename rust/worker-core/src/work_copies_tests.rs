@@ -2,6 +2,7 @@ use super::{discover, CopyState, Registry, WorkCopy};
 use crate::testutil::repo;
 use crate::work_disks::CheckoutKind;
 
+/// Discovery uses the same path identity as new registrations.
 #[test]
 fn discover_registers_only_git_checkouts_at_managed_depth() {
     let root = tempfile::tempdir().unwrap();
@@ -25,7 +26,7 @@ fn discover_registers_only_git_checkouts_at_managed_depth() {
     let rows = discover(root.path(), "test-host").unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].project, "sample");
-    assert_eq!(rows[0].path, tree);
+    assert_eq!(rows[0].path, super::checkout_path(&tree).unwrap());
     assert_eq!(rows[0].head, Some(head));
     assert_eq!(rows[0].state, CopyState::Orphan);
 }

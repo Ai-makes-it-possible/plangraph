@@ -1,6 +1,8 @@
+use super::super::checkout_path;
 use super::{verify_disposable, CopyState, WorkCopy};
-use crate::{git::git, testutil, work_disks::CheckoutKind};
+use crate::{git::git, testutil, work_disks::CheckoutKind, workspace_launch::git_worktree_path};
 
+/// A registered clone can be reaped only after it ends and has no unique commits.
 #[test]
 fn reap_checks_live_state_and_refuses_an_unpushed_commit() {
     let (source, original) = testutil::repo();
@@ -19,11 +21,13 @@ fn reap_checks_live_state_and_refuses_an_unpushed_commit() {
         ],
     )
     .unwrap();
+    let root = git_worktree_path(&layout.path().canonicalize().unwrap());
+    let roots = [root];
     let mut row = WorkCopy {
         host: "fixture".into(),
         project: "sample".into(),
-        path: tree,
-        repository: Some(source.path().into()),
+        path: checkout_path(&tree).unwrap(),
+        repository: Some(git_worktree_path(&source.path().canonicalize().unwrap())),
         kind: CheckoutKind::Review,
         run_id: None,
         item_keys: Vec::new(),
@@ -34,15 +38,15 @@ fn reap_checks_live_state_and_refuses_an_unpushed_commit() {
         last_use: 0,
         present: true,
     };
-    assert!(verify_disposable(&row, &[layout.path().into()])
+    assert!(verify_disposable(&row, &roots)
         .unwrap_err()
         .to_string()
         .contains("still live"));
     row.state = CopyState::Ended;
-    verify_disposable(&row, &[layout.path().into()]).unwrap();
+    verify_disposable(&row, &roots).unwrap();
     testutil::write(&row.path, "local.txt", "private change\n");
     testutil::commit_all(&row.path, "only in this checkout");
-    assert!(verify_disposable(&row, &[layout.path().into()])
+    assert!(verify_disposable(&row, &roots)
         .unwrap_err()
         .to_string()
         .contains("unpushed"));

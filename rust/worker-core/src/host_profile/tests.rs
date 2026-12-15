@@ -248,16 +248,26 @@ fn generated_environment_carries_drive_policy_for_runtime_placement() {
     );
 }
 
+/// Runtime admission reads the mount list and floors emitted for its platform.
 #[test]
 fn persisted_mount_order_and_floors_apply_to_runtime_disk_selection() {
     use crate::{disk_runtime::DiskSpace, work_disks};
     use std::{ffi::OsStr, path::Path};
 
-    let p = profile("ordered");
+    let [preferred, fallback] = if cfg!(windows) {
+        ["D:/", "G:/"]
+    } else {
+        ["/mnt/a", "/mnt/b"]
+    };
+    let mut p = profile("ordered");
+    p.selection.insert(DriveRole::Worktree, Selection::Ordered);
+    p.drives[0].path = preferred.into();
+    p.drives[1].path = fallback.into();
+    p.drives[1].roles.push(DriveRole::Worktree);
     let env = p.env("/fixture/home", 0, &free(&[]));
     let probe = |free_a| {
         move |path: &Path| {
-            let free = if path == Path::new("/mnt/a") {
+            let free = if path == Path::new(preferred) {
                 free_a
             } else {
                 90
@@ -270,17 +280,23 @@ fn persisted_mount_order_and_floors_apply_to_runtime_disk_selection() {
     };
     let selected = |free_a| {
         work_disks::worktree_disk_with_policy(
-            Some(OsStr::new("/mnt/a:/mnt/b")),
+            env.get(work_disks::WORKTREE_MOUNTS).map(OsStr::new),
             None,
-            env.get("PLANGRAPH_BUILD_DRIVE_POLICY").map(OsStr::new),
+            env.get(WORKTREE_POLICY).map(OsStr::new),
             probe(free_a),
         )
         .unwrap()
         .unwrap()
         .0
     };
-    assert_eq!(selected(50), Path::new("/mnt/a/plangraph/worktrees"));
-    assert_eq!(selected(49), Path::new("/mnt/b/plangraph/worktrees"));
+    assert_eq!(
+        selected(50),
+        Path::new(preferred).join("plangraph/worktrees")
+    );
+    assert_eq!(
+        selected(49),
+        Path::new(fallback).join("plangraph/worktrees")
+    );
 }
 
 #[test]

@@ -34,6 +34,19 @@ fn restore_cache(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Compare a native checkout against a managed root in either Windows path spelling.
+fn is_managed_checkout(path: &Path, root: &Path) -> bool {
+    path.strip_prefix(git_worktree_path(root))
+        .is_ok_and(|relative| {
+            let parts: Vec<_> = relative.iter().collect();
+            parts.len() == 3
+                && parts[1]
+                    .to_str()
+                    .and_then(work_disks::CheckoutKind::parse)
+                    .is_some()
+        })
+}
+
 /// Repair the checkout's pytest cache once the writer has stopped.
 pub fn restore_managed_cache_acl(path: &Path) -> io::Result<()> {
     let resolved = match path.canonicalize() {
@@ -45,16 +58,7 @@ pub fn restore_managed_cache_acl(path: &Path) -> io::Result<()> {
         return Ok(());
     }
     let path = resolved;
-    let managed = work_disks::configured_roots().any(|root| {
-        path.strip_prefix(root).is_ok_and(|relative| {
-            let parts: Vec<_> = relative.iter().collect();
-            parts.len() == 3
-                && parts[1]
-                    .to_str()
-                    .and_then(work_disks::CheckoutKind::parse)
-                    .is_some()
-        })
-    });
+    let managed = work_disks::configured_roots().any(|root| is_managed_checkout(&path, &root));
     if !managed {
         return Ok(());
     }
@@ -73,7 +77,24 @@ pub fn restore_managed_cache_acl(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY,
+    };
 
+    /// The cache repair matches the verbatim drive root returned by Windows disk admission.
+    #[test]
+    fn native_checkout_matches_its_verbatim_managed_root() {
+        let root = Path::new(r"\\?\D:\managed\worktrees");
+        let checkout = Path::new(r"D:\managed\worktrees\sample\review\attempt");
+        assert!(is_managed_checkout(checkout, root));
+        assert!(!is_managed_checkout(
+            Path::new(r"E:\managed\worktrees\sample\review\attempt"),
+            root
+        ));
+    }
+
+    /// A direct list-access request checks the directory DACL and avoids wildcard enumeration.
     #[test]
     fn inherited_acl_restores_access_to_a_denied_pytest_cache() {
         let dir = tempfile::tempdir().unwrap();
@@ -96,11 +117,19 @@ mod tests {
             Duration::from_secs(10),
         )
         .unwrap();
+        let open_for_listing = || {
+            fs::OpenOptions::new()
+                .access_mode(FILE_LIST_DIRECTORY)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                .open(&cache)
+        };
         assert_eq!(
-            fs::read_dir(&cache).unwrap_err().kind(),
+            open_for_listing().unwrap_err().kind(),
             io::ErrorKind::PermissionDenied
         );
         restore_cache(&cache).unwrap();
+        drop(open_for_listing().unwrap());
+        assert_eq!(fs::read(cache.join("nodeids")).unwrap(), b"fixture");
         fs::remove_dir_all(cache).unwrap();
     }
 }
