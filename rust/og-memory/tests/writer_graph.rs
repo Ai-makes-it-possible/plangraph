@@ -61,24 +61,37 @@ fn submit_refuses_private_metadata_before_contacting_graph() {
         "source": {"type": "run", "path": "docs/Fictional-Workspace/notes.md", "hash": "fixture"},
         "actor": "writer", "relations": []
     }).to_string()).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_og-memory"))
-        .env("XDG_CONFIG_HOME", &dir)
-        .env(
+    let submit = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_og-memory"));
+        cmd.env(
             "OG_MEMORY_WRITER_BASE_URL",
             "http://127.0.0.1:1/graphs/plangraph-writers",
         )
-        .env("OG_MEMORY_WRITER_TOKEN_FILE", token_path)
-        .env("OG_MEMORY_WRITER_PRIVATE_TERMS_FILE", policy)
+        .env("OG_MEMORY_WRITER_TOKEN_FILE", &token_path)
+        .env("OG_MEMORY_WRITER_PRIVATE_TERMS_FILE", &policy)
         .args(["submit", "--project", "plangraph", "--file"])
-        .arg(submission)
-        .output()
-        .unwrap();
+        .arg(&submission);
+        cmd
+    };
+    let config = dir.join("plangraph");
+    std::fs::create_dir(&config).unwrap();
+    std::fs::write(config.join("og-memory-writer.env"), "invalid config\n").unwrap();
+    let outputs = [
+        submit()
+            .env_remove("HOME")
+            .env_remove("XDG_CONFIG_HOME")
+            .output()
+            .unwrap(),
+        submit().env("XDG_CONFIG_HOME", &dir).output().unwrap(),
+    ];
     std::fs::remove_dir_all(dir).unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    assert_eq!(
-        output.stdout,
-        b"{\"verified\":0,\"blocked\":[[1,\"Refused(Private)\"]]}\n"
-    );
+    for output in outputs {
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(
+            output.stdout,
+            b"{\"verified\":0,\"blocked\":[[1,\"Refused(Private)\"]]}\n"
+        );
+    }
 }
 
 /// A fixture server grants the writer credential only to the public graph route.

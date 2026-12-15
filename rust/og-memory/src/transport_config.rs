@@ -6,6 +6,8 @@ use std::{
     time::Duration,
 };
 
+const WRITER_TERMS_KEY: &str = "OG_MEMORY_WRITER_PRIVATE_TERMS_FILE";
+
 /// Honor process settings first, then the per-user transport config.
 pub(crate) fn configured_transport(writer: bool) -> Result<Http, &'static str> {
     let (file, base_key, token_key, missing) = if writer {
@@ -25,7 +27,8 @@ pub(crate) fn configured_transport(writer: bool) -> Result<Http, &'static str> {
     };
     let base = std::env::var(base_key).ok();
     let token = std::env::var_os(token_key);
-    let config = if base.is_none() || token.is_none() || writer {
+    let terms = std::env::var_os(WRITER_TERMS_KEY);
+    let config = if base.is_none() || token.is_none() || (writer && terms.is_none()) {
         match std::fs::read_to_string(config_path(file)?) {
             Ok(config) => parse_env_file(&config)
                 .map_err(|_| "HttpConfigurationUnavailable")?
@@ -50,12 +53,8 @@ pub(crate) fn configured_transport(writer: bool) -> Result<Http, &'static str> {
         if !Http::is_writer_graph(&base) {
             return Err("InvalidWriterGraph");
         }
-        let path = std::env::var_os("OG_MEMORY_WRITER_PRIVATE_TERMS_FILE")
-            .or_else(|| {
-                config
-                    .get("OG_MEMORY_WRITER_PRIVATE_TERMS_FILE")
-                    .map(Into::into)
-            })
+        let path = terms
+            .or_else(|| config.get(WRITER_TERMS_KEY).map(Into::into))
             .ok_or("WriterPrivacyUnconfigured")?;
         return Http::new_writer(
             &base,
