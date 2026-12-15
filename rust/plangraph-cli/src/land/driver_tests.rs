@@ -23,8 +23,16 @@ struct Fixture {
 }
 
 impl Fixture {
+    /// Start a repository with a full-suite policy available on every train head.
     fn new() -> Self {
         let fx = Fx::new();
+        let policy = fx
+            .path()
+            .join(pg_worker_core::fast_check_stamp::full::POLICY_PATH);
+        std::fs::create_dir_all(policy.parent().unwrap()).unwrap();
+        std::fs::write(&policy, r#"{"required_suites":["rust"]}"#).unwrap();
+        g(fx.path(), &["add", "configuration"]);
+        g(fx.path(), &["commit", "-qm", "Require full Rust checks"]);
         let data = tempfile::tempdir().unwrap();
         let accepts = data.path().join("answers");
         std::fs::create_dir(&accepts).unwrap();
@@ -132,13 +140,58 @@ impl Fixture {
     fn run(&self) -> Value {
         drive(self.fx.path(), &self.request, &self.main).unwrap()
     }
+
+    /// Publish a successful host report through the same verifier the coordinator uses.
+    fn stamp(&self, head: &str) {
+        use pg_worker_core::{fast_check_stamp::full, hosts::HostRegistry};
+        let registry = self.data.path().join("hosts.json");
+        std::fs::write(
+            &registry,
+            include_str!("../../../../docs/schemas/examples/hosts.example.json"),
+        )
+        .unwrap();
+        let registry = HostRegistry::load(&registry).unwrap();
+        let tree = g(self.fx.path(), &["rev-parse", &format!("{head}^{{tree}}")]);
+        let report = json!({
+            "kind": "full", "version": 1, "source": "registered_host",
+            "head": head, "tree": tree, "host": "code", "run_id": "fixture-run",
+            "job_id": "fixture-job", "exit": 0, "finished_at": self.main.at,
+            "required_suites": ["rust"], "suites": [{"id":"rust", "cases":1, "exit":0}]
+        });
+        let bytes = serde_json::to_vec(&report).unwrap();
+        let path = self.data.path().join("full-report.json");
+        std::fs::write(&path, &bytes).unwrap();
+        full::publish(
+            self.fx.path(),
+            &registry,
+            &full::Expected {
+                repo_id: "plangraph",
+                head,
+                host: "code",
+                run_id: "fixture-run",
+                job_id: "fixture-job",
+                sha256: &format!("{:x}", Sha256::digest(&bytes)),
+                now: self.main.at,
+            },
+            &path,
+        )
+        .unwrap();
+    }
 }
 
+/// Every landing handoff requires a fresh stamp for its exact head, including after replay.
 #[test]
 fn first_green_is_handed_to_landing_and_second_replays_main_with_its_original_receipt() {
     let mut fixture = Fixture::new();
     let first = fixture.add("first", &[1], Ci::Green);
     let second = fixture.add("second", &[2], Ci::Green);
+    let missing = drive(fixture.fx.path(), &fixture.request, &fixture.main).unwrap_err();
+    assert!(
+        missing.contains(&first.train_sha) && missing.contains("full host-suite"),
+        "{missing}"
+    );
+    fixture.stamp(&first.train_sha);
+    fixture.stamp(&second.train_sha);
     let handoff = fixture.run();
     assert_eq!(handoff["action"], "land");
     assert_eq!(handoff["head"], first.train_sha);
@@ -160,6 +213,9 @@ fn first_green_is_handed_to_landing_and_second_replays_main_with_its_original_re
 
     // The runner reports the full run of the new head. The replay proof is recomputed.
     fixture.request.trains[1].ci = Ci::Green;
+    let missing = drive(fixture.fx.path(), &fixture.request, &fixture.main).unwrap_err();
+    assert!(missing.contains(next_head), "{missing}");
+    fixture.stamp(next_head);
     let handoff = fixture.run();
     assert_eq!(handoff["action"], "land");
     assert_eq!(handoff["replay"]["main_in"], fixture.main.tip);

@@ -417,8 +417,8 @@ check schedule, fleet collection, acknowledgements and failed-unit baseline.
 
 On the keeper host, `plangraph oversight run --due` evaluates local spawner run
 records, native writer push refusals, failed jobs on open main-bound PR heads,
-and failed user units. Failures are grouped by normalized reason over the
-preceding 24 hours. A currently failed unit stays visible until it recovers.
+missing or invalid [full host-suite receipts](spawner-seats.md#full-host-suite-evidence-for-integration), and failed user units.
+The check groups failures by normalized reason over 24 hours. Failed units stay visible until recovery.
 An unreadable source produces a blind finding.
 
 The keeper host's `ci.variables` check reads the GitHub Actions repository

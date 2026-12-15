@@ -3,32 +3,11 @@ use crate::ci_watch::github::{self, Gh, Github};
 use crate::land::main_gh::{self, GhSource, MATRIX};
 use crate::land::main_state::{Matrix, Run, Source};
 use crate::oversight::finding::{Severity, Signal};
-use crate::oversight::inbox::read_json;
+use pg_worker_core::fast_check_stamp::full;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub(super) struct FullStamp {
-    pub version: u32,
-    pub kind: String,
-    pub head: String,
-    pub tree: String,
-    pub host: String,
-    pub run_id: String,
-    pub job_id: String,
-    pub result: String,
-    pub suites: BTreeMap<String, Suite>,
-    pub finished_at: i64,
-    pub expires_at: Option<i64>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub(super) struct Suite {
-    pub cases: u64,
-    pub exit: i32,
-}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct Candidate {
@@ -99,20 +78,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
             );
         }
         let rows: Vec<_> = current.values().cloned().collect();
-        let list = |name| -> BTreeSet<String> {
-            ctx.probe
-                .setting(name)
-                .unwrap_or_default()
-                .split(|c: char| c.is_whitespace() || c == ',')
-                .filter(|value| !value.is_empty())
-                .map(str::to_owned)
-                .collect()
-        };
-        let hosts = list("PLANGRAPH_BUILD_HOSTS");
-        let suites = list("PLANGRAPH_FULL_REQUIRED_SUITES");
-        let signals = candidates(&rows, ctx.now, ctx.check.limit, &hosts, &suites, |head| {
-            read_json(&stamp_path(&repo, head)?)
-        })?;
+        let signals = candidates(&repo, &rows, ctx.now, ctx.check.limit);
         (signals, json!(current))
     };
     Ok(Observation {
@@ -190,40 +156,15 @@ pub(super) fn red_signals(
 }
 
 /// Report aged integration heads without matching full-suite evidence.
-pub(super) fn candidates(
-    rows: &[Candidate],
-    now: i64,
-    limit: i64,
-    hosts: &BTreeSet<String>,
-    suites: &BTreeSet<String>,
-    mut stamp: impl FnMut(&str) -> Result<Option<FullStamp>, String>,
-) -> Result<Vec<Signal>, String> {
+pub(super) fn candidates(repo: &Path, rows: &[Candidate], now: i64, limit: i64) -> Vec<Signal> {
     let mut signals = Vec::new();
     for row in rows {
         if now.saturating_sub(row.seen) < limit {
             continue;
         }
-        if stamp(&row.head)?.is_some_and(|stamp| {
-            stamp.version == 1
-                && stamp.kind == "full"
-                && stamp.head == row.head
-                && stamp.tree == row.tree
-                && stamp.result == "pass"
-                && hosts.contains(&stamp.host)
-                && !stamp.run_id.trim().is_empty()
-                && !stamp.job_id.trim().is_empty()
-                && !suites.is_empty()
-                && suites.iter().all(|name| {
-                    stamp
-                        .suites
-                        .get(name)
-                        .is_some_and(|suite| suite.cases > 0 && suite.exit == 0)
-                })
-                && (1..=now).contains(&stamp.finished_at)
-                && stamp.expires_at.is_none_or(|expires| now <= expires)
-        }) {
+        let Err(reason) = verify_candidate(repo, row, now) else {
             continue;
-        }
+        };
         let prefix: String = row.head.chars().take(8).collect();
         let severity = if row.urgent {
             Severity::Urgent
@@ -236,10 +177,20 @@ pub(super) fn candidates(
             &format!("{} has no green full CI stamp at {prefix}", row.branch),
         );
         signal.key = Some(format!("integration.unproven:{}:{prefix}", row.branch));
-        signal.evidence = json!({"branch":row.branch,"head":row.head,"seen_at":row.seen});
+        signal.evidence =
+            json!({"branch":row.branch,"head":row.head,"seen_at":row.seen,"reason":reason});
         signals.push(signal);
     }
-    Ok(signals)
+    signals
+}
+
+/// Match the published receipt to the tree observed for the candidate at the forge.
+fn verify_candidate(repo: &Path, row: &Candidate, now: i64) -> Result<(), String> {
+    let stamp = full::verify_recorded(repo, &row.head, now)?;
+    if stamp.tree != row.tree {
+        return Err("full host-suite receipt tree differs from the observed candidate".into());
+    }
+    Ok(())
 }
 
 /// Build a GitHub source for the checkout's origin and branch.
@@ -258,14 +209,4 @@ fn source(repo: &Path, branch: &str) -> Result<GhSource<Gh>, String> {
 /// Require a full hexadecimal Git object ID.
 fn full_sha(head: &str) -> bool {
     head.len() == 40 && head.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-/// Resolve the full-suite receipt for a specific head.
-fn stamp_path(repo: &Path, head: &str) -> Result<PathBuf, String> {
-    if !full_sha(head) {
-        return Err("a full candidate SHA is required".into());
-    }
-    pg_worker_core::worktree::fast_check_stamp(repo, head)
-        .map(|path| path.with_extension("full.json"))
-        .map_err(|error| error.to_string())
 }
