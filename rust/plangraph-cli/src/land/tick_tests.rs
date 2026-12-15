@@ -112,8 +112,15 @@ fn tick_builds_three_parts_folds_one_aged_part_and_resumes_publication() {
     let mut forge = FakeForge::default();
     let run =
         |main: &Answer, forge: &mut FakeForge| tick(fx.path(), &config, &journal, main, forge);
+    let mut landed = part(90, &main.tip, None);
+    landed.own_base = Some(main.tip.clone());
+    let landed = Accepted {
+        part: landed,
+        accepted_at: 900,
+    };
     let set_ready = |entries: &[Accepted]| {
-        std::fs::write(&config.parts, serde_json::to_vec(entries).unwrap()).unwrap();
+        let all = entries.iter().chain([&landed]).collect::<Vec<_>>();
+        std::fs::write(&config.parts, serde_json::to_vec(&all).unwrap()).unwrap();
     };
     std::fs::create_dir(&config.accept_dir).unwrap();
     let entries: Vec<_> = (1..=4).map(|pr| {
@@ -194,6 +201,7 @@ fn tick_cuts_the_counted_writer_ranges_and_reuses_the_published_candidate() {
         Accepted { part: part(2, &fx.commit(&a, "shared", "dependent\n"), Some((1, &a))), accepted_at: 100 },
         Accepted { part: part(3, &fx.commit(&a, "b", "independent\n"), Some((1, &a))), accepted_at: 110 },
         Accepted { part: part(4, &fx.commit(&a, "c", "independent\n"), Some((1, &a))), accepted_at: 120 },
+        Accepted { part: part(5, &fx.commit(&a, "d", "without writer receipt\n"), Some((1, &a))), accepted_at: 130 },
     ].map(|mut row| {
         if row.part.pr > 1 {
             row.part.own_base = Some(a.clone());
@@ -203,6 +211,20 @@ fn tick_cuts_the_counted_writer_ranges_and_reuses_the_published_candidate() {
                         accept::DEFAULT_SINGLE_SEAT, row.part.receipt.run_id, row.part.head),
             ).unwrap();
         }
+        if (2..=4).contains(&row.part.pr) {
+            let id = format!("run-writer{}", row.part.pr);
+            let writer = dir.path().join(".local/state/plangraph/runs").join(&id);
+            std::fs::create_dir_all(&writer).unwrap();
+            let record = serde_json::json!({
+                "run_id": id, "run_kind": "native-codex", "repo": fx.path(),
+                "admitted_base_sha": a,
+                "reviews": [{"head": row.part.head, "verdict": "ACCEPT",
+                    "head_acceptance": {"head": row.part.head,
+                        "seat_runs": [row.part.receipt.run_id],
+                        "fast_checks": {"head": row.part.head, "status": "passed"}}}],
+            });
+            std::fs::write(writer.join("record.json"), record.to_string()).unwrap();
+        }
         row
     });
     std::fs::write(&config.parts, serde_json::to_vec(&entries).unwrap()).unwrap();
@@ -211,7 +233,11 @@ fn tick_cuts_the_counted_writer_ranges_and_reuses_the_published_candidate() {
         joined_failure: Some("joined pre-CI check failed: part #3: broken hook import".into()),
         ..FakeForge::default()
     };
-    let refusal = tick(fx.path(), &config, &journal, &main, &mut forge).unwrap_err();
+    let batches = crate::land::own_replay::native_batches(dir.path(), fx.path()).unwrap();
+    let run = |forge: &mut FakeForge| {
+        tick_mode(fx.path(), &config, &journal, &main, forge, &batches, false)
+    };
+    let refusal = run(&mut forge).unwrap_err();
     assert_eq!(
         refusal,
         "joined pre-CI check failed: part #3: broken hook import"
@@ -219,7 +245,7 @@ fn tick_cuts_the_counted_writer_ranges_and_reuses_the_published_candidate() {
     assert!(forge.runs.is_empty());
     assert!(!journal.exists());
     forge.joined_failure = None;
-    let first = tick(fx.path(), &config, &journal, &main, &mut forge).unwrap();
+    let first = run(&mut forge).unwrap();
     assert!(first[0].contains(&a));
     let manifest = manifests(&config.out, &forge.open).unwrap().remove(0);
     assert_eq!(
@@ -231,7 +257,16 @@ fn tick_cuts_the_counted_writer_ranges_and_reuses_the_published_candidate() {
         [3, 4]
     );
     assert_eq!(manifest.left_out[0].pr, 2);
+    let manifest_json = serde_json::to_value(&manifest).unwrap();
+    assert_eq!(
+        manifest_json["parts"][0]["receipt"]["writer_run_id"],
+        "run-writer3"
+    );
+    assert_eq!(
+        manifest_json["parts"][1]["receipt"]["writer_run_id"],
+        "run-writer4"
+    );
     assert!(!git::is_ancestor(fx.path(), &a, &manifest.train_sha).unwrap());
-    tick(fx.path(), &config, &journal, &main, &mut forge).unwrap();
+    run(&mut forge).unwrap();
     assert_eq!(forge.runs, [100]);
 }

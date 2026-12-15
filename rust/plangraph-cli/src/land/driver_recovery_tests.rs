@@ -1,5 +1,44 @@
 use super::*;
 
+/// A replay range needs a green writer receipt on the same head as its accepted review.
+#[test]
+fn native_batches_require_exact_passing_writer_checks() {
+    let fixture = Fixture::new();
+    let home = fixture.data.path();
+    let base = &fixture.main.tip;
+    let head = "a".repeat(40);
+    let writer = home.join(".local/state/plangraph/runs/run-exactwriter");
+    std::fs::create_dir_all(&writer).unwrap();
+    let mut review = json!({
+        "verdict": "ACCEPT", "head": head,
+        "head_acceptance": {"head": head, "seat_runs": ["run-review"]},
+    });
+    let save = |review: &Value| {
+        let record = json!({
+            "run_id": "run-exactwriter",
+            "run_kind": "native-codex",
+            "repo": fixture.fx.path(),
+            "admitted_base_sha": base,
+            "reviews": [review],
+        });
+        std::fs::write(writer.join("record.json"), record.to_string()).unwrap();
+        crate::land::own_replay::native_batches(home, fixture.fx.path()).unwrap()
+    };
+    assert!(save(&review).is_empty(), "missing checks must refuse");
+    review["head_acceptance"]["fast_checks"] = json!({"head": "b".repeat(40), "status": "passed"});
+    assert!(save(&review).is_empty(), "stale checks must refuse");
+    review["head_acceptance"]["fast_checks"] = json!({"head": head, "status": "failed"});
+    assert!(save(&review).is_empty(), "red checks must refuse");
+    review["head_acceptance"]["fast_checks"]["status"] = json!("passed");
+    review["verdict"] = json!("REQUEST_CHANGES");
+    assert!(save(&review).is_empty(), "rejected review must refuse");
+    review["verdict"] = json!("ACCEPT");
+    assert_eq!(
+        save(&review)[&head].writer.as_deref(),
+        Some("run-exactwriter")
+    );
+}
+
 /// A red train leaves its writer and exact failed head parked across driver invocations.
 #[test]
 fn red_part_stays_parked_after_source_train_leaves_the_request() {
@@ -27,7 +66,11 @@ fn red_part_stays_parked_after_source_train_leaves_the_request() {
             "reviews": [{
                 "verdict": "ACCEPT",
                 "head": red.parts[1].head,
-                "head_acceptance": {"head": red.parts[1].head},
+                "head_acceptance": {
+                    "head": red.parts[1].head,
+                    "seat_runs": [red.parts[1].receipt.run_id],
+                    "fast_checks": {"head": red.parts[1].head, "status": "passed"},
+                },
             }],
         })
         .to_string(),

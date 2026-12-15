@@ -1,6 +1,8 @@
 //! Prepare the train merge's second parent from an accepted batch's own commits.
+use super::train::PartIn;
 use super::{cut, git};
-use std::collections::BTreeMap;
+use pg_worker_core::run::record::valid_run_id;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// A linear batch range must begin at its pinned writer base.
@@ -26,6 +28,60 @@ pub(super) fn source_commits(repo: &Path, base: &str, head: &str) -> Result<Vec<
 pub(super) struct NativeBatch {
     pub(super) base: String,
     pub(super) writer: Option<String>,
+    seats: BTreeSet<String>,
+}
+
+impl NativeBatch {
+    /// Pin the READY part to the same writer, base and seat as the stored acceptance.
+    fn bind(&self, part: &mut PartIn) -> bool {
+        let Some(writer) = self.writer.as_deref() else {
+            return false;
+        };
+        if part.check_receipt().is_err()
+            || !self.seats.contains(&part.receipt.run_id)
+            || part
+                .own_base
+                .as_ref()
+                .is_some_and(|base| base != &self.base)
+            || part
+                .receipt
+                .writer_run_id
+                .as_deref()
+                .is_some_and(|id| id != writer)
+        {
+            return false;
+        }
+        part.own_base = Some(self.base.clone());
+        part.receipt.writer_run_id = Some(writer.to_owned());
+        true
+    }
+}
+
+/// Identify a selection that includes an eligible native replay range or writer receipt.
+pub(super) fn is_native<'a>(
+    batches: &BTreeMap<String, NativeBatch>,
+    mut parts: impl Iterator<Item = &'a PartIn>,
+) -> bool {
+    parts.any(|part| {
+        part.own_base.is_some()
+            || part.receipt.writer_run_id.is_some()
+            || batches.contains_key(&part.head)
+    })
+}
+
+/// Attach a valid writer receipt to a READY part or explain why the tick skipped it.
+pub(super) fn bind_part(batches: &BTreeMap<String, NativeBatch>, part: &mut PartIn) -> bool {
+    if batches
+        .get(&part.head)
+        .is_some_and(|batch| batch.bind(part))
+    {
+        return true;
+    }
+    eprintln!(
+        "tick: part #{} has no matching green writer receipt for {}",
+        part.pr, part.head
+    );
+    false
 }
 
 /// Find pinned writer ranges and owners from exact accepted native run receipts.
@@ -42,10 +98,8 @@ pub(super) fn native_batches(
         Err(error) => return Err(error.to_string()),
     };
     for row in rows {
-        let path = row
-            .map_err(|error| error.to_string())?
-            .path()
-            .join("record.json");
+        let row = row.map_err(|error| error.to_string())?;
+        let path = row.path().join("record.json");
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
@@ -68,26 +122,53 @@ pub(super) fn native_batches(
         else {
             continue;
         };
-        let writer = record["run_id"]
+        let directory = row.file_name();
+        let Some(writer) = record["run_id"]
             .as_str()
-            .filter(|run| pg_worker_core::run::record::valid_run_id(run));
+            .filter(|run| valid_run_id(run) && directory.to_str() == Some(run))
+        else {
+            continue;
+        };
         for review in record["reviews"].as_array().into_iter().flatten() {
-            let Some(head) = review["head_acceptance"]["head"]
+            let acceptance = &review["head_acceptance"];
+            let Some(head) = acceptance["head"]
                 .as_str()
                 .filter(|sha| super::chain::full_sha(sha))
             else {
                 continue;
             };
-            if review["verdict"] != "ACCEPT" || review["head"] != head {
+            if review["verdict"] != "ACCEPT"
+                || review["head"] != head
+                || acceptance["fast_checks"]["head"] != head
+                || acceptance["fast_checks"]["status"] != "passed"
+            {
                 continue;
             }
+            let Some(seats) = acceptance["seat_runs"]
+                .as_array()
+                .and_then(|seats| {
+                    seats
+                        .iter()
+                        .map(|seat| {
+                            seat.as_str()
+                                .filter(|id| valid_run_id(id))
+                                .map(str::to_owned)
+                        })
+                        .collect::<Option<BTreeSet<_>>>()
+                })
+                .filter(|seats| !seats.is_empty())
+            else {
+                continue;
+            };
             if let Some(previous) = batches.get_mut(head) {
                 if previous.base != base {
                     return Err(format!(
                         "conflicting writer ranges for accepted head {head}"
                     ));
                 }
-                if previous.writer.as_deref() != writer {
+                if previous.writer.as_deref() == Some(writer) {
+                    previous.seats.extend(seats);
+                } else {
                     previous.writer = None;
                 }
             } else {
@@ -95,7 +176,8 @@ pub(super) fn native_batches(
                     head.into(),
                     NativeBatch {
                         base: base.into(),
-                        writer: writer.map(str::to_owned),
+                        writer: Some(writer.to_owned()),
+                        seats,
                     },
                 );
             }

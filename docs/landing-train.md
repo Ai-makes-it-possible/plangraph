@@ -410,8 +410,9 @@ It also names the registrar's `parts` JSON file, `accept_dir`, and the train art
 directory `out`, and carries the build's `grant_digest` and `snapshot_position`. Pass
 `single_seat`, `attributes` (Git attributes text), and `protected` when the build
 uses those settings. Use absolute paths for scheduled invocations. Each READY row
-has `part` (the regular builder's READY entry) and `accepted_at` (epoch seconds from
-the registrar's acceptance record).
+has `part` and `accepted_at` (epoch seconds from the registrar's acceptance).
+Native replay binds the part's counted review and passing writer-host checks to
+the exact head. The manifest retains the writer run ID alongside the review run ID.
 
 The tick checks main and closes a selection when three uncovered parts are ready
 or the oldest has waited an hour. It also combines multiple open trains even
