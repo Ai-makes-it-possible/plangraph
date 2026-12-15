@@ -209,7 +209,7 @@ impl Actions {
         Ok(run)
     }
 
-    /// Retain the exact epoch grant while a review waits for a usable seat.
+    /// Retain the exact epoch grant during capacity waits and return explicit empty routes.
     fn review_on_admission(&mut self, head: &str) -> Result<Value, String> {
         let services = &self.services;
         let items = &self.items;
@@ -219,7 +219,7 @@ impl Actions {
             &mut self.record,
             head,
             self.previous_review.as_ref(),
-            true,
+            false,
             || services.renew(items, claim),
         )
     }
@@ -351,6 +351,12 @@ impl StepActions for Actions {
         native_writer::stage::review_finished(&mut self.record);
         self.host.save(&self.record)?;
         let run = run?;
+        if let Some(review) =
+            native_writer::offer_writer_checks(&mut self.record, head, &self.host.run_id, &run)
+        {
+            self.host.save(&self.record)?;
+            return Ok(review);
+        }
         let id = run["run_id"]
             .as_str()
             .filter(|id| valid_run_id(id))
@@ -427,10 +433,7 @@ impl StepActions for Actions {
         self.host.gates()?;
         let _guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
         self.clean_head(Some(head))?;
-        self.record["review"] = accepted;
-        if !native_writer::record_head_acceptance(&mut self.record, head) {
-            return Err("accepted head has no native review seat evidence".into());
-        }
+        native_writer::admit_batch_push(&mut self.record, head, accepted)?;
         self.host.save(&self.record)?;
         self.shell.push(head, stamp)
     }

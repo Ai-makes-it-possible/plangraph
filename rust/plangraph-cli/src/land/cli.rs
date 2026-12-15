@@ -19,6 +19,7 @@ const USAGE: &str = "usage:\n  plangraph land-train build --repo DIR --base SHA 
   plangraph land-train fold-docs --repo-dir DIR [--check 1 | --measure BASE..HEAD | --train PR --base SHA --merge SHA]\n\
   plangraph land-train require-full-stamp --repo DIR --repo-id ID --head SHA --host H --run-id R --job-id J --sha256 D (PG_LANDING_HOSTS names the registry)\n\
   plangraph land-train go-verify --evidence FILE\n  plangraph land-train go-collect (verify proof arguments) --pr N --ci-run ID --attempt N --data-repo DIR --evidence-out FILE [--item KEY --review-run ID]\n\
+  plangraph land-train go-publish (verify proof arguments) --pr N --ci-run ID --attempt N --data-repo DIR --accept-dir DIR --item KEY --review-run ID [--apply yes]\n\
   plangraph land-train keeper-schema --repo DIR --base SHA --head SHA [--go-statement TEXT --pr N --slug OWNER/NAME]\n\
   plangraph land-train require-migration --repo DIR --base SHA --head SHA --body-file FILE\n\
   plangraph land-train merge-body --repo DIR --manifest FILE --seat-records DIR [--review-runs FILE] [--check BODYFILE]\n\
@@ -291,11 +292,14 @@ pub fn run(home: &Path, args: &[String]) -> i32 {
             }),
         );
     }
-    if args.first().is_some_and(|cmd| cmd == "go-collect") {
+    if let Some(cmd) = args
+        .first()
+        .filter(|cmd| matches!(cmd.as_str(), "go-collect" | "go-publish"))
+    {
         crate::site::record(
             home,
             serde_json::json!({
-                "command": "land-train-go-collect",
+                "command": format!("land-train-{cmd}"),
                 "pr": flag_value(args, &["--pr"]),
                 "ci_run": flag_value(args, &["--ci-run"]),
                 "attempt": flag_value(args, &["--attempt"]),
@@ -549,7 +553,7 @@ pub(super) fn run_inner(
                 build_train(&b, &answer.state, &answer.tip)
             }
         }
-        "verify" | "review" | "admit" | "go-collect" => {
+        "verify" | "review" | "admit" | "go-collect" | "go-publish" => {
             let path = need("manifest")?;
             let manifest_bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
             let manifest: Manifest =
@@ -585,7 +589,7 @@ pub(super) fn run_inner(
                     .map_err(|e| e.to_string())?;
             }
             let collect = cmd == "go-collect";
-            let verify_seat = cmd == "admit"
+            let verify_seat = matches!(cmd.as_str(), "admit" | "go-publish")
                 || (collect && (flags.contains_key("item") || flags.contains_key("review-run")));
             let mut accepted_review = None;
             if flags.contains_key("delta-out") || cmd == "review" || verify_seat {
@@ -616,6 +620,16 @@ pub(super) fn run_inner(
                 lines.push(super::go_collect_cli::run(
                     home,
                     &repo,
+                    &flags,
+                    delta.go_replay(&manifest_bytes),
+                    accepted_review,
+                    python,
+                )?);
+            } else if cmd == "go-publish" {
+                lines.push(super::go_publish::run(
+                    home,
+                    &repo,
+                    &manifest,
                     &flags,
                     delta.go_replay(&manifest_bytes),
                     accepted_review,

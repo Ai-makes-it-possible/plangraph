@@ -142,11 +142,15 @@ fn proof(record: &Path, run: &Value, landed: &str) -> Result<Value, String> {
     )
 }
 
+/// Reuse only a stop receipt for the merge being reconciled.
 fn stop(record: &Path, landed: &str) -> Result<Value, String> {
     let _guard = lock(record)?.ok_or("writer has an active worktree operation")?;
     let path = marker(record)?;
     if path.is_file() {
-        return read(&path);
+        let saved = read(&path)?;
+        if saved["status"] == "stopped" && saved["landed"] == landed {
+            return Ok(saved);
+        }
     }
     let run = read(record)?;
     let receipt = proof(record, &run, landed)?;
@@ -207,6 +211,32 @@ pub(crate) fn take_resume(record: &Path) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stop receipt issued for one merge cannot release cleanup for another merge.
+    #[test]
+    fn writer_stop_revalidates_a_receipt_from_another_landing() {
+        let directory = tempfile::tempdir().unwrap();
+        let record = directory.path().join("record.json");
+        let first = "a".repeat(40);
+        let next = "b".repeat(40);
+        let existing = json!({
+            "status": "stopped", "run_id": "run-fixture", "session_id": "fixture-session",
+            "head": "c".repeat(40), "landed": first,
+        });
+        fs::write(
+            &record,
+            json!({"run_id":"run-fixture","run_kind":"native-codex"}).to_string(),
+        )
+        .unwrap();
+        let path = marker(&record).unwrap();
+        fs::write(&path, existing.to_string()).unwrap();
+        assert_eq!(stop(&record, &first).unwrap(), existing);
+        assert_eq!(
+            stop(&record, &next).unwrap_err(),
+            "writer has no resumable session"
+        );
+        assert_eq!(read(&path).unwrap(), existing);
+    }
 
     #[test]
     fn resume_reuses_the_preserved_session_after_an_interrupted_handoff() {
