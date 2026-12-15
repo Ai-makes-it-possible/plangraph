@@ -104,9 +104,13 @@ fn attended_collection_retries_only_failed_exact_head_seats() {
     record(&dir, "run-two", &changes, HEAD, "completed");
     let live = dir.join("runs/run-two/live.log");
     let content = fs::read_to_string(&live).unwrap();
-    fs::write(&live, content.trim_end().rsplit_once('\n').unwrap().0).unwrap();
-    assert_eq!(publish(&dir, "run-two", &two).status.code(), Some(2));
-    assert!(!two.exists());
+    let mut frames: Vec<_> = content.lines().collect();
+    assert_eq!(frames.pop(), Some(r#"{"type":"turn.completed"}"#));
+    for ending in ["\n", "\r\n"] {
+        fs::write(&live, frames.join(ending) + ending).unwrap();
+        assert_eq!(publish(&dir, "run-two", &two).status.code(), Some(2));
+        assert!(!two.exists());
+    }
     let broken = format!("RUN ID: run-two\n{}", "x".repeat(63));
     assert_eq!(broken.len(), 79);
     fs::write(&two, &broken).unwrap();
