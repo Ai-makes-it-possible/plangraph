@@ -5,6 +5,20 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path};
 use std::process::Command;
 
+/// Record a rejected base claim while allowing the selected head checks to report their results.
+pub(super) fn failed_check(root: &Path, base: &str) -> Option<super::Check> {
+    let start = std::time::Instant::now();
+    let error = verify(root, base).err()?;
+    for reason in error.lines() {
+        eprintln!("warning: {reason}");
+    }
+    Some(super::Check {
+        label: "base-replay".into(),
+        rc: 1,
+        seconds: start.elapsed().as_secs_f64(),
+    })
+}
+
 pub(crate) fn scrub_test_env(command: &mut Command) {
     for (key, _) in std::env::vars_os() {
         let name = key.to_string_lossy().to_ascii_uppercase();
@@ -59,12 +73,8 @@ pub(super) fn valid_node(node: &str) -> bool {
         && !node.chars().any(char::is_control)
 }
 
-/// Replay each valid node once and report rejected claims without changing test selection.
+/// Replay each claimed node once and fail verification when any claim is invalid.
 pub(super) fn verify(root: &Path, base: &str) -> Result<()> {
-    verify_with_warning(root, base, |warning| eprintln!("warning: {warning}"))
-}
-
-fn verify_with_warning(root: &Path, base: &str, warn: impl Fn(&str)) -> Result<()> {
     let sha = git(
         root,
         &[
@@ -97,6 +107,7 @@ fn verify_with_warning(root: &Path, base: &str, warn: impl Fn(&str)) -> Result<(
     )?;
     let mut pins = BTreeMap::new();
     let mut nodes: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut rejected = Vec::new();
     let mut fields = claims.split_terminator('\0');
     while let (Some(commit), Some(trailers)) = (fields.next(), fields.next()) {
         for claim in trailers.lines().filter_map(|line| {
@@ -114,38 +125,41 @@ fn verify_with_warning(root: &Path, base: &str, warn: impl Fn(&str)) -> Result<(
                 || !valid_node(node)
             {
                 // Debug formatting keeps malformed trailer content on one diagnostic line.
-                warn(&format!("Fails-at-Base {commit} {claim:?}: expected a full commit SHA and a pytest node ID"));
+                rejected.push(format!("Fails-at-Base {commit} {claim:?}: expected a full commit SHA and a pytest node ID"));
                 continue;
             }
             let ancestry = pins
                 .entry(pin)
                 .or_insert_with(|| require_ancestor(root, pin, sha));
             if let Err(error) = ancestry {
-                warn(&format!("Fails-at-Base {commit} {node}: {error}"));
+                rejected.push(format!("Fails-at-Base {commit} {node}: {error}"));
                 continue;
             }
             nodes.entry(node).or_default().push(commit);
         }
     }
-    if nodes.is_empty() {
-        return Ok(());
-    }
-    let checkout = base_checkout(root, sha);
-    for (node, commits) in nodes {
-        let result = match &checkout {
-            Ok(checkout) => replay(checkout.path(), sha, node),
-            Err(error) => Err(format!(
-                "base {sha} could not be checked out: {}",
-                error.trim_end().escape_debug()
-            )),
-        };
-        if let Err(error) = result {
-            for commit in commits {
-                warn(&format!("Fails-at-Base {commit} {node}: {error}"));
+    if !nodes.is_empty() {
+        let checkout = base_checkout(root, sha);
+        for (node, commits) in nodes {
+            let result = match &checkout {
+                Ok(checkout) => replay(checkout.path(), sha, node),
+                Err(error) => Err(format!(
+                    "base {sha} could not be checked out: {}",
+                    error.trim_end().escape_debug()
+                )),
+            };
+            if let Err(error) = result {
+                for commit in commits {
+                    rejected.push(format!("Fails-at-Base {commit} {node}: {error}"));
+                }
             }
         }
     }
-    Ok(())
+    if rejected.is_empty() {
+        Ok(())
+    } else {
+        Err(rejected.join("\n"))
+    }
 }
 
 /// Keep the base replay isolated from staged and unstaged changes in the lane.

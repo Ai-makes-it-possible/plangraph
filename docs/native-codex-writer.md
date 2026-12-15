@@ -424,9 +424,10 @@ lookups so train-sized path lists fit within the Windows process command-line li
 
 Fast checks replay each pytest node cited by a `Fails-at-Base` trailer in
 `origin/main..HEAD` once at the integration base. Invalid pins, malformed
-trailers and failures that do not reproduce produce a warning with the claiming
-commit and test. The affected test selection still determines whether the head
-passes.
+trailers, and failures that do not reproduce fail verification and identify
+the claiming commit and test. Fast checks still report their selected head
+tests, and a green result requires both the verification and the head checks
+to pass.
 
 The native writer unit tests share a simulated driver fixture. The fixture is
 included in the test module so check plans can keep using the existing test names.

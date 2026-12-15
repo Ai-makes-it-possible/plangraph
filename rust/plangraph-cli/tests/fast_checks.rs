@@ -297,10 +297,11 @@ fn fast_checks_scrubs_affected_tests_and_refuses_a_passing_base_replay() {
         &["commit", "-qm", "claimed base failure", "-m", &note],
     );
     let output = fixture.run(&base);
-    assert!(output.status.success(), "{output:?}");
+    assert!(!output.status.success(), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("passed at base"));
     assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 
+    git(root, &["commit", "--amend", "-qm", "remove false claim"]);
     fs::write(root.join("outcome.txt"), "fail\n").unwrap();
     git(root, &["add", "outcome.txt"]);
     git(root, &["commit", "-qm", "base with failure"]);
