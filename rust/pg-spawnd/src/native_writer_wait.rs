@@ -23,7 +23,8 @@ pub(crate) fn park(
     } else {
         (pg_worker_core::run::finalize::now(), 1)
     };
-    record["status"] = json!("waiting");
+    // The owner process is still live and cancellable while its writer place is free.
+    record["status"] = json!("running");
     record["capacity_wait"] = json!({"phase":phase, "reason":pg_worker_core::redact::redacted_tail(reason, 4, 4096), "since":since, "attempt":attempt});
     super::stage::writer_place(record);
     driver.end_cargo_target(false);

@@ -257,7 +257,7 @@ pub(crate) fn probe(state: &Path, args: &Args) -> Result<String, ToolError> {
     run(state, argv, Duration::from_secs_f64(timeout), true)
 }
 
-/// Native cards share Python's existing RAM/SSH admission, then one Rust lifecycle.
+/// Validate and check the native card's whole scope before entering RAM/SSH placement.
 pub(crate) fn native_spawn(state: &Path, args: &Args) -> Result<Value, ToolError> {
     crate::card_sandbox::check(args)?;
     crate::spawn::validate(args)?;
@@ -281,6 +281,13 @@ pub(crate) fn native_spawn(state: &Path, args: &Args) -> Result<Value, ToolError
         return Err(parameter("native-codex requires implement role"));
     }
     crate::native_writer_host::check_launch_card(&args["card"]).map_err(parameter)?;
+    let extra =
+        crate::lane_admit::card_keys(&args["card"], std::env::var("PLANGRAPH_SPAWN_ITEM").ok());
+    let keys = pg_spawnd::lane_guard::launch_keys(args["prompt"].as_str().unwrap(), &extra)
+        .map_err(parameter)?;
+    crate::native_batch_admission::check(state, &args["card"], &keys)?;
+    let _admission = crate::native_batch_admission::reserve(state, &args["card"], &keys)?;
+    crate::native_batch_admission::check(state, &args["card"], &keys)?;
     spawn_adapter(state, args, Vec::new())
 }
 

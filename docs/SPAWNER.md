@@ -101,8 +101,8 @@ The adjacent Rust changelog gate in slice S1b uses the run-base merge-base and t
 The native writer head gate resolves docs-map obligations against the base pinned at admission and the completed writer head.
 The S1c Rust docs-map gate reads `.docs-map` from the committed head and compares changed paths over `merge-base(base, head)..head`. Each matching rule needs at least one mapped doc in that range; failures return `HOLD gate docs-map:` with unmatched `source -> doc` pairs before export/content gates or publication. Missing maps pass; malformed rules/dates hold. `# enforce-after:` begins enforcement inclusively on that local calendar date (earlier missing-doc matches do not hold); entries have no expiry syntax. CI retains its stricter union of merge-base and head policies, so removing head rules cannot disable CI enforcement. Shared JSON cases exercise Rust/Python parsing and glob parity.
 
-Plain `ps` and its `--all-hosts` alias share the MCP merged listing, normalize configured host labels, and preserve fixed failure reasons with bounded exception-class and SSH-exit metadata. Doctor checks configured source directories in parallel (see [cross-host ps](spawner-ps.md)).
-`plangraph-spawn ps --local` lists the run records on the current host without querying configured SSH hosts. The feeder uses this option to look for a matching admission within the remaining launch deadline when a launch receipt is unreadable.
+`pg-spawnd ps` lists the configured fleet by run ID, normalizes host labels, and preserves bounded failure diagnostics. Doctor checks configured source directories in parallel (see [cross-host ps](spawner-ps.md)).
+`pg-spawnd ps --local` lists the run records on the current host. The feeder uses a local listing to look for a matching admission within the remaining launch deadline when a launch receipt is unreadable.
 Denied-tool OpenCode reviews exiting 1 preserve exact final verdicts from pending text without a stop frame, but not after an explicit non-stop finish; other transport-completion checks remain strict.
 Isolated OpenCode Go reviews accept credential rows with `active = 1` (legacy)
 or `active IS NULL` (v2 in use), never `active = 0`. Only the most recently updated
@@ -170,7 +170,7 @@ or Temporal service is required for this slice. **Grok and Muse:** `omniroute-gr
 python -m plangraph.spawner.cli route --card @card.json --role implement --json
 python -m plangraph.spawner.cli spawn --card @card.json --role implement "Implement the card"
 python -m plangraph.spawner.cli spawn --card @card.json --role review --review-of run-ID "Review"
-python -m plangraph.spawner.cli ps
+pg-spawnd ps
 python -m plangraph.spawner.cli result run-ID
 ```
 Cards may also be inline JSON; `spawn --prompt-file FILE` replaces the prompt argument for prompts over the argv limit; it reads UTF-8, strips a BOM, and a bad file exits 2 with a `prompt_file_*` or `prompt_input_*` refusal. `card.context` (`path:start-end` slices, at most 64) is inlined as a CONTEXT PACK for inline-only legs (cap `PLANGRAPH_CONTEXT_PACK_MAX_CHARS`, default 60000; built once per spawn, each slice file read once and passed through `redact`; a secret-looking name, a `.git` part or an untracked file is skipped with a `context_path_refused` warning; with entries, no git work tree, a symlink loop or too many entries refuse the spawn (without entries a failed listing only adds `big_file_scan_skipped`); a range past the end of the file adds `context_range_past_eof`) and a brief naming a 400+ line file without a slice adds a `big_file_unsliced` warning (D-3622, D-3649). `route --leg-scores` adds the catalog intelligence of each routed leg; `--state PATH` precedes the verb; otherwise

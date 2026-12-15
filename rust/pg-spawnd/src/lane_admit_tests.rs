@@ -115,3 +115,35 @@ fn native_submit_requires_and_keeps_an_explicit_keeper_lane_override() {
     pg_spawnd::lane_guard::publish_marker(&json!(admitted), &mut record);
     assert_eq!(record["lane_override"], "approved parallel repair");
 }
+
+/// A native card cannot share a push ref or any item with an active writer on another host.
+#[test]
+fn duplicate_batch_refuses_live_queued_and_starting_native_runs() {
+    let state = tempfile::tempdir().unwrap();
+    let run = state.path().join("runs/run-existing");
+    fs::create_dir_all(&run).unwrap();
+    for status in ["running", "queued", "starting"] {
+        fs::write(
+            run.join("record.json"),
+            json!({
+                "run_id":"run-existing", "run_kind":"native-codex",
+                "role":"implement", "host":"fixture-worker", "overflow_remote":true,
+                "status":status, "push_ref":"refs/heads/lane/shared",
+                "item_keys":["demo:FIRST","demo:SHARED"]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        for card in [
+            json!({"push_ref":"refs/heads/lane/shared","item_keys":["demo:OTHER"]}),
+            json!({"push_ref":"refs/heads/lane/other","item_keys":["demo:SHARED"]}),
+        ] {
+            let args = json!({"card":card,"prompt":"fixture"});
+            let error = admit_fixture(state.path(), args.as_object().unwrap())
+                .unwrap_err()
+                .into_error_data();
+            assert_eq!(error.message, "duplicate_batch: run-existing");
+            assert_eq!(error.data.unwrap()["reason"], "duplicate_batch");
+        }
+    }
+}

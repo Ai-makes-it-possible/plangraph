@@ -378,6 +378,7 @@ fn capacity_queue_preserves_all_three_writer_heads() {
                         .parked
                         .iter()
                         .all(|row| !crate::native_writer_policy::live_writer(row)));
+                    assert!(driver.parked.iter().all(|row| row["status"] == "running"));
                     assert!(record["capacity_wait"].is_null());
                 })
             })

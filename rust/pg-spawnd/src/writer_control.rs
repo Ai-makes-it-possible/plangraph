@@ -25,6 +25,62 @@ pub(crate) fn supervisor_guard(record: &Path) -> Result<lockfile::LockGuard, Str
         .ok_or_else(|| "writer supervisor is still active".into())
 }
 
+/// Identify the dedicated CLI bootstrap until its native child publishes its own PID.
+#[cfg(target_os = "linux")]
+pub(crate) fn bootstrap_identity() -> Option<(u32, u64)> {
+    let proc = Path::new("/proc");
+    // SAFETY: getppid only reads the calling process's parent identifier.
+    let pid = u32::try_from(unsafe { libc::getppid() })
+        .ok()
+        .filter(|&pid| pid > 1)?;
+    let dir = proc.join(pid.to_string());
+    let stat = fs::read_to_string(dir.join("stat")).ok()?;
+    let (_, group, started) = pg_worker_core::run::group_unix::parse_stat(&stat)?;
+    if group != pid {
+        return None;
+    }
+    let command = fs::read(dir.join("cmdline")).ok()?;
+    let mut args = command.split(|byte| *byte == 0).skip(1);
+    let bootstrap = args.next() == Some(b"-c")
+        && args.next().is_some_and(|arg| {
+            let marker = b"supervisor.main([\"--supervise\"])";
+            arg.windows(marker.len()).any(|word| word == marker)
+        });
+    (bootstrap && pg_worker_core::run::group_unix::proc_start_time(proc, pid) == Some(started))
+        .then_some((pid, started))
+}
+
+/// Publish the owner identity before launch setup. A cancelled admission never starts.
+pub(crate) fn claim_launch(record: &Path, current: &Value) -> Result<bool, String> {
+    use pg_spawnd::record_file::{read_json, ReadError};
+    use pg_worker_core::run::{lifecycle, record::run_dir};
+    let state = record.ancestors().nth(3).ok_or("missing run state")?;
+    let id = current["run_id"].as_str().ok_or("missing run id")?;
+    let expected = run_dir(state, id)
+        .map_err(|error| error.to_string())?
+        .join("record.json");
+    if record != expected {
+        return Err("native launch record path differs from its run id".into());
+    }
+    let _guard = lockfile::lock_with_retry(
+        &record.with_extension("json.lock"),
+        std::time::Duration::from_secs(5),
+        &mut rand::rng(),
+    )
+    .map_err(|error| error.to_string())?;
+    match read_json(record) {
+        Ok(saved) if saved["run_id"] != id => {
+            Err("native launch record belongs to another run".into())
+        }
+        Ok(saved) if saved["status"] == "cancelled" => Ok(false),
+        Ok(_) | Err(ReadError::Missing) => {
+            lifecycle::publish(state, record, current).map_err(|error| error.to_string())?;
+            Ok(true)
+        }
+        Err(ReadError::Invalid) => Err("native launch record is unreadable".into()),
+    }
+}
+
 /// Read the cooperative stop marker without keeping the writer mutation lock while waiting.
 pub(crate) fn check_stop(record: &Path) -> Result<(), String> {
     if marker(record)?.exists() {
