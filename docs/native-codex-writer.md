@@ -96,6 +96,8 @@ Pre-review Cargo lints use the writer's reserved target and the shared Rust
 build settings for incremental compilation, debug information and parallel jobs.
 Each planned Cargo format or Clippy command has a 900-second deadline. A timeout
 names the Cargo command and its deadline in the pre-review gate failure.
+A pre-review timeout ends the round as `gate_unavailable` and preserves the
+saved head for recheck without opening a writer fix turn.
 The writer records the exact candidate head and review basis before launching a review.
 The basis records the destination base, the upstream fork, the observed main and
 the selected diff base. The review worker checks the upstream fork against its own

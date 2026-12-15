@@ -9,6 +9,8 @@ use flow::writer_attempt;
 mod fix_findings;
 #[path = "native_writer_nav.rs"]
 pub(crate) mod nav;
+#[path = "native_writer_pre_review.rs"]
+mod pre_review;
 #[path = "native_writer_prompt.rs"]
 mod prompt_text;
 #[path = "native_writer_push.rs"]
@@ -765,20 +767,6 @@ fn review_round(
         4,
         format!("weak_verdict: no review run returned a verdict on {head}: {last}"),
     ))
-}
-fn final_gates(
-    driver: &mut impl Driver,
-    record: &mut Value,
-    head: &str,
-) -> Result<(), (i32, String)> {
-    let started = stage::now();
-    let gates = driver.pre_review_gates();
-    stage::record(record, "final_gates", head, started);
-    gates.map_err(|e| (7, e))?;
-    if driver.head().map_err(|e| (7, e))? != head {
-        return Err((7, "HEAD changed during final gates".into()));
-    }
-    Ok(())
 }
 #[cfg(test)]
 #[path = "native_writer_infra_tests.rs"]

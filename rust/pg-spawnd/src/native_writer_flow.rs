@@ -1,6 +1,6 @@
 //! Review the completed writer batch before running its affected checks.
 use super::{
-    fast_checks_through_infra, final_gates, prompt_text, push, push_failure,
+    fast_checks_through_infra, pre_review::final_gates, prompt_text, push, push_failure,
     record_head_acceptance, record_review, resume, resume_review_fix, review_round, round_cap,
     rounds, stage, timing, verify_round_head, Driver, FAST_CHECK_FIXES, NO_COMMIT_RESUMES,
     PUSH_FIXES, REVIEW_DEFERRED, REVIEW_TRIES, STOPPED,
@@ -216,10 +216,8 @@ pub(super) fn writer_attempt(
         }
         idle = 0;
         checked_head = Some(head.clone());
-        if let Err((code, failure)) = final_gates(driver, record, &head) {
-            record["pre_review_gate_failure"] = json!({"head":head, "output":failure});
-            record["head_gate"] = pg_spawnd::head_gate::diagnostic(&base, &head, false, &failure);
-            if failure == STOPPED || session.is_empty() {
+        if let Err((code, failure)) = final_gates(driver, record, &base, &head) {
+            if code == 4 || failure == STOPPED || session.is_empty() {
                 return Err((code, failure));
             }
             if rounds::observe(driver, record, &head, "fast_check", 1, &failure)
@@ -318,7 +316,7 @@ pub(super) fn writer_attempt(
                     record.as_object_mut().unwrap().remove("check_fix_from");
                     continue;
                 }
-                final_gates(driver, record, &head)?;
+                final_gates(driver, record, &base, &head)?;
             }
             if let Err(failure) = run_checked_head(driver, record, &head)? {
                 fixes += 1;
