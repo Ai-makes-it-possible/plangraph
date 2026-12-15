@@ -161,6 +161,9 @@ def cmd_define(args, session):
         for definition in (items if isinstance(items, list) else [items]):
             if isinstance(definition, dict):
                 definition["review_tier"] = tier
+    if check:
+        return write(session, "create_items", {"items": items, "check": True},
+                     lambda r: f"checked {len(r['checked'])} item(s)")
     return write(session, "create_items", {"items": items},
                   lambda r: fmt.result_text("create_items", r))
 
