@@ -1964,6 +1964,20 @@
         "opencode/mimo-v2.6-flash-free"
       ]
     },
+    "review_fallback_order": [
+      "opencode-go-muse-ember",
+      "opencode-meta-muse-ember",
+      "opencode-go-subq-savant",
+      "opencode-go-deepseek-v4-flash",
+      "agy-gemini-4-hydrogen-high",
+      "mimo-v2.6-pro",
+      "opencode-deepseek-v4.1-flash-free",
+      "agy-gemini-4-neon-medium",
+      "agy-claude-sonnet-5-5-high",
+      "agy-claude-opus-5-5-high",
+      "claude-sonnet-5-5-high",
+      "mimo-v2.6-flash"
+    ],
     "review_concurrency": [
       {
         "provider": "opencode-go",

@@ -1,6 +1,9 @@
 //! Git freshness, writer-family trailer extraction, and per-file diff helpers for `plangraph review`.
 use crate::base_fresh::{check_ref, python_command};
+use crate::review::ReviewArgs;
 use pg_worker_core::review_split::valid_diff_path;
+use pg_worker_core::run::record::RunRecord;
+use pg_worker_core::worktree::Detached;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,6 +14,7 @@ pub struct ResolvedRange {
     pub git_common_dir: PathBuf,
     pub base_sha: String,
     pub head_sha: String,
+    pub local_seats: bool,
 }
 
 fn git_stdout(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
@@ -46,6 +50,72 @@ fn resolve_commit(repo: &Path, rev: &str) -> Result<String, String> {
     git_text(repo, &["rev-parse", "--verify", "--end-of-options", &spec])
 }
 
+/// Read the local implementation checkout and exact commit range from its run record.
+pub(super) fn writer_run_range(
+    state: &Path,
+    id: &str,
+) -> Result<(PathBuf, String, String), String> {
+    let record = RunRecord::read(state, id).map_err(|error| format!("writer run {id}: {error}"))?;
+    let value = |key| record.get(key).and_then(serde_json::Value::as_str);
+    if value("run_id") != Some(id) || value("role") != Some("implement") {
+        return Err("review --run requires a local implementation run".into());
+    }
+    let repo = value("cwd")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or("writer run has no absolute checkout path")?;
+    let commit = |key| {
+        value(key)
+            .filter(|sha| pg_worker_core::lane_delete::valid_sha(sha))
+            .map(str::to_owned)
+            .ok_or_else(|| format!("writer run has no recorded {key}"))
+    };
+    Ok((repo, commit("base_sha")?, commit("final_head")?))
+}
+
+/// Reuse the current checkout when it is at the review head and its tracked files are clean.
+fn checkout_is_current(range: &ResolvedRange) -> Result<bool, String> {
+    if resolve_commit(&range.repo_root, "HEAD")? != range.head_sha {
+        return Ok(false);
+    }
+    if !git_text(
+        &range.repo_root,
+        &["status", "--porcelain", "--untracked-files=no"],
+    )?
+    .is_empty()
+    {
+        return Err("local review requires a clean tracked checkout at the recorded head".into());
+    }
+    Ok(true)
+}
+
+/// Resolve the pinned range and give local seats an exact checkout for the review.
+pub(super) fn with_review_range(
+    args: &ReviewArgs,
+    review: impl FnOnce(&ResolvedRange) -> Result<i32, String>,
+) -> Result<i32, String> {
+    let advisory = args.advisory();
+    let freshness = (!advisory).then_some(!args.no_fetch);
+    let mut range = resolve_range(&args.repo, &args.base, &args.head, freshness)?;
+    range.local_seats = advisory || args.writer_checkout;
+    if !range.local_seats || checkout_is_current(&range)? {
+        return review(&range);
+    }
+    let checkout = Detached::add(&range.repo_root, &range.head_sha, "review")
+        .map_err(|error| format!("could not prepare the review head: {error}"))?;
+    range.repo_root = checkout.path().to_path_buf();
+    let result = review(&range);
+    // A failed group can still have a sibling seat running against this checkout.
+    if args.dry_run || matches!(result, Ok(0)) {
+        checkout
+            .remove_in(args.state.as_deref())
+            .map_err(|error| format!("could not remove review checkout: {error}"))?;
+    } else {
+        checkout.retain();
+    }
+    result
+}
+
 /// Locate the local Plangraph helper source when reviewing another repository.
 pub(super) fn review_python(repo: &Path) -> std::process::Command {
     let source = if repo.join("src/plangraph/spawner/cli.py").is_file() {
@@ -65,7 +135,7 @@ pub(super) fn review_python(repo: &Path) -> std::process::Command {
 }
 
 /// Resolve a non-empty pinned range. Approval reviews also check D-5661 freshness against `origin`.
-pub fn resolve_range(
+fn resolve_range(
     repo: &Path,
     base: &str,
     head: &str,
@@ -112,6 +182,7 @@ pub fn resolve_range(
         git_common_dir,
         base_sha,
         head_sha,
+        local_seats: false,
     })
 }
 

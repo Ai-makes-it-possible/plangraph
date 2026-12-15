@@ -83,15 +83,25 @@ impl Detached {
         self.directory.path()
     }
 
+    /// Keep the linked checkout available when a dispatched seat may still use it.
+    pub fn retain(self) {
+        let _ = self.directory.keep();
+    }
+
     /// Unregister and delete the checkout (forced: it holds only build and test output).
     pub fn remove(self) -> Result<(), GitError> {
+        self.remove_in(None)
+    }
+
+    /// Journal removal in the state directory that owns this command's records.
+    pub fn remove_in(self, state: Option<&Path>) -> Result<(), GitError> {
         let checkout = self.directory.path().to_string_lossy().into_owned();
         let removed = (|| {
             let _lock = mutation_lock(&self.repo)?;
             crate::cleanup_policy::remove(
                 self.directory.path(),
                 Some(&self.repo),
-                None,
+                state,
                 "detached-fast-check-worktree",
                 || {
                     git(

@@ -286,6 +286,13 @@ These records are the only source for `--review-of`; unknown ids refuse. Supervi
 A dry run records its plan or refusal without publishing a completion.
 A Keeper seat admission refusal includes the HTTP status and masked error.
 Use `plangraph review` without `--item` for a train review that has no single Keeper binding.
+For a repository without a remote, run
+`plangraph review --seats --repo . --base HEAD^ --head HEAD` to review a local commit range.
+Use `--exclude-family` to name a known writer family when the commits have no writer trailers.
+These unbound seats use the local checkout and resolve both commits through Git.
+On the writer host, `plangraph review --run RUN_ID` uses the saved base, head,
+and checkout from the implementation run. If the writer has moved to another
+head, the review checks out the saved commit in a linked worktree.
 
 On terminal save of a real run the supervisor publishes a completion per run to
 `inbox/parent.jsonl` and the authenticated Keeper sink. Native cards with `parent_session` use that session's inbox. Events

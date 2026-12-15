@@ -633,6 +633,12 @@
             "items": { "type": "string", "minLength": 1 }
           }
         },
+        "review_fallback_order": {
+          "type": "array",
+          "description": "Preference order for eligible fallback legs when a native review reaches its seat limit. Unlisted legs retain their relative route order.",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
         "review_concurrency": {
           "type": "array",
           "minItems": 1,
