@@ -202,13 +202,15 @@ fn decide(
     let configured_cap = writer_limit(&facts.host, &policy);
     let measurement = if let Some(measured) = measured {
         let free_ram_bytes = facts.free_ram_bytes;
-        let budget = capacity::apply(&mut facts, &mut policy, measured.cpu)?;
-        Some(capacity_line(
+        let limits = capacity::live_limits(&o.repo, &facts.host, &policy, running)?;
+        let budget = capacity::apply(&mut facts, &mut policy, measured.cpu, limits)?;
+        Some(capacity::evidence(
             &facts,
             free_ram_bytes,
             &policy,
             measured,
             &budget,
+            limits,
         ))
     } else {
         None

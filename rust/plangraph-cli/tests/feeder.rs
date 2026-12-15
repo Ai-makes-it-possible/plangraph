@@ -19,6 +19,7 @@ fn run(key: &str, files: &[&str]) -> Run {
         files: files.iter().map(|s| (*s).into()).collect(),
         item_keys: vec![],
         writer_place_released: false,
+        capacity_wait: Value::Null,
     }
 }
 

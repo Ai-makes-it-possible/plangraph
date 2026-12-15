@@ -1,7 +1,8 @@
 use super::deadline::check_work;
 use super::runtime::Options;
-use super::{windows_ram, writer_limit, Env, HostFacts, Policy};
-use pg_worker_core::host_probe;
+use super::{canonical_host, same_host, windows_ram, writer_limit, Env, HostFacts, Policy, Run};
+use pg_worker_core::{cargo_pool, fleet_series::valid_host, host_probe, host_profile::HostProfile};
+use serde_json::{json, Value};
 use std::io::Read;
 use std::path::Path;
 
@@ -156,6 +157,71 @@ pub(super) struct Budget {
     pub new_writers_allowed: usize,
     pub load_paced: bool,
     pub limit: Option<usize>,
+    pub refusal: Option<&'static str>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Limits {
+    pub writer_ceiling: Option<usize>,
+    pub build_queue_depth: usize,
+    pub build_queue_limit: Option<usize>,
+}
+
+/// Read this host's trusted profile and count current waiters on its build pool.
+pub(super) fn live_limits(
+    repo: &Path,
+    host: &str,
+    policy: &Policy,
+    runs: &[Run],
+) -> Result<Limits, String> {
+    let id = canonical_host(host, policy);
+    if !valid_host(&id) {
+        return Err("invalid capacity profile host".into());
+    }
+    let path = repo.join("configuration/hosts").join(format!("{id}.toml"));
+    let profile = match std::fs::read_to_string(path) {
+        Ok(data) => {
+            let profile = HostProfile::parse(&data)?;
+            if profile.host != id {
+                return Err("capacity profile host mismatch".into());
+            }
+            Some(profile)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("capacity profile unreadable: {}", error.kind())),
+    };
+    let build_queue_depth = runs
+        .iter()
+        .filter(|run| same_host(&run.host, host, policy) && waiting_for_build(run))
+        .count();
+    Ok(Limits {
+        writer_ceiling: profile
+            .as_ref()
+            .and_then(HostProfile::writer_limit)
+            .map(|n| n as usize),
+        build_queue_depth,
+        build_queue_limit: Some(
+            profile
+                .and_then(|p| p.pool_slots)
+                .map_or_else(cargo_pool::slot_limit, |n| n as usize),
+        ),
+    })
+}
+
+/// Count live demand for a build lease, excluding review, disk, and CI waits.
+fn waiting_for_build(run: &Run) -> bool {
+    run.writer()
+        && run.status == "waiting"
+        && run.writer_place_released
+        && matches!(
+            run.capacity_wait["phase"].as_str(),
+            Some("cargo" | "fast-checks" | "pre-review-checks")
+        )
+        && run.capacity_wait["reason"].as_str().is_some_and(|reason| {
+            reason.starts_with("fast_checks_busy")
+                || reason.contains("cargo_lease_timeout")
+                || reason.contains("the run's cargo target is held by another process")
+        })
 }
 
 /// Hosts admit by free RAM (D-5122): new writer slots = (free RAM - floor) / RAM per writer.
@@ -166,6 +232,7 @@ pub(super) fn apply(
     facts: &mut HostFacts,
     policy: &mut Policy,
     cpu: Cpu,
+    limits: Limits,
 ) -> Result<Budget, String> {
     if facts.host.is_empty()
         || cpu.cpus == 0
@@ -202,6 +269,44 @@ pub(super) fn apply(
         new_writers_allowed,
         load_paced,
         limit,
+        refusal,
+    })
+}
+
+/// The capacity line of a live decision: why this host admits or refuses. `load1` is null and
+/// `load_paced` false when the host reports no load; `writer_limit` is null for a host the
+/// policy does not list.
+pub(super) fn evidence(
+    facts: &HostFacts,
+    free_ram_bytes: u64,
+    policy: &Policy,
+    measured: Measured,
+    budget: &Budget,
+    limits: Limits,
+) -> Value {
+    let cpu = measured.cpu;
+    let pressure_source = match (cpu.psi, facts.cpu_pressure_avg300) {
+        (false, _) => "load_fallback",
+        (true, Some(_)) => "psi",
+        (true, None) => "psi_unreadable",
+    };
+    json!({
+        "host":facts.host, "cpus":cpu.cpus, "load1":cpu.load1, "running_writers":facts.running_writers,
+        "free_ram_bytes":free_ram_bytes, "ram_floor_bytes":policy.ram_floor_bytes,
+        "wsl_free_ram_bytes":measured.wsl_free_ram_bytes,
+        "windows_free_ram_bytes":measured.windows.map(|windows| windows.free_bytes),
+        "windows_ram_source":measured.windows.map(|windows| windows.source),
+        "windows_ram_floor_bytes":measured.windows.map(|_| policy.windows_ram_floor_bytes),
+        "ram_per_writer_bytes":policy.ram_per_run_bytes,
+        "slots_by_ram":budget.slots_by_ram, "new_writers_allowed":budget.new_writers_allowed,
+        "load_paced":budget.load_paced, "writer_limit":budget.limit,
+        "writer_ceiling":limits.writer_ceiling, "place_refusal":budget.refusal,
+        "build_queue_depth":limits.build_queue_depth, "build_queue_limit":limits.build_queue_limit,
+        "cpu_pressure_avg300":facts.cpu_pressure_avg300,
+        "cpu_pressure_max_percent":policy.cpu_pressure_max_percent,
+        "cpu_pressure_source":pressure_source,
+        "free_disk_bytes":facts.free_disk_bytes,
+        "quota_remaining_percent":facts.quota_remaining_percent, "observed_at":facts.observed_at,
     })
 }
 
