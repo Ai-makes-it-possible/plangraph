@@ -532,6 +532,11 @@ fn shell_steps_create_the_worktree_check_the_exact_head_and_push_a_draft_pr() {
         log.contains("gh pr create --draft --head lane/x"),
         "view failed first, so the PR is created"
     );
+    assert!(
+        log.lines()
+            .any(|line| line.starts_with("gh pr create ") && line.contains("--label land-part")),
+        "the publisher must request the part label when opening the PR: {log}"
+    );
 }
 
 #[test]
