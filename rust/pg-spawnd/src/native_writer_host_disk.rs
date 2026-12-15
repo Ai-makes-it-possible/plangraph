@@ -8,27 +8,32 @@ use std::{fs, io, path::Path, time::Duration};
 const ALERT_BYTES: u64 = 20_000_000_000;
 const WINDOW_SECONDS: u64 = 3600;
 
-/// Check the floor before deciding whether to stop a native writer.
+/// Confirm each low reading and report at most one contradiction per floor check.
 fn confirm(
     floor_gib: u64,
     sample: impl Fn() -> Result<DiskSample, String>,
-    recheck: impl FnOnce(&Path) -> io::Result<u64>,
+    mut recheck: impl FnMut(&Path) -> io::Result<u64>,
     contradiction: impl FnOnce(&DiskSample, u64),
 ) -> Result<(), String> {
-    let mut low = sample()?;
-    let Err(first_refusal) = low.require(floor_gib) else {
-        return Ok(());
-    };
-    let Ok(available) = recheck(&low.path) else {
-        return Err(first_refusal);
-    };
-    if available > ALERT_BYTES {
-        contradiction(&low, available);
+    let mut report = Some(contradiction);
+    // After a recovered reading, sample once more in case another filesystem is now limiting.
+    for _ in 0..2 {
+        let mut low = sample()?;
+        let Err(refusal) = low.require(floor_gib) else {
+            return Ok(());
+        };
+        let Ok(available) = recheck(&low.path) else {
+            return Err(refusal);
+        };
+        if available > ALERT_BYTES {
+            if let Some(report) = report.take() {
+                report(&low, available);
+            }
+        }
+        low.bytes = available;
+        low.require(floor_gib)?;
     }
-    low.bytes = available;
-    low.require(floor_gib)?;
-    // A separately mounted build target can become the limiting path during the recheck.
-    sample()?.require(floor_gib)
+    Ok(())
 }
 
 /// Store the three most recent contradictory readings and alert at the third in one hour.
@@ -141,5 +146,47 @@ mod tests {
         assert_eq!(result, Ok(()));
         assert_eq!(observed, Some((path, unverified, verified)));
         assert_eq!(probes.get(), 2);
+    }
+
+    /// Confirm the follow-up sample even when a different filesystem becomes limiting.
+    #[test]
+    fn disk_floor_confirms_the_new_limiting_filesystem() {
+        let worktree = Path::new("fixture-worktree");
+        let cargo = Path::new("fixture-cargo");
+        let ample = 40 << 30;
+        for available_on_cargo in [0, ample] {
+            let readings = std::cell::RefCell::new([worktree, cargo].into_iter());
+            let mut rechecked = Vec::new();
+            let mut alerts = Vec::new();
+            let result = confirm(
+                5,
+                || {
+                    let path = readings.borrow_mut().next().expect("unexpected sample");
+                    Ok(DiskSample {
+                        path: path.into(),
+                        bytes: 1 << 30,
+                    })
+                },
+                |path| {
+                    rechecked.push(path.to_path_buf());
+                    Ok(if path == cargo {
+                        available_on_cargo
+                    } else {
+                        ample
+                    })
+                },
+                |sample, _| alerts.push(sample.path.clone()),
+            );
+            if available_on_cargo == 0 {
+                assert_eq!(
+                    result.unwrap_err(),
+                    "disk_low: need 5 GiB free at fixture-cargo; available_bytes=0"
+                );
+            } else {
+                assert_eq!(result, Ok(()));
+            }
+            assert_eq!(rechecked, [worktree, cargo]);
+            assert_eq!(alerts, [worktree]);
+        }
     }
 }
