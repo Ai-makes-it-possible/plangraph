@@ -114,8 +114,8 @@ extension count. If the writer discards a verdict as weak, its final diagnostic
 includes the first finding when one was reported.
 
 `plangraph review` uses one pinned comparison. The manifest records the base,
-head, scopes, and patch digests. The default file scope is limited to 400 added
-plus deleted lines and 12 changed files. Approved families review every scope.
+head, scopes, and patch digests. The defaults are 12 changed files, 256 KiB of
+patch bytes, and three attempts per part. Approved families review every scope.
 An integration scope checks changed contracts against callers and readers
 outside their file scopes. Findings are deduplicated and each needs a check
 against the pinned checkout before it is passed to the writer.
