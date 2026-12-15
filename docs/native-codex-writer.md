@@ -145,11 +145,17 @@ An Items, Item map or Work items section at either of the first two heading leve
 outside fenced code blocks and block quotes, unless `Scope: review-only` appears before the section.
 Later rounds review the delta from the previous head when it is an ancestor. If that delta would
 omit a previously accepted head recorded after final gates, the worker uses the
-full destination-based range unless the destination already contains that head. After a rebase they
-review the full diff and carry forward the previous findings. The HIGH+MED count of each review
-goes to `round_counts`. Identified writers also record failed checks and review changes in
-the shared batch ledger before starting a fix. The progress rule in
-`round_progress.rs` uses that ledger and caps it at
+full destination-based range unless the destination already contains that head.
+On a moved base, the worker compares the prior reviewed patch series with the
+prefix on the new base and verifies the replayed tree. When both match, the
+prompt starts at the mapped head and lists the files changed by the base move.
+For a pure replay the payload includes lane context and the prompt still names
+the empty lane delta. A changed patch series or unavailable proof requires a
+full review and the prompt names the reason. Each review summary records its
+range evidence and HIGH+MED count. The count also goes to `round_counts`.
+Identified writers record failed checks and review changes in the shared batch
+ledger before starting a fix. The progress rule in `round_progress.rs` uses that
+ledger and caps it at
 `MAX_ROUNDS` (exit 3 with `round_stop` `round_cap`, `no_progress` or
 `slow_progress`; `no_session` when Codex
 reported no session ID to resume). ACCEPT starts the affected tests and lints.

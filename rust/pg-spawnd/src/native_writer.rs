@@ -154,6 +154,8 @@ pub(crate) struct ReviewBase {
     pub base: String,
     pub upstream_floor: String,
     pub diff_base: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rebase_review: Option<RebaseReview>,
     pub main: String,
     pub observed_main: String,
     pub mode: &'static str,
@@ -162,6 +164,21 @@ pub(crate) struct ReviewBase {
     pub conflict_files: Vec<String>,
     #[serde(skip)]
     pub already_on_main: bool,
+}
+/// The review range selected after the prior head ceased to be an ancestor.
+#[derive(serde::Serialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub(crate) enum RebaseReview {
+    Delta {
+        previous_head: String,
+        mapped_head: String,
+        previous_base: String,
+        base_changed_files: Vec<String>,
+    },
+    Full {
+        previous_head: String,
+        reason: &'static str,
+    },
 }
 /// Review attempts per round before the run ends BLOCKED for want of a verdict.
 pub(crate) const REVIEW_TRIES: usize = 3;
