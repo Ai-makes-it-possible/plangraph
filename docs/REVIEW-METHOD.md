@@ -138,10 +138,18 @@ whole alpha or beta head against main with `plangraph review`, so the seats see 
 overlaps between batches; per-batch reviews are not the default. A passing review
 writes `approval-<head>.txt` in the repository's `reviews` folder.
 `plangraph review --gate --repo <path> --head <sha>` passes a head when such an
-approval exists for it or for an ancestor, with at least two passing reviewer
-families outside the writer families (`--families`), and the non-merge commits after
-the reviewed head that are not on main change at most 300 lines (`--max-fix-lines`):
-beta then only runs CI and takes small fixes, and merging main needs no new review.
+approval exists for it or for an ancestor. The recorded review base must lie on
+`--base` (default `origin/main`) and produce the same unique merge base with the
+reviewed head. The review must cover a range with a reviewed head beyond that
+merge base. The approval must name its writer families and have at least two
+passing reviewer families outside that set (`--families`).
+
+The gate counts at most 300 changed lines (`--max-fix-lines`) across the commits
+after the review and outside `--base`. For a two-parent merge, it counts changes
+relative to Git's automatic remerge, so a clean merge of main adds zero lines.
+Binary changes, submodule changes, and merges with more than two parents in the
+fix tail require a fresh review because the gate cannot measure them in lines.
+The command exits 0 on pass, 1 on refusal, and 2 on usage or Git errors.
 `--post-status <owner/repo>` sets the GitHub commit status `review-gate`, which the
 ruleset of `beta` requires before any push.
 

@@ -1,0 +1,1 @@
+- Validate the whole-range review base and writer attribution before beta, and count merge resolution changes against the permitted fix tail.
