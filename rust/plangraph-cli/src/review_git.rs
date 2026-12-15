@@ -1,6 +1,7 @@
 //! Git freshness, writer-family trailer extraction, and per-file diff helpers for `plangraph review`.
 use crate::base_fresh::{check_ref, python_command};
 use pg_worker_core::review_split::valid_diff_path;
+use pg_worker_core::run::record::RunRecord;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,6 +12,7 @@ pub struct ResolvedRange {
     pub git_common_dir: PathBuf,
     pub base_sha: String,
     pub head_sha: String,
+    pub local_seats: bool,
 }
 
 fn git_stdout(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
@@ -112,6 +114,7 @@ pub fn resolve_range(
         git_common_dir,
         base_sha,
         head_sha,
+        local_seats,
     })
 }
 

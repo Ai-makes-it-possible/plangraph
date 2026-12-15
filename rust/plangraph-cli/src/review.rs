@@ -41,6 +41,7 @@ pub struct ReviewArgs {
     pub no_fetch: bool,
     pub dry_run: bool,
     pub seats: bool,
+    pub writer_checkout: bool,
 }
 
 impl ReviewArgs {
@@ -72,7 +73,7 @@ pub struct SeatOutcome {
 
 /// Show review routing and attended handoff options.
 pub fn usage() -> &'static str {
-    "usage: plangraph review --repo <path> --head <sha> [--base origin/main] [--item <key>]... [--exclude-family FAMILY]... [--focus <file>] [--approval <path>] [--state <path>] [--wait <secs>] [--no-fetch] [--dry-run] [--seats]\n       plangraph review --report [--state <path>] [--head <sha>]\n       plangraph review publish-seat --state <path> --run-id <id> --head <sha> --out <path>\n       plangraph review collect-fix --manifest <path> --out <path>"
+    "usage: plangraph review (--repo <path> --head <sha> [--base origin/main] | --run <writer-run>) [--item <key>]... [--exclude-family FAMILY]... [--focus <file>] [--approval <path>] [--state <path>] [--wait <secs>] [--no-fetch] [--dry-run] [--seats]\n       plangraph review --report [--state <path>] [--head <sha>]\n       plangraph review publish-seat --state <path> --run-id <id> --head <sha> --out <path>\n       plangraph review collect-fix --manifest <path> --out <path>"
 }
 
 /// Parse review options. Item-bound reviews must produce the required GO seats.
@@ -136,8 +137,6 @@ pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
         i += 1;
     }
 
-    let head = head.ok_or_else(|| format!("--head is required\n{}", usage()))?;
-    let repo = repo.unwrap_or_else(|| PathBuf::from("."));
     let items = part_items(items)?;
     let seats = seats || !items.is_empty();
     let base = base.unwrap_or_else(|| {
@@ -161,6 +160,7 @@ pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
         no_fetch,
         dry_run,
         seats,
+        writer_checkout: run.is_some(),
     }))
 }
 
@@ -631,7 +631,7 @@ fn review_group(
             if args.seats {
                 card["required_review_pair"] = json!(true);
             }
-            if !mandatory_inline {
+            if !mandatory_inline && !resolved.local_seats {
                 place_on_worker_host(&mut card);
             }
             let repo_root = &resolved.repo_root;
@@ -698,7 +698,7 @@ fn review_group(
                             fields.remove("review_workspace");
                             fields.remove("repository_review_required");
                         }
-                    } else {
+                    } else if !resolved.local_seats {
                         place_on_worker_host(&mut replacement_card);
                     }
                     let mut replacement = spawn(&replacement_card, Some(id))?;
@@ -777,7 +777,7 @@ pub fn execute(args: &ReviewArgs) -> Result<i32, String> {
             args.wait_s,
             args.dry_run,
         )?;
-        return crate::review_join::write_approval(args, &resolved, &families, &group);
+        return crate::review_join::write_approval(args, resolved, &families, &group);
     }
 
     let tmp = tempfile::tempdir().map_err(|e| format!("tempdir failed: {e}"))?;
@@ -789,7 +789,7 @@ pub fn execute(args: &ReviewArgs) -> Result<i32, String> {
     if groups.len() == 1 {
         outcomes = review_group(
             args,
-            &resolved,
+            resolved,
             state_dir.as_deref(),
             tmp.path(),
             focus_text.as_deref(),
@@ -803,7 +803,7 @@ pub fn execute(args: &ReviewArgs) -> Result<i32, String> {
             fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
             outcomes.extend(review_group(
                 args,
-                &resolved,
+                resolved,
                 state_dir.as_deref(),
                 &dir,
                 focus_text.as_deref(),
