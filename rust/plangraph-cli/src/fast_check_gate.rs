@@ -137,7 +137,8 @@ impl Gate {
     ) -> Result<Plan> {
         let (selection, steps, scratch) = match self {
             Self::Selector => {
-                let (selection, steps) = selector::plan(root, base, paths, train)?;
+                let (selection, mut steps) = selector::plan(root, base, paths, train)?;
+                steps.splice(0..0, super::nextest::step_for(&selection, paths));
                 (selection, steps, None)
             }
             Self::Declared(oid) => {

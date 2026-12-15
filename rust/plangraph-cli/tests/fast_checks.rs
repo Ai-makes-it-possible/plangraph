@@ -6,10 +6,8 @@ mod runtime_paths;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
-use pg_worker_core::{
-    cargo_build_target::{BUILD_MOUNTS, PIN_ENV},
-    fast_check_stamp::{self as stamp, Check},
-};
+use paths::fast_checks_with_fixture_target;
+use pg_worker_core::fast_check_stamp::{self as stamp, Check};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -288,6 +286,9 @@ printf '%s\n' 'test result: ok. 1 passed; 0 failed; 0 ignored'
     assert!(String::from_utf8_lossy(&output.stdout).contains("worker-fixture-command-verified"));
 }
 
+#[cfg(unix)]
+#[path = "fast_checks/nextest.rs"]
+mod nextest;
 #[path = "support/fast_check_replay.rs"]
 mod replay;
 
@@ -384,20 +385,6 @@ fn fast_checks_builds_spawnd_before_affected_tests() {
         .expect(&plan);
     assert!(build < plan.find("affected-tests:").expect(&plan), "{plan}");
     assert!(plan.contains("--fleet-spawnd-prebuilt"), "{plan}");
-}
-
-fn fast_checks_with_fixture_target(target: &Path) -> Command {
-    let mut command = Command::new(runtime_paths::plangraph_binary());
-    // The outer gate's placement would bypass the pool the fixture owns.
-    command
-        .env_remove(PIN_ENV)
-        .env_remove(BUILD_MOUNTS)
-        .env(
-            "FIXTURE_POLICY_PYTHON",
-            test_python::command().get_program(),
-        )
-        .env("PLANGRAPH_CARGO_TARGET_DIR", target);
-    command
 }
 
 #[test]
@@ -807,6 +794,7 @@ esac
         "cargo",
         r#"#!/bin/sh
 case "$1" in
+nextest) echo '{"rust-suites":{}}';;
 clippy) test -z "$FAIL_CLIPPY";;
 test)
     case " $* " in *' --no-fail-fast '*) ;; *) exit 4;; esac
@@ -924,6 +912,10 @@ fn cargo_preparation_reports_cache_before_a_harness_can_run() {
         bin.path(),
         "cargo",
         r#"#!/bin/sh
+if [ "$1" = nextest ]; then
+    echo '{"rust-suites":{}}'
+    exit 0
+fi
 case " $* " in
   *" test "*" --no-run "*)
     if test "${FIXTURE_COMPILE_FAIL:-}" = 1; then

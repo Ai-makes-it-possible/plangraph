@@ -115,7 +115,14 @@ fn check(remote_ref: &str, remote_oid: &str, base: &str, head: &str) -> Result<i
     let prs: Vec<Pull> =
         serde_json::from_slice(&probe.stdout).map_err(|_| "invalid open PR response")?;
     if prs.iter().any(|pr| !valid_oid(&pr.head_ref_oid)) {
-        return Err("invalid open PR response");
+        return Err("invalid open PR response".into());
+    }
+    let branch = remote_ref.strip_prefix("refs/heads/").unwrap_or_default();
+    if prs
+        .iter()
+        .any(|pr| pr.head_ref_name == branch && !pr.is_cross_repository)
+    {
+        prior_ci(branch, head)?;
     }
     for sha in prs
         .iter()
