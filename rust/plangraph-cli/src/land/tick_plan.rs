@@ -125,6 +125,11 @@ pub(super) fn finish_plan(
         return settle_recovery(journal, forge, &plan, None);
     }
     let detail = serde_json::json!({"tick":"close","plan":plan});
+    let accept = if plan.cap.is_some() {
+        accept.for_promotion()
+    } else {
+        accept
+    };
     accept::require(&accept, &plan.parts)?;
     if matches!(config.mode, Mode::Shadow) {
         return Ok(vec![detail.to_string()]);

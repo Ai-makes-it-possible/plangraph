@@ -450,9 +450,10 @@ uses those settings. Use absolute paths for scheduled invocations. Each READY ro
 has `part` and `accepted_at` (epoch seconds from the registrar's acceptance).
 The train reader discovers native heads in the shared and host-scoped run directories
 under local Plangraph state. Native replay requires passing writer checks and a counted
-review for the exact head. The manifest retains both run IDs. When the launcher records
-an empty review route, an open lane PR can enter on the exact writer's passing checks.
-Its manifest names the `writer-checks-only` rule and carries the writer run ID.
+review for the exact head before moving beta or publishing a computed GO for main.
+When the launcher records an empty review route, the writer's exact passing checks
+can still qualify a candidate for CI. The beta cut, beta push admission, and
+computed GO refuse a part whose only receipt is the writer's checks.
 
 The tick checks main and closes a selection when three uncovered parts are ready
 or the oldest has waited an hour. It also combines multiple open trains even

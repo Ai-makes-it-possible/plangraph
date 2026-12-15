@@ -57,7 +57,7 @@ fn path(repo: &Path, head: &str) -> Result<PathBuf, String> {
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )?;
     Ok(Path::new(&common)
-        .join("plangraph/beta-admissions")
+        .join("plangraph/beta-reviewed-admissions")
         .join(format!("{head}.json")))
 }
 
@@ -80,7 +80,7 @@ pub(super) fn record(
         .iter()
         .map(train::PartIn::from)
         .collect::<Vec<_>>();
-    accept::require(gate, &parts)?;
+    accept::require(&gate.for_promotion(), &parts)?;
     let candidates = forge.open_trains()?;
     let mut candidate = candidates
         .iter()
