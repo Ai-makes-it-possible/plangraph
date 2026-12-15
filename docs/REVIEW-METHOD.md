@@ -138,6 +138,10 @@ The rollout targets 25 minutes for a large split review. Evaluate the first
 three completed heads against their full-diff comparison before drawing a
 quality conclusion. Inspect any additional HIGH against the pinned code.
 
+For a native writer, a seat admission refusal or the writer's review deadline
+ends its attached wait as `review_unseated`. The committed head remains the
+unit of review and goes to alpha intake independently of the writer place.
+
 A join requires authenticated serving witnesses. The current Rust launcher
 does not attach a response-side witness for the configured OpenCode Go legs.
 Their split groups remain unaccepted until those witnesses are available.

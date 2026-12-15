@@ -306,3 +306,4 @@ rust/pg-spawnd/src/uv_guard*.rs -> docs/spawner-sessions.md
 rust/plangraph-cli/src/land/alpha_main.rs -> docs/landing-train/ALPHA-GATHERS-EVERY-WRITER-HEAD-BY-CODE.md
 rust/pg-spawnd/src/native_writer_fresh_resume.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_resume.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/native_writer_git_paths.rs -> docs/native-codex-writer.md

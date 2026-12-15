@@ -41,18 +41,19 @@ pub(super) fn mark_process(record: &mut Value) {
     }
 }
 
-/// Choose the last green alpha run base unless the card justifies a pinned alternative.
+/// Choose the published alpha tip unless the card requests an admitted alternative.
 fn writer_base(record: &Value, card: &Value) -> Result<String, String> {
+    use super::base::DEFAULT_WRITER_BASE;
     const GOOD: &str = "refs/heads/alpha-good";
     let Some(base) = record["base_ref"].as_str() else {
-        return Ok(GOOD.into());
+        return Ok(DEFAULT_WRITER_BASE.into());
     };
     // The transport rewrites a pinned source checkout to a content-addressed placement ref.
     let placement = base
         .strip_prefix("refs/heads/plangraph-placement/")
         .is_some_and(|name| name.len() == 32 && name.bytes().all(|byte| byte.is_ascii_hexdigit()))
         && card["lane_admitted"] == true;
-    if matches!(base, GOOD | "refs/heads/alpha")
+    if matches!(base, GOOD | DEFAULT_WRITER_BASE)
         || placement
         || card["base_reason"]
             .as_str()
@@ -99,7 +100,7 @@ impl Host {
             record_path,
             base_ref: record["base_ref"]
                 .as_str()
-                .unwrap_or("refs/heads/alpha-good")
+                .unwrap_or(super::base::DEFAULT_WRITER_BASE)
                 .into(),
             tool_path: record["tool_path"]
                 .as_str()
@@ -326,7 +327,7 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
 fn writer_base_defaults_to_green_alpha_and_requires_a_reason_for_main() {
     assert_eq!(
         writer_base(&json!({}), &json!({})).unwrap(),
-        "refs/heads/alpha-good"
+        "refs/heads/alpha"
     );
     let main = json!({"base_ref": "refs/heads/main"});
     assert!(writer_base(&main, &json!({}))

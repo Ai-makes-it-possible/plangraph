@@ -371,3 +371,23 @@ fn native_disk_admission_uses_the_host_filesystem_counters() {
     host.cwd = host.cwd.join("missing/checkout");
     assert_eq!(host.worktree_free().unwrap().path, host.repo);
 }
+
+/// Alpha always comes from origin, even when the host has an unpushed branch of the same name.
+#[test]
+fn native_writer_base_uses_origin_alpha_and_refuses_local_alpha() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut host = local_base_fixture(temp.path());
+    host.base_ref = "refs/heads/alpha".into();
+    git_in(&host.repo, &["branch", "alpha", "HEAD"]);
+    let pin = host.base_pin();
+    assert_eq!(
+        host.pin_base(&pin).unwrap_err(),
+        "writer base: origin/alpha is unavailable"
+    );
+    git_in(&host.repo, &["push", "origin", "main:alpha"]);
+    host.pin_base(&pin).unwrap();
+    assert_eq!(
+        git_in(&host.repo, &["rev-parse", &pin]),
+        git_in(&host.repo, &["rev-parse", "main"])
+    );
+}

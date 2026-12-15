@@ -499,8 +499,8 @@ it resumes from the recorded worktree's current HEAD. Surviving processes
 prevent a resume. See the [native writer run contract](native-codex-writer.md).
 
 Terminal writer runs hand committed work from completed review fix turns and
-other turns to alpha. The default base is `refs/heads/alpha-good`. A card that
-pins another work base supplies `base_reason`.
+other turns to alpha. The default base is the fetched `origin/alpha` tip. A card that
+pins outside the alpha line supplies `base_reason`.
 Batch completion reads item dispositions from the same status path published
 in the run record. For an admitted run it uses the lane's recorded membership,
 so headings in the brief body cannot add work to the batch.
