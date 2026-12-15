@@ -30,6 +30,10 @@ or level-three headings. Card keys count as assigned keys and appear in the writ
 An unassigned item label is refused before launch. Each live writer holds its review
 directory exclusively, independently of its assigned keys.
 
+The native writer's Git admission commands share a two-minute window within
+the spawn handshake. A timed-out Git process group is reaped before the writer
+ends the original run with `base_admission_timeout` and an `admission_step`.
+
 ## Host preflight
 
 Before a new Codex session, the target checks the client version and the

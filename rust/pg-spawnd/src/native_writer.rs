@@ -359,6 +359,7 @@ pub(crate) fn run_recheck(driver: &mut impl Driver, mut record: Value) -> Value 
     finish(driver, record, result)
 }
 
+/// Save the terminal state, including the admission step when the base deadline expired.
 fn finish(
     driver: &mut impl Driver,
     mut record: Value,
@@ -368,8 +369,16 @@ fn finish(
         Ok(code) => (code, None),
         Err((code, why)) => (code, Some(why)),
     };
-    // Even a failed writer may have committed; retain the last observable head.
-    if let Ok(head) = driver.head() {
+    let timeout = crate::native_writer_host::worktree::TIMEOUT;
+    if let Some(step) = reason
+        .as_deref()
+        .and_then(|why| why.strip_prefix(timeout))
+        .and_then(|detail| detail.strip_prefix(": "))
+    {
+        record["admission_step"] = json!(step);
+        record["error"] = json!(reason);
+        reason = Some(timeout.into());
+    } else if let Ok(head) = driver.head() {
         if exit == 0 && record["final_head"] != head {
             exit = 7;
             reason = Some("HEAD changed after review".into());

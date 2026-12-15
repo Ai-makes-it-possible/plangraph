@@ -10,6 +10,9 @@ documentation = "docs/ci-gate.md#keeper-key-membership"
 ["pg-spawnd lane-admit"]
 documentation = "docs/native-codex-writer.md#launch-admission"
 
+["native writer base admission deadline"]
+documentation = "docs/native-codex-writer.md#launch-admission"
+
 ["plangraph spawn-writer"]
 documentation = "docs/operations/spawner-writer-launch.md"
 

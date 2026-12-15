@@ -164,7 +164,7 @@ pub(crate) fn spawn_text(record: Value, state: &Path, verbose: bool) -> String {
     if let Some(id) = record["chosen_leg"]["id"].as_str() {
         receipt.add("chosen_leg", &json!({"id": id}));
     }
-    for key in ["role", "item_key", "checked_base_sha"] {
+    for key in ["role", "item_key", "checked_base_sha", "admission_step"] {
         receipt.add(key, &record[key]);
     }
     receipt.add(
@@ -267,6 +267,7 @@ pub(crate) fn mcp_run_text(payload: Value, state: &Path, verbose: bool) -> Strin
             &json!(reason.chars().take(160).collect::<String>()),
         );
     }
+    receipt.add("admission_step", &payload["admission_step"]);
     for key in [
         "head_sha",
         "seat_group",
