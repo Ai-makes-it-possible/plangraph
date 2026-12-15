@@ -70,7 +70,8 @@ Pytest CI environment (read by `tests/conftest.py`, implemented in `tests/_split
   using `rust/target` when the runner does not specify a target directory.
   The Postgres collection check and test run both omit unmatched keeper test globs.
   CI contract tests check each full-tier selector consumer and Python install by job and YAML
-   field, including both Python matrices and their timing uploads. The README smoke job
+   field, including both Python matrices, their timing uploads, and the cache restore
+   and migration check in `early-policy`. The README smoke job
    installs the hashed dependency lock and imports Plangraph from the checkout's `src` directory.
 - `PYTEST_SHARD_SLOWEST_OUT`: path updated incrementally with in-flight and slowest completed
   tests so `bounded-step` prints them when a shard hits `CI_STEP_SECONDS`.
