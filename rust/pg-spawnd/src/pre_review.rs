@@ -38,7 +38,7 @@ pub(crate) fn finding_description(line: &str) -> Option<&str> {
 }
 
 /// Return the leading finding token and its payload for plaintext or Markdown lists.
-fn finding_head(line: &str) -> Option<(&str, &str)> {
+pub(crate) fn finding_head(line: &str) -> Option<(&str, &str)> {
     fn lead(s: &str) -> &str {
         s.trim_start_matches(|c: char| c.is_whitespace() || "#-*[(".contains(c))
     }

@@ -46,6 +46,12 @@ well. Each finding needs nonempty text and a boolean `confirmed`. Use
 `clear_fix: true` to mark a clear fix. An `ACCEPT` verdict requires zero
 confirmed blockers and stops further review-driven fixes.
 
+Native batch fixes require one class-search row in the writer status file for
+each HIGH or MED finding. Number the findings in review order, starting at
+one. Use `CLASS HEAD/N | class | searched: files and symbols | none` or replace
+`none` with the number of sibling fixes followed by `more fixed`. The fix
+receipt stays incomplete if any row is missing, duplicate, or malformed.
+
 Before the next writer starts, admission reads prior verdict files and saves
 immutable `runs/<writer-run-id>/round-verdict.json` snapshots. Missing required
 verdicts and invalid, oversized, or mismatched verdicts refuse admission.
@@ -69,6 +75,13 @@ Round 9 always refuses with `round_cap`. At a stall, `card.narrow_fix: true`
 permits a single final fix within the cap when the latest verdict has 1–2
 confirmed MED findings, all marked `clear_fix: true`, and zero confirmed HIGH
 findings.
+
+Reviews use the primary `file:line` citation of each HIGH finding to detect
+churn. A pair of adjacent reviews churns when they cite a shared file. Two
+consecutive churn pairs stop the lane with `high_file_churn`. For a published
+lane the terminal replan receives the three review rounds and defines the
+slices before closing the original PR. An unpublished lane uses the existing
+claim return and reports its findings to routing.
 
 For a batch with a PR, a stall queues a replan under `replans/` by batch, PR,
 and next level. The job uses the Keeper item for item details and the batch

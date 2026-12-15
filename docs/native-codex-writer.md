@@ -378,6 +378,8 @@ Make the first native-codex run after a move a small canary; check its run recor
 Each terminal native writer attempt writes an immutable row in
 `runs/<run-id>/ledger.jsonl`. The first row describes the initial run.
 Explicit fix rounds append rows tagged with their `resume_number`.
+The batch fix receipt also requires a class-search row per review blocker.
+The format and churn rules are in [Native writer progress admission](native-writer-progress-admission.md).
 Repeated saves of the same row are idempotent; differing rows are refused. Atomic
 private writes and the existing nonblocking lock prevent partial or duplicate rows.
 A failure is printed and retained as `ledger_error` in `record.json`.

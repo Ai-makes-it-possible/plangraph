@@ -18,6 +18,10 @@ pub(crate) use work::{finish_round, work_fingerprint};
 mod verdict;
 pub(crate) use verdict::{read_json, summarize};
 
+#[path = "round_progress_churn.rs"]
+mod churn;
+pub(crate) use churn::{high_file_churn, high_files, HIGH_FILE_CHURN};
+
 #[cfg(test)]
 #[path = "round_progress_batch_tests.rs"]
 mod batch_tests;
@@ -211,7 +215,9 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
             let blockers = record["round_blockers"]
                 .as_u64()
                 .ok_or_else(|| refused("round_history_invalid"))?;
-            json!({"confirmed_blockers":blockers})
+            let review_high_files = (record["round_cause"] == REVIEW)
+                .then(|| crate::native_writer::rounds::review_high_files(record));
+            json!({"confirmed_blockers":blockers,"review_high_files":review_high_files})
         } else if snapshot.exists() {
             let saved = read_json(&snapshot)?;
             let checked = summarize(&saved["verdict"], run, review_item, round_pr)?;
@@ -282,6 +288,21 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
         .iter()
         .position(|r| level != 0 && r["round_escalation"] == level)
         .unwrap_or(0);
+    let churn = high_file_churn(summaries.iter().skip(since).map(|summary| {
+        if summary["review_high_files"].is_array() {
+            return summary["review_high_files"].clone();
+        }
+        let highs = summary["verdict"]["findings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|finding| finding["confirmed"] == true && finding["severity"] == "HIGH")
+            .filter_map(|finding| finding["text"].as_str());
+        json!(churn::located_files(highs))
+    }));
+    if cause == REVIEW && churn {
+        return Err(refused(HIGH_FILE_CHURN));
+    }
     let mut reason = stall_reason(&counts, since);
     let narrow = card["narrow_fix"] == true;
     if batched {
