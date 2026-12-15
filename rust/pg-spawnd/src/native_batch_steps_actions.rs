@@ -27,7 +27,10 @@ use std::{
     time::Duration,
 };
 
-struct AdmittedTools(String);
+struct AdmittedTools {
+    path: String,
+    launch_base: Option<String>,
+}
 
 impl CommandRunner for AdmittedTools {
     fn run(&mut self, dir: &Path, argv: &[String]) -> Result<String, String> {
@@ -35,8 +38,12 @@ impl CommandRunner for AdmittedTools {
         let mut cmd = Command::new(program);
         cmd.current_dir(dir)
             .args(args)
-            .env("PATH", &self.0)
-            .env_remove("GH_REPO");
+            .env("PATH", &self.path)
+            .env_remove("GH_REPO")
+            .env_remove("PLANGRAPH_WRITER_LAUNCH_BASE");
+        if let Some(base) = &self.launch_base {
+            cmd.env("PLANGRAPH_WRITER_LAUNCH_BASE", base);
+        }
         let (code, stdout, stderr) = crate::adapter::run_command(cmd, Duration::from_secs(120))
             .map_err(|error| error.into_error_data().message.into_owned())?;
         if code != 0 {
@@ -86,7 +93,10 @@ impl Actions {
                 pr_title: args.batch_key.clone(),
                 pr_body: format!("Items: {}", args.items.join(", ")),
             },
-            runner: AdmittedTools(host.tool_path.clone()),
+            runner: AdmittedTools {
+                path: host.tool_path.clone(),
+                launch_base: None,
+            },
         };
         Self {
             host,
@@ -432,6 +442,10 @@ impl StepActions for Actions {
             return Err("accepted head has no native review seat evidence".into());
         }
         self.host.save(&self.record)?;
+        self.shell.runner.launch_base = self.record["admitted_base_sha"]
+            .as_str()
+            .or(self.record["base_sha"].as_str())
+            .map(str::to_owned);
         self.shell.push(head, stamp)
     }
 

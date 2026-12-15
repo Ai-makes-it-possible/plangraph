@@ -35,7 +35,7 @@ pub(super) fn collect(
     target: Target<'_>,
     read_local: impl FnOnce(&Observed) -> Result<Local, String>,
 ) -> Result<Evidence, String> {
-    let (observed, branch) = observe(gh, target)?;
+    let (observed, branch) = observe(gh, target, false)?;
     let path = format!("actions/runs/{}", target.run);
     let latest = gh.value(&path)?;
     let latest_attempt = attempt_number(&latest)?;
@@ -60,7 +60,7 @@ pub(super) fn collect(
     let latest_now = gh.value(&path)?;
     check_run(&latest_now, target, &observed.pr_head, &branch)?;
     if attempt_number(&latest_now)? != latest_attempt
-        || observe(gh, target)? != (observed.clone(), branch)
+        || observe(gh, target, false)? != (observed.clone(), branch)
     {
         return Err("GitHub source identity drift while collecting GO evidence".into());
     }
@@ -85,12 +85,17 @@ pub(super) fn collect(
 }
 
 /// Read the PR and main from GitHub and bind the head to a branch of the same repository.
-fn observe(gh: &mut impl Github, target: Target<'_>) -> Result<(Observed, String), String> {
+fn observe(
+    gh: &mut impl Github,
+    target: Target<'_>,
+    require_open: bool,
+) -> Result<(Observed, String), String> {
     let pull = gh.value(&format!("pulls/{}", target.pr))?;
     if pull["number"].as_u64() != Some(target.pr)
         || pull["base"]["ref"] != "main"
         || !repository_is(&pull["base"]["repo"], target.repo)
         || !github::same_head_repository(&pull, target.repo)
+        || require_open && pull["state"] != "open"
     {
         return Err("PR repository or base identity drift".into());
     }
@@ -124,6 +129,29 @@ fn attempt_number(run: &Value) -> Result<u32, String> {
         .and_then(|n| u32::try_from(n).ok())
         .filter(|n| *n > 0)
         .ok_or_else(|| "missing or invalid CI attempt number".into())
+}
+
+/// Confirm that the full-CI status still names the latest successful attempt on the open candidate.
+pub(super) fn green_candidate(
+    gh: &mut impl Github,
+    target: Target<'_>,
+    latest: &Value,
+    head: &str,
+    main: &str,
+    branch: &str,
+) -> Result<bool, String> {
+    if check_run(latest, target, head, branch).is_err()
+        || attempt_number(latest)? != target.attempt
+        || latest["status"] != "completed"
+        || latest["conclusion"] != "success"
+    {
+        return Ok(false);
+    }
+    let (observed, live_branch) = observe(gh, target, true)?;
+    Ok(observed.pr_head == head
+        && observed.pr_base == main
+        && observed.main_tip == main
+        && live_branch == branch)
 }
 
 /// Check the identity of an Actions run or attempt against the exact PR head.

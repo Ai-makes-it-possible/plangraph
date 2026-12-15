@@ -2,6 +2,8 @@
 
 #[path = "pre_push_open_pr/full_hook.rs"]
 mod full_hook;
+#[path = "pre_push_open_pr/policy.rs"]
+mod policy;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
@@ -92,6 +94,19 @@ impl Fixture {
 
     /// Exercise the bridge with controlled command status and response bytes.
     fn check_raw(&self, name: &str, remote: &str, gh: &str, response: &str, query: bool) -> Output {
+        self.check_with_env(name, remote, gh, response, query, &[])
+    }
+
+    /// Run the hook with the same launch information the writer driver supplies.
+    fn check_with_env(
+        &self,
+        name: &str,
+        remote: &str,
+        gh: &str,
+        response: &str,
+        query: bool,
+        env: &[(&str, &str)],
+    ) -> Output {
         let repo = self.dir.path();
         let bin = repo.join("bin");
         fs::write(repo.join("prs.json"), response).unwrap();
@@ -103,6 +118,8 @@ impl Fixture {
         test_python::command()
             .current_dir(repo)
             .env("PATH", path)
+            .env_remove("PLANGRAPH_WRITER_LAUNCH_BASE")
+            .envs(env.iter().copied())
             .args(["-c", "import runpy,sys; raise SystemExit(runpy.run_path(sys.argv[1])['commit_gate'](*sys.argv[2:5], open_prs=sys.argv[5]=='yes'))"])
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/hooks/pre-push"))
             .args([self.head.as_str(), &format!("refs/heads/{name}"), remote, if query { "yes" } else { "no" }])
@@ -126,7 +143,7 @@ fn pre_push_open_train_head_depends_on_destination() {
         let output = fixture.check(target, &fixture.base, prs.clone());
         let accepted = output.status.success();
         let output = diagnostics(&output);
-        let allowed = matches!(target, "alpha" | "beta" | "beta-2");
+        let allowed = target == "alpha";
         assert_eq!(accepted, allowed, "{target}: {output}");
         if !allowed {
             assert!(

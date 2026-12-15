@@ -247,6 +247,13 @@ fn drive_with_pace(
             pg_worker_core::fast_check_stamp::full::verify_recorded(repo, head, main.at).map_err(
                 |error| format!("drive: full host-suite stamp refused for {head}: {error}"),
             )?;
+            if pace.is_some() {
+                let accept = accept::AcceptGate::configured(
+                    request.accept_dir.clone(),
+                    request.single_seat.as_deref(),
+                )?;
+                super::beta_push::record(repo, &main.tip, &train, &ready.manifest, &accept)?;
+            }
             Ok(
                 json!({"action":"land","branch":train,"head":ready.manifest.train_sha,
                 "manifest":ready.train.manifest,"replay":ready.replay}),

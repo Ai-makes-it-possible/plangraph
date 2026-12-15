@@ -329,11 +329,21 @@ arguments appear together.
 ## Pre-push open PR check
 
 The Git hook checks whitespace and trailers for each pushed branch tip.
-For destinations other than `refs/heads/alpha`, `refs/heads/beta` and
-`refs/heads/beta-2`, it calls `plangraph pre-push-open-pr` with the destination,
-its previous tip, the interpreter and commit-gate paths, and the checked range.
-The command queries open PRs, resolves exact folds from the PR plan or local
-batch record, and invokes the commit gate's shared ancestry check. A first
-push of a manifest-backed train still uses the manifest for the merge check.
-A missing GitHub CLI or unavailable network produces a skip diagnostic after
-local checks. A malformed PR snapshot refuses the push.
+`plangraph pre-push-open-pr` then checks incoming merge parents in Rust.
+The exact destination `refs/heads/alpha` skips this check without invoking
+GitHub. Writer refs may merge only history reachable from their recorded launch
+base or published `origin/main`. The native writer passes the immutable launch
+SHA in `PLANGRAPH_WRITER_LAUNCH_BASE`. The same rule applies on the first push,
+including before any PR exists or when GitHub is unavailable.
+
+Other branches use the live open-PR snapshot and the exact folds from their
+recognized PR plan or local batch record. An advanced foreign PR still counts
+when it contains the merged parent. A malformed snapshot refuses the push.
+`--snapshot BASE HEAD OPEN_HEADS FOLDED_HEADS CWD` exercises the same Rust
+ancestry policy with files instead of querying GitHub. An empty folded-heads
+or working-directory argument uses no folded parts or the current directory.
+
+The exact targets `refs/heads/beta` and `refs/heads/beta-2` require the
+[land driver's candidate admission](landing-train.md#beta-push-admission).
+A first push of a manifest-backed `land/train-*` candidate uses the existing
+manifest check to stage the candidate for CI.

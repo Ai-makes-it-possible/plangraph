@@ -109,8 +109,6 @@ GATE_PATHS: tuple[str, ...] = (
 )
 
 EXEMPT_SHA_RE = re.compile(r'^[0-9a-fA-F]{40}$')
-OPEN_HEAD_SHA_RE = re.compile(r'^[0-9a-f]{40}$')
-OPEN_PR_SKIP_NOTICE = 'ci-commit-gate: open PR merge check skipped (no --open-heads)\n'
 
 MISSING_WRITER = 'missing Writer trailer'
 CLAUDE_WRITER = 'claude writer not in form claude-<model> <run|session|uuid id> [(note)]'
@@ -567,7 +565,7 @@ def check(
 
     violations: list[str] = []
     if open_heads is not None:
-        violations.extend(_open_pr_merges(base, head, open_heads, cwd=cwd, folded_path=folded_heads))
+        subprocess.run(["plangraph", "pre-push-open-pr", "--snapshot", base, head, f"{open_heads}", f"{folded_heads or ''}", f"{cwd or ''}"], check=True)
     elif folded_heads is not None:
         raise GateError('--folded-heads requires --open-heads')
     for sha, message in _iter_commits(base, head, cwd=cwd):
@@ -622,80 +620,6 @@ def check(
         ):
             violations.append(f'{sha}: {TEST_REMOVAL_VIOLATION}')
 
-    return violations
-
-
-def _open_pr_merges(
-    base: str, head: str, path: str | Path, cwd: str | Path | None = None,
-    folded_path: str | Path | None = None,
-) -> list[str]:
-    '''Refuse merged-in parents reachable from foreign open heads but not base.'''
-    def run_git(
-        args: list[str], allowed: tuple[int, ...] = (0,), context: str = ''
-    ) -> subprocess.CompletedProcess:
-        probe = subprocess.run(['git', *args], cwd=cwd, capture_output=True)
-        if probe.returncode not in allowed:
-            detail = probe.stderr.decode('utf-8', errors='replace').strip()
-            raise GateError(
-                f'git {args[0]} failed (exit {probe.returncode}): {detail}{context}'
-            )
-        return probe
-
-    def is_ancestor(ancestor: str, descendant: str) -> bool:
-        # Exit 1 is a valid negative ancestry answer, not a failed probe.
-        probe = run_git(['merge-base', '--is-ancestor', ancestor, descendant], allowed=(0, 1))
-        return probe.returncode == 0
-
-    reachability: dict[tuple[str, str], bool] = {}
-
-    def reachable(parent: str, tip: str) -> bool:
-        key = (parent, tip)
-        if key not in reachability:
-            probe = run_git(['rev-list', '-1', parent, '--not', tip])
-            reachability[key] = not probe.stdout.strip()
-        return reachability[key]
-
-    def read_heads(path: str | Path, label: str) -> set[str]:
-        try:
-            lines = Path(path).read_text(encoding='utf-8-sig').splitlines()
-        except (OSError, UnicodeError) as exc:
-            raise GateError(f'cannot read {label} file {path}: {exc}') from exc
-        heads = set()
-        for lineno, raw in enumerate(lines, start=1):
-            sha = raw.strip().lower()
-            if not sha:
-                continue
-            where = f'{label} file {path}:{lineno}'
-            if OPEN_HEAD_SHA_RE.fullmatch(sha) is None:
-                raise GateError(f'{where}: not a 40-hex sha')
-            run_git(['cat-file', '-e', f'{sha}^{{commit}}'],
-                    context=f'; {where}: not a local commit; fetch open PR heads first')
-            heads.add(sha)
-        return heads
-
-    heads = read_heads(path, 'open-heads')
-    if folded_path is not None:
-        folded = read_heads(folded_path, 'folded-heads')
-        # A plan can be ahead of this push. An unmerged head still counts.
-        heads -= {sha for sha in heads & folded if is_ancestor(sha, head)}
-    # A merged foreign head is an ancestor of head: keep it as evidence.
-    # Only the checked head itself and stacked descendants are not foreign PRs.
-    heads = {sha for sha in heads
-             if sha != head and not is_ancestor(head, sha)}
-    probe = run_git(['rev-list', '--min-parents=2', '--parents', f'{base}..{head}'])
-    merges = probe.stdout.decode('utf-8', errors='replace')
-    violations: list[str] = []
-    for line in merges.splitlines():
-        merge, *parents = line.split()
-        # Parent zero is the lane lineage, not a merged-in branch. It may be
-        # reachable from the lane's own listed head or a stacked descendant.
-        for parent in parents[1:]:
-            # Main remains safe even after base advances past the merged commit.
-            if not reachable(parent, base) and any(
-                reachable(parent, open_head)
-                for open_head in sorted(heads)
-            ):
-                violations.append(f'{merge}: open_pr_merged {parent}')
     return violations
 
 
@@ -766,8 +690,6 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     exempt = args.exempt if args.exempt is not None else DEFAULT_EXEMPT
-    if args.open_heads is None:
-        sys.stderr.write(OPEN_PR_SKIP_NOTICE)
     try:
         violations = check(args.base, args.head, exempt=exempt, cwd=None,
                            open_heads=args.open_heads, folded_heads=args.folded_heads)

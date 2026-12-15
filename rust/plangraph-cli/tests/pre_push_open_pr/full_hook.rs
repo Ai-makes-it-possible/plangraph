@@ -48,7 +48,10 @@ fn test_the_old_unstamped_flag_no_longer_bypasses_the_receipt() {
         &fixture,
         "refs/heads/lane/topic",
         &fixture.head,
-        &[("PG_LANE_PUSH_UNSTAMPED", "1")],
+        &[
+            ("PG_LANE_PUSH_UNSTAMPED", "1"),
+            ("PLANGRAPH_WRITER_LAUNCH_BASE", &fixture.head),
+        ],
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{stderr}");

@@ -185,9 +185,21 @@ impl Host {
             pg_worker_core::disk_runtime::pre_push_cargo(&self.cwd, &pin)
                 .map_err(|error| format!("cargo push preflight: {error}"))?;
         }
+        let record = if self.record_path.is_file() {
+            commands::read_record(&self.record_path)?
+        } else {
+            Value::Null
+        };
+        let launch_base = record["admitted_base_sha"]
+            .as_str()
+            .or(record["base_sha"].as_str());
         pg_worker_core::fast_check_stamp::push_with_receipt(&self.cwd, head, target, |args| {
             let mut command = self.command("git");
             self.apply_cargo_target(&mut command)?;
+            command.env_remove("PLANGRAPH_WRITER_LAUNCH_BASE");
+            if let Some(base) = launch_base {
+                command.env("PLANGRAPH_WRITER_LAUNCH_BASE", base);
+            }
             output(
                 command
                     .arg("-C")

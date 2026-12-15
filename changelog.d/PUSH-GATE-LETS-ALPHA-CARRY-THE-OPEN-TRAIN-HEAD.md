@@ -1,1 +1,1 @@
-- Allow alpha, beta and beta-2 to integrate open PR heads while preserving the pre-push ancestry check on topic branches.
+- Exempt alpha from the open-PR ancestry gate. Check writer merges against their recorded launch base and published main in Rust, and require frozen parts and exact green CI before pushing beta or beta-2.
