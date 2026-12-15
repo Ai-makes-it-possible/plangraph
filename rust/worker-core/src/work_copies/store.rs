@@ -171,7 +171,7 @@ impl Registry {
         tx.commit().map_err(db)
     }
 
-    /// Discover unmanaged rows and flag vanished paths on this host, preserving their metadata.
+    /// Record discovered and vanished copies, and refresh the head and size of known copies.
     pub fn reconcile(
         &mut self,
         host: &str,
@@ -209,6 +209,9 @@ impl Registry {
             match known.remove(&row.path) {
                 Some(prior) if prior.present => {
                     row = WorkCopy {
+                        // A registered checkout can advance after discovery. Read its head
+                        // under the mutation lock so the scan cannot overwrite a newer observation.
+                        head: head(&row.path).ok().or(prior.head),
                         size_bytes: row.size_bytes,
                         ..prior
                     };
