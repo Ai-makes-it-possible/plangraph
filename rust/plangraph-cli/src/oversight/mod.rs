@@ -138,6 +138,9 @@ fn command(
                 "OVERSIGHT checked={} blind={} dropped={}",
                 report.checked, report.blind, report.dropped
             );
+            if let Some(shadow) = report.shadow {
+                println!("FEEDER-SHADOW {shadow}");
+            }
             for row in store.read()?.list("overseer", clock.now()) {
                 if !row.is_open() || forced.is_some_and(|id| id != row.check) {
                     continue;

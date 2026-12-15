@@ -47,6 +47,26 @@ pub(super) fn registry_policy(home: &Path, p: &mut Policy) -> Result<Option<Stri
         .filter(|host| !host.trim().is_empty())
         .map(str::to_owned))
 }
+
+/// Explicit registry roles exclude a host before any Keeper or capacity reads.
+pub(super) fn non_writer_host(home: &Path, name: &str, policy: &Policy) -> Result<bool, String> {
+    let path = home.join(".config/plangraph/hosts.json");
+    if !path.exists() {
+        return Ok(false);
+    }
+    let registry = read_json(&path)?;
+    let hosts = registry["hosts"]
+        .as_array()
+        .ok_or("invalid host registry")?;
+    Ok(hosts.iter().any(|host| {
+        host["id"]
+            .as_str()
+            .is_some_and(|id| same_host(id, name, policy))
+            && host["roles"]
+                .as_array()
+                .is_some_and(|roles| !roles.iter().any(|role| role == "implement"))
+    }))
+}
 // Older run producers stored the identity only in the launch card.
 fn read_runs(data: &Value) -> Result<Vec<Run>, String> {
     let rows = data.get("runs").ok_or("ps missing runs")?;

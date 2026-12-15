@@ -16,6 +16,7 @@ mod receipts;
 mod runtime;
 mod scope;
 mod selection;
+pub(crate) mod shadow;
 mod sources;
 mod specs;
 mod windows_ram;

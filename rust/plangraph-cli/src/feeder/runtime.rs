@@ -3,8 +3,10 @@ use super::adapters::{Adapters, Env, Keeper, Transport};
 use super::deadline::{check_work, Deadlines, DEADLINE};
 use super::{capacity, sources, *};
 use pg_worker_core::host_launch::feeder_off;
-use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use state::{append_event, lock};
+use std::fs;
+
+mod state;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -12,6 +14,7 @@ use std::time::{Duration, Instant};
 pub(super) struct Options {
     pub(super) dry: bool,
     pub(super) readback: bool,
+    pub(super) record_shadow: bool,
     live: bool,
     policy: PathBuf,
     facts: PathBuf,
@@ -30,6 +33,7 @@ fn options(home: &Path, args: &[String]) -> Result<Options, String> {
     let mut o = Options {
         dry: false,
         readback: false,
+        record_shadow: false,
         live: false,
         policy: "deploy/feeder/policy.toml".into(),
         facts: home.join(".config/plangraph/feeder-facts.json"),
@@ -50,13 +54,14 @@ fn options(home: &Path, args: &[String]) -> Result<Options, String> {
             "--once" => once = true,
             "--dry-run" => o.dry = true,
             "--readback" => o.readback = true,
+            "--record-shadow" => o.record_shadow = true,
             "--live-facts" => o.live = true,
             "--policy" | "--facts" | "--house-rules" | "--repo" => {
                 let value = PathBuf::from(args.next().ok_or("option requires a path")?);
                 match arg.as_str() { "--policy" => o.policy=value, "--facts" => { o.facts=value; explicit_facts = true; },
                     "--house-rules" => o.rules=value, _ => o.repo=value }
             }
-            _ => return Err("usage: plangraph feed --once [--dry-run | --readback] [--live-facts | --facts PATH] [--policy PATH] [--house-rules PATH] [--repo PATH]".into()),
+            _ => return Err("usage: plangraph feed --once [--dry-run [--record-shadow] | --readback] [--live-facts | --facts PATH] [--policy PATH] [--house-rules PATH] [--repo PATH]".into()),
         }
     }
     if !once {
@@ -69,6 +74,9 @@ fn options(home: &Path, args: &[String]) -> Result<Options, String> {
         return Err("repo must be an absolute checkout path".into());
     }
     o.dry |= o.readback;
+    if o.record_shadow && (!o.dry || o.readback) {
+        return Err("--record-shadow requires --dry-run".into());
+    }
     Ok(o)
 }
 
@@ -85,6 +93,13 @@ fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Result<Value, 
         return Err("repo must be an absolute checkout path".into());
     }
     let local = sources::registry_policy(home, &mut policy)?;
+    let host = sources::host_override(env).or(local.as_deref());
+    if let Some(host) = host {
+        if sources::non_writer_host(home, host, &policy)? {
+            return Ok(json!({"decision":"excluded","reason":"non_writer_host",
+                             "host":host,"refusals":[]}));
+        }
+    }
     let keeper = Keeper { env };
     let ready = super::form::ready(&keeper)?;
     validate_ready(&ready)?;
@@ -190,8 +205,8 @@ fn decide(
         sources::FactsOutcome::Ready(facts) => (facts, None),
         sources::FactsOutcome::QuotaStale { reason, facts } => (facts, Some(reason)),
     };
-    let kill_switch_ignored = o.readback && facts.kill_switch;
-    if o.readback {
+    let kill_switch_ignored = o.dry && facts.kill_switch;
+    if o.dry {
         facts.kill_switch = false;
     }
     if let Some(keeper) = keeper {
@@ -211,9 +226,11 @@ fn decide(
     } else {
         None
     };
-    let windows_error = windows_error.as_deref().filter(|_| o.readback);
+    let windows_error = windows_error
+        .as_deref()
+        .filter(|_| o.readback || measured.is_some_and(|sample| sample.windows.is_none()));
     let mut reasons = refusals_with_ram(&facts, &policy, stale_quota.as_deref(), windows_error);
-    if o.readback {
+    if o.readback || o.record_shadow {
         if let Some(keeper) = keeper {
             match keeper.call("whoami?fmt=json", None) {
                 Ok(principal) => {
@@ -282,34 +299,6 @@ fn decide(
     Ok(decorate(row))
 }
 
-#[cfg(unix)]
-fn lock(state: &Path) -> Result<File, String> {
-    use std::os::fd::AsRawFd;
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(state.join("feed.lock"))
-        .map_err(|_| "cannot open feeder lock")?;
-    // SAFETY: valid owned fd; flock is released when the File drops.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err("feeder_already_running".into());
-    }
-    Ok(file)
-}
-#[cfg(not(unix))]
-fn lock(_: &Path) -> Result<File, String> {
-    Err("feeder requires Unix locking".into())
-}
-
-fn append_event(state: &Path, row: &Value) -> std::io::Result<()> {
-    OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(state.join("events.jsonl"))?
-        .write_all(format!("{row}\n").as_bytes())
-}
-
 fn exit_code(row: &Value) -> i32 {
     if row["error"] == true {
         2
@@ -325,6 +314,17 @@ fn raise_no_progress(row: &mut Value) {
 }
 
 pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {
+    if let [verb, path] = args {
+        if verb == "windows-ram-sample" {
+            return match super::windows_ram::publish_sample(Path::new(path)) {
+                Ok(()) => 0,
+                Err(error) => {
+                    eprintln!("windows-ram-sample: {error}");
+                    2
+                }
+            };
+        }
+    }
     let start = Instant::now();
     let _deadline = Deadlines {
         work: start + Duration::from_secs(TICK_WORK_SECS),
@@ -348,21 +348,23 @@ pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {
         }
         decision(home, env, &o, &state)
     })();
+    let held_on_error = result.is_err() && feeder_off(home);
     let (mut row, code) = match result {
         Ok(row) => {
             let code = exit_code(&row);
             (row, code)
         }
-        Err(e) if feeder_off(home) => super::kill_switch::refusal(e),
+        Err(e) if !o.dry && held_on_error => super::kill_switch::refusal(e),
         Err(e) => {
-            let reasons = if check_work().is_err() {
-                &[DEADLINE][..]
+            let reason = if check_work().is_err() { DEADLINE } else { &e };
+            let code = if o.dry && !o.record_shadow && held_on_error {
+                0
             } else {
-                &[]
+                2
             };
             (
-                json!({"decision":"refused","reason":e,"error":true,"refusals":reasons}),
-                2,
+                json!({"decision":"refused","reason":e,"error":true,"refusals":[reason]}),
+                code,
             )
         }
     };
@@ -381,6 +383,18 @@ pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {
     }
     row["at"] = json!(chrono::Utc::now().to_rfc3339());
     row["dry_run"] = json!(o.dry);
+    if o.dry && held_on_error {
+        row["kill_switch_ignored"] = json!(true);
+    }
+    if o.record_shadow {
+        let result = fs::create_dir_all(&state)
+            .and_then(|()| shadow::record(&state.join("shadow.json"), (o.clock)(), &row));
+        if result.is_err() {
+            eprintln!("cannot record feeder shadow");
+            println!("{row}");
+            return 2;
+        }
+    }
     if !o.dry {
         let log = append_event(&state, &row);
         if log.is_err() {
@@ -398,99 +412,4 @@ mod deadline_tests;
 #[cfg(test)]
 mod live_tests;
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn error_flag_always_raises_no_progress_finding_even_for_routine_reasons() {
-        let mut row =
-            json!({"decision":"refused","reason":"ram","finding":"routine_refusal","error":true});
-        raise_no_progress(&mut row);
-        assert_eq!(row["finding"], "no_progress");
-        assert_eq!(exit_code(&row), 2);
-    }
-
-    #[test]
-    fn routine_admission_refusals_are_healthy_unit_exits() {
-        for reason in [
-            "max_writers",
-            "ram",
-            "disk",
-            "provider_quota",
-            "kill_switch",
-        ] {
-            assert_eq!(exit_code(&json!({"decision":"refused","reason":reason})), 0);
-        }
-        assert_eq!(
-            exit_code(&json!({"decision":"refused","reason":"keeper unavailable","error":true})),
-            2
-        );
-    }
-    #[test]
-    #[cfg(unix)]
-    fn lock_excludes_concurrent_ticks_then_reopens() {
-        const CHILD: &str = "PG_FEEDER_LOCK_TEST_CHILD";
-        const RAN: &str = "feeder lock checks ran";
-        if std::env::var_os(CHILD).is_some() {
-            let d = tempfile::tempdir().unwrap();
-            let first = lock(d.path()).unwrap();
-            assert!(lock(d.path()).is_err());
-            drop(first);
-            assert!(lock(d.path()).is_ok());
-            println!("{RAN}");
-            return;
-        }
-        // A child that another test forks while the lock file is open keeps its flock until it
-        // execs, so the reacquire check runs alone in a fresh single-threaded process of this
-        // test binary, where no other test can fork.
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "feeder::runtime::tests::lock_excludes_concurrent_ticks_then_reopens",
-                "--test-threads=1",
-                "--nocapture",
-            ])
-            .env(CHILD, "1")
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(out.status.success() && stdout.contains(RAN), "{stdout}");
-    }
-    #[test]
-    fn concurrent_events_remain_independent_json_lines() {
-        let d = tempfile::tempdir().unwrap();
-        std::thread::scope(|scope| {
-            for writer in 0..8 {
-                let path = d.path();
-                scope.spawn(move|| {
-                for n in 0..16 {append_event(path,&json!({"decision":"refused","writer":writer,"n":n,"reason":"x".repeat(2048)})).unwrap();}
-            });
-            }
-        });
-        let text = fs::read_to_string(d.path().join("events.jsonl")).unwrap();
-        let rows: Vec<Value> = text
-            .lines()
-            .map(|s| serde_json::from_str(s).unwrap())
-            .collect();
-        assert_eq!(rows.len(), 128);
-        let unique: std::collections::BTreeSet<_> = rows
-            .iter()
-            .map(|v| (v["writer"].as_u64().unwrap(), v["n"].as_u64().unwrap()))
-            .collect();
-        assert_eq!(unique.len(), 128);
-    }
-    #[test]
-    fn relative_repo_is_refused_before_any_read_or_claim() {
-        let d = tempfile::tempdir().unwrap();
-        let error = options(
-            d.path(),
-            &[
-                "--once".into(),
-                "--dry-run".into(),
-                "--repo".into(),
-                "relative".into(),
-            ],
-        )
-        .unwrap_err();
-        assert!(error.contains("absolute"));
-    }
-}
+mod tests;

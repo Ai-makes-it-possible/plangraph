@@ -362,3 +362,13 @@ hosts = ["keeper"]
 dedup = "keeper.close-age:<host>:<subject>"
 to = ["attended-impl", "routing"]
 limit = 7200
+
+[[check]]
+id = "feeder.shadow"
+signal = "30-minute comparison of shadow batches and actual writer placements"
+algorithm = "threshold"
+period = 120
+hosts = ["worker"]
+dedup = "feeder.shadow:<host>"
+to = ["overseer"]
+limit = 1

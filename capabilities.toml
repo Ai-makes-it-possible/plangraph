@@ -40,3 +40,12 @@ documentation = "docs/rust-hooks.md#pre-push-open-pr-check"
 
 ["plangraph pre-push-open-pr --snapshot"]
 documentation = "docs/rust-hooks.md#pre-push-open-pr-check"
+
+["plangraph feed --once --dry-run --record-shadow"]
+documentation = "docs/writer-feeder.md#scheduled-shadow-decisions"
+
+["plangraph feed windows-ram-sample"]
+documentation = "docs/writer-feeder.md#windows-task-samples"
+
+["plangraph oversight run --check feeder.shadow"]
+documentation = "docs/writer-feeder.md#scheduled-shadow-decisions"

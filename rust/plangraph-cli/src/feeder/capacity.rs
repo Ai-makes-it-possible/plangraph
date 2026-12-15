@@ -78,18 +78,26 @@ pub(super) fn sample(
     let mut windows_error = None;
     let windows = if windows_ram::is_wsl(&version, env.get("WSL_INTEROP").map(String::as_str)) {
         check_work()?;
-        let live =
-            windows_ram::read_powershell(env).inspect_err(|why| windows_error = Some(why.clone()));
-        check_work()?;
-        let cached = windows_ram::read_with_cache(
-            || live,
-            state,
-            observed_at,
-            policy.facts_max_age_seconds,
-            options.dry,
-        );
-        if options.readback {
-            cached.ok()
+        let cached = if let Some(path) = env.get("PLANGRAPH_WINDOWS_RAM_SAMPLE").map(Path::new) {
+            windows_ram::read_task_sample(path, observed_at, policy.facts_max_age_seconds)
+        } else {
+            let live = windows_ram::read_powershell(env)
+                .inspect_err(|why| windows_error = Some(why.clone()));
+            check_work()?;
+            windows_ram::read_with_cache(
+                || live,
+                state,
+                observed_at,
+                policy.facts_max_age_seconds,
+                options.dry,
+            )
+        };
+        if options.dry {
+            cached
+                .inspect_err(|why| {
+                    windows_error.get_or_insert_with(|| why.clone());
+                })
+                .ok()
         } else {
             Some(cached?)
         }

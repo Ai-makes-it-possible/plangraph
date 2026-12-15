@@ -131,7 +131,7 @@ pub(super) fn main_attempts(
 }
 
 /// Native supervisor records are authoritative for turn counts and review queue timestamps.
-pub(super) fn runs(ctx: &Context<'_>) -> Result<Vec<Value>, String> {
+pub(in crate::oversight) fn runs(ctx: &Context<'_>) -> Result<Vec<Value>, String> {
     let state = ctx
         .env
         .get("PLANGRAPH_SPAWN_STATE")

@@ -117,6 +117,7 @@ mod proc_fixture {
             let options = Options {
                 dry: true,
                 readback: false,
+                record_shadow: false,
                 live: true,
                 policy: at("policy.toml"),
                 facts: at("facts.json"),
@@ -343,6 +344,7 @@ esac"
     #[test]
     fn kill_switch_unknown_host_and_stale_quota_are_listed_together() {
         let mut live = Live::new("fixture-unknown", "[max_writers]\ndell = 5\n");
+        live.options.dry = false;
         let config = live.dir.path().join(".config/plangraph");
         fs::create_dir_all(&config).unwrap();
         fs::write(config.join("feeder.off"), "").unwrap();
@@ -478,6 +480,7 @@ esac"
     #[test]
     fn an_unreadable_windows_side_admits_nothing_and_says_why() {
         let mut live = Live::new("dell", "[max_writers]\ndell = 5\n");
+        live.options.dry = false;
         live.env
             .insert("WSL_INTEROP".into(), "interop-fixture".into());
         let reason = live.decision().unwrap_err();
@@ -485,6 +488,39 @@ esac"
             reason.starts_with("windows_ram_unreadable: powershell.exe:"),
             "{reason}"
         );
+    }
+
+    /// A task-provided sample works without an interop executable and expires on schedule.
+    #[test]
+    fn wsl_uses_the_windows_task_sample_without_powershell() {
+        let mut live = Live::new("dell", "[max_writers]\ndell = 5\n");
+        live.env.insert("WSL_INTEROP".into(), "fixture".into());
+        let sample = live.dir.path().join("windows-ram.json");
+        live.env.insert(
+            "PLANGRAPH_WINDOWS_RAM_SAMPLE".into(),
+            sample.to_string_lossy().into_owned(),
+        );
+        let write_sample = |at| {
+            fs::write(
+                &sample,
+                json!({"at":at,"free_bytes":14_000_000_000u64}).to_string(),
+            )
+            .unwrap();
+        };
+        write_sample(TICK);
+        let row = live.decide();
+        assert_eq!(row["decision"], "would_spawn", "{row}");
+        assert_eq!(row["capacity"]["windows_ram_source"], "windows_task");
+        for at in [TICK - 301, TICK + 1] {
+            write_sample(at);
+            let row = live.decide();
+            assert_eq!(row["decision"], "refused", "{row}");
+            assert!(row["refusals"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|reason| reason.as_str().unwrap().contains("windows_ram_unreadable:")));
+        }
     }
 
     #[test]

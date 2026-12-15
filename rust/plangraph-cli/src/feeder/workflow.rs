@@ -245,6 +245,9 @@ pub fn tick(
     };
     let mut sim_runs = runs.to_vec();
     let mut sim_facts = facts.clone();
+    if dry {
+        sim_facts.kill_switch = false;
+    }
     let mut rows = Vec::new();
     let stop = loop {
         let reasons = refusals(&sim_facts, policy, None);
@@ -257,7 +260,7 @@ pub fn tick(
         }
         let (items, mut row) = if dry {
             let status = status_path(&batch, 0, reviews);
-            let row = json!({"decision":"would_spawn",
+            let row = json!({"decision":"would_spawn","host":facts.host,"reason":"eligible",
                 "card":batch_card(&batch, repo, reviews, &status, policy),
                 "brief":batch_brief(&batch, rules, &status)});
             (batch, row)

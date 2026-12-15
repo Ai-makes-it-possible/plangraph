@@ -2,7 +2,7 @@
 
 `plangraph feed --once` fills available native Codex writer slots on the current
 host. Run the supplied `deploy/systemd/pg-feeder.service` and `.timer` every two
-minutes after configuring the host; these units are examples and are not installed
+minutes in dry-run mode after configuring the host; these units are examples and are not installed
 by the CLI. `KillMode=process` lets detached supervisors and writers outlive the
 oneshot tick. Launches disable cross-host overflow so admission and writer caps
 apply to the host that will execute them. The spawner can still queue/refuse if its
@@ -15,7 +15,8 @@ path so an older editable installation cannot silently change adapter contracts;
 additional caller module paths are preserved.
 
 `--dry-run` prints one JSON decision and never claims, spawns, writes a prompt,
-creates feeder state, or appends an event. Normal ticks append one JSON line to
+appends a live event. Manual dry runs without `--record-shadow` write no state.
+Live ticks append one JSON line to
 `~/.local/state/plangraph/feeder/events.jsonl`, including refusals and adapter
 errors. Decisions are `idle`, `refused`, `would_spawn`, `pending` or `spawned`.
 Each row lists admission refusals in check order in `refusals`. A tick that
@@ -334,3 +335,29 @@ pace and implementation or unseated review work is ready, oversight reports
 the alert even on ticks with zero admitted runs.
 The feeder fills those places through its usual admission policy. A successful
 Codex quota probe can clear unscoped 429 bookings captured before that call.
+
+## Scheduled shadow decisions
+
+Install the shipped feeder service with its timer and remove any local service
+override that changes its command. The unit runs with `--dry-run --record-shadow`.
+A dry tick evaluates capacity and work with the kill switch bypassed and marks
+its decision with `kill_switch_ignored` while the hold is present. It never claims
+or launches work. Hosts whose registry entry has explicit roles without
+`implement` return `non_writer_host` before a capacity or Keeper read.
+
+The scheduled tick atomically retains a 30-minute history in
+`~/.local/state/plangraph/feeder/shadow.json`. Each sample records the batches,
+host, idle slot count, stop reason and refusal list. The
+`plangraph oversight run --check feeder.shadow` report emits a `FEEDER-SHADOW`
+line with matching batches, shadow-only batches, actual-only placements and idle
+slots. Run the check on each feeder host. The report covers the local spawner's
+recorded placements and names a coverage gap when recent shadow samples are absent.
+
+## Windows task samples
+
+Schedule the native Windows executable to run
+`plangraph feed windows-ram-sample PATH` every two minutes. Use a file on a
+Windows volume readable from WSL under the service account. Set
+`PLANGRAPH_WINDOWS_RAM_SAMPLE` in the service environment to the WSL path of
+that file. This makes the service read the Windows task sample directly. A
+missing, stale or future sample refuses writer admission.
