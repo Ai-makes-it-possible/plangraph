@@ -93,11 +93,12 @@ emits only the resolved paths. It never starts children.
 reader. The legacy modes return `[absolute_cwd_paths, build_running_boolean]`.
 Host release installs stage the same build of `pg-process-cwds` and
 `pg-disk-hygiene` in the user binary directory, with both artifact digests in
-the release receipt. The landed deployment for `bin:pg-process-cwds` uses
-the host's approved noninteractive privileged commands to prepare the new
-reader and atomically replace the root-owned copy. Its readback checks the
-artifact, owner, executable mode and capability. Verify both legacy modes
-and the new mode before enabling the updated hygiene service. The helper
+the release receipt. The landed deployment for `bin:pg-process-cwds` checks
+that receipt for both binaries before using the host's approved noninteractive
+privileged commands. It tests the capability and inventory protocol on the
+prepared reader before atomically replacing the root-owned copy. Readback
+checks the published reader against that release, including its ownership,
+mode, capability and inventory response. The helper
 serves as the fallback after denied direct access and is authoritative in
 reader mode. If direct access and the reader fail, hygiene can still use readable
 process evidence for owner-private paths when all unreadable processes lack

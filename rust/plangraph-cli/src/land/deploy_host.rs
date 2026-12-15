@@ -70,6 +70,17 @@ pub fn parse_show(text: &str) -> RunRead {
     }
 }
 
+/// Translate binary release verification into the deployment status contract.
+fn binary_status(installed: bool) -> RunRead {
+    RunRead {
+        is_active: if installed { "installed" } else { "stale" }.into(),
+        result: None,
+        exec_main_exit_timestamp: None,
+        oneshot: false,
+        invocation: None,
+    }
+}
+
 /// Validate a release receipt (schema 1 or 2) for `bin` and require a matching head when supplied.
 pub(super) fn parse_release_receipt(
     receipt: &serde_json::Value,
@@ -197,7 +208,7 @@ impl Step<'_> {
 
     /// Installs `unit` and returns the invocation its restart started.
     pub fn install(&self, unit: &str) -> Result<Option<String>, String> {
-        self.require_landed()?;
+        let head = self.require_landed()?;
         let repo = self.repo.to_string_lossy().into_owned();
         if let Some(bin) = unit.strip_prefix("bin:") {
             let mut argv = vec!["host-sync", "--install-release", &repo];
@@ -207,8 +218,12 @@ impl Step<'_> {
             }
             #[cfg(target_os = "linux")]
             if bin == "pg-process-cwds" {
-                super::deploy_process_reader::install(self.sys)?;
+                let digest = super::deploy_process_reader::release_digest(self.sys, &repo, &head)?
+                    .ok_or("process reader and disk hygiene need a verified release receipt")?;
+                super::deploy_process_reader::install(self.sys, &digest)?;
             }
+            #[cfg(not(target_os = "linux"))]
+            let _ = head;
             return Ok(None);
         }
         let entry = self.entry(&self.manifest()?, unit)?;
@@ -249,11 +264,24 @@ impl Step<'_> {
         Ok(Some(id.trim().to_owned()).filter(|s| !s.is_empty()))
     }
 
+    /// Read the unit status or verify the landed release identity of an installed binary.
     pub fn read(&self, unit: &str) -> Result<RunRead, String> {
         if let Some(bin) = unit.strip_prefix("bin:") {
             let installed = match self.require_landed() {
                 Ok(head) => {
                     let repo = self.repo.to_string_lossy().into_owned();
+                    #[cfg(target_os = "linux")]
+                    if bin == "pg-process-cwds" {
+                        let digest =
+                            super::deploy_process_reader::release_digest(self.sys, &repo, &head)?;
+                        let installed = match digest {
+                            Some(digest) => {
+                                super::deploy_process_reader::published(self.sys, &digest)?
+                            }
+                            None => false,
+                        };
+                        return Ok(binary_status(installed));
+                    }
                     let mut argv = vec!["host-sync", "--check-release", &repo, &head];
                     argv.extend(self.release_flag(bin));
                     let (ok, out) = self.sys.run(&argv)?;
@@ -263,17 +291,7 @@ impl Step<'_> {
                 }
                 Err(_) => false,
             };
-            #[cfg(target_os = "linux")]
-            let installed = installed
-                && (bin != "pg-process-cwds" || super::deploy_process_reader::current(self.sys)?);
-            let is_active = if installed { "installed" } else { "stale" };
-            return Ok(RunRead {
-                is_active: is_active.into(),
-                result: None,
-                exec_main_exit_timestamp: None,
-                oneshot: false,
-                invocation: None,
-            });
+            return Ok(binary_status(installed));
         }
         let (_, out) = self
             .sys
