@@ -1,13 +1,13 @@
 use super::*;
 
-/// A replay range needs a green writer receipt on the same head as its accepted review.
+/// Host-scoped replay ranges need a green writer receipt on the accepted review's head.
 #[test]
 fn native_batches_require_exact_passing_writer_checks() {
     let fixture = Fixture::new();
     let home = fixture.data.path();
     let base = &fixture.main.tip;
     let head = "a".repeat(40);
-    let writer = home.join(".local/state/plangraph/runs/run-exactwriter");
+    let writer = home.join(".local/state/plangraph/hosts/fixture/runs/run-exactwriter");
     std::fs::create_dir_all(&writer).unwrap();
     let mut review = json!({
         "verdict": "ACCEPT", "head": head,
@@ -34,7 +34,11 @@ fn native_batches_require_exact_passing_writer_checks() {
     assert!(save(&review).is_empty(), "rejected review must refuse");
     review["verdict"] = json!("ACCEPT");
     assert_eq!(
-        save(&review)[&head].writer.as_deref(),
+        save(&review)
+            .get(&head)
+            .expect("discover the exact receipt in the writer host's run directory")
+            .writer
+            .as_deref(),
         Some("run-exactwriter")
     );
 }

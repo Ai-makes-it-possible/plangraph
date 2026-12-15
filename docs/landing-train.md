@@ -401,8 +401,10 @@ whose files do not ship in a deployed unit or binary. When `PG_LANDING_HOSTS` or
 The tests workflow groups events by pull request and head. A completed full
 `ci-gate` records its result against the exact PR merge commit, and a subsequent
 label event reflects that result. Applying `ci-full` to an affected-only merge
-candidate makes it eligible for a full run. A PR marked `land-part` keeps the
-affected selection.
+candidate makes it eligible for a full run. Native batch publication requests
+`land-part` when it opens its draft PR. Create the repository label before
+rolling out the publisher. The lane branch uses affected CI on opening, and the
+label preserves that selection when GitHub delivers the label event.
 
 ### Train closing
 
@@ -414,7 +416,8 @@ directory `out`, and carries the build's `grant_digest` and `snapshot_position`.
 uses those settings. Use absolute paths for scheduled invocations. Each READY row
 has `part` and `accepted_at` (epoch seconds from the registrar's acceptance).
 Native replay binds the part's counted review and passing writer-host checks to
-the exact head. The manifest retains the writer run ID alongside the review run ID.
+the exact head. The train reader uses the shared and host-scoped run directories
+under local Plangraph state. The manifest retains both the writer and review run IDs.
 
 The tick checks main and closes a selection when three uncovered parts are ready
 or the oldest has waited an hour. It also combines multiple open trains even

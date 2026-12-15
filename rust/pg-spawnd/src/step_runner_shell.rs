@@ -185,6 +185,7 @@ impl<R: CommandRunner> ShellSteps<R> {
         let pr = draft_pr(
             &branch,
             None,
+            Some("land-part"),
             &self.config.pr_title,
             &self.config.pr_body,
             |args| self.runner.run(&dir, args),
@@ -193,10 +194,11 @@ impl<R: CommandRunner> ShellSteps<R> {
     }
 }
 
-/// Find the existing lane PR or create a draft for human review.
+/// Find the existing lane PR or open a draft with its optional publication label.
 pub fn draft_pr(
     branch: &str,
     base: Option<&str>,
+    label: Option<&str>,
     title: &str,
     body: &str,
     mut run: impl FnMut(&[String]) -> Result<String, String>,
@@ -212,6 +214,9 @@ pub fn draft_pr(
             ]);
             if let Some(base) = base {
                 create.extend(argv(&["--base", base]));
+            }
+            if let Some(label) = label {
+                create.extend(argv(&["--label", label]));
             }
             run(&create)?;
             run(&view)?
