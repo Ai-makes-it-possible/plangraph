@@ -87,16 +87,35 @@ fn round2_unmarked_dead_pid_directory_does_not_get_pytest_exceptions() {
 /// Selector scratch expires after three hours even when the disk has room.
 #[test]
 fn selector_scratch_reclaim_uses_the_selector_lease_marker() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::fd::AsRawFd;
     use std::os::unix::fs::DirBuilderExt;
+    use std::process::{Command, Stdio};
+
+    const CHILD_LEASE: &str = "PG_TEST_SELECTOR_SCRATCH_CHILD_LEASE";
+    if let Some(path) = std::env::var_os(CHILD_LEASE) {
+        let lease = fs::File::open(path).unwrap();
+        // SAFETY: the lease descriptor remains open until this fixture process exits.
+        assert_eq!(unsafe { libc::flock(lease.as_raw_fd(), libc::LOCK_EX) }, 0);
+        {
+            let mut ready = io::stdout().lock();
+            writeln!(ready, "leased").unwrap();
+            ready.flush().unwrap();
+        }
+        io::stdin().lock().read_line(&mut String::new()).unwrap();
+        return;
+    }
 
     let (tmp, repo, _) = support::fixture();
     let scratch = [tmp.path().join("scratch")];
     fs::create_dir(&scratch[0]).unwrap();
     let valid = scratch[0].join("pg-affected-valid");
+    let interrupted = scratch[0].join("pg-affected-interrupted");
     let invalid = scratch[0].join("pg-affected-invalid");
     let recent = scratch[0].join("pg-affected-recent");
     for (target, marker, hours) in [
         (&valid, "plangraph-affected-pytest-v1\n", 4),
+        (&interrupted, "plangraph-affected-pytest-v1\n", 4),
         (&invalid, "other lease\n", 4),
         (&recent, "plangraph-affected-pytest-v1\n", 2),
     ] {
@@ -108,6 +127,21 @@ fn selector_scratch_reclaim_uses_the_selector_lease_marker() {
             SystemTime::now() - Duration::from_secs(hours * 3600),
         );
     }
+    let test_module = module_path!().split_once("::").unwrap().1;
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            &format!("{test_module}::selector_scratch_reclaim_uses_the_selector_lease_marker"),
+            "--nocapture",
+        ])
+        .env(CHILD_LEASE, interrupted.join(".lease"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    assert!(BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .any(|line| line.unwrap() == "leased"));
 
     let layout = Layout {
         repo: &repo,
@@ -136,7 +170,7 @@ fn selector_scratch_reclaim_uses_the_selector_lease_marker() {
     let found = layout
         .discover(&mut report, &budget, limits, sample, None)
         .unwrap();
-    for target in [&valid, &invalid, &recent] {
+    for target in [&valid, &interrupted, &invalid, &recent] {
         assert!(found.iter().any(|item| &item.path == target));
     }
     let checks = ReclaimChecks {
@@ -153,12 +187,28 @@ fn selector_scratch_reclaim_uses_the_selector_lease_marker() {
         Some(tmp.path()),
     ));
     assert!(!valid.exists(), "{report:?}");
+    assert!(interrupted.is_dir(), "{report:?}");
     assert!(invalid.is_dir(), "{report:?}");
     assert!(recent.is_dir(), "{report:?}");
     assert!(report
         .kept
         .iter()
         .any(|item| item.path == invalid && item.reason == "unrecognized"));
+
+    child.kill().unwrap();
+    assert!(!child.wait().unwrap().success());
+    let found = layout
+        .discover(&mut report, &budget, limits, sample, None)
+        .unwrap();
+    assert!(reclaim_with_final_protection(
+        &mut report,
+        found,
+        &budget,
+        &checks,
+        checks.protection,
+        Some(tmp.path()),
+    ));
+    assert!(!interrupted.exists(), "{report:?}");
 }
 
 #[test]
