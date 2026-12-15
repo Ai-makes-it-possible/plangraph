@@ -201,7 +201,7 @@ impl Host {
                 if self.cwd.join("rust/pg-policy/Cargo.toml").is_file() {
                     let build = self.cargo_build()?;
                     if let Some(slot) = self.cargo_slot.get() {
-                        super::cargo::configure_build(command, &build, &slot.path)?;
+                        super::cargo::configure_build(command, &build, &slot.target.path)?;
                         return Ok(None);
                     }
                     super::cargo::configure_build(command, &build, &build.primary)?;

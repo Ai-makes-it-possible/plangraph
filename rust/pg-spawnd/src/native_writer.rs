@@ -2,6 +2,9 @@
 use crate::writer_control::STOPPED;
 use serde_json::{json, Value};
 use std::path::PathBuf;
+#[path = "native_writer_checks.rs"]
+mod checks;
+use checks::fast_checks_through_infra;
 #[path = "native_writer_flow.rs"]
 mod flow;
 use flow::writer_attempt;
@@ -22,6 +25,8 @@ pub(crate) use review_record::{record_head_acceptance, record_review};
 pub(super) mod stage;
 #[path = "native_writer_timing.rs"]
 mod timing;
+#[path = "native_writer_wait.rs"]
+pub(crate) mod wait;
 use timing::resume_review_fix;
 pub(crate) use timing::writer_slice_keys;
 pub(super) use timing::{begin_fix_round, complete_fix_round, verify_round_head};
@@ -116,6 +121,15 @@ pub(crate) trait Driver {
     fn record_quota(&mut self, _limit: &quota::Limit) -> Result<(), String> {
         Ok(())
     }
+    /// Whether this driver can release its place and retain its running supervisor in a queue.
+    fn supports_capacity_wait(&self) -> bool {
+        false
+    }
+    /// Wait for another admission attempt, checking whether the operator stopped the writer.
+    fn capacity_wait(&mut self, attempt: u32) -> Result<(), String> {
+        self.infra_wait(attempt);
+        Ok(())
+    }
     /// Back off before fast-check rerun `attempt` (1-based) after an infrastructure refusal.
     fn infra_wait(&mut self, attempt: u32) {
         std::thread::sleep(std::time::Duration::from_secs(
@@ -189,103 +203,6 @@ pub(crate) fn infra_cause(failure: &str) -> Option<&'static str> {
         return None;
     }
     INFRA_MARKERS.iter().copied().find(|m| failure.contains(m))
-}
-/// Fast checks on `head`, rerun on the same head with backoff while they fail only on an
-/// infrastructure refusal; no writer turn runs in between.
-fn fast_checks_through_infra(
-    driver: &mut impl Driver,
-    record: &mut Value,
-    head: &str,
-) -> Result<Result<(), String>, (i32, String)> {
-    if record["fast_check_placements"][head].is_null() {
-        if let Some(decision) = driver.place_fast_checks(record) {
-            record["fast_check_placements"][head] = decision;
-            driver.save(record).map_err(|error| (6, error))?;
-        }
-    }
-    let mut placement = record["fast_check_placements"][head].clone();
-    let mut attempt = 0;
-    let mut busy_runs = 0;
-    loop {
-        let result = driver.fast_checks_at(head, &placement);
-        if let Some(waits) = driver.cargo_check_waits() {
-            record["cargo_check_waits"] = waits;
-        }
-        let Err(failure) = result else {
-            return Ok(Ok(()));
-        };
-        if failure == STOPPED {
-            return Err((10, STOPPED.into()));
-        }
-        if failure
-            .strip_prefix(HOST_BUSY)
-            .is_some_and(|body| body.starts_with(':'))
-        {
-            if let Some(busy_host) = placement["host"]
-                .as_str()
-                .filter(|_| placement["host_busy_retry_from"].is_null())
-            {
-                if let Some(mut replacement) = driver.replace_fast_check_host(record, busy_host) {
-                    replacement["host_busy_retry_from"] = json!(busy_host);
-                    placement = replacement;
-                    record["fast_check_placements"][head] = placement.clone();
-                    driver.save(record).map_err(|error| (6, error))?;
-                    continue;
-                }
-            }
-            record["fast_checks"] =
-                json!({"head":head, "status":"unavailable", "cause":HOST_BUSY, "output":failure});
-            return Err((4, failure));
-        }
-        if failure.starts_with(FAST_CHECKS_BUSY) {
-            // Older workers can still return a busy outcome. Retry the same head
-            // on the writer's host, where checks can allocate an isolated target.
-            let no_slot = failure.contains("none is reserved for checks; nothing to wait for");
-            let waited = failure.contains(&format!("nothing checked; no receipt for {head}"));
-            if let Some(remote) = placement["remote"]
-                .as_str()
-                .filter(|_| (no_slot || waited) && placement["host_busy_retry_from"].is_null())
-            {
-                placement = json!({
-                    "host": record["host"].as_str().unwrap_or("local"),
-                    "remote": null,
-                    "reason": if no_slot {
-                        "remote pool has no dedicated check slot"
-                    } else {
-                        "remote check slot wait expired"
-                    },
-                    "fallback_from": remote,
-                });
-                record["fast_check_placements"][head] = placement.clone();
-                driver.save(record).map_err(|error| (6, error))?;
-                continue;
-            }
-            busy_runs += 1;
-            record["fast_checks"] = json!({"head":head, "status":"busy", "output":failure});
-            driver.save(record).map_err(|e| (6, e))?;
-            if busy_runs == FAST_CHECK_BUSY_TRIES {
-                return Err((7, failure));
-            }
-        } else {
-            let Some(cause) = infra_cause(&failure) else {
-                return Ok(Err(failure));
-            };
-            if attempt >= INFRA_RERUNS {
-                record["fast_checks"] =
-                    json!({"head":head, "status":"unavailable", "cause":cause, "output":failure});
-                return Err((
-                    4,
-                    format!(
-                        "gate_unavailable: {cause} on {head} after {attempt} reruns: {failure}"
-                    ),
-                ));
-            }
-        }
-        attempt += 1;
-        record["fast_check_infra_reruns"] =
-            json!(record["fast_check_infra_reruns"].as_u64().unwrap_or(0) + 1);
-        driver.infra_wait(attempt);
-    }
 }
 /// Stop rule after a REQUEST_CHANGES round, given the confirmed HIGH+MED count of every
 /// round so far: the round progress rule of `round_progress`, applied to the round just
@@ -465,18 +382,21 @@ impl DiskSample {
 }
 
 /// Apply the start floor to the writer's limiting filesystem.
-fn admit_disk(driver: &mut impl Driver) -> Result<(), (i32, String)> {
-    driver
-        .disk_free()
-        .and_then(|sample| sample.require(DISK_FLOOR_GB))
-        .map_err(|e| (8, e))
+pub(crate) fn admit_disk(
+    driver: &mut impl Driver,
+    record: &mut Value,
+) -> Result<(), (i32, String)> {
+    wait::retry(driver, record, "disk", wait::cargo_capacity, |driver| {
+        driver.disk_free()?.require(DISK_FLOOR_GB)
+    })
+    .map_err(|error| (if error == STOPPED { 10 } else { 8 }, error))
 }
 fn lifecycle(
     driver: &mut impl Driver,
     record: &mut Value,
     brief: &str,
 ) -> Result<i32, (i32, String)> {
-    admit_disk(driver)?;
+    admit_disk(driver, record)?;
     let mut saved_session = if record["landing_resume"] == true {
         Some(
             record["session_id"]
@@ -490,7 +410,7 @@ fn lifecycle(
         None
     };
     // Worktree creation can consume disk after placement admitted this host.
-    admit_disk(driver)?;
+    admit_disk(driver, record)?;
     record["base_admitted"] = json!(true);
     driver.save(record).map_err(|e| (6, e))?;
     if saved_session.is_none() {
@@ -534,7 +454,8 @@ fn lifecycle(
                         "writer failed three times; relaunch budget exhausted".into(),
                     ));
                 }
-                admit_disk(driver).map_err(|(_, e)| (9, e))?;
+                admit_disk(driver, record)
+                    .map_err(|(code, reason)| (if code == 10 { 10 } else { 9 }, reason))?;
                 record["base_sha"] = json!(driver
                     .refresh_base()
                     .map_err(|e| (if e == STOPPED { 10 } else { 9 }, e))?);
@@ -700,12 +621,13 @@ fn resume(
 /// Retry a review without a verdict bound to `head`, then end BLOCKED (exit 4).
 fn review_round(
     driver: &mut impl Driver,
+    record: &mut Value,
     head: &str,
     previous: Option<&Value>,
 ) -> Result<Value, (i32, String)> {
     let mut last = String::from("no review run");
     for _ in 0..REVIEW_TRIES {
-        match driver.review(head, previous) {
+        match wait::review(driver, record, head, previous, false, || Ok(())) {
             Ok(review) if review["head"] == head && review["status"] == REVIEW_DEFERRED => {
                 return Ok(review)
             }
@@ -738,6 +660,7 @@ fn review_round(
                 ));
             }
             Ok(review) => last = crate::native_review_verdict::weak_diagnostic(&review),
+            Err(error) if error == STOPPED => return Err((10, error)),
             Err(error) => last = error,
         }
     }
@@ -752,7 +675,13 @@ fn final_gates(
     head: &str,
 ) -> Result<(), (i32, String)> {
     let started = stage::now();
-    let gates = driver.pre_review_gates();
+    let gates = wait::retry(
+        driver,
+        record,
+        "pre-review-checks",
+        wait::check_capacity,
+        |driver| driver.pre_review_gates(),
+    );
     stage::record(record, "final_gates", head, started);
     gates.map_err(|e| (7, e))?;
     if driver.head().map_err(|e| (7, e))? != head {

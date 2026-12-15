@@ -259,3 +259,17 @@ A leased Cargo command samples the pool's busy slots at launch. Each gets the
 effective CPU count divided by the busy slots, with a floor of two for both
 `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS`. Explicit environment values win.
 On Linux the build runs at niceness 10 or lower scheduling priority.
+
+## Native writer capacity waits
+
+Native writer turns and local Cargo checks share the existing host build slots.
+Slot count follows the configured CPU, RAM and measured work-drive capacity.
+The run keeps its private Cargo target between turns and releases its build
+slot when the active command finishes.
+
+When a slot, target lease, review seat or exact-head CI result is pending, the
+supervisor keeps the current head and waits. The run record's `capacity_wait`
+contains the phase, reason, start time and retry number. The feeder and local
+admission omit these runs from writer-place occupancy while retaining their
+item claims. A successful admission records the finished wait. A cooperative
+writer stop interrupts the next retry boundary.

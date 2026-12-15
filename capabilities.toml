@@ -15,3 +15,6 @@ documentation = "docs/setup.md#keeper-oversight-timer"
 
 ["plangraph oversight run --due"]
 documentation = "skills/plangraph-oversight/references/detection.md#landing-and-writer-health"
+
+["pg-spawnd batch-steps"]
+documentation = "docs/operations/spawner-disk-admission.md#native-writer-capacity-waits"

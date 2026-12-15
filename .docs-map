@@ -309,3 +309,9 @@ rust/plangraph-cli/src/oversight/checks/operational*.rs -> skills/plangraph-over
 rust/plangraph-cli/src/throughput/items_landed.rs -> skills/plangraph-oversight/references/detection.md
 rust/plangraph-cli/tests/oversight_operational.rs -> skills/plangraph-oversight/references/detection.md
 rust/plangraph-cli/tests/support/oversight_cli.rs -> skills/plangraph-oversight/references/detection.md
+rust/pg-spawnd/src/native_writer_wait.rs -> docs/operations/spawner-disk-admission.md
+rust/pg-spawnd/src/native_writer_checks.rs -> docs/operations/spawner-disk-admission.md
+rust/pg-spawnd/src/native_writer_cargo_tests.rs -> docs/operations/spawner-disk-admission.md
+rust/pg-spawnd/src/native_writer_host_seams.rs -> docs/operations/spawner-disk-admission.md
+rust/pg-spawnd/src/native_batch_steps_tests.rs -> docs/operations/spawner-disk-admission.md
+rust/pg-spawnd/src/native_batch_steps_lifecycle_tests.rs -> docs/operations/spawner-disk-admission.md

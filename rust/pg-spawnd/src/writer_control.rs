@@ -25,11 +25,18 @@ pub(crate) fn supervisor_guard(record: &Path) -> Result<lockfile::LockGuard, Str
         .ok_or_else(|| "writer supervisor is still active".into())
 }
 
+/// Read the cooperative stop marker without keeping the writer mutation lock while waiting.
+pub(crate) fn check_stop(record: &Path) -> Result<(), String> {
+    if marker(record)?.exists() {
+        Err(STOPPED.into())
+    } else {
+        Ok(())
+    }
+}
+
 pub(crate) fn mutation_guard(record: &Path) -> Result<lockfile::LockGuard, String> {
     let guard = lock(record)?.ok_or("writer control is checking the worktree")?;
-    if marker(record)?.exists() {
-        return Err(STOPPED.into());
-    }
+    check_stop(record)?;
     Ok(guard)
 }
 

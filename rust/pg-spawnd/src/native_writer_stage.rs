@@ -37,6 +37,7 @@ pub(super) fn record(record: &mut Value, stage: &str, head: &str, started: i64) 
 /// Publish the start time of an in-flight review even before it has a seat receipt.
 pub(crate) fn review_started(record: &mut Value) {
     record["review_wait_started"] = json!(pg_worker_core::run::finalize::now());
+    writer_place(record);
 }
 
 /// Stop reporting the review as in flight after its adapter returns.
@@ -44,4 +45,11 @@ pub(crate) fn review_finished(record: &mut Value) {
     if let Some(row) = record.as_object_mut() {
         row.remove("review_wait_started");
     }
+    writer_place(record);
+}
+
+/// Publish one occupancy fact for the feeder and the local admission policy.
+pub(super) fn writer_place(record: &mut Value) {
+    record["writer_place_released"] =
+        json!(record["capacity_wait"].is_object() || record["review_wait_started"].is_number());
 }

@@ -8,6 +8,12 @@ use std::{
     time::Duration,
 };
 
+/// Hold a private reusable target independently of the host-wide build slot.
+pub(super) struct WriterTarget {
+    pub(super) target: cargo_pool::SlotLease,
+    pub(super) place: std::cell::RefCell<Option<cargo_pool::SlotLease>>,
+}
+
 /// Run an admitted pre-review Cargo command and report its result.
 fn run_pre_review_lint(
     cargo: &mut Command,
@@ -57,7 +63,7 @@ impl Host {
     /// round and for a resume. It never waits: no idle pool slot to seed from means a cold start.
     pub(super) fn cargo_slot(&self, pin: &Placement) -> Result<&cargo_pool::SlotLease, String> {
         if let Some(slot) = self.cargo_slot.get() {
-            return Ok(slot);
+            return Ok(&slot.target);
         }
         self.lease_cargo_slot(pin)
     }
@@ -115,7 +121,13 @@ impl Host {
             self.run_id,
             lease.path.display()
         );
-        Ok(self.cargo_slot.get_or_init(|| lease))
+        Ok(&self
+            .cargo_slot
+            .get_or_init(|| WriterTarget {
+                target: lease,
+                place: Default::default(),
+            })
+            .target)
     }
 
     /// Ensure the leased directory exists on the host before passing it to a writer sandbox.
@@ -138,9 +150,10 @@ impl Host {
 
     /// Release the lease after writer work and reclaim its target at terminal exit.
     pub(super) fn end_cargo_target(&mut self, terminal: bool) {
-        let Some(lease) = self.cargo_slot.take() else {
+        let Some(slot) = self.cargo_slot.take() else {
             return;
         };
+        let lease = slot.target;
         if !terminal {
             cargo_run_target::touch_run_target(&lease.path);
             return;
@@ -154,6 +167,50 @@ impl Host {
             ),
         }
     }
+    /// Hold one of the existing pool slots for active builds on the admitted work disk.
+    pub(super) fn claim_build_place(
+        &self,
+        pin: &Placement,
+    ) -> Result<cargo_pool::SlotLease, String> {
+        self.claim_build_slot(pin, cargo_pool::configured_slot_count(&pin.primary))
+    }
+
+    /// Acquire one slot using a measured pool size and validate every candidate path.
+    fn claim_build_slot(
+        &self,
+        pin: &Placement,
+        count: usize,
+    ) -> Result<cargo_pool::SlotLease, String> {
+        let checkout = self.cwd.canonicalize().map_err(|error| error.to_string())?;
+        let directory = |path: &Path| {
+            cargo_cache::require_writer_target(&checkout, Some(path.as_os_str()), path)?;
+            if path.is_symlink() {
+                return Err(io::Error::other("Cargo build slot is a symlink"));
+            }
+            #[cfg(target_os = "linux")]
+            if let Some(mount) = cargo_cache::BuildMount::open(pin)? {
+                return mount.directory(path).map(Some);
+            }
+            pin.revalidate()?;
+            std::fs::create_dir_all(path)?;
+            Ok(None)
+        };
+        cargo_pool::acquire_slot_with(
+            &pin.primary,
+            count,
+            &self.run_id,
+            Some(&self.state),
+            directory,
+        )
+        .map_err(|error| {
+            if error.kind() == io::ErrorKind::WouldBlock {
+                format!("{}: {error}", super::native_writer::FAST_CHECKS_BUSY)
+            } else {
+                format!("Cargo build admission: {error}")
+            }
+        })
+    }
+
     /// Apply the writer's target and shared build settings to a direct Cargo command.
     pub(super) fn apply_cargo_build(&self, command: &mut Command) -> Result<(), String> {
         let pin = self.apply_cargo_target(command)?;
@@ -181,6 +238,7 @@ impl Host {
                 .args(["fast-checks", "--plan", "--base", &self.base_pin()])
                 .current_dir(&self.cwd),
         )?;
+        let mut place = None;
         for command in plan.lines().filter_map(|line| {
             let (label, args) = line.split_once(": cargo ")?;
             let verb = label.rsplit_once('/')?.1;
@@ -191,6 +249,9 @@ impl Host {
             lint.args(command.split_ascii_whitespace())
                 .current_dir(&self.cwd);
             self.apply_cargo_build(&mut lint)?;
+            if place.is_none() {
+                place = Some(self.claim_build_place(&self.cargo_build()?)?);
+            }
             run_pre_review_lint(&mut lint, command, pg_worker_core::host_command::capture)?;
         }
         Ok(())
@@ -238,166 +299,5 @@ fn prepare_directory(checkout: &Path, pin: &Placement, path: &Path) -> std::io::
 }
 
 #[cfg(all(test, unix))]
-mod tests {
-    use super::super::sandbox_tests::fixture_host;
-    use super::*;
-    use serde_json::json;
-    use std::{fs, path::PathBuf};
-
-    fn target_of(host: &Host, session: Option<&str>) -> PathBuf {
-        let turn = host
-            .writer_command("codex", session, host.record_path.parent().unwrap())
-            .unwrap();
-        let (_, target) = turn
-            .get_envs()
-            .find(|(key, _)| *key == "CARGO_TARGET_DIR")
-            .unwrap();
-        PathBuf::from(target.unwrap())
-    }
-
-    fn pinned(host: &Host, pin: &Placement) {
-        fs::create_dir_all(host.record_path.parent().unwrap()).unwrap();
-        fs::write(&host.record_path, json!({"cargo_build":pin}).to_string()).unwrap();
-    }
-
-    #[test]
-    fn writer_creates_missing_primary_before_configuring_the_sandbox() {
-        let pool = tempfile::tempdir().unwrap();
-        let run = tempfile::tempdir().unwrap();
-        let (host, _, _) = fixture_host(&run);
-        let pin = Placement::legacy(pool.path().join("cache/cargo-target"));
-        pinned(&host, &pin);
-
-        assert!(!pin.primary.exists());
-        assert!(target_of(&host, None).is_dir());
-        assert!(pin.primary.is_dir());
-    }
-
-    /// A retained lease must still produce a writable root for the next Codex sandbox.
-    #[test]
-    fn writer_recreates_its_missing_target_before_the_second_turn() {
-        let run = tempfile::tempdir().unwrap();
-        let (host, _, _) = fixture_host(&run);
-        let target = target_of(&host, None);
-        fs::remove_dir_all(&target).unwrap();
-
-        assert_eq!(target_of(&host, Some("session")), target);
-        assert!(target.is_dir());
-        assert!(cargo_cache::try_exclusive_lease(&target).unwrap().is_none());
-    }
-
-    #[test]
-    fn writer_refuses_before_taking_a_slot_when_the_primary_cannot_be_created() {
-        let pool = tempfile::tempdir().unwrap();
-        let run = tempfile::tempdir().unwrap();
-        let (host, _, _) = fixture_host(&run);
-        let pin = Placement::legacy(pool.path().join("cargo-target"));
-        pinned(&host, &pin);
-        fs::write(&pin.primary, "occupied").unwrap();
-
-        let Err(error) = host.writer_command("codex", None, host.record_path.parent().unwrap())
-        else {
-            panic!("an occupied primary must refuse the launch");
-        };
-        assert!(error.contains("prepare primary Cargo target"), "{error}");
-        assert!(error.contains("cargo-target"), "{error}");
-        assert!(!cargo_pool::pool_root(&pin.primary).unwrap().exists());
-    }
-
-    #[test]
-    fn pre_review_cargo_uses_the_shared_build_settings() {
-        let run = tempfile::tempdir().unwrap();
-        let (host, _, _) = fixture_host(&run);
-        let settings = pg_worker_core::rust_build::RustBuild::current();
-        let expected = settings.incremental_flag();
-        let stale = if expected == "1" { "0" } else { "1" };
-        let mut lint = Command::new("cargo");
-        lint.env("CARGO_INCREMENTAL", stale)
-            .env_remove("CARGO_BUILD_JOBS")
-            .env_remove("RUST_TEST_THREADS");
-
-        host.apply_cargo_build(&mut lint).unwrap();
-
-        let setting = |name| {
-            lint.get_envs()
-                .find(|(key, _)| *key == name)
-                .and_then(|(_, value)| value)
-                .and_then(|value| value.to_str())
-        };
-        assert_eq!(setting("CARGO_INCREMENTAL"), Some(expected));
-        let jobs = settings.jobs(cargo_pool::host_cores(), 1).to_string();
-        assert_eq!(setting("CARGO_BUILD_JOBS"), Some(jobs.as_str()));
-        assert_eq!(setting("RUST_TEST_THREADS"), Some(jobs.as_str()));
-    }
-
-    /// A cold lint receives the Cargo budget and identifies the failing check on timeout.
-    #[test]
-    fn pre_review_lint_reports_the_cargo_operation_and_budget() {
-        let args = "clippy -p pg-spawnd";
-        let mut cargo = Command::new("cargo");
-        cargo.args(args.split_ascii_whitespace());
-        let error = run_pre_review_lint(&mut cargo, args, |_, budget| {
-            assert_eq!(budget, Duration::from_secs(900));
-            Err(io::Error::new(io::ErrorKind::TimedOut, "command timed out"))
-        })
-        .unwrap_err();
-        assert_eq!(
-            error,
-            "cargo clippy -p pg-spawnd timed out after 900 seconds"
-        );
-    }
-
-    #[test]
-    fn two_runs_get_two_targets_for_turns_and_checks_without_waiting() {
-        let pool = tempfile::tempdir().unwrap();
-        let first_run = tempfile::tempdir().unwrap();
-        let second_run = tempfile::tempdir().unwrap();
-        let (first, _, _) = fixture_host(&first_run);
-        let (mut second, _, _) = fixture_host(&second_run);
-        second.run_id = "run-second".into();
-        let pin = Placement::legacy(pool.path().join("target"));
-        for host in [&first, &second] {
-            pinned(host, &pin);
-        }
-        let a = target_of(&first, None);
-        let b = target_of(&second, None);
-        assert_ne!(a, b);
-        assert!(a.ends_with("run-sandbox") && b.ends_with("run-second"));
-        assert_eq!(target_of(&first, Some("session")), a);
-        let checks = first.fast_checks_command().unwrap();
-        for name in ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"] {
-            assert!(checks
-                .get_envs()
-                .any(|(key, value)| key == name && value == Some(a.as_os_str())));
-        }
-        assert!(cargo_cache::try_exclusive_lease(&a).unwrap().is_none());
-        drop(first);
-        assert!(cargo_cache::try_exclusive_lease(&a).unwrap().is_some());
-        assert!(cargo_cache::try_exclusive_lease(&b).unwrap().is_none());
-    }
-
-    #[test]
-    fn a_resumed_run_gets_its_old_target_back_and_a_completed_run_removes_it() {
-        let pool = tempfile::tempdir().unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let pin = Placement::legacy(pool.path().join("target"));
-        let (first, _, _) = fixture_host(&dir);
-        pinned(&first, &pin);
-        let target = target_of(&first, None);
-        fs::write(target.join("compiled"), "warm").unwrap();
-        drop(first);
-        let again = tempfile::tempdir().unwrap();
-        let (mut resumed, _, _) = fixture_host(&again);
-        pinned(&resumed, &pin);
-        assert_eq!(target_of(&resumed, Some("session")), target);
-        assert_eq!(fs::read_to_string(target.join("compiled")).unwrap(), "warm");
-        resumed.end_cargo_target(false);
-        assert!(
-            target.join("compiled").exists(),
-            "an unfinished run keeps it"
-        );
-        assert_eq!(target_of(&resumed, None), target);
-        resumed.end_cargo_target(true);
-        assert!(!target.exists(), "a completed run removes it");
-    }
-}
+#[path = "native_writer_cargo_tests.rs"]
+mod tests;

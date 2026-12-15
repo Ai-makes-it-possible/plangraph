@@ -17,6 +17,10 @@ struct Fake {
     selected_hosts: Vec<String>,
     reclaims: Vec<bool>,
     no_replacement: bool,
+    shared_build: Option<(std::sync::Arc<std::sync::atomic::AtomicUsize>, usize)>,
+    shared_review: Option<(std::sync::Arc<std::sync::atomic::AtomicUsize>, usize)>,
+    review_busy: usize,
+    parked: Vec<Value>,
 }
 fn fake(checks: Vec<&'static str>) -> Fake {
     Fake {
@@ -32,9 +36,17 @@ fn fake(checks: Vec<&'static str>) -> Fake {
         selected_hosts: vec![],
         reclaims: vec![],
         no_replacement: false,
+        shared_build: None,
+        shared_review: None,
+        review_busy: 0,
+        parked: Vec::new(),
     }
 }
 impl Driver for Fake {
+    fn supports_capacity_wait(&self) -> bool {
+        self.shared_build.is_some()
+    }
+
     fn end_cargo_target(&mut self, reclaim: bool) {
         self.reclaims.push(reclaim);
     }
@@ -69,6 +81,19 @@ impl Driver for Fake {
         if !self.checks.is_empty() {
             return Err(self.checks.remove(0).into());
         }
+        if let Some((slot, id)) = &self.shared_build {
+            if slot
+                .compare_exchange(
+                    *id,
+                    id + 1,
+                    std::sync::atomic::Ordering::SeqCst,
+                    std::sync::atomic::Ordering::SeqCst,
+                )
+                .is_err()
+            {
+                return Err(BUSY.into());
+            }
+        }
         self.stamped.push(head.into());
         Ok(())
     }
@@ -90,6 +115,23 @@ impl Driver for Fake {
         self.stamped.iter().any(|h| h == head)
     }
     fn review(&mut self, head: &str, _: Option<&Value>) -> Result<Value, String> {
+        if self.review_busy > 0 {
+            self.review_busy -= 1;
+            return Err("seat_queue_timeout: fixture review seat is busy".into());
+        }
+        if let Some((slot, id)) = &self.shared_review {
+            if slot
+                .compare_exchange(
+                    *id,
+                    id + 1,
+                    std::sync::atomic::Ordering::SeqCst,
+                    std::sync::atomic::Ordering::SeqCst,
+                )
+                .is_err()
+            {
+                return Err("seat_queue_timeout: fixture review seat is busy".into());
+            }
+        }
         Ok(json!({"verdict":"ACCEPT","head":head,"run_id":"run-review","text":"VERDICT: ACCEPT\n"}))
     }
     fn gates(&mut self) -> Result<(), String> {
@@ -97,8 +139,20 @@ impl Driver for Fake {
     }
     fn infra_wait(&mut self, attempt: u32) {
         self.waits.push(attempt);
+        if self.shared_build.is_some() {
+            std::thread::yield_now();
+        }
     }
     fn save(&mut self, record: &Value) -> Result<(), String> {
+        if !record["capacity_wait"].is_null() {
+            if !self
+                .parked
+                .iter()
+                .any(|prior| prior["capacity_wait"]["phase"] == record["capacity_wait"]["phase"])
+            {
+                self.parked.push(record.clone());
+            }
+        }
         if record["fast_checks"]["status"] == "busy" && record["ended"].is_null() {
             self.saved_busy.push(record["fast_checks"].clone());
         }
@@ -284,4 +338,52 @@ fn host_busy_retries_the_same_head_on_one_other_eligible_host() {
     let record = run(&mut driver, json!({"host":"writer"}), "brief");
     assert_eq!(record["result"], "BLOCKED", "{record}");
     assert_eq!(driver.selected_hosts, ["idle"]);
+}
+
+/// Three writers share one build slot and one review seat beyond the old retry budgets.
+#[test]
+fn capacity_queue_preserves_all_three_writer_heads() {
+    use std::sync::{atomic::AtomicUsize, Arc, Barrier};
+    let build = Arc::new(AtomicUsize::new(0));
+    let review = Arc::new(AtomicUsize::new(0));
+    let start = Arc::new(Barrier::new(3));
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..3)
+            .map(|id| {
+                let mut driver = fake(vec![BUSY, SLOT, BUSY, SLOT, BUSY, SLOT]);
+                driver.shared_build = Some((Arc::clone(&build), id));
+                driver.shared_review = Some((Arc::clone(&review), id));
+                driver.review_busy = 4;
+                let start = Arc::clone(&start);
+                scope.spawn(move || {
+                    start.wait();
+                    let record = run(
+                        &mut driver,
+                        json!({"run_id": format!("run-{id}"),
+                    "run_kind":"native-codex", "role":"implement"}),
+                        "brief",
+                    );
+                    assert_eq!(record["status"], "completed", "{record}");
+                    assert_eq!(driver.turns, 1);
+                    assert_eq!(driver.stamped, ["head-1"]);
+                    assert!(driver
+                        .parked
+                        .iter()
+                        .any(|row| row["capacity_wait"]["phase"] == "review"));
+                    assert!(driver
+                        .parked
+                        .iter()
+                        .any(|row| row["capacity_wait"]["phase"] == "fast-checks"));
+                    assert!(driver
+                        .parked
+                        .iter()
+                        .all(|row| !crate::native_writer_policy::live_writer(row)));
+                    assert!(record["capacity_wait"].is_null());
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+    });
 }
