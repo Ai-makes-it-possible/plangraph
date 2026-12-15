@@ -40,7 +40,7 @@ pub(crate) fn reap(state: &Path) -> Result<(), ToolError> {
 
 /// Only local PID evidence can settle a record without a scope or external owner.
 #[cfg(target_os = "linux")]
-fn dead(record: &Value, dir: &Path) -> bool {
+pub(super) fn dead(record: &Value, dir: &Path) -> bool {
     if record["status"] != "running"
         || !record["ended"].is_null()
         || record["run_id"].as_str() != dir.file_name().and_then(|name| name.to_str())
@@ -89,6 +89,6 @@ fn gone(pid: &Value, started: &Value) -> bool {
 
 /// Retain records when the local process identity cannot be proven with this backend.
 #[cfg(not(target_os = "linux"))]
-fn dead(_: &Value, _: &Path) -> bool {
+pub(super) fn dead(_: &Value, _: &Path) -> bool {
     false
 }

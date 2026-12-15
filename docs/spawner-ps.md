@@ -43,3 +43,5 @@ scope recovery or a remote host. Settlement publishes `stalled` with reason
 `dead_pid` and an end time through the lifecycle journal. Before settlement,
 `plangraph_agent_status` with a run ID shows the same dead run as `exited`
 with reason `pid_gone`.
+Local native writer admission uses the same process evidence to count free
+places. The count leaves lifecycle settlement to the record owner or reaper.

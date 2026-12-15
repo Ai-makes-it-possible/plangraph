@@ -200,6 +200,7 @@ rust/pg-spawnd/src/review_large_input_tests.rs -> docs/SPAWNER.md
 rust/worker-core/src/run/review_silence.rs -> docs/SPAWNER.md
 rust/plangraph-cli/src/review_join.rs -> docs/SPAWNER.md, docs/REVIEW-METHOD.md
 rust/pg-spawnd/src/native_writer_policy.rs -> docs/placement-rules.md
+rust/pg-spawnd/src/records.rs -> docs/placement-rules.md
 rust/pg-spawnd/src/seat_admission.rs -> docs/routing.md
 rust/pg-spawnd/src/seat_catalog.rs -> docs/routing.md
 rust/pg-spawnd/src/seat_slots.rs -> docs/routing.md

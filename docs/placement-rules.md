@@ -39,11 +39,11 @@ Existing profiles can spell it `max_writers`. When both keys are present,
 entry can set `writer_places` for a host whose profile leaves the limit unset.
 A worker's default is the lower of one place per eight CPU cores and one place
 per 12 GiB of total memory. An orchestration-only host defaults to zero and is
-considered after workers when it has places. The target host counts its running
-and waiting native writers and publishes a run record under the admission lock.
-Waiting native writers retain their own lane keys. Unrelated lanes can start
-when the host has another place.
-Active checks and fix rounds within that run keep its place.
+considered after workers when it has places. Under the admission lock the
+target counts running and waiting native writers. On Linux it excludes runs
+with proven dead owners using the local status process check. Waiting writers
+retain their lane keys. Active checks and fix rounds keep the writer's place.
+Unrelated lanes can start when the host has another place.
 When a writer waits for check capacity or an in-flight review, its run record
 sets `writer_place_released` and admission excludes it from occupancy. The run
 stays active and retains its lane keys. When the wait clears, the run counts

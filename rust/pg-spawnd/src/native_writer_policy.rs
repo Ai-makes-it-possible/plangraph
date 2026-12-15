@@ -33,11 +33,10 @@ fn project_keys(row: &Value) -> Value {
     })
 }
 
-fn occupancy(runs: &Value) -> Value {
+/// Project occupied native writer places into the readiness protocol.
+fn occupancy<'a>(runs: impl IntoIterator<Item = &'a Value>) -> Value {
     json!(runs
-        .as_array()
         .into_iter()
-        .flatten()
         .filter(|row| live_writer(row))
         .map(project_keys)
         .collect::<Vec<_>>())
@@ -66,7 +65,7 @@ fn hardware_writer_places(cores: &Value, total_mb: &Value) -> Option<u64> {
 /// Evaluate one request against compact readiness evidence or current target records.
 fn decision(request: &Value, action: &str) -> Result<Value, String> {
     Ok(match action {
-        "occupancy" => occupancy(request),
+        "occupancy" => occupancy(request.as_array().into_iter().flatten()),
         "writer-places" => json!(hardware_writer_places(
             &request["cores"],
             &request["total_mb"]
@@ -112,8 +111,14 @@ fn decision(request: &Value, action: &str) -> Result<Value, String> {
                 _ => {
                     let rows = request["state"]
                         .as_str()
-                        .map(|state| occupancy(&json!(crate::records::list_runs(Path::new(state)))))
-                        .or_else(|| request.get("runs").map(occupancy));
+                        .map(|state| {
+                            occupancy(&crate::records::local_writer_records(Path::new(state)))
+                        })
+                        .or_else(|| {
+                            request
+                                .get("runs")
+                                .map(|runs| occupancy(runs.as_array().into_iter().flatten()))
+                        });
                     let observed = rows.as_ref().unwrap_or(&request["occupancy"]);
                     let count = observed
                         .as_array()
@@ -157,6 +162,30 @@ pub(crate) fn execute(
 mod tests {
     use super::*;
 
+    /// Local admission frees proven dead writer places while retaining live and unknown owners.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn placement_counts_only_live_or_unverified_local_writer_owners() {
+        use pg_worker_core::run::{group_unix::proc_start_time, record::run_dir};
+
+        let state = tempfile::tempdir().unwrap();
+        let pid = std::process::id();
+        let ticks = proc_start_time(Path::new("/proc"), pid).unwrap();
+        for (name, start) in [
+            ("run-live", json!(ticks)),
+            ("run-reused", json!(ticks + 1)),
+            ("run-unknown", Value::Null),
+        ] {
+            let dir = run_dir(state.path(), name).unwrap();
+            std::fs::create_dir_all(&dir).unwrap();
+            let row = json!({"run_id":name,"run_kind":"native-codex","status":"running",
+                "pid":pid,"pid_start":start});
+            std::fs::write(dir.join("record.json"), row.to_string()).unwrap();
+        }
+        let request = json!({"state":state.path(),"places":3});
+        assert_eq!(decision(&request, "capacity").unwrap(), json!([2, 3]));
+    }
+
     #[test]
     fn writer_places_support_one_writer_per_four_cores_and_six_gib() {
         for (cores, total_mb, expected) in [(31, 36 * 1024 - 1, 5), (32, 96 * 1024, 8), (0, 0, 0)] {
@@ -179,7 +208,7 @@ mod tests {
             {"role":"research","run_kind":"native-codex","status":"running","repo":"/fixture/ordinary"},
             {"role":"implement","run_kind":"native-codex","status":"running","overflow_remote":true},
         ]);
-        let seen = occupancy(&rows);
+        let seen = occupancy(rows.as_array().unwrap());
         for (repo, expectation) in [("ordinary", json!([1, 1])), ("standalone", json!([1, 10]))] {
             for (key, values) in [("occupancy", &seen), ("runs", &rows)] {
                 let mut request =
