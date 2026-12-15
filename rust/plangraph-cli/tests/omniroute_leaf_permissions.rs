@@ -8,11 +8,25 @@ fn read_only_opencode_roles_deny_unscoped_tools() {
             .unwrap()
             .1;
         let block = block.split_once("\n    }").unwrap().0;
-        for action in ["shell", "grep", "glob", "external_directory"] {
+        for action in [
+            "shell",
+            "grep",
+            "glob",
+            "external_directory",
+            "edit",
+            "patch",
+            "write",
+        ] {
             let action = format!("\"action\": \"{action}\"");
-            let rules: Vec<_> = block.lines().filter(|rule| rule.contains(&action)).collect();
+            let rules: Vec<_> = block
+                .lines()
+                .filter(|rule| rule.contains(&action))
+                .collect();
             assert_eq!(rules.len(), 1, "{role}: {rules:?}");
-            assert!(rules[0].contains("\"resource\": \"*\", \"effect\": \"deny\""), "{role}: {rules:?}");
+            assert!(
+                rules[0].contains("\"resource\": \"*\", \"effect\": \"deny\""),
+                "{role}: {rules:?}"
+            );
         }
     }
 }
