@@ -4,7 +4,8 @@ The `pg-oversight.timer` user unit runs `plangraph oversight run --due` on
 the keeper host. Each check follows its cadence in
 `rust/plangraph-cli/src/oversight/checks.toml`. The runner updates
 `heartbeat.json` and appends check results to `runs.jsonl` under
-`~/.local/state/plangraph/oversight/`.
+`~/.local/state/plangraph/oversight/`. Systemd allows up to 90 seconds for
+each invocation to finish.
 
 Run `plangraph oversight inbox --role overseer --hosts all --actionable`
 at the start of the oversight beat. The command reports an unreachable
