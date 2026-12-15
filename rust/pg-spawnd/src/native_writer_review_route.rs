@@ -1,7 +1,63 @@
 //! Native writer review routing delegates to the host spawner before opening a seat.
 use super::Host;
 use serde_json::{json, Value};
-use std::{path::Path, process::Command};
+use std::{
+    path::Path,
+    process::{Command, Output},
+    time::Duration,
+};
+
+/// Remaining wall-clock budget from the persisted review phase, including retries.
+pub(super) fn remaining(deadline: f64) -> Result<Duration, String> {
+    let seconds = deadline - pg_worker_core::run::finalize::now();
+    if seconds <= 0.0 {
+        return Err("review_deadline: reviewer family coverage still outstanding".into());
+    }
+    Ok(Duration::from_secs_f64(seconds))
+}
+
+/// Bound a review transport call by the same deadline as the phase.
+pub(super) fn capture(command: &mut Command, deadline: f64) -> Result<Output, String> {
+    pg_worker_core::host_command::capture(command, remaining(deadline)?).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::TimedOut {
+            "review_deadline: reviewer family coverage still outstanding".into()
+        } else {
+            error.to_string()
+        }
+    })
+}
+
+/// Pin the head before invoking the shared alpha intake on the owning repository.
+pub(super) fn alpha_command(host: &Host, head: &str) -> Result<Command, String> {
+    let reference = format!("refs/plangraph/alpha-outbox/{head}");
+    host.git(&["update-ref", &reference, head])?;
+    let mut command = host.command("plangraph");
+    command
+        .args(["land-train", "alpha", "--repo"])
+        .arg(&host.repo)
+        .args(["--head", head, "--publish", "yes"]);
+    Ok(command)
+}
+
+/// Start intake without inheriting the writer's command streams.
+pub(super) fn detach_alpha(host: &Host, head: &str) -> Result<Value, String> {
+    use std::{fs, process::Stdio};
+    let mut command = alpha_command(host, head)?;
+    fs::create_dir_all(&host.reviews).map_err(|error| error.to_string())?;
+    let path = host.reviews.join(format!("alpha-{head}.log"));
+    pg_worker_core::run::record_io::atomic_write_private(&path, b"")
+        .map_err(|error| error.to_string())?;
+    let log = fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .map_err(|error| error.to_string())?;
+    let stderr = log.try_clone().map_err(|error| error.to_string())?;
+    command.stdin(Stdio::null()).stdout(log).stderr(stderr);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    command.spawn().map_err(|error| error.to_string())?;
+    Ok(json!({"writer":head,"state":"queued","log":path}))
+}
 
 impl Host {
     /// A structured empty route is eligible for deferral. Command and admission
@@ -13,8 +69,9 @@ impl Host {
         card: &Value,
         families: &[String],
         head: &str,
+        deadline: f64,
     ) -> Result<Option<Value>, String> {
-        let output = super::output(
+        let output = capture(
             command
                 .args(&self.review_cli[1..])
                 .arg("--state")
@@ -27,8 +84,16 @@ impl Host {
                 )
                 .arg("--json")
                 .current_dir(clone),
+            deadline,
         )?;
-        let mut plan: Value = serde_json::from_str(&output)
+        if !output.status.success() {
+            return Err(format!(
+                "review route failed: {} {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+        let mut plan: Value = serde_json::from_slice(&output.stdout)
             .map_err(|error| format!("review route preview unreadable: {error}"))?;
         if self.lab.private(Some(&self.repo)) {
             crate::lab::guard_route(&self.lab, Some(&self.repo), &mut plan)

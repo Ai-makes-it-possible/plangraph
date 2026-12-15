@@ -322,3 +322,37 @@ fn refuses_mismatched_pins_before_start() {
     let cwd = Path::new(prior["cwd"].as_str().unwrap());
     assert_eq!(git(cwd, &["rev-parse", "HEAD"]), prior["final_head"]);
 }
+
+/// The owner-local CLI can continue from a disk-stopped head with no prompt file or session.
+#[test]
+fn resume_disk_stopped_head_starts_a_distinct_run() {
+    let fixture = Fixture::new();
+    let mut prior = fixture.record();
+    prior["status"] = json!("failed");
+    prior["reason"] = json!("disk_low");
+    prior["exit_code"] = json!(8);
+    prior.as_object_mut().unwrap().remove("session_id");
+    fs::write(fixture.directory.join("record.json"), prior.to_string()).unwrap();
+    write_executable(
+        fixture.root.path().join("bin/codex"),
+        "#!/bin/sh\ncase \"$1\" in\n  sandbox) shift; while [ \"$1\" != '--' ]; do shift; done; shift; exec \"$@\";;\n  --version) echo 'codex-cli 0.169.0'; exit 0;;\nesac\ngit rev-parse HEAD > resumed-from.txt\ncat >/dev/null\ngit add resumed-from.txt\ngit commit -qm continued\necho '{\"type\":\"thread.started\",\"thread_id\":\"fixture-session\"}'\necho '{\"type\":\"turn.completed\",\"usage\":{}}'\n",
+    );
+    let output = fixture
+        .command()
+        .args(["resume", RUN, "--state"])
+        .arg(fixture.root.path().join("state"))
+        .output()
+        .unwrap();
+    let resumed: Value = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stderr)));
+    assert_ne!(resumed["run_id"], RUN);
+    assert_eq!(resumed["resume_from"]["head"], prior["final_head"]);
+    assert_eq!(fixture.record(), prior);
+    let cwd = Path::new(resumed["cwd"].as_str().unwrap());
+    assert_eq!(
+        fs::read_to_string(cwd.join("resumed-from.txt"))
+            .unwrap()
+            .trim(),
+        prior["final_head"].as_str().unwrap()
+    );
+}

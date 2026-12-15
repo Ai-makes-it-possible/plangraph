@@ -39,7 +39,9 @@ Existing profiles can spell it `max_writers`. When both keys are present,
 entry can set `writer_places` for a host whose profile leaves the limit unset.
 A worker's default is the lower of one place per eight CPU cores and one place
 per 12 GiB of total memory. An orchestration-only host defaults to zero and is
-considered after workers when it has places. The target host counts its running
+considered after workers when it has places and its registry roles permit
+implementation. A registry role restriction takes precedence over both host
+and project capacity settings. The target host counts its running
 and waiting native writers and publishes a run record under the admission lock.
 Waiting native writers retain their own lane keys. Unrelated lanes can start
 when the host has another place.

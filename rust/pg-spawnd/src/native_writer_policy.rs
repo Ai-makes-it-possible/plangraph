@@ -51,7 +51,14 @@ fn scope<'a>(profile: &'a Value, keys: &Value) -> Option<&'a str> {
         .find_map(|key| limits.get_key_value(key).map(|(id, _)| id.as_str()))
 }
 
+/// A capacity override applies only to hosts whose registered roles admit writers.
 fn limit(profile: &Value, project: Option<&str>, fleet: &Value) -> Value {
+    if profile["roles"]
+        .as_array()
+        .is_some_and(|roles| !roles.iter().any(|role| role == "implement"))
+    {
+        return json!(0);
+    }
     project.map_or_else(
         || fleet.clone(),
         |name| profile["project_writer_places"][name].clone(),
@@ -188,5 +195,21 @@ mod tests {
                 assert_eq!(decision(&request, "capacity").unwrap(), expectation);
             }
         }
+    }
+
+    /// A registry role restriction wins over both host-wide and project reservations.
+    #[test]
+    fn native_writer_capacity_respects_registry_roles() {
+        let mut request = json!({
+            "profile":{"roles":["orchestrate","review"],"orchestration_only":true,
+                       "project_writer_places":{"fixture":3}},
+            "card":{"item_key":"fixture:WAITING"},
+            "places":2,
+            "occupancy":[]
+        });
+        assert_eq!(decision(&request, "limit").unwrap(), 0);
+        assert_eq!(decision(&request, "capacity").unwrap(), json!([0, 0]));
+        request["profile"]["roles"] = json!(["implement", "review"]);
+        assert_eq!(decision(&request, "limit").unwrap(), 3);
     }
 }

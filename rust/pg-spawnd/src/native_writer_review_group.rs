@@ -164,6 +164,14 @@ pub(crate) fn verdict(
     let ids = run_ids(group)?;
     let group_id = group_id(group)?;
     let seats = seats(group)?;
+    if let Some(reason) = std::iter::once(group)
+        .chain(seats.iter())
+        .flat_map(|row| [&row["reason"], &row["error"]])
+        .filter_map(Value::as_str)
+        .find(|reason| crate::native_review_verdict::seat_refusal(reason))
+    {
+        return Err(reason.to_owned());
+    }
     let replacement = group["replaced_run"].is_string()
         || seats.iter().any(|seat| {
             seat["plan"]["reasons"].as_array().is_some_and(|reasons| {

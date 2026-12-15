@@ -454,6 +454,13 @@ review for the exact head. The manifest retains both run IDs. When the launcher 
 an empty review route, an open lane PR can enter on the exact writer's passing checks.
 Its manifest names the `writer-checks-only` rule and carries the writer run ID.
 
+Apply ticks bring published alpha up to main before the CI decision for the
+next train. Catch-up checks patch equivalence on each conflicted path and
+preserves unrelated main changes. See [main catch-up on landing ticks](landing-train/ALPHA-GATHERS-EVERY-WRITER-HEAD-BY-CODE.md#main-catch-up-on-landing-ticks).
+
+Writer intake publishes the exact Git merge result from the fetched alpha
+history. See [alpha intake](landing-train/ALPHA-GATHERS-EVERY-WRITER-HEAD-BY-CODE.md#alpha-intake).
+
 The tick checks main and closes a selection when three uncovered parts are ready
 or the oldest has waited an hour. It also combines multiple open trains even
 when no new parts are ready. The selection takes up to five new parts in

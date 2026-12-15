@@ -336,6 +336,10 @@ scope in both required slots. When SubQ is unavailable on the route, its
 designated DeepSeek leg can fill that slot. Landed approvals carry the joined
 receipt and preserve the reviewers' actual run and family identities.
 
+Split reviews requested by a native writer inherit its review deadline. A
+deadline limits the writer's wait for the receipt while the supervisor keeps
+its review work separate from the writer place.
+
 Integration scopes list changed contracts with cross-scope and unchanged
 readers, with at most 150 edges per scope. The reviewer verifies references
 found through text search when the pinned index is incomplete. A witnessed

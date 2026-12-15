@@ -268,10 +268,13 @@ usage limit: the run books the limit for every routed Codex leg and sets
 A resume clears these fields. An interrupted review fix keeps its commits in the
 worktree for recovery. Other quota stops publish the committed head through the push gate.
 
-Run `pg-spawnd resume RUN_ID --prompt-file PATH` on the writer's host for an
-external fix round. Use `--state PATH` when the run has a custom state root.
-The run must have ended, and its worktree must still match any saved final head.
-A review fix also requires the current head to match the reviewed head and the
+Run `pg-spawnd resume RUN_ID [--prompt-file PATH]` on the writer's host to
+continue an ended run in a fresh linked worktree. Use `--state PATH` when the
+run has a custom state root. The new run starts at the saved final head or,
+if the run recorded no head, its admitted base. It carries the saved Codex
+session when one is available and uses a continuation prompt by default.
+The remote fix-round control route verifies the same worktree and requires the
+current head to match the reviewed head and the
 tracked files to be clean. The run records the review round, input head and
 session in `writer_fix_round`. Its output head becomes eligible for review and
 publication when that turn completes with a clean worktree.
@@ -506,8 +509,8 @@ it resumes from the recorded worktree's current HEAD. Surviving processes
 prevent a resume. See the [native writer run contract](native-codex-writer.md).
 
 Terminal writer runs hand committed work from completed review fix turns and
-other turns to alpha. The default base is `refs/heads/alpha-good`. A card that
-pins another work base supplies `base_reason`.
+other turns to alpha. The default base is the fetched `origin/alpha` tip. A card that
+pins outside the alpha line supplies `base_reason`.
 Batch completion reads item dispositions from the same status path published
 in the run record. For an admitted run it uses the lane's recorded membership,
 so headings in the brief body cannot add work to the batch.
@@ -532,3 +535,12 @@ After each successful turn, the host submits public envelopes from
 `.og-memory/remember.jsonl` and stores the submission report in the run
 record. A resume keeps the session's original brief. Graph access and
 promotion use the [memory contract](og-memory-contract.md).
+
+### Review admission deadline
+
+The native writer shares one review deadline across route and seat attempts for
+a head. Set `PLANGRAPH_NATIVE_REVIEW_SECONDS` on the writer host to override the
+default of 1800 seconds. An exhausted deadline or an admission refusal ends the
+writer as `review_unseated`. The record retains the head and the review
+diagnostic. Alpha intake runs separately, and any subsequent review can use
+the recorded head without reserving the original writer place.

@@ -390,6 +390,10 @@ impl Host {
         let prev =
             previous.and_then(|review| Some((review["head"].as_str()?, review["text"].as_str()?)));
         let writer = crate::records::read_record_file(&self.record_path).unwrap_or(Value::Null);
+        let deadline = writer["review_deadline_unix"].as_f64().unwrap_or_else(|| {
+            pg_worker_core::run::finalize::now()
+                + f64::from(crate::native_writer::review_budget_seconds())
+        });
         let readiness = &writer["review_ready"];
         let admitted = if readiness["head"] == head && readiness["status"] == "passed" {
             readiness
@@ -504,6 +508,7 @@ impl Host {
                 &card,
                 &families,
                 head,
+                deadline,
             )? {
                 return Ok(deferred);
             }
@@ -530,6 +535,7 @@ impl Host {
         atomic_write_private(&prompt_path, prompt.as_bytes()).map_err(|e| e.to_string())?;
         if pg_worker_core::review_split::needs_review_parts(&self.cwd, base, head)? {
             card["diff_ref"]["base"] = json!(base);
+            card["native_review_deadline_unix"] = json!(deadline);
             card["review_criteria_digest"] =
                 json!(pg_worker_core::review_split::digest(self.brief.as_bytes()));
             if let Some(previous) = previous {
@@ -548,7 +554,7 @@ impl Host {
                 card,
                 &prompt,
                 &families,
-                u64::from(max_min) * 60,
+                super::review_route::remaining(deadline)?.as_secs().max(1),
                 false,
             )?;
             let paths = crate::review_citation::diff_paths(&self.cwd, Some(base), head);
@@ -580,13 +586,17 @@ impl Host {
         } else {
             command.arg("--seats");
         }
-        let printed = command
-            .arg("--prompt-file")
-            .arg(&prompt_path)
-            .args(["--wait", &(max_min * 60).to_string(), "--json"])
-            .current_dir(&self.repo)
-            .output()
-            .map_err(|e| e.to_string())?;
+        let wait = super::review_route::remaining(deadline)?
+            .as_secs()
+            .saturating_sub(1);
+        let printed = super::review_route::capture(
+            command
+                .arg("--prompt-file")
+                .arg(&prompt_path)
+                .args(["--wait", &wait.to_string(), "--json"])
+                .current_dir(&self.repo),
+            deadline,
+        )?;
         let stderr = String::from_utf8_lossy(&printed.stderr);
         let record = printed_record(&String::from_utf8_lossy(&printed.stdout));
         if printed.status.code() == Some(10) {
@@ -675,7 +685,10 @@ impl Host {
                                      "run_id":primary["run_id"]}));
                 }
             }
-            return Err(format!("review run incomplete: {}", primary["reason"]));
+            return Err(format!(
+                "review run incomplete: {} {stderr}",
+                primary["reason"]
+            ));
         }
         let mut verdict = match group {
             Some(group) => review_group::verdict(

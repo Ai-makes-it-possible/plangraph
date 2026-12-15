@@ -1,6 +1,9 @@
 //! Pins a native run's base: the pushed ref when `origin` has it, else the host repository's own.
 use super::{output, Host};
 use crate::native_writer::ReviewBase;
+#[path = "native_writer_git_paths.rs"]
+mod git_paths;
+pub(super) use git_paths::lossless_path;
 
 #[path = "native_writer_review_delta.rs"]
 mod review_delta;
@@ -14,6 +17,7 @@ pub(super) enum Integrated {
 }
 
 const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
+pub(super) const DEFAULT_WRITER_BASE: &str = "refs/heads/alpha";
 
 /// The object name of exactly `name` among `listing` lines of `<sha>\t<ref>`; prefix and
 /// suffix matches of other refs are not the ref, and the ref bytes are compared as given.
@@ -22,29 +26,6 @@ fn exact_ref(listing: &str, name: &str) -> Option<String> {
         let (sha, found) = line.split_once('\t')?;
         (found == name).then(|| sha.to_owned())
     })
-}
-
-/// A path as text without loss: a backslash is `\\`, and each byte that is not valid UTF-8 is
-/// `\xNN`, so two different paths never give the same text.
-pub(super) fn lossless_path(bytes: &[u8]) -> String {
-    let mut text = String::new();
-    let mut rest = bytes;
-    while !rest.is_empty() {
-        let (valid, bad) = match std::str::from_utf8(rest) {
-            Ok(valid) => (valid, 0),
-            Err(e) => (
-                std::str::from_utf8(&rest[..e.valid_up_to()]).unwrap_or_default(),
-                e.error_len().unwrap_or(rest.len() - e.valid_up_to()),
-            ),
-        };
-        text.push_str(&valid.replace('\\', "\\\\"));
-        let end = valid.len() + bad;
-        for byte in &rest[valid.len()..end] {
-            text.push_str(&format!("\\x{byte:02x}"));
-        }
-        rest = &rest[end..];
-    }
-    text
 }
 
 impl Host {
@@ -80,7 +61,16 @@ impl Host {
             "+refs/heads/main:refs/remotes/origin/main",
         ])?;
         let remote = self.repo_listing(&["ls-remote", "origin", &self.base_ref])?;
-        if exact_ref(&remote, &self.base_ref).is_some() {
+        if let Some(remote_sha) = exact_ref(&remote, &self.base_ref) {
+            if self.base_ref == DEFAULT_WRITER_BASE {
+                if let Ok(local_sha) =
+                    self.repo_git(&["rev-parse", "--verify", DEFAULT_WRITER_BASE])
+                {
+                    if local_sha != remote_sha {
+                        eprintln!("writer base: local alpha {local_sha} differs from origin/alpha {remote_sha}");
+                    }
+                }
+            }
             return self
                 .repo_git(&[
                     "fetch",
@@ -89,6 +79,9 @@ impl Host {
                     &format!("+{}:{pin}", self.base_ref),
                 ])
                 .map(drop);
+        }
+        if self.base_ref == DEFAULT_WRITER_BASE {
+            return Err("writer base: origin/alpha is unavailable".into());
         }
         let local = self.repo_listing(&[
             "for-each-ref",

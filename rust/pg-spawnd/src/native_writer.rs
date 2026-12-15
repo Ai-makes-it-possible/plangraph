@@ -1,5 +1,6 @@
 //! Native CLI writer lifecycle, independent of placement and transport.
 use crate::writer_control::STOPPED;
+use pg_worker_core::run::record::REVIEW_UNSEATED;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 #[path = "native_writer_checks.rs"]
@@ -7,6 +8,7 @@ mod checks;
 use checks::fast_checks_through_infra;
 #[path = "native_writer_flow.rs"]
 mod flow;
+pub(crate) use flow::review_budget_seconds;
 use flow::writer_attempt;
 #[path = "native_writer_nav.rs"]
 pub(crate) mod nav;
@@ -71,6 +73,10 @@ pub(crate) trait Driver {
     /// Preserve a terminal writer head and hand it to alpha intake.
     fn collect_alpha(&mut self, _head: &str) -> Result<Option<Value>, String> {
         Ok(None)
+    }
+    /// Schedule alpha intake without making a terminal writer hold its place during verification.
+    fn defer_alpha(&mut self, head: &str) -> Result<Option<Value>, String> {
+        self.collect_alpha(head)
     }
     /// Run the fast checks on `head`; success writes that head's stamp.
     fn fast_checks(&mut self, head: &str) -> Result<(), String>;
@@ -253,14 +259,15 @@ pub(crate) fn run(driver: &mut impl Driver, mut record: Value, brief: &str) -> V
     finish(driver, record, result)
 }
 
-pub(crate) fn run_resume(
+/// Continue from an admitted head, carrying a saved Codex session when one exists.
+pub(crate) fn run_resume<'a>(
     driver: &mut impl Driver,
     mut record: Value,
-    session: &str,
+    session: impl Into<Option<&'a str>>,
     prompt: &str,
 ) -> Value {
     let result = push::retry(driver, &mut record).unwrap_or_else(|| {
-        writer_attempt(driver, &mut record, prompt, Some(session), false)
+        writer_attempt(driver, &mut record, prompt, session.into(), false)
             .or_else(|failure| quota_stop(driver, &mut record, failure))
     });
     finish(driver, record, result)
@@ -306,11 +313,21 @@ fn finish(
             reason = Some("HEAD changed after review".into());
         }
         record["final_head"] = json!(head);
+        if exit == REVIEW_UNSEATED_EXIT {
+            record["review_status"] = json!(REVIEW_UNSEATED);
+            record["review_alert"] = json!({"head":head,"reason":reason});
+            eprintln!(
+                "{REVIEW_UNSEATED} {head}: {}",
+                reason.as_deref().unwrap_or_default()
+            );
+        }
         collect_terminal_head(driver, &mut record, &head);
     }
     record["exit_code"] = json!(exit);
     record["status"] = json!(if reason.as_deref() == Some(STOPPED) {
         "stopped"
+    } else if exit == REVIEW_UNSEATED_EXIT {
+        REVIEW_UNSEATED
     } else if exit == 2 {
         "refused"
     } else if exit == 0 {
@@ -326,7 +343,7 @@ fn finish(
             "untested"
         });
     }
-    if matches!(exit, 4 | 9)
+    if matches!(exit, 4 | 9 | REVIEW_UNSEATED_EXIT)
         || (exit == 7
             && reason
                 .as_deref()
@@ -363,7 +380,11 @@ pub(super) fn collect_terminal_head(driver: &mut impl Driver, record: &mut Value
     };
     match driver.has_commits_beyond(base, head).and_then(|changed| {
         if changed {
-            driver.collect_alpha(head)
+            if record["review_status"] == REVIEW_UNSEATED {
+                driver.defer_alpha(head)
+            } else {
+                driver.collect_alpha(head)
+            }
         } else {
             Ok(None)
         }
@@ -656,6 +677,7 @@ fn review_round(
     record: &mut Value,
     head: &str,
     previous: Option<&Value>,
+    deadline: f64,
 ) -> Result<Value, (i32, String)> {
     let mut last = String::from("no review run");
     for _ in 0..REVIEW_TRIES {
@@ -694,6 +716,9 @@ fn review_round(
             Ok(review) => last = crate::native_review_verdict::weak_diagnostic(&review),
             Err(error) if error == STOPPED => return Err((10, error)),
             Err(error) => last = error,
+        }
+        if crate::native_review_verdict::seat_refusal(&last) {
+            return Err((REVIEW_UNSEATED_EXIT, last));
         }
     }
     Err((

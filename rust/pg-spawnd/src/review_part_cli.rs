@@ -17,63 +17,79 @@ pub(crate) fn run(out: &mut dyn Write) -> Result<(), String> {
 }
 
 #[cfg(unix)]
+/// Keep an attached native writer's review wait within its phase budget.
 fn dispatch(args: serde_json::Map<String, Value>) -> Result<Value, String> {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let deadline = args
+        .get("card")
+        .and_then(|card| card["native_review_deadline_unix"].as_f64());
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()
         .build()
         .map_err(|e| e.to_string())?;
     runtime.block_on(async {
-        let path = crate::transport_unix::resolve_socket_path(None)?;
-        let stream = crate::transport_unix::connect(&path).await?;
-        let mut stream = BufReader::new(stream);
-        let initialize = json!({"jsonrpc":"2.0","id":1,"method":"initialize",
+        let Some(deadline) = deadline else {
+            return request(args).await;
+        };
+        let remaining = (deadline - pg_worker_core::run::finalize::now()).clamp(0.0, 86400.0);
+        tokio::time::timeout(std::time::Duration::from_secs_f64(remaining), request(args))
+            .await
+            .map_err(|_| "review_deadline: split review family coverage still outstanding")?
+    })
+}
+
+/// Submit the split request and wait for the matching supervisor response.
+#[cfg(unix)]
+async fn request(args: serde_json::Map<String, Value>) -> Result<Value, String> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let path = crate::transport_unix::resolve_socket_path(None)?;
+    let stream = crate::transport_unix::connect(&path).await?;
+    let mut stream = BufReader::new(stream);
+    let initialize = json!({"jsonrpc":"2.0","id":1,"method":"initialize",
             "params":{"protocolVersion":"2025-03-26","capabilities":{},
                 "clientInfo":{"name":"plangraph-review","version":"1"}}});
-        stream
-            .write_all(format!("{initialize}\n").as_bytes())
-            .await
-            .map_err(|e| e.to_string())?;
-        let mut line = String::new();
-        stream
+    stream
+        .write_all(format!("{initialize}\n").as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    stream
+        .read_line(&mut line)
+        .await
+        .map_err(|e| e.to_string())?;
+    let initialized: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+    if initialized["id"] != 1 || initialized["result"].is_null() {
+        return Err("review supervisor did not initialize".into());
+    }
+    let notify = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
+    let call = json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
+            "params":{"name":"plangraph_agent_spawn","arguments":args}});
+    stream
+        .write_all(format!("{notify}\n{call}\n").as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+    loop {
+        line.clear();
+        if stream
             .read_line(&mut line)
             .await
-            .map_err(|e| e.to_string())?;
-        let initialized: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
-        if initialized["id"] != 1 || initialized["result"].is_null() {
-            return Err("review supervisor did not initialize".into());
+            .map_err(|e| e.to_string())?
+            == 0
+        {
+            return Err("review supervisor closed without a receipt".into());
         }
-        let notify = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
-        let call = json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
-            "params":{"name":"plangraph_agent_spawn","arguments":args}});
-        stream
-            .write_all(format!("{notify}\n{call}\n").as_bytes())
-            .await
-            .map_err(|e| e.to_string())?;
-        loop {
-            line.clear();
-            if stream
-                .read_line(&mut line)
-                .await
-                .map_err(|e| e.to_string())?
-                == 0
-            {
-                return Err("review supervisor closed without a receipt".into());
-            }
-            let response: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
-            if response["id"] != 2 {
-                continue;
-            }
-            if let Some(error) = response["error"]["message"].as_str() {
-                return Err(error.to_owned());
-            }
-            let body = response["result"]["content"][0]["text"]
-                .as_str()
-                .ok_or("review supervisor returned no receipt")?;
-            return serde_json::from_str(body).map_err(|e| e.to_string());
+        let response: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+        if response["id"] != 2 {
+            continue;
         }
-    })
+        if let Some(error) = response["error"]["message"].as_str() {
+            return Err(error.to_owned());
+        }
+        let body = response["result"]["content"][0]["text"]
+            .as_str()
+            .ok_or("review supervisor returned no receipt")?;
+        return serde_json::from_str(body).map_err(|e| e.to_string());
+    }
 }
 
 #[cfg(not(unix))]
