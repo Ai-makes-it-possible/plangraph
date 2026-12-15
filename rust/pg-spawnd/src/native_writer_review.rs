@@ -413,7 +413,7 @@ impl Host {
                         .join(format!("late-review-{head}-{digest:x}.json")),
                 )
             };
-        if let Some(result) = late_review::recover(&self.state, &pending, head)? {
+        if let Some(result) = late_review::recover_before(&self.state, &pending, head, deadline)? {
             return Ok(result);
         }
         self.reviews_started += 1;

@@ -51,11 +51,13 @@ pub(crate) fn run_ids(group: &Value) -> Result<Vec<String>, String> {
 
 /// Read the group's durable run set. The only allowed change to a previously returned set is
 /// replacement of its single smart seat by two independent seats in the same group.
+/// Bound the remote refresh by the caller's remaining review budget.
 pub(crate) fn reload(
     state: &Path,
     group: &Value,
     head: &str,
     python_src: Option<&Path>,
+    deadline: f64,
 ) -> Result<Value, String> {
     let id = group_id(group)?;
     let path = state.join("seat-groups").join(format!("{id}.json"));
@@ -70,11 +72,13 @@ pub(crate) fn reload(
     {
         let code = "import sys; from pathlib import Path; from plangraph.spawner.seat_artifact import refresh_saved_review_group; refresh_saved_review_group(Path(sys.argv[1]), sys.argv[2], sys.argv[3])";
         // An unavailable worker leaves the origin's last receipt, which can still be pending.
-        let _ = python_command(python_src)
-            .args(["-c", code])
-            .arg(state)
-            .args([id, head])
-            .output();
+        let mut command = python_command(python_src);
+        command.args(["-c", code]).arg(state).args([id, head]);
+        if let Err(error) = super::review_route::capture(&mut command, deadline) {
+            if error.starts_with("review_deadline:") {
+                return Err(error);
+            }
+        }
         receipt = read()?;
     }
     if receipt["seat_group"] != id {

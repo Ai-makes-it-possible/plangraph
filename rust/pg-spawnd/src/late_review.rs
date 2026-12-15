@@ -1,5 +1,5 @@
 //! The native review run can finish after its caller's wait ends.
-use crate::native_writer_host::review_group;
+use crate::native_writer_host::{review_group, review_route};
 use pg_worker_core::{
     review_completion::{self, GRACE_SECONDS},
     run::{
@@ -31,7 +31,8 @@ fn read_pending(path: &Path) -> Result<Option<Value>, String> {
     }
 }
 
-fn receipt_lock(pending: &Path) -> Result<fs::File, String> {
+/// Serialize receipt changes, using the writer's remaining budget when it owns the call.
+fn receipt_lock(pending: &Path, deadline: Option<f64>) -> Result<fs::File, String> {
     let dir = pending.parent().ok_or("late review directory missing")?;
     ensure_private_dir(dir).map_err(|e| e.to_string())?;
     let lock = fs::File::options()
@@ -40,8 +41,20 @@ fn receipt_lock(pending: &Path) -> Result<fs::File, String> {
         .write(true)
         .open(pending.with_extension("lock"))
         .map_err(|e| e.to_string())?;
-    lock.lock().map_err(|e| e.to_string())?;
-    Ok(lock)
+    let Some(deadline) = deadline else {
+        lock.lock().map_err(|error| error.to_string())?;
+        return Ok(lock);
+    };
+    loop {
+        let remaining = review_route::remaining(deadline)?;
+        match lock.try_lock() {
+            Ok(()) => return Ok(lock),
+            Err(fs::TryLockError::WouldBlock) => {
+                std::thread::sleep(remaining.min(Duration::from_millis(25)));
+            }
+            Err(fs::TryLockError::Error(error)) => return Err(error.to_string()),
+        }
+    }
 }
 
 fn remove(path: &Path) -> Result<(), String> {
@@ -52,8 +65,14 @@ fn remove(path: &Path) -> Result<(), String> {
     }
 }
 
-pub(crate) fn recover(state: &Path, pending: &Path, head: &str) -> Result<Option<Value>, String> {
-    let _lock = receipt_lock(pending)?;
+/// Recover a prior exact-head receipt within the current review phase's deadline.
+pub(crate) fn recover_before(
+    state: &Path,
+    pending: &Path,
+    head: &str,
+    deadline: f64,
+) -> Result<Option<Value>, String> {
+    let _lock = receipt_lock(pending, Some(deadline))?;
     let ready = pending.with_extension("ready.json");
     if let Some(result) = read_pending(&ready)? {
         if result["head"] != head {
@@ -69,8 +88,9 @@ pub(crate) fn recover(state: &Path, pending: &Path, head: &str) -> Result<Option
     if request["head"] != head {
         return Err("late review head mismatch".into());
     }
-    let record = match read_run(state, &request) {
+    let record = match read_run(state, &request, deadline) {
         Ok(record) => record,
+        Err(error) if error.starts_with("review_deadline:") => return Err(error),
         Err(_) => {
             discard(state, pending, &request)?;
             return Ok(None);
@@ -90,13 +110,15 @@ fn response_live(record: &Value) -> bool {
     }
 }
 
-fn read_run(state: &Path, request: &Value) -> Result<Value, String> {
+/// Read a seat record or refresh a remote group within the remaining review budget.
+fn read_run(state: &Path, request: &Value, deadline: f64) -> Result<Value, String> {
     if !request["group"].is_null() {
         return review_group::reload(
             state,
             &request["group"],
             request["head"].as_str().ok_or("late review head missing")?,
             request["python_src"].as_str().map(Path::new),
+            deadline,
         );
     }
     let record = crate::records::read_record(state, &request["run_id"])
@@ -220,6 +242,7 @@ pub(crate) fn start(state: &Path, pending: &Path) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
+/// Finish a detached review within the seat's deadline plus its record-settling grace.
 pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     let [state, pending] = args.as_slice() else {
         return Err("finish-late-review needs a state path and pending receipt".into());
@@ -235,13 +258,14 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         .as_f64()
         .filter(|n| n.is_finite())
         .ok_or("late review deadline missing")?;
+    let deadline = expected_end + GRACE_SECONDS;
     loop {
         {
-            let _lock = receipt_lock(pending)?;
+            let _lock = receipt_lock(pending, None)?;
             if read_pending(pending)?.as_ref() != Some(&request) {
                 return Ok(());
             }
-            let record = match read_run(state, &request) {
+            let record = match read_run(state, &request, deadline) {
                 Ok(record) => record,
                 Err(error) => {
                     discard(state, pending, &request)?;
@@ -253,7 +277,7 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
                 return finish_pending(state, pending, &request, &record, Some(&ready)).map(|_| ());
             }
             // Allow the run record to settle after the card deadline.
-            if now() >= expected_end + GRACE_SECONDS {
+            if now() >= deadline {
                 remove(pending)?;
                 return Err("late review did not reach terminal status".into());
             }
@@ -263,125 +287,8 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn delayed_completion_writes_the_verdict_bound_to_its_head() {
-        let dir = tempfile::tempdir().unwrap();
-        let pending = dir.path().join("review-abc.pending.json");
-        let request = json!({"head":"abc","run_id":"run-fixture","expected_end":3600,
-            "changed_paths":["src/lib.rs"]});
-        save_pending(&pending, &request).unwrap();
-        let mut record = json!({"run_id":"run-fixture","head_sha":"abc","host":"fixture-worker","status":"running","started":0,
-            "stdout_tail":"FILES READ: src/lib.rs\nVERDICT: ACCEPT"});
-        assert!(publish(dir.path(), &pending, &request, &record)
-            .unwrap()
-            .is_none());
-        assert!(!pending.with_extension("txt").exists());
-        record["status"] = json!("completed");
-        let result = publish(dir.path(), &pending, &request, &record)
-            .unwrap()
-            .unwrap();
-        assert_eq!(result["head"], "abc");
-        assert_eq!(result["verdict"], "ACCEPT");
-        let text = std::fs::read_to_string(result["path"].as_str().unwrap()).unwrap();
-        assert!(text.contains("HEAD: abc\n"));
-        assert!(text.contains("VERDICT: ACCEPT"));
-    }
-    #[test]
-    fn finisher_retires_pending_receipt_and_keeps_completion_recoverable() {
-        let dir = tempfile::tempdir().unwrap();
-        let pending = dir.path().join("review-receipt.json");
-        let request = json!({"head":"abc","run_id":"run-fixture","expected_end":now()+10.0,
-            "changed_paths":["src/lib.rs"]});
-        save_pending(&pending, &request).unwrap();
-        let run = dir.path().join("runs/run-fixture/record.json");
-        save_pending(
-            &run,
-            &json!({"run_id":"run-fixture","head_sha":"abc","host":"fixture-worker","status":"completed",
-            "stdout_tail":"FILES READ: src/lib.rs\nVERDICT: ACCEPT"}),
-        )
-        .unwrap();
-        execute(vec![
-            dir.path().display().to_string(),
-            pending.display().to_string(),
-        ])
-        .unwrap();
-        assert!(pending.with_extension("txt").is_file());
-        assert!(!pending.exists());
-        fs::remove_file(run).unwrap();
-        let result = recover(dir.path(), &pending, "abc").unwrap().unwrap();
-        assert_eq!(result["run_id"], "run-fixture");
-        assert_eq!(result["verdict"], "ACCEPT");
-        assert!(recover(dir.path(), &pending, "abc").unwrap().is_none());
-    }
-    #[test]
-    fn failed_run_with_accept_text_retires_without_a_verdict() {
-        check_retired("failed", json!(["src/lib.rs"]));
-    }
-
-    #[test]
-    fn unreadable_review_retires_and_allows_retry() {
-        check_retired("completed", json!("not a path list"));
-    }
-
-    fn check_retired(status: &str, paths: Value) {
-        for background in [false, true] {
-            let dir = tempfile::tempdir().unwrap();
-            let pending = dir.path().join("review-receipt.json");
-            let checkout = dir.path().join("checkout-fixture");
-            fs::create_dir(&checkout).unwrap();
-            save_pending(
-                &pending,
-                &json!({"head":"abc","run_id":"run-fixture",
-                "expected_end":now()+10.0,"changed_paths":paths,"checkout":checkout}),
-            )
-            .unwrap();
-            save_pending(
-                &dir.path().join("runs/run-fixture/record.json"),
-                &json!({"run_id":"run-fixture","head_sha":"abc","host":"fixture-worker","status":status,
-                    "stdout_tail":"FILES READ: src/lib.rs\nVERDICT: ACCEPT"}),
-            )
-            .unwrap();
-            if background {
-                execute(vec![
-                    dir.path().display().to_string(),
-                    pending.display().to_string(),
-                ])
-                .unwrap();
-            } else {
-                assert!(recover(dir.path(), &pending, "abc").unwrap().is_none());
-            }
-            assert!(!pending.exists());
-            assert!(!checkout.exists());
-            let journal = fs::read_to_string(dir.path().join("cleanup.ndjson")).unwrap();
-            let completed: Value = serde_json::from_str(journal.lines().last().unwrap()).unwrap();
-            assert_eq!(completed["event"], "removed");
-            assert_eq!(completed["rule"], "late-review-checkout");
-            assert_eq!(completed["path"].as_str(), checkout.to_str());
-            assert!(!pending.with_extension("txt").exists());
-            assert!(!pending.with_extension("ready.json").exists());
-            assert!(recover(dir.path(), &pending, "abc").unwrap().is_none());
-        }
-    }
-
-    #[test]
-    fn weak_late_review_artifact_ends_with_the_validated_result() {
-        let dir = tempfile::tempdir().unwrap();
-        let pending = dir.path().join("review-receipt.json");
-        let request = json!({"head":"abc","run_id":"run-fixture","changed_paths":["src/lib.rs"]});
-        let record = json!({"run_id":"run-fixture","head_sha":"abc","host":"fixture-worker","status":"completed","stdout_tail":"VERDICT: ACCEPT"});
-        let result = publish(dir.path(), &pending, &request, &record)
-            .unwrap()
-            .unwrap();
-        assert_eq!(result["verdict"], "no_verdict");
-        let text = fs::read_to_string(pending.with_extension("txt")).unwrap();
-        assert!(text.ends_with("VERDICT: NO_VERDICT\n"), "{text}");
-        assert!(!text.starts_with("HEAD: abc\n"), "{text}");
-    }
-}
+#[path = "late_review_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "late_review_group_tests.rs"]
