@@ -51,3 +51,39 @@ fn alpha_keeps_both_writer_heads_and_retains_conflicts_in_the_outbox() {
         conflict
     );
 }
+
+/// The main update lands on alpha even when its patch was cherry-picked and extended there.
+#[test]
+fn alpha_main_sync_keeps_the_extended_cherry_pick() {
+    let temp = tempfile::tempdir().unwrap();
+    let origin = temp.path().join("origin");
+    let local = temp.path().join("checkout");
+    std::fs::create_dir(&origin).unwrap();
+    std::fs::create_dir(&local).unwrap();
+    g(&origin, &["init", "-q", "--bare"]);
+    let repo = local.as_path();
+    g(repo, &["init", "-q", "-b", "main"]);
+    let commit = |content: &str, title: &str| {
+        std::fs::write(repo.join("fixture"), content).unwrap();
+        g(repo, &["add", "fixture"]);
+        g(repo, &["commit", "-qm", title]);
+        g(repo, &["rev-parse", "HEAD"])
+    };
+    let base = commit("old\n", "base");
+    g(repo, &["checkout", "-qb", "alpha"]);
+    let patch = commit("fixed\n", "hotfix");
+    commit("extended fix\n", "extend hotfix");
+    g(repo, &["checkout", "-q", "main"]);
+    g(repo, &["cherry-pick", "-x", &patch]);
+    let main = g(repo, &["rev-parse", "HEAD"]);
+    assert_ne!(main, patch);
+    assert!(super::git::is_ancestor(repo, &base, &main).unwrap());
+    g(repo, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    g(repo, &["push", "origin", "main", "alpha"]);
+    let result = super::alpha::sync_main(repo).unwrap().unwrap();
+    assert_eq!(result.state, "integrated", "{:?}", result.conflicts);
+    assert!(super::git::is_ancestor(repo, &main, &result.alpha).unwrap());
+    assert_eq!(g(&origin, &["show", "alpha:fixture"]), "extended fix");
+    assert_eq!(g(&origin, &["rev-parse", "alpha"]), result.alpha);
+    assert!(super::alpha::sync_main(repo).unwrap().is_none());
+}

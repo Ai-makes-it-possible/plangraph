@@ -16,3 +16,16 @@ start from `alpha-good`. A card that requests a different work base records
 joined check failures, and writer heads that have waited 15 minutes. The
 `feeder.error` check reports unused writer places when work has been ready for
 15 minutes.
+
+## Main catch-up on landing ticks
+
+An apply-mode `land-train tick` fetches main and the published alpha branch before
+consulting main's CI state. It advances alpha to include the observed main
+commit through a regular push. If main contains a single patch already on
+alpha and its merge commits introduce no additional changes, conflicting
+paths retain alpha's version. Other conflicts preserve the published alpha
+branch and leave a durable finding containing both heads and the paths.
+
+A native writer starting from a moving alpha ref retries its base admission
+during the catch-up window. A separately pinned lane still receives the
+stale-base diagnostic.

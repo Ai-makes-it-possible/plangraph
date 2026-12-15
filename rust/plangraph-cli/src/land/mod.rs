@@ -5,6 +5,7 @@ mod accept_policy;
 mod accept_tests;
 mod admission;
 mod alpha;
+mod alpha_main;
 #[cfg(test)]
 mod alpha_tests;
 pub mod build;

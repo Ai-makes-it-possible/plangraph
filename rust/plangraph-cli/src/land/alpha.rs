@@ -9,6 +9,8 @@ use std::process::Command;
 use std::time::Duration;
 
 const ALPHA: &str = "refs/heads/alpha";
+const ORIGIN_ALPHA: &str = "refs/remotes/origin/alpha";
+const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
 const GOOD: &str = "refs/heads/alpha-good";
 const OUTBOX: &str = "refs/plangraph/alpha-outbox/";
 
@@ -24,6 +26,16 @@ pub(super) struct Intake {
 
 /// Resolve the committed head and keep it reachable before trying to lock alpha.
 pub(super) fn integrate(repo: &Path, rev: &str) -> Result<Intake, String> {
+    integrate_from(repo, rev, None)
+}
+
+/// Integrate main from a pinned alpha ref using patch-equivalence for hotfix conflicts.
+pub(super) fn integrate_main(repo: &Path, main: &str, alpha: &str) -> Result<Intake, String> {
+    integrate_from(repo, main, Some(alpha))
+}
+
+/// Pin the input and serialize the merge and durable report under the alpha intake lock.
+fn integrate_from(repo: &Path, rev: &str, sync_from: Option<&str>) -> Result<Intake, String> {
     let writer = cut_gate::resolve("alpha", repo, rev)?;
     git::out(repo, &["update-ref", &format!("{OUTBOX}{writer}"), &writer])?;
     let common = PathBuf::from(git::out(
@@ -35,16 +47,16 @@ pub(super) fn integrate(repo: &Path, rev: &str) -> Result<Intake, String> {
     let _lock = crate::atomic::lock_for(&state.join("intake"), Duration::from_secs(60))
         .map_err(|error| error.to_string())?;
     let present = git::out(repo, &["rev-parse", "--verify", ALPHA]).ok();
-    let before = match &present {
-        Some(tip) => tip.clone(),
-        None => [
-            "refs/remotes/origin/alpha",
-            "refs/remotes/origin/main",
-            "refs/heads/main",
-        ]
-        .iter()
-        .find_map(|r| cut_gate::resolve("alpha", repo, r).ok())
-        .ok_or("alpha: neither alpha nor main is available")?,
+    let before = if let Some(reference) = sync_from {
+        cut_gate::resolve("alpha", repo, reference)?
+    } else {
+        match &present {
+            Some(tip) => tip.clone(),
+            None => [ORIGIN_ALPHA, ORIGIN_MAIN, "refs/heads/main"]
+                .iter()
+                .find_map(|r| cut_gate::resolve("alpha", repo, r).ok())
+                .ok_or("alpha: neither alpha nor main is available")?,
+        }
     };
     let mut row = Intake {
         writer,
@@ -62,7 +74,16 @@ pub(super) fn integrate(repo: &Path, rev: &str) -> Result<Intake, String> {
             &row.writer,
             &format!("Integrate writer {}", row.writer),
             &chrono::Utc::now().to_rfc3339(),
-            resolve_docs_map,
+            |dir, conflicts| {
+                if sync_from.is_some()
+                    && super::alpha_main::equivalent(dir, &row.before, &row.writer)?
+                {
+                    super::alpha_main::retain_alpha(dir, conflicts)?;
+                    Ok(true)
+                } else {
+                    resolve_docs_map(dir, conflicts)
+                }
+            },
         )?;
         match commit {
             git::Merged::Clean { commit, .. } => {
@@ -76,7 +97,14 @@ pub(super) fn integrate(repo: &Path, rev: &str) -> Result<Intake, String> {
             }
         }
     }
-    if row.state != "conflict" {
+    if row.state != "conflict"
+        && (sync_from.is_none()
+            || present
+                .as_deref()
+                .map(|old| git::is_ancestor(repo, old, &row.alpha))
+                .transpose()?
+                .unwrap_or(true))
+    {
         let old = present
             .as_deref()
             .unwrap_or("0000000000000000000000000000000000000000");
@@ -84,6 +112,35 @@ pub(super) fn integrate(repo: &Path, rev: &str) -> Result<Intake, String> {
     }
     write(&state.join(format!("{}.json", row.writer)), &row)?;
     Ok(row)
+}
+
+/// A timer tick brings the published alpha forward even when main's CI is pending.
+pub(super) fn sync_main(repo: &Path) -> Result<Option<Intake>, String> {
+    let present = origin_git(repo, &["ls-remote", "--heads", "origin", ALPHA])?;
+    if present.is_empty() {
+        return Ok(None);
+    }
+    origin_git(
+        repo,
+        &[
+            "fetch",
+            "--no-write-fetch-head",
+            "origin",
+            &format!("+{ALPHA}:{ORIGIN_ALPHA}"),
+            &format!("+refs/heads/main:{ORIGIN_MAIN}"),
+        ],
+    )?;
+    let main = cut_gate::resolve("alpha", repo, ORIGIN_MAIN)?;
+    let alpha = cut_gate::resolve("alpha", repo, ORIGIN_ALPHA)?;
+    if git::is_ancestor(repo, &main, &alpha)? {
+        return Ok(None);
+    }
+    let row = integrate_main(repo, &main, &alpha)?;
+    if row.state != "conflict" {
+        push(repo, &format!("{}:{ALPHA}", row.alpha))?;
+        git::delete_owned_ref(repo, &format!("{OUTBOX}{main}"), &main)?;
+    }
+    Ok(Some(row))
 }
 
 /// Persist the exact head and outcome before letting the run be cleaned up.
@@ -232,16 +289,21 @@ fn advance_good(repo: &Path, main: &str, head: &str) -> Result<(), String> {
 
 /// Push only the named integration ref, preserving the repository's normal hooks.
 fn push(repo: &Path, reference: &str) -> Result<(), String> {
+    origin_git(repo, &["push", "origin", reference]).map(drop)
+}
+
+/// Talk to the remote through the host's configured Git authentication and hooks.
+fn origin_git(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let output = Command::new("git")
         .current_dir(repo)
-        .args(["push", "origin", reference])
+        .args(args)
         .output()
         .map_err(|error| error.to_string())?;
     if output.status.success() {
-        return Ok(());
+        return Ok(output.stdout);
     }
     Err(format!(
-        "alpha: push {reference}: {}",
+        "alpha: git {args:?}: {}",
         String::from_utf8_lossy(&output.stderr).trim()
     ))
 }
