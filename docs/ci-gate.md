@@ -181,6 +181,19 @@ and requires Cargo. Use a trailer per fixed key, including subitems of a parent;
 legacy `Closes:` tokens and merge-only trailers do not count. Named references
 that the PR does not fix can also warn and should be checked by the reviewer.
 
+### Keeper key membership
+
+`pg-policy --known-plan-item-keys BASE HEAD` refuses a final `Plan-Item` or
+`Plan-Item-Part` trailer whose full key is absent from the inventory. It prints
+the commit SHA, trailer name and unknown key. Locally, point
+`PLANGRAPH_KEEPER_SNAPSHOT` at a trusted keeper JSON snapshot. The local
+new-code policy also runs the membership check when an inventory is configured.
+
+In GitHub Actions, publish the exported full keys as the repository variable
+`PLANGRAPH_KEEPER_KEYS`, one key per line. The Commit trailers step runs the
+Rust membership check across the exact CI range when the export is present.
+Refresh the export as new items are defined.
+
 ## Job display names and redundancy audit
 
 Job ids in `tests.yml` stay fixed (`needs`, `tools/ci_select.py` outputs and `tools/dell_ci_jobs.py` use them). The `name:` of each job is what a pull request lists and what the check-run API reports; `ci-gate` keeps its name because branch protection uses that context. `tests/test_ci_job_names.py` fails when a job has no display name, two jobs share one, or `tools/merge_batch_land.py` (`JOB_DISPLAY`, `SHARD_DISPLAY`) disagrees with the workflow. Shard numbers in the names count from 1.

@@ -1,5 +1,6 @@
 //! New-code language policy. All authority is read from committed revisions.
 mod keeper_collection;
+mod known_plan_item_keys;
 mod line_policy;
 mod part_entry;
 mod plan_items;
@@ -294,6 +295,11 @@ fn main() {
         .is_some_and(|arg| arg == "--plan-item-trailers")
     {
         plan_items::run(&args[1..])
+    } else if args
+        .first()
+        .is_some_and(|arg| arg == "--known-plan-item-keys")
+    {
+        known_plan_item_keys::run(&args[1..])
     } else if args.first().is_some_and(|arg| arg == "--part-entry") {
         part_entry::run(&args[1..]).map_err(|e| format!("part-entry: {e}"))
     } else if args.first().is_some_and(|arg| arg == "--class-search") {

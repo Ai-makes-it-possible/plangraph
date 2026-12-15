@@ -342,5 +342,6 @@ pub(super) fn run(args: &[String]) -> Result<Vec<String>, String> {
     )?);
     errors.extend(keeper_collection::regressions(Path::new("."), old, head)?);
     errors.extend(python_ports::check(old, head)?);
+    errors.extend(super::known_plan_item_keys::check_configured(base, head)?);
     Ok(errors)
 }

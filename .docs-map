@@ -107,6 +107,8 @@ rust/plangraph-cli/src/land/combine.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/cut*.rs -> docs/landing-train.md
 rust/plangraph-cli/tests/deploy_guard_core/** -> docs/landing-train.md
 rust/pg-policy/src/main.rs -> docs/ci-gate.md
+rust/pg-policy/src/known_plan_item_keys.rs -> docs/ci-gate.md
+rust/pg-policy/tests/known_plan_item_keys.rs -> docs/ci-gate.md
 rust/pg-policy/src/line_policy.rs -> docs/ci-gate.md
 rust/pg-policy/src/python_ports.rs -> docs/ci-gate.md
 rust/pg-policy/tests/python_ports.rs -> docs/ci-gate.md
