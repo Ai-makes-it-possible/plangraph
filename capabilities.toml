@@ -9,3 +9,6 @@ documentation = "docs/ci-gate.md#keeper-key-membership"
 
 ["native writer disk-floor watchdog"]
 documentation = "docs/operations/spawner-disk-admission.md#native-writer-disk-floor-watchdog"
+
+["pg-disk-hygiene affected-test scratch"]
+documentation = "docs/TESTING.md"
