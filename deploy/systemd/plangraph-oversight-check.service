@@ -4,8 +4,8 @@ After=plangraph-keeper.service
 
 [Service]
 Type=oneshot
-WorkingDirectory=%h/code/plangraph/.claude/worktrees/proposal
-Environment=PYTHONPATH=%h/code/plangraph/.claude/worktrees/proposal/src
+WorkingDirectory=%h/code/plangraph
+Environment=PYTHONPATH=%h/code/plangraph/src
 ExecStart=-%h/.local/bin/plangraph oversight run --due
 ExecStart=/usr/bin/python3 -m plangraph.keeper.cli --config %h/.local/share/plangraph/keeper.json oversight-check --out-dir %h/.local/share/plangraph/oversight
 TimeoutStartSec=5min
