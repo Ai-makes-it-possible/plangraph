@@ -94,12 +94,13 @@ there. Refusals leave a run record. Dry runs skip enqueueing.
 Terminal PR replans are queued by the same batch ledger and PR, so one batch
 has one terminal job per PR; the job keeps the triggering member as the Keeper
 item for item text. They define slices under that parent item and close the PR
-unmerged. The replan job runs the strongest available planning leg in a
-disposable worktree and supplies the item text, counted files, confirmed
-findings and recorded failing-check counts. The planner groups files by failing
-area and puts shared test selection, execution or setup changes in their own
-slices. The job rejects a
-plan with missing or duplicated files or a shared test path mixed into another
+unmerged. Each slice carries explicit file metadata so the feeder can reserve
+its write set and include those paths in the launch card. The replan job runs
+the strongest available planning leg in a disposable worktree and supplies
+the item text, counted files, confirmed findings and recorded failing-check
+counts. The planner groups files by failing area and puts shared test selection,
+execution or setup changes in their own slices. The job rejects a plan with
+missing or duplicated files or a shared test path mixed into another
 slice. Lockfiles and generated files are excluded. An invalid response leaves
 the job pending. Saved steps let retries skip completed work.
 The report uses one delivery ID per job and reaches `sent` only after a

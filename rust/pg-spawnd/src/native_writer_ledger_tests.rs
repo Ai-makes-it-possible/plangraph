@@ -85,7 +85,7 @@ fn an_external_writer_cannot_bypass_the_native_round_ceiling() {
     assert!(refusal.into_error_data().message.starts_with("round_cap:"));
 }
 
-/// A new HIGH at a different line of the same file counts toward the churn stop.
+/// Repeated HIGH files stop the lane and produce scoped slices for the feeder.
 #[test]
 fn consecutive_high_file_churn_queues_the_replan() {
     let dir = tempfile::tempdir().unwrap();
@@ -126,7 +126,23 @@ fn consecutive_high_file_churn_queues_the_replan() {
         "done"
     );
     assert_eq!(ports.count("Spawner spawn --role orchestrate"), 1);
-    assert!(!ports.defined.borrow().is_empty());
+    let items = ports.defined.borrow();
+    assert_eq!(items.len(), 2);
+    for (item, expected) in items.iter().zip(["a/one.rs", "a/two.rs"]) {
+        assert_eq!(item["files"], json!([expected]));
+        #[cfg(unix)]
+        {
+            use plangraph_cli::feeder::{card, pick, Policy};
+            let key = format!("p:{}", item["id"].as_str().unwrap());
+            let note = format!("files: {}", item["files"]);
+            let ready = json!({"items":[{"key":key, "state":"open", "note":note}]});
+            let policy = Policy::default();
+            let task = pick(&ready, &[], &policy).unwrap();
+            let launch = card(&task, "fixture", "reviews", &policy);
+            assert_eq!(launch["item_key"], key);
+            assert_eq!(launch["files"], json!([expected]));
+        }
+    }
     assert_eq!(ports.count("Gh pr close"), 1);
 }
 
