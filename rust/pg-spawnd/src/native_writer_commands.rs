@@ -270,7 +270,20 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
     resumed["status"] = json!("running");
     resumed["cargo_build"] = json!(placement);
     mark_process(&mut resumed);
+    copy_writer_artifacts(&request, &mut resumed);
     execute_request(&request, resumed)
+}
+
+/// Retain the artifact locations supplied with the writer card.
+fn copy_writer_artifacts(request: &Value, record: &mut Value) {
+    if record["review_dir"].is_null() {
+        record["review_dir"] = request["card"]["review_dir"].clone();
+    }
+    for field in ["writer_status_path", "writer_slices_path", "herdr_pane_id"] {
+        if let Some(path) = request["card"][field].as_str() {
+            record[field] = json!(path);
+        }
+    }
 }
 
 /// Settle launch configuration and run the admitted writer's first turn.

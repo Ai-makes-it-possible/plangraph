@@ -52,7 +52,11 @@ fn scope<'a>(profile: &'a Value, keys: &Value) -> Option<&'a str> {
 
 /// Controller profiles disallow native writers regardless of configured capacity.
 fn limit(profile: &Value, project: Option<&str>, fleet: &Value) -> Value {
-    if profile["orchestration_only"] == true {
+    if profile["orchestration_only"] == true
+        || profile["roles"]
+            .as_array()
+            .is_some_and(|roles| !roles.iter().any(|role| role == "implement"))
+    {
         return json!(0);
     }
     project.map_or_else(
@@ -125,9 +129,11 @@ fn decision(request: &Value, action: &str) -> Result<Value, String> {
                         if request["card"]["lane_admitted"] == true {
                             check_card(state, request)?;
                         }
-                        Some(occupancy(&json!(crate::records::list_runs(state))))
+                        Some(occupancy(&crate::records::local_writer_records(state)))
                     } else {
-                        request.get("runs").map(occupancy)
+                        request
+                            .get("runs")
+                            .map(|runs| occupancy(runs.as_array().into_iter().flatten()))
                     };
                     let observed = rows.as_ref().unwrap_or(&request["occupancy"]);
                     let count = observed
@@ -253,7 +259,7 @@ mod tests {
     #[test]
     fn native_writer_capacity_respects_registry_roles() {
         let mut request = json!({
-            "profile":{"roles":["orchestrate","review"],"orchestration_only":true,
+            "profile":{"roles":["orchestrate","review"],
                        "project_writer_places":{"fixture":3}},
             "card":{"item_key":"fixture:WAITING"},
             "places":2,

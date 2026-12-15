@@ -16,15 +16,17 @@ fn citation(value: &str) -> Option<&str> {
 /// Extract the finding's file citation, with the entry point as a fallback.
 fn file(line: &str) -> Option<&str> {
     let (_, tail) = finding_head(line)?;
-    tail.split_once(" - ")
-        .and_then(|(leading, _)| citation(leading))
+    tail.trim_start_matches(|c: char| c.is_whitespace() || "*]:".contains(c))
+        .split_whitespace()
+        .next()
+        .and_then(citation)
         .or_else(|| {
             tail.rsplit_once(" - ENTRY POINT ")
                 .and_then(|(_, entry)| citation(entry))
         })
 }
 
-/// Quoted grouping for the writer, with IDs bound to the unmodified verdict.
+/// Group findings for the writer, with IDs bound to the unmodified verdict.
 pub(super) fn grouped(text: &str) -> String {
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for (index, line) in text
@@ -40,7 +42,16 @@ pub(super) fn grouped(text: &str) -> String {
     let unlocated = groups.remove("");
     let mut output = String::new();
     let mut render = |heading: &str, rows: Vec<(usize, &str)>| {
-        writeln!(output, "{heading}").unwrap();
+        let label = if rows.len() == 1 {
+            "finding"
+        } else {
+            "findings"
+        };
+        let numbers = rows
+            .iter()
+            .map(|(number, _)| number.to_string())
+            .collect::<Vec<_>>();
+        writeln!(output, "{heading}: {label} {}", numbers.join(", ")).unwrap();
         for (number, line) in rows {
             writeln!(output, "Finding {number} | {line}").unwrap();
         }
@@ -49,11 +60,7 @@ pub(super) fn grouped(text: &str) -> String {
         render(&format!("File {path}"), findings);
     }
     if let Some(findings) = unlocated {
-        render("Findings without a file", findings);
+        render("Findings without a file\nNo file cited", findings);
     }
-    if output.is_empty() {
-        String::new()
-    } else {
-        super::prompt_text::quote("GROUPED FINDINGS", &output)
-    }
+    output
 }

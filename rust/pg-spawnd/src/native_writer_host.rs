@@ -1,5 +1,7 @@
 //! Target-host execution for the placed native-Codex run kind.
 use crate::native_writer::{self, DiskSample, Driver};
+#[path = "native_writer_host_disk.rs"]
+mod disk;
 #[path = "native_writer_effort.rs"]
 mod effort;
 #[path = "native_writer_lab.rs"]
