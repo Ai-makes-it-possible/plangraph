@@ -74,6 +74,10 @@ cost, quality). It outranks a handoff that disagrees.
   never a hand-built review card: on 2026-12-14 a hand card put a seat on another host without the
   branch or a shell. Seats run in the order Gemini Hydrogen high, Muse Ember 1.1, SubQ, and reuse
   the writer's worktree when it is on the seat's host.
+- Before opening the single fix turn, use `plangraph review publish-seat` for each completed seat
+  and `plangraph review collect-fix` with the exact-head manifest. Use the collected brief once
+  every required seat verifies. Rerun only the slot IDs returned on exit 1 and replace their
+  receipts in the same manifest. A changed candidate head requires a new manifest.
 - Before spawning, `pg-spawnd serve` runs on every host (socket `$XDG_RUNTIME_DIR/plangraph/spawnd.sock`,
   PYTHONPATH at the checkout's `src`); without it every review ends `weak_verdict`.
 - Batch mode follows `skills/unattended-orchestration/cards/batch.md` (R-batch-01..21: packages of 5 to 20
