@@ -146,6 +146,8 @@ existing PR replan or PR-less return job.
 Native submit and fleet writers use the same host run and Keeper lane checks.
 The Claude launcher holds the spawner state lock through run-record publication
 on the execution host. `--dry-run` checks ownership without taking a reservation.
+On WSL, the local launcher resolves the isolated uv environment before reserving
+the run. An invalid environment aborts before a starting record is written.
 The watchdog recovers the saved ownership when respawning a session.
 Keeper-backed lane admission reads `show.work_exists.lanes` for each admitted key. A
 Keeper lane held outside this checkout is a collision. The launch repository's

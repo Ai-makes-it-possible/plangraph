@@ -248,7 +248,8 @@ pub(super) fn local(
         return Ok(0);
     }
     // Resolved before the durable "starting" row and the registration: a bad setting must fail the launch cleanly.
-    let (target_env, pin) = match cargo_env::launch_env(&paths.home, &std::env::current_dir()?) {
+    let (mut target_env, pin) = match cargo_env::launch_env(&paths.home, &std::env::current_dir()?)
+    {
         Ok(env) => env,
         Err(error) => {
             log("refused", None);
@@ -256,6 +257,15 @@ pub(super) fn local(
             return Ok(2);
         }
     };
+    match crate::uv_guard::project_environment(Path::new(&args.cwd), &paths.home) {
+        Ok(Some(env)) => target_env.push((crate::uv_guard::PROJECT_ENV, env.into_os_string())),
+        Ok(None) => {}
+        Err(error) => {
+            log("refused", None);
+            eprintln!("fleet-launch: {error}");
+            return Ok(2);
+        }
+    }
     let _lease = cargo_env::lease(pin.as_ref())?;
     let reservation = match external_run::reserve(&spawner_state, &admitted, args) {
         Ok(reservation) => reservation,

@@ -186,3 +186,11 @@ registered non-inventory host carrying the admitted repository.
 
 Require this verified host evidence at the integration head before offering it
 for landing. Lane fast-check receipts and hosted CI reports cannot satisfy it.
+
+## Consecutive silent reviews
+
+Automatic Rust review routing omits a leg after three consecutive terminal
+reviews without a verdict. It counts each durable local run ID once and resets the streak on a completed
+review. The three outcomes must occur within 24 hours of one another, and
+suppression lasts 24 hours from the latest silent outcome.
+An omitted leg has a `no_verdict_leg` entry in `skipped`, with its expiry.

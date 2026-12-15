@@ -167,6 +167,9 @@ directory with the approved provider's credentials and settings. Configure the
 same profile on the dispatch and target hosts. The target refuses a lab request
 when its local profile is disabled.
 
+For WSL Windows checkouts, a lab writer's uv project environment is inside its
+confined Linux home.
+
 When the destination host profile has worktree drives, `host-run` uses
 `plangraph work-root` on that host. The disposable checkout lives in the
 project's `runs` directory. Host-run uses the shared linked checkout lifecycle

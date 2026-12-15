@@ -149,3 +149,16 @@ flags and checks every available recorded setting.
 
 Plain writer briefs include `TEST_AND_BUILD_HOST` when the fleet session
 command starts or resumes a writer. The label comes from the execution host.
+
+## uv in WSL Windows checkouts
+
+The Rust fleet launcher, local seats and native writers set
+`UV_PROJECT_ENVIRONMENT` to `$HOME/.cache/uv-envs/<checkout>` for a working
+directory under `/mnt/<drive>/`. A native writer's sandbox can write to its
+resolved environment directory.
+
+Use `pg-spawnd uv-guard sync` or `pg-spawnd uv-guard run ...` to check the
+project environment before invoking uv. For a Windows checkout,
+`uv_windows_project_environment` means the environment is missing or could
+write into the Windows checkout. `uv_windows_venv_home` means the existing
+`.venv/pyvenv.cfg` could not establish a Windows interpreter home.
