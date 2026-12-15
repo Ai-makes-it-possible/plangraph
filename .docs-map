@@ -285,3 +285,5 @@ rust/worker-core/src/remote_steps_env.rs -> docs/operations/spawner-check-role.m
 rust/pg-spawnd/src/batch_writer_inputs.rs -> docs/operations/spawner-prompt-rules.md
 rust/pg-spawnd/src/gitconfig_guard_turn.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_gitconfig_tests.rs -> docs/native-codex-writer.md
+rust/plangraph-cli/src/spec/** -> docs/spec-tools.md
+rust/plangraph-cli/tests/spec_tools.rs -> docs/spec-tools.md
