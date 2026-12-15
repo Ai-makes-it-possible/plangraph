@@ -279,6 +279,7 @@ fn a_session_that_was_active_again_during_the_snapshot_is_not_stopped() {
     assert!(h.runs.is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn what_a_stop_writes_is_readable_by_its_owner_only_whatever_the_umask() {
     use std::os::unix::fs::PermissionsExt;
