@@ -1,5 +1,50 @@
 use super::*;
 
+/// Parallel admission applies the same writer receipt rule as the periodic train builder.
+#[test]
+fn parallel_admission_drops_an_unusable_writer_receipt_independently() {
+    let mut fixture = Fixture::new();
+    let source = fixture.add("source", &[1, 2], Ci::Running);
+    fixture.request.trains.clear();
+    let home = fixture.data.path();
+    let ready = home.join("ready.json");
+    let entries: Vec<_> = source.parts.iter().map(PartIn::from).collect();
+    std::fs::write(&ready, serde_json::to_vec(&entries).unwrap()).unwrap();
+    fixture.request.admission = Some(Capacity {
+        ready,
+        free_hosts: 2,
+        free_runners: 2,
+        publish: false,
+    });
+    for part in &entries {
+        let id = format!("run-writer{}", part.pr);
+        let writer = home.join(".local/state/plangraph/runs").join(&id);
+        std::fs::create_dir_all(&writer).unwrap();
+        let status = if part.pr == 1 { "failed" } else { "passed" };
+        let record = json!({
+            "run_id": id, "run_kind": "native-codex", "repo": fixture.fx.path(),
+            "admitted_base_sha": fixture.main.tip, "final_head": part.head,
+            "reviews": [{"head": part.head, "verdict": "ACCEPT",
+                "head_acceptance": {"head": part.head, "seat_runs": [part.receipt.run_id],
+                    "fast_checks": {"head": part.head, "status": status}}}],
+        });
+        std::fs::write(writer.join("record.json"), record.to_string()).unwrap();
+    }
+    fixture.request.batches =
+        crate::land::own_replay::native_batches(home, fixture.fx.path()).unwrap();
+    let output = fixture.run();
+    assert_eq!(output["action"], "test_parallel");
+    let candidates = output["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 1);
+    let manifest: Manifest = cli::read(candidates[0]["manifest"].as_str().unwrap()).unwrap();
+    assert_eq!(manifest.parts.len(), 1);
+    assert_eq!(manifest.parts[0].pr, 2);
+    assert_eq!(
+        manifest.parts[0].receipt.writer_run_id.as_deref(),
+        Some("run-writer2")
+    );
+}
+
 /// A replay range needs a green writer receipt on the same head as its accepted review.
 #[test]
 fn native_batches_require_exact_passing_writer_checks() {
@@ -22,7 +67,9 @@ fn native_batches_require_exact_passing_writer_checks() {
             "reviews": [review],
         });
         std::fs::write(writer.join("record.json"), record.to_string()).unwrap();
-        crate::land::own_replay::native_batches(home, fixture.fx.path()).unwrap()
+        crate::land::own_replay::native_batches(home, fixture.fx.path())
+            .unwrap()
+            .accepted
     };
     assert!(save(&review).is_empty(), "missing checks must refuse");
     review["head_acceptance"]["fast_checks"] = json!({"head": "b".repeat(40), "status": "passed"});

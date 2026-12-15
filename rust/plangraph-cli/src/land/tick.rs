@@ -213,7 +213,15 @@ fn tick(
     main: &Answer,
     forge: &mut impl LandingForge,
 ) -> Result<Vec<String>, String> {
-    tick_mode(repo, config, journal, main, forge, &BTreeMap::new(), false)
+    tick_mode(
+        repo,
+        config,
+        journal,
+        main,
+        forge,
+        &Default::default(),
+        false,
+    )
 }
 
 /// Replay counted native ranges without consuming a CI slot when only updating beta.
@@ -223,7 +231,7 @@ fn tick_mode(
     journal: &Path,
     main: &Answer,
     forge: &mut impl LandingForge,
-    batches: &BTreeMap<String, super::own_replay::NativeBatch>,
+    batches: &super::own_replay::NativeBatches,
     beta_only: bool,
 ) -> Result<Vec<String>, String> {
     if main.state != State::Green {
@@ -276,14 +284,13 @@ fn tick_mode(
                 accepted.push(entry);
             }
         }
-        if beta_only || super::own_replay::is_native(batches, accepted.iter().map(|row| &row.part))
-        {
+        if beta_only || batches.is_native(accepted.iter().map(|row| &row.part)) {
             if !beta_only && pulls.len() >= 2 {
                 return Ok(vec![
                     r#"{"tick":"wait","reason":"two_trains_active"}"#.into()
                 ]);
             }
-            accepted.retain_mut(|row| super::own_replay::bind_part(batches, &mut row.part));
+            accepted.retain_mut(|row| batches.bind_part(&mut row.part));
             let eligible = accepted
                 .iter()
                 .map(|row| row.part.clone())

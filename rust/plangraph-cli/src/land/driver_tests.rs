@@ -53,7 +53,7 @@ impl Fixture {
             snapshot_position: 1,
             attributes: String::new(),
             protected: Vec::new(),
-            batches: BTreeMap::new(),
+            batches: Default::default(),
         };
         g(
             fx.path(),
