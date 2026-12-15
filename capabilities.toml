@@ -10,6 +10,9 @@ documentation = "docs/ci-gate.md#keeper-key-membership"
 ["native Codex review admission deadline"]
 documentation = "docs/native-codex-writer.md#review-admission-deadline"
 
+["native Codex pre-review lint plan"]
+documentation = "docs/native-codex-writer.md#writer-lifecycle"
+
 ["pg-spawnd resume"]
 documentation = "docs/native-codex-writer.md#resume-a-fix-round"
 
