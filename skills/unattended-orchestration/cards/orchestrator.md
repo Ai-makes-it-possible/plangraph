@@ -7,6 +7,8 @@ R-orch-02: Brief each cheap worker with one file, an exact spec, and file:line a
 R-orch-04: Feed isolated workers inline or by an absolute read-only path. (why: a clone cannot read outside itself; source: work/L1-routing/Q1doc.out)
 R-orch-06: Relaunch, never resume, a no-change child; verify worktree/WIP scope; run the old suite before new tests. (why: wrong tree; unrun WIP adds defects; source: common.md, REDACTFIX2.out)
 R-orch-10: Give privileged, installer or state-mutating changes a Sonnet final regardless of cheap verdict. (why: a shallow first pass misses setup defects; source: agysb 8b36913, inbox 23:31:09Z)
+R-orch-11: State the expected agent and run counts before starting multi-hour orchestration. (why: the operator needs the expected cost; source: D-7024)
+R-orch-12: Surface all queued operator questions when the operator is present. (why: one visit can clear several decisions; source: D-7024)
 
 ## L1 rules
 

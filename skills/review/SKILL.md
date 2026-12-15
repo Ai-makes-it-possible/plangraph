@@ -101,10 +101,10 @@ not check.
 
 ### Later rounds
 
-Round 1 reviews the whole range BASE..HEAD. A later round (your session is resumed, or
-the prompt lists the earlier findings with the writer's answers) reviews what changed
-since the head you reviewed before, and whether each earlier HIGH or MED finding is
-fixed or validly refuted. Do not reopen a refuted finding without new evidence.
+Use one routed review seat per batch, size the brief to the diff, and skip agent-tool review while the route serves.
+Review BASE..HEAD in round 1. Resume the seat once per fix round to review the delta and verify each earlier
+HIGH or MED fix or refutation. If resume is unavailable, use the prompt's earlier findings and writer responses.
+Reopen a refuted finding only with new evidence.
 
 New findings in a later round, one rule: on a hunk changed since the previously reviewed
 head, any severity; on code unchanged since you first reviewed it, only a HIGH with a

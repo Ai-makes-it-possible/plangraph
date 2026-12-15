@@ -151,6 +151,15 @@ pub(crate) fn class_instructions(reviewed: &str) -> String {
     format!("For each HIGH or MED finding in review order, write one line in the writer status file before returning: CLASS {reviewed}/N | class of defect | searched: file and symbol list | none or N more fixed. Number the findings from 1; include class searches for refutations.")
 }
 
+/// Give resumed and replacement turns the class-search instructions for the pending receipt.
+pub(super) fn fix_class_prompt(record: &Value, prompt: &str) -> Option<String> {
+    let fix = &record["writer_fix_round"];
+    let reviewed = fix["reviewed_head"].as_str()?;
+    let count = fix["class_findings"].as_u64().unwrap_or_default();
+    (fix["status"] == "running" && count > 0)
+        .then(|| format!("{}\n\n{prompt}", class_instructions(reviewed)))
+}
+
 /// Build the native batch-step fix prompt with the same evidence format as the session driver.
 #[cfg(target_os = "linux")]
 pub(crate) fn fix_prompt(reviewed: &str, text: &str) -> String {
@@ -233,18 +242,25 @@ pub(super) fn resume_review_fix(
 ) -> Result<(), (i32, String)> {
     verify_round_head(driver, record, session, reviewed)?;
     begin_fix_round(record, session, reviewed);
-    let instructions = record["writer_fix_round"]["class_findings"]
-        .as_u64()
-        .filter(|&count| count > 0)
-        .map(|_| format!("{}\n\n{prompt}", class_instructions(reviewed)));
+    let instructions = fix_class_prompt(record, prompt);
     super::resume(
         driver,
         record,
         session,
         instructions.as_deref().unwrap_or(prompt),
     )?;
+    release_fix_round(driver, record, session)
+}
+
+/// Release the fix receipt after a successful turn leaves a clean output head.
+pub(super) fn release_fix_round(
+    driver: &mut impl Driver,
+    record: &mut Value,
+    session: &str,
+) -> Result<(), (i32, String)> {
     let head = driver.head().map_err(|e| (7, e))?;
     verify_round_head(driver, record, session, &head)?;
+    record["writer_fix_round"]["session_id"] = json!(session);
     complete_fix_round(record, &head).map_err(|reason| (7, reason))?;
     driver.save(record).map_err(|e| (6, e))
 }

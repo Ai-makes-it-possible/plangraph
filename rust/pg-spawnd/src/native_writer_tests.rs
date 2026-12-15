@@ -672,25 +672,48 @@ fn batch_driver_retries_weak_or_other_head_reviews_then_blocks() {
         .unwrap()
         .starts_with("weak_verdict"));
 }
+/// Keep the open findings, class-search contract and round count across a crash.
 #[test]
 fn batch_driver_relaunch_keeps_open_findings_and_round_counts() {
-    // Writer crashes during the fix turn after one REQUEST_CHANGES round.
+    let temp = tempfile::tempdir().unwrap();
+    let status = temp.path().join("status.txt");
     let mut driver = Fake {
         verdicts: vec![("REQUEST_CHANGES", 2)],
+        head_script: vec!["base", "reviewed", "reviewed", "fixed"],
+        statuses: vec![
+            "",
+            "",
+            "CLASS reviewed/1 | fixture | searched: a.rs | none\nCLASS reviewed/2 | fixture | searched: a.rs | none\n",
+        ],
         ..fake()
     };
     let record = {
-        let mut wrapped = CrashOnSecond { inner: &mut driver };
-        run(&mut wrapped, json!({}), "brief")
+        let mut wrapped = CrashOnSecond {
+            inner: &mut driver,
+            dirty_after_crash: false,
+        };
+        run(
+            &mut wrapped,
+            json!({"writer_status_path": status}),
+            "---\nname: batch-writer\n---\n",
+        )
     };
     assert_eq!(record["exit_code"], 0);
     assert_eq!(driver.calls, vec![None, Some("same-session".into()), None]);
     assert!(driver.prompts[2].contains("Open findings of the last review"));
     assert!(driver.prompts[2].contains("HIGH a.rs:1 - finding"));
+    assert!(driver.prompts[2].contains("CLASS reviewed/N"));
     assert_eq!(record["round_counts"], json!([2]));
     assert_eq!(record["manifest"]["try_count"], 2);
     assert_eq!(record["writer_fix_round"]["status"], "completed");
     assert_eq!(record["writer_fix_round"]["head"], record["final_head"]);
+    assert_eq!(record["writer_fix_round"]["head"], "fixed");
+    assert_eq!(
+        record["writer_fix_round"]["session_id"],
+        "replacement-session"
+    );
+    assert_eq!(driver.pushed, ["fixed"]);
+    assert_eq!(driver.alpha_heads, ["fixed"]);
 }
 #[path = "native_writer_crash_fixture.rs"]
 mod crash_fixture;
