@@ -64,3 +64,13 @@ from `rust/` and put the binary on the pilot host's PATH. The
 
 Setup reports `REFUSE setup-repo publishing the allowlist requires hard links` when the filesystem cannot publish the allowlist.
 The destination parent must also support nonblocking directory locks.
+
+
+## Keeper oversight timer
+
+On Linux, `plangraph setup apply --component plangraph-oversight-check` installs
+the user service and timer, enables the timer, and starts the service to verify
+the installed release. The service runs `plangraph oversight-check` every half
+hour. The independent `pg-oversight.timer` checks whether that timer is enabled
+and whether the service succeeded. The watcher delivers urgent findings to
+`routing` and `attended-impl` through the fleet inbox.

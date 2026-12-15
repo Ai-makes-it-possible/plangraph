@@ -292,3 +292,13 @@ hosts = ["keeper"]
 dedup = "keeper.health:<host>:<kind>"
 to = ["overseer"]
 limit = 2
+
+[[check]]
+id = "oversight.unit"
+signal = "keeper oversight timer disabled or late, or its service failed"
+algorithm = "threshold"
+period = 300
+hosts = ["keeper"]
+dedup = "oversight.unit:<subject>:<host>"
+to = ["attended-impl", "routing"]
+limit = 1

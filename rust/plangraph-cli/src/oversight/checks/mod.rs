@@ -63,6 +63,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     "quota.runway",
     "keeper.health",
     "oversight.stale",
+    "oversight.unit",
     friction::ID,
     ready::ID,
     cargo_queue::ID,
@@ -120,6 +121,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         "session.silent" | "session.expected" | "session.ctx" => sessions::evaluate(ctx),
         "bus.unanswered" | "bus.spool" => bus::evaluate(ctx),
         "ci.main-red" | "integration.unproven" => repo::evaluate(ctx),
+        "oversight.unit" => units::oversight_health(ctx),
         "oversight.stale" => Ok(stale(ctx.heartbeat_age)),
         id => Err(format!("{id} has no evaluator")),
     }

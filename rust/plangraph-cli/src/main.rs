@@ -261,6 +261,9 @@ fn run() -> i32 {
     if args.first().is_some_and(|s| s == "baseline") {
         return plangraph_cli::baseline::run(&effective, &args[1..]);
     }
+    if matches!(args.as_slice(), [verb] if verb == "oversight-check") {
+        return plangraph_cli::oversight::run(&home, &effective, &["run".into(), "--due".into()]);
+    }
     if args.first().is_some_and(|s| s == "oversight") {
         return plangraph_cli::oversight::run(&home, &effective, &args[1..]);
     }

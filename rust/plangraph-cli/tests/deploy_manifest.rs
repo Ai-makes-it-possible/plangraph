@@ -247,7 +247,7 @@ fn deploy_manifest_stall_watchdog_without_its_installer_fails_the_installer_chec
     );
 }
 
-/// A failure in the new observer leaves the Keeper's scheduled check running.
+/// The scheduled check executes the installed observer directly and reports its exit status.
 #[test]
 fn oversight_service_continues_to_keeper_after_an_observer_failure() {
     let unit =
@@ -258,7 +258,9 @@ fn oversight_service_continues_to_keeper_after_an_observer_failure() {
         .filter_map(|line| line.strip_prefix("ExecStart="));
     assert_eq!(
         commands.next(),
-        Some("-%h/.local/bin/plangraph oversight run --due")
+        Some("%h/.local/bin/plangraph oversight-check")
     );
-    assert!(commands.next().unwrap().contains("plangraph.keeper.cli"));
+    assert!(commands.next().is_none());
+    assert!(!unit.contains("WorkingDirectory="));
+    assert!(!unit.contains("PYTHONPATH"));
 }

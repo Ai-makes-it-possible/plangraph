@@ -118,3 +118,67 @@ fn stale_finding_checks_prior_heartbeat_then_clears_after_recovery() {
     assert_eq!(stale.id, missing.id);
     assert_eq!(stale.evidence["age_seconds"], 181);
 }
+
+/// The independent timer watcher sends each oversight fault to both fleet roles once.
+#[test]
+fn oversight_unit_faults_reach_routing_and_attended_session() {
+    let state = tempfile::tempdir().unwrap();
+    let store = Store::new(state.path());
+    let mut config = Config::parse(BUILTIN).unwrap();
+    config.check.retain(|row| row.id == "oversight.unit");
+    let mut probe = FakeProbe::default();
+    for (suffix, properties) in [
+        ("timer", "UnitFileState=disabled\nActiveState=inactive\n"),
+        (
+            "service",
+            "Result=exit-code\nExecMainStatus=200\nActiveState=failed\n",
+        ),
+    ] {
+        probe.commands.insert(
+            format!("systemctl --user show plangraph-oversight-check.{suffix} --property=Result,ExecMainStatus,ActiveState,LastTriggerUSec,UnitFileState,LoadState"),
+            (0, properties.into()),
+        );
+    }
+    let runtime = Arc::new(Runtime {
+        config,
+        env: Default::default(),
+        home: state.path().into(),
+        host: "fixture".into(),
+        roles: BTreeSet::from(["keeper".into()]),
+        probe: Arc::new(probe),
+    });
+    let run = |now| {
+        run_checks(
+            &FakeClock(now),
+            Arc::clone(&runtime),
+            &store,
+            None,
+            Duration::from_secs(30),
+        )
+        .unwrap()
+    };
+    let report = run(10_000);
+    let mut deliveries = Vec::new();
+    let failures = super::collect::notify_transitions(&report.urgent, |role, line| {
+        deliveries.push((role.to_owned(), line.to_owned()));
+        Ok(())
+    });
+    assert!(failures.is_empty());
+    for role in ["attended-impl", "routing"] {
+        let inbox = store.read().unwrap();
+        assert_eq!(inbox.list(role, 10_000).len(), 2);
+        let lines: Vec<_> = deliveries
+            .iter()
+            .filter(|(to, _)| to == role)
+            .map(|(_, line)| line.as_str())
+            .collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines
+            .iter()
+            .any(|line| line.contains("plangraph-oversight-check.timer")));
+        assert!(lines
+            .iter()
+            .any(|line| line.contains("plangraph-oversight-check.service")));
+    }
+    assert!(run(10_360).urgent.is_empty());
+}

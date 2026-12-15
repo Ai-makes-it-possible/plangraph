@@ -267,7 +267,7 @@ first_run = "systemctl --user start pg-oversight.service updates the oversight h
 name = "plangraph-oversight-check"
 files = ["plangraph-oversight-check.service", "plangraph-oversight-check.timer"]
 hosts = ["keeper"]
-first_run = "systemctl --user start plangraph-oversight-check.service exits 0 and journals the digest check"
+first_run = "systemctl --user start plangraph-oversight-check.service runs the installed plangraph and journals its oversight summary"
 
 [[unit]]
 name = "plangraph-quota-alarms"
