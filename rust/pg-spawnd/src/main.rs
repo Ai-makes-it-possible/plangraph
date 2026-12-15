@@ -37,6 +37,7 @@ mod land_go_tests;
 mod lane_admit;
 mod late_review;
 mod launch;
+mod launch_admission;
 mod leg_ref;
 mod lifecycle_cli;
 mod manage_key_alert;

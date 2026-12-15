@@ -32,6 +32,7 @@ pub struct Registry {
     pub claimed: BTreeMap<String, Vec<String>>,
     pub started: Vec<Vec<String>>,
     pub status_paths: Vec<(String, String)>,
+    pub review_dirs: Vec<String>,
     pub released: Vec<String>,
     /// The epoch the keeper issued for each claim, and each release as (key, epoch).
     pub epochs: BTreeMap<String, u64>,
@@ -173,6 +174,9 @@ impl Launch for Host {
                 payload["run"]["status_file"].as_str().unwrap().into(),
             ));
         }
+        registry
+            .review_dirs
+            .push(card["review_dir"].as_str().unwrap_or_default().into());
         registry.started.push(keys);
         Ok(json!({"run_id":"run-1","status":if self.queued {"queued"} else {"running"}}))
     }

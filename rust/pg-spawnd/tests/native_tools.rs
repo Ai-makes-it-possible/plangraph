@@ -37,6 +37,9 @@ fn native_spawn_refuses_each_missing_tool_before_record_creation() {
             .env("HOME", &dir)
             .env_remove("NVM_DIR")
             .env("NATIVE_BINARY", env!("CARGO_BIN_EXE_pg-spawnd"))
+            .env("PLANGRAPH_SPAWN_ITEM", "demo:TOOLS")
+            .env_remove("PG_URL")
+            .env_remove("PG_TOKEN_FILE")
             .env("MISSING", missing)
             .args(["-c", r#"
 import asyncio, os
@@ -124,6 +127,9 @@ fn native_spawn_refuses_a_failed_sandbox_probe_before_worktree_creation() {
         .env("HOME", tmp.path())
         .env("PATH", &bin)
         .env("NATIVE_BINARY", env!("CARGO_BIN_EXE_pg-spawnd"))
+            .env("PLANGRAPH_SPAWN_ITEM", "demo:TOOLS")
+            .env_remove("PG_URL")
+            .env_remove("PG_TOKEN_FILE")
         .args(["-c", r#"
 import asyncio, os
 from pathlib import Path

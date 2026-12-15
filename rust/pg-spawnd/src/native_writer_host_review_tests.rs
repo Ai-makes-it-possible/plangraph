@@ -162,6 +162,40 @@ pub(super) fn assert_item_trailers_bound_to_brief(
         .to_string();
     assert!(refused.contains("native-request.json changed") && refused.contains("typed steer"));
     assert!(!host.stamped(&wrong));
+
+    fs::write(&request, "{}").unwrap();
+    writer["lane_admitted"] = json!(true);
+    writer["item_keys"] = json!([
+        "plangraph:ASSIGNED",
+        "plangraph:HOST-TEST-ITEM",
+        "plangraph:CARD",
+        "plangraph:UNASSIGNED"
+    ]);
+    fs::write(&host.record_path, writer.to_string()).unwrap();
+    host.brief
+        .push_str("\n### plangraph:BODY | Item body heading\n");
+    git(&[
+        "commit",
+        "--allow-empty",
+        "-m",
+        "card-only item\n\nPlan-Item: plangraph:CARD",
+    ]);
+    let card = git(&["rev-parse", "HEAD"]);
+    host.fast_checks_with_scrub(&card, None).unwrap();
+    assert!(host.stamped(&card));
+
+    git(&[
+        "commit",
+        "--allow-empty",
+        "-m",
+        "body heading\n\nPlan-Item: plangraph:BODY",
+    ]);
+    let body = git(&["rev-parse", "HEAD"]);
+    let refused = host.fast_checks_with_scrub(&body, None).unwrap_err();
+    assert!(refused
+        .to_string()
+        .contains("Plan-Item outside writer brief: plangraph:BODY"));
+    assert!(!host.stamped(&body));
 }
 
 #[test]

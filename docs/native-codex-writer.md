@@ -22,6 +22,14 @@ The native worker snapshots repository Git configuration around each writer
 turn. A change ends the run with `GATEFAIL git config` and records the previous
 and current `core.hooksPath` values before head admission.
 
+## Launch admission
+
+Native launches require at least one assigned key. Use a separate `Plan item: project:KEY`
+line for each item in a plain brief. The launch also accepts `Item key:` and keyed level-two
+or level-three headings. Card keys count as assigned keys and appear in the writer brief.
+An unassigned item label is refused before launch. Each live writer holds its review
+directory exclusively, independently of its assigned keys.
+
 ## Host preflight
 
 Before a new Codex session, the target checks the client version and the
