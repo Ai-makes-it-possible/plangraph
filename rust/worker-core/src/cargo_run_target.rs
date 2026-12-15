@@ -4,10 +4,10 @@
 //! finds its target again by its id. The target goes with the run: removed when the run
 //! completes, swept when the run is long dead, never while a lock on it is held.
 use crate::{
-    cargo_cache::try_exclusive_lease,
+    cargo_cache::{try_exclusive_lease, try_shared_lease},
     cargo_pool::{self, SlotLease},
-    cargo_pool_trim::{pool_slot_size, remove_guarded_if, slot_entry, slot_size},
-    disk_hygiene::Report,
+    cargo_pool_trim::{remove_guarded_if, slot_entry, slot_size},
+    disk_hygiene::{scan_children_until, Report},
 };
 use std::{
     ffi::OsStr,
@@ -31,6 +31,8 @@ const STAMP: &str = ".pg-run-used";
 const MISSING_GRACE: Duration = Duration::from_secs(3600);
 /// A target of a terminal run (failed, stopped: resumable) is swept after this idle time.
 const TERMINAL_GRACE: Duration = Duration::from_secs(24 * 3600);
+/// Limit the logical artifact bytes replicated by any single seed.
+const MAX_SEED_BYTES: u64 = 4 << 30;
 
 /// The target directory of `run_id`: the id itself when it already starts with `run-`.
 pub fn run_target_path(primary: &Path, run_id: &str) -> io::Result<PathBuf> {
@@ -144,7 +146,8 @@ fn hold_cargo_locks(_: &Path) -> Option<Vec<crate::cargo_cache::ExclusiveLease>>
 }
 
 /// Copy the compiled dependencies of an idle slot to `dir` and publish them by one rename.
-/// A slot whose lease or cargo locks are held is skipped, and none idle means a cold start.
+/// The primary is pinned with a shared lease so a concurrent spawn can still take its lease.
+/// Cargo's own output locks exclude builds while the snapshot is measured and copied.
 fn seed(primary: &Path, dir: &Path, budget: u64) -> bool {
     let mut sources: Vec<(SystemTime, PathBuf)> = cargo_pool::existing_pool_slots(primary)
         .into_iter()
@@ -159,13 +162,26 @@ fn seed(primary: &Path, dir: &Path, budget: u64) -> bool {
         return false;
     };
     for (_, source) in sources {
-        let Ok(Some(_lease)) = try_exclusive_lease(&source) else {
+        let lease = if source == primary {
+            try_shared_lease(&source)
+        } else {
+            try_exclusive_lease(&source)
+        };
+        let Ok(Some(_lease)) = lease else {
             continue;
         };
         let Some(_cargo_locks) = hold_cargo_locks(&source) else {
             continue;
         };
-        if pool_slot_size(&source).map_or(true, |bytes| bytes > budget) {
+        let mut left = budget.min(MAX_SEED_BYTES);
+        let mut within_budget = |bytes: u64| {
+            let Some(remaining) = left.checked_sub(bytes) else {
+                return false;
+            };
+            left = remaining;
+            true
+        };
+        if scan_children_until(&source, &mut within_budget, slot_entry).is_err() {
             continue;
         }
         let Ok(entries) = seed_entries(&source) else {

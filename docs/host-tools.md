@@ -121,6 +121,10 @@ An unreadable or malformed local record stops cleanup.
 Per-run Cargo targets inside a pool participate in the existing idle sweep.
 A live run, a lease, readable process references or a young target keeps the
 target. The pool's warm slots keep their existing capacity policy.
+Seeding a run from the primary Cargo target uses a shared lease, so concurrent
+launches can acquire their leases. Cargo's own locks still exclude a running
+build from the copy. A seed may copy at most 4 GiB of logical file contents and
+must also fit the available space above the writer's start floor.
 
 ### Project protection and removal journal
 

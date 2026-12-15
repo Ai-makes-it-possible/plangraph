@@ -1,0 +1,1 @@
+- Native writer Cargo seeds share the primary target lease with spawn admission and skip copies whose contents exceed the seed budget.
