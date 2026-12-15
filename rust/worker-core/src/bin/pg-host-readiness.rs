@@ -1,9 +1,29 @@
 use pg_worker_core::{
     cargo_build_target,
+    disk_runtime::{disk_space, DiskSpace},
     host_profile::HostProfile,
     host_readiness::{self, Native, Record, Report, WRITER_SANDBOX},
     hosts::HostRegistry,
 };
+
+const RELEASE_SCRATCH_MIN_BYTES: u64 = 10 * (1 << 30);
+
+/// Reserve a minimum of free space for release-install and build scratch.
+fn scratch_capacity(
+    root: &Path,
+    measure: impl FnOnce(&Path) -> io::Result<DiskSpace>,
+) -> Result<(), String> {
+    let space = measure(root).map_err(|error| format!("tmp_low: {}: {error}", root.display()))?;
+    if space.meets_floor(RELEASE_SCRATCH_MIN_BYTES, 0) {
+        return Ok(());
+    }
+    Err(format!(
+        "tmp_low: {} has {} bytes free; release scratch needs {} bytes",
+        root.display(),
+        space.free,
+        RELEASE_SCRATCH_MIN_BYTES
+    ))
+}
 use std::{
     env, io,
     path::{Path, PathBuf},
@@ -83,7 +103,8 @@ fn run() -> io::Result<bool> {
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
         .map(|config| config.join("plangraph/codex-hook-allowlist.json"));
-    let settings = build.as_ref().map_err(ToString::to_string).and_then(|_| {
+    let settings = scratch_capacity(&scratch_root, disk_space).and_then(|()| {
+        build.as_ref().map_err(ToString::to_string)?;
         host_readiness::settings_with_hook_allowlist(
             &home,
             &project,
@@ -179,4 +200,31 @@ fn main() -> std::process::ExitCode {
         }
     }
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pg_worker_core::disk_runtime::DiskSpace;
+
+    /// Readiness reports insufficient bytes on the scratch filesystem.
+    #[test]
+    fn readiness_reports_tmp_low_below_the_release_floor() {
+        let root = Path::new("fixture-scratch");
+        let gib = 1_u64 << 30;
+        for (free, expected) in [(9 * gib, true), (10 * gib, false)] {
+            let check = scratch_capacity(root, |path| {
+                assert_eq!(path, root);
+                Ok(DiskSpace {
+                    free,
+                    total: 16 * gib,
+                })
+            });
+            assert_eq!(check.is_err(), expected);
+            if let Err(error) = check {
+                assert!(error.starts_with("tmp_low:"), "{error}");
+                assert!(error.contains(&free.to_string()), "{error}");
+            }
+        }
+    }
 }

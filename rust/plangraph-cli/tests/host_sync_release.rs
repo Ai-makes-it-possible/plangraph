@@ -175,7 +175,10 @@ done
     };
     stale();
     let output = run(&[]);
-    assert!(output.status.success(), "{output:?}");
+    assert!(
+        output.status.success(),
+        "Disk quota exceeded indicates a host scratch quota fault: {output:?}"
+    );
     assert_projections();
     assert!(bin.join("pg-spawnd").is_file());
     assert!(bin.join("pg-disk-hygiene").is_file());
