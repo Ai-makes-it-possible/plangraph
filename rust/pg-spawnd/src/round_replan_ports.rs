@@ -198,6 +198,7 @@ impl Ports for CommandPorts<'_> {
         planner::run(self, leg, input)
     }
 
+    /// Define the Keeper slice with the explicit write set consumed by feeder launch cards.
     fn define_slice(&self, slice: &Slice) -> Result<(), ToolError> {
         // A slice the keeper already knows is defined: a retry after a crash adds nothing.
         if self.show(&slice.key).is_ok() {
@@ -219,6 +220,7 @@ impl Ports for CommandPorts<'_> {
             // The parent depends on its slices, so they reach the goal through it.
             "under":slice.parent,
             "slice_parent":slice.parent,
+            "files":slice.files,
             "done_criteria":format!("Slice of {}: {} changed lines in {} files; every finding below fixed",
                 slice.parent, slice.lines, slice.files.len()),
             "evidence_kinds":["any"],

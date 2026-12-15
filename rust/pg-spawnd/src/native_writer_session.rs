@@ -15,22 +15,26 @@ fn follow_up_has_scope(brief: &str) -> bool {
     let mut batch = false;
     let mut review_only = false;
     let mut lines = brief.lines().map(str::trim_end);
-    let has_item_section = lines.by_ref().any(|line| {
+    let item_heading = lines.by_ref().find_map(|line| {
         batch |= matches!(line, "# Batch writer" | "# Batch writer brief");
         review_only |= line == "Scope: review-only";
-        matches!(line, "# Items" | "# Item map" | "# Work items")
+        let (marker, title) = line.split_once(' ')?;
+        (matches!(marker, "#" | "##") && matches!(title, "Items" | "Item map" | "Work items"))
+            .then_some(marker)
     });
     if review_only {
         return true;
     }
-    if has_item_section {
+    if let Some(marker) = item_heading {
         let assignment = lines
-            .take_while(|line| !line.starts_with("# "))
+            .take_while(|line| {
+                !(line.starts_with("# ") || marker == "##" && line.starts_with("## "))
+            })
             .collect::<Vec<_>>()
             .join("\n");
         return !super::context::item_keys(&assignment).is_empty();
     }
-    if batch {
+    if batch || pg_spawnd::role_header::skill_name(brief) == "batch-writer" {
         return !super::context::item_keys(brief).is_empty();
     }
     !brief.trim().is_empty()
@@ -253,6 +257,35 @@ mod tests {
     use super::*;
     use crate::native_writer_host::sandbox_tests::fixture_host;
     use serde_json::json;
+    /// A fix launch retains the admitted item map and rejects an explicitly empty one.
+    #[test]
+    fn follow_up_preserves_the_original_item_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut host, _, _) = fixture_host(&dir);
+        host.brief =
+            "# Batch writer brief\r\n# Items\r\n\r\n# Run values\r\nNAME: fixture\r\n".into();
+        assert!(follow_up_payload(&host, dir.path(), Some("session"), "fix").is_err());
+        host.brief = "## Work items\n\n## Notes\n### p:UNASSIGNED\n".into();
+        assert!(follow_up_payload(&host, dir.path(), Some("session"), "fix").is_err());
+
+        for brief in [
+            "# Batch writer brief\r\n# Items\r\n### p:CLAIMED | Assigned work\r\nWhy: keep this exact text.  \r\n# Run values\r\nNAME: fixture\r\n",
+            "# Batch writer brief\nScope: review-only\n# Items\n\n# Run values\nNAME: fixture\n",
+            "## Work items\n### p:CLAIMED\n\n## Notes\n",
+        ] {
+            host.brief = brief.into();
+            let payload = follow_up_payload(&host, dir.path(), Some("session"), "fix").unwrap();
+            let path: std::path::PathBuf = serde_json::from_str(
+                payload.strip_prefix("Read follow-up brief at ").unwrap().trim_end(),
+            ).unwrap();
+            let saved = fs::read_to_string(path).unwrap();
+            assert_eq!(
+                saved.split_once("\n\n# Follow-up\n\n").unwrap().0,
+                brief,
+                "the receipt retains the whole original brief, including line endings"
+            );
+        }
+    }
 
     /// A fix turn retains the dispatched item text and refuses an empty assignment.
     #[test]

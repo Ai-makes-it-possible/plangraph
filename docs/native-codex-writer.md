@@ -132,9 +132,10 @@ run records `sandbox_unavailable` and the review records why no tests ran.
 A different `HEAD:` or weak ACCEPT is `no_verdict`, retried twice before the run
 ends BLOCKED with exit 4. The review text is kept in `review_dir` as
 `<head8>-<n>-<run-id>.txt`.
-REQUEST_CHANGES resumes the session with a pointer to a private receipt in the run directory.
+REQUEST_CHANGES resumes the same session with a pointer to a private receipt in the run directory.
 It preserves the original brief byte for byte before the follow-up instructions and review text.
-An item section needs an assigned key unless the brief declares `Scope: review-only` before it.
+An Items, Item map or Work items section at either of the first two heading levels needs an
+assigned key unless the brief declares `Scope: review-only` before it.
 Later rounds review the delta from the previous head when it is an ancestor. If that delta would
 omit a previously accepted head recorded after final gates, the worker uses the
 full destination-based range unless the destination already contains that head. After a rebase they

@@ -21,11 +21,11 @@ pub(crate) use review_record::{record_head_acceptance, record_review};
 mod stage;
 #[path = "native_writer_timing.rs"]
 mod timing;
-#[cfg(target_os = "linux")]
-pub(crate) use timing::execute_turn as batch_turn;
 use timing::resume_review_fix;
 pub(crate) use timing::writer_slice_keys;
 pub(super) use timing::{begin_fix_round, complete_fix_round, verify_round_head};
+#[cfg(target_os = "linux")]
+pub(crate) use timing::{execute_turn as batch_turn, fix_prompt};
 /// Drive the whole batch through review, affected checks and publication in one session.
 pub(crate) trait Driver {
     fn prepare(&mut self) -> Result<String, String>;

@@ -133,7 +133,7 @@ pub(super) fn writer_attempt(
             let head = driver.head().map_err(|e| (7, e))?;
             verify_round_head(driver, record, &session, &head)?;
             record["writer_fix_round"]["session_id"] = json!(session);
-            timing::complete_fix_round(record, &head);
+            timing::complete_fix_round(record, &head).map_err(|reason| (7, reason))?;
             driver.save(record).map_err(|e| (6, e))?;
         }
         session

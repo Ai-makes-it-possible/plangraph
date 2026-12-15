@@ -69,6 +69,7 @@ fn an_external_writer_cannot_bypass_the_native_round_ceiling() {
         verdicts: [20, 15, 9, 8, 7, 6, 5, 4]
             .map(|count| ("REQUEST_CHANGES", count))
             .to_vec(),
+        distinct_review_paths: true,
         round_state: Some(dir.path().into()),
         ..fake()
     };
@@ -82,4 +83,96 @@ fn an_external_writer_cannot_bypass_the_native_round_ceiling() {
         .err()
         .expect("ninth round refused");
     assert!(refusal.into_error_data().message.starts_with("round_cap:"));
+}
+
+/// Repeated HIGH files stop the lane and produce scoped slices for the feeder.
+#[test]
+fn consecutive_high_file_churn_queues_the_replan() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut driver = Fake {
+        round_state: Some(dir.path().into()),
+        ..fake()
+    };
+    let mut record = initial(dir.path(), "run-churn");
+    for (head, text) in [
+        ("a", "HIGH src/lib.rs:10 - first"),
+        ("b", "HIGH src/lib.rs:20 - second"),
+    ] {
+        assert_eq!(
+            rounds::review_stop(&mut driver, &mut record, head, text).unwrap(),
+            None
+        );
+    }
+    assert_eq!(
+        rounds::review_stop(&mut driver, &mut record, "c", "HIGH src/lib.rs:30 - third").unwrap(),
+        Some("high_file_churn")
+    );
+    assert_eq!(record["replan"], "queued");
+    let directory = dir.path().join("replans");
+    let mut jobs = std::fs::read_dir(directory).unwrap();
+    let job = jobs.next().unwrap().unwrap().path();
+    assert!(jobs.next().is_none());
+    let plan = crate::round_progress::read_json(&job).ok().unwrap();
+    assert_eq!(plan["reason"], "high_file_churn");
+    assert_eq!(plan["pr"], PR);
+    assert!(
+        plan["kind"].is_null(),
+        "a terminal replan defines its slices"
+    );
+    save_record(dir.path(), &record);
+    let ports = crate::round_replan_ports::tests::fixture::Recorder::default();
+    assert_eq!(
+        crate::round_replan_ports::pass(dir.path(), &ports)[0].1,
+        "done"
+    );
+    assert_eq!(ports.count("Spawner spawn --role orchestrate"), 1);
+    let items = ports.defined.borrow();
+    assert_eq!(items.len(), 2);
+    for (item, expected) in items.iter().zip(["a/one.rs", "a/two.rs"]) {
+        assert_eq!(item["files"], json!([expected]));
+        #[cfg(unix)]
+        {
+            use plangraph_cli::feeder::{card, pick, Policy};
+            let key = format!("p:{}", item["id"].as_str().unwrap());
+            let note = format!("files: {}", item["files"]);
+            let ready = json!({"items":[{"key":key, "state":"open", "note":note}]});
+            let policy = Policy::default();
+            let task = pick(&ready, &[], &policy).unwrap();
+            let launch = card(&task, "fixture", "reviews", &policy);
+            assert_eq!(launch["item_key"], key);
+            assert_eq!(launch["files"], json!([expected]));
+        }
+    }
+    assert_eq!(ports.count("Gh pr close"), 1);
+}
+
+/// Class reports must identify each finding on the reviewed commit exactly once.
+#[test]
+fn review_fix_refuses_a_missing_class_report_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let status = dir.path().join("status.txt");
+    let mut record = json!({
+        "writer_status_path": status,
+        "manifest":{"brief":"# Items\n### p:I\n\n# Run values"},
+        "review": {"text":"HIGH src/lib.rs:10 - first\nMED src/lib.rs:20 - second"}
+    });
+    super::begin_fix_round(&mut record, "session", "reviewed");
+    std::fs::write(
+        &status,
+        "CLASS reviewed/1 | lock lifetime | searched: src/lib.rs::open | none\n",
+    )
+    .unwrap();
+    let error = super::complete_fix_round(&mut record, "fixed").unwrap_err();
+    assert!(error.contains("reviewed/2"), "{error}");
+    assert_eq!(record["writer_fix_round"]["status"], "running");
+    std::fs::write(
+        &status,
+        concat!(
+            "CLASS reviewed/1 | lock lifetime | searched: src/lib.rs::open | none\n",
+            "CLASS reviewed/2 | lock lifetime | searched: src/lib.rs::close | none\n"
+        ),
+    )
+    .unwrap();
+    super::complete_fix_round(&mut record, "fixed").unwrap();
+    assert_eq!(record["writer_fix_round"]["status"], "completed");
 }

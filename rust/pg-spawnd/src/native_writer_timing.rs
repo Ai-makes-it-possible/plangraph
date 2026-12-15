@@ -1,5 +1,6 @@
 use super::Driver;
 use serde_json::{json, Value};
+use std::{io::Read, path::Path};
 
 /// The slice identities created by the worker, including a saved registration receipt.
 pub(crate) fn writer_slice_keys(record: &Value) -> Vec<Value> {
@@ -134,15 +135,92 @@ pub(crate) fn verify_round_head(
 /// Pin a fix receipt before the writer process starts.
 pub(crate) fn begin_fix_round(record: &mut Value, session: &str, reviewed: &str) {
     let round = record["reviews"].as_array().map_or(0, Vec::len);
+    let text = record["review"]["text"].as_str().unwrap_or_default();
+    let brief = record["manifest"]["brief"].as_str().unwrap_or_default();
+    let batch = record["batch_steps_file"].is_string()
+        || crate::role_header::skill_name(brief) == "batch-writer";
+    let class_findings = if batch { super::high_med(text) } else { 0 };
     record["writer_fix_round"] = json!({
-        "round":round, "reviewed_head":reviewed, "session_id":session, "status":"running"
+        "round":round, "reviewed_head":reviewed, "session_id":session, "status":"running",
+        "class_findings":class_findings
     });
 }
 
+/// Describe the same status format in both fix drivers, binding each response to one verdict.
+pub(crate) fn class_instructions(reviewed: &str) -> String {
+    format!("For each HIGH or MED finding in review order, write one line in the writer status file before returning: CLASS {reviewed}/N | class of defect | searched: file and symbol list | none or N more fixed. Number the findings from 1; include class searches for refutations.")
+}
+
+/// Build the native batch-step fix prompt with the same evidence format as the session driver.
+#[cfg(target_os = "linux")]
+pub(crate) fn fix_prompt(reviewed: &str, text: &str) -> String {
+    let classes = class_instructions(reviewed);
+    let findings = super::prompt_text::quote("REVIEW", text);
+    format!("Open findings for {reviewed}; fix them in this writer session:\n{classes}\n{findings}")
+}
+
+/// Read one bounded status report and require one complete declaration per finding.
+fn check_classes(path: &Path, reviewed: &str, findings: u64) -> Result<(), String> {
+    use pg_spawnd::record_file::{open_record, MAX_RECORD_BYTES};
+    let mut status = String::new();
+    open_record(path)
+        .and_then(|file| file.take(MAX_RECORD_BYTES + 1).read_to_string(&mut status))
+        .map_err(|error| format!("review fix class report for {reviewed}: {error}"))?;
+    if status.len() as u64 > MAX_RECORD_BYTES {
+        return Err("review fix class report exceeds the file size limit".into());
+    }
+    let prefix = format!("CLASS {reviewed}/");
+    let mut found = std::collections::BTreeSet::new();
+    for line in status.lines().filter_map(|row| row.strip_prefix(&prefix)) {
+        let fields: Vec<_> = line.split('|').map(str::trim).collect();
+        let [number, class, searched, result] = fields.as_slice() else {
+            return Err(format!("invalid CLASS row for {reviewed}"));
+        };
+        let number = number
+            .parse::<u64>()
+            .ok()
+            .filter(|n| (1..=findings).contains(n));
+        let outcome = *result == "none"
+            || result
+                .strip_suffix(" more fixed")
+                .and_then(|n| n.parse::<u64>().ok())
+                .is_some_and(|n| n > 0);
+        if class.is_empty()
+            || !outcome
+            || !searched
+                .strip_prefix("searched: ")
+                .is_some_and(|paths| !paths.trim().is_empty())
+            || !number.is_some_and(|n| found.insert(n))
+        {
+            return Err(format!("invalid or duplicate CLASS row for {reviewed}"));
+        }
+    }
+    if let Some(missing) = (1..=findings).find(|n| !found.contains(n)) {
+        return Err(format!(
+            "missing CLASS {reviewed}/{missing} in writer status"
+        ));
+    }
+    Ok(())
+}
+
 /// Release the exact output of a fix turn that returned with a clean worktree.
-pub(crate) fn complete_fix_round(record: &mut Value, head: &str) {
+pub(crate) fn complete_fix_round(record: &mut Value, head: &str) -> Result<(), String> {
+    let receipt = &record["writer_fix_round"];
+    if let Some(count) = receipt["class_findings"]
+        .as_u64()
+        .filter(|&count| count > 0)
+    {
+        let path = record["writer_status_path"]
+            .as_str()
+            .ok_or("review fix class report has no writer status path")?;
+        let reviewed = receipt["reviewed_head"]
+            .as_str()
+            .ok_or("fix receipt missing reviewed head")?;
+        check_classes(Path::new(path), reviewed, count)?;
+    }
     record["writer_fix_round"]["status"] = json!("completed");
     record["writer_fix_round"]["head"] = json!(head);
+    Ok(())
 }
 
 /// Bind a fix to the reviewed head and release its output only after the turn returns cleanly.
@@ -155,10 +233,19 @@ pub(super) fn resume_review_fix(
 ) -> Result<(), (i32, String)> {
     verify_round_head(driver, record, session, reviewed)?;
     begin_fix_round(record, session, reviewed);
-    super::resume(driver, record, session, prompt)?;
+    let instructions = record["writer_fix_round"]["class_findings"]
+        .as_u64()
+        .filter(|&count| count > 0)
+        .map(|_| format!("{}\n\n{prompt}", class_instructions(reviewed)));
+    super::resume(
+        driver,
+        record,
+        session,
+        instructions.as_deref().unwrap_or(prompt),
+    )?;
     let head = driver.head().map_err(|e| (7, e))?;
     verify_round_head(driver, record, session, &head)?;
-    complete_fix_round(record, &head);
+    complete_fix_round(record, &head).map_err(|reason| (7, reason))?;
     driver.save(record).map_err(|e| (6, e))
 }
 

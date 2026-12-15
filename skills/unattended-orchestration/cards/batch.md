@@ -17,7 +17,8 @@ R-batch-03: Run fast checks on the exact head before review; require its fast-ch
 R-batch-04: Start an other-family review with repository access on the exact head, fix confirmed HIGH/MED findings and repeat while progress permits.
   Native admission: `rust/pg-spawnd/src/round_progress.rs` records confirmed HIGH+MED per writer round.
   Stop rule (one owner): 3 rounds in a row that bring the count no lower than the best so far refuse the next writer with `no_progress`;
-  from round 3 on a count still above half of the round-1 count refuses with `slow_progress`; round 9 always refuses with `round_cap`.
+  from round 3 on a count still above half of the round-1 count refuses with `slow_progress`.
+  Cap the lane at 8 rounds. Round 9 always refuses with `round_cap`.
   See `docs/SPAWNER.md` for verdict-file binding and the single narrow fix exception.
   At the round cap, close the PR unmerged and have the strongest available planner group work into slices by failure area. Exclude Cargo.lock and generated files and include all open findings verbatim.
   Exception: one or two confirmed MED findings with clear fixes permit one narrow fix round. A HIGH, three or more MED, or a second miss closes and replans.
@@ -46,8 +47,8 @@ R-batch-09: Combine heads with accepted keeper-bound spawner reviews and green f
   Single-PR exceptions require the exact token in the GO row: `EXCEPTION:main-red-fix` (main red, merger's own fix),
   `EXCEPTION:only-one-ready-pr` (one PR ready and no other), or `EXCEPTION:operator-order` (operator order for that PR).
   (why: one CI and one GO replace per-PR gates; source: routing DECISIONS 3.39 D-5938, tools/merge_batch.py)
-R-batch-10: Send one GO request per batch naming its PR, full head sha, each part's keeper-bound review run and CI result. Include the rule 3.17 block.
-  Its exact format is `PLAN <keeper key> conforms=yes|no deviations=<text|none>`; `conforms=no` requires stated deviations.
+R-batch-10: Generate the batch's GO request with `tools/merge_batch.py go-req --name NAME` and send its output verbatim.
+  The command reads the pinned PR head, each part's keeper-bound review, the CI result and the saved deviations used to render the rule 3.17 PLAN block.
   Follow the plain branch and authorized hand-cut procedures in docs/landing-train.md when cutting sources.
   Gate/workflow edits (GATE_PATHS in tools/ci_commit_gate.py) require a router Gate-Edit D-id. (why: routing compares one patch per GO; source: plangraph:BATCH-PORT-GO-REQ, docs/ci-gate.md)
 R-batch-11: Record every incident or workaround in the same beat: every session, router included, sends plan-order one line `LESSON <what> <evidence>`.

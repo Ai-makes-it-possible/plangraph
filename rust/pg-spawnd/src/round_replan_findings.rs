@@ -11,55 +11,70 @@ pub(crate) fn last_round_findings(
     item: &str,
     pr: Option<&str>,
 ) -> Result<Vec<String>, ToolError> {
+    Ok(recent_review_findings(state, item, pr, 1)?
+        .pop()
+        .unwrap_or_default())
+}
+
+/// Return up to `limit` validated review rounds in chronological order.
+pub(super) fn recent_review_findings(
+    state: &Path,
+    item: &str,
+    pr: Option<&str>,
+    limit: usize,
+) -> Result<Vec<Vec<String>>, ToolError> {
     let history = crate::round_progress::round_history(state, item)?;
     let pr_value = json!(pr);
-    for record in history.iter().rev().filter(|r| r["round_pr"] == pr_value) {
-        if record["native_round"] == true {
-            if record["round_cause"] == "review_finding" {
-                return Ok(record["round_output"]
-                    .as_str()
-                    .unwrap_or("")
-                    .lines()
-                    .filter(|line| crate::pre_review::finding_description(line).is_some())
-                    .map(str::to_owned)
-                    .collect());
-            }
-            continue;
-        }
-        let run = record["run_id"].as_str().unwrap_or("");
-        let Ok(dir) = pg_worker_core::run::record::run_dir(state, run) else {
-            continue;
-        };
-        let snapshot = dir.join("round-verdict.json");
-        let verdict = if snapshot.exists() {
-            crate::round_progress::read_json(&snapshot).map(|saved| saved["verdict"].clone())
-        } else {
-            crate::round_progress::read_json(Path::new(
-                record["round_verdict_file"].as_str().unwrap_or(""),
-            ))
-        };
-        let Ok(verdict) = verdict else { continue };
-        let Some(review_item) = crate::round_progress::recorded_item(record) else {
-            continue;
-        };
-        if crate::round_progress::summarize(&verdict, run, review_item, &pr_value).is_err() {
-            continue;
-        }
-        return Ok(verdict["findings"]
-            .as_array()
-            .map(|all| {
-                all.iter()
-                    .filter(|f| f["confirmed"] == true)
-                    .filter_map(|f| {
-                        Some(format!(
-                            "{} {}",
-                            f["severity"].as_str()?,
-                            f["text"].as_str()?
-                        ))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default());
+    let mut rounds: Vec<_> = history
+        .iter()
+        .rev()
+        .filter(|record| record["round_pr"] == pr_value)
+        .filter_map(|record| review_findings(state, record, &pr_value))
+        .take(limit)
+        .collect();
+    rounds.reverse();
+    Ok(rounds)
+}
+
+/// Decode one review using the ledger's saved native output or its validated exact verdict.
+fn review_findings(
+    state: &Path,
+    record: &serde_json::Value,
+    pr: &serde_json::Value,
+) -> Option<Vec<String>> {
+    if record["native_round"] == true {
+        return (record["round_cause"] == "review_finding").then(|| {
+            record["round_output"]
+                .as_str()
+                .unwrap_or_default()
+                .lines()
+                .filter(|line| crate::pre_review::finding_description(line).is_some())
+                .map(str::to_owned)
+                .collect()
+        });
     }
-    Ok(vec![])
+    let run = record["run_id"].as_str()?;
+    let dir = pg_worker_core::run::record::run_dir(state, run).ok()?;
+    let snapshot = dir.join("round-verdict.json");
+    let verdict = if snapshot.exists() {
+        crate::round_progress::read_json(&snapshot).ok()?["verdict"].clone()
+    } else {
+        crate::round_progress::read_json(Path::new(record["round_verdict_file"].as_str()?)).ok()?
+    };
+    let item = crate::round_progress::recorded_item(record)?;
+    crate::round_progress::summarize(&verdict, run, item, pr).ok()?;
+    Some(
+        verdict["findings"]
+            .as_array()?
+            .iter()
+            .filter(|finding| finding["confirmed"] == true)
+            .filter_map(|finding| {
+                Some(format!(
+                    "{} {}",
+                    finding["severity"].as_str()?,
+                    finding["text"].as_str()?
+                ))
+            })
+            .collect(),
+    )
 }

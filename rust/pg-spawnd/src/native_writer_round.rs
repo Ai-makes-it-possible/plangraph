@@ -104,6 +104,7 @@ pub(crate) fn observe(
         let round = json!({"writer_round":last+1, "head":head, "round_cause":cause,
             "round_failing_checks":if cause == "review_finding" { 0 } else { blockers },
             "round_blockers":blockers,
+            "round_high_files":(cause == "review_finding").then(|| round_progress::high_files(output)),
             "round_output":pg_worker_core::redact::redacted_tail(output, 200, 24_000)});
         record
             .as_object_mut()
@@ -127,12 +128,24 @@ pub(crate) fn observe(
                 .filter_map(|entry| entry["round_blockers"].as_u64()),
         )
         .collect::<Vec<_>>();
-    let stop = round_progress::stop_reason_since(
-        &counts,
-        last_number(record).saturating_add(1),
-        record["narrow_fix"] == true,
-        record["round_progress_since"].as_u64().unwrap_or(0) as usize,
-    );
+    let churn = cause == "review_finding"
+        && round_progress::high_file_churn(
+            record["native_fix_rounds"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(review_high_files),
+        );
+    let stop = churn
+        .then_some(round_progress::HIGH_FILE_CHURN)
+        .or_else(|| {
+            round_progress::stop_reason_since(
+                &counts,
+                last_number(record).saturating_add(1),
+                record["narrow_fix"] == true,
+                record["round_progress_since"].as_u64().unwrap_or(0) as usize,
+            )
+        });
     driver.save(record)?;
     if let Some(reason) = stop {
         if let Some(state) = driver.round_state() {
@@ -145,6 +158,17 @@ pub(crate) fn observe(
     Ok(stop)
 }
 
+/// Use the original HIGH paths when available, with a fallback for older ledgers.
+pub(crate) fn review_high_files(round: &Value) -> Value {
+    if round["round_cause"] != "review_finding" {
+        return Value::Null;
+    }
+    if round["round_high_files"].is_array() {
+        return round["round_high_files"].clone();
+    }
+    round_progress::high_files(round["round_output"].as_str().unwrap_or_default())
+}
+
 /// Use the existing PR stall and PR-less return jobs for a native round stop.
 fn queue(state: &Path, record: &Value, reason: &str) -> Result<(), String> {
     let batch = record["batch_key"]
@@ -154,7 +178,7 @@ fn queue(state: &Path, record: &Value, reason: &str) -> Result<(), String> {
         .as_str()
         .ok_or("missing item key for replan")?;
     let result = match record["round_pr"].as_str() {
-        Some(pr) if reason == "round_cap" => {
+        Some(pr) if matches!(reason, "round_cap" | round_progress::HIGH_FILE_CHURN) => {
             crate::round_replan::enqueue(state, batch, item, pr, reason).map(|_| ())
         }
         Some(pr) => {
