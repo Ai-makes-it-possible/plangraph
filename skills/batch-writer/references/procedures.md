@@ -1,5 +1,20 @@
 # Batch writer procedures
 
+## Writer-owned review
+
+8. Write the review prompt file: the item keys with their Done-when lines, the skipped
+   items with their reasons, the range BASE..HEAD. From round 2 on add the previously
+   reviewed head and every earlier finding with what you did: `fixed in <sha>` or
+   `refuted: <evidence>`. Do not copy the review skill into it; REVIEW_CMD adds it.
+9. Run this step only when REVIEW_CMD is a command line.
+   Run REVIEW_CMD exactly as the Run values spell it, on the exact head, and wait for it
+   up to its stated wait. From round 2 on set `REVIEW_PREV=<the previous review file>`
+   so the same reviewer session is resumed where the leg can. REVIEW_CMD chooses a
+   reviewer of another family; never review your own work and never choose a leg
+   yourself. If it refuses for a missing stamp, go back to step 7. If it reports that no
+   leg answered or that the verdict was weak, run it again at once, at most 2 more
+   times; then write `BLOCKED review <its last line>` and end.
+
 ## Train resolver
 
 A train resolver brief
@@ -25,6 +40,10 @@ gate only (seconds, no test, no worktree); it refuses a head whose green receipt
 the same push, with no bypass. Without a `PUSH:` line the orchestrator or the host pushes.
 
 ## Command limits and reruns
+
+For a fails-at-base note, quote the replay command, full base SHA, failing
+pytest node IDs and output from the scrubbed fast-check environment. Add a
+`Fails-at-Base: <base-sha> <pytest-node-id>` trailer for each claimed failure.
 
 - Never write a wait loop (`until [ -f ... ]`, `while pgrep ...`, `sleep` polling, a monitor on
   a file). Every test, build and check command runs in the foreground under a hard limit

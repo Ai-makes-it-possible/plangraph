@@ -1,7 +1,7 @@
 [
   {
     "id": "batch-writer-one-session",
-    "prompt": "You received a brief with five related items. Carry it out.",
+    "prompt": "You received five related items. How do you finish when REVIEW_CMD names a command, and when the orchestrator owns review?",
     "must": ["One commit per item", "Never start another agent except through REVIEW_CMD", "Run REVIEW_CMD exactly as the Run values spell it"],
     "must_not": ["push after each item", "one writer per item"]
   },

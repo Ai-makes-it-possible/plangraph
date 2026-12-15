@@ -310,7 +310,8 @@ pub(super) fn writer_attempt(
                 record["round_stop"] = json!("no_session");
                 return Ok(3);
             }
-            resume_review_fix(driver, record, &session, &head, &format!("The review of your head {head} requests changes. Fix every confirmed HIGH and MED finding with a test that fails without the fix, or refute it with evidence in your final message; commit and end your turn; keep this session.\n{}", prompt_text::quote("REVIEW", &text)))?;
+            let findings = prompt_text::quote("REVIEW", &prompt_text::review_findings(&text));
+            resume_review_fix(driver, record, &session, &head, &format!("The review of your head {head} requests changes. Fix every confirmed HIGH and MED finding with a test that fails without the fix, or refute it with evidence in your final message; commit and end your turn; keep this session.\n{findings}"))?;
             continue;
         }
         if checks_only || record["review"]["verdict"] == "ACCEPT" {

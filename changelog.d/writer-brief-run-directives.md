@@ -1,0 +1,1 @@
+Batch writer prompts put specs before the workflow and refuse run directives supplied as commit trailers. Native fixes group findings by file, and writer-owned review details live in the procedures reference.

@@ -150,7 +150,7 @@ pub(crate) fn begin_fix_round(record: &mut Value, session: &str, reviewed: &str)
 
 /// Describe the same status format in both fix drivers, binding each response to one verdict.
 pub(crate) fn class_instructions(reviewed: &str) -> String {
-    format!("For each HIGH or MED finding in review order, write one line in the writer status file before returning: CLASS {reviewed}/N | class of defect | searched: file and symbol list | none or N more fixed. Number the findings from 1; include class searches for refutations.")
+    format!("For each HIGH or MED finding, write one line in the writer status file before returning: CLASS {reviewed}/N | class of defect | searched: file and symbol list | none or N more fixed. Use the original review order for N, starting at 1, and include class searches for refutations. Decisions supplied by the orchestrator in the spec or fix brief apply to this run. Record any objection as one NOTE line.")
 }
 
 /// Give resumed and replacement turns the class-search instructions for the pending receipt.
@@ -166,7 +166,7 @@ pub(super) fn fix_class_prompt(record: &Value, prompt: &str) -> Option<String> {
 #[cfg(target_os = "linux")]
 pub(crate) fn fix_prompt(reviewed: &str, text: &str) -> String {
     let classes = class_instructions(reviewed);
-    let findings = super::prompt_text::quote("REVIEW", text);
+    let findings = super::prompt_text::quote("REVIEW", &super::prompt_text::review_findings(text));
     format!("Open findings for {reviewed}; fix them in this writer session:\n{classes}\n{findings}")
 }
 

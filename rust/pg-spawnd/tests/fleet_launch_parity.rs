@@ -129,6 +129,10 @@ fn main() {
 
 #[cfg(target_os = "linux")]
 fn check(launcher: &sandbox::Launcher) {
+    if matches!(launcher, sandbox::Launcher::Rust(_)) {
+        records::check_batch_prompt(launcher);
+        println!("fleet-launch fixture records::check_batch_prompt passed");
+    }
     dry_run::check(launcher);
     refusals::check(launcher);
     records::check(launcher);
@@ -139,7 +143,6 @@ fn check(launcher: &sandbox::Launcher) {
         refusals::check_cargo_target(launcher);
         refusals::check_cargo_target_reaches_the_child(launcher);
         records::check_router_prompt(launcher);
-        records::check_batch_prompt(launcher);
         check_leading_dash_prompt(launcher);
         check_failed_before_init(launcher);
     }

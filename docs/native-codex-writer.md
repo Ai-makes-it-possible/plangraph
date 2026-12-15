@@ -505,6 +505,9 @@ head against the worktree. If cancellation interrupted the final head write,
 it resumes from the recorded worktree's current HEAD. Surviving processes
 prevent a resume. See the [native writer run contract](native-codex-writer.md).
 
+For a review-driven fix, the worker groups findings by the file cited in the
+review and includes the original review for context.
+
 Terminal writer runs hand committed work from completed review fix turns and
 other turns to alpha. The default base is `refs/heads/alpha-good`. A card that
 pins another work base supplies `base_reason`.
