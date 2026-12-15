@@ -96,6 +96,11 @@ fn attended_collection_retries_only_failed_exact_head_seats() {
     for (body, status) in [
         (changes.clone(), "running"),
         (changes.replace(HEAD, OTHER), "completed"),
+        (format!("HEAD: {OTHER}\n{changes}"), "completed"),
+        (
+            changes.replace(HEAD, &format!("{HEAD} or {OTHER}")),
+            "completed",
+        ),
     ] {
         record(&dir, "run-two", &body, HEAD, status);
         assert_eq!(publish(&dir, "run-two", &two).status.code(), Some(2));
