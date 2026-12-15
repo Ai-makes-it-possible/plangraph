@@ -1,7 +1,10 @@
 //! Target-host execution for the placed native-Codex run kind.
 use crate::native_writer::{self, DiskSample, Driver};
+#[path = "native_writer_effort.rs"]
+mod effort;
 #[path = "native_writer_lab.rs"]
 mod lab;
+pub(crate) use effort::writer_effort;
 use pg_worker_core::cargo_build_target::{Placement, PIN_ENV};
 use pg_worker_core::run::lifecycle;
 use serde_json::{json, Value};
@@ -13,30 +16,9 @@ use std::{
     process::{Command, ExitStatus},
 };
 
-/// Lead writer leg cx-gpt-6.2-sol-medium (operator D-6397).
+/// Lead native Codex writer model and its default effort.
 const WRITER_MODEL: &str = "gpt-6.2-sol";
 const WRITER_EFFORT: &str = "medium";
-/// Writer effort: medium unless the card names `effort` high or xhigh together with
-/// an `effort_decision` D-id that authorises it.
-pub(crate) fn writer_effort(card: &Value) -> Result<String, String> {
-    let Some(effort) = card.get("effort").filter(|v| !v.is_null()) else {
-        return Ok(WRITER_EFFORT.into());
-    };
-    let effort = effort
-        .as_str()
-        .filter(|e| ["medium", "high", "xhigh"].contains(e))
-        .ok_or("effort_invalid: card.effort must be medium, high or xhigh")?;
-    let decided = card["effort_decision"].as_str().is_some_and(|d| {
-        d.strip_prefix("D-")
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-    });
-    if effort != WRITER_EFFORT && !decided {
-        return Err(format!(
-            "effort_needs_decision: card.effort {effort} requires card.effort_decision D-<n>"
-        ));
-    }
-    Ok(effort.into())
-}
 /// A push target must be a branch ref.
 fn check_push_ref(card: &Value) -> Result<(), String> {
     match card["push_ref"].as_str() {
@@ -304,6 +286,7 @@ impl Host {
         }
         Ok(command)
     }
+    /// Project the terminal attempt's attribution and measurements into the throughput ledger.
     fn ledger_row(&self, record: &Value) -> Result<Value, String> {
         let directory = self
             .record_path
@@ -370,6 +353,9 @@ impl Host {
             "high_held":accepted.then_some(0),"med_held":accepted.then_some(0)});
         if let Some(number) = record["resume_number"].as_u64() {
             row["resume_number"] = json!(number);
+        }
+        if let Some(parent) = record["parent_session"].as_str() {
+            row["parent_session"] = json!(parent);
         }
         Ok(row)
     }

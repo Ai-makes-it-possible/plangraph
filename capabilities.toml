@@ -32,6 +32,9 @@ documentation = "docs/operations/spawner-disk-admission.md#native-writer-capacit
 ["pg-spawnd review seat admission"]
 documentation = "docs/routing.md#review-seat-concurrency"
 
+["pg-spawnd native writer effort"]
+documentation = "docs/native-codex-writer.md#native-writer-effort"
+
 ["plangraph pre-push-open-pr"]
 documentation = "docs/rust-hooks.md#pre-push-open-pr-check"
 

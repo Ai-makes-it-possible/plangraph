@@ -65,6 +65,7 @@ pub(super) fn write_writer_artifacts(host: &Host) {
     fs::write(&slices, SLICES_CONTENT).unwrap();
 }
 
+/// Verify the persisted writer attribution and artifact paths before the first turn.
 #[cfg(unix)]
 #[test]
 fn native_request_saves_explicit_writer_artifact_paths() {
@@ -83,9 +84,12 @@ fn native_request_saves_explicit_writer_artifact_paths() {
                 "repo": root,
                 "base_ref":"refs/heads/main",
                 "tool_path": root.join("no-tools"),
+                "parent_session": "fixture-orchestrator",
+                "plan": {},
             },
             "record_path": record_path,
             "card": {
+                "effort": "max",
                 "review_dir": root.join("review"),
                 "writer_status_path": status,
                 "writer_slices_path": slices,
@@ -101,6 +105,9 @@ fn native_request_saves_explicit_writer_artifact_paths() {
         .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
     assert_eq!(record["writer_status_path"], json!(status));
     assert_eq!(record["writer_slices_path"], json!(slices));
+    assert_eq!(record["effort"], "max");
+    assert_eq!(record["plan"]["legs"][0]["effort"], "max");
+    assert_eq!(record["parent_session"], "fixture-orchestrator");
     assert!(!record_path.with_file_name("native.log").exists());
 }
 
