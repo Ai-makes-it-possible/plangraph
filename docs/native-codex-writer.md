@@ -134,7 +134,9 @@ ends BLOCKED with exit 4. The review text is kept in `review_dir` as
 `<head8>-<n>-<run-id>.txt`.
 REQUEST_CHANGES resumes the same session with a pointer to a private brief
 in the run directory. The file preserves the original brief byte for byte
-before the follow-up instructions and review text. Later rounds review
+before the follow-up instructions and review text. An empty item section
+refuses the launch unless the original brief declares `Scope: review-only`.
+Later rounds review
 the delta from the previous head when it is an ancestor. If that delta would
 omit a previously accepted head recorded after final gates, the worker uses the
 full destination-based range unless the destination already contains that head. After a rebase they

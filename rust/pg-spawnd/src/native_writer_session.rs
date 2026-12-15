@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+/// Write the admitted brief verbatim ahead of the fix instructions in the launch receipt.
 fn follow_up_payload(
     host: &Host,
     directory: &Path,
@@ -20,6 +21,7 @@ fn follow_up_payload(
     if session.is_none() {
         return Ok(turn);
     }
+    validate_follow_up_scope(&host.brief)?;
     let mut file = tempfile::Builder::new()
         .prefix("follow-up-")
         .suffix(".md")
@@ -34,6 +36,45 @@ fn follow_up_payload(
         .map_err(|e| format!("follow-up brief: {e}"))?;
     let path = serde_json::to_string(&path).map_err(|e| format!("follow-up brief path: {e}"))?;
     Ok(format!("Read follow-up brief at {path}\n"))
+}
+
+/// A structured brief must contain work unless its header declares a review-only turn.
+fn validate_follow_up_scope(brief: &str) -> Result<(), String> {
+    let mut lines = brief.lines();
+    let mut heading = None;
+    let mut review_only = false;
+    for line in lines.by_ref() {
+        match line {
+            "Scope: review-only" => review_only = true,
+            "# Items" | "# Item map" | "# Work items" | "## Items" | "## Item map"
+            | "## Work items" => {
+                heading = line.split_once(' ').map(|(prefix, _)| prefix);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let populated = if let Some(heading) = heading {
+        lines
+            .take_while(|line| {
+                !(line.starts_with("# ") || (heading == "##" && line.starts_with("## ")))
+            })
+            .map(str::trim)
+            .any(|line| {
+                !line.is_empty()
+                    && !line.starts_with(['#', '<'])
+                    && !line.starts_with("```")
+                    && !line.starts_with("~~~")
+                    && line != "---"
+            })
+    } else {
+        !brief.trim().is_empty() && pg_spawnd::role_header::skill_name(brief) != "batch-writer"
+    };
+    if review_only || populated {
+        Ok(())
+    } else {
+        Err("follow-up brief has an empty work-item section; supply the original item scope or declare Scope: review-only".into())
+    }
 }
 
 pub(super) fn execute(host: &Host, session: Option<&str>, prompt: &str) -> Result<String, String> {
@@ -223,6 +264,33 @@ mod tests {
     use super::*;
     use crate::native_writer_host::sandbox_tests::fixture_host;
     use serde_json::json;
+
+    /// A fix launch retains the admitted item map and rejects an explicitly empty one.
+    #[test]
+    fn follow_up_preserves_the_original_item_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut host, _, _) = fixture_host(&dir);
+        host.brief =
+            "# Batch writer brief\r\n# Items\r\n\r\n# Run values\r\nNAME: fixture\r\n".into();
+        assert!(follow_up_payload(&host, dir.path(), Some("session"), "fix").is_err());
+
+        for brief in [
+            "# Batch writer brief\r\n# Items\r\n### p:CLAIMED | Assigned work\r\nWhy: keep this exact text.  \r\n# Run values\r\nNAME: fixture\r\n",
+            "# Batch writer brief\nScope: review-only\n# Items\n\n# Run values\nNAME: fixture\n",
+        ] {
+            host.brief = brief.into();
+            let payload = follow_up_payload(&host, dir.path(), Some("session"), "fix").unwrap();
+            let path: std::path::PathBuf = serde_json::from_str(
+                payload.strip_prefix("Read follow-up brief at ").unwrap().trim_end(),
+            ).unwrap();
+            let saved = fs::read_to_string(path).unwrap();
+            assert_eq!(
+                saved.split_once("\n\n# Follow-up\n\n").unwrap().0,
+                brief,
+                "the receipt retains the whole original brief, including line endings"
+            );
+        }
+    }
 
     #[test]
     fn native_preflight_rejects_interactive_approval_before_launching() {
