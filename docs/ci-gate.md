@@ -46,6 +46,8 @@ commit-trailer checker from the base revision on pull requests and pushes.
 On a full pull-request run it also checks for the required `MIGRATION` line
 using the default-branch Cargo dependency cache. `ci-gate` requires the
 job to succeed, and `land-train go-verify` requires it in the full-run evidence.
+The workflow tests pin the migration check to full pull-request runs, verify
+its merge-base and head inputs, and require failures to stop the policy job.
 Title and description edits still run the base-pinned checker in the
 `ci-pr-description` check because those edits skip suite selection.
 

@@ -64,10 +64,68 @@ fn early_policy_reads_the_base_checker_on_pull_requests_and_pushes() {
     assert!(run.contains("python3 \"$RUNNER_TEMP/ci_commit_gate_base.py\""));
     assert!(!run.contains("python3 tools/ci_commit_gate.py"));
     assert!(workflow["on"]["push"].as_mapping().is_some());
-    assert!(
-        step(early, "Require MIGRATION on a keeper schema rise")["run"]
-            .as_str()
-            .unwrap()
-            .contains("land-train require-migration")
+}
+
+/// Find the single migration invocation in the early policy job.
+fn migration_step<'a, 'input>(early: &'a Yaml<'input>) -> &'a Yaml<'input> {
+    let mut steps = early["steps"].as_sequence().unwrap().iter().filter(|step| {
+        step.as_mapping_get("run")
+            .and_then(Yaml::as_str)
+            .is_some_and(|run| run.contains("land-train require-migration"))
+    });
+    let migration = steps.next().expect("early-policy runs require-migration");
+    assert!(steps.next().is_none(), "only one migration invocation");
+    migration
+}
+
+/// Pass PR inputs as data and check the change from its merge base to its head.
+#[test]
+fn test_the_step_runs_the_command_on_the_merge_base_and_the_pull_request_body() {
+    let docs = Yaml::load_from_str(include_str!("../../../.github/workflows/tests.yml")).unwrap();
+    let migration = migration_step(&docs[0]["jobs"]["early-policy"]);
+    let env = &migration["env"];
+    for (name, field) in [
+        ("PR_BODY", "body"),
+        ("PR_BASE", "base.sha"),
+        ("PR_HEAD", "head.sha"),
+    ] {
+        assert_eq!(
+            env[name].as_str().unwrap(),
+            format!("${{{{ github.event.pull_request.{field} }}}}")
+        );
+    }
+    let run = migration["run"].as_str().unwrap();
+    assert_eq!(
+        run.trim_end(),
+        concat!(
+            "set -euo pipefail\n",
+            "printf '%s\\n' \"$PR_BODY\" > \"$RUNNER_TEMP/pr-body.md\"\n",
+            "cargo run --locked --quiet --manifest-path rust/Cargo.toml -p plangraph-cli ",
+            "--bin plangraph -- land-train require-migration --repo . ",
+            "--base \"$(git merge-base \"$PR_BASE\" \"$PR_HEAD\")\" ",
+            "--head \"$PR_HEAD\" --body-file \"$RUNNER_TEMP/pr-body.md\""
+        ),
     );
+}
+
+/// The migration check blocks early policy on full pull-request runs.
+#[test]
+fn test_the_step_is_blocking_and_runs_where_go_verify_runs() {
+    let docs = Yaml::load_from_str(include_str!("../../../.github/workflows/tests.yml")).unwrap();
+    let jobs = &docs[0]["jobs"];
+    let early = &jobs["early-policy"];
+    let migration = migration_step(early);
+    let full_pr = "github.event_name == 'pull_request' && needs.select.outputs.full == 'true'";
+    assert_eq!(
+        migration["if"].as_str().unwrap(),
+        format!("${{{{ {full_pr} }}}}")
+    );
+    let go_verify = step(&jobs["ci-gate"], "Verify computed GO");
+    assert_eq!(
+        go_verify["if"].as_str().unwrap(),
+        format!("${{{{ success() && {full_pr} }}}}")
+    );
+    for node in [early, migration] {
+        assert!(node.as_mapping_get("continue-on-error").is_none());
+    }
 }

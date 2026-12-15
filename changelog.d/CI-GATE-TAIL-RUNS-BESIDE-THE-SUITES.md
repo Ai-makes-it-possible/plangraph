@@ -1,1 +1,2 @@
 - CI runs commit-trailer and migration policy in the required `early-policy` job beside the suites. The regular gate reads its result, and landing verification requires it in full-run evidence.
+- The Rust workflow tests pin the migration check's PR inputs, full-run condition, and failure behavior in `early-policy`.
