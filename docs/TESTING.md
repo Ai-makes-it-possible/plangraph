@@ -102,12 +102,14 @@ priority to policy checks, changed tests and direct consumers. A changed package
 initializer selects local tests that explicitly import the package or a changed
 export. Local selection stops at re-export boundaries. The selector reports
 additional files deferred to CI. Workflow-only changes select CI regression
-tests in local preflight and the affected PR tier. The full suite runs for a same-repository pull request targeting the default branch (reusing a verified dispatch when it can and running the suite when it cannot) and for the merge candidate into main (a train head or a `ci-full` pull request).
+tests in local preflight and the affected PR tier. The full suite runs on train PRs
+into main unless a verified dispatch already covers them. The merge queue and main
+push reuse a green full attempt for the same Git tree or run the full suite on a miss.
 Outside file-only local preflight, conftest/shared helpers, config, and deleted or unmapped files can
 select the full suite. AST cannot establish arbitrary runtime, plugin, or filesystem dependencies.
 Request full verification when changing behavior with those dependencies.
 
-CI runs the full suite on the **merge candidate into main** or reuses a verified dispatch for a same-repository default-branch pull request, not routinely in writer loops (docs/ci-gate.md):
+The command below reproduces the full Python selection used in CI (docs/ci-gate.md).
 
 ```sh
 python3 tools/affected_tests.py --full --run -n auto --maxfail 10

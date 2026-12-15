@@ -220,5 +220,6 @@ rust/plangraph-cli/src/baseline_test_replay.rs -> docs/TESTING.md
 rust/plangraph-cli/src/baseline_test_result.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/baseline_test_replay.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/ci_workflow_rules/pytest_selection.rs -> docs/TESTING.md
+rust/plangraph-cli/tests/ci_workflow_rules/tree_reuse.rs -> docs/ci-gate.md
 rust/pg-spawnd/src/review_check_receipt*.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/native_writer_review_group_tests.rs -> docs/native-codex-writer.md
