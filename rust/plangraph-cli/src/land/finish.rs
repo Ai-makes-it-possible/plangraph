@@ -222,8 +222,7 @@ fn read_landed(f: &Finish, host: &mut dyn Host) -> Result<Landed, String> {
             .args([&repo_head, &previous_main]);
         host.run(python)
     };
-    let keys: Vec<String> = serde_json::from_str(&run_py(host, TRAIN_KEYS)?)
-        .map_err(|_| "train keys: invalid keeper output".to_string())?;
+    let keys = train_keys(f, host, &repo_head, &previous_main)?;
     if keys.is_empty() {
         return Err(format!("no Plan-Item keys in {previous_main}..{repo_head}"));
     }
@@ -242,6 +241,22 @@ fn read_landed(f: &Finish, host: &mut dyn Host) -> Result<Landed, String> {
         keys,
         migration,
     })
+}
+
+/// Use the canonical Keeper trailer reader for the exact proposed or landed train range.
+pub(super) fn train_keys(
+    f: &Finish,
+    host: &mut dyn Host,
+    head: &str,
+    base: &str,
+) -> Result<Vec<String>, String> {
+    let mut python = crate::base_fresh::python_command(Some(&f.repo));
+    python
+        .args(["-B", "-P", "-c", TRAIN_KEYS])
+        .arg(&f.repo)
+        .args([head, base]);
+    serde_json::from_str(&host.run(python)?)
+        .map_err(|_| "train keys: invalid keeper output".to_string())
 }
 
 /// Finish a merged train by recording its GO and deploy evidence and asking Keeper to close it.
@@ -360,9 +375,9 @@ pub fn finish(f: &Finish, host: &mut dyn Host) -> Result<Vec<String>, String> {
                 branch: &branch,
                 decision,
                 table_row,
-                line,
+                line: Some(line),
             };
-            let pr = data::land_row(f, host, &row)?;
+            let pr = data::land_row(f, host, &row, &mut |_| Ok(()))?;
             if let Some((_, old)) = stale {
                 if let Some(closed) = data::close_open_pr(host, &landed.data_slug, old)? {
                     lines.push(format!("closed stale data PR #{closed} ({old})"));
@@ -388,7 +403,7 @@ pub fn finish(f: &Finish, host: &mut dyn Host) -> Result<Vec<String>, String> {
 #[path = "finish_close.rs"]
 mod close;
 #[path = "finish_data.rs"]
-mod data;
+pub(super) mod data;
 #[path = "finish_resume.rs"]
 mod resume;
 use resume::Stage;

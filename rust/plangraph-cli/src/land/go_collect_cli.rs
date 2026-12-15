@@ -1,6 +1,8 @@
 //! Live adapters for the GO evidence collector.
 use super::go_collect::{collect, Local, Target};
-use super::go_verify::{Approval, DeltaAcceptance, KeeperSchema, Observed, Replay, WORKFLOW_PATH};
+use super::go_verify::{
+    Approval, DeltaAcceptance, Evidence, KeeperSchema, Observed, Replay, WORKFLOW_PATH,
+};
 use super::{chain, git, go_statement, main_gh};
 use crate::ci_watch::github::{self, Gh, Github};
 use crate::keeper_commit_map::Aliases;
@@ -37,6 +39,7 @@ pub(super) fn approvals(
             pr: observed.pr,
             head: observed.pr_head.clone(),
             migration: go_statement::migration_field(statement)?,
+            computed: super::go_publish::computed(statement, &observed.repo)?,
         };
         if result
             .insert(*id, approval.clone())
@@ -89,6 +92,30 @@ pub(super) fn run(
     review_run: Option<String>,
     python: &dyn Fn() -> Command,
 ) -> Result<String, String> {
+    let output = flags.get("evidence-out").ok_or("missing --evidence-out")?;
+    let evidence = collect_live(home, repo, flags, replay, review_run, python)?;
+    let bytes = serde_json::to_vec_pretty(&evidence).map_err(|e| e.to_string())?;
+    pg_worker_core::run::record_io::atomic_write_private(Path::new(output), &bytes)
+        .map_err(|e| e.to_string())?;
+    Ok(format!(
+        "GO-EVIDENCE #{} head {} run {} attempt {} jobs {}",
+        evidence.pr,
+        evidence.head,
+        evidence.ci.run_id,
+        evidence.ci.attempt,
+        evidence.ci.jobs.len()
+    ))
+}
+
+/// Return evidence directly to the publisher so a file cannot substitute for live reads.
+pub(super) fn collect_live(
+    home: &Path,
+    repo: &Path,
+    flags: &BTreeMap<String, String>,
+    replay: Replay,
+    review_run: Option<String>,
+    python: &dyn Fn() -> Command,
+) -> Result<Evidence, String> {
     let need = |key| flags.get(key).ok_or_else(|| format!("missing --{key}"));
     let id = |key| {
         need(key)?
@@ -99,7 +126,6 @@ pub(super) fn run(
     };
     let (slug, ledger) = main_gh::repo_and_ledger(home, Some(&origin(repo)?), "main")?;
     let data = Path::new(need("data-repo")?);
-    let output = Path::new(need("evidence-out")?);
     let target = Target {
         repo: &slug,
         pr: id("pr")?,
@@ -108,7 +134,7 @@ pub(super) fn run(
         publisher: main_gh::ci_publisher(),
     };
     let mut forge = Gh { repo: slug.clone() };
-    let evidence = collect(&mut forge, target, |observed| {
+    collect(&mut forge, target, |observed| {
         let head = &replay.train_sha;
         if head != &observed.pr_head {
             return Err("PR head differs from the replayed train".into());
@@ -159,16 +185,5 @@ pub(super) fn run(
             keeper_schema,
             replay,
         })
-    })?;
-    let bytes = serde_json::to_vec_pretty(&evidence).map_err(|e| e.to_string())?;
-    pg_worker_core::run::record_io::atomic_write_private(output, &bytes)
-        .map_err(|e| e.to_string())?;
-    Ok(format!(
-        "GO-EVIDENCE #{} head {} run {} attempt {} jobs {}",
-        target.pr,
-        evidence.head,
-        target.run,
-        target.attempt,
-        evidence.ci.jobs.len()
-    ))
+    })
 }

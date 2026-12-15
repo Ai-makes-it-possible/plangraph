@@ -161,6 +161,20 @@ The Rust GO-row fixtures use the `plangraph` executable beside their Cargo test 
 For a local package-only test run, build it first with
 `cargo build -p plangraph-cli --bin plangraph` from `rust/`.
 
+### Publish a computed GO
+
+Run the installed `plangraph land-train go-publish` with the train's verify
+arguments, `--pr`, `--ci-run`, `--attempt`, `--data-repo`, `--accept-dir`,
+`--item` and `--review-run`. The publisher checks the frozen READY receipts,
+the open item keys, the accepted delta, and the exact full CI attempt from
+live sources. It prints the proposed row by default. With `--apply yes`, it
+publishes a row-only PR to the protected decisions branch, checks for evidence
+changes before merging the row, and confirms the exact row on decisions main.
+
+The row carries the repository, PR, effective base, head, tree, manifest
+digest, CI run and attempt. The verifier refuses a computed row when any of
+those bindings changes.
+
 Run `plangraph land-train go-collect` with the proof arguments from `land-train verify` and
 `--pr N --ci-run ID --attempt N --data-repo DIR --evidence-out FILE`. The repository comes from the
 train checkout's origin. The data checkout supplies the decisions log at its forge's current main

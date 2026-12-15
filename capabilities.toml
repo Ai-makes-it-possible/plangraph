@@ -9,3 +9,6 @@ documentation = "docs/ci-gate.md#keeper-key-membership"
 
 ["plangraph land-train tick"]
 documentation = "docs/landing-train.md#train-closing"
+
+["plangraph land-train go-publish"]
+documentation = "docs/landing-train.md#publish-a-computed-go"
