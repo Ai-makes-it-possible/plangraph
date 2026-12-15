@@ -272,7 +272,9 @@ rust/plangraph-cli/src/test_vacuity.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/tests/connected_review.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/review.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/review_git.rs -> docs/REVIEW-METHOD.md
+rust/plangraph-cli/src/base_fresh.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/tests/review_cmd_paths.rs -> docs/REVIEW-METHOD.md
+rust/plangraph-cli/tests/review_support/mod.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/review_handoff.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/tests/review_handoff.rs -> docs/REVIEW-METHOD.md
 rust/pg-spawnd/src/native_review_verdict.rs -> docs/REVIEW-METHOD.md

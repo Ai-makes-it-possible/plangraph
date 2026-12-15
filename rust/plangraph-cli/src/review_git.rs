@@ -1,5 +1,5 @@
 //! Git freshness, writer-family trailer extraction, and per-file diff helpers for `plangraph review`.
-use crate::base_fresh::{check_ref, python_command};
+use crate::base_fresh::{check_ref_with_lag, python_command};
 use pg_worker_core::review_split::valid_diff_path;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -64,7 +64,7 @@ pub(super) fn review_python(repo: &Path) -> std::process::Command {
     python_command(source.as_deref())
 }
 
-/// Resolve a non-empty pinned range. Approval reviews also check D-5661 freshness against `origin`.
+/// Resolve a non-empty pinned range and check approval reviews against the observed origin.
 pub fn resolve_range(
     repo: &Path,
     base: &str,
@@ -89,11 +89,16 @@ pub fn resolve_range(
     let base_sha = resolve_commit(repo, base)?;
 
     if let Some(fetch_origin) = freshness {
-        check_ref(
+        check_ref_with_lag(
             &repo_root.to_string_lossy(),
             &head_sha,
             fetch_origin,
             Some(&repo_root),
+            |origin| {
+                use crate::land::git::is_ancestor;
+                is_ancestor(&repo_root, &base_sha, &head_sha) == Ok(true)
+                    && is_ancestor(&repo_root, &head_sha, origin) == Ok(true)
+            },
         )
         .map_err(|reason| format!("refused: {reason}"))?;
     }
