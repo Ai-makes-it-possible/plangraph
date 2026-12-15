@@ -58,7 +58,9 @@ fn route_exhausted(id: &str) -> bool {
             .get("legs")
             .and_then(Value::as_array)
             .is_some_and(Vec::is_empty)
-        && text("error").is_some_and(|error| error.starts_with("no eligible leg for "))
+        && text("error").is_some_and(|error| {
+            error == "no eligible leg" || error.starts_with("no eligible leg for ")
+        })
 }
 
 /// Handle the Agent PreToolUse event and explain any refusal on stderr.
