@@ -18,6 +18,8 @@ fn credential_assignment(name: &str, separator: &str, value: &str) -> bool {
         && first
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    let tail = value[first.len()..].trim();
+    let explanation = explanatory_tail(tail);
     let setting = [
         "_BUDGET", "_COUNT", "_LIMIT", "_MODE", "_TYPE", "_LENGTH", "_FILE", "_PATH",
     ]
@@ -28,8 +30,22 @@ fn credential_assignment(name: &str, separator: &str, value: &str) -> bool {
             first,
             "configured" | "provided" | "required" | "stored" | "loaded"
         )
-        && first.len() < value.len();
-    value[first.len()..].contains(['=', ':']) || !(prose || (setting && simple))
+        && explanation;
+    !(prose || (setting && simple && (tail.is_empty() || explanation)))
+}
+
+/// A prose suffix names what a setting applies to or how a credential is handled.
+fn explanatory_tail(tail: &str) -> bool {
+    let Some((preposition, description)) = tail.split_once(" the ") else {
+        return false;
+    };
+    matches!(
+        preposition,
+        "by" | "for" | "from" | "in" | "through" | "via" | "with"
+    ) && !description.is_empty()
+        && description
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b == b' ')
 }
 
 /// Require mixed character classes and at least four bits of entropy per byte.

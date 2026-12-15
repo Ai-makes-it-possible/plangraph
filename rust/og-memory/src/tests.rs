@@ -219,3 +219,11 @@ fn memory_accepts_operational_prose_but_refuses_credentials() {
         assert_eq!(validate(&e, &caps).unwrap_err(), Refusal::Secret);
     }
 }
+
+/// Refuse literal tails after an otherwise allowed setting or prose prefix.
+#[test]
+fn beta_regression_secret_assignment() {
+    for text in ["password: configured sample", "TOKEN_MODE=normal sample"] {
+        assert!(crate::secret::contains(text));
+    }
+}
