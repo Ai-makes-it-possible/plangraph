@@ -352,6 +352,9 @@ behavior and forward audit rollback; C6 owns routes. Mandatory ephemeral PG CI
 must pass before merge; C3 storage alone does not close the item.
 # Host readiness consumer contract
 
+See [placement shadow decisions](operations/spawner-placement-shadow.md) for
+resource replay and how normal route shadowing applies the installed registry.
+
 `python3 -m plangraph.spawner.host_ready` checks each overflow host, including
 its configured spawner source and matching `ps-hosts.json` source. Every overflow
 host requires a matching ps entry; an absent entry (including a missing ps config)
