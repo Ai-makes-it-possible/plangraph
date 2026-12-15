@@ -1971,6 +1971,43 @@
       ],
       "opencode": 1
     },
+    "review_concurrency": [
+      {
+        "provider": "opencode-go",
+        "harness": "opencode",
+        "model_namespace": "opencode-go",
+        "tier": "subscription",
+        "scope": "plan",
+        "seats": 4,
+        "source": "The production route policy allowed four Muse and four SubQ reviews separately (cdc392e1d). Four is the initial shared subscription limit. The retained local sample only verifies one successful overlapping request, so the shared cap still needs a live burst measurement."
+      },
+      {
+        "provider": "opencode-go",
+        "harness": "opencode",
+        "model_namespace": "opencode-go",
+        "tier": "free",
+        "scope": "model",
+        "seats": 1,
+        "source": "Conservative keyless-model default from SPAWNFREE S2 (three simultaneous free Muse requests hit 429 on 2026-09-27)."
+      },
+      {
+        "provider": "opencode",
+        "harness": "opencode",
+        "model_namespace": "opencode",
+        "tier": "free",
+        "scope": "model",
+        "seats": 1,
+        "source": "SPAWNFREE S2: three simultaneous free Muse requests hit 429 on 2026-09-27."
+      },
+      {
+        "provider": "agy",
+        "harness": "agy",
+        "tier": "subscription",
+        "scope": "plan",
+        "seats": 3,
+        "source": "LE-SEAT-BURST-DRAINS-SMART-REVIEW-LEG: a burst of 15 drained Hydrogen; preserve the existing concurrency bound of three."
+      }
+    ],
     "handoff_caps": {
       "claude-opus-1m": {
         "cap_fraction": 0.5,

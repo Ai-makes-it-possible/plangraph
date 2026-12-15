@@ -466,11 +466,22 @@ A card whose `sandbox` is not absent, `null` or `workspace-write` is refused wit
 
 A worker card claimed against an accepted landing-train part receives the train head in `base_sha`. A retry of the same live lease uses the pinned SHA. Ordinary claims use the phase branch tip when one is available, otherwise the configured base branch tip.
 
-Review seats per leg are bounded by `route_policy.json` `review_seat_admission`; the review route carries it as `seat_admission` and the native spawner queues seats beyond the bound: [seat admission](checkpoints/LE-SEAT-BURST-DRAINS-SMART-REVIEW-LEG.md).
-
-The same policy file carries `_train_part_single_seat` for the landing gate.
+`route_policy.json` carries `_train_part_single_seat` for the landing gate.
 It names single seats that can admit a part, along with any family, effort,
 decision, or expiry requirements. [Train part single-seat rules](SPAWNER.md#train-part-single-seat-rules)
+
+## Review seat concurrency
+
+The native spawner matches the provider plan in the registry's
+`policy.review_concurrency`. OpenCode Go subscription models share a limit
+even when a promotional model name ends in `-free`. Keyless OpenCode limits
+apply per model. The native route reports active review records in
+`seat_admission.in_use_by_provider`.
+
+When a catalog bucket fills, an unpinned review can use another eligible leg
+in the route. Explicit legs, required pairs, and split groups retain their
+planned seats. `route_policy.json` supplies the queue timing and limits for
+legs outside the catalog rules. [Seat admission](checkpoints/LE-SEAT-BURST-DRAINS-SMART-REVIEW-LEG.md)
 
 ## Planner pack order
 
