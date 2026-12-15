@@ -782,9 +782,11 @@ base-revision OPERATOR authority; D-5840 and D-5830 do not count. See
 
 The pre-push hook runs `git diff --check origin/main...head` on the committed
 tree and checks commit trailers on `origin/main..head` before scrub and
-preflight. It queries open PR heads and checks foreign merges when gh/network
-access is available; offline pushes still run the local trailer gate and
-explicitly report the skipped open-PR check. Whitespace diagnostics show the
+preflight. The Rust open-PR gate skips the exact `alpha` destination. Writer
+pushes check merged parents against the recorded launch base and published
+`main` even when GitHub is unavailable. Pushes to `beta` and `beta-2` require
+the land driver's admission for the exact tested candidate. Other destinations
+report when the open-PR snapshot is unavailable. Whitespace diagnostics show the
 path, line and Git rule. Refused pushes outside a native writer run leave a private event for
 `plangraph oversight run --check friction.untracked`.
 For a landing train re-push, keep the folded parts' head SHAs in the train PR's
