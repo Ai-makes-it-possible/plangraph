@@ -97,6 +97,13 @@ terminal result, exit code, verdict and served-model witness separately. Gateway
 review witnessing needs `PLANGRAPH_GATEWAY_LOG_TOKEN` in the MCP server environment;
 the management token must not be forwarded to the reviewer child.
 
+A pinned Claude seat must report the dispatched `HEAD:` and a recognized
+`VERDICT:` in its final answer. A clean process exit without that pair records
+`no_verdict` and retries the same leg once. The terminal status is `failed`
+with exit code 6 if the retry also returns without the pair.
+The status receipt shows `served_model_mismatch` when the reported Claude
+model differs from the requested model.
+
 #### Available MCP Tools
 
 1. `plangraph_agent_spawn`:

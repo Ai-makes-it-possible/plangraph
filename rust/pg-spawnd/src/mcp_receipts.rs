@@ -149,7 +149,14 @@ pub(crate) fn spawn_text(record: Value, state: &Path, verbose: bool) -> String {
     if !receipt.fields.contains_key("skipped_count") {
         plan_fields(&mut receipt, &record);
     }
-    for key in ["job_id", "reason", "fetch_cmd", "seat_group", "run_ids"] {
+    for key in [
+        "job_id",
+        "reason",
+        "served_model_mismatch",
+        "fetch_cmd",
+        "seat_group",
+        "run_ids",
+    ] {
         receipt.add(key, &run[key]);
     }
     receipt.text()
@@ -184,6 +191,9 @@ fn mcp_receipt(record: &Value, state: &Path) -> Value {
                 .entry(key)
                 .or_insert_with(|| Value::String(value.chars().take(2048).collect()));
         }
+    }
+    if record["served_model_mismatch"] == true {
+        receipt.insert("served_model_mismatch".into(), Value::Bool(true));
     }
     if let Some(id) = record["run_id"].as_str().filter(|id| valid_run_id(id)) {
         let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
