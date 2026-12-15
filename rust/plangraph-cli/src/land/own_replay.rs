@@ -57,41 +57,45 @@ impl NativeBatch {
     }
 }
 
-/// Identify a selection that includes an eligible native replay range or writer receipt.
-pub(super) fn is_native<'a>(
-    batches: &BTreeMap<String, NativeBatch>,
-    mut parts: impl Iterator<Item = &'a PartIn>,
-) -> bool {
-    parts.any(|part| {
-        part.own_base.is_some()
-            || part.receipt.writer_run_id.is_some()
-            || batches.contains_key(&part.head)
-    })
+/// Native heads observed on the writer host and the subset that earned an exact-head receipt.
+#[derive(Default)]
+pub(super) struct NativeBatches {
+    observed: BTreeSet<String>,
+    pub(super) accepted: BTreeMap<String, NativeBatch>,
 }
 
-/// Attach a valid writer receipt to a READY part or explain why the tick skipped it.
-pub(super) fn bind_part(batches: &BTreeMap<String, NativeBatch>, part: &mut PartIn) -> bool {
-    if batches
-        .get(&part.head)
-        .is_some_and(|batch| batch.bind(part))
-    {
-        return true;
+impl NativeBatches {
+    /// Recognize native selections before checking receipts, including heads still awaiting approval.
+    pub(super) fn is_native<'a>(&self, mut parts: impl Iterator<Item = &'a PartIn>) -> bool {
+        parts.any(|part| {
+            part.own_base.is_some()
+                || part.receipt.writer_run_id.is_some()
+                || self.observed.contains(&part.head)
+        })
     }
-    eprintln!(
-        "tick: part #{} has no matching green writer receipt for {}",
-        part.pr, part.head
-    );
-    false
+
+    /// Attach the valid writer receipt to a READY part or explain why admission skipped it.
+    pub(super) fn bind_part(&self, part: &mut PartIn) -> bool {
+        if self
+            .accepted
+            .get(&part.head)
+            .is_some_and(|batch| batch.bind(part))
+        {
+            return true;
+        }
+        eprintln!(
+            "admission: part #{} has no matching green writer receipt for {}",
+            part.pr, part.head
+        );
+        false
+    }
 }
 
-/// Find pinned writer ranges and owners from exact accepted native run receipts.
-pub(super) fn native_batches(
-    home: &Path,
-    repo: &Path,
-) -> Result<BTreeMap<String, NativeBatch>, String> {
+/// Identify native heads from writer records and collect their accepted replay ranges.
+pub(super) fn native_batches(home: &Path, repo: &Path) -> Result<NativeBatches, String> {
     let root = home.join(".local/state/plangraph/runs");
     let repo = repo.canonicalize().map_err(|error| error.to_string())?;
-    let mut batches = BTreeMap::<String, NativeBatch>::new();
+    let mut batches = NativeBatches::default();
     let rows = match std::fs::read_dir(root) {
         Ok(rows) => rows,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(batches),
@@ -116,12 +120,6 @@ pub(super) fn native_batches(
         if scope.as_ref() != Some(&repo) {
             continue;
         }
-        let Some(base) = record["admitted_base_sha"]
-            .as_str()
-            .filter(|sha| super::chain::full_sha(sha))
-        else {
-            continue;
-        };
         let directory = row.file_name();
         let Some(writer) = record["run_id"]
             .as_str()
@@ -129,7 +127,21 @@ pub(super) fn native_batches(
         else {
             continue;
         };
-        for review in record["reviews"].as_array().into_iter().flatten() {
+        let base = record["admitted_base_sha"].as_str();
+        let reviews = record["reviews"].as_array().map_or(&[][..], Vec::as_slice);
+        let heads = record["final_head"]
+            .as_str()
+            .into_iter()
+            .chain(reviews.iter().filter_map(|review| review["head"].as_str()));
+        batches.observed.extend(
+            heads
+                .filter(|head| Some(*head) != base && super::chain::full_sha(head))
+                .map(str::to_owned),
+        );
+        let Some(base) = base.filter(|sha| super::chain::full_sha(sha)) else {
+            continue;
+        };
+        for review in reviews {
             let acceptance = &review["head_acceptance"];
             let Some(head) = acceptance["head"]
                 .as_str()
@@ -160,7 +172,7 @@ pub(super) fn native_batches(
             else {
                 continue;
             };
-            if let Some(previous) = batches.get_mut(head) {
+            if let Some(previous) = batches.accepted.get_mut(head) {
                 if previous.base != base {
                     return Err(format!(
                         "conflicting writer ranges for accepted head {head}"
@@ -172,7 +184,7 @@ pub(super) fn native_batches(
                     previous.writer = None;
                 }
             } else {
-                batches.insert(
+                batches.accepted.insert(
                     head.into(),
                     NativeBatch {
                         base: base.into(),

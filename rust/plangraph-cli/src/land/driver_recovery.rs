@@ -34,6 +34,7 @@ pub(super) fn drop_parts(
                     pr,
                     writer_run: request
                         .batches
+                        .accepted
                         .get(&head)
                         .and_then(|batch| batch.writer.clone()),
                     head,

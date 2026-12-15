@@ -413,8 +413,8 @@ directory `out`, and carries the build's `grant_digest` and `snapshot_position`.
 `single_seat`, `attributes` (Git attributes text), and `protected` when the build
 uses those settings. Use absolute paths for scheduled invocations. Each READY row
 has `part` and `accepted_at` (epoch seconds from the registrar's acceptance).
-Native replay binds the part's counted review and passing writer-host checks to
-the exact head. The manifest retains the writer run ID alongside the review run ID.
+Native replay skips observed native heads without an exact-head counted review and passing
+writer checks. The manifest retains the writer run ID alongside the review run ID.
 
 The tick checks main and closes a selection when three uncovered parts are ready
 or the oldest has waited an hour. It also combines multiple open trains even
@@ -462,8 +462,8 @@ lock.
 The optional `admission` object starts new trains when no observed train needs
 a transition. It supplies the regular READY parts file as `ready`, and the
 controller's currently free `free_hosts` and `free_runners` counts after
-accounting for work already in progress. Each candidate keeps its whole stack
-and uses paths disjoint from the published trains and other candidates. A
+accounting for work already in progress. Native candidates use the tick's receipt check.
+Candidates keep whole stacks and use paths disjoint from published trains and other candidates. A
 green train parked while waiting for review releases its CI slot and keeps
 its parts reserved while the train remains open. A
 `test_parallel` result names the candidates the controller can start together.

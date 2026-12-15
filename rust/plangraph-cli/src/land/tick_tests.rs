@@ -31,6 +31,87 @@ fn tick_limits_new_heads_to_five_and_defers_the_rest() {
     assert_eq!(select(100, &accepted, &[], 2).len(), 2);
 }
 
+/// A native head remains subject to writer checks even when every writer receipt is unusable.
+#[test]
+fn tick_does_not_treat_a_native_head_with_unusable_checks_as_a_legacy_part() {
+    use crate::land::build_tests::Fx;
+    use serde_json::json;
+
+    let fx = Fx::new();
+    let dir = tempfile::tempdir().unwrap();
+    let main = Answer {
+        tip: fx.base(),
+        state: State::Green,
+        runs: Vec::new(),
+        bound_t: 0,
+        at: 4000,
+    };
+    let config = Config {
+        mode: Mode::Shadow,
+        parts: dir.path().join("ready.json"),
+        accept_dir: dir.path().join("answers"),
+        single_seat: None,
+        out: dir.path().join("trains"),
+        grant_digest: "fixture".into(),
+        snapshot_position: 1,
+        attributes: String::new(),
+        protected: Vec::new(),
+    };
+    let head = fx.commit(&main.tip, "part", "native writer\n");
+    let entry = Accepted {
+        part: part(1, &head, None),
+        accepted_at: 100,
+    };
+    std::fs::write(&config.parts, serde_json::to_vec(&[entry]).unwrap()).unwrap();
+    std::fs::create_dir(&config.accept_dir).unwrap();
+    std::fs::write(
+        config.accept_dir.join("answer-1.txt"),
+        format!("[served by {} via spawner run run-1, status completed]\nFILES READ: part\nHEAD: {head}\nVERDICT: ACCEPT\n", accept::DEFAULT_SINGLE_SEAT),
+    ).unwrap();
+    let writer = dir.path().join(".local/state/plangraph/runs/run-writer");
+    std::fs::create_dir_all(&writer).unwrap();
+    let journal = dir.path().join("pending.json");
+    let mut record = json!({
+        "run_id": "run-writer", "run_kind": "native-codex", "repo": fx.path(),
+        "admitted_base_sha": main.tip, "final_head": head, "reviews": [],
+    });
+    let run = |record: &serde_json::Value| {
+        std::fs::write(writer.join("record.json"), record.to_string()).unwrap();
+        let batches = crate::land::own_replay::native_batches(dir.path(), fx.path()).unwrap();
+        let lines = tick_mode(
+            fx.path(),
+            &config,
+            &journal,
+            &main,
+            &mut FakeForge::default(),
+            &batches,
+            false,
+        )
+        .unwrap();
+        serde_json::from_str::<serde_json::Value>(&lines[0]).unwrap()
+    };
+    assert_eq!(run(&record)["reason"], "closing_threshold");
+    for (verdict, checked_head, status) in [
+        ("ACCEPT", &main.tip, "passed"),
+        ("ACCEPT", &head, "failed"),
+        ("REQUEST_CHANGES", &head, "passed"),
+    ] {
+        record["reviews"] = json!([{
+            "head": head, "verdict": verdict,
+            "head_acceptance": {"head": head, "seat_runs": ["run-1"],
+                "fast_checks": {"head": checked_head, "status": status}},
+        }]);
+        assert_eq!(run(&record)["reason"], "closing_threshold");
+    }
+    record["reviews"][0]["verdict"] = json!("ACCEPT");
+    let selected = run(&record);
+    assert_eq!(selected["tick"], "close");
+    assert_eq!(
+        selected["plan"]["parts"][0]["receipt"]["writer_run_id"],
+        "run-writer"
+    );
+}
+
 #[derive(Default)]
 struct FakeForge {
     open: Vec<Pull>,

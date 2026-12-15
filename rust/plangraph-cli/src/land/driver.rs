@@ -33,7 +33,7 @@ struct Request {
     #[serde(default)]
     protected: Vec<String>,
     #[serde(skip)]
-    batches: BTreeMap<String, super::own_replay::NativeBatch>,
+    batches: super::own_replay::NativeBatches,
 }
 
 #[derive(Deserialize)]
