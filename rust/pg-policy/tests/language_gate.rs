@@ -283,6 +283,49 @@ fn python_additions_require_a_base_decision_or_a_declared_rust_port() {
     }
 }
 
+/// A port can forward runtime arguments while preserving the declared invocation.
+#[test]
+fn python_port_accepts_runtime_arguments_in_a_single_call() {
+    let trailer = "Python-Edit: port example";
+    for (line, accepted) in [
+        (
+            r#"subprocess.run(["plangraph", "example", item_key, "--json"], check=True)"#,
+            true,
+        ),
+        (
+            r#"return subprocess.run(['plangraph', 'example', args.path, f"--key={item_key}", *sys.argv[1:]], check=True)"#,
+            true,
+        ),
+        (
+            r#"subprocess.run(["other", "example", item_key], check=True)"#,
+            false,
+        ),
+        (
+            r#"subprocess.run(["plangraph", "other", item_key], check=True)"#,
+            false,
+        ),
+        (
+            r#"subprocess.run(["plangraph", "example", item_key], check=True, shell=True)"#,
+            false,
+        ),
+        (
+            r#"subprocess.run(["plangraph", "example", item_key], check=True); run_other()"#,
+            false,
+        ),
+        (
+            r#"subprocess.run(["plangraph", "example", run_other()], check=True)"#,
+            false,
+        ),
+        (
+            "subprocess.run([\"plangraph\", \"example\"], check=True)\n# another addition",
+            false,
+        ),
+    ] {
+        let result = line_edit("existing.py", &format!("{line}\n"), trailer, "");
+        assert_eq!(result.status.success(), accepted, "{line}: {result:?}");
+    }
+}
+
 #[test]
 fn non_python_line_edits_can_use_a_base_operator_allowlist_entry() {
     assert!(line_edit("existing.sh", "# changed\n", "", "")

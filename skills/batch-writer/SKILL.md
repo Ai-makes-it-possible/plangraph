@@ -26,10 +26,10 @@ Use LSP for symbol navigation or `pg-ctx nav <symbol|path|key>` in Codex and agy
 2. Follow Test-Driven Development in [coding-principles](../coding-principles/SKILL.md).
    New code is Rust with Rust tests; no new Python, shell or Node
    source file and no new line in `tools/new_code_allowlist.txt` without an operator
-   D-id. Python is frozen (owner D-7207): when an item or a failing test needs a Python
-   change, port that capability and its tests to Rust in this batch (Rust code and Rust
-   tests, callers switched, the Python module and its tests deleted once nothing imports
-   them). Never write notes, logs or workarounds in place of the port.
+   D-id. Python is frozen (owner D-7207): port the capability and its tests to Rust in
+   this batch, switch the callers and delete the Python module and tests once unused.
+   Follow the [Python port call rule](../../docs/ci-gate.md#python-port-call) for the
+   single permitted call line. Never write notes, logs or workarounds in place of the port.
 3. Stay inside the item's files. One implementation per capability: extend what exists,
    add no second copy.
    Use [test-coverage](../test-coverage/SKILL.md) for affected-test selection and
