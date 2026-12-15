@@ -170,6 +170,18 @@ fn numbered_role_and_repeated_options() {
     ));
 }
 
+/// A missing lane override value cannot consume the dry-run flag.
+#[test]
+fn lane_override_requires_its_own_value() {
+    assert!(matches!(
+        Arguments::parse(args(&["--lane-override", "--dry-run"])),
+        Err(ParseError::Usage)
+    ));
+    let parsed = Arguments::parse(args(&["--lane-override", "approved", "--dry-run"])).unwrap();
+    assert_eq!(parsed.option("lane-override"), Some("approved"));
+    assert!(parsed.dry);
+}
+
 #[test]
 fn cap_policy_and_saved_override() {
     let policy = serde_json::json!({

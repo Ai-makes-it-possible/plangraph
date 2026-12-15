@@ -74,6 +74,7 @@ tests/fixtures/operator_turns/** -> docs/operator-turns-v1.md
 rust/plangraph-cli/src/lessons.rs -> CONTRIBUTING.md
 rust/pg-spawnd/src/session/watchdog_writer.rs -> docs/spawner-sessions.md
 rust/pg-spawnd/src/session/lane_tests.rs -> docs/native-writer-progress-admission.md
+rust/pg-spawnd/src/session/local.rs -> docs/native-writer-progress-admission.md
 rust/pg-spawnd/tests/session_watchdog_writer.rs -> docs/spawner-sessions.md
 rust/plangraph-cli/src/lessons/** -> CONTRIBUTING.md
 rust/plangraph-cli/src/site/** -> docs/site-config.md

@@ -1,0 +1,1 @@
+- Serialize fresh Claude writer lane checks through run registration in the spawner state directory. Dry runs check ownership without reserving it. Deploy the updated `pg-spawnd` to Claude writer hosts through host sync.
