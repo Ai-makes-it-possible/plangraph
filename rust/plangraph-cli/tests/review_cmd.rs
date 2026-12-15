@@ -719,16 +719,49 @@ fn binary_file_is_measured_as_the_inlined_base85_patch() {
     git(&work, &["add", "-A"]);
     git(&work, &["commit", "-m", "bin\n\nWriter: gemini run-1"]);
     let head = git(&work, &["rev-parse", "HEAD"]);
-    let (out, log) = review_in_repo(&work, tmp.path(), &base, &head);
-    // A "Binary files differ" stub would fit the leg budget; the base85 patch does not.
-    assert_eq!(
-        out.status.code(),
-        Some(2),
-        "stderr={}",
-        String::from_utf8_lossy(&out.stderr)
+    let request = tmp.path().join("split-request.json");
+    pg_worker_core::executable_test_support::write_private_executable(
+        &tmp.path().join("pg-spawnd"),
+        "#!/bin/sh\ntest \"$1\" = review-parts || exit 2\ncat > \"$SPLIT_REQUEST\"\nprintf '%s\\n' '{\"status\":\"dry_run\",\"seats\":[]}'\n",
     );
-    assert!(String::from_utf8_lossy(&out.stderr).contains("blob.bin"));
-    assert!(!fs::read_to_string(&log).unwrap().contains("\"spawn\""));
+    let path = std::env::join_paths(
+        std::iter::once(tmp.path().to_path_buf())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let approval = tmp.path().join("approval.txt");
+    let out = Command::new(plangraph_bin())
+        .args([
+            "review",
+            "--base",
+            &base,
+            "--head",
+            &head,
+            "--no-fetch",
+            "--dry-run",
+            "--seats",
+        ])
+        .arg("--repo")
+        .arg(&work)
+        .arg("--approval")
+        .arg(&approval)
+        .env("PATH", path)
+        .env("PYTHONPATH", repo_root().join("src"))
+        .env("XDG_STATE_HOME", tmp.path().join("state"))
+        .env("SPLIT_REQUEST", &request)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let sent: Value = serde_json::from_slice(&fs::read(request).unwrap()).unwrap();
+    assert_eq!(sent["dry_run"], true);
+    assert_eq!(sent["card"]["review_parts"], true);
+    assert_eq!(sent["card"]["diff_ref"]["base"], base);
+    assert_eq!(sent["card"]["diff_ref"]["head"], head);
+    assert!(!sent["prompt"]
+        .as_str()
+        .unwrap()
+        .contains("GIT binary patch"));
+    assert!(!approval.exists());
 }
 
 #[test]

@@ -33,7 +33,7 @@ pub fn needs_review_parts(repo: &Path, base: &str, head: &str) -> Result<bool, S
         }
     }
     let plan = plan_review_parts(base, head, &files, limits, &Value::Null, "", false, false)?;
-    Ok(plan.manifest.parts.len() > 1)
+    Ok(plan.manifest.parts.len() > 1 || files.iter().any(|file| file.omitted))
 }
 
 /// Send one pinned split request to the spawner, including the worker checkout.

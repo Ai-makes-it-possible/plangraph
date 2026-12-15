@@ -27,6 +27,9 @@ fn targets(files: &[MeasuredPatch]) -> Targets {
         .get_or_init(|| regex::Regex::new(r#"^\s*\x22([a-z][a-z0-9_-]{2,})\x22\s*=>"#).unwrap());
     let mut targets = Targets::new();
     for file in files {
+        if file.omitted {
+            continue;
+        }
         let Some(path) = file.paths.last() else {
             continue;
         };
@@ -138,7 +141,7 @@ pub fn add_integration_parts(
     files: &[MeasuredPatch],
     criteria: &str,
 ) {
-    if plan.manifest.parts.len() < 2 {
+    if plan.manifest.parts.len() < 2 && !files.iter().any(|file| file.omitted) {
         return;
     }
     let head = &plan.manifest.head;

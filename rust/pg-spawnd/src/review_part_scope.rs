@@ -229,7 +229,7 @@ pub(crate) fn joint_plan(args: &Args, legs: &[Value]) -> Result<ScopePlan, ToolE
         false,
     )
     .map_err(refuse)?;
-    if plan.manifest.parts.len() < 2 {
+    if plan.manifest.parts.len() < 2 && !files.iter().any(|file| file.omitted) {
         return Err(parameter("split review requires multiple scopes"));
     }
     plan.manifest.criteria_digest = args["card"]["review_criteria_digest"]
@@ -249,15 +249,6 @@ pub(crate) fn joint_plan(args: &Args, legs: &[Value]) -> Result<ScopePlan, ToolE
         inline: false,
         reused: vec![],
     })
-}
-
-/// Ask the adapter to defer inlining, leaving patch rendering to the Rust executor.
-pub(crate) fn adapter_card(card: &Value) -> Value {
-    let mut adapted = card.clone();
-    if adapted["diff_ref"]["repo_id"].is_null() {
-        adapted["diff_ref"]["repo_id"] = json!("review-part");
-    }
-    adapted
 }
 
 /// Prepare a patch prompt after workspace isolation, so the reviewer can see the artifact.
@@ -301,7 +292,12 @@ pub(crate) fn attach(
         }
         write_patch(&launch.cwd, &path, part.bytes)?;
     }
-    let mut prefix = format!("{banner}Pinned review head {}. Read your diff with one plain command: cat {path}\nUse one plain command per shell call, without pipes or chained commands.\nPart map:\n", part.manifest.head);
+    let mut prefix = format!("{banner}Pinned review head {}. Read your assigned evidence with one plain command: cat {path}\nUse one plain command per shell call, without pipes or chained commands.\n", part.manifest.head);
+    if scope.name.as_deref() == Some("file-summary") {
+        prefix.push_str(&core::escape_payload(part.bytes));
+        prefix.push_str("Use the pinned checkout to inspect this file if needed.\n");
+    }
+    prefix.push_str("Part map:\n");
     for (index, other) in part.manifest.parts.iter().enumerate() {
         prefix.push_str(&format!(
             "{} {}: {}\n",

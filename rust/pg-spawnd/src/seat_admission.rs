@@ -7,6 +7,7 @@ use std::{collections::BTreeMap, path::Path, path::PathBuf, time::Duration};
 
 /// A reservation covers the gap between admission and the run record; past this it is stale.
 const LOCK_NAME: &str = "admission.lock";
+const LOCK_WAIT_WITHOUT_QUEUE: Duration = Duration::from_secs(30);
 const RESERVATION_TTL: f64 = 120.0;
 /// The run-record field that names the reservation a seat was admitted under.
 pub(crate) const TOKEN_FIELD: &str = "seat_reservation";
@@ -212,20 +213,32 @@ fn slot_dir(state: &Path, leg: &str) -> PathBuf {
     state.join("seat-slots").join(safe)
 }
 
-fn lock_leg(state: &Path, leg: &str) -> Result<pg_worker_core::lockfile::LockGuard, ToolError> {
+/// Wait for a contended leg lock within the seat's admission budget.
+fn lock_leg(
+    state: &Path,
+    leg: &str,
+    began: f64,
+    budget: Duration,
+    ports: &mut impl Ports,
+) -> Result<pg_worker_core::lockfile::LockGuard, ToolError> {
     let dir = slot_dir(state, leg);
     std::fs::create_dir_all(&dir).map_err(|e| ToolError::Internal(e.to_string()))?;
     let path = dir.join(LOCK_NAME);
-    for _ in 0..500 {
+    loop {
         match pg_worker_core::lockfile::try_lock(&path) {
             Ok(Some(guard)) => return Ok(guard),
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Ok(None) => {}
             Err(e) => return Err(ToolError::Internal(e.to_string())),
         }
+        let waited = Duration::from_secs_f64((ports.monotonic() - began).max(0.0));
+        let left = budget.saturating_sub(waited);
+        if left.is_zero() {
+            return Err(refused(format!(
+                "seat_admission_busy: {leg} admission lock remained held after {waited:.1?}"
+            )));
+        }
+        ports.sleep(left.min(Duration::from_millis(50)));
     }
-    Err(refused(
-        "seat_admission_busy: leg admission lock is held".into(),
-    ))
 }
 
 /// A slot on `leg` now or a refusal, never a wait: for a run that moves to a later leg on its own.
@@ -311,7 +324,12 @@ pub(crate) fn admit<P: Ports>(
         let Some(limit) = policy.limits.get(&id).copied() else {
             return Ok((plan, None));
         };
-        let lock = lock_leg(state, &id)?;
+        // A no-queue route still needs to serialize the slot count and reservation.
+        let lock_wait = match policy.wait {
+            Duration::ZERO => LOCK_WAIT_WITHOUT_QUEUE,
+            wait => wait,
+        };
+        let lock = lock_leg(state, &id, began, lock_wait, ports)?;
         let (count, stale) = occupied(state, &crate::records::list_runs(state), &id, ports.now());
         stale.iter().for_each(|p| {
             let _ = std::fs::remove_file(p);

@@ -339,6 +339,7 @@ pub fn reusable_part_receipts(current: &ReviewManifest, prior: &Value) -> Vec<Va
     reused
 }
 
+/// Reuse only full patch evidence whose paths, bytes, criteria, and dependencies still match.
 fn reusable(
     old_manifest: &ReviewManifest,
     old: &super::ReviewPart,
@@ -349,6 +350,7 @@ fn reusable(
         && !new_manifest.criteria_digest.is_empty()
         && old_manifest.criteria_digest == new_manifest.criteria_digest
         && !old.hunks.is_empty()
+        && !new.hunks.is_empty()
         && old.paths == new.paths
         && old.digest == new.digest
         && !new.dependency_digest.is_empty()

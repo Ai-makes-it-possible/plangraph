@@ -16,6 +16,9 @@ pub(crate) fn write_approval(
     group: &Value,
 ) -> Result<i32, String> {
     if args.dry_run {
+        if group["status"] != "dry_run" {
+            return Err("split review supervisor returned no dry-run plan".into());
+        }
         println!("{group}");
         return Ok(0);
     }

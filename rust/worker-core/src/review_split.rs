@@ -164,7 +164,7 @@ pub use integration::add_integration_parts;
 mod git_plan;
 #[path = "review_part_plan.rs"]
 mod part_plan;
-pub use git_plan::measure_review_patches;
+pub use git_plan::{measure_inline_patches, measure_review_patches};
 pub use part_plan::{
     digest, plan_review_parts, MeasuredPatch, ReviewHunk, ReviewLimits, ReviewManifest, ReviewPart,
     ReviewPlan,
@@ -189,6 +189,7 @@ pub fn plan_groups_from_measured(
             bytes,
             item: None,
             generated: false,
+            omitted: false,
         })
         .collect();
     let plan = plan_review_parts(

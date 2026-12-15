@@ -7,6 +7,7 @@ fn source(path: &str, patch: String) -> MeasuredPatch {
         bytes: patch.into_bytes(),
         item: None,
         generated: false,
+        omitted: false,
     }
 }
 
@@ -110,4 +111,67 @@ fn review_parts_keep_small_review_as_one_seat_and_auxiliary_files_together() {
     assert_eq!(manifest.parts[0].changed_lines, 100);
     assert_eq!(manifest.parts[0].file_count, 1);
     assert_eq!(manifest.parts[0].paths.len(), 3);
+}
+
+/// Git evidence names omitted blobs and preserves a standalone assignment for each.
+#[test]
+fn split_executor_lists_binary_and_oversized_git_files_without_payloads() {
+    let repo = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = crate::git_test_support::command(repo.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "--allow-empty", "-qm", "base"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    std::fs::write(repo.path().join("blob.bin"), b"\0binary payload").unwrap();
+    let large = "large payload\n".repeat(30_000);
+    std::fs::write(repo.path().join("large.txt"), &large).unwrap();
+    std::fs::write(repo.path().join("small.txt"), "review this line\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "files"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    let files = super::measure_review_patches(repo.path(), &base, &head, None).unwrap();
+    let limits = ReviewLimits::from_policy(&Value::Null, &Value::Null);
+    let plan = plan_review_parts(
+        &base,
+        &head,
+        &files,
+        limits,
+        &Value::Null,
+        "review",
+        true,
+        true,
+    )
+    .unwrap();
+    assert_eq!(plan.manifest.parts.len(), 3);
+    for (name, size, forbidden) in [
+        ("blob.bin", 15, "GIT binary patch"),
+        ("large.txt", large.len(), "large payload"),
+    ] {
+        let index = plan
+            .manifest
+            .parts
+            .iter()
+            .position(|part| part.paths == [name])
+            .unwrap();
+        assert!(
+            plan.manifest.parts[index].hunks.is_empty(),
+            "a file summary has no hunks and must not reuse a prior patch verdict"
+        );
+        let evidence = String::from_utf8_lossy(&plan.patches[index]);
+        assert!(
+            evidence.contains(name) && evidence.contains(&format!("{size} bytes")),
+            "{evidence}"
+        );
+        assert!(!evidence.contains(forbidden), "{evidence}");
+    }
+    assert!(plan
+        .patches
+        .iter()
+        .any(|patch| String::from_utf8_lossy(patch).contains("+review this line")));
 }

@@ -17,6 +17,7 @@ fn large_review_splits_a_580_kb_hunk_at_the_leg_byte_limit() {
         bytes,
         item: None,
         generated: false,
+        omitted: false,
     }];
     let leg = json!({"id":"fixture", "tool_mode":"tools"});
     let cap = 80_000;

@@ -54,6 +54,8 @@ pub struct MeasuredPatch {
     pub bytes: Vec<u8>,
     pub item: Option<String>,
     pub generated: bool,
+    /// The bytes describe a binary or oversized file without containing its patch.
+    pub omitted: bool,
 }
 
 pub struct ReviewPlan {
@@ -177,6 +179,7 @@ pub fn plan_review_parts<'a>(
     let by_item = files.iter().all(|file| file.item.is_some());
     let mut units: BTreeMap<_, BTreeMap<_, Vec<_>>> = BTreeMap::new();
     let mut auxiliary = Vec::new();
+    let mut summaries = Vec::new();
     let mut ordered: Vec<_> = files.iter().collect();
     ordered.sort_by_key(|file| &file.paths);
     for file in ordered {
@@ -185,7 +188,9 @@ pub fn plan_review_parts<'a>(
             return Err("invalid review path".into());
         }
         let fragments = fragments(file, limits)?;
-        if fragments[0].exempt() {
+        if file.omitted {
+            summaries.push(fragments);
+        } else if fragments[0].exempt() {
             auxiliary.extend(fragments);
         } else {
             let (key, subgroup) = if by_item {
@@ -206,7 +211,8 @@ pub fn plan_review_parts<'a>(
         .flat_map(BTreeMap::values)
         .map(Vec::len)
         .sum::<usize>()
-        + auxiliary.len();
+        + auxiliary.len()
+        + summaries.len();
     let fits = |group: &[Fragment<'_>]| {
         let (lines, files) = metrics(group);
         if lines > limits.max_changed_lines
@@ -282,6 +288,16 @@ pub fn plan_review_parts<'a>(
     if !current.is_empty() {
         groups.push(current);
     }
+    for summary in summaries {
+        if !fits(&summary) {
+            return Err(oversized_reason(
+                limits.max_patch_bytes,
+                leg_max_request_tokens(leg),
+                None,
+            ));
+        }
+        groups.push(summary);
+    }
     let mut patches = Vec::new();
     let parts = groups
         .into_iter()
@@ -289,11 +305,13 @@ pub fn plan_review_parts<'a>(
             let bytes = payload(&group);
             let (changed_lines, file_count) = metrics(&group);
             let part = ReviewPart {
-                name: None,
+                name: group[0].file.omitted.then(|| "file-summary".into()),
                 dependency_digest: String::new(),
                 paths: paths(&group),
                 hunks: group
                     .iter()
+                    // File names and sizes cannot prove that omitted content stayed the same.
+                    .filter(|item| !item.file.omitted)
                     .map(|item| ReviewHunk {
                         paths: item.file.paths.clone(),
                         patch_start: item.start,

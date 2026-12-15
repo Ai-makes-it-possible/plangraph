@@ -715,3 +715,32 @@ fn a_route_error_after_the_budget_is_spent_is_a_timeout_not_an_error() {
         "inside the budget the adapter error still ends the request"
     );
 }
+
+/// Lock contention consumes the admission budget and wakes when the holder releases.
+#[test]
+fn split_executor_admission_waits_for_a_contended_leg_lock() {
+    let state = tempfile::tempdir().unwrap();
+    let dir = slot_dir(state.path(), HYDROGEN);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(LOCK_NAME);
+    let mut held = pg_worker_core::lockfile::try_lock(&path).unwrap();
+    let route = plan(&[HYDROGEN], 1, 0.0);
+    let mut ports = Fake::new(vec![route.clone()], |now| {
+        if now >= 1010.0 {
+            held.take();
+        }
+    });
+    let (_, slot) = ok(admit(state.path(), route, &mut ports));
+    assert!(slot.is_some());
+    assert!(ports.now() >= 1010.0);
+    drop(ports);
+    drop(slot);
+    let _held = pg_worker_core::lockfile::try_lock(&path).unwrap().unwrap();
+    let mut ports = quiet();
+    let error = admit(state.path(), plan(&[HYDROGEN], 1, 2.0), &mut ports)
+        .err()
+        .expect("held admission lock must time out");
+    let message = error.into_error_data().message;
+    assert!(message.starts_with("seat_admission_busy:"), "{message}");
+    assert!((ports.now() - 1002.0).abs() < 0.000_001);
+}

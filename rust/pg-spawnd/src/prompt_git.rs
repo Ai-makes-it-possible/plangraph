@@ -14,11 +14,7 @@ fn diff_command(
     diff: &DiffRef,
     options: &[&str],
 ) -> Result<Command, InlineDiffError> {
-    validate(diff)?;
-    for sha in [&diff.base_sha, &diff.head_sha] {
-        workspace_resolver::ensure_commit(repo, sha, Duration::from_secs(10))
-            .map_err(|_| InlineDiffError::Git)?;
-    }
+    ensure_diff_commits(repo, diff)?;
     let mut cmd = workspace_resolver::git_command(Path::new(&repo.root));
     cmd.args([
         "--literal-pathspecs",
@@ -65,6 +61,8 @@ pub(crate) fn has_diff(repo: &RepoEntry, diff: &DiffRef) -> Result<bool, InlineD
     }
 }
 
+/// Read a raw diff for the Git transport's byte-exact regression tests.
+#[cfg(test)]
 pub(crate) fn read_diff(
     repo: &RepoEntry,
     diff: &DiffRef,
@@ -76,6 +74,41 @@ pub(crate) fn read_diff(
         cap,
         Duration::from_secs(10),
     )
+}
+
+/// Render bounded review evidence from the registry root, with file summaries for omitted patches.
+pub(crate) fn read_inline_diff(
+    repo: &RepoEntry,
+    diff: &DiffRef,
+    cap: usize,
+) -> Result<Vec<u8>, InlineDiffError> {
+    ensure_diff_commits(repo, diff)?;
+    let files = pg_worker_core::review_split::measure_inline_patches(
+        Path::new(&repo.root),
+        &diff.base_sha,
+        &diff.head_sha,
+        diff.paths.as_deref(),
+        cap,
+    )
+    .map_err(|_| InlineDiffError::Git)?;
+    let mut bytes = Vec::new();
+    for file in files {
+        if bytes.len() + file.bytes.len() > cap {
+            return Err(InlineDiffError::TooLarge);
+        }
+        bytes.extend(file.bytes);
+    }
+    Ok(bytes)
+}
+
+/// Validate the comparison and ensure both pinned commits are present in its registry entry.
+fn ensure_diff_commits(repo: &RepoEntry, diff: &DiffRef) -> Result<(), InlineDiffError> {
+    validate(diff)?;
+    for sha in [&diff.base_sha, &diff.head_sha] {
+        workspace_resolver::ensure_commit(repo, sha, Duration::from_secs(10))
+            .map_err(|_| InlineDiffError::Git)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn list_changed_files(
@@ -265,7 +298,20 @@ pub(crate) fn head_writers_with(
     let deadline = now() + timeout;
     ensure(repo, &diff.head_sha, Duration::from_secs(10), deadline)
         .map_err(|_| InlineDiffError::Git)?;
-    let mut cmd = workspace_resolver::git_command(Path::new(&repo.root));
+    local_head_writers(
+        Path::new(&repo.root),
+        &diff.head_sha,
+        deadline.min(now() + Duration::from_secs(10)),
+    )
+}
+
+/// Read Writer trailers from an already pinned commit in the supplied checkout.
+pub(crate) fn local_head_writers(
+    root: &Path,
+    head: &str,
+    deadline: Instant,
+) -> Result<Vec<String>, InlineDiffError> {
+    let mut cmd = workspace_resolver::git_command(root);
     cmd.args([
         "-c",
         "core.hooksPath=",
@@ -273,11 +319,10 @@ pub(crate) fn head_writers_with(
         "-1",
         "--no-color",
         "--format=%(trailers:key=Writer,valueonly,unfold)",
-        &diff.head_sha,
+        head,
         "--",
     ]);
-    let log_deadline = deadline.min(now() + Duration::from_secs(10));
-    let (status, stdout) = workspace_resolver::git_output_until(&mut cmd, log_deadline, 64 * 1024)
+    let (status, stdout) = workspace_resolver::git_output_until(&mut cmd, deadline, 64 * 1024)
         .map_err(|_| InlineDiffError::Git)?;
     if !status.success() {
         return Err(InlineDiffError::Git);

@@ -335,6 +335,7 @@ pub(crate) fn prepare_review(
     prepare_review_with_group(args, leg, launch, repos, enabled, None)
 }
 
+/// Attach inline evidence from the registered range or its selected file group.
 pub(crate) fn prepare_review_with_group(
     args: &Value,
     leg: &Value,
@@ -355,7 +356,7 @@ pub(crate) fn prepare_review_with_group(
     }
     let max_tokens = leg_max_request_tokens(leg);
     let cap = diff_cap(leg);
-    let bytes = crate::prompt_git::read_diff(repo, &diff, cap).map_err(|err| match err {
+    let bytes = crate::prompt_git::read_inline_diff(repo, &diff, cap).map_err(|err| match err {
         InlineDiffError::TooLarge => oversized_reason(cap, max_tokens, None),
         other => other,
     })?;

@@ -302,6 +302,15 @@ Split review requests use the running spawner's seat admission. Reviewers read
 their assigned patch from an ignored file in the review checkout. The spawner
 saves attempt identities before launch and keeps a usable verdict for each part.
 The `pg-spawnd review-parts` transport reads a pinned request from standard input.
+Each part uses the manifest's commit SHAs. An integration scope without file
+paths takes its evidence from the integration brief. Dry runs return the planned
+seats and scopes without starting a reviewer. Parameter refusals end the part
+and preserve the reason in its attempt receipt.
+Concurrent dispatches wait for a contended leg lock within the seat admission
+budget. Routes with seat queueing disabled allow 30 seconds for the lock.
+Binary files and files above the inline byte limit receive their own
+scope with the path and old and new blob sizes, where present. Tool-capable
+reviewers can inspect those files in the pinned checkout.
 The native supervisor stops a review process group after its first-output
 deadline if both output streams stay empty. The deadline defaults to three
 minutes and can be set with the admitted leg's `first_output_seconds` setting.
