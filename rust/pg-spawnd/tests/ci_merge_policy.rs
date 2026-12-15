@@ -3,6 +3,8 @@
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+#[path = "ci_merge_policy/draft_lane.rs"]
+mod draft_lane;
 #[path = "ci_merge_policy/full_tier.rs"]
 mod full_tier;
 #[path = "ci_merge_policy/python_inputs.rs"]
@@ -166,8 +168,8 @@ assert ci.gate(needs) == ['rust-windows: skipped'], ci.gate(needs)
     assert!(gate.contains(
         "success() && github.event_name == 'pull_request' && needs.select.outputs.full == 'true'"
     ));
-    assert!(workflow.contains("types: [opened, synchronize, reopened, edited, labeled]"));
-    assert!(!workflow.contains("ready_for_review"));
+    assert!(workflow
+        .contains("types: [opened, synchronize, reopened, edited, labeled, ready_for_review]"));
 }
 
 #[test]

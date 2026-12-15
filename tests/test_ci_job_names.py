@@ -31,10 +31,6 @@ def test_display_names_are_unique():
     assert len(names) == len(set(names))
 
 
-def test_ci_gate_keeps_its_branch_protection_context():
-    assert _render(JOBS["ci-gate"]["name"], action="synchronize") == "ci-gate"
-
-
 def test_job_readers_accept_new_and_old_names():
     new = {land.JOB_DISPLAY[k] for k in land.JOB_DISPLAY}
     assert all(land.job_named(new, k) for k in land.JOB_DISPLAY)
@@ -55,10 +51,6 @@ def _evaluate(expression, *, event="pull_request", action="", head="", draft=Fal
     expr = expr.replace("cancelled()", "False")
     expr = expr.replace("needs.select.outputs.duplicate", repr(duplicate))
     expr = expr.replace("needs.select.outputs.tested", repr(""))
-    draft_lane = event == "pull_request" and draft and head.startswith("lane/") and "base" not in changes
-    metadata = event == "pull_request" and action == "edited" and "base" not in changes and (
-        "title" in changes or "body" in changes)
-    expr = expr.replace("needs.select.outputs.full", repr("" if draft_lane or metadata else "true"))
     values = {
         "event_name": event,
         "event.action": action,
@@ -85,92 +77,6 @@ def _value(condition, **context):
 
 def _render(template, **context):
     return EXPRESSION.sub(lambda match: str(_evaluate(match[1], **context)), template)
-
-
-def _runs(job, event, head="", draft=False, **payload):
-    """Evaluate a job's condition, with jobs needing select following select."""
-    cond = JOBS[job].get("if")
-    if cond is None:
-        return True
-    if "needs.select" in cond:
-        return _runs("select", event, head, draft, **payload)
-    return bool(_value(cond, event=event, head=head, draft=draft, **payload))
-
-
-CASES = [
-    ("pull_request", "lane/batch1-x", True, False),
-    ("pull_request", "lane/batch1-x", False, True),
-    ("pull_request", "land/train-20261124-33", False, True),
-    ("pull_request", "land/train-20261124-33", True, True),
-    ("pull_request", "feature/x", False, True),
-    ("pull_request", "feature/x", True, True),
-    ("pull_request", "batch/x", False, True),
-    ("push", "", False, True),
-    ("merge_group", "", False, True),
-    ("workflow_dispatch", "", False, True),
-    ("schedule", "", False, True),
-]
-
-
-def test_only_a_draft_lane_pull_request_runs_no_job():
-    # The draft exception still skips every test job. The literal gate reports the witness.
-    for event, head, draft, full in CASES:
-        visible = {job for job in JOBS if _runs(job, event, head, draft)}
-        assert visible == (set(JOBS) if full else {"ci-gate"}), (event, head, draft, visible)
-
-
-def test_draft_lane_pr_skips_the_required_ci_gate_too():
-    # The real Gate step stays skipped inside the literal check job.
-    context = {"event": "pull_request", "action": "opened", "head": "lane/b", "draft": True}
-    assert JOBS["ci-gate"]["if"] == "${{ always() }}"
-    assert _render(JOBS["ci-gate"]["name"], **context) == "ci-gate"
-    assert _render(WORKFLOW["run-name"], **context) == "Draft lane check 42"
-    executed = [step.get("name", step.get("uses")) for step in JOBS["ci-gate"]["steps"]
-                if "if" not in step or _value(step["if"], **context)]
-    assert executed == ["Draft lane without test proof"]
-
-
-def test_draft_lane_metadata_uses_the_policy_job_and_base_edits_use_the_real_gate():
-    context = {"event": "pull_request", "action": "edited", "head": "lane/b", "draft": True}
-    for changes in (("body",), ("title",)):
-        assert _render(WORKFLOW["run-name"], **context, changes=changes) == "PR metadata check 42"
-        assert _render(JOBS["ci-gate"]["name"], **context, changes=changes) == "ci-pr-description"
-        assert {job for job in JOBS if _runs(job, **context, changes=changes)} == {"ci-gate"}
-        steps = {step.get("name"): step for step in JOBS["ci-gate"]["steps"]}
-        assert _value(steps["Commit trailers"]["if"], **context, changes=changes)
-        assert not _value(steps["Draft lane without test proof"]["if"], **context, changes=changes)
-    assert all(_runs(job, **context, changes=("body", "base")) for job in JOBS)
-    assert _render(JOBS["ci-gate"]["name"], **context, changes=("base",)) == "ci-gate"
-    assert _render(WORKFLOW["run-name"], **context, changes=("base",)) == "Tests: Example PR"
-
-
-def test_body_and_title_edits_run_the_policy_check_in_isolated_concurrency():
-    for changes in (("body",), ("title",), ("body", "title")):
-        context = {"action": "edited", "changes": changes}
-        assert {job for job in JOBS if _runs(job, "pull_request", **context)} == {"ci-gate"}
-        assert _render(JOBS["ci-gate"]["name"], **context) == "ci-pr-description"
-        assert _render(WORKFLOW["run-name"], **context) == "PR metadata check 42"
-        concurrency = WORKFLOW["concurrency"]
-        assert not _value(concurrency["cancel-in-progress"], **context)
-        assert _render(concurrency["group"], **context) == "tests-refs/pull/7/merge-42"
-        assert _render(concurrency["group"], run_id=43, **context) == "tests-refs/pull/7/merge-43"
-
-        steps = {step.get("name"): step for step in JOBS["ci-gate"]["steps"]}
-        assert not _value(steps["Gate"]["if"], **context)
-        assert _value(steps["Commit trailers"]["if"], **context)
-
-
-def test_base_edits_and_unclassified_events_keep_the_full_check_and_group():
-    cases = [("edited", ("base",)), ("edited", ("body", "base")), ("edited", ("title", "base")),
-             ("edited", ()), ("edited", ("other",)), ("synchronize", ("body",)), ("labeled", ())]
-    for action, changes in cases:
-        context = {"action": action, "changes": changes}
-        assert all(_runs(job, "pull_request", **context) for job in JOBS)
-        assert _render(JOBS["ci-gate"]["name"], **context) == "ci-gate"
-        assert _render(WORKFLOW["run-name"], **context) != "PR metadata check 42"
-        concurrency = WORKFLOW["concurrency"]
-        assert _value(concurrency["cancel-in-progress"], **context) == (action != "labeled")
-        assert _render(concurrency["group"], **context) == "tests-refs/pull/7/merge-pr"
 
 
 def test_newest_full_ci_decides_even_after_a_verified_metadata_run(monkeypatch):

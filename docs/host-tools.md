@@ -288,7 +288,10 @@ with `pg-host-readiness --clone-writer SOURCE DESTINATION` before running
 readiness. This transfers objects into the destination without hard links or
 alternates, including when the source itself is a local clone. The probes make
 no model call. Use `--scratch-root` for a
-filesystem matching the intended worktree. Readiness accepts configured hooks
+filesystem matching the intended worktree. The default is the process's
+temporary directory. A scratch filesystem with less than 10 GiB available
+reports `tmp_low` before running the sandbox probes.
+Readiness accepts configured hooks
 with an entry in the user's Codex `[hooks.state]` for the existing source file
 and handler. The configured and canonical project paths identify the same
 source file. Path comparisons use platform separators. On Windows, native and
@@ -375,7 +378,7 @@ worker and workstation SSH entries in the fleet registry. Set
 differs from the SSH hostname. The SSH result governs placement because
 launch uses SSH. The recorded Tailscale result helps diagnose a link failure.
 
-After two misses the worker is refused and `pg alerts` lists an open
+The first missed SSH probe outside maintenance blocks placement and `pg alerts` lists an open
 finding with the affected run IDs. The probe combines the coordinator's
 placed run records with the last available remote inventory. Recovery clears
 the finding and records which runs to check. Placement continues to apply its
@@ -525,8 +528,10 @@ The host profile at `configuration/hosts/<host-id>.toml` supplies the ordered
 and set `ssd = true` for an SSD. Under `[selection]`, set `worktree`, `build`
 and `tmp` to `ordered` to use the first eligible configured drive.
 `plangraph host-profile env` generates the mount lists and their matching
-drive policies. Pre-create the worktree and Cargo pool roots on the mounted
-filesystems before installing the generated environment.
+drive policies, including `TMPDIR` from the drive with the `tmp` role.
+Pre-create the worktree, Cargo pool and scratch roots on the mounted
+filesystems. Apply the generated scratch path to the user environment,
+feeder environment file and spawner launch environment.
 
 Disk hygiene compares complete measurements of its configured directories in
 `disk-growth.json`. A device that gains more than 10 GiB per hour across

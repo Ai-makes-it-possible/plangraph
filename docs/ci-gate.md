@@ -10,15 +10,13 @@ even when it also updates the title or description. Exact-head CI readers use th
 run's metadata marker and its attempt's job names to exclude metadata checks from
 test proof and rerun accounting. An unconfirmed run cannot supply green CI evidence.
 
-An ordinary draft `lane/*` run starts only the literal `ci-gate` job. Its
-`Draft lane without test proof` step runs without checkout, commit-policy
-execution, selected suites, or a `ci-full` status. The run is titled
-`Draft lane check <run-id>`. The CI wait, failure watcher, and legacy lander
-exclude it only with the exact Actions attempt's successful witness and skipped
-suites. A missing or contradictory witness withholds CI evidence. A draft lane
-title or description edit still uses `ci-pr-description`, and a base edit takes
-the ordinary suites and gate path. A manually imported timing report is outside
-this admission check.
+A draft `lane/*` pull request targeting another branch can skip the suites. Its
+`Draft lane without test proof` step reports under `ci-pr-description` with no
+checkout, commit-policy execution, or `ci-full` status. The workflow uses the
+existing `PR metadata check <run-id>` marker so CI readers exclude either no-test
+path using the exact attempt's check names. Main-bound drafts and base edits
+enter normal CI. Marking a draft ready triggers normal CI on its current head.
+A title or description edit still runs the base-pinned policy check.
 
 The three Temporal CLI consumers share a SHA-pinned cache action keyed by OS, architecture and CLI version; cache misses retain the archive SHA-256 check and retry downloads across a six-minute window.
 
@@ -27,7 +25,7 @@ Cargo tracks changes in local dependencies, including retirement rules in
 worker-core. The command runs the test-source guard, language and retirement
 policy, and Class-Search validation for the supplied range.
 
-The `select` job (`tools/ci_select.py`) maps changed paths to the suites `pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike` and `browser`; `scrub`, `file-size`, `new-code-lang` and `changelog-docs` run on every change. `rust` also starts the native Windows job. Unknown paths, or a change under `.github/`, `requirements-ci.txt`, or `tools/ci_select.py`, run every suite; a docs-only change runs only those four fast jobs and `ci-gate`, except a Rust input under `docs/` (`RUST_INPUTS`, for example `docs/flow-watchdog.md`), which also selects `rust`. A change only under `.github/workflows/` selects `pytest` and `rust`. A draft `lane/*` pull request, and a title or body edit, skip `select` through the `if:` at `tests.yml:36`.
+The `select` job (`tools/ci_select.py`) maps changed paths to the suites `pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike` and `browser`; `scrub`, `file-size`, `new-code-lang` and `changelog-docs` run on every selected change. `rust` also starts the native Windows job. Unknown paths, or a change under `.github/`, `requirements-ci.txt`, or `tools/ci_select.py`, run every suite; a docs-only change runs only those four fast jobs and `ci-gate`, except a Rust input under `docs/` (`RUST_INPUTS`, for example `docs/flow-watchdog.md`), which also selects `rust`. A change only under `.github/workflows/` selects `pytest` and `rust`. The selector's condition controls whether a draft shortcut or a title or body edit skips those jobs.
 
 For a same-repository pull request targeting the default branch, `select` first tries to reuse a verified `workflow_dispatch` full run on the exact head and workflow blob (D-7162; it records the run, attempt and blob for `ci-gate`). When that proof is missing or stale, the pull request runs the full suite itself. A manual dispatch is that full run. Outside this reuse scope the full suite runs exactly once, on the merge candidate into `main` (`full_run_required`): a `land/train-*` head or a pull request labelled `ci-full` at merge time (not a `land-part` part), both targeting `main`. Every other event runs the affected selection of its own diff: `batch/*` heads, parts, lanes, the merge queue, and the push to `main`, which selects from `github.event.before` to `github.sha`. The Python jobs then run `tools/affected_tests.py --base <select base>`; the Rust Linux job runs clippy and `cargo test` only for the select output `rust-packages` (changed crates plus the crates that depend on them, from `tools/preflight.py` `rust_commands`), and the Windows job only the listed crates among `pg-spawnd` and `pg-worker-core`. An empty list, on a full run or when a Rust input outside `rust/` changed, tests the whole workspace. `land` accepts a green `workflow_dispatch` full run on the exact head in place of the pull request run's jobs, and records the dispatch's rerun attempts like a pull request run's.
 

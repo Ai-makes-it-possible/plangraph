@@ -86,7 +86,7 @@ impl Store {
 
         let notice = if observed.ssh {
             link.announced.take().map(|_| Announcement::Recovered)
-        } else if state.missed >= 2 {
+        } else if !in_maintenance || state.missed >= 2 {
             let next = if in_maintenance {
                 Announcement::Maintenance
             } else {
