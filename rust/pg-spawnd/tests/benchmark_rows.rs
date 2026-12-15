@@ -338,3 +338,44 @@ print(json.dumps(plan.to_dict()['legs']))
     assert_eq!(kimi["family"], "moonshot");
     assert_eq!(kimi["web_access"], true);
 }
+
+#[test]
+fn kimi_k31_pro_implementation_admission_follows_go_quota() {
+    let output = test_python::command()
+        .env_remove("PLANGRAPH_ROUTE_POLICY")
+        .args([
+            "-c",
+            r#"
+import json
+from plangraph.planner.routing import plan_spawn
+
+model = 'opencode-go/kimi-k3.1-pro'
+def route(down):
+    return plan_spawn({'estimate_tokens': 1000}, role='implement', catalog_rows=(),
+                      installed=lambda _: True,
+                      leg_reader=lambda key, **scope: {
+                          'state': 'limited' if down and key == model else 'available',
+                          'evidence': None,
+                      }).to_dict()
+
+print(json.dumps({'available': route(False), 'limited': route(True)}))
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let includes_kimi = |stage: &str| {
+        result[stage]["legs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|leg| leg["id"] == "opencode-go-kimi-k3.1-pro")
+    };
+    assert!(includes_kimi("available"), "available Go leg is eligible");
+    assert!(!includes_kimi("limited"), "limited Go leg is skipped");
+}

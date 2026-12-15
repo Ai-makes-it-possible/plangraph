@@ -1791,7 +1791,7 @@
       "opencode-go-kimi-k3.1-pro": {
         "model": "opencode-go/kimi-k3.1-pro",
         "harness": "opencode",
-        "roles": ["review", "research"],
+        "roles": ["review", "research", "implement"],
         "web_access": true
       }
     },
