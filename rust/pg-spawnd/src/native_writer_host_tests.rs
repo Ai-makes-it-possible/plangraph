@@ -269,8 +269,8 @@ fn native_weak_review_exits_as_missing_verdict_without_running_gates() {
         fn refresh_base(&mut self) -> Result<String, String> {
             panic!("weak review must not relaunch the writer")
         }
-        fn disk_gb(&mut self) -> Result<u64, String> {
-            Ok(5)
+        fn disk_free(&mut self) -> Result<crate::native_writer::DiskSample, String> {
+            Ok(crate::native_writer::DiskSample::fixture(5))
         }
         fn execute(&mut self, session: Option<&str>, _: &str) -> Result<String, String> {
             assert!(session.is_none(), "weak review must not resume the writer");

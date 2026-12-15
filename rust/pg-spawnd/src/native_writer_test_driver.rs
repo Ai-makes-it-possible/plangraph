@@ -76,8 +76,8 @@ impl Driver for Fake {
         }
         Ok("fresh-base".into())
     }
-    fn disk_gb(&mut self) -> Result<u64, String> {
-        Ok(self.disk)
+    fn disk_free(&mut self) -> Result<crate::native_writer::DiskSample, String> {
+        Ok(crate::native_writer::DiskSample::fixture(self.disk))
     }
     fn prepare_context(&mut self, commit: &str) -> Result<Option<serde_json::Value>, String> {
         self.contexts.push(commit.into());

@@ -69,7 +69,11 @@ impl Host {
         // A seed copy may use what is free beyond the start floor.
         let budget = self
             .free()
-            .map(|gb| gb.saturating_sub(super::native_writer::DISK_FLOOR_GB) << 30)
+            .map(|sample| {
+                sample
+                    .bytes
+                    .saturating_sub(super::native_writer::DISK_FLOOR_GB << 30)
+            })
             .unwrap_or(0);
         let lease = cargo_run_target::acquire_run_target(&pin.primary, &self.run_id, budget)
             .map_err(|error| error.to_string())?;

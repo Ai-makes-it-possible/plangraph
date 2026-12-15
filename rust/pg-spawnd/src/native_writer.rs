@@ -1,6 +1,7 @@
 //! Native CLI writer lifecycle, independent of placement and transport.
 use crate::writer_control::STOPPED;
 use serde_json::{json, Value};
+use std::path::PathBuf;
 #[path = "native_writer_flow.rs"]
 mod flow;
 use flow::writer_attempt;
@@ -31,7 +32,8 @@ pub(crate) trait Driver {
     fn prepare_review(&mut self, _head: &str) -> Result<Option<ReviewBase>, String> {
         Ok(None)
     }
-    fn disk_gb(&mut self) -> Result<u64, String>;
+    /// Sample the filesystem that limits this writer's available space.
+    fn disk_free(&mut self) -> Result<DiskSample, String>;
     /// Build or load the navigation index for `commit` before a writer turn: the record entry
     /// naming its identity and commit, or None when the host has no index builder.
     fn prepare_context(&mut self, _commit: &str) -> Result<Option<Value>, String> {
@@ -386,14 +388,40 @@ pub(super) fn collect_terminal_head(driver: &mut impl Driver, record: &mut Value
         Err(error) => record["alpha"] = json!({"writer": head, "state": "error", "error": error}),
     }
 }
-pub(crate) fn check_disk_floor(free_gb: u64) -> Result<(), String> {
-    if free_gb < DISK_FLOOR_GB {
-        return Err(format!("disk_low: need {DISK_FLOOR_GB} GB free to start"));
-    }
-    Ok(())
+/// Available filesystem bytes and the path where they were measured.
+pub(crate) struct DiskSample {
+    pub path: PathBuf,
+    pub bytes: u64,
 }
+
+impl DiskSample {
+    /// Refuse below the specified GiB floor and retain the limiting sample in the reason.
+    pub(crate) fn require(&self, floor_gib: u64) -> Result<(), String> {
+        if self.bytes < floor_gib << 30 {
+            return Err(format!(
+                "disk_low: need {floor_gib} GiB free at {}; available_bytes={}",
+                self.path.display(),
+                self.bytes
+            ));
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture(gib: u64) -> Self {
+        Self {
+            path: PathBuf::from("fixture-worktree"),
+            bytes: gib << 30,
+        }
+    }
+}
+
+/// Apply the start floor to the writer's limiting filesystem.
 fn admit_disk(driver: &mut impl Driver) -> Result<(), (i32, String)> {
-    check_disk_floor(driver.disk_gb().map_err(|e| (8, e))?).map_err(|e| (8, e))
+    driver
+        .disk_free()
+        .and_then(|sample| sample.require(DISK_FLOOR_GB))
+        .map_err(|e| (8, e))
 }
 fn lifecycle(
     driver: &mut impl Driver,

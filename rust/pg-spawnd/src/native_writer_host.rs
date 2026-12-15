@@ -1,5 +1,5 @@
 //! Target-host execution for the placed native-Codex run kind.
-use crate::native_writer::{self, Driver};
+use crate::native_writer::{self, DiskSample, Driver};
 #[path = "native_writer_lab.rs"]
 mod lab;
 use pg_worker_core::cargo_build_target::{Placement, PIN_ENV};
@@ -363,30 +363,41 @@ impl Host {
     fn base_pin(&self) -> String {
         format!("refs/plangraph/native/{}/base", self.run_id)
     }
-    fn worktree_free(&self) -> Result<u64, String> {
-        // State and repository may be on different filesystems. Probe the worktree's
-        // nearest existing parent before creation, then the worktree itself.
-        let mut path = self.cwd.as_path();
-        while !path.exists() {
-            path = path.parent().ok_or("worktree filesystem unavailable")?;
+    /// Sample the worktree or its nearest existing ancestor before checkout creation.
+    fn worktree_free(&self) -> Result<DiskSample, String> {
+        for path in self
+            .cwd
+            .ancestors()
+            .filter(|path| !path.as_os_str().is_empty())
+        {
+            match pg_worker_core::disk_runtime::disk_usage(path) {
+                Ok(bytes) => {
+                    return Ok(DiskSample {
+                        path: path.into(),
+                        bytes,
+                    })
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(format!("disk probe at {}: {error}", path.display())),
+            }
         }
-        let text = output(self.command("df").args(["-Pk", "--"]).arg(path))?;
-        text.lines()
-            .last()
-            .and_then(|l| l.split_whitespace().nth(3))
-            .and_then(|n| n.parse::<u64>().ok())
-            .map(|kb| kb / (1024 * 1024))
-            .ok_or_else(|| "disk probe failed".into())
+        Err(format!(
+            "worktree filesystem unavailable at {}",
+            self.cwd.display()
+        ))
     }
-    fn free(&self) -> Result<u64, String> {
+    /// Sample both admitted filesystems and retain the path of the smaller reading.
+    fn free(&self) -> Result<DiskSample, String> {
         let pin = self.cargo_build()?;
         let checkout = self.worktree_free()?;
-        match pin.mount {
-            Some(mount) => pg_worker_core::disk_runtime::disk_usage(&mount)
-                .map(|bytes| checkout.min(bytes >> 30))
-                .map_err(|error| error.to_string()),
-            None => Ok(checkout),
+        if let Some(path) = pin.mount {
+            let bytes = pg_worker_core::disk_runtime::disk_usage(&path)
+                .map_err(|error| format!("disk probe at {}: {error}", path.display()))?;
+            if bytes < checkout.bytes {
+                return Ok(DiskSample { path, bytes });
+            }
         }
+        Ok(checkout)
     }
     /// Run the local check path used by the writer and local fixtures.
     fn fast_checks_with_scrub(
@@ -582,7 +593,8 @@ fn run_review_stand_in(host: &Host, argv: &[String], head: &str) -> Result<Value
 }
 
 impl Driver for Host {
-    fn disk_gb(&mut self) -> Result<u64, String> {
+    /// Report the limiting filesystem and its available bytes.
+    fn disk_free(&mut self) -> Result<DiskSample, String> {
         self.free()
     }
     fn prepare(&mut self) -> Result<String, String> {
