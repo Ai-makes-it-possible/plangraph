@@ -39,6 +39,9 @@ ends the original run with `base_admission_timeout` and an `admission_step`.
 Before a new Codex session, the target checks the client version and the
 unattended approval policy, then checks that a shell can run and Git can read
 the worktree HEAD inside the writer sandbox. Each probe has a 30-second bound.
+Native writer preflight also creates disposable files in both Git directories,
+the leased Cargo target and the sandbox's temporary directory. A failed write
+names the directory role in a `preflight_write` refusal before a model turn starts.
 The native supervisor checks the selected client's Codex home for interactive
 approval settings before it starts preflight.
 Set a routing leg's `minimum_client_version` to require a newer Codex CLI.

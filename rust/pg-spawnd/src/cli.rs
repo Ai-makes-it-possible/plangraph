@@ -120,6 +120,9 @@ pub(crate) fn execute(
     if first.as_deref() == Some("--child-start") && args.len() == 0 {
         return Ok(());
     }
+    if first.as_deref() == Some("--child-writer-paths") {
+        return crate::native_writer_sandbox::probe_write_paths(args.as_slice());
+    }
     if first.as_deref() == Some("native-tools") {
         let check_sandbox = match args.as_slice() {
             [] => false,

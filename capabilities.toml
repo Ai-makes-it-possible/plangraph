@@ -13,6 +13,9 @@ documentation = "docs/native-codex-writer.md#launch-admission"
 ["native writer base admission deadline"]
 documentation = "docs/native-codex-writer.md#launch-admission"
 
+["native writer sandbox write preflight"]
+documentation = "docs/native-codex-writer.md#host-preflight"
+
 ["plangraph spawn-writer"]
 documentation = "docs/operations/spawner-writer-launch.md"
 

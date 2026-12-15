@@ -63,6 +63,7 @@ rust/pg-spawnd/src/native_writer_ledger_tests.rs -> docs/native-writer-progress-
 rust/pg-spawnd/src/round_replan* -> docs/native-writer-progress-admission.md
 rust/pg-spawnd/src/native_writer_cargo.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_worktree.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/native_writer_session_preflight.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/head_gate*.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/external_run_gate_tests.rs -> docs/operations/spawner-prompt-rules.md
 rust/pg-spawnd/src/native_writer_test_driver.rs -> docs/native-codex-writer.md

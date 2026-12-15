@@ -1,12 +1,15 @@
 //! Codex turn transport and private follow-up briefs on the writer host.
 use super::Host;
+
+#[path = "native_writer_session_preflight.rs"]
+mod preflight;
 use pg_worker_core::host_readiness::{bwrap_start_failure, sandbox_unavailable};
 use serde_json::Value;
 use std::{
     fs,
     io::{BufRead, BufReader, Seek, SeekFrom, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
     time::Duration,
 };
 
@@ -102,7 +105,7 @@ pub(super) fn execute_with_disk_guard(
         && super::commands::read_record(&host.record_path)
             .is_ok_and(|record| record["resolved_tools"]["codex"].is_string())
     {
-        preflight(host, &codex, &command)?;
+        preflight::preflight(host, &codex, &command)?;
     }
     command
         .stdout(log.try_clone().map_err(|e| e.to_string())?)
@@ -210,62 +213,13 @@ pub(super) fn execute_with_disk_guard(
     result
 }
 
-/// Test the resolved Codex executable and its sandbox in the actual writer checkout.
-fn preflight(host: &Host, codex: &Path, writer: &Command) -> Result<(), String> {
-    let setting = |name: &str| {
-        writer
-            .get_envs()
-            .find(|(key, _)| *key == name)
-            .map_or_else(
-                || std::env::var_os(name),
-                |(_, value)| value.map(ToOwned::to_owned),
-            )
-            .filter(|value| !value.is_empty())
-    };
-    let codex_home = setting("CODEX_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            setting("HOME")
-                .or_else(|| setting("USERPROFILE"))
-                .map(|home| std::path::PathBuf::from(home).join(".codex"))
-        })
-        .ok_or("preflight_approval: Codex settings home is unavailable")?;
-    if !pg_worker_core::host_readiness::unattended_codex_approval(&codex_home) {
-        return Err(
-            "preflight_approval: the unattended writer requires approval_policy=never".into(),
-        );
-    }
-    let mut command = pg_worker_core::writer_families::python_command(host.python_src.as_deref());
-    command
-        .current_dir(&host.cwd)
-        .env("PATH", &host.tool_path)
-        .args(["-c", "import sys; from plangraph.spawner.launch_spec import native_codex_preflight; sys.exit(native_codex_preflight(sys.argv[1:]))"])
-        .arg(codex)
-        .arg(&host.state);
-    for option in writer
-        .get_args()
-        .filter(|arg| arg.to_string_lossy().starts_with("sandbox_"))
-    {
-        command.arg("-c").arg(option);
-    }
-    let output = pg_worker_core::host_command::capture(&mut command, Duration::from_secs(1500))
-        .map_err(|error| format!("preflight_shell: {error}"))?;
-    if output.status.success() {
-        return Ok(());
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    Err(stderr
-        .lines()
-        .find(|line| line.starts_with("preflight_"))
-        .unwrap_or("preflight_shell: native preflight process failed")
-        .to_owned())
-}
-
 #[cfg(all(test, unix))]
 mod tests {
+    use super::preflight::preflight;
     use super::*;
     use crate::native_writer_host::sandbox_tests::fixture_host;
     use serde_json::json;
+    use std::process::Command;
     /// A fix launch retains the admitted item map and rejects an explicitly empty one.
     #[test]
     fn follow_up_preserves_the_original_item_scope() {
