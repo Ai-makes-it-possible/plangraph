@@ -644,3 +644,6 @@ fn review_route_demotes_a_leg_with_four_missing_verdicts() {
     assert_eq!(route["legs"][1]["id"], "unreliable");
     assert_eq!(route["review_health_alerts"][0]["no_verdict"], 4);
 }
+
+#[path = "placement_tools_fixture/controller.rs"]
+mod controller;

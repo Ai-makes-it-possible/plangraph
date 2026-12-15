@@ -137,6 +137,11 @@ impl Driver for Fake {
     fn gates(&mut self) -> Result<(), String> {
         Ok(())
     }
+    /// Supply an infrastructure failure only to the gate before review.
+    fn pre_review_gates(&mut self) -> Result<(), String> {
+        self.pre_review_failure
+            .map_or(Ok(()), |why| Err(why.into()))
+    }
     fn infra_wait(&mut self, attempt: u32) {
         self.waits.push(attempt);
         if self.shared_build.is_some() {
@@ -172,6 +177,36 @@ fn terminal_failure_reclaims_the_writer_target() {
 }
 
 const SLOT: &str = "fast checks: all 2 cargo pool slots are busy; timed out after 30s";
+
+/// A pre-review timeout leaves the current commit available for a gate-only recheck.
+#[test]
+fn a_pre_review_timeout_blocks_without_asking_for_a_commit() {
+    for failure in [
+        "route adapter timed out",
+        "cargo clippy -p pg-spawnd timed out after 900 seconds",
+    ] {
+        let mut driver = Fake {
+            commit_turns: 1,
+            pre_review_failure: Some(failure),
+            ..fake(vec![])
+        };
+        let record = run(&mut driver, json!({}), "brief");
+        assert_eq!(record["result"], "BLOCKED", "{record}");
+        assert!(record["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("gate_unavailable:"));
+        assert_eq!(record["pre_review_gate_failure"]["output"], failure);
+        assert_eq!(record["final_head"], "head-1");
+        assert_eq!(driver.turns, 1, "{:?}", driver.prompts);
+
+        driver.pre_review_failure = None;
+        let rechecked = run_recheck(&mut driver, record);
+        assert_eq!(rechecked["status"], "completed", "{rechecked}");
+        assert_eq!(rechecked["final_head"], "head-1");
+        assert_eq!(driver.turns, 1);
+    }
+}
 
 #[test]
 fn a_slot_timeout_reruns_the_gate_on_the_same_head_without_a_writer_turn() {

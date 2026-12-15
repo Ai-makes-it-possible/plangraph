@@ -112,6 +112,11 @@ fn overlapping_feeder_launches_pass_distinct_status_paths_to_the_card_and_brief(
         assert_eq!(card, brief);
     }
     assert_ne!(paths[0].0, paths[1].0);
+    assert!(registry
+        .review_dirs
+        .iter()
+        .all(|path| path.starts_with("/reviews/")));
+    assert_ne!(registry.review_dirs[0], registry.review_dirs[1]);
 }
 #[test]
 fn related_items_share_one_batch_in_priority_order() {

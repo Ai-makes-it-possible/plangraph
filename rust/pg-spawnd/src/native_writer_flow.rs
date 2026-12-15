@@ -6,9 +6,6 @@ use super::{
     PUSH_FIXES, REVIEW_DEFERRED, REVIEW_TRIES, REVIEW_UNSEATED_EXIT, STOPPED,
 };
 use serde_json::{json, Value};
-#[path = "native_writer_report.rs"]
-mod report;
-use report::continue_batch;
 
 /// Use the host's positive review budget, defaulting to thirty minutes.
 pub(crate) fn review_budget_seconds() -> u32 {
@@ -170,7 +167,7 @@ pub(super) fn writer_attempt(
         record["final_head"] = json!(head);
         let committed = last_turn_head != head;
         last_turn_head.clone_from(&head);
-        if continue_batch(driver, record, &session, committed)? {
+        if report::continue_batch(driver, record, &session, committed)? {
             continue;
         }
         record.as_object_mut().unwrap().remove("unreported_items");
@@ -210,6 +207,11 @@ pub(super) fn writer_attempt(
         }
         record["final_head"] = json!(head);
         if !has_commits {
+            if !session.is_empty() {
+                if let Some(reason) = report::repeated_blocker(record, &head) {
+                    return Err((4, format!("writer_blocked: {reason}")));
+                }
+            }
             idle += 1;
             if idle > NO_COMMIT_RESUMES || session.is_empty() {
                 return Err((
@@ -226,10 +228,8 @@ pub(super) fn writer_attempt(
         }
         idle = 0;
         checked_head = Some(head.clone());
-        if let Err((code, failure)) = final_gates(driver, record, &head) {
-            record["pre_review_gate_failure"] = json!({"head":head, "output":failure});
-            record["head_gate"] = pg_spawnd::head_gate::diagnostic(&base, &head, false, &failure);
-            if failure == STOPPED || session.is_empty() {
+        if let Err((code, failure)) = final_gates(driver, record, &base, &head) {
+            if code == 4 || failure == STOPPED || session.is_empty() {
                 return Err((code, failure));
             }
             if rounds::observe(driver, record, &head, "fast_check", 1, &failure)
@@ -340,7 +340,7 @@ pub(super) fn writer_attempt(
                     record.as_object_mut().unwrap().remove("check_fix_from");
                     continue;
                 }
-                final_gates(driver, record, &head)?;
+                final_gates(driver, record, &base, &head)?;
             }
             if let Err(failure) = run_checked_head(driver, record, &head)? {
                 fixes += 1;

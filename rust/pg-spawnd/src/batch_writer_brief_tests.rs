@@ -358,3 +358,29 @@ fn required_writer_inputs_are_verified_before_rendering_or_admission() {
     let brief = render(&text).unwrap();
     assert!(brief.contains("Public rollout contract") && brief.contains("Fixture rollout order"));
 }
+
+/// Reject contradictory Run instructions before the writer is assigned a turn.
+#[test]
+fn run_values_refuse_contradictory_commands() {
+    for (field, value, rule) in [
+        (
+            "review_cmd",
+            json!("REVIEW: orchestrator && fixture-review"),
+            "review ownership",
+        ),
+        (
+            "review_cmd",
+            json!("git reset --hard HEAD"),
+            "review command",
+        ),
+        (
+            "fast_checks",
+            json!(["cargo test --workspace"]),
+            "affected checks",
+        ),
+    ] {
+        let mut input = fixture();
+        input["run"][field] = value;
+        assert_rejected(input, &format!("batch writer Run values contradict {rule}"));
+    }
+}

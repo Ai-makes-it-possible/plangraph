@@ -1,0 +1,1 @@
+- End native pre-review timeouts as gate unavailability and preserve the exact head for recheck without asking for a new commit.

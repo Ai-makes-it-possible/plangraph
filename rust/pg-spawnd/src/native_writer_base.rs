@@ -1,5 +1,5 @@
-//! Pins a native run's base: the pushed ref when `origin` has it, else the host repository's own.
-use super::{output, Host};
+//! Compare the native writer's pinned base and exact head against upstream main.
+use super::Host;
 use crate::native_writer::ReviewBase;
 #[path = "native_writer_git_paths.rs"]
 mod git_paths;
@@ -21,7 +21,7 @@ pub(super) const DEFAULT_WRITER_BASE: &str = "refs/heads/alpha";
 
 /// The object name of exactly `name` among `listing` lines of `<sha>\t<ref>`; prefix and
 /// suffix matches of other refs are not the ref, and the ref bytes are compared as given.
-fn exact_ref(listing: &str, name: &str) -> Option<String> {
+pub(super) fn exact_ref(listing: &str, name: &str) -> Option<String> {
     listing.split('\n').find_map(|line| {
         let (sha, found) = line.split_once('\t')?;
         (found == name).then(|| sha.to_owned())
@@ -29,17 +29,14 @@ fn exact_ref(listing: &str, name: &str) -> Option<String> {
 }
 
 impl Host {
-    fn repo_git(&self, args: &[&str]) -> Result<String, String> {
-        output(self.command("git").arg("-C").arg(&self.repo).args(args))
-    }
-    /// Git's own output with no trimming: a ref name may end in whitespace.
-    fn repo_listing(&self, args: &[&str]) -> Result<String, String> {
-        Self::listing_in(self.command("git").arg("-C").arg(&self.repo).args(args))
-    }
+    /// Git's own output with no trimming because a ref name may end in whitespace.
+    #[cfg(test)]
     pub(super) fn listing_in(command: &mut std::process::Command) -> Result<String, String> {
         Self::bytes_in(command).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
     }
+
     /// Git's stdout as the raw bytes, for output that carries file names.
+    #[cfg(test)]
     fn bytes_in(command: &mut std::process::Command) -> Result<Vec<u8>, String> {
         let result = command.output().map_err(|e| e.to_string())?;
         if !result.status.success() {
@@ -100,14 +97,6 @@ impl Host {
 
     fn review_main_pin(&self) -> String {
         format!("refs/plangraph/native/{}/review-main", self.run_id)
-    }
-
-    pub(super) fn admit_review_main(&self, base: &str) -> Result<(), String> {
-        let main = self.repo_git(&["rev-parse", "--verify", ORIGIN_MAIN])?;
-        self.repo_git(&["merge-base", "--is-ancestor", &main, base])
-            .map_err(|_| "stale base: pushed ref does not contain origin/main".to_owned())?;
-        self.repo_git(&["update-ref", &self.review_main_pin(), &main])
-            .map(drop)
     }
 
     /// Exclude upstream work only when the recorded main falls inside the initial writer range.

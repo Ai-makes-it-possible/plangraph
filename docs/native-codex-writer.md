@@ -22,11 +22,26 @@ The native worker snapshots repository Git configuration around each writer
 turn. A change ends the run with `GATEFAIL git config` and records the previous
 and current `core.hooksPath` values before head admission.
 
+## Launch admission
+
+Native launches require at least one assigned key. Use a separate `Plan item: project:KEY`
+line for each item in a plain brief. The launch also accepts `Item key:` and keyed level-two
+or level-three headings. Card keys count as assigned keys and appear in the writer brief.
+An unassigned item label is refused before launch. Each live writer holds its review
+directory exclusively, independently of its assigned keys.
+
+The native writer's Git admission commands share a two-minute window within
+the spawn handshake. A timed-out Git process group is reaped before the writer
+ends the original run with `base_admission_timeout` and an `admission_step`.
+
 ## Host preflight
 
 Before a new Codex session, the target checks the client version and the
 unattended approval policy, then checks that a shell can run and Git can read
 the worktree HEAD inside the writer sandbox. Each probe has a 30-second bound.
+Native writer preflight also creates disposable files in both Git directories,
+the leased Cargo target and the sandbox's temporary directory. A failed write
+names the directory role in a `preflight_write` refusal before a model turn starts.
 The native supervisor checks the selected client's Codex home for interactive
 approval settings before it starts preflight.
 Set a routing leg's `minimum_client_version` to require a newer Codex CLI.
@@ -35,6 +50,8 @@ Failed preflights retry after 60, 180 and 600 seconds and then report
 When one-minute load exceeds the CPU count, writer starts are reserved at
 least 45 seconds apart. Stale base refusals show the refresh command
 `git fetch && git merge origin/main`.
+If `origin` is unconfigured or its reachable repository has no `main` branch,
+base admission reports `base_stale: no_origin_main`.
 
 ## Writer lifecycle
 
@@ -86,6 +103,8 @@ Pre-review Cargo lints use the writer's reserved target and the shared Rust
 build settings for incremental compilation, debug information and parallel jobs.
 Each planned Cargo format or Clippy command has a 900-second deadline. A timeout
 names the Cargo command and its deadline in the pre-review gate failure.
+A pre-review timeout ends the round as `gate_unavailable` and preserves the
+saved head for recheck without opening a writer fix turn.
 The writer records the exact candidate head and review basis before launching a review.
 The basis records the destination base, the upstream fork, the observed main and
 the selected diff base. The review worker checks the upstream fork against its own
@@ -293,6 +312,11 @@ The command reuses the recorded Codex session, tool PATH, worktree and review
 directory. It runs the same gates and exact-head review before publishing the
 new result. The record keeps the previous outcome in `resume_from` and the
 ledger appends a row for the fix round's usage.
+
+Before asking for a commit again, the supervisor checks the last two writer
+turns on the saved head. Matching `BLOCKED` reasons end the round and preserve
+the reason with that head. Each turn must update the status report for its
+blocker to count.
 
 Before a native push, the owning host checks its admitted shared Cargo target
 against the cap. If needed it reclaims identified Cargo output under the target's

@@ -130,6 +130,9 @@ impl Host {
         } else {
             pg_spawnd::batch_writer_brief::render_in(prompt, &self.repo)?.into_owned()
         };
+        if request["card"]["lane_admitted"] == true {
+            crate::launch_admission::show_assigned(&mut self.brief, &request["card"]["item_keys"]);
+        }
         if let Some(files) = request["card"]["files"].as_array() {
             let paths = files.iter().filter_map(Value::as_str).collect::<Vec<_>>();
             let required =
@@ -201,15 +204,18 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     execute_request(&request, record)
 }
 
+/// Publish a named refusal even when no writer worktree was created.
 fn refuse_card(mut record: Value, record_path: &Path, reason: String) -> Result<(), String> {
     let state = record_path
         .ancestors()
         .nth(3)
         .ok_or("record_path has no state root")?;
-    record["cwd"] = json!(record_path
-        .parent()
-        .ok_or("record directory missing")?
-        .join("worktree"));
+    if record["cwd"].is_null() {
+        record["cwd"] = json!(record_path
+            .parent()
+            .ok_or("record directory missing")?
+            .join("worktree"));
+    }
     record["status"] = json!("refused");
     record["exit_code"] = json!(5);
     record["reason"] = json!(reason);
@@ -265,6 +271,7 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
     execute_request(&request, resumed)
 }
 
+/// Take exclusive ownership of review output before the writer can run.
 fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
     let record_path = PathBuf::from(
         request["record_path"]
@@ -274,6 +281,11 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
     mark_process(&mut record);
     pg_spawnd::lane_guard::publish_marker(request, &mut record);
     let mut host = Host::from_request(request, &record, record_path)?;
+    let _review_owner =
+        match crate::launch_admission::claim_review_dir(&host.state, &host.reviews, &host.run_id) {
+            Ok(owner) => owner,
+            Err(reason) => return refuse_card(record, &host.record_path, reason),
+        };
     if let Err(reason) = host.configure(request) {
         record["status"] = json!("failed");
         record["exit_code"] = json!(5);

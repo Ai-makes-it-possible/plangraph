@@ -1,0 +1,1 @@
+- Validate conflicting batch Run commands and group native fix findings by file with stable class report numbers.

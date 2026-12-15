@@ -975,5 +975,5 @@ mod slices;
 mod check_host;
 
 #[path = "native_writer_worktree.rs"]
-mod worktree;
+pub(crate) mod worktree;
 use check_host::transported_receipt;

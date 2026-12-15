@@ -10,14 +10,20 @@ use checks::fast_checks_through_infra;
 mod flow;
 pub(crate) use flow::review_budget_seconds;
 use flow::writer_attempt;
+#[path = "native_fix_findings.rs"]
+mod fix_findings;
 #[path = "native_writer_nav.rs"]
 pub(crate) mod nav;
+#[path = "native_writer_pre_review.rs"]
+mod pre_review;
 #[path = "native_writer_prompt.rs"]
 mod prompt_text;
 #[path = "native_writer_push.rs"]
 mod push;
 #[path = "native_writer_quota.rs"]
 pub(crate) mod quota;
+#[path = "native_writer_report.rs"]
+mod report;
 #[path = "native_writer_review_record.rs"]
 mod review_record;
 #[path = "native_writer_round.rs"]
@@ -301,6 +307,7 @@ pub(crate) fn run_recheck(driver: &mut impl Driver, mut record: Value) -> Value 
     finish(driver, record, result)
 }
 
+/// Save the terminal state, including the admission step when the base deadline expired.
 fn finish(
     driver: &mut impl Driver,
     mut record: Value,
@@ -310,8 +317,16 @@ fn finish(
         Ok(code) => (code, None),
         Err((code, why)) => (code, Some(why)),
     };
-    // Even a failed writer may have committed; retain the last observable head.
-    if let Ok(head) = driver.head() {
+    let timeout = crate::native_writer_host::worktree::TIMEOUT;
+    if let Some(step) = reason
+        .as_deref()
+        .and_then(|why| why.strip_prefix(timeout))
+        .and_then(|detail| detail.strip_prefix(": "))
+    {
+        record["admission_step"] = json!(step);
+        record["error"] = json!(reason);
+        reason = Some(timeout.into());
+    } else if let Ok(head) = driver.head() {
         if exit == 0 && record["final_head"] != head {
             exit = 7;
             reason = Some("HEAD changed after review".into());
@@ -470,10 +485,28 @@ fn lifecycle(
         let open = (record["review"]["verdict"] == "REQUEST_CHANGES")
             .then(|| record["review"]["text"].as_str().unwrap_or("").to_owned());
         let launch = match open {
-            Some(text) => format!(
-                "{prompt}\nOpen findings of the last review on this worktree; evaluate them:\n{}\n",
-                prompt_text::quote("REVIEW", &text)
-            ),
+            Some(text) => {
+                let context = if saved_session.is_none() {
+                    let groups = fix_findings::grouped(&text);
+                    let classes = record["writer_fix_round"]["reviewed_head"]
+                        .as_str()
+                        .filter(|_| {
+                            record["writer_fix_round"]["class_findings"]
+                                .as_u64()
+                                .unwrap_or_default()
+                                > 0
+                        })
+                        .map(timing::class_instructions)
+                        .unwrap_or_default();
+                    format!("{classes}\n{groups}\n")
+                } else {
+                    String::new()
+                };
+                format!(
+                    "{prompt}\nOpen findings of the last review on this worktree; evaluate them:\n{context}{}\n",
+                    prompt_text::quote("REVIEW", &text)
+                )
+            }
             None => match latest_push_failure(record) {
                 Some(failure) => {
                     format!("{prompt}\nUnresolved push failure on this worktree:\n{failure}\n")

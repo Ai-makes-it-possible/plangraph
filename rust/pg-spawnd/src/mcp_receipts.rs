@@ -5,19 +5,27 @@ use serde_json::{json, Map, Value};
 use std::path::Path;
 
 const REPLY_BYTES: usize = 4096;
+const STATUS_BYTES: usize = 2000;
 
 /// Collect fields in priority order within the serialized receipt budget.
 struct Receipt {
     fields: Map<String, Value>,
     remaining: usize,
+    limit: usize,
 }
 
 impl Receipt {
     /// Reserve space for braces and keep the serialized receipt strictly below the limit.
     fn new() -> Self {
+        Self::with_limit(REPLY_BYTES)
+    }
+
+    /// Reserve space for braces and commas in the compact JSON.
+    fn with_limit(limit: usize) -> Self {
         Self {
             fields: Map::new(),
-            remaining: REPLY_BYTES - 3,
+            remaining: limit - 3,
+            limit,
         }
     }
 
@@ -37,11 +45,32 @@ impl Receipt {
     fn text(self) -> String {
         let value = Value::Object(self.fields);
         let pretty = serde_json::to_string_pretty(&value).expect("JSON value");
-        if pretty.len() < REPLY_BYTES && pretty.lines().count() <= 40 {
+        if pretty.len() < self.limit && pretty.lines().count() <= 40 {
             pretty
         } else {
             value.to_string()
         }
+    }
+
+    /// Keep as many child receipts as the remaining response can hold.
+    fn add_array_prefix(&mut self, key: &str, value: &Value) {
+        let Some(rows) = value.as_array() else {
+            return;
+        };
+        let omitted_key = format!("{key}_omitted");
+        let metadata_bytes = key.len() + omitted_key.len() + rows.len().to_string().len() + 10;
+        let mut room = self.remaining.saturating_sub(metadata_bytes);
+        let kept: Vec<_> = rows
+            .iter()
+            .map_while(|row| {
+                room = room.checked_sub(row.to_string().len() + 1)?;
+                Some(row.clone())
+            })
+            .collect();
+        if kept.len() < rows.len() {
+            self.add(&omitted_key, &json!(rows.len() - kept.len()));
+        }
+        self.add(key, &Value::Array(kept));
     }
 }
 
@@ -135,7 +164,7 @@ pub(crate) fn spawn_text(record: Value, state: &Path, verbose: bool) -> String {
     if let Some(id) = record["chosen_leg"]["id"].as_str() {
         receipt.add("chosen_leg", &json!({"id": id}));
     }
-    for key in ["role", "item_key", "checked_base_sha"] {
+    for key in ["role", "item_key", "checked_base_sha", "admission_step"] {
         receipt.add(key, &record[key]);
     }
     receipt.add(
@@ -231,17 +260,35 @@ fn mcp_receipt(record: &Value, state: &Path) -> Value {
     Value::Object(receipt)
 }
 
-/// Encode full records on request, with a 40-line ceiling for compact receipts.
+/// Encode full records on request and keep default status, result and cancel under 2 KB.
 pub(crate) fn mcp_run_text(payload: Value, state: &Path, verbose: bool) -> String {
-    let record = if verbose {
-        payload
-    } else {
-        mcp_receipt(&payload, state)
-    };
-    let pretty = serde_json::to_string_pretty(&record).expect("JSON value");
-    if !verbose && pretty.lines().count() > 40 {
-        record.to_string()
-    } else {
-        pretty
+    if verbose {
+        return serde_json::to_string_pretty(&payload).expect("JSON value");
     }
+    let run = mcp_receipt(&payload, state);
+    let mut receipt = Receipt::with_limit(STATUS_BYTES);
+    for key in ["run_id", "job_id", "status", "host", "leg"] {
+        receipt.add(key, &run[key]);
+    }
+    if let Some(reason) = run["reason"].as_str() {
+        // Escaped control characters can use six JSON bytes each.
+        receipt.add(
+            "reason",
+            &json!(reason.chars().take(160).collect::<String>()),
+        );
+    }
+    receipt.add("admission_step", &payload["admission_step"]);
+    for key in [
+        "head_sha",
+        "seat_group",
+        "wait_cmd",
+        "record_path",
+        "fetch_cmd",
+    ] {
+        receipt.add(key, &run[key]);
+    }
+    for key in ["run_ids", "jobs"] {
+        receipt.add_array_prefix(key, &run[key]);
+    }
+    receipt.text()
 }

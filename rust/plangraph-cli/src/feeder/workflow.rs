@@ -169,6 +169,7 @@ fn run_name(first_key: &str) -> String {
 fn batch_card(items: &[Task], repo: &str, reviews: &str, status: &str, policy: &Policy) -> Value {
     let mut c = spawn_card(items, repo, reviews, policy);
     c["writer_status_path"] = json!(status);
+    c["review_dir"] = json!(std::path::Path::new(status).with_extension(""));
     // The native host pushes the accepted head with its receipt to this lane (nothing is pushed
     // without a target); the brief's run name and this ref name the same lane.
     c["push_ref"] = json!(format!("refs/heads/lane/{}", run_name(&items[0].key)));

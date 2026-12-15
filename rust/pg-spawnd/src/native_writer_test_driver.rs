@@ -6,6 +6,7 @@ struct Fake {
     calls: Vec<Option<String>>,
     heads: usize,
     stale: bool,
+    prepare_error: Option<&'static str>,
     disk: u64,
     disk_after_prepare: Option<u64>,
     gates: bool,
@@ -65,6 +66,9 @@ impl Driver for Fake {
         self.round_state.as_deref()
     }
     fn prepare(&mut self) -> Result<String, String> {
+        if let Some(reason) = self.prepare_error {
+            return Err(reason.into());
+        }
         if self.stale {
             Err("stale base".into())
         } else {

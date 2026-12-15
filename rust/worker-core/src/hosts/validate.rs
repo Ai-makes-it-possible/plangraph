@@ -17,6 +17,8 @@ pub(super) fn validate_fields(value: &serde_json::Value) -> Result<(), HostsErro
                 "ssh_target",
                 "wsl_distro",
                 "placement_fallback",
+                "orchestration_only",
+                "writer_places",
                 "remote_placement",
                 "env",
                 "os",

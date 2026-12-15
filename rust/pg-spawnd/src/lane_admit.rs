@@ -13,11 +13,13 @@ use std::{
 
 const USAGE: &str = "usage: pg-spawnd lane-admit --state PATH (JSON {prompt, card} on stdin)";
 /// The refusal reasons of the lane guard, as they open a refusal message.
-const REASONS: [&str; 4] = [
+const REASONS: [&str; 6] = [
     "lane_unreadable",
     "lane_collision",
     "lane_too_many_keys",
     "keeper_lanes_unknown",
+    "no_admitted_item",
+    "review_dir_in_use",
 ];
 
 /// The stable reason a refusal message opens with, when the lane guard refused.
@@ -131,6 +133,11 @@ fn admit_with(
         .ok_or_else(|| parameter("prompt must be a string"))?;
     let extra = card_keys(card, inherited_item);
     let keys = launch_keys(prompt, &extra).map_err(parameter)?;
+    crate::launch_admission::check_items(prompt, &keys).map_err(lane_refusal)?;
+    if let Some(path) = card["review_dir"].as_str() {
+        crate::launch_admission::check_review_dir(state, Path::new(path), None)
+            .map_err(lane_refusal)?;
+    }
     let repo = card["repo"].as_str().map(Path::new);
     let reason = card
         .get("lane_override_reason")
@@ -145,11 +152,7 @@ fn admit_with(
     )
     .map_err(|refusal| match refusal.code {
         "batch_input" => parameter(refusal.message),
-        code => ToolError::Refused {
-            kind: RefusalKind::Lane(code),
-            message: refusal.message,
-            legs: vec![],
-        },
+        _ => lane_refusal(refusal),
     })?;
     let mut admitted = args.clone();
     // Only this guard may say the keys were admitted; a caller-supplied mark is dropped.
@@ -164,6 +167,15 @@ fn admit_with(
         card.insert("lane_override".into(), Value::String(reason));
     }
     Ok(admitted)
+}
+
+/// Preserve the admission reason in both CLI and placement replies.
+fn lane_refusal(refusal: pg_spawnd::lane_guard::Refusal) -> ToolError {
+    ToolError::Refused {
+        kind: RefusalKind::Lane(refusal.code),
+        message: refusal.message,
+        legs: vec![],
+    }
 }
 
 /// Admit against fixture run records and a Keeper response with no open lanes.

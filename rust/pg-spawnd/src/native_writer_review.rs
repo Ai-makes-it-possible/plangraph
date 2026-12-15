@@ -230,6 +230,11 @@ impl Host {
                 &writer,
                 &directory.join("native-request.json"),
             )?;
+            if writer["lane_admitted"] == true {
+                assigned = pg_spawnd::lane_guard::record_keys(&writer)
+                    .into_iter()
+                    .collect();
+            }
             crate::native_steer::project_admissions(directory, &mut writer)?;
             assigned.extend(crate::native_writer_scope::admitted_keys(&writer));
         }
@@ -240,7 +245,7 @@ impl Host {
     /// the diff adds with their first callers, and the exact-head check and session logs.
     fn brief_context(&self, base: &str, head: &str) -> Value {
         let mut context = json!({"base_sha": base, "head_sha": head});
-        let keys = context::item_keys(&self.brief);
+        let keys = self.gate_item_keys().unwrap_or_default();
         if !keys.is_empty() {
             context["item_key"] = json!(keys.join(", "));
         }
@@ -456,7 +461,7 @@ impl Host {
             &trusted_python,
         )?;
         let max_min = 60_u32;
-        let brief_keys = context::item_keys(&self.brief);
+        let brief_keys = self.gate_item_keys()?;
         let item = writer["item_key"].as_str().or(match brief_keys.as_slice() {
             [key] => Some(key.as_str()),
             _ => None,
