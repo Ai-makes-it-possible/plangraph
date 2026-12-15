@@ -9,6 +9,7 @@ rust/pg-spawnd/tests/context_guard.rs -> docs/rust-hooks.md
 tools/hooks/context_guard.py -> docs/rust-hooks.md
 rust/plangraph-cli/src/fast_check_readiness.rs -> CONTRIBUTING.md
 rust/plangraph-cli/tests/omniroute_models_doc.rs -> deploy/omniroute/clients/models.md
+rust/plangraph-cli/tests/omniroute_leaf_permissions.rs -> deploy/omniroute/clients/opencode.jsonc
 rust/plangraph-cli/src/fast_check_compile_baseline.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/fast_check_python.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/fast_check_lane_gate.rs -> CONTRIBUTING.md
