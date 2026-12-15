@@ -95,7 +95,7 @@ fn silence(ctx: &Context<'_>, mut cursor: Cursor) -> Result<Observation, String>
         .max();
     let last_event = cursor.last_event.max(shadow_at);
     let last = last_event.unwrap_or(start);
-    let elapsed = ctx.now.saturating_sub(last);
+    let elapsed = ctx.now.saturating_sub(last.max(start));
     let signal = (elapsed >= ctx.check.limit.saturating_mul(ctx.check.period)).then(|| {
         let mut signal = Signal::new(
             "",

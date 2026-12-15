@@ -242,3 +242,27 @@ fn beta_regression_feeder_reason_streaks() {
         }
     }
 }
+
+/// Re-enabling the timer gives it a fresh observation window.
+#[test]
+fn beta_regression_feeder_silence_after_reenable() {
+    let mut probe = FakeProbe::default();
+    let timer = "systemctl --user is-enabled pg-feeder.timer".to_owned();
+    probe.commands.insert(timer.clone(), (0, "disabled".into()));
+    probe.file(
+        EVENTS,
+        7,
+        1,
+        "{\"decision\":\"idle\",\"at\":\"1970-01-01T00:00:01Z\"}\n",
+    );
+    let disabled = check("feeder.silent", &probe, 9_999, Value::Null);
+    probe.commands.insert(timer, (0, "enabled".into()));
+    let restarted = check("feeder.silent", &probe, 10_000, disabled.data);
+    assert!(restarted.signals.is_empty());
+    assert_eq!(
+        check("feeder.silent", &probe, 10_360, restarted.data)
+            .signals
+            .len(),
+        1
+    );
+}
