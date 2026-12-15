@@ -132,6 +132,14 @@ from the saved implementation run. Local seats use a clean checkout of that head
 For other repositories, the CLI locates the Python helpers through the local
 Plangraph checkout in the host registry or through the installed Python package.
 
+### Review a landed head
+
+Pass the original comparison with `plangraph review --repo PATH --base BASE
+--head HEAD --item KEY`. If the head is behind main, the CLI checks that the
+base is an ancestor of the reviewed head and that the head is contained in
+the same observed `origin/main` used by the freshness check. The seat and
+approval name the original range.
+
 The 400-line limit is informed by Cisco and SmartBear's field study of human
 reviews. Magistrate's delegation prompt specifies groups of one to five related
 files. The EMNLP 2025 experiment isolates context length from retrieval and

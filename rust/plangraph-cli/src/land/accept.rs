@@ -1,12 +1,11 @@
 //! Bind a train part to a counted review answer and a uniquely owned launcher run.
 use super::{accept_policy::SingleSeats, train::PartIn};
+use crate::router_batch::REQUIRED_LEGS;
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 pub(crate) const DEFAULT_SINGLE_SEAT: &str = "agy-gemini-4-hydrogen-high";
-use crate::router_batch::REQUIRED_LEGS;
-
 /// The first leg of each required review slot (Muse Ember, then SubQ Savant).
 #[cfg(test)]
 pub(super) const REQUIRED_PAIR: [&str; 2] = [REQUIRED_LEGS[0].0[0], REQUIRED_LEGS[1].0[0]];
@@ -60,6 +59,14 @@ impl AcceptGate {
             })
             .collect();
         self
+    }
+
+    /// Require a review at the point where a candidate can move to beta or main.
+    pub(super) fn for_promotion(&self) -> Self {
+        Self {
+            writer_checks_only: BTreeMap::new(),
+            ..self.clone()
+        }
     }
 
     /// Check the writer, source range and head stored together by landing intake.
@@ -156,7 +163,6 @@ fn read_answer(path: &Path) -> Result<Option<String>, String> {
 
 type Owners = BTreeMap<String, Vec<(PathBuf, Option<Accept>)>>;
 type Accepted<'a> = BTreeMap<&'a str, (&'a PathBuf, &'a Accept)>;
-
 /// Read every answer once and record the first launcher header as the owner of its run.
 fn accepts(dir: &Path) -> Result<Owners, String> {
     let mut owners = Owners::new();
@@ -312,6 +318,17 @@ pub(super) struct Admission {
     pub rule: String,
 }
 
+/// Return the answer and policy rule for the counted run of an exact part.
+fn counted<'a>(
+    gate: &'a AcceptGate,
+    accepted: &Accepted<'a>,
+    part: &PartIn,
+) -> Option<(&'a PathBuf, &'a str)> {
+    let (path, answer) = accepted.get(part.receipt.run_id.as_str())?;
+    let rule = counting_rule(gate, accepted, &part.receipt.run_id, answer)?;
+    (answer.head == part.head).then_some((*path, rule))
+}
+
 /// List each counted ACCEPT and the entry that admitted it, or name the unverified part and run.
 pub(super) fn require(gate: &AcceptGate, parts: &[PartIn]) -> Result<Vec<Admission>, String> {
     let owners = part_answers(gate, parts)?;
@@ -328,26 +345,19 @@ pub(super) fn require(gate: &AcceptGate, parts: &[PartIn]) -> Result<Vec<Admissi
             });
             continue;
         }
-        let found = accepted
-            .get(part.receipt.run_id.as_str())
-            .filter(|(_, answer)| answer.head == part.head);
-        if let Some((path, answer)) = found {
-            if let Some(rule) = counting_rule(gate, &accepted, &part.receipt.run_id, answer) {
-                let file = path
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .escape_default()
-                    .to_string();
-                lines.push(Admission {
-                    line: format!(
-                        "accept #{} head {} run {} file {file}",
-                        part.pr, part.head, part.receipt.run_id
-                    ),
-                    rule: rule.into(),
-                });
-                continue;
-            }
+        if let Some((path, rule)) = counted(gate, &accepted, part) {
+            let file = path.file_name().unwrap_or_default().to_string_lossy();
+            lines.push(Admission {
+                line: format!(
+                    "accept #{} head {} run {} file {}",
+                    part.pr,
+                    part.head,
+                    part.receipt.run_id,
+                    file.escape_default()
+                ),
+                rule: rule.into(),
+            });
+            continue;
         }
         let seen = accepted
             .iter()
@@ -384,16 +394,7 @@ pub(super) fn counted_parts(
     let accepted = unique(&owners);
     Ok(parts
         .iter()
-        .filter(|part| {
-            gate.checks_only(part)
-                || accepted
-                    .get(part.receipt.run_id.as_str())
-                    .is_some_and(|(_, answer)| {
-                        answer.head == part.head
-                            && counting_rule(gate, &accepted, &part.receipt.run_id, answer)
-                                .is_some()
-                    })
-        })
+        .filter(|part| gate.checks_only(part) || counted(gate, &accepted, part).is_some())
         .map(|part| part.pr)
         .collect())
 }

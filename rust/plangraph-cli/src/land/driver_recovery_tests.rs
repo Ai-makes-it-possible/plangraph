@@ -123,6 +123,12 @@ fn check_only_admission_binds_the_writer_the_head_and_the_range() {
         accept::require(&gate, &[part.clone()]).unwrap()[0].rule,
         "writer-checks-only"
     );
+    std::fs::create_dir(home.join("absent-answers")).unwrap();
+    let error = accept::require(&gate.for_promotion(), std::slice::from_ref(&part)).unwrap_err();
+    assert!(
+        error.contains("part #1") && error.contains(&head),
+        "{error}"
+    );
     part.own_base = Some("b".repeat(40));
     assert!(accept::require(&gate, &[part]).is_err());
 }

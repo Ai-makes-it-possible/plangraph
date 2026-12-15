@@ -64,8 +64,7 @@ pub(super) fn run(
     let accept = AcceptGate::configured(
         PathBuf::from(flags.get("accept-dir").ok_or("missing --accept-dir")?),
         flags.get("single-seat").map(String::as_str),
-    )?
-    .with_native_batches(&super::own_replay::native_batches(home, repo)?);
+    )?;
     let mut host = RealHost;
     let keys = finish::train_keys(&f, &mut host, &evidence.head, base)?;
     let project = evidence

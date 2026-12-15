@@ -159,11 +159,16 @@ fn resolve_range(
     let base_sha = resolve_commit(repo, base)?;
 
     if let Some(fetch_origin) = freshness {
-        check_ref(
+        check_ref_with_lag(
             &repo_root.to_string_lossy(),
             &head_sha,
             fetch_origin,
             Some(&repo_root),
+            |origin| {
+                use crate::land::git::is_ancestor;
+                is_ancestor(&repo_root, &base_sha, &head_sha) == Ok(true)
+                    && is_ancestor(&repo_root, &head_sha, origin) == Ok(true)
+            },
         )
         .map_err(|reason| format!("refused: {reason}"))?;
     }

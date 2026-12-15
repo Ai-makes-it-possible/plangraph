@@ -4,6 +4,44 @@ mod review_support;
 use review_support::*;
 use std::{fs, process::Command};
 
+/// Review a landed head at its original range after main advances.
+#[test]
+fn landed_head_keeps_its_original_review_range_after_main_advances() {
+    let (tmp, work, _bare, base) = init_repo_with_origin();
+    fs::write(work.join("fixture-seed.txt"), "landed change\n").unwrap();
+    git(&work, &["commit", "-am", "landed\n\nWriter: gemini run-1"]);
+    let landed = git(&work, &["rev-parse", "HEAD"]);
+    git(&work, &["commit", "--allow-empty", "-m", "advance main"]);
+    git(&work, &["push", "origin", "main"]);
+    let main = git(&work, &["rev-parse", "origin/main"]);
+
+    let (out, log) = review_in_repo(&work, tmp.path(), &main, &landed);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(!log.exists(), "a reversed range must not launch a seat");
+
+    let (out, log) = review_in_repo(&work, tmp.path(), &base, &landed);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let events = fs::read_to_string(log).unwrap();
+    let spawned = events
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|event| event["verb"] == "spawn")
+        .unwrap();
+    assert_eq!(spawned["diff_ref"]["base"], base);
+    assert_eq!(spawned["diff_ref"]["head"], landed);
+    let approval =
+        fs::read_to_string(work.join(format!(".git/reviews/approval-{landed}.txt"))).unwrap();
+    assert!(
+        approval.contains(&format!("HEAD: {landed}\n")),
+        "{approval}"
+    );
+    assert!(approval.contains("VERDICT: PASS"), "{approval}");
+}
+
 /// Advisory seats can review a local range with no remote-tracking ref.
 #[test]
 fn advisory_seats_review_a_range_without_a_remote() {

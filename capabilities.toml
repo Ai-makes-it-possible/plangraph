@@ -47,6 +47,9 @@ documentation = "docs/native-writer-progress-admission.md#native-batch-ownership
 ["plangraph review advisory seats"]
 documentation = "docs/REVIEW-METHOD.md#advisory-review-of-a-local-checkout"
 
+["plangraph review landed heads"]
+documentation = "docs/REVIEW-METHOD.md#review-a-landed-head"
+
 ["pg-spawnd review seat admission"]
 documentation = "docs/routing.md#review-seat-concurrency"
 
