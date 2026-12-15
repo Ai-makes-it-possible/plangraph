@@ -721,7 +721,7 @@ fn binary_file_is_measured_as_the_inlined_base85_patch() {
     let head = git(&work, &["rev-parse", "HEAD"]);
     let request = tmp.path().join("split-request.json");
     pg_worker_core::executable_test_support::write_private_executable(
-        &tmp.path().join("pg-spawnd"),
+        tmp.path().join("pg-spawnd"),
         "#!/bin/sh\ntest \"$1\" = review-parts || exit 2\ncat > \"$SPLIT_REQUEST\"\nprintf '%s\\n' '{\"status\":\"dry_run\",\"seats\":[]}'\n",
     );
     let path = std::env::join_paths(
