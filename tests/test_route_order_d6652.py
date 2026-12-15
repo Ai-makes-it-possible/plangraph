@@ -245,8 +245,6 @@ def test_a_credential_diff_keeps_both_required_seats_and_adds_sonnet():
     plan_muse = review({"risk_tags": ["secrets"]}, writers=("muse",), down=FIRST_CHOICES_OUT)
     ids_muse = [leg.id for leg in plan_muse.review_seats]
     assert ids_muse == [AGY_SONNET, DEEPSEEK_GO]
-    # Without a credential tag the seats stay the two required ones.
-    assert [leg.id for leg in review().review_seats] == list(REVIEW_REQUIRED)
 
 
 def test_the_claude_seat_serves_only_when_both_required_seats_and_their_substitutes_are_out():

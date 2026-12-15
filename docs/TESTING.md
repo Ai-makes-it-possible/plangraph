@@ -50,6 +50,10 @@ failure is `FLAKY`, none timed out and `--maxfail` did not stop the run, the too
 `FLAKY-ONLY: N flaky test(s) do not fail the run` and the pytest batch passes; any other label
 keeps the exit status of the first run. A test that failed by `TEST-TIMEOUT` is never rerun.
 
+Disk hygiene can reap marked `pg-affected-*` scratch after three idle hours
+above the cleanup floor. The runner's in-directory lease protects the scratch
+while the selector or its pytest controller still uses it.
+
 Pytest CI environment (read by `tests/conftest.py`, implemented in `tests/_split_ci_environment.py`):
 
 - `PYTEST_SHARD=INDEX/COUNT` keeps one shard; an `xdist_group` stays whole in one shard.

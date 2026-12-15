@@ -30,6 +30,20 @@ A merge of main into
 your lane that resolves a conflict in `.github/workflows/*` or another gate file needs
 the item's `Gate-Edit: D-id` trailer in the merge message, or the pre-push gate refuses it.
 
+## Base failures
+
+For a fails-at-base note, quote the replay command, full base SHA, failing
+pytest node IDs and output from the scrubbed fast-check environment. Add a
+`Fails-at-Base: <base-sha> <pytest-node-id>` trailer for each claimed failure
+unless the Run values say otherwise.
+
+## Review prompt
+
+Write the item keys with their Done-when lines, the skipped items with their reasons, and
+the range BASE..HEAD. From round 2 on add the previously reviewed head and each earlier
+finding with what you did: `fixed in <sha>` or `refuted: <evidence>`. REVIEW_CMD adds the
+review skill to the prompt.
+
 ## Per-round push
 
 Run the stamp and push once per round in step 7.

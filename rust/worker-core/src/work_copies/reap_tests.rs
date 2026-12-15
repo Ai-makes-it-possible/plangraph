@@ -47,6 +47,42 @@ fn reap_checks_live_state_and_refuses_an_unpushed_commit() {
         .to_string()
         .contains("unpushed"));
     assert!(row.path.join("local.txt").exists());
+
+    git(
+        source.path(),
+        &[
+            "fetch",
+            "--no-tags",
+            "--",
+            row.path.to_str().unwrap(),
+            "HEAD:refs/remotes/origin/lane",
+        ],
+    )
+    .unwrap();
+    verify_disposable(&row, &[layout.path().into()]).unwrap();
+
+    let published = git(&row.path, &["rev-parse", "HEAD"]).unwrap();
+    git(
+        source.path(),
+        &["update-ref", "refs/heads/alpha", &published],
+    )
+    .unwrap();
+    git(
+        source.path(),
+        &["update-ref", "-d", "refs/remotes/origin/lane"],
+    )
+    .unwrap();
+    verify_disposable(&row, &[layout.path().into()]).unwrap();
+
+    testutil::write(&row.path, "draft.txt", "unpublished change\n");
+    let unpublished = testutil::commit_all(&row.path, "unpublished draft");
+    git(&row.path, &["tag", "draft", &unpublished]).unwrap();
+    git(&row.path, &["checkout", "--detach", &published]).unwrap();
+    git(&row.path, &["branch", "-f", "main", &published]).unwrap();
+    assert!(verify_disposable(&row, &[layout.path().into()])
+        .unwrap_err()
+        .to_string()
+        .contains("unpushed"));
 }
 
 #[test]

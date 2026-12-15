@@ -4,7 +4,7 @@ use super::{local_host, CopyState, Registry, WorkCopy};
 use crate::{
     cleanup_policy,
     disk_hygiene::Report,
-    git::git,
+    git::{git, git_stdin},
     work_disks::{self, CheckoutKind},
     workspace_launch::git_worktree_path,
 };
@@ -173,7 +173,7 @@ fn verify_disposable(row: &WorkCopy, roots: &[PathBuf]) -> io::Result<()> {
         ],
     )
     .map_err(io::Error::other)?;
-    if !unique.is_empty() {
+    if !unique.is_empty() && !source_retains_refs(repo, path, base)? {
         return Err(io::Error::other("checkout contains unpushed commits"));
     }
     if !git(path, &["status", "--porcelain=v1", "--untracked-files=all"])
@@ -183,6 +183,52 @@ fn verify_disposable(row: &WorkCopy, roots: &[PathBuf]) -> io::Result<()> {
         return Err(io::Error::other("checkout has working changes"));
     }
     Ok(())
+}
+
+/// Require the source repository to retain every clone ref through origin or local alpha.
+fn source_retains_refs(repo: &Path, clone: &Path, base: &str) -> io::Result<bool> {
+    let tips = git(
+        clone,
+        &[
+            "--no-replace-objects",
+            "rev-parse",
+            "--revs-only",
+            "HEAD",
+            "--branches",
+            "--tags",
+        ],
+    )
+    .map_err(io::Error::other)?;
+    let alpha = git(
+        repo,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            "refs/heads/alpha",
+        ],
+    )
+    .map_err(io::Error::other)?;
+    let mut revisions = format!("{tips}\n^{base}\n");
+    if let Some(head) = alpha
+        .lines()
+        .find_map(|line| line.strip_prefix("refs/heads/alpha "))
+    {
+        revisions.push_str(&format!("^{head}\n"));
+    }
+    // An object absent from the source also fails the publication check.
+    Ok(git_stdin(
+        repo,
+        &[
+            "--no-replace-objects",
+            "rev-list",
+            "--max-count=1",
+            "--not",
+            "--remotes=origin",
+            "--stdin",
+        ],
+        &revisions,
+    )
+    .is_ok_and(|commits| commits.is_empty()))
 }
 
 /// Remove a clone owned by this operation.

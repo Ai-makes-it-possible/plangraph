@@ -568,6 +568,10 @@ impl Driver for Host {
         }
         self.free()
     }
+    /// Confirm low readings before an admission refusal.
+    fn check_disk_floor(&mut self, floor_gib: u64) -> Result<(), String> {
+        self.confirm_disk_floor(floor_gib, || self.free())
+    }
     fn prepare(&mut self) -> Result<String, String> {
         self.prepare_at(None)
     }

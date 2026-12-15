@@ -1,6 +1,6 @@
 ---
 name: batch-writer
-description: Implement an entire batch and address review findings in one writer session. Use when a batch brief assigns one or more items with Run values.
+description: Use when a brief assigns MERGE WRITER mode or a batch with Run values. Merge the assigned heads or implement an entire batch and address review findings.
 ---
 
 # Batch writer
@@ -20,9 +20,8 @@ Use LSP for symbol navigation or `pg-ctx nav <symbol|path|key>` in Codex and agy
 1. Read the item (Why, How, Done when) and every file it names. If it is unclear or
    contradicts a rule: write `SKIPPED <key> <one sentence>` to STATUS_FILE and take the
    next item. Do not guess.
-   If a follow-up names a brief file, open it for the item text and Run values.
-   The brief carries the whole item text; if it is missing, report `BLOCKED` with the
-   missing brief or item key.
+   Open a follow-up's named brief for the item text and Run values. The brief carries the whole item text.
+   If it is missing, report `BLOCKED` with the missing brief or item key.
 2. Follow Test-Driven Development in [coding-principles](../coding-principles/SKILL.md).
    New code is Rust with Rust tests; no new Python, shell or Node
    source file and no new line in `tools/new_code_allowlist.txt` without an operator
@@ -76,22 +75,20 @@ Use LSP for symbol navigation or `pg-ctx nav <symbol|path|key>` in Codex and agy
 
 ## Never
 
-- Never push (except the one lane push per round of step 7), open a pull request, merge, rebase, switch branches, `git reset` a commit
-  away or touch another worktree. After your ACCEPT the orchestrator pushes your head
-  once, opens the draft pull request and merges it with the other batches into one batch
-  branch; the full test suite runs once there. A second push in a round, or a push per item,
-  wastes a stamp run.
+- Never merge outside the authorized merge mode above. Never push except the one lane push per round of step 7,
+  open a pull request, rebase, switch branches, `git reset` a commit away or touch another worktree.
+  After ACCEPT the orchestrator pushes once, opens the draft pull request and combines the batches.
+  The full suite runs once on the batch branch. A second push in a round or a push per item wastes a stamp run.
 - Never change git config and never bypass a hook (`--no-verify`, `core.hooksPath`).
   Never work around a refusal of a tool, hook or guard: quote it verbatim in STATUS_FILE.
 - Never run `git push --dry-run` or the push gate yourself: the pre-push hook runs on every
   real push (the lane push of step 7 and the final head); a gate hit comes back to you as
   its own short round.
-- Never weaken or delete a test to make it pass. Never run the full test suite. Never
-  commit STATUS_FILE. Never put a hostname, key, real user path or private project name
-  into the repository.
+- Never weaken or delete a test to make it pass, run the full test suite, or commit STATUS_FILE.
+  Keep hostnames, keys, real user paths and private project names out of the repository.
 - Never start another agent except through REVIEW_CMD.
-- Never sleep, poll or wait for a quota or a person. If you cannot continue (rate limit,
-  missing access, refused tool), write `BLOCKED <reason>` to STATUS_FILE and end.
+- Never sleep, poll or wait for a quota or a person. If blocked (rate limit, missing access, refused tool),
+  write `BLOCKED <reason>` to STATUS_FILE and end.
 - Read [the procedures](references/procedures.md) before checks or fix rounds. Run the fix checks,
   then step 7 once on the last commit of the round. A native run skips this: its driver runs the stamp after you return.
 
@@ -122,9 +119,8 @@ REVIEW: <path of the last review file, or none when no review ran>
 VERDICT: <ACCEPT|REQUEST_CHANGES>
 ```
 
-Use REQUEST_CHANGES also when you ended BLOCKED.
-Write deferred slices before the DONE footer. Use `slices.json` in the review directory or
-replace a separate STATUS_FILE's extension with `.slices.json`. Honor an explicit slice path.
+Use REQUEST_CHANGES also when you ended BLOCKED. Write deferred slices before the DONE footer.
+Use `slices.json` in the review directory or replace a separate STATUS_FILE's extension with `.slices.json`. Honor an explicit slice path.
 Set `slice_parent` to the original Keeper item and `under` to the open gate the slice unblocks.
 Use a priority from 0 through 10. The native handoff defines the lanes and records their keys.
 source: `rust/plangraph-cli/src/slices_tests.rs::documented_slices_define_exactly_once`

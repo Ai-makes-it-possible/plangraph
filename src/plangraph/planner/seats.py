@@ -68,13 +68,13 @@ def uses_smart_review(card, writers, *, protected):
             and ("openai" not in writers or "anthropic" in writers) and card.get("effort_decision") != "D-6804")
 
 
-def pick_native_review_seats(ordered, writers, *, high, smart_first):
+def pick_native_review_seats(ordered, writers, *, high, smart_first, preferred=None):
     """Select the (f10) smart seat or pair after route admission has fenced the writers."""
     from .legs import CLAUDE_FALLBACKS, REVIEW_HYDROGEN
 
     if smart_first:
         by_id = {leg.id: leg for leg in ordered}
-        primary = (REVIEW_HYDROGEN if "anthropic" in writers
+        primary = preferred or (REVIEW_HYDROGEN if "anthropic" in writers
                    else next((i for i in CLAUDE_FALLBACKS if i in by_id), CLAUDE_FALLBACKS[0]))
         smart = tuple(by_id[i] for i in dict.fromkeys((primary, *smart_review_legs())) if i in by_id)
         pair = complete_weak_review_pair(ordered)

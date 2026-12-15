@@ -136,6 +136,15 @@ two hours without writes, including on disks above the cleanup threshold.
 It checks process references again before removing a tree and requires its
 commit to remain reachable from a Git ref.
 
+### Native writer disk-floor watchdog
+
+The supervisor rechecks a low reading on the named path before stopping the writer.
+After a recovered reading it samples the writer's filesystems again and confirms
+any new low reading on its named path. A confirmation above 20 GB counts toward
+the host's one-hour watchdog window, at most once per floor check. On the third
+such observation, the supervisor emits `DISK-LOW-CONTRADICTION` with the run ID,
+limiting path and both byte counts.
+
 ### Fast-checks Cargo pool admission
 
 `plangraph fast-checks` leases an idle secondary slot and uses its persistent

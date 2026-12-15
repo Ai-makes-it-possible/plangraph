@@ -150,7 +150,9 @@ After a landing, main is merged into alpha and `beta` is cut anew. While the bat
      trains land stacked heads in order. A red train is split by `plangraph
      land-train`: its green batches land, the red batches leave beta and go back with their failing tests; rounds of
      fixes on the whole train are the failure this rule prevents. A merge writer whose head conflicts starts from
-     that head and merges `beta`. While alpha is red, one fixer repairs it.
+     that head and merges `beta`. Open the assignment with `MERGE WRITER` and give the writer
+     one full head SHA at a time. That opening authorizes the named merge in the assigned
+     worktree under the batch-writer merge procedure. While alpha is red, one fixer repairs it.
   3. A finding or a red is repaired once, on the batch it belongs to, and the repair is merged into alpha at once, so
      the writers above it get it.
   4. A red that alpha shows without the batch is alpha's, not the writer's: the batch still goes to review.

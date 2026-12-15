@@ -75,7 +75,7 @@ fn fresh_prompt_under(
         } else {
             json!({})
         };
-        return Ok((plain_writer_prompt(&text, &cwd)?, fields));
+        return Ok((render_plain(&text, &cwd, writer)?, fields));
     };
     let base = pin_base(&cwd, &batch.base)?;
     let keys = crate::lane_guard::canonical_keys(batch.item_keys.iter().chain(card_keys));
@@ -94,11 +94,23 @@ pub(super) fn plain_writer_prompt(text: &str, cwd: &Path) -> io::Result<String> 
     crate::batch_writer_brief::render_for_host(text, cwd, &host).map_err(io::Error::other)
 }
 
+/// Apply the fleet writer header when a plain writer explicitly selects merge mode.
+fn render_plain(text: &str, cwd: &Path, writer: bool) -> io::Result<String> {
+    let brief = plain_writer_prompt(text, cwd)?;
+    Ok(
+        if writer && crate::role_header::merge_writer_body(text).is_some() {
+            super::compose_batch(&brief)
+        } else {
+            brief
+        },
+    )
+}
+
 /// Re-render an existing writer brief during a respawn without a new lane admission.
 pub(super) fn read_writer_prompt(path: &Path) -> io::Result<String> {
     let text = super::paths::read_text(path)?;
     match crate::batch_writer_brief::render(&text).map_err(io::Error::other)? {
-        Cow::Borrowed(_) => plain_writer_prompt(&text, &std::env::current_dir()?),
+        Cow::Borrowed(_) => render_plain(&text, &std::env::current_dir()?, true),
         Cow::Owned(brief) => Ok(super::compose_batch(&brief)),
     }
 }

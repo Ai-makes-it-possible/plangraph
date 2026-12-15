@@ -48,7 +48,7 @@ pub(crate) fn execute_turn(
         .is_none()
         .then(|| driver.memory_brief())
         .flatten()
-        .map(|brief| format!("{brief}{prompt}"));
+        .map(|brief| crate::role_header::with_memory(prompt, &brief));
     let result = driver.execute(session, prompt_with_memory.as_deref().unwrap_or(prompt));
     if let Err(failure) = &result {
         if failure.starts_with(crate::gitconfig_guard::turn::FAILURE) {
