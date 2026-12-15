@@ -4,8 +4,8 @@ Outcome. Reclaim idle rebuildable caches while unrelated builds run and alert on
 
 - plan_source. Keeper brief for plangraph:LE-DISK-HYGIENE-DEFERS-ALL-CLEANUP-WHILE-ANY-BUILD-RUNS, priority 10, review tier high, with the supplied 2026-11-26 incident measurements.
 - base commit. d948affa1da9565f12c58fb981bbf2dbc04974ad
-- card SHA-256. 74232569b129c56242766385b8ffe4df0056f8e9e1cb6860d95d609abbb81339
-- tree SHA-256. 0636cbad056371c7f7a9600142fadfeea86809f2c06170cab3a909f4de4eac3b
+- card SHA-256. 28812eaa27bbc5c848858b9e4b3b991b3126d23ae96ce0dd732e30df8fb2b430
+- tree SHA-256. 37686941799238aafb86f19c324f40a190c0cc5f9f2818e1f10d6be0dd9d8bc6
 - evidence_after_deploy. Collect a 24-hour workstation series after approved deployment in the order specified under Process inventory and rollout. Apply S1 to a pressured timer invocation overlapping an observed Cargo or rustc process. Retain the overlapping invocation's NDJSON row, timestamps, deployed head and any matching Keeper alert ID, together with the root usage samples. The 85% outcome depends on N1.
 
 ## Decisions
@@ -57,7 +57,7 @@ Anchors for new or changed fixtures are predicted until checked on the implement
 
 ### File budgets
 
-The tree caps added plus deleted lines. Move the old binary dispatch at lines 152–304 to the single library driver, deleting at least 110 lines in the binary diff. Leave its existing tests in place and put all new binary fixtures in `src/bin/pg_disk_hygiene/tests.rs`, included as `pressure_tests` by `#[path]` under the binary's Linux test configuration. The nested path keeps the test module beneath the `src/bin` entry point. X2–X5 use the existing `--bin pg-disk-hygiene` card check. Preserve the assertions while adapting existing readers and injected fixtures to the versioned protocol. The gate permits 800 lines in these files and baseline entries cannot be added. [rust/worker-core/src/bin/pg-disk-hygiene.rs:152–304,381–602; tools/check_file_size.py:36–38,47,240–253,264–281]
+Move the old binary dispatch at lines 152–304 to the single library driver. Leave its existing tests in place and put all new binary fixtures in `src/bin/pg_disk_hygiene/tests.rs`, included as `pressure_tests` by `#[path]` under the binary's Linux test configuration. The nested path keeps the test module beneath the `src/bin` entry point. X2–X5 use the existing `--bin pg-disk-hygiene` card check. Preserve the assertions while adapting existing readers and injected fixtures to the versioned protocol. The gate permits 800 lines in these files and baseline entries cannot be added. [rust/worker-core/src/bin/pg-disk-hygiene.rs:152–304,381–602; tools/check_file_size.py:36–38,47,240–253,264–281]
 
 | Write path | Maximum final lines |
 | --- | ---: |

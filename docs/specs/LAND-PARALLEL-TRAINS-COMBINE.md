@@ -3,7 +3,7 @@
 - plan_source. Keeper item `plangraph:LAND-PARALLEL-TRAINS-COMBINE`, controller show JSON SHA-256 1ba658a9932624b0894f972bf56d681c92dce2a1a528836d87562b56f7389f61.
 - base commit. b8ad837be3d79e4bb41a7edc2548ef80a4538d60
 - card SHA-256. 5abba42dcdab5bd35e315e3c98795375d57e72d37bc38157659cc654991bae1c
-- tree SHA-256. f206a9aa81a0521cb84c30ff5bf1e13140ad14bfbe837cf52b7a72059a105282
+- tree SHA-256. 88a6e260ffd419fa7c22a95a159bccbcc881fde66dc3ecc39b4c8bff9bf88d1a
 - evidence_after_deploy. After the driver and rollout are authorized, retain the source manifests, the verified replacement manifest and the full CI attempt of its exact merge candidate. Compare the part receipt IDs before and after the rebuild.
 
 ## Objective

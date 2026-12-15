@@ -3,7 +3,7 @@
 - plan_source: plangraph:OG-MEM-IMPORT, epoch 1, SHA-256 55982ce0fbb3e1deb55d1ece7bfc04715281f54e6b8bdb77b54f5fc2a509cd9b over the verbatim UTF-8 keeper digest.
 - base commit: 5893b4f6fa1646b6c6817ce2afcb03e52c7eb8a0
 - card SHA-256: 654131c4594628543bff60723dd734e8446bdc011de7cf2d9664f82fcae31474
-- tree SHA-256: 8372c30cc11814862cf9e8afb85f10c7dea58bc56da876010540be6a0b55efd6
+- tree SHA-256: 01da568cef1e6da42d611004d8a246acd56eb897812e17d8e930ce70aa8049b1
 - evidence_after_deploy: Fixture evidence for this slice. The D-3811 plan assigns a live named-host canary to plangraph:OG-MEM-OP-GO and plangraph:OG-MEM-E2E. The canary must exercise each authorized host with zero skips and bind each host's report and receipt verification to its deployed head and canary attempt (data plan:90, :104).
 
 ## Objective

@@ -4,8 +4,8 @@ Outcome. The og-memory HTTP tests give a short client timeout only to the cases 
 
 - plan_source. Keeper item plangraph:LE-OG-MEMORY-HTTP-TEST-TIMES-OUT-ON-A-LOADED-HOST, 2026-11-27 17:00Z, priority 10.
 - base commit. 443bf493af86a2ccd1d2859fb4e1d52eceea522d
-- card SHA-256. 6157dc5ae7597aea34d2bb5a45c73dc579bf7febc1e5231353a5da17053bd6a2
-- tree SHA-256. 3745b180dfec390987a9afe631541fa938cd664772bd37f0a9ec013dab1466b6
+- card SHA-256. 4776014e36955b1cd19da382b38f08d879528cf55f7a90ebb768f7559486fed5
+- tree SHA-256. 4c748047bc4a6f0cce7a3561fdbc61f87359e7e2fc182c378480e55e7dfea1c6
 - evidence_after_deploy. No deployment (test-only). Over 7 days, record that fast-check logs on every build host show no `og-memory/test` failure of `http::tests::*`.
 
 ## Checked against base
@@ -50,7 +50,7 @@ Write X1 first. On the base it fails with `Error::Unknown` (300 ms delay against
 
 ## Scope and reuse
 
-- R1. One file: `rust/og-memory/src/http_tests.rs` (365 lines; at most 60 changed lines, at most 20 lines net growth).
+- R1. One file: `rust/og-memory/src/http_tests.rs` (365 lines).
 - N1. No production change to `http.rs`. Test-only: commit with `Changelog: skip (test-only fix)`, no fragment.
 
 ## Open points for design approval

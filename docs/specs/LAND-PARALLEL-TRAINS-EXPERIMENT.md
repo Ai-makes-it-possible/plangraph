@@ -3,7 +3,7 @@
 - plan_source. Keeper item `plangraph:LAND-PARALLEL-TRAINS-EXPERIMENT`, controller show JSON SHA-256 3149be733488b3ce006789b09d66f246aff95e1d8bbe31d59812e271ba1ebaff. Live prerequisites are plangraph:LAND-PARALLEL-TRAINS-COMBINE and plangraph:LAND-PARALLEL-TRAINS-DRIVER-LAND-FIRST; the report and fixtures are independently testable.
 - base commit. b8ad837be3d79e4bb41a7edc2548ef80a4538d60
 - card SHA-256. 6b9b54e5e4934c1d8770e0db76fb69ae8459e4953adb7c6c9c56745c3a874c75
-- tree SHA-256. 0d2c0d583dd6b4c640b6f10498f136ea15a3cda0e3882347cea217767b2f4603
+- tree SHA-256. 5d3e0acb51adce30a55ea7a109dd7028e0c39fe247a0141a76f174257f06e7d6
 - evidence_after_deploy. Once both live prerequisites and the trial are authorized, capture adjacent three-day windows with a positive overlap between exact full CI attempts on distinct train PRs. Archive the immutable facts, their CI and landing provenance and the report.
 
 ## Objective
