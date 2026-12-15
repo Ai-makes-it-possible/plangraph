@@ -169,6 +169,9 @@ pub(crate) fn execute(
     if verb.as_deref() == Some("host") {
         return crate::host_tools::execute(&rest, out);
     }
+    if verb.as_deref() == Some("render-review-order") {
+        return crate::review_order_catalog::execute(&rest, out);
+    }
     if let Some(name @ ("project-spawn-attempt" | "validate-attempt-route")) = verb.as_deref() {
         return crate::attempt_outcome::execute(name, rest, out);
     }

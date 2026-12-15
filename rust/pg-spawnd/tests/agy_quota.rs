@@ -6,6 +6,48 @@ mod test_python;
 use serde_json::Value;
 
 #[test]
+fn native_review_prefers_hydrogen_then_muse_then_subq() {
+    let output = test_python::command()
+        .env_remove("PLANGRAPH_ROUTE_POLICY")
+        .args([
+            "-c",
+            r#"
+import json
+from plangraph.planner.routing import plan_spawn
+
+def route(limited):
+    def status(key, **scope):
+        return {'state': 'limited' if any(name in key for name in limited) else 'available',
+                'evidence': None}
+    plan = plan_spawn({'estimate_tokens': 1000}, role='review',
+                      writer_families=('gpt',), leg_reader=status,
+                      catalog_rows=(), installed=lambda _: True)
+    return {'first': plan.first_leg.id, 'seats': [leg.id for leg in plan.review_seats],
+            'error': plan.error}
+
+print(json.dumps([route(()), route(('gemini-4-',)),
+                  route(('gemini-4-', 'muse-ember'))]))
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let routes: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(routes[0]["first"], "agy-gemini-4-hydrogen-high");
+    assert_eq!(
+        routes[0]["seats"],
+        serde_json::json!(["agy-gemini-4-hydrogen-high", "opencode-go-muse-ember"])
+    );
+    assert!(routes[0]["error"].is_null());
+    assert_eq!(routes[1]["first"], "opencode-go-muse-ember");
+    assert_eq!(routes[2]["first"], "opencode-go-subq-savant");
+}
+
+#[test]
 fn hydrogen_and_argon_share_one_exposed_limit() {
     let state = tempfile::tempdir().unwrap();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -66,8 +108,11 @@ print(json.dumps(dict(snapshot=snapshot, legacy=legacy_state, gemini_only=gemini
             .map(|leg| leg["model"].as_str().unwrap())
             .collect()
     };
-    // D-6652 / D-7190 / D-7192: the two required OpenCode seats (Muse, SubQ) lead, so a Hydrogen or Argon limit never changes the first leg.
-    for stage in ["initial", "hydrogen", "argon"] {
+    assert_eq!(
+        result["initial"]["first_leg"]["model"],
+        "gemini-4-hydrogen-high"
+    );
+    for stage in ["hydrogen", "argon"] {
         assert_eq!(
             result[stage]["first_leg"]["model"],
             "opencode-go/muse-ember-1.1-free"
@@ -77,10 +122,10 @@ print(json.dumps(dict(snapshot=snapshot, legacy=legacy_state, gemini_only=gemini
     assert_eq!(
         initial,
         [
+            "gemini-4-hydrogen-high",
             "opencode-go/muse-ember-1.1-free",
             "opencode-go/subq-savant-1.4-free",
             "opencode-go/deepseek-v4.1-flash",
-            "gemini-4-hydrogen-high",
             "mimo/mimo-v2.6-pro", // the MiMo Pro review leg with read-only tools
             "opencode/deepseek-v4.1-flash-free",
             "opencode-go/kimi-k3.1-pro",

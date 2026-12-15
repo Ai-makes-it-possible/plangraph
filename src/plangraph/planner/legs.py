@@ -21,6 +21,7 @@ import sysconfig
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from plangraph.keeper.schema import WINDOW_CLASSES
@@ -126,14 +127,45 @@ def _leg(id, tier, harness, model, family, windows, max_req, trains, claude=Fals
                claude, note)
 
 
-def _catalog_seats():
+@lru_cache(maxsize=1)
+def _catalog_registry():
     path = Path(__file__).resolve().parents[3] / "catalog/ai-registry.json"
     if not path.is_file():
         path = Path(sysconfig.get_path("data")) / "share/plangraph/ai-registry.json"
     if not path.is_file():
-        return
-    registry = json.loads(path.read_text(encoding="utf-8"))
-    for seat_id, seat in registry["policy"].get("spawner_seats", {}).items():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
+def _review_order_projection():
+    path = Path(__file__).resolve().parents[1] / "config/spawner-review-order.json"
+    orders = json.loads(path.read_text(encoding="utf-8"))
+    for order in orders.values():
+        if "codex" in order["ranks"]:
+            order["ids"] = [REVIEW_GPT if seat == "codex" else seat for seat in order["ids"]]
+            order["ranks"][REVIEW_GPT] = order["ranks"].pop("codex")
+    return orders
+
+
+def review_order_policy(*, required=False):
+    """Load the Rust projection of the catalog's review priorities."""
+    return _review_order_projection()["required" if required else "native"]
+
+
+def review_order() -> tuple[str, ...]:
+    return tuple(review_order_policy()["ids"])
+
+
+def __getattr__(name):
+    if name == "REVIEW_ORDER":
+        return required_seat_order()
+    raise AttributeError(name)
+
+
+def _catalog_seats():
+    registry = _catalog_registry()
+    for seat_id, seat in registry.get("policy", {}).get("spawner_seats", {}).items():
         provider_id, _, model_id = seat["model"].partition("/")
         provider = registry["providers"][provider_id.replace("-", "_")]
         model = registry["models"][model_id]
@@ -290,9 +322,11 @@ REVIEW_SEAT_SUBSTITUTES = {REVIEW_MUSE: (REVIEW_MUSE_META,), REVIEW_SUBQ: (REVIE
 #: Every leg that can fill a required seat slot.
 REVIEW_SEAT_LEGS = tuple(dict.fromkeys(
     leg for slot in REVIEW_REQUIRED for leg in (slot, *REVIEW_SEAT_SUBSTITUTES[slot])))
-REVIEW_ORDER = (REVIEW_MUSE, REVIEW_MUSE_META, REVIEW_SUBQ, REVIEW_DEEPSEEK_GO, REVIEW_HYDROGEN, REVIEW_GPT, REVIEW_MIMO_PRO,
-                REVIEW_DEEPSEEK, REVIEW_NEON, *CLAUDE_FALLBACKS, REVIEW_MIMO_FLASH,
-                REVIEW_ARGON_LOW, REVIEW_ARGON)
+
+
+def required_seat_order() -> tuple[str, ...]:
+    """Order for required review seats and their catalog fallbacks."""
+    return tuple(review_order_policy(required=True)["ids"])
 LOW_RISK_ONLY_LEGS = frozenset({"opencode-flint-40b-free", "opencode-big-pickle", "opencode-go-beam-free"})
 REVIEW_FALLBACK_LEGS = (
     Leg(REVIEW_GPT, "subscription", "codex", "gpt-6.2-sol-medium", "gpt",
@@ -402,7 +436,7 @@ def explicit_only_skips(role: str) -> tuple[dict, ...]:
         "kind": "explicit_only", "reason": "spawn with --leg " + leg.id}}
         for leg in EXPLICIT_LEGS if role in leg.roles
         and leg.id not in CLAUDE_FALLBACKS
-        and not (role == "review" and leg.id in REVIEW_ORDER)
+        and not (role == "review" and leg.id in review_order())
         and not (role == "research" and leg in REVIEW_FALLBACK_LEGS)
         and not (role == "implement" and leg.id in (*CODEX_FALLBACK_WRITERS, *SONNET_WRITERS)))
 
@@ -441,12 +475,12 @@ def research_route_pool(legs) -> tuple[Leg, ...]:
 
 
 def routed_review_legs() -> list[Leg]:
-    """Active legs the native review route can offer, in REVIEW_ORDER."""
+    """Active legs the native review route can offer, in catalog order."""
     from ..routing_support.liveness import credential_skip_reason
     from .route_policy import load_route_policy
     denied = set(load_route_policy().review_tools_denied_legs)
     pool = {leg.id: leg for leg in review_route_pool()}
-    return [pool[leg_id] for leg_id in (*REVIEW_ORDER, *(leg.id for leg in CATALOG_SEATS
+    return [pool[leg_id] for leg_id in (*review_order(), *(leg.id for leg in CATALOG_SEATS
                                                       if leg.id in CATALOG_REVIEW_IDS))
             if leg_id not in denied and leg_id in pool and leg_active(pool[leg_id])
             and not credential_skip_reason(pool[leg_id])]

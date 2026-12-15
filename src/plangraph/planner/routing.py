@@ -425,9 +425,9 @@ def plan_spawn(card, *, role, writer_families=(), exclude_families=(), leg_reade
     native = legs is DEFAULT_LEGS
     native_review = role == "review" and native
     native_implement = role == "implement" and native
-    from .legs import (CATALOG_REVIEW_IDS, CLAUDE_FALLBACKS, LOW_RISK_ONLY_LEGS, REVIEW_ARGON,
-                       REVIEW_ARGON_LOW, REVIEW_GPT, REVIEW_MIMO_PRO, REVIEW_ORDER, REVIEW_SONNET,
-                       claude_fallback_legs, review_route_pool)
+    from .legs import (CATALOG_REVIEW_IDS, CLAUDE_FALLBACKS, LOW_RISK_ONLY_LEGS,
+                       REVIEW_GPT, REVIEW_MIMO_PRO, REVIEW_SONNET,
+                       claude_fallback_legs, review_order_policy, review_route_pool)
     if native_review:
         legs = review_route_pool(legs)
     if role == "research":
@@ -479,6 +479,11 @@ def plan_spawn(card, *, role, writer_families=(), exclude_families=(), leg_reade
     risk_tags = card.get('risk_tags', ())
     sensitive_review = native_review and bool({"auth", "secrets"}.intersection(
         (*risk_tags, *propose_risk_tags((*paths, *(card.get('diff_ref') or {}).get('paths', ()))))))
+    protected_order = sensitive_review or any(card.get(flag) for flag in (
+        "required_review_pair", "repository_review_required", "witness_required",
+    ))
+    review_policy = review_order_policy(required=protected_order) if role == "review" else {}
+    native_order = review_policy.get("ids", ())
     assessment = evaluate_risk(paths=paths,
                                bucket=card.get('bucket', 'S1'),
                                has_tests=card.get('has_tests', True),
@@ -666,7 +671,7 @@ def plan_spawn(card, *, role, writer_families=(), exclude_families=(), leg_reade
         elif role == "review" and leg.tool_mode == "inline-only" and 'diff_ref' not in card and (
                 not delta_document or leg.id == REVIEW_MIMO_PRO):
             reason = "inline_only_needs_diff"
-        elif native_review and leg.id not in REVIEW_ORDER and leg.id not in CATALOG_REVIEW_IDS and seat_family(leg.family) != "openai" and not (
+        elif native_review and leg.id not in native_order and leg.id not in CATALOG_REVIEW_IDS and seat_family(leg.family) != "openai" and not (
                 low_risk and leg.id in LOW_RISK_ONLY_LEGS) and not (
                 leg.family == "subq" and large_context):
             reason = "review_route_excluded"
@@ -712,7 +717,7 @@ def plan_spawn(card, *, role, writer_families=(), exclude_families=(), leg_reade
     reasons, source = [*route.reasons, *bench_reasons], "operator-order"
     if native_implement and any(map(quota_limited, codex_states)) and any(leg.claude_family for leg in ordered):
         reasons.insert(0, CODEX_LIMITED)
-    preferred = CLAUDE_FALLBACKS[0] if role == 'implement' else REVIEW_ORDER[0] if role == 'review' else None
+    preferred = CLAUDE_FALLBACKS[0] if role == 'implement' else next(iter(native_order), None)
     if any(s['leg'] == preferred and s['reason'] == 'window_class' for s in skipped):
         reasons.insert(0, f'{preferred}: window_class (estimate exceeds {USABLE_FRACTION_PCT}% of leg context)')
     if benchmark is not None:
@@ -756,11 +761,10 @@ def plan_spawn(card, *, role, writer_families=(), exclude_families=(), leg_reade
         ))
     if native_review:
         gpt_diff = "openai" in writer_set and bool(card.get("diff_ref"))
+        ranks, unlisted = review_policy["ranks"], review_policy["unlisted"]
         ordered.sort(key=lambda leg: (
             0 if (large_context and leg.family == "subq") else 1,
-            len(REVIEW_ORDER) + 2 + REVIEW_ORDER.index(leg.id) if leg.id in (REVIEW_ARGON_LOW, REVIEW_ARGON)
-            else REVIEW_ORDER.index(leg.id) if leg.id in REVIEW_ORDER
-            else len(REVIEW_ORDER) + (leg.id in LOW_RISK_ONLY_LEGS),
+            ranks.get(leg.id, unlisted + (leg.id in LOW_RISK_ONLY_LEGS)),
         ))
         if sensitive_review and not gpt_diff:
             preferred_claude = next((leg.id for leg in ordered if leg.id in CLAUDE_FALLBACKS), None)
@@ -782,15 +786,20 @@ def plan_spawn(card, *, role, writer_families=(), exclude_families=(), leg_reade
             sorted(ordered, key=lambda leg: seat_order.get(leg.id, len(seat_order))), writer_set, high=high)
     seat_policy = None
     requires_pair = role == "review" and card.get("required_review_pair") is True
+    rank_leader = next(iter(native_order), None)
+    preferred_available = not protected_order and ordered and ordered[0].id == rank_leader
     if requires_pair:
         ordered, seats, coverage = required_review_pair(ordered, skipped, writer_set)
         open_parts = []
         reasons.append("required_review_pair")
-    elif native_review:
+    elif native_review and (smart_first or not preferred_available):
         ordered, seats, coverage, open_parts, seat_policy = pick_native_review_seats(
-            ordered, writer_set, high=high, smart_first=smart_first)
+            ordered, writer_set, high=high, smart_first=smart_first,
+            preferred=rank_leader if preferred_available else None)
         if seat_policy:
             reasons.append(seat_policy)
+    elif native_review:
+        seats, coverage, open_parts = pick_seats(ordered, writer_set, high=high)
     error = None
     if role == "review" and len(seats) < (
             1 if not requires_pair and (seat_policy == "smart_review_seat"

@@ -511,6 +511,29 @@
       ],
       "additionalProperties": false,
       "properties": {
+        "spawner_review_order": {
+          "type": "array",
+          "description": "Priority among eligible native review legs. Required review pairs and specialized seat policies still apply.",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "oneOf": [
+              { "type": "string", "minLength": 1 },
+              {
+                "type": "object",
+                "required": ["harness"],
+                "additionalProperties": false,
+                "properties": { "harness": { "const": "codex" } }
+              }
+            ]
+          }
+        },
+        "spawner_review_late": {
+          "type": "array",
+          "description": "Review legs ranked after the unlisted fallbacks, in catalog order.",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
         "spawner_seats": {
           "type": "object",
           "description": "Native spawner seat IDs bound to a provider/model in the registry.",

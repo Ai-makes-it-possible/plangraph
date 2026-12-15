@@ -1787,6 +1787,27 @@
     }
   },
   "policy": {
+    "spawner_review_order": [
+      "agy-gemini-4-hydrogen-high",
+      "opencode-go-muse-ember",
+      "opencode-meta-muse-ember",
+      "opencode-go-subq-savant",
+      "opencode-go-deepseek-v4-flash",
+      { "harness": "codex" },
+      "mimo-v2.6-pro",
+      "opencode-deepseek-v4.1-flash-free",
+      "agy-gemini-4-neon-medium",
+      "agy-claude-sonnet-5-5-high",
+      "agy-claude-opus-5-5-high",
+      "claude-sonnet-5-5-high",
+      "mimo-v2.6-flash",
+      "agy-gemini-4-argon-low",
+      "agy-gemini-4-argon-medium"
+    ],
+    "spawner_review_late": [
+      "agy-gemini-4-argon-low",
+      "agy-gemini-4-argon-medium"
+    ],
     "spawner_seats": {
       "opencode-go-kimi-k3.1-pro": {
         "model": "opencode-go/kimi-k3.1-pro",

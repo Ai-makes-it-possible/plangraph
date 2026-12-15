@@ -9,7 +9,7 @@ from typing import Any
 # SEED_MODELS moved to plangraph.catalog_data (neutral module); re-exported
 # here so spawner importers keep working unchanged.
 from plangraph.catalog_data import SEED_MODELS
-from plangraph.planner.legs import REVIEW_ORDER, WRITER_ORDER
+from plangraph.planner.legs import WRITER_ORDER, required_seat_order
 
 # 5-rung tier ladder ordering contract:
 # trial (0) < free (1) < credit (2) < subscription (3) < paid (4)
@@ -28,7 +28,7 @@ LEGACY_ROUTE_REPLACEMENTS = {
 # D-6550: opt-in catalog ordering shares the live planner's priority tables.
 OPERATOR_ROUTE_ORDERS = {
     'implement': WRITER_ORDER,
-    'review': dict.fromkeys(('standard', 'high', 'complex'), REVIEW_ORDER),
+    'review': dict.fromkeys(('standard', 'high', 'complex'), required_seat_order()),
     'planning': ('claude-fable-5.2-high',),
 }
 OPERATOR_REVIEW_CHEAP_LEGS = (

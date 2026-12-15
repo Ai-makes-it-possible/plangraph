@@ -85,6 +85,7 @@ mod review_check_receipt;
 mod review_check_receipt_tests;
 mod review_citation;
 mod review_health;
+mod review_order_catalog;
 mod review_part_cli;
 mod review_part_executor;
 mod review_part_families;
