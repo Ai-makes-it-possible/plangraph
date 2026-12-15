@@ -161,7 +161,7 @@ pub(super) struct Budget {
 /// Hosts admit by free RAM (D-5122): new writer slots = (free RAM - floor) / RAM per writer.
 /// Load never refuses; a host without a PSI file whose load1 is at or above its cpu count
 /// only starts one new writer per tick, so builds already running get room first.
-/// The limit of a listed host is written into `policy`; an unlisted host gets none.
+/// A listed host's effective limit also respects its configured writer cap.
 pub(super) fn apply(
     facts: &mut HostFacts,
     policy: &mut Policy,
@@ -184,13 +184,16 @@ pub(super) fn apply(
     )
     .unwrap_or(usize::MAX);
     let load_paced = !cpu.psi && cpu.load1.is_some_and(|load| load >= cpu.cpus as f64);
-    let listed = writer_limit(&facts.host, policy).is_some();
-    let new_writers_allowed = match (listed, load_paced) {
-        (false, _) => 0,
-        (true, true) => slots_by_ram.min(1),
-        (true, false) => slots_by_ram,
+    let cap = writer_limit(&facts.host, policy);
+    let paced_slots = if load_paced {
+        slots_by_ram.min(1)
+    } else {
+        slots_by_ram
     };
-    let limit = listed.then(|| facts.running_writers.saturating_add(new_writers_allowed));
+    let new_writers_allowed = cap.map_or(0, |cap| {
+        paced_slots.min(cap.saturating_sub(facts.running_writers))
+    });
+    let limit = cap.map(|cap| cap.min(facts.running_writers.saturating_add(new_writers_allowed)));
     if let Some(limit) = limit {
         policy.max_writers.insert(facts.host.clone(), limit);
     }
@@ -206,6 +209,31 @@ pub(super) fn apply(
 mod tests {
     use super::*;
     use std::io::{Error, ErrorKind};
+
+    /// A large host still stops at the configured writer cap.
+    #[test]
+    fn live_capacity_never_exceeds_the_policy_cap() {
+        let mut policy = Policy::default();
+        policy.max_writers.insert("fixture-writer".into(), 3);
+        let mut facts: HostFacts = serde_json::from_value(serde_json::json!({
+            "host": "fixture-writer", "running_writers": 1, "free_ram_bytes": 35_000_000_000u64,
+            "free_disk_bytes": 20_000_000_000u64, "observed_at": 1000
+        }))
+        .unwrap();
+        let budget = apply(
+            &mut facts,
+            &mut policy,
+            Cpu {
+                cpus: 12,
+                load1: None,
+                psi: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(budget.slots_by_ram, 8);
+        assert_eq!(budget.new_writers_allowed, 2);
+        assert_eq!(budget.limit, Some(3));
+    }
 
     #[test]
     fn only_a_missing_pressure_file_means_no_psi() {

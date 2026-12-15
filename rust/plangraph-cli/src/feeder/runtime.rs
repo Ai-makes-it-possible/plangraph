@@ -3,7 +3,7 @@ use super::adapters::{Adapters, Env, Keeper, Transport};
 use super::deadline::{check_work, Deadlines};
 use super::{capacity, sources, *};
 use pg_worker_core::host_launch::feeder_off;
-use state::{append_event, lock};
+use state::{append_event, exit_code, lock, raise_no_progress};
 use std::fs;
 
 mod capacity_line;
@@ -31,6 +31,7 @@ pub(super) struct Options {
     pub(super) cpu_count: fn() -> std::io::Result<usize>,
     pub(super) disk_usage: fn(&Path) -> std::io::Result<u64>,
     local_quota: sources::LocalQuota,
+    landing_backlog: fn(&Path, &Env, Option<usize>) -> backlog::Backlog,
 }
 fn options(home: &Path, args: &[String]) -> Result<Options, String> {
     let mut o = Options {
@@ -49,6 +50,7 @@ fn options(home: &Path, args: &[String]) -> Result<Options, String> {
         cpu_count: || std::thread::available_parallelism().map(std::num::NonZeroUsize::get),
         disk_usage: pg_worker_core::disk_runtime::disk_usage,
         local_quota: super::adapters::quota_snapshots,
+        landing_backlog: backlog::sample,
     };
     let mut once = false;
     let mut explicit_facts = false;
@@ -156,7 +158,6 @@ fn decide(
     running: &[Run],
     keeper: Option<&dyn Transport>,
 ) -> Result<Value, String> {
-    let eligible = pick(ready, running, &policy).is_some();
     let host = sources::host_override(env).or(local);
     let now = (o.clock)();
     let (sample, measured, windows_error) = if o.live {
@@ -194,6 +195,11 @@ fn decide(
         facts.fleet = attempts::read(keeper, &facts.host, &policy, now);
         check_work()?;
     }
+    let mut filtered = ready.clone();
+    let family_skips = attempts::skip_barren(&mut filtered, &facts.fleet);
+    let ready = &filtered;
+    let eligible = pick(ready, running, &policy).is_some();
+    let configured_cap = writer_limit(&facts.host, &policy);
     let measurement = if let Some(measured) = measured {
         let free_ram_bytes = facts.free_ram_bytes;
         let budget = capacity::apply(&mut facts, &mut policy, measured.cpu)?;
@@ -226,6 +232,10 @@ fn decide(
         }
     }
     check_work()?;
+    let backlog = (o.landing_backlog)(&o.repo, env, policy.landing_backlog_max);
+    if let Some(reason) = &backlog.refusal {
+        reasons.push(reason.clone());
+    }
     let decorate = |mut row: Value| {
         if kill_switch_ignored {
             row["kill_switch_ignored"] = json!(true);
@@ -235,6 +245,17 @@ fn decide(
         }
         // Every tick row names its host so the decision log line stands alone.
         row["host"] = json!(facts.host);
+        row["limits"] = json!({
+            "configured_writer_cap": configured_cap,
+            "provider_quota_remaining_percent": facts.quota_remaining_percent,
+            "provider_quota_floor_percent": policy.quota_floor_percent,
+            "landing_backlog": backlog,
+        });
+        if !family_skips.is_empty() {
+            let mut skipped = row["skipped"].as_array().cloned().unwrap_or_default();
+            skipped.extend(family_skips);
+            row["skipped"] = json!(skipped);
+        }
         if o.live && !o.dry && !off {
             let ready = || {
                 let implementations = ready["items"].as_array().map_or(0, Vec::len);
@@ -278,20 +299,6 @@ fn decide(
         },
     );
     Ok(decorate(row))
-}
-
-fn exit_code(row: &Value) -> i32 {
-    if row["error"] == true {
-        2
-    } else {
-        0
-    }
-}
-
-fn raise_no_progress(row: &mut Value) {
-    if row["error"] == true {
-        row["finding"] = json!("no_progress");
-    }
 }
 
 pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {

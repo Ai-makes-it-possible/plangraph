@@ -14,6 +14,8 @@ tick_budget_seconds = 60
 # Barren-rate experiment uses the last six ended runs on this host.
 barren_window_runs = 6
 barren_pause_runs = 4
+barren_family_pause_runs = 3
+landing_backlog_max = 8
 
 # Match full configured host names first, then their first DNS label.
 [max_writers]

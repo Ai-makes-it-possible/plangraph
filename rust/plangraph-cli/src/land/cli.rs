@@ -387,15 +387,13 @@ pub(super) fn run_inner(
         return super::alpha::run(home, &flags);
     }
     if cmd == "waiting" {
-        let repo = PathBuf::from(need("repo")?);
-        let rows = crate::oversight::landing_waiting(
+        return super::waiting::report(
             home,
-            &repo,
-            chrono::Utc::now().timestamp(),
+            Path::new(&need("repo")?),
             flags.get("accept-dir").map(Path::new),
             flags.get("single-seat").map(String::as_str),
-        )?;
-        return Ok(rows.iter().map(super::waiting::Waiting::line).collect());
+            flags.get("format").is_some_and(|format| format == "count"),
+        );
     }
     if cmd == "review-queued" {
         return super::review_retry::run(

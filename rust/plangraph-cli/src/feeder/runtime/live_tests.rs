@@ -15,6 +15,7 @@ fn cpu(cpus: usize, load1: Option<f64>, psi: bool) -> capacity::Cpu {
 #[test]
 fn live_slots_follow_free_ram_above_the_floor_not_load() {
     let mut policy = Policy::default();
+    policy.max_writers.insert("dell".into(), 7);
     // 7 GB free - 3 GB floor = 4 GB = one 4 GB writer on top of the 5 running.
     let mut facts = live_facts("dell", 5, 7_000_000_000);
     let b = capacity::apply(&mut facts, &mut policy, cpu(12, Some(0.5), false)).unwrap();
@@ -51,9 +52,10 @@ fn without_a_psi_file_load_falls_back_to_one_new_writer_per_tick_and_says_so() {
         Admission::Refuse("max_writers".into())
     );
     // With a PSI file the same load does not pace.
+    policy.max_writers.insert("workstation".into(), 8);
     let mut facts = live_facts("workstation", 0, 86_000_000_000);
     let b = capacity::apply(&mut facts, &mut policy, cpu(32, Some(100.0), true)).unwrap();
-    assert_eq!((b.new_writers_allowed, b.load_paced), (20, false));
+    assert_eq!((b.new_writers_allowed, b.load_paced), (8, false));
 }
 #[test]
 fn a_host_the_policy_does_not_list_refuses_by_name_even_with_free_ram() {
@@ -140,6 +142,7 @@ mod proc_fixture {
                         "created_at":TICK}]),
                     )
                 },
+                landing_backlog: backlog::sample,
             };
             let ready = json!({"items":[{"key":"plangraph:X","title":"x","priority":5,
                 "created_at":"2026-01-01T00:00:00Z","state":"open","files":[]}]});
@@ -492,6 +495,18 @@ esac"
         );
     }
 
+    /// The tick carries the observed backlog and stops before proposing a batch.
+    #[test]
+    fn landing_backlog_above_policy_refuses_a_shadow_launch() {
+        let mut live = Live::new("dell", "landing_backlog_max = 3\n[max_writers]\ndell = 5\n");
+        live.options.landing_backlog = |_, _, limit| backlog::project(limit.unwrap(), Ok(4));
+        let row = live.decide();
+        assert_eq!(row["decision"], "refused", "{row}");
+        assert_eq!(row["reason"], "landing_backlog:4/3");
+        assert_eq!(row["limits"]["landing_backlog"]["pending"], 4);
+        assert!(row["would_start"].is_null());
+    }
+
     /// A task-provided sample works without an interop executable and expires on schedule.
     #[test]
     fn wsl_uses_the_windows_task_sample_without_powershell() {
@@ -584,8 +599,8 @@ esac"
     }
     #[test]
     fn live_decision_uses_ram_when_load_is_unavailable() {
-        // The configured cap of 0 would refuse the launch; the live RAM budget admits it.
-        let live = Live::new("dell", "[max_writers]\ndell = 0\n");
+        // With a nonbinding policy cap, RAM sets the limit when load is unavailable.
+        let live = Live::new("dell", "[max_writers]\ndell = 5\n");
         for loadavg in [None, Some("garbage")] {
             if let Some(text) = loadavg {
                 fs::write(live.proc("loadavg"), text).unwrap();

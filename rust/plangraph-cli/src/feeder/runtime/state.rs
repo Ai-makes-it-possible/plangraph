@@ -1,5 +1,5 @@
 //! Local writer tick lock and append-only live event log.
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
@@ -30,4 +30,20 @@ pub(super) fn append_event(state: &Path, row: &Value) -> std::io::Result<()> {
         .append(true)
         .open(state.join("events.jsonl"))?
         .write_all(format!("{row}\n").as_bytes())
+}
+
+/// Routine decisions keep the timer healthy, while adapter failures return exit 2.
+pub(super) fn exit_code(row: &Value) -> i32 {
+    if row["error"] == true {
+        2
+    } else {
+        0
+    }
+}
+
+/// Give adapter failures the finding used by feeder oversight.
+pub(super) fn raise_no_progress(row: &mut Value) {
+    if row["error"] == true {
+        row["finding"] = json!("no_progress");
+    }
 }

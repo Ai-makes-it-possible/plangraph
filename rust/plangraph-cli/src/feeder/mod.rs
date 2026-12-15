@@ -5,6 +5,7 @@ mod batch_admission;
 pub use batch_admission::run as admit_batch;
 mod attempts;
 pub use attempts::Fleet;
+mod backlog;
 mod capacity;
 mod deadline;
 mod form;
@@ -81,6 +82,8 @@ pub struct Policy {
     pub batch_max_items: usize,
     pub barren_window_runs: usize,
     pub barren_pause_runs: usize,
+    pub barren_family_pause_runs: usize,
+    pub landing_backlog_max: Option<usize>,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -101,6 +104,8 @@ impl Default for Policy {
             batch_max_items: 6,
             barren_window_runs: 6,
             barren_pause_runs: 4,
+            barren_family_pause_runs: 3,
+            landing_backlog_max: None,
         }
     }
 }
@@ -220,6 +225,7 @@ fn refusals_with_ram(
         || !(1..=MAX_BATCH_ITEMS).contains(&p.batch_max_items)
         || !(1..=50).contains(&p.barren_window_runs)
         || !(1..=p.barren_window_runs).contains(&p.barren_pause_runs)
+        || !(1..=50).contains(&p.barren_family_pause_runs)
     {
         reasons.push("invalid_policy".into());
     }

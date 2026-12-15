@@ -5,6 +5,33 @@ use fixture::{oversight, oversight_command};
 use pg_worker_core::executable_test_support::write_private_executable;
 use std::fs;
 
+/// The feeder's backlog query can read the landing command as a single JSON number.
+#[test]
+fn land_waiting_count_reports_an_empty_acceptance_inventory() {
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir_all(home.path().join(".local/state/plangraph/runs")).unwrap();
+    write_private_executable(
+        home.path().join("git"),
+        "#!/bin/sh\ncase \"$*\" in *'remote get-url origin') echo https://example.test/team/repo.git ;; *'--git-common-dir') echo \"$PWD/.git\" ;; *) exit 1 ;; esac\n",
+    );
+    write_private_executable(
+        home.path().join("gh"),
+        "#!/bin/sh\ncase \"$*\" in *repos/team/repo/pulls?state=open*) echo '[]' ;; *) exit 1 ;; esac\n",
+    );
+    let run = std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .current_dir(home.path())
+        .env_clear()
+        .env("HOME", home.path())
+        .env("PATH", home.path())
+        .args(["land-train", "waiting", "--repo"])
+        .arg(home.path())
+        .args(["--format", "count"])
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(serde_json::from_slice::<u64>(&run.stdout).unwrap(), 0);
+}
+
 /// A due run observes the native run records and keeps one alert per cause in each role inbox.
 #[test]
 fn due_operational_writer_alarms_route_to_attended_and_routing() {

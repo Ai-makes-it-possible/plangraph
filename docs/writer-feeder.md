@@ -164,9 +164,9 @@ read has a 15-second limit. After a failed read, the feeder uses a cached value
 for at most one facts window (300 seconds by default). Without a fresh value it
 refuses as `windows_ram_unreadable`. Dry runs can read the cache.
 
-Live hosts admit by free RAM (D-5122). Free RAM above `ram_floor_bytes`, divided by
-`ram_per_run_bytes`, is `slots_by_ram`; the host's writer limit is its running writers
-plus `new_writers_allowed`. CPU pressure above `cpu_pressure_max_percent` (50% by
+Live hosts use free RAM above `ram_floor_bytes`, divided by `ram_per_run_bytes`,
+to measure `slots_by_ram`. The host also respects its configured writer limit.
+CPU pressure above `cpu_pressure_max_percent` (50% by
 default) refuses new writers and reports the measured `some avg300` and the threshold.
 Facts files can supply `cpu_pressure_avg300`. Where the kernel has no
 `/proc/pressure/cpu` file (only a missing file counts; an unreadable or malformed one
@@ -364,3 +364,20 @@ Windows volume readable from WSL under the service account. Set
 `PLANGRAPH_WINDOWS_RAM_SAMPLE` in the service environment to the WSL path of
 that file. This makes the service read the Windows task sample directly. A
 missing, stale or future sample refuses writer admission.
+
+## Independent admission limits
+
+The configured per-host writer cap bounds live RAM and CPU-based slots. The
+capacity line reports the effective limit and the decision's `limits` object
+reports the configured cap, provider quota reading and floor, and landing backlog.
+
+Set `landing_backlog_max` to enforce a backlog bound. The feeder uses
+`plangraph land-train waiting --repo PATH --format count` under the tick's discovery
+budget. This is the existing exact-head landing projection, with the same
+acceptance records and forge observations. The count excludes heads whose
+acceptance has invalidated under the current seat policy. The feeder refuses
+when the count exceeds the configured maximum or the projection cannot be read.
+
+The feeder also skips a family after `barren_family_pause_runs` failed ended
+implement attempts across hosts, among its recent attempts in the last day.
+The skip names the family and observed failure count.
