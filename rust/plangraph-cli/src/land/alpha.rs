@@ -38,36 +38,54 @@ pub(super) fn integrate(repo: &Path, rev: &str) -> Result<Intake, String> {
     integrate_from(repo, rev, Target::Local)
 }
 
-/// Integrate main from a pinned alpha ref using patch-equivalence for hotfix conflicts.
-pub(super) fn integrate_main(repo: &Path, main: &str, alpha: &str) -> Result<Intake, String> {
-    integrate_from(repo, main, Target::MainCatchUp(alpha))
-}
-
 /// Pin the input and serialize the merge and durable report under the alpha intake lock.
 fn integrate_from(repo: &Path, rev: &str, target: Target<'_>) -> Result<Intake, String> {
     let writer = cut_gate::resolve("alpha", repo, rev)?;
     git::out(repo, &["update-ref", &format!("{OUTBOX}{writer}"), &writer])?;
+    let (state, _lock) = lock_intake(repo)?;
+    integrate_locked(repo, &state, writer, target)
+}
+
+/// Serialize reading the branch, merging, and publishing against other local intake calls.
+fn lock_intake(repo: &Path) -> Result<(PathBuf, std::fs::File), String> {
     let common = PathBuf::from(git::out(
         repo,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )?);
     let state = common.join("plangraph/alpha");
     std::fs::create_dir_all(&state).map_err(|error| error.to_string())?;
-    let _lock = crate::atomic::lock_for(&state.join("intake"), Duration::from_secs(60))
+    let lock = crate::atomic::lock_for(&state.join("intake"), Duration::from_secs(60))
         .map_err(|error| error.to_string())?;
+    Ok((state, lock))
+}
+
+/// Prefer queued local intake only when it contains the published alpha.
+fn alpha_tip(repo: &Path, local: Option<&str>, published: String) -> Result<String, String> {
+    match local {
+        Some(local) if git::is_ancestor(repo, &published, local)? => Ok(local.to_owned()),
+        _ => Ok(published),
+    }
+}
+
+/// Merge a pinned input while the caller owns the intake lock.
+fn integrate_locked(
+    repo: &Path,
+    state: &Path,
+    writer: String,
+    target: Target<'_>,
+) -> Result<Intake, String> {
     let present = git::out(repo, &["rev-parse", "--verify", ALPHA]).ok();
     let before = match target {
         Target::Local => present
             .clone()
             .or_else(|| cut_gate::resolve("alpha", repo, ORIGIN_ALPHA).ok()),
-        Target::Published => match (present.as_deref(), refresh_published_alpha(repo)?) {
-            (Some(local), Some(remote)) if git::is_ancestor(repo, &remote, local)? => {
-                Some(local.to_owned())
-            }
-            (_, Some(remote)) => Some(remote),
-            (_, None) => present.clone(),
+        Target::Published => match refresh_published_alpha(repo)? {
+            Some(remote) => Some(alpha_tip(repo, present.as_deref(), remote)?),
+            None => present.clone(),
         },
-        Target::MainCatchUp(reference) => Some(cut_gate::resolve("alpha", repo, reference)?),
+        Target::MainCatchUp(published) => {
+            Some(alpha_tip(repo, present.as_deref(), published.to_owned())?)
+        }
     };
     let before = before
         .or_else(|| {
@@ -130,7 +148,7 @@ fn integrate_from(repo: &Path, rev: &str, target: Target<'_>) -> Result<Intake, 
     }
     let receipt = state.join(format!("{}.json", row.writer));
     write(&receipt, &row)?;
-    if matches!(target, Target::Published) && row.state != "conflict" {
+    if !matches!(target, Target::Local) && row.state != "conflict" {
         row.publication_error = publish_intake(repo, &row).err();
         if row.publication_error.is_some() {
             write(&receipt, &row)?;
@@ -160,6 +178,7 @@ fn refresh_published_alpha(repo: &Path) -> Result<Option<String>, String> {
 
 /// A timer tick brings the published alpha forward even when main's CI is pending.
 pub(super) fn sync_main(repo: &Path) -> Result<Option<Intake>, String> {
+    let (state, _lock) = lock_intake(repo)?;
     let Some(alpha) = refresh_published_alpha(repo)? else {
         return Ok(None);
     };
@@ -167,9 +186,10 @@ pub(super) fn sync_main(repo: &Path) -> Result<Option<Intake>, String> {
     if git::is_ancestor(repo, &main, &alpha)? {
         return Ok(None);
     }
-    let row = integrate_main(repo, &main, &alpha)?;
-    if row.state != "conflict" {
-        publish_intake(repo, &row)?;
+    git::out(repo, &["update-ref", &format!("{OUTBOX}{main}"), &main])?;
+    let row = integrate_locked(repo, &state, main, Target::MainCatchUp(&alpha))?;
+    if let Some(error) = &row.publication_error {
+        return Err(error.clone());
     }
     Ok(Some(row))
 }

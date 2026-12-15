@@ -417,7 +417,8 @@ Native replay binds the part's counted review and passing writer-host checks to
 the exact head. The manifest retains the writer run ID alongside the review run ID.
 
 Apply ticks bring published alpha up to main before the CI decision for the
-next train. Catch-up checks patch equivalence on each conflicted path and
+next train. Catch-up keeps locally integrated heads when they extend published
+alpha, checks patch equivalence on each conflicted path, and
 preserves unrelated main changes. See [main catch-up on landing ticks](landing-train/ALPHA-GATHERS-EVERY-WRITER-HEAD-BY-CODE.md#main-catch-up-on-landing-ticks).
 
 Writer intake publishes the exact Git merge result from the fetched alpha
