@@ -82,3 +82,11 @@ fn controller_routes_workspace_cargo_and_nextest_runs() {
         );
     }
 }
+
+/// Inspect eval script arguments at the top level and in a shell command.
+#[test]
+fn beta_regression_controller_eval() {
+    for command in ["eval 'cargo test'", "bash -c 'eval cargo test'"] {
+        assert!(whole_suite(command, 0).is_some(), "{command}");
+    }
+}

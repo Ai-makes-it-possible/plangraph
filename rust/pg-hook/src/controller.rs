@@ -63,11 +63,18 @@ fn whole_suite(command: &str, depth: u8) -> Option<&'static str> {
         if pytest.is_some_and(|args| !pytest_filter(args)) {
             return Some("python3 -m pytest");
         }
-        if depth < 3 && matches!(verb, "bash" | "sh" | "zsh" | "dash" | "ksh") {
-            if let Some(remote) = shell_scripts(args)
-                .into_iter()
-                .find_map(|script| whole_suite(script, depth + 1))
-            {
+        if depth < 3 {
+            let nested = match verb {
+                "bash" | "sh" | "zsh" | "dash" | "ksh" => shell_scripts(args)
+                    .into_iter()
+                    .find_map(|script| whole_suite(script, depth + 1)),
+                "eval" => whole_suite(
+                    &args.strip_prefix(&["--".into()]).unwrap_or(args).join(" "),
+                    depth + 1,
+                ),
+                _ => None,
+            };
+            if let Some(remote) = nested {
                 return Some(remote);
             }
         }
