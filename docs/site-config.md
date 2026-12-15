@@ -106,6 +106,8 @@ environment file with `$HOME` substituted, and `drift` lists drives that are mis
 `keeper --as` runs the keeper client of `paths.checkout` in that checkout with `PG_URL`,
 `PG_TOKEN_FILE` and `PYTHONPATH` from the profile; a relative `--file` argument is made
 absolute from the caller's directory first. Exit 124 on timeout.
+A `define --check` invocation uses the running Plangraph binary and applies the
+role's Keeper URL, token-file path and timeout.
 
 `resume-digest --role` prints the snapshot age (`STALE` past `stale_minutes`), items the
 role holds with lease state (`EXPIRED`), `LAPSED` claims the card lists that the keeper

@@ -100,6 +100,36 @@ fn a_profile_sets_url_token_file_pythonpath_and_timeout() {
         .contains(&("PG_URL".into(), "http://other.invalid:2".into())));
 }
 
+/// Role-scoped previews must stay in Rust even with an older Python checkout.
+#[test]
+fn role_scoped_definition_preview_uses_the_native_client() {
+    let (dir, cfg) = world(true);
+    fs::remove_dir_all(dir.path().join("checkout")).unwrap();
+    let inv = plan(
+        dir.path(),
+        &cfg,
+        "plan-order",
+        &strings(&["--json", "define", "--chec", "--file=rel.json"]),
+        Path::new("/caller"),
+    )
+    .unwrap();
+    assert_eq!(
+        inv.program,
+        std::env::current_exe().unwrap().to_string_lossy()
+    );
+    assert_eq!(
+        inv.args,
+        [
+            "keeper",
+            "define",
+            "--check",
+            "--file=/caller/rel.json",
+            "--json"
+        ]
+    );
+    assert_eq!(inv.timeout.as_secs(), 120);
+}
+
 #[test]
 fn refusals_name_the_missing_key_never_a_value() {
     let (dir, cfg) = world(true);

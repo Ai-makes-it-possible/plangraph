@@ -11,6 +11,7 @@ const USAGE: &str =
 struct Preview<'a> {
     path: &'a Path,
     tier: Option<&'a str>,
+    url: Option<&'a str>,
     json: bool,
 }
 
@@ -19,21 +20,27 @@ impl<'a> Preview<'a> {
     fn parse(args: &'a [String]) -> Result<Self, String> {
         let mut path = None;
         let mut tier = None;
+        let mut url = None;
         let mut json = false;
         let mut check = false;
         let mut args = args.iter().map(String::as_str);
-        while let Some(flag) = args.next() {
+        while let Some(arg) = args.next() {
+            let (flag, inline) = arg
+                .split_once('=')
+                .map_or((arg, None), |(flag, value)| (flag, Some(value)));
+            let mut value = || inline.or_else(|| args.next()).ok_or(USAGE);
             match flag {
-                "--file" if path.is_none() => path = Some(Path::new(args.next().ok_or(USAGE)?)),
+                "--file" if path.is_none() => path = Some(Path::new(value()?)),
                 "--tier" if tier.is_none() => {
-                    let value = args.next().ok_or(USAGE)?;
+                    let value = value()?;
                     if !matches!(value, "standard" | "high" | "none") {
                         return Err(USAGE.into());
                     }
                     tier = Some(value);
                 }
-                "--json" if !json => json = true,
-                "--check" if !check => check = true,
+                "--url" if url.is_none() => url = Some(value()?),
+                "--json" if !json && inline.is_none() => json = true,
+                "--check" if !check && inline.is_none() => check = true,
                 "--edit" => {
                     return Err(
                         "--check validates creates and cannot be combined with --edit".into(),
@@ -43,7 +50,12 @@ impl<'a> Preview<'a> {
             }
         }
         let path = path.filter(|_| check).ok_or(USAGE)?;
-        Ok(Self { path, tier, json })
+        Ok(Self {
+            path,
+            tier,
+            url,
+            json,
+        })
     }
 
     /// Read the definition envelope and send the normalized create batch to Keeper.
@@ -74,7 +86,11 @@ impl<'a> Preview<'a> {
             normalize(item, parent.as_ref(), self.tier, slices)
                 .map_err(|error| format!("item {}: {error}", index + 1))?;
         }
-        keeper::http(env)?.check_items(items)
+        let mut env = env.clone();
+        if let Some(url) = self.url {
+            env.insert("PG_URL".into(), url.into());
+        }
+        keeper::http(&env)?.check_items(items)
     }
 }
 

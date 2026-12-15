@@ -129,6 +129,7 @@ def cmd_define(args, session):
     check = getattr(args, "check", False)
     if check and args.edit:
         return _refuse("--check validates creates and cannot be combined with --edit")
+    if check: return __import__("subprocess").run(["plangraph", "keeper", "define", "--check", "--file", args.file, *(["--tier", args.tier] if args.tier else []), *(["--url", session._url] if session._url else []), *(["--json"] if session.json_mode else [])], env=dict(os.environ, PLANGRAPH_ENV_FILE=os.devnull)).returncode
     path = Path(args.file)
     payload = json.loads(path.read_text(encoding="utf-8"))
     if args.edit:
@@ -160,9 +161,6 @@ def cmd_define(args, session):
         for definition in (items if isinstance(items, list) else [items]):
             if isinstance(definition, dict):
                 definition["review_tier"] = tier
-    if check:
-        return write(session, "create_items", {"items": items, "check": True},
-                     lambda r: f"checked {len(r['checked'])} item(s)")
     return write(session, "create_items", {"items": items},
                   lambda r: fmt.result_text("create_items", r))
 
