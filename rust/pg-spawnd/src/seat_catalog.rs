@@ -2,16 +2,34 @@
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::sync::OnceLock;
+use std::{collections::BTreeMap, sync::OnceLock, time::Duration};
 
 #[derive(Deserialize)]
-struct Catalog {
+pub(super) struct Catalog {
     policy: SeatPolicy,
 }
 
 #[derive(Deserialize)]
 struct SeatPolicy {
     review_concurrency: Vec<Rule>,
+    #[serde(default)]
+    review_fallback_order: Vec<String>,
+}
+
+impl Catalog {
+    /// Read the preferences used to choose among native review alternatives.
+    pub(super) fn review_fallback_order(&self) -> &[String] {
+        &self.policy.review_fallback_order
+    }
+}
+
+/// Load the checked-in seat policy once for capacity and fallback selection.
+pub(super) fn checked_in() -> &'static Catalog {
+    static CATALOG: OnceLock<Catalog> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../catalog/ai-registry.json"))
+            .expect("checked-in seat catalog")
+    })
 }
 
 #[derive(Deserialize)]
@@ -50,16 +68,11 @@ impl Bucket {
 
 /// Match the route tier explicitly. Promotional model names on a paid account can end in "-free".
 pub(super) fn catalog_bucket(leg: &Value) -> Option<Bucket> {
-    static CATALOG: OnceLock<Catalog> = OnceLock::new();
-    let catalog = CATALOG.get_or_init(|| {
-        serde_json::from_str(include_str!("../../../catalog/ai-registry.json"))
-            .expect("checked-in seat catalog")
-    });
     let model = leg["model"].as_str()?;
     let namespace = model.split_once('/').map(|(provider, _)| provider);
     let harness = leg["harness"].as_str()?;
     let tier = leg["tier"].as_str()?;
-    let rule = catalog.policy.review_concurrency.iter().find(|rule| {
+    let rule = checked_in().policy.review_concurrency.iter().find(|rule| {
         rule.harness == harness
             && rule.tier == tier
             && rule
@@ -78,6 +91,62 @@ pub(super) fn catalog_bucket(leg: &Value) -> Option<Bucket> {
         limit: rule.seats,
         provider: Some(&rule.provider),
     })
+}
+
+pub(super) struct Policy {
+    limits: BTreeMap<String, usize>,
+    pub(super) wait: Duration,
+    pub(super) poll: Duration,
+}
+
+impl Policy {
+    /// Read queue timing and per-leg limits for routes outside a catalog plan.
+    pub(super) fn from_plan(plan: &Value) -> Self {
+        let doc = &plan["seat_admission"];
+        let limits = doc["legs"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(leg, n)| Some((leg.clone(), usize::try_from(n.as_u64()?).ok()?.max(1))))
+            .collect();
+        let seconds = |key: &str, default: f64| {
+            Duration::from_secs_f64(doc[key].as_f64().filter(|s| *s >= 0.0).unwrap_or(default))
+        };
+        Self {
+            limits,
+            wait: seconds("queue_wait_seconds", 900.0),
+            poll: seconds("poll_seconds", 15.0).max(Duration::from_millis(10)),
+        }
+    }
+
+    /// Apply a catalog plan first, retaining explicit per-leg limits elsewhere.
+    pub(super) fn bucket(&self, leg: &Value) -> Option<Bucket> {
+        catalog_bucket(leg).or_else(|| {
+            let id = leg["id"].as_str()?;
+            Some(Bucket {
+                key: id.into(),
+                limit: *self.limits.get(id)?,
+                provider: None,
+            })
+        })
+    }
+}
+
+/// Rank already routed alternatives, keeping healthy legs first and preserving ties.
+pub(super) fn fallback_candidates(legs: &[Value], alerts: &Value, order: &[String]) -> Vec<usize> {
+    let mut indices: Vec<_> = (0..legs.len()).collect();
+    if !order.is_empty() {
+        let alerts = alerts.as_array().map_or(&[][..], Vec::as_slice);
+        indices.sort_by_key(|&index| {
+            let id = &legs[index]["id"];
+            let unhealthy = alerts.iter().any(|alert| &alert["leg"] == id);
+            let rank = id
+                .as_str()
+                .and_then(|id| order.iter().position(|entry| entry == id));
+            (unhealthy, rank.unwrap_or(usize::MAX))
+        });
+    }
+    indices
 }
 
 /// Read the serving provider from the catalog or from the routed model namespace.

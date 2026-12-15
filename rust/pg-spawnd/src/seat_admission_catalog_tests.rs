@@ -43,6 +43,71 @@ fn six_catalog_reviews_share_paid_opencode_go_and_agy() {
     assert_eq!(legs, [MUSE, SUBQ, MUSE, SUBQ, AGY, AGY]);
 }
 
+/// Catalog order chooses between available alternatives without admitting absent legs.
+#[test]
+fn a_catalog_review_leg_can_lead_the_native_fallback() {
+    let state = tempfile::tempdir().unwrap();
+    let original = json!({
+        "id": MUSE, "model": "opencode-go/muse-ember-1.1-free",
+        "harness": "opencode", "tier": "subscription", "family": "muse"
+    });
+    let hydrogen = json!({
+        "id": AGY, "model": "gemini-4-hydrogen-high",
+        "harness": "agy", "tier": "subscription", "family": "gemini"
+    });
+    let new_leg = json!({
+        "id": "fixture-catalog-review", "model": "opencode/fixture-catalog-review",
+        "harness": "opencode", "tier": "free", "family": "fixture"
+    });
+    let mut registry: Value =
+        serde_json::from_str(include_str!("../../../catalog/ai-registry.json")).unwrap();
+    registry["policy"]["review_fallback_order"] = json!(["absent-review-leg", new_leg["id"], AGY]);
+    let catalog: catalog::Catalog = serde_json::from_value(registry).unwrap();
+    let plan = json!({
+        "first_leg": original, "legs": [original, hydrogen, new_leg],
+        "seat_admission": {"queue_wait_seconds": 60}
+    });
+    let limit = catalog_bucket(&original).expect("catalog plan").limit;
+    let held: Vec<_> = (0..limit)
+        .map(|_| {
+            reserve_now(state.path(), &original, &Value::Null)
+                .unwrap_or_else(|error| panic!("{}", error.into_error_data().message))
+                .expect("the original plan has capacity")
+        })
+        .collect();
+
+    let (legacy, slot) = admit_with_order(state.path(), plan.clone(), &mut Immediate, &[])
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert_eq!(legacy["first_leg"], hydrogen);
+    assert!(slot.is_some());
+    drop(slot);
+
+    let (admitted, slot) = admit_with_order(
+        state.path(),
+        plan.clone(),
+        &mut Immediate,
+        catalog.review_fallback_order(),
+    )
+    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert_eq!(admitted["first_leg"], new_leg);
+    assert_eq!(admitted["legs"], json!([new_leg, original, hydrogen]));
+    assert!(slot.is_some());
+    drop(slot);
+
+    let mut unhealthy = plan;
+    unhealthy["review_health_alerts"] = json!([{"leg":new_leg["id"]}]);
+    let (admitted, slot) = admit_with_order(
+        state.path(),
+        unhealthy,
+        &mut Immediate,
+        catalog.review_fallback_order(),
+    )
+    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert_eq!(admitted["first_leg"], hydrogen);
+    assert!(slot.is_some());
+    drop(held);
+}
+
 struct Immediate;
 
 impl Ports for Immediate {

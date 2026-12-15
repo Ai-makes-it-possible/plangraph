@@ -480,8 +480,12 @@ The native route reports active review records in
 `seat_admission.in_use_by_provider`.
 
 When a catalog bucket fills, an unpinned review can use another eligible leg
-in the route. Explicit legs, required pairs, and split groups retain their
-planned seats. `route_policy.json` supplies the queue timing and limits for
+in the route. `policy.review_fallback_order` in the registry ranks those
+alternatives after recent review health. Unlisted legs retain their relative
+route order. Smart reviews, witness-required reviews, and cards with explicit
+risk tags keep their routed fallback order. Explicit legs, required pairs,
+and split groups retain their planned seats. `route_policy.json` supplies the
+queue timing and limits for
 legs outside the catalog rules. [Seat admission](checkpoints/LE-SEAT-BURST-DRAINS-SMART-REVIEW-LEG.md)
 
 ## Planner pack order

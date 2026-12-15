@@ -1,58 +1,19 @@
 //! Review admission by provider plan or model, with bounded waits and quota-aware rerouting.
 use crate::errors::ToolError;
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, path::Path, path::PathBuf, time::Duration};
+use std::{path::Path, path::PathBuf, time::Duration};
 
 #[path = "seat_catalog.rs"]
 mod catalog;
 #[path = "seat_slots.rs"]
 mod slots;
-use catalog::{catalog_bucket, provider, Bucket};
+use catalog::{catalog_bucket, provider, Bucket, Policy};
 
 /// A reservation covers the gap between admission and the run record; past this it is stale.
 const LOCK_NAME: &str = "admission.lock";
 const RESERVATION_TTL: f64 = 120.0;
 /// The run-record field that names the reservation a seat was admitted under.
 pub(crate) const TOKEN_FIELD: &str = "seat_reservation";
-
-pub(crate) struct Policy {
-    limits: BTreeMap<String, usize>,
-    wait: Duration,
-    poll: Duration,
-}
-
-impl Policy {
-    /// Read queue timing and per-leg limits for routes outside a catalog plan.
-    fn from_plan(plan: &Value) -> Self {
-        let doc = &plan["seat_admission"];
-        let limits: BTreeMap<_, _> = doc["legs"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter_map(|(leg, n)| Some((leg.clone(), usize::try_from(n.as_u64()?).ok()?.max(1))))
-            .collect();
-        let seconds = |key: &str, default: f64| {
-            Duration::from_secs_f64(doc[key].as_f64().filter(|s| *s >= 0.0).unwrap_or(default))
-        };
-        Self {
-            limits,
-            wait: seconds("queue_wait_seconds", 900.0),
-            poll: seconds("poll_seconds", 15.0).max(Duration::from_millis(10)),
-        }
-    }
-
-    /// Apply a catalog plan first, retaining explicit per-leg limits elsewhere.
-    fn bucket(&self, leg: &Value) -> Option<Bucket> {
-        catalog_bucket(leg).or_else(|| {
-            let id = leg["id"].as_str()?;
-            Some(Bucket {
-                key: id.into(),
-                limit: *self.limits.get(id)?,
-                provider: None,
-            })
-        })
-    }
-}
 
 /// Add serving-provider counts to the route's admission evidence.
 pub(crate) fn report_usage(plan: &mut Value, records: &[Value]) {
@@ -218,7 +179,7 @@ pub(crate) fn admit_review_route(
                     let deadline = ports.monotonic() + policy.wait.as_secs_f64();
                     if let Some(bucket) = catalog_bucket(&plan["first_leg"]) {
                         if let Some(slot) = available_alternative(
-                            state, &mut plan, &ports, &policy, &bucket, deadline, true,
+                            state, &mut plan, &ports, &policy, &bucket, deadline, None,
                         )? {
                             return Ok(ReviewRoute::Single(plan, slot));
                         }
@@ -229,7 +190,18 @@ pub(crate) fn admit_review_route(
             };
         }
     }
-    match admit(state, plan, &mut Live { state, args }) {
+    let preserve_route_order = args.get("card").is_some_and(|card| {
+        card["witness_required"] == true
+            || card["risk_tags"]
+                .as_array()
+                .is_some_and(|tags| !tags.is_empty())
+    });
+    let order = if preserve_route_order {
+        &[]
+    } else {
+        catalog::checked_in().review_fallback_order()
+    };
+    match admit_with_order(state, plan, &mut Live { state, args }, order) {
         Ok((plan, slot)) => Ok(ReviewRoute::Single(plan, slot)),
         Err(error) if !no_fallthrough && is_queue_refusal(&error) => Ok(ReviewRoute::WeakPair),
         Err(error) => Err(error),
@@ -239,8 +211,23 @@ pub(crate) fn admit_review_route(
 /// Take a slot for the selected leg or move an unpinned review to available capacity.
 pub(crate) fn admit<P: Ports>(
     state: &Path,
+    plan: Value,
+    ports: &mut P,
+) -> Result<(Value, Option<Reservation>), ToolError> {
+    admit_with_order(
+        state,
+        plan,
+        ports,
+        catalog::checked_in().review_fallback_order(),
+    )
+}
+
+/// Reserve from the current route using the catalog preference for eligible fallbacks.
+fn admit_with_order<P: Ports>(
+    state: &Path,
     mut plan: Value,
     ports: &mut P,
+    order: &[String],
 ) -> Result<(Value, Option<Reservation>), ToolError> {
     let began = ports.monotonic();
     let mut queued: Option<(String, Value, Option<&str>)> = None;
@@ -273,9 +260,15 @@ pub(crate) fn admit<P: Ports>(
                 .as_array()
                 .is_some_and(|rows| rows.iter().any(|tag| tag == "required_review_pair"))
         {
-            if let Some(slot) =
-                available_alternative(state, &mut plan, ports, &policy, &bucket, deadline, false)?
-            {
+            if let Some(slot) = available_alternative(
+                state,
+                &mut plan,
+                ports,
+                &policy,
+                &bucket,
+                deadline,
+                Some(order),
+            )? {
                 return Ok((plan, slot));
             }
         }
@@ -326,20 +319,26 @@ fn available_alternative(
     policy: &Policy,
     first: &Bucket,
     deadline: f64,
-    smart_only: bool,
+    order: Option<&[String]>,
 ) -> Result<Option<Option<Reservation>>, ToolError> {
-    let initial = plan["first_leg"]["id"].clone();
-    let smart = plan["smart_review_candidates"].clone();
-    let Some(legs) = plan["legs"].as_array_mut() else {
+    let initial = &plan["first_leg"]["id"];
+    let smart = plan["smart_review_candidates"].as_array();
+    let Some(legs) = plan["legs"].as_array() else {
         return Ok(None);
     };
+    let indices = catalog::fallback_candidates(
+        legs,
+        &plan["review_health_alerts"],
+        order.unwrap_or_default(),
+    );
     let mut tried = std::collections::BTreeSet::from([first.key.clone()]);
-    for (index, leg) in legs.iter().enumerate() {
+    for index in indices {
+        let leg = &legs[index];
         if ports.monotonic() >= deadline {
             return Ok(None);
         }
-        if leg["id"] == initial
-            || (smart_only && !smart.as_array().is_some_and(|ids| ids.contains(&leg["id"])))
+        if &leg["id"] == initial
+            || (order.is_none() && !smart.is_some_and(|ids| ids.contains(&leg["id"])))
         {
             continue;
         }
@@ -354,6 +353,7 @@ fn available_alternative(
         } else {
             None
         };
+        let legs = plan["legs"].as_array_mut().expect("validated route legs");
         let leg = legs.remove(index);
         legs.insert(0, leg.clone());
         plan["first_leg"] = leg;
