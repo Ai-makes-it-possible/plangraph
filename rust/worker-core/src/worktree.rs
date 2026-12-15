@@ -184,7 +184,7 @@ pub fn create(
 ) -> Result<AttemptWorktree, GitError> {
     check_rev(base_sha)?;
     let _creation = mutation_lock(repo)?;
-    let dest_s = dest.to_string_lossy();
+    let git_dest = crate::workspace_launch::git_worktree_path(dest);
     // `--`: nothing after it can be taken for an option.
     crate::work_copies::create(
         repo,
@@ -204,7 +204,7 @@ pub fn create(
                     "-b",
                     &id.branch(),
                     "--",
-                    &dest_s,
+                    &git_dest.to_string_lossy(),
                     base_sha,
                 ],
             )
@@ -232,7 +232,7 @@ pub fn remove(repo: &Path, path: &Path) -> Result<(), GitError> {
                     "remove",
                     "--force",
                     "--",
-                    &path.to_string_lossy(),
+                    &crate::workspace_launch::git_worktree_path(path).to_string_lossy(),
                 ],
             )
             .map(drop)
@@ -396,10 +396,11 @@ mod tests {
     fn create_list_remove() {
         let (repo_dir, base) = repo();
         let wt_root = tempfile::tempdir().unwrap();
+        let root = wt_root.path().canonicalize().unwrap();
         let id1 = AttemptId::new("c1", 1);
         let id2 = AttemptId::new("c1", 2);
-        let w1 = create(repo_dir.path(), &base, &wt_root.path().join("w1"), &id1).unwrap();
-        create(repo_dir.path(), &base, &wt_root.path().join("w2"), &id2).unwrap();
+        let w1 = create(repo_dir.path(), &base, &root.join("w1"), &id1).unwrap();
+        create(repo_dir.path(), &base, &root.join("w2"), &id2).unwrap();
         assert_eq!(w1.head, base);
         assert_eq!(
             git(&w1.path, &["branch", "--show-current"]).unwrap(),
