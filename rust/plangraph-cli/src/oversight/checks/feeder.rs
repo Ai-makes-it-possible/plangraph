@@ -282,7 +282,14 @@ fn event_signal(subject: &str, reason: &str, severity: Severity, streak: i64) ->
 
 /// Track consecutive refusals by classification using complete feeder events.
 fn observe_refusals(ctx: &Context<'_>, cursor: &mut Cursor, row: &Value) -> Option<Vec<Signal>> {
-    let mut previous = std::mem::take(&mut cursor.reason_streaks);
+    // Earlier cursors stored the full diagnostic as the streak key.
+    let mut previous = BTreeMap::<String, i64>::new();
+    for (reason, count) in std::mem::take(&mut cursor.reason_streaks) {
+        let streak = previous
+            .entry(refusal_code(&reason).to_owned())
+            .or_default();
+        *streak = (*streak).max(count);
+    }
     if row["decision"] != "refused" || row["error"] == true {
         return Some(Vec::new());
     }
@@ -340,16 +347,32 @@ fn observe_refusals(ctx: &Context<'_>, cursor: &mut Cursor, row: &Value) -> Opti
         routine.into_iter().collect()
     };
 
-    let reasons: BTreeSet<_> = relevant.into_iter().map(safe_reason).collect();
+    let reasons: BTreeMap<_, _> = relevant
+        .into_iter()
+        .map(|reason| (safe_reason(refusal_code(reason)), safe_reason(reason)))
+        .collect();
     let mut signals = Vec::new();
-    for reason in reasons {
-        let streak = previous.remove(&reason).unwrap_or(0).saturating_add(1);
+    for (code, reason) in reasons {
+        let streak = previous.remove(&code).unwrap_or(0).saturating_add(1);
         if streak >= ctx.check.limit {
-            signals.push(event_signal(&reason, &reason, Severity::Warn, streak));
+            signals.push(event_signal(&code, &reason, Severity::Warn, streak));
         }
-        cursor.reason_streaks.insert(reason, streak);
+        cursor.reason_streaks.insert(code, streak);
     }
     Some(signals)
+}
+
+/// Return the stable code for live reasons that include a changing measurement or diagnosis.
+fn refusal_code(reason: &str) -> &str {
+    [
+        "cpu_pressure ",
+        "barren_rate:",
+        "quota_stale:",
+        "no_writer_place:",
+    ]
+    .into_iter()
+    .find(|prefix| reason.starts_with(prefix))
+    .map_or(reason, |prefix| prefix.trim_end_matches([' ', ':']))
 }
 
 /// Validate the recorded list of refusal codes.

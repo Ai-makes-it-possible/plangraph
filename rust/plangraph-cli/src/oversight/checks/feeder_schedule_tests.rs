@@ -201,3 +201,44 @@ fn beta_regression_feeder_batch_coverage() {
         assert!(!check(id, &probe, 10_000, Value::Null).complete, "{id}");
     }
 }
+
+/// Metrics and detail text can vary while the same refusal persists.
+#[test]
+fn beta_regression_feeder_reason_streaks() {
+    let mut probe = FakeProbe::default();
+    for (id, count, cases) in [
+        ("feeder.stuck", 30, vec![("cpu_pressure", " avg300=")]),
+        (
+            "feeder.refusal",
+            3,
+            vec![("barren_rate", ":"), ("quota_stale", ": detail ")],
+        ),
+    ] {
+        let rows: String = (0..count)
+            .map(|index| {
+                let reasons: Vec<_> = cases
+                    .iter()
+                    .map(|(code, separator)| format!("{code}{separator}{index}"))
+                    .collect();
+                let routine = if id == "feeder.stuck" {
+                    reasons.as_slice()
+                } else {
+                    &[]
+                };
+                serde_json::json!({
+                    "decision": "refused", "eligible_item_count": 1, "running_writer_count": 0,
+                    "refusals": reasons, "routine_reasons": routine,
+                })
+                .to_string()
+                    + "\n"
+            })
+            .collect();
+        probe.file(EVENTS, 7, 10_000, rows);
+        let result = check(id, &probe, 10_000, Value::Null);
+        assert_eq!(result.signals.len(), cases.len(), "{id}");
+        for signal in result.signals {
+            assert_eq!(signal.evidence["consecutive"], count);
+            assert!(cases.iter().any(|(code, _)| signal.subject == *code));
+        }
+    }
+}
