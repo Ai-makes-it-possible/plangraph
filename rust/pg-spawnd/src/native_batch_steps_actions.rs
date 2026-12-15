@@ -58,6 +58,8 @@ pub(super) struct Actions {
     counts: Vec<u64>,
     green: Option<(String, u64, CiClass)>,
     terminal_replay: bool,
+    #[cfg(test)]
+    disk_samples: std::collections::VecDeque<native_writer::DiskSample>,
 }
 
 impl Actions {
@@ -100,7 +102,18 @@ impl Actions {
             counts: Vec::new(),
             green: None,
             terminal_replay: false,
+            #[cfg(test)]
+            disk_samples: Default::default(),
         }
+    }
+
+    /// Sample the limiting filesystem before or after preparing the worktree.
+    fn require_start_disk(&mut self) -> Result<(), String> {
+        #[cfg(test)]
+        if let Some(sample) = self.disk_samples.pop_front() {
+            return sample.require(native_writer::DISK_FLOOR_GB);
+        }
+        self.host.disk_free()?.require(native_writer::DISK_FLOOR_GB)
     }
 
     fn renew(&self) -> Result<(), String> {
@@ -251,20 +264,17 @@ impl StepActions for Actions {
         Ok(claim)
     }
 
+    /// Prepare the worktree only when both disk samples meet the writer's floor.
     fn worktree(&mut self, claim: &str, base: &str) -> Result<Worktree, String> {
         if self.claim.as_ref().is_none_or(|saved| saved.claim != claim) {
             return Err("worktree step requested another batch claim".into());
         }
         self.renew()?;
-        self.host
-            .disk_free()?
-            .require(native_writer::DISK_FLOOR_GB)?;
+        self.require_start_disk()?;
         let _guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
         self.host.prepare_at(Some(base))?;
         // Worktree creation can consume disk after admission, exactly as in the native driver.
-        self.host
-            .disk_free()?
-            .require(native_writer::DISK_FLOOR_GB)?;
+        self.require_start_disk()?;
         self.record["base_admitted"] = json!(true);
         self.record["admitted_base_sha"] = json!(base);
         self.host.save(&self.record)?;
@@ -700,21 +710,7 @@ mod tests {
         (root, run, tools)
     }
 
-    /// A fake `df` that reports `first_gb` on its first call and `second_gb` afterwards.
-    fn write_df(tools: &Path, counter: &Path, first_gb: u64, second_gb: u64) {
-        write_private_executable(
-            tools.join("df"),
-            format!(
-                "#!/bin/sh\ncount=0\nif [ -f '{}' ]; then count=$(cat '{}'); fi\ncount=$((count+1))\nprintf '%s\\n' \"$count\" > '{}'\nif [ \"$count\" -gt 1 ]; then avail={}; else avail={}; fi\nprintf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'\nprintf 'fixture 1000 0 %s 0%% /\\n' \"$avail\"\n",
-                counter.display(),
-                counter.display(),
-                counter.display(),
-                second_gb * 1024 * 1024,
-                first_gb * 1024 * 1024,
-            ),
-        );
-    }
-
+    /// Exercise both floor checks with readings independent of the host's disk space.
     #[test]
     fn worktree_start_checks_the_disk_floor_before_and_after_prepare() {
         // The pre-check refuses before a worktree exists; the post-check catches the disk a
@@ -729,7 +725,6 @@ mod tests {
             write_private_executable(&provider, "#!/bin/sh\nexit 0\n");
             let base = git(&repo, &["rev-parse", "HEAD"]);
             fs::create_dir_all(run.join("cargo")).unwrap();
-            write_df(&tools, &root.path().join("df-count"), first_gb, second_gb);
             let record = json!({
                 "run_id":"run-fixture","run_kind":"native-codex","host":"fixture","status":"running",
                 "repo":repo,"cwd":worktree,"review_dir":run.join("reviews"),
@@ -747,9 +742,15 @@ mod tests {
                 &args,
                 "lane/fixture".into(),
             );
+            actions.disk_samples = [first_gb, second_gb]
+                .map(|gb| native_writer::DiskSample {
+                    path: worktree.clone(),
+                    bytes: gb * 1024 * 1024 * 1024,
+                })
+                .into();
             let claim = actions.claim(&items).unwrap();
             let error = actions.worktree(&claim.claim, &base).unwrap_err();
-            assert!(error.contains("need 5 GB"), "{error}");
+            assert!(error.contains("need 5 GiB"), "{error}");
             assert_eq!(worktree.exists(), created);
         }
     }
