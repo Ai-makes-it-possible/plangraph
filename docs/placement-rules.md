@@ -43,7 +43,11 @@ considered after workers when it has places. The target host counts its running
 and waiting native writers and publishes a run record under the admission lock.
 Waiting native writers retain their own lane keys. Unrelated lanes can start
 when the host has another place.
-Checks and fix rounds within that run keep its place.
+Active checks and fix rounds within that run keep its place.
+When a writer waits for check capacity or an in-flight review, its run record
+sets `writer_place_released` and admission excludes it from occupancy. The run
+stays active and retains its lane keys. When the wait clears, the run counts
+toward occupancy again.
 Site profiles can put project IDs and independent limits in
 `[project_writer_places]`. The default table is empty. Runs are matched from
 their checkout name or item-key project, and a listed project's writers use

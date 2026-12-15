@@ -39,6 +39,12 @@ running time without contributing to that share. Set
 reader to record provider headroom. Unmatched records and unavailable historical
 observations remain unknown.
 
+Operational oversight reads landed item keys from the existing throughput
+database in a single read-only transaction. Each sample covers the previous
+24 hours ending at the latest recorded hourly observation for the repository.
+An observation more than two hours old or without coverage for the full day
+is unavailable to the oversight check.
+
 The hourly collector reprocesses the previous two completed UTC hours and
 catches up from its last bucket after downtime. The shipped unit starts a
 new collection on November 20, 2026. Set `PLANGRAPH_THROUGHPUT_START` to
