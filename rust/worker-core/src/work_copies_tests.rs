@@ -2,6 +2,7 @@ use super::{discover, CopyState, Registry, WorkCopy};
 use crate::testutil::repo;
 use crate::work_disks::CheckoutKind;
 
+/// Verify that checkout discovery records only the managed Git layout.
 #[test]
 fn discover_registers_only_git_checkouts_at_managed_depth() {
     let root = tempfile::tempdir().unwrap();
@@ -30,6 +31,7 @@ fn discover_registers_only_git_checkouts_at_managed_depth() {
     assert_eq!(rows[0].state, CopyState::Orphan);
 }
 
+/// Check that reconciling a used checkout refreshes its head without losing ownership.
 #[test]
 fn postgres_tracks_creation_use_removal_and_vanishing_across_connections() {
     let Ok(dsn) = std::env::var("PLANGRAPH_TEST_WORK_COPY_DSN") else {
@@ -84,7 +86,28 @@ fn postgres_tracks_creation_use_removal_and_vanishing_across_connections() {
     assert!(creator
         .reap_ended(host, &path, |_| panic!("live row must never be reaped"))
         .is_err());
+    crate::git::git(
+        &path,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "checkout used outside the launcher",
+        ],
+    )
+    .unwrap();
+    let new_head = super::head(&path).unwrap();
+    assert_ne!(new_head, head);
     assert!(reader.reconcile(host, &[dir.path()]).unwrap().is_empty());
+    let row = reader.run_copies(&run_id).unwrap().pop().unwrap();
+    assert_eq!(row.head.as_deref(), Some(new_head.as_str()));
+    assert_eq!(row.creation_head.as_deref(), Some(head.as_str()));
+    assert_eq!(row.state, CopyState::Live);
+    assert_eq!(row.item_keys, ["sample:ITEM"]);
     creator.observe(host, &path, CopyState::Ended).unwrap();
     let row = reader.run_copies(&run_id).unwrap().pop().unwrap();
     assert_eq!(row.state, CopyState::Ended);
