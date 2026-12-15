@@ -32,7 +32,9 @@ pub(crate) fn execute_turn(
     if let Some(failure) = record["gitconfig_gate_failure"].as_str() {
         return Err((7, failure.into()));
     }
-    driver.prepare_turn(record).map_err(|e| (6, e))?;
+    driver
+        .prepare_turn(record)
+        .map_err(super::wait::driver_error)?;
     let values = record.as_object_mut().unwrap();
     let turns = values.entry("writer_turns").or_insert_with(|| json!([]));
     let turns = turns

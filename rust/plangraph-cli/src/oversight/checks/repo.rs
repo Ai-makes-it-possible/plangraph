@@ -194,7 +194,7 @@ fn verify_candidate(repo: &Path, row: &Candidate, now: i64) -> Result<(), String
 }
 
 /// Build a GitHub source for the checkout's origin and branch.
-fn source(repo: &Path, branch: &str) -> Result<GhSource<Gh>, String> {
+pub(super) fn source(repo: &Path, branch: &str) -> Result<GhSource<Gh>, String> {
     let origin = pg_worker_core::git::git(repo, &["remote", "get-url", "origin"])
         .map_err(|e| e.to_string())?;
     let repo = github::repository(&origin)?;

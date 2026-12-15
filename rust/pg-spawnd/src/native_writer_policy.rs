@@ -14,6 +14,7 @@ pub(crate) fn live_writer(row: &Value) -> bool {
             || matches!(row["role"].as_str(), Some("implement" | "writer" | "fix")))
         && matches!(row["status"].as_str(), Some("running" | "waiting"))
         && row["ended"].is_null()
+        && row["writer_place_released"] != true
         && row["origin_receipt"] != true
         && row["overflow_remote"] != true
 }

@@ -67,7 +67,7 @@ fn model_args(effort: &str) -> [String; 6] {
 }
 
 struct Host {
-    cargo_slot: std::cell::OnceCell<pg_worker_core::cargo_pool::SlotLease>,
+    cargo_slot: std::cell::OnceCell<cargo::WriterTarget>,
     #[cfg(test)]
     fixture_build: std::cell::OnceCell<tempfile::TempDir>,
     repo: PathBuf,
@@ -397,9 +397,8 @@ impl Host {
         format!("refs/plangraph/native/{}/base", self.run_id)
     }
     /// Sample the worktree or its nearest existing ancestor before checkout creation.
-    fn worktree_free(&self) -> Result<DiskSample, String> {
-        for path in self
-            .cwd
+    fn disk_sample(source: &Path) -> Result<DiskSample, String> {
+        for path in source
             .ancestors()
             .filter(|path| !path.as_os_str().is_empty())
         {
@@ -414,23 +413,23 @@ impl Host {
                 Err(error) => return Err(format!("disk probe at {}: {error}", path.display())),
             }
         }
-        Err(format!(
-            "worktree filesystem unavailable at {}",
-            self.cwd.display()
-        ))
+        Err(format!("filesystem unavailable at {}", source.display()))
     }
+    /// Sample the worktree or its nearest existing parent before creation.
+    fn worktree_free(&self) -> Result<DiskSample, String> {
+        Self::disk_sample(&self.cwd)
+    }
+
     /// Sample both admitted filesystems and retain the path of the smaller reading.
     fn free(&self) -> Result<DiskSample, String> {
         let pin = self.cargo_build()?;
         let checkout = self.worktree_free()?;
-        if let Some(path) = pin.mount {
-            let bytes = pg_worker_core::disk_runtime::disk_usage(&path)
-                .map_err(|error| format!("disk probe at {}: {error}", path.display()))?;
-            if bytes < checkout.bytes {
-                return Ok(DiskSample { path, bytes });
-            }
-        }
-        Ok(checkout)
+        let build = Self::disk_sample(pin.mount.as_ref().unwrap_or(&pin.primary))?;
+        Ok(if checkout.bytes <= build.bytes {
+            checkout
+        } else {
+            build
+        })
     }
     /// Run the local check path used by the writer and local fixtures.
     fn fast_checks_with_scrub(
@@ -470,6 +469,7 @@ impl Host {
             Some(host) => self.remote_fast_checks(host, head, previous.as_deref())?,
             None => {
                 let mut command = self.fast_checks_command()?;
+                let _place = self.claim_build_place(&self.cargo_build()?)?;
                 if let Some(previous) = previous {
                     command.env("PG_FAST_CHECK_PREVIOUS_RED", previous);
                 } else {
@@ -530,67 +530,8 @@ fn stamp_is_green(path: &Path, head: &str) -> bool {
 /// Thread-local stand-ins for one test that drives the real `Actions` against a fake writer
 /// turn and review seat. Nothing is installed by default, so other tests use the real path.
 #[cfg(test)]
-pub(super) mod test_seam {
-    use std::cell::RefCell;
-
-    thread_local! {
-        static TURN: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
-        static REVIEW: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
-    }
-
-    pub(super) fn install(turn: Option<Vec<String>>, review: Option<Vec<String>>) {
-        TURN.with(|slot| *slot.borrow_mut() = turn);
-        REVIEW.with(|slot| *slot.borrow_mut() = review);
-    }
-
-    pub(super) fn turn() -> Option<Vec<String>> {
-        TURN.with(|slot| slot.borrow().clone())
-    }
-
-    pub(super) fn review() -> Option<Vec<String>> {
-        REVIEW.with(|slot| slot.borrow().clone())
-    }
-}
-
-#[cfg(test)]
-fn run_turn_stand_in(
-    host: &Host,
-    argv: &[String],
-    session: Option<&str>,
-) -> Result<String, String> {
-    let mut command = host.command(&argv[0]);
-    command
-        .args(&argv[1..])
-        .current_dir(&host.cwd)
-        .env("PLANGRAPH_STAND_IN_SESSION", session.unwrap_or(""));
-    let output = command.output().map_err(|error| error.to_string())?;
-    if !output.status.success() {
-        return Err(format!("turn stand-in failed ({})", output.status));
-    }
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .rev()
-        .find_map(|line| line.trim().strip_prefix("SESSION: ").map(str::to_owned))
-        .ok_or_else(|| "turn stand-in printed no SESSION line".into())
-}
-
-#[cfg(test)]
-fn run_review_stand_in(host: &Host, argv: &[String], head: &str) -> Result<Value, String> {
-    let mut command = host.command(&argv[0]);
-    command
-        .args(&argv[1..])
-        .current_dir(&host.cwd)
-        .env("PLANGRAPH_STAND_IN_REVIEW_HEAD", head);
-    let output = command.output().map_err(|error| error.to_string())?;
-    if !output.status.success() {
-        return Err(format!("review stand-in failed ({})", output.status));
-    }
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .rev()
-        .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
-        .ok_or_else(|| "review stand-in printed no JSON".into())
-}
+#[path = "native_writer_host_seams.rs"]
+pub(super) mod test_seam;
 
 impl Driver for Host {
     /// Query the shared ledger on the host that owns this writer.
@@ -623,6 +564,10 @@ impl Driver for Host {
 
     /// Report the limiting filesystem and its available bytes.
     fn disk_free(&mut self) -> Result<DiskSample, String> {
+        #[cfg(test)]
+        if let Some(gib) = test_seam::disk_sample(self.cwd.is_dir()) {
+            return Ok(DiskSample::fixture(gib));
+        }
         self.free()
     }
     fn prepare(&mut self) -> Result<String, String> {
@@ -656,6 +601,22 @@ impl Driver for Host {
     fn end_cargo_target(&mut self, completed: bool) {
         Host::end_cargo_target(self, completed);
     }
+    /// Keep the supervisor and exact-head checkpoint when another run owns the resource.
+    fn supports_capacity_wait(&self) -> bool {
+        true
+    }
+
+    /// Bound each capacity poll and honor the owner-local cooperative stop.
+    fn capacity_wait(&mut self, attempt: u32) -> Result<(), String> {
+        crate::writer_control::check_stop(&self.record_path)?;
+        #[cfg(test)]
+        if test_seam::disk_samples_remaining().is_some() {
+            return Ok(());
+        }
+        self.infra_wait(attempt.min(2));
+        crate::writer_control::check_stop(&self.record_path)
+    }
+
     fn prepare_turn(&mut self, record: &mut Value) -> Result<(), String> {
         #[cfg(test)]
         if test_seam::turn().is_some() {
@@ -664,23 +625,36 @@ impl Driver for Host {
         if record["nav_index"].is_null() {
             native_writer::nav::admit(self, record, 5).map_err(|(_, error)| error)?;
         }
-        if self.cargo_slot.get().is_some() {
-            return Ok(());
-        }
         let pin = self.cargo_build()?;
         record["cargo_slot_wait"] = json!({"started": chrono::Utc::now().to_rfc3339()});
         self.save(record)?;
-        let outcome = self.cargo_slot(&pin).map(|_| ());
+        let outcome = native_writer::wait::retry(
+            self,
+            record,
+            "cargo",
+            native_writer::wait::check_capacity,
+            |host| {
+                host.cargo_slot(&pin)?;
+                let place = host.claim_build_place(&pin)?;
+                host.cargo_slot
+                    .get()
+                    .ok_or("native Cargo target was released")?
+                    .place
+                    .replace(Some(place));
+                Ok(())
+            },
+        );
         record["cargo_slot_wait"]["ended"] = json!(chrono::Utc::now().to_rfc3339());
         self.save(record)?;
         outcome
     }
     /// Run one writer turn with its Git configuration pinned.
     fn execute(&mut self, session_id: Option<&str>, prompt: &str) -> Result<String, String> {
+        let _place = self.cargo_slot.get().and_then(|slot| slot.place.take());
         crate::gitconfig_guard::turn::guard(&self.cwd, || {
             #[cfg(test)]
             if let Some(argv) = test_seam::turn() {
-                return run_turn_stand_in(self, &argv, session_id);
+                return test_seam::run_turn_stand_in(self, &argv, session_id);
             }
             session::execute(self, session_id, prompt)
         })
@@ -796,7 +770,7 @@ impl Driver for Host {
         #[cfg(test)]
         {
             if let Some(argv) = test_seam::review() {
-                return run_review_stand_in(self, &argv, head);
+                return test_seam::run_review_stand_in(self, &argv, head);
             }
         }
         self.review_run(head, previous)
@@ -887,7 +861,8 @@ impl Driver for Host {
         record["review_dir"] = json!(self.reviews);
         self.bind_writer_artifact_paths(&mut record);
         if let Some(lease) = self.cargo_slot.get() {
-            record["cargo_slot"] = json!({"index": lease.slot_index, "target": lease.path});
+            record["cargo_slot"] =
+                json!({"index": lease.target.slot_index, "target": lease.target.path});
         }
         if record["plan"]["effort"].is_object() {
             record["attempt_capture"] = json!(1);

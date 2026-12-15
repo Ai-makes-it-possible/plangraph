@@ -232,17 +232,12 @@ fn apply_facts(
     }
     f.now = now;
     f.kill_switch = off;
-    f.running_writers = runs
+    let occupying = runs
         .iter()
-        .filter(|r| r.writer() && same_host(&r.host, &f.host, p))
-        .count();
-    let unmeasured = runs
-        .iter()
-        .filter(|r| {
-            r.writer()
-                && same_host(&r.host, &f.host, p)
-                && r.started.is_none_or(|at| at >= f.observed_at as f64)
-        })
+        .filter(|r| r.writer() && !r.writer_place_released && same_host(&r.host, &f.host, p));
+    f.running_writers = occupying.clone().count();
+    let unmeasured = occupying
+        .filter(|r| r.started.is_none_or(|at| at >= f.observed_at as f64))
         .count() as u64;
     f.free_ram_bytes = f
         .free_ram_bytes
@@ -760,6 +755,16 @@ mod tests {
         .unwrap();
         assert_eq!(two.free_ram_bytes, 0);
         assert_eq!(admit(&two, &p), Admission::Refuse("ram".into()));
+        let parked = serde_json::from_value::<Run>(json!({
+            "run_id":"run-parked", "host": f.host, "item_key": "p:A",
+            "role": "implement", "status": "waiting", "writer_place_released": true,
+            "started":1121.0
+        }))
+        .unwrap();
+        assert!(parked.holds("p:A") && parked.writer());
+        let available = apply_facts(f.clone(), &[parked], &p, 1240, false, None, None).unwrap();
+        assert_eq!(available.running_writers, 0);
+        assert_eq!(available.free_ram_bytes, f.free_ram_bytes);
         let refreshed = HostFacts {
             observed_at: 1240,
             free_ram_bytes: 4000000000,

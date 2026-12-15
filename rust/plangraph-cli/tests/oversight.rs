@@ -1,28 +1,8 @@
 use std::fs;
-use std::path::Path;
-use std::process::Command;
 
-fn oversight_command(home: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
-    command
-        .current_dir(home)
-        .env_clear()
-        .env("HOME", home)
-        .env("PLANGRAPH_ENV_FILE", home.join("empty.env"))
-        .arg("oversight");
-    command
-}
-
-fn oversight(home: &Path, args: &[&str]) -> String {
-    let output = oversight_command(home).args(args).output().unwrap();
-    assert!(
-        output.status.success(),
-        "oversight {args:?} exited {}: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap()
-}
+#[path = "support/oversight_cli.rs"]
+mod fixture;
+use fixture::{oversight, oversight_command};
 
 /// Exercise repository resolution, the GitHub request, and distinct inbox findings.
 #[cfg(unix)]

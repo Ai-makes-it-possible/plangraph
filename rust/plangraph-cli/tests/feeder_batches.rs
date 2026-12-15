@@ -352,6 +352,7 @@ fn an_active_batch_run_excludes_open_items_of_every_family_it_holds() {
         role: "implement".into(),
         leg_id: String::new(),
         files: vec!["src/a.rs".into()],
+        writer_place_released: false,
     };
     let picked = pick(&ready(items), &[run], &Policy::default()).unwrap();
     assert_eq!(picked.key, "plangraph:GAMMA-1");

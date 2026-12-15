@@ -25,6 +25,7 @@ mod keeper;
 #[cfg(test)]
 mod keeper_tests;
 mod memory;
+mod operational;
 mod quota;
 #[cfg(test)]
 mod quota_tests;
@@ -63,6 +64,13 @@ pub(super) const CHECK_IDS: &[&str] = &[
     "quota.runway",
     "keeper.health",
     "oversight.stale",
+    "oversight.unit",
+    operational::TRAIN_AGE,
+    operational::HAND_CUT,
+    operational::WRITER_EARLY,
+    operational::REVIEW_HOLD,
+    operational::CI_PRESSURE,
+    operational::CLOSE_AGE,
     friction::ID,
     ready::ID,
     cargo_queue::ID,
@@ -120,6 +128,13 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         "session.silent" | "session.expected" | "session.ctx" => sessions::evaluate(ctx),
         "bus.unanswered" | "bus.spool" => bus::evaluate(ctx),
         "ci.main-red" | "integration.unproven" => repo::evaluate(ctx),
+        operational::TRAIN_AGE
+        | operational::HAND_CUT
+        | operational::WRITER_EARLY
+        | operational::REVIEW_HOLD
+        | operational::CI_PRESSURE
+        | operational::CLOSE_AGE => operational::evaluate(ctx),
+        "oversight.unit" => units::oversight_health(ctx),
         "oversight.stale" => Ok(stale(ctx.heartbeat_age)),
         id => Err(format!("{id} has no evaluator")),
     }

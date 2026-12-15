@@ -1,0 +1,93 @@
+use super::*;
+use serde_json::json;
+
+/// The window includes recent endings and ignores both old and successful short runs.
+#[test]
+fn writer_short_runs_count_by_reason() {
+    let run = |id, ended, status, reason| {
+        json!({"run_id": id, "native": true, "role":"implement", "run_kind":"native-codex",
+               "ended":ended, "status":status, "reason":reason, "writer_turns":[{}]})
+    };
+    let now = 10_000;
+    let mut rows = vec![
+        run("run-a", now, "failed", "disk_low: fixture"),
+        run("run-b", now - 30, "failed", "disk_low: other fixture"),
+        run("run-old", now - 3601, "failed", "disk_low"),
+        run("run-ok", now, "completed", "completed"),
+        run("run-queue", now, "failed", "fast_checks_busy"),
+    ];
+    assert!(early_writers(&rows, now, 3).is_empty());
+    rows.push(run("run-c", now - 10, "failed", "disk_low"));
+    let hits = early_writers(&rows, now, 3);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].evidence["runs"], json!(["run-a", "run-b", "run-c"]));
+}
+
+/// A recorded deadline takes precedence over the default review duration.
+#[test]
+fn review_checks_active_runs_past_their_deadline() {
+    let run = json!({"run_id":"run-review", "role":"review", "status":"waiting",
+        "started":1000, "expected_end":1050});
+    assert!(review_holds(std::slice::from_ref(&run), 1050, 100).is_empty());
+    assert_eq!(review_holds(&[run], 1051, 100)[0].subject, "run-review");
+}
+
+/// No-code-train and hand-cut train observations retain the relevant PR numbers.
+#[test]
+fn provenance_and_landing_age_use_exact_heads() {
+    let pulls = [
+        Train {
+            number: 8,
+            head: "built".into(),
+            landed: Some(1000),
+        },
+        Train {
+            number: 9,
+            head: "hand-cut".into(),
+            landed: None,
+        },
+    ];
+    let built = BTreeSet::from(["built".into()]);
+    let ready = vec![42];
+    assert!(train_age(&pulls, &built, &ready, 1060, 60, 900).is_empty());
+    assert!(train_age(&pulls, &built, &[], 1061, 60, 900).is_empty());
+    assert_eq!(
+        train_age(&pulls, &built, &ready, 1061, 60, 900)[0].evidence["ready_prs"],
+        json!([42])
+    );
+    let alarms = hand_cut(&pulls, &built);
+    assert_eq!(alarms.len(), 1);
+    assert_eq!(alarms[0].evidence["pr"], 9);
+    assert!(hand_cut(&pulls[..1], &built).is_empty());
+}
+
+/// The CI threshold is strict and catches runs that land zero items.
+#[test]
+fn ci_alarms_compare_runs_to_distinct_merged_items() {
+    assert!(ci_pressure(&[(1, 2)], &["A".into()], 1).is_empty());
+    assert!(ci_pressure(&[], &[], 1).is_empty());
+    assert_eq!(
+        ci_pressure(&[(1, 2), (2, 1)], &["A".into()], 1)[0].evidence["attempts"],
+        3
+    );
+    assert_eq!(
+        ci_pressure(&[(42, 1)], &[], 1)[0].evidence["runs"],
+        json!([42])
+    );
+}
+
+/// Closures are reported over the trailing hour and an alarm needs open priority-ten work.
+#[test]
+fn close_watch_checks_rate_age_and_ready_work() {
+    let mut items = vec![
+        json!({"key":"plangraph:A", "state":"done", "done_at":"1970-01-01T00:16:40Z"}),
+        json!({"key":"plangraph:B", "state":"open", "priority":10}),
+    ];
+    let (signals, data) = closures(&items, "plangraph", 1060, 60, 900);
+    assert!(signals.is_empty());
+    assert_eq!(data["closed_last_hour"], 1);
+    let (signals, _) = closures(&items, "plangraph", 1061, 60, 900);
+    assert_eq!(signals[0].evidence["open_items"], json!(["plangraph:B"]));
+    items.pop();
+    assert!(closures(&items, "plangraph", 1061, 60, 900).0.is_empty());
+}

@@ -63,7 +63,7 @@ unverified host.
 | plangraph-projector.service | continuous projector run loop (30 s poll): attempts reach the keeper | keeper host |
 | plangraph-projector-reconcile.service | one nightly run: reconcile open Temporal workflows vs keeper state | keeper host |
 | plangraph-projector-reconcile.timer | nightly timer (03:30) starting the reconcile service | keeper host |
-| plangraph-oversight-check.service + .timer | oversight check (digest files + projector_alarms) every 30 min | keeper host |
+| plangraph-oversight-check.service + .timer | installed oversight runner every 30 min | keeper host |
 | plangraph-quota-alarms.service + .timer | quota 50/75/90 % alarms from the gateway quota_snapshots to routing every 15 min (read-only; require `QUOTA_SNAPSHOT_DB` in `~/.config/plangraph/quota-alarms.env` to a read-only mount or copy of the gateway sqlite so no docker group is needed; the service fails if this setting is missing; `systemctl --user enable --now plangraph-quota-alarms.timer` on the gateway host after copying both files) | gateway host |
 | plangraph-review-probe.service + .timer | probe every routed review leg (`REVIEW_ORDER`) with a tiny OK prompt on a 15 min timer, allowing the full sequential probe budget plus overhead, booking down legs that fail and emitting a one-time `missing_manage_key` alert via `pg-spawnd check-manage-key` | spawner host |
 | plangraph-render.service | one tick: follow the gated head, render the static page, check the stamp | render host |

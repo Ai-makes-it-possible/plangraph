@@ -18,6 +18,7 @@ fn run(key: &str, files: &[&str]) -> Run {
         leg_id: String::new(),
         files: files.iter().map(|s| (*s).into()).collect(),
         item_keys: vec![],
+        writer_place_released: false,
     }
 }
 

@@ -11,3 +11,14 @@ documentation = "docs/ci-gate.md#keeper-key-membership"
 documentation = "docs/landing-train.md#drive-observed-parallel-trains"
 ["pg-policy --base REV --head REV"]
 documentation = "docs/ci-gate.md#python-port-call"
+["plangraph oversight-check"]
+documentation = "docs/setup.md#keeper-oversight-timer"
+
+["plangraph setup apply --component plangraph-oversight-check"]
+documentation = "docs/setup.md#keeper-oversight-timer"
+
+["plangraph oversight run --due"]
+documentation = "skills/plangraph-oversight/references/detection.md#landing-and-writer-health"
+
+["pg-spawnd batch-steps"]
+documentation = "docs/operations/spawner-disk-admission.md#native-writer-capacity-waits"

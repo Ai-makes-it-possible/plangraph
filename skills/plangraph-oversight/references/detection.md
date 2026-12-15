@@ -94,3 +94,28 @@ finding. Find what it waits on and unblock it or report who must.
 When two or more changes to one path (build, leases, disk hygiene, host moves, routes) went
 live since the last beat and failures rose, treat the changes as the first suspect and roll
 the newest back or isolate it on one host before anything else.
+
+## Landing and writer health
+
+The installed `plangraph oversight run --due` checks these conditions every
+five minutes. Urgent findings go to `attended-impl` and `routing`. The check
+limits live in the oversight schedule and can be set in
+`PLANGRAPH_OVERSIGHT_CHECKS`.
+
+| Check | Default condition |
+|---|---|
+| `landing.train-age` | Ready PRs are in alpha and no head built by `land-train` has landed in six hours. |
+| `landing.train-provenance` | An open or recently merged train PR lacks a build receipt for its exact head. |
+| `writer.early-end` | Three or more native writers with the same stop reason end before their second turn in an hour. |
+| `writer.review-hold` | A review exceeds its recorded deadline, or one hour from admission when it has no recorded deadline. |
+| `landing.ci-per-item` | Main push test workflow runs exceed distinct merged items over the latest complete 24 hours of landing telemetry. |
+| `keeper.close-age` | Priority-10 work is open and nothing has closed for two hours. The checkpoint also records the past hour's close count. |
+
+The forge checks read the checkout set by `PG_REPO`, which defaults to the
+stable Plangraph checkout under the user's home. Set `PLANGRAPH_THROUGHPUT_REPO`
+in the oversight environment when that checkout's origin is a fork of the
+landing repository. The CI check joins the main
+push workflow to the existing throughput ledger and reports a blind observation
+if the ledger is stale or the day is incomplete. The close check reads the
+authenticated Keeper snapshot. Native run checks use the spawner's local state
+on each host.

@@ -122,6 +122,9 @@ pub struct Run {
     /// Every item of a batch run; empty for a run of one item.
     #[serde(default, deserialize_with = "null_default")]
     pub item_keys: Vec<String>,
+    /// The writer still owns its items while waiting without a host place.
+    #[serde(default)]
+    pub writer_place_released: bool,
 }
 impl Run {
     /// Whether this run works on `key`, as its item or as a member of its batch.

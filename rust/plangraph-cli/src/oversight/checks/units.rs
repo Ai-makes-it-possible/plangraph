@@ -8,8 +8,10 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod manager;
+mod oversight;
 pub(in crate::oversight) use manager::{failed_in_scope, failed_units};
 use manager::{installed_units, scope_label, systemctl};
+pub(super) use oversight::oversight_health;
 
 const MANIFEST: &str = include_str!("../../../../../deploy/manifest.toml");
 pub(in crate::oversight) const BASELINE: &str = ".local/state/plangraph/oversight/baseline.json";
