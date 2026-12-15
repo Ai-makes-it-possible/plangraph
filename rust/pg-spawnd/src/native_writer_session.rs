@@ -70,7 +70,18 @@ fn follow_up_payload(
     Ok(format!("Read follow-up brief at {path}\n"))
 }
 
+/// Run a turn under the live host disk stop floor.
 pub(super) fn execute(host: &Host, session: Option<&str>, prompt: &str) -> Result<String, String> {
+    execute_with_disk_guard(host, session, prompt, || host.free()?.require(2))
+}
+
+/// Supervise a turn using the supplied disk guard while the child is still running.
+pub(super) fn execute_with_disk_guard(
+    host: &Host,
+    session: Option<&str>,
+    prompt: &str,
+    disk_guard: impl Fn() -> Result<(), String>,
+) -> Result<String, String> {
     let _guard = crate::writer_control::mutation_guard(&host.record_path)?;
     // The caller PATH recorded at admission selects Codex for every launch and resume.
     let codex = crate::native_writer_tool::resolve(host.tool_path.as_ref(), &host.cwd)?;
@@ -128,12 +139,10 @@ pub(super) fn execute(host: &Host, session: Option<&str>, prompt: &str) -> Resul
     let mut child = command.spawn().map_err(|e| e.to_string())?;
     let result = (|| {
         let status = loop {
-            if host.free()? < 2 {
-                return Err("disk_low: under 2 GB stop floor".into());
-            }
             if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
                 break status;
             }
+            disk_guard()?;
             std::thread::sleep(Duration::from_secs(1));
         };
         let mut log = fs::File::open(&log_path).map_err(|e| e.to_string())?;
