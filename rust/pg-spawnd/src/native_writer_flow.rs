@@ -1,14 +1,11 @@
 //! Review the completed writer batch before running its affected checks.
 use super::{
     fast_checks_through_infra, pre_review::final_gates, prompt_text, push, push_failure,
-    record_head_acceptance, record_review, resume, resume_review_fix, review_round, round_cap,
-    rounds, stage, timing, verify_round_head, Driver, FAST_CHECK_FIXES, NO_COMMIT_RESUMES,
-    PUSH_FIXES, REVIEW_DEFERRED, REVIEW_TRIES, STOPPED,
+    record_head_acceptance, record_review, report, resume, resume_review_fix, review_round,
+    round_cap, rounds, stage, timing, verify_round_head, Driver, FAST_CHECK_FIXES,
+    NO_COMMIT_RESUMES, PUSH_FIXES, REVIEW_DEFERRED, REVIEW_TRIES, STOPPED,
 };
 use serde_json::{json, Value};
-#[path = "native_writer_report.rs"]
-mod report;
-use report::continue_batch;
 
 /// Run the exact-head affected checks after review and retain the full failure output for repairs.
 fn run_checked_head(
@@ -160,7 +157,7 @@ pub(super) fn writer_attempt(
         record["final_head"] = json!(head);
         let committed = last_turn_head != head;
         last_turn_head.clone_from(&head);
-        if continue_batch(driver, record, &session, committed)? {
+        if report::continue_batch(driver, record, &session, committed)? {
             continue;
         }
         record.as_object_mut().unwrap().remove("unreported_items");
@@ -200,6 +197,11 @@ pub(super) fn writer_attempt(
         }
         record["final_head"] = json!(head);
         if !has_commits {
+            if !session.is_empty() {
+                if let Some(reason) = report::repeated_blocker(record, &head) {
+                    return Err((4, format!("writer_blocked: {reason}")));
+                }
+            }
             idle += 1;
             if idle > NO_COMMIT_RESUMES || session.is_empty() {
                 return Err((

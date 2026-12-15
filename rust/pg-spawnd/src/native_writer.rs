@@ -17,6 +17,8 @@ mod prompt_text;
 mod push;
 #[path = "native_writer_quota.rs"]
 pub(crate) mod quota;
+#[path = "native_writer_report.rs"]
+mod report;
 #[path = "native_writer_review_record.rs"]
 mod review_record;
 #[path = "native_writer_round.rs"]

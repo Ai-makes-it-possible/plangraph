@@ -33,6 +33,7 @@ pub(crate) fn execute_turn(
         return Err((7, failure.into()));
     }
     driver.prepare_turn(record).map_err(|e| (6, e))?;
+    let previous_blocker = super::report::blocker_snapshot(record);
     let values = record.as_object_mut().unwrap();
     let turns = values.entry("writer_turns").or_insert_with(|| json!([]));
     let turns = turns
@@ -69,6 +70,9 @@ pub(crate) fn execute_turn(
     if let Ok(head) = driver.head() {
         super::stage::record(record, "writing", &head, started);
         record["final_head"] = json!(head);
+        if result.is_ok() {
+            super::report::record_blocker(record, index, &head, previous_blocker.as_ref());
+        }
         let owned = writer_slice_keys(record);
         if !owned.is_empty() {
             record["writer_slice_keys"] = json!(owned);

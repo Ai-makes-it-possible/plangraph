@@ -296,6 +296,11 @@ directory. It runs the same gates and exact-head review before publishing the
 new result. The record keeps the previous outcome in `resume_from` and the
 ledger appends a row for the fix round's usage.
 
+Before asking for a commit again, the supervisor checks the last two writer
+turns on the saved head. Matching `BLOCKED` reasons end the round and preserve
+the reason with that head. Each turn must update the status report for its
+blocker to count.
+
 Before a native push, the owning host checks its admitted shared Cargo target
 against the cap. If needed it reclaims identified Cargo output under the target's
 exclusive lease. A Git directory, active build or held lease can leave the

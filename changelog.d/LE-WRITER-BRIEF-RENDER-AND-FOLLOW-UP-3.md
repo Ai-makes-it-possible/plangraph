@@ -1,0 +1,1 @@
+- Stop asking for commits when consecutive native writer turns report the same blocker on the same head.
