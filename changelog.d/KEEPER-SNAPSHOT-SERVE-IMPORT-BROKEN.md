@@ -1,0 +1,1 @@
+- Alert when a failed Keeper snapshot pull leaves a missing or stale local copy, and verify the pinned serving command in a clean environment.
