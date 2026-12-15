@@ -7,6 +7,7 @@ pub(super) struct FakeProbe {
     pub files: BTreeMap<PathBuf, (Metadata, Vec<u8>)>,
     pub commands: BTreeMap<String, (i32, String)>,
     pub reads_fail: bool,
+    pub disk: Option<Disk>,
 }
 
 impl FakeProbe {
@@ -69,7 +70,7 @@ impl Probe for FakeProbe {
     }
 
     fn statvfs(&self, _: &Path) -> Result<Disk, String> {
-        Err("disk has no fixture".into())
+        self.disk.ok_or_else(|| "disk has no fixture".into())
     }
 
     fn http_get(&self, _: &str, _: bool) -> Result<Vec<u8>, String> {

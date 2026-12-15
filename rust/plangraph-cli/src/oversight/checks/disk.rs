@@ -115,11 +115,13 @@ fn linux(ctx: &Context<'_>) -> Result<Observation, String> {
         next.insert(key, series);
     }
     let mut measured = BTreeSet::new();
+    let mut blind = None;
     for root in roots.into_iter().chain(crash.iter().cloned()) {
         if !measured.insert(root.clone()) || ctx.probe.stat(&root)?.is_none() {
             continue;
         }
         let root_name = root.to_str().ok_or("disk measurement root is not UTF-8")?;
+        let key = format!("root:{root_name}");
         let out = ctx.probe.run(
             "du",
             &[
@@ -131,7 +133,12 @@ fn linux(ctx: &Context<'_>) -> Result<Observation, String> {
             ],
         )?;
         if out.code != Some(0) {
-            return Err("cannot measure a configured disk root".into());
+            // A partial du total would distort the growth slope on later ticks.
+            if let Some(series) = previous.get(&key) {
+                next.insert(key, series.clone());
+            }
+            blind = Some("cannot measure a configured disk root".into());
+            continue;
         }
         let bytes = out
             .stdout
@@ -140,7 +147,6 @@ fn linux(ctx: &Context<'_>) -> Result<Observation, String> {
             .and_then(|value| value.parse::<u64>().ok())
             .ok_or("invalid disk root size")?;
         let disk = ctx.probe.statvfs(&root)?;
-        let key = format!("root:{root_name}");
         let series = append(&previous, &key, ctx.now, bytes);
         if let Some(mut signal) = growth(
             root_name,
@@ -155,10 +161,10 @@ fn linux(ctx: &Context<'_>) -> Result<Observation, String> {
         next.insert(key, series);
     }
     Ok(Observation {
-        blind: None,
+        complete: blind.is_none(),
+        blind,
         signals,
         data: json!(next),
-        complete: true,
     })
 }
 
