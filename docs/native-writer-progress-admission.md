@@ -129,14 +129,17 @@ Admission reads them alongside standalone rounds. Failed checks and review
 findings share the eight-round ceiling across sessions. A stall queues the
 existing PR replan or PR-less return job.
 
-Native submit and typed fleet writer briefs use the same host run and Keeper lane
-checks. The fleet launch checks again before registering a new run.
+Native submit and fleet writers use the same host run and Keeper lane checks.
+The Claude launcher holds the spawner state lock through run-record publication
+on the execution host. `--dry-run` checks ownership without taking a reservation.
+The watchdog recovers the saved ownership when respawning a session.
 Keeper-backed lane admission reads `show.work_exists.lanes` for each admitted key. A
 Keeper lane held outside this checkout is a collision. The launch repository's
 checked-out branch is ignored in that read. When `PG_URL` is set, an unavailable
 or malformed answer refuses with `keeper_lanes_unknown`. An explicit
-`lane_override_reason` on a native card or `lane_override` on typed fleet input
-can override a Keeper refusal. Both require a nonblank single-line reason. Native
+`lane_override_reason` on a native card, `lane_override` on typed fleet input,
+or fleet `--lane-override REASON` can override a Keeper refusal. Each requires
+a nonblank single-line reason. Native
 admission writes an applied reason to the run record as `lane_override`. Fleet
 admission keeps the supplied reason with the admitted launch metadata.
 With `PG_URL` unset, admission reports local-only mode and checks local run records.
