@@ -5,6 +5,8 @@ use std::path::PathBuf;
 #[path = "native_writer_flow.rs"]
 mod flow;
 use flow::writer_attempt;
+#[path = "native_fix_findings.rs"]
+mod fix_findings;
 #[path = "native_writer_nav.rs"]
 pub(crate) mod nav;
 #[path = "native_writer_prompt.rs"]
@@ -505,10 +507,28 @@ fn lifecycle(
         let open = (record["review"]["verdict"] == "REQUEST_CHANGES")
             .then(|| record["review"]["text"].as_str().unwrap_or("").to_owned());
         let launch = match open {
-            Some(text) => format!(
-                "{prompt}\nOpen findings of the last review on this worktree; evaluate them:\n{}\n",
-                prompt_text::quote("REVIEW", &text)
-            ),
+            Some(text) => {
+                let context = if saved_session.is_none() {
+                    let groups = fix_findings::grouped(&text);
+                    let classes = record["writer_fix_round"]["reviewed_head"]
+                        .as_str()
+                        .filter(|_| {
+                            record["writer_fix_round"]["class_findings"]
+                                .as_u64()
+                                .unwrap_or_default()
+                                > 0
+                        })
+                        .map(timing::class_instructions)
+                        .unwrap_or_default();
+                    format!("{classes}\n{groups}\n")
+                } else {
+                    String::new()
+                };
+                format!(
+                    "{prompt}\nOpen findings of the last review on this worktree; evaluate them:\n{context}{}\n",
+                    prompt_text::quote("REVIEW", &text)
+                )
+            }
             None => match latest_push_failure(record) {
                 Some(failure) => {
                     format!("{prompt}\nUnresolved push failure on this worktree:\n{failure}\n")

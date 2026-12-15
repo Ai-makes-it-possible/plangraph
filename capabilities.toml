@@ -15,3 +15,6 @@ documentation = "docs/operations/spawner-writer-launch.md"
 
 ["plangraph_agent_status"]
 documentation = "docs/SPAWNER.md"
+
+["native writer fix-round findings"]
+documentation = "docs/operations/spawner-prompt-rules.md#native-fix-round-findings"

@@ -309,3 +309,5 @@ rust/plangraph-cli/tests/writer_launch.rs -> docs/operations/spawner-writer-laun
 rust/pg-spawnd/src/base_admission.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/native_writer_origin*.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/tests/mcp_run_receipts.rs -> docs/SPAWNER.md
+rust/pg-spawnd/src/native_fix_findings.rs -> docs/operations/spawner-prompt-rules.md
+rust/pg-spawnd/src/batch_writer_run.rs -> docs/operations/spawner-prompt-rules.md

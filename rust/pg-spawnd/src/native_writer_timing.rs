@@ -148,15 +148,16 @@ pub(crate) fn begin_fix_round(record: &mut Value, session: &str, reviewed: &str)
 
 /// Describe the same status format in both fix drivers, binding each response to one verdict.
 pub(crate) fn class_instructions(reviewed: &str) -> String {
-    format!("For each HIGH or MED finding in review order, write one line in the writer status file before returning: CLASS {reviewed}/N | class of defect | searched: file and symbol list | none or N more fixed. Number the findings from 1; include class searches for refutations.")
+    format!("For each HIGH or MED finding, write one line in the writer status file before returning: CLASS {reviewed}/N | class of defect | searched: file and symbol list | none or N more fixed. Use the original review numbers shown in the file groups. Include class searches for refutations.")
 }
 
 /// Build the native batch-step fix prompt with the same evidence format as the session driver.
 #[cfg(target_os = "linux")]
 pub(crate) fn fix_prompt(reviewed: &str, text: &str) -> String {
     let classes = class_instructions(reviewed);
+    let grouped = super::fix_findings::grouped(text);
     let findings = super::prompt_text::quote("REVIEW", text);
-    format!("Open findings for {reviewed}; fix them in this writer session:\n{classes}\n{findings}")
+    format!("Open findings for {reviewed}; fix them in this writer session:\n{classes}\n{grouped}\n{findings}")
 }
 
 /// Read one bounded status report and require one complete declaration per finding.
@@ -233,16 +234,15 @@ pub(super) fn resume_review_fix(
 ) -> Result<(), (i32, String)> {
     verify_round_head(driver, record, session, reviewed)?;
     begin_fix_round(record, session, reviewed);
-    let instructions = record["writer_fix_round"]["class_findings"]
+    let classes = record["writer_fix_round"]["class_findings"]
         .as_u64()
         .filter(|&count| count > 0)
-        .map(|_| format!("{}\n\n{prompt}", class_instructions(reviewed)));
-    super::resume(
-        driver,
-        record,
-        session,
-        instructions.as_deref().unwrap_or(prompt),
-    )?;
+        .map(|_| class_instructions(reviewed))
+        .unwrap_or_default();
+    let finding_groups =
+        super::fix_findings::grouped(record["review"]["text"].as_str().unwrap_or_default());
+    let instructions = format!("{classes}\n{finding_groups}\n{prompt}");
+    super::resume(driver, record, session, &instructions)?;
     let head = driver.head().map_err(|e| (7, e))?;
     verify_round_head(driver, record, session, &head)?;
     complete_fix_round(record, &head).map_err(|reason| (7, reason))?;
@@ -265,4 +265,25 @@ mod tests {
             [json!("demo:CREATED"), json!("demo:RECONCILED")]
         );
     }
+}
+
+/// Group findings using their source citation while retaining original CLASS row numbers.
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn native_fix_prompt_groups_findings_by_file() {
+    let text = "HIGH src/z.rs:4 - first\nMED src/a.rs:8 - second\nHIGH src/z.rs:10 - third\nMED missing location\nVERDICT: REQUEST_CHANGES";
+    let prompt = fix_prompt("reviewed", text);
+    let first_group = prompt.find("File src/z.rs").unwrap();
+    let other_group = prompt.find("File src/a.rs").unwrap();
+    let unlocated = prompt.find("Findings without a file").unwrap();
+    assert!(
+        other_group < first_group && first_group < unlocated,
+        "{prompt}"
+    );
+    assert!(prompt[other_group..first_group].contains("Finding 2"));
+    let group = &prompt[first_group..unlocated];
+    assert!(group.contains("Finding 1") && group.contains("Finding 3"));
+    assert!(prompt[unlocated..].contains("Finding 4"));
+    assert!(prompt.contains("CLASS reviewed/N"));
+    assert!(prompt.contains(text), "{prompt}");
 }
