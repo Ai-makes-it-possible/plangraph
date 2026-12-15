@@ -166,3 +166,32 @@ fn terminal_clone(
     let root = crate::workspace_launch::git_worktree_path(&layout.path().canonicalize().unwrap());
     (layout, root, row)
 }
+
+/// A clean clone can acquire either working changes or an unpublished commit during inventory.
+#[test]
+fn beta_regression_reaper_rechecks_after_process_inventory() {
+    use std::time::{Duration, Instant};
+    let (source, base) = testutil::repo();
+    for commit in [false, true] {
+        let (layout, root, row) = terminal_clone(source.path(), &base);
+        let result = super::remove_disposable(
+            &row,
+            &[root],
+            Some(layout.path()),
+            Instant::now() + Duration::from_secs(30),
+            |path| {
+                testutil::write(path, "new-work.txt", "new work\n");
+                if commit {
+                    testutil::commit_all(path, "new work during inventory");
+                }
+                Ok(true)
+            },
+        );
+        assert!(result.unwrap_err().to_string().contains(if commit {
+            "unpushed"
+        } else {
+            "working changes"
+        }));
+        assert!(row.path.join("new-work.txt").exists());
+    }
+}

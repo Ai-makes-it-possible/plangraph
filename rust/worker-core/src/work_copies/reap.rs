@@ -79,19 +79,7 @@ pub fn reap_disposable(
         let result = verify_disposable(row, &roots).and_then(|()| {
             if apply {
                 registry.reap_ended(&host, &row.path, |fresh| {
-                    verify_disposable(fresh, &roots)?;
-                    if Instant::now() >= end || !can_remove(&fresh.path)? {
-                        return Err(io::Error::other(
-                            "cleanup budget or process inventory protects checkout",
-                        ));
-                    }
-                    cleanup_policy::remove(
-                        &fresh.path,
-                        fresh.repository.as_deref(),
-                        state,
-                        "ended-disposable-work-copy",
-                        || delete_clone(&fresh.path),
-                    )
+                    remove_disposable(fresh, &roots, state, end, &can_remove)
                 })?;
                 report.freed_bytes = report.freed_bytes.saturating_add(row.size_bytes);
             }
@@ -196,8 +184,6 @@ fn source_retains_refs(repo: &Path, clone: &Path, base: &str) -> io::Result<bool
             "HEAD",
             "--branches",
             "--tags",
-            "--branches",
-            "--tags",
         ],
     )
     .map_err(io::Error::other)?;
@@ -210,6 +196,8 @@ fn source_retains_refs(repo: &Path, clone: &Path, base: &str) -> io::Result<bool
             "rev-list",
             "--max-count=1",
             "--not",
+            "--branches",
+            "--tags",
             "--remotes=origin",
             "--stdin",
         ],
@@ -223,6 +211,35 @@ pub(super) fn delete_clone(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
     super::restore_managed_cache_acl(path)?;
     fs::remove_dir_all(path)
+}
+
+/// Recheck the locked registry row, then apply the journaled cleanup.
+fn remove_disposable(
+    row: &WorkCopy,
+    roots: &[PathBuf],
+    state: Option<&Path>,
+    end: Instant,
+    can_remove: impl FnOnce(&Path) -> io::Result<bool>,
+) -> io::Result<()> {
+    verify_disposable(row, roots)?;
+    if Instant::now() >= end || !can_remove(&row.path)? {
+        return Err(io::Error::other(
+            "cleanup budget or process inventory protects checkout",
+        ));
+    }
+    cleanup_policy::remove(
+        &row.path,
+        row.repository.as_deref(),
+        state,
+        "ended-disposable-work-copy",
+        || {
+            verify_disposable(row, roots)?;
+            if Instant::now() >= end {
+                return Err(io::Error::other("cleanup budget protects checkout"));
+            }
+            delete_clone(&row.path)
+        },
+    )
 }
 
 #[cfg(test)]
