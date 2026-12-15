@@ -1,0 +1,1 @@
+Pinned Claude review seats retry once on the same leg when the final answer omits the dispatched HEAD or a verdict. An exhausted seat reports failed with reason `no_verdict`, and its status shows any reported model mismatch.

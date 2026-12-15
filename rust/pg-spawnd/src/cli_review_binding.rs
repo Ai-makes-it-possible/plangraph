@@ -46,6 +46,7 @@ impl Dispatch {
         }
     }
 
+    /// Describe the checked head and the harness's final review format.
     pub fn prompt(
         &self,
         launch: &LaunchSpec,
@@ -70,7 +71,12 @@ impl Dispatch {
         } else {
             String::new()
         };
-        let prompt = format!("{access}Read-only repository review of HEAD {head}.{range} Open callers and tests; never edit. Do not run background commands; wait for every command to finish before deciding.{contract} Name at least one reviewed path from the diff or a file:line in your review. End with exactly VERDICT: PASS or VERDICT: FAIL, then TEST_GAMING: no or TEST_GAMING: yes. Report findings before the verdict.\n\n{original}");
+        let head_line = if inline_diff {
+            format!(" Include a standalone HEAD: {head} line before the verdict.")
+        } else {
+            String::new()
+        };
+        let prompt = format!("{access}Read-only repository review of HEAD {head}.{range} Open callers and tests; never edit. Do not run background commands; wait for every command to finish before deciding.{contract} Name at least one reviewed path from the diff or a file:line in your review.{head_line} End with exactly VERDICT: PASS or VERDICT: FAIL, then TEST_GAMING: no or TEST_GAMING: yes. Report findings before the verdict.\n\n{original}");
         let Some(base) = base.filter(|_| inline_diff) else {
             return Ok(prompt);
         };
