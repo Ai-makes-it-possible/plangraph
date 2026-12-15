@@ -91,17 +91,44 @@ impl NativeBatches {
     }
 }
 
-/// Identify native heads from writer records and collect their accepted replay ranges.
+/// Discover native heads and accepted replay ranges in shared and host-scoped state.
 pub(super) fn native_batches(home: &Path, repo: &Path) -> Result<NativeBatches, String> {
-    let root = home.join(".local/state/plangraph/runs");
+    let state = home.join(".local/state/plangraph");
     let repo = repo.canonicalize().map_err(|error| error.to_string())?;
     let mut batches = NativeBatches::default();
-    let rows = match std::fs::read_dir(root) {
-        Ok(rows) => rows,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(batches),
+    read_native_batches(&state.join("runs"), &repo, &mut batches)?;
+    for host in entries_if_present(&state.join("hosts"))? {
+        let host = host.map_err(|error| error.to_string())?;
+        if host
+            .file_type()
+            .map_err(|error| error.to_string())?
+            .is_dir()
+        {
+            read_native_batches(&host.path().join("runs"), &repo, &mut batches)?;
+        }
+    }
+    Ok(batches)
+}
+
+/// An unused state directory is empty. Other access failures reach the caller.
+fn entries_if_present(
+    path: &Path,
+) -> Result<impl Iterator<Item = std::io::Result<std::fs::DirEntry>>, String> {
+    let entries = match std::fs::read_dir(path) {
+        Ok(entries) => Some(entries),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(error.to_string()),
     };
-    for row in rows {
+    Ok(entries.into_iter().flatten())
+}
+
+/// Collect observed heads and validate admission, review and check pins for replay.
+fn read_native_batches(
+    root: &Path,
+    repo: &Path,
+    batches: &mut NativeBatches,
+) -> Result<(), String> {
+    for row in entries_if_present(root)? {
         let row = row.map_err(|error| error.to_string())?;
         let path = row.path().join("record.json");
         let bytes = match std::fs::read(path) {
@@ -117,7 +144,7 @@ pub(super) fn native_batches(home: &Path, repo: &Path) -> Result<NativeBatches, 
         let scope = record["repo"]
             .as_str()
             .and_then(|path| Path::new(path).canonicalize().ok());
-        if scope.as_ref() != Some(&repo) {
+        if scope.as_deref() != Some(repo) {
             continue;
         }
         let directory = row.file_name();
@@ -195,7 +222,7 @@ pub(super) fn native_batches(home: &Path, repo: &Path) -> Result<NativeBatches, 
             }
         }
     }
-    Ok(batches)
+    Ok(())
 }
 
 /// Replay onto the current prefix, then restore the scratch checkout to that prefix.

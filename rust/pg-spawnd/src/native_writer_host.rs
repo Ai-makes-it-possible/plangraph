@@ -810,6 +810,7 @@ impl Driver for Host {
             pg_spawnd::step_runner_shell::draft_pr(
                 branch,
                 Some(base),
+                None,
                 &format!("Lab writer {}", self.run_id),
                 "Held-out checks passed. Human review and merge required.",
                 |args| {
