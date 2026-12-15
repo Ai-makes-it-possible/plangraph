@@ -1,3 +1,4 @@
+pub mod apply_batch_dry_run;
 pub mod atomic;
 pub mod base_fresh;
 pub mod baseline;
