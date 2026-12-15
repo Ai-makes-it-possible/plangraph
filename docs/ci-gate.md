@@ -235,12 +235,20 @@ automatic-merge comparison for two-parent merges. Both checks classify source
 using its suffix or the interpreter in the committed shebang of a text prefix. The added-file check also
 runs on the range that installs the policy. Deletions pass.
 
+### Python port call
+
 Adding Python lines requires a `Python-Edit: D-id reason` trailer with an
 operator decision from the base, or a `Python-Edit: port capability` trailer on
-a commit that removes more Python lines than it adds and adds only one literal
-`subprocess.run(["plangraph", "capability", ...])` call. Other blocked source
-extensions require net deletions or a matching
-allowlist entry backed by an operator decision from the base.
+a commit that removes more Python lines than it adds. Its sole added Python
+line is a direct `subprocess.run(["plangraph", "capability", ...], check=True)`
+call, optionally preceded by `return`. The executable and declared subcommand
+are literal strings. Following arguments can use runtime values such as names,
+attribute reads, f-strings, and unpacked argument lists. The only optional
+subprocess keyword is `check=True`. The argument values cannot contain nested
+calls or assignments.
+
+Other blocked source extensions require net deletions or a matching allowlist
+entry backed by an operator decision from the base.
 
 ## Changed-test replay for the Python batch builder
 

@@ -6,6 +6,9 @@ use super::{
 use regex::Regex;
 use std::{collections::HashMap, env, path::Path};
 
+mod port_invocation;
+use tree_sitter::Parser;
+
 const ALLOWLIST: &str = "tools/new_code_allowlist.txt";
 const INDEX: &str = "tools/new_code_decisions_index.txt";
 
@@ -82,22 +85,29 @@ fn edits<'a>(stats: &'a str, commit: &str) -> Result<Vec<Edit<'a>>, String> {
     Ok(edits)
 }
 
-/// Match the single replacement line to a literal call to the declared Rust subcommand.
+/// Match one direct call with a literal executable and subcommand.
 fn rust_call(line: &str, capability: &str) -> bool {
-    if !capability
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    let line = line.trim();
+    if line.contains(['\r', '\n'])
+        || !capability
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
     {
         return false;
     }
-    let literal = r#"(?:"[^"\\]*"|'[^'\\]*')"#;
-    let pattern = format!(
-        r#"^(?:return\s+)?subprocess\.run\(\s*\[\s*(?:"plangraph"|'plangraph')\s*,\s*(?:"{capability}"|'{capability}')(?:\s*,\s*{literal})*\s*,?\s*\](?:\s*,\s*check\s*=\s*True)?\s*\)$"#
-    );
-    Regex::new(&pattern).is_ok_and(|pattern| pattern.is_match(line.trim()))
+    let mut parser = Parser::new();
+    if parser
+        .set_language(&tree_sitter_python::LANGUAGE.into())
+        .is_err()
+    {
+        return false;
+    }
+    parser
+        .parse(line, None)
+        .is_some_and(|tree| port_invocation::validate(tree.root_node(), line, capability).is_some())
 }
 
-/// Verify a port removes Python and contributes exactly one literal Rust invocation.
+/// Verify a port removes Python and contributes exactly one Rust invocation.
 fn port(
     commit: &str,
     parents: usize,
