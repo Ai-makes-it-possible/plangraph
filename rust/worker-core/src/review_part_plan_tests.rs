@@ -26,6 +26,22 @@ fn plan(files: &[MeasuredPatch], policy: Value) -> ReviewPlan {
     .unwrap()
 }
 
+/// Create a repository for pinned patch measurements.
+fn git_fixture() -> (tempfile::TempDir, impl Fn(&[&str]) -> String) {
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path().to_owned();
+    let git = move |args: &[&str]| {
+        let output = crate::git_test_support::command(&root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    (repo, git)
+}
+
 #[test]
 fn review_parts_exactly_cover_an_over_cap_hunk() {
     let lines: Vec<_> = (1..=1500).map(|n| format!("+line {n}")).collect();
@@ -129,7 +145,7 @@ fn split_executor_lists_binary_and_oversized_git_files_without_payloads() {
     git(&["commit", "--allow-empty", "-qm", "base"]);
     let base = git(&["rev-parse", "HEAD"]);
     std::fs::write(repo.path().join("blob.bin"), b"\0binary payload").unwrap();
-    let large = "large payload\n".repeat(30_000);
+    let large = format!("{}\n", "large payload".repeat(30_000));
     std::fs::write(repo.path().join("large.txt"), &large).unwrap();
     std::fs::write(repo.path().join("small.txt"), "review this line\n").unwrap();
     git(&["add", "."]);
@@ -144,8 +160,8 @@ fn split_executor_lists_binary_and_oversized_git_files_without_payloads() {
         limits,
         &Value::Null,
         "review",
-        true,
-        true,
+        false,
+        false,
     )
     .unwrap();
     assert_eq!(plan.manifest.parts.len(), 3);
@@ -174,4 +190,88 @@ fn split_executor_lists_binary_and_oversized_git_files_without_payloads() {
         .patches
         .iter()
         .any(|patch| String::from_utf8_lossy(patch).contains("+review this line")));
+}
+
+/// Keep small edits in large blobs and split a large text edit into reviewable hunks.
+#[test]
+fn review_parts_measure_text_patches_by_changes_instead_of_blob_size() {
+    let (repo, git) = git_fixture();
+    let original = "unchanged filler\n".repeat(30_000);
+    std::fs::write(repo.path().join("existing.txt"), &original).unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "base"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    std::fs::write(
+        repo.path().join("existing.txt"),
+        format!("{original}small edit\n"),
+    )
+    .unwrap();
+    let added = "reviewable added line\n".repeat(14_000);
+    std::fs::write(repo.path().join("added.txt"), &added).unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "text changes"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    let files = measure_review_patches(repo.path(), &base, &head, None).unwrap();
+    assert!(files.iter().all(|file| !file.omitted));
+    assert!(files[0].bytes.len() > DEFAULT_DIFF_CAP);
+    let plan = plan(&files, Value::Null);
+    assert_eq!(
+        plan.manifest
+            .parts
+            .iter()
+            .map(|part| part.changed_lines)
+            .sum::<usize>(),
+        14_001
+    );
+    assert!(plan
+        .patches
+        .iter()
+        .any(|patch| String::from_utf8_lossy(patch).contains("+small edit")));
+}
+
+/// A binary rename needs the old and new blob sizes, without consulting unrelated objects.
+#[test]
+fn review_parts_summarize_binary_rename_once() {
+    let (repo, git) = git_fixture();
+    std::fs::write(repo.path().join("old.bin"), [0; 512]).unwrap();
+    git(&["add", "old.bin"]);
+    git(&["commit", "-qm", "base"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    git(&["mv", "old.bin", "new.bin"]);
+    let mut changed = vec![0; 512];
+    changed.extend([1; 64]);
+    std::fs::write(repo.path().join("new.bin"), changed).unwrap();
+    git(&["add", "new.bin"]);
+    git(&["commit", "-qm", "rename"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    let files =
+        measure_review_patches(repo.path(), &base, &head, Some(&["new.bin".into()])).unwrap();
+    assert_eq!(files.len(), 1);
+    assert!(files[0].omitted);
+    assert_eq!(
+        String::from_utf8_lossy(&files[0].bytes),
+        "old.bin (512 bytes) -> new.bin (576 bytes): diff omitted (binary).\n"
+    );
+}
+
+/// A stable unrelated tree entry must not be resolved to measure one changed file.
+#[test]
+fn review_parts_ignore_unrelated_blob_sizes() {
+    let (repo, git) = git_fixture();
+    std::fs::write(repo.path().join("unrelated.bin"), b"unrelated").unwrap();
+    git(&["add", "unrelated.bin"]);
+    git(&["commit", "-qm", "base"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    std::fs::create_dir(repo.path().join("sub")).unwrap();
+    std::fs::write(repo.path().join("sub/blob.bin"), b"\0payload").unwrap();
+    git(&["add", "sub/blob.bin"]);
+    git(&["commit", "-qm", "binary change"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    let oid = git(&["rev-parse", "HEAD:unrelated.bin"]);
+    let (prefix, suffix) = oid.split_at(2);
+    std::fs::remove_file(repo.path().join(".git/objects").join(prefix).join(suffix)).unwrap();
+    let files = measure_review_patches(repo.path(), &base, &head, None).unwrap();
+    assert_eq!(files.len(), 1);
+    assert!(String::from_utf8_lossy(&files[0].bytes)
+        .contains("sub/blob.bin (8 bytes, formerly absent)"));
 }

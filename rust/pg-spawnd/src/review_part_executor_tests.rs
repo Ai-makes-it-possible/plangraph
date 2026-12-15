@@ -6,8 +6,31 @@ use super::*;
 fn split_executor_dry_run_uses_valid_cards_and_returns_full_preview_records() {
     let work = tempfile::tempdir().unwrap();
     let state = work.path().join("state");
+    let checkout = work.path().join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    let git = |args: &[&str]| {
+        let output = pg_worker_core::git_test_support::command(&checkout)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "--allow-empty", "-qm", "base"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    for path in ["a/x", "b/y"] {
+        let file = checkout.join(path);
+        std::fs::create_dir(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "sample\n").unwrap();
+    }
+    git(&["add", "a/x", "b/y"]);
+    git(&["commit", "-qm", "head", "-m", "Writer: fixture-writer"]);
+    let head = git(&["rev-parse", "HEAD"]);
     let runs = fixture_runs(&state);
     let mut scopes = fixture_scopes();
+    scopes.plan.manifest.base = base;
+    scopes.plan.manifest.head = head;
     let mut integration = scopes.plan.manifest.parts[0].clone();
     integration.name = Some("integration".into());
     integration.paths.clear();
@@ -19,21 +42,34 @@ fn split_executor_dry_run_uses_valid_cards_and_returns_full_preview_records() {
     let leg = json!({"id":"fixture","harness":"opencode","model":"m","family":"f"});
     let route = json!({"first_leg":leg,"legs":[leg]});
     let args = json!({"role":"review","prompt":"review","wait_seconds":60,"dry_run":true,
-        "card":{"review_parts":true,"review_checkout":work.path(),
-            "diff_ref":{"repo":work.path(),"base":scopes.plan.manifest.base,
+        "card":{"review_parts":true,"review_checkout":checkout,
+            "diff_ref":{"repo":checkout,"base":scopes.plan.manifest.base,
                 "head":scopes.plan.manifest.head}}})
     .as_object()
     .unwrap()
     .clone();
+    let interpreter = work.path().join("legacy-adapter");
+    let spec =
+        json!({"argv":["/bin/true"],"cwd":checkout,"env":{},"stdin":"review","prompt":"review"});
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join("fixture-launch.json"),
+        serde_json::to_vec(&spec).unwrap(),
+    )
+    .unwrap();
+    pg_worker_core::executable_test_support::write_private_executable(
+        &interpreter,
+        "#!/bin/sh\ncat > \"$4/request.json\"\ncat \"$4/fixture-launch.json\"\n",
+    );
+    let adapter = crate::launch::LaunchAdapter::from_lookup(&|key| {
+        (key == "PG_SPAWND_PYTHON").then(|| interpreter.as_os_str().to_owned())
+    });
     let mut launched = 0;
-    let mut launch = |_: &Path, request: &Value| {
+    let mut launch = |state: &Path, request: &Value| {
         let reference = &request["card"]["diff_ref"];
         assert!(reference.get("repo_id").is_none(), "{reference}");
         assert_eq!(reference["base"], scopes.plan.manifest.base);
         assert_eq!(reference["head"], scopes.plan.manifest.head);
-        crate::launch::with_head_writers(request, &Default::default())?;
-        let route_args = json!({"role": "review", "card": request["card"]});
-        crate::placement::route_args(route_args.as_object().unwrap())?;
         if launched == 2 {
             assert!(reference.get("paths").is_none(), "{reference}");
         } else {
@@ -43,17 +79,16 @@ fn split_executor_dry_run_uses_valid_cards_and_returns_full_preview_records() {
             );
         }
         launched += 1;
-        Ok(LaunchSpec {
-            max_request_tokens: None,
-            split_inline_diff: false,
-            argv: vec!["/bin/true".into()],
-            cwd: work.path().into(),
-            env: Default::default(),
-            stdin: Some("review".into()),
-            prompt: Some("review".into()),
-            warnings: None,
-            events: None,
-        })
+        let spec = adapter.request(state, request, std::time::Duration::from_secs(5))?;
+        let forwarded: Value =
+            serde_json::from_slice(&std::fs::read(state.join("request.json")).unwrap()).unwrap();
+        assert_eq!(
+            forwarded["card"]["diff_ref"],
+            json!({"repo_id":"review-part"})
+        );
+        assert_eq!(forwarded["writer_families"], json!(["fixture-writer"]));
+        assert!(forwarded.get("defer_inline_diff").is_none());
+        Ok(spec)
     };
     for _ in 0..2 {
         let result = crate::review_part_executor::run(
@@ -64,7 +99,7 @@ fn split_executor_dry_run_uses_valid_cards_and_returns_full_preview_records() {
             &json!("review"),
             &route,
             &leg,
-            work.path(),
+            &checkout,
             true,
             &scopes,
             &mut launch,

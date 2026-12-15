@@ -213,7 +213,7 @@ fn slot_dir(state: &Path, leg: &str) -> PathBuf {
     state.join("seat-slots").join(safe)
 }
 
-/// Wait for a contended leg lock within the seat's admission budget.
+/// Wait for a contended leg lock, returning the queue refusal when its budget expires.
 fn lock_leg(
     state: &Path,
     leg: &str,
@@ -234,7 +234,7 @@ fn lock_leg(
         let left = budget.saturating_sub(waited);
         if left.is_zero() {
             return Err(refused(format!(
-                "seat_admission_busy: {leg} admission lock remained held after {waited:.1?}"
+                "seat_queue_timeout: {leg} admission lock remained held after {waited:.1?}. Use the fallback seats."
             )));
         }
         ports.sleep(left.min(Duration::from_millis(50)));

@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Read Git output under the review's per-command deadline and byte cap.
 fn read(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let mut command = git_command(root);
     command
@@ -16,7 +17,8 @@ fn read(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
             "-c",
             "core.fsmonitor=false",
         ])
-        .args(args);
+        .args(args)
+        .env("LC_ALL", "C");
     let (status, bytes) = git_output_until(
         &mut command,
         Instant::now() + Duration::from_secs(10),
@@ -106,29 +108,6 @@ pub fn measure_review_patches(
     head: &str,
     scope: Option<&[String]>,
 ) -> Result<Vec<MeasuredPatch>, String> {
-    measure_patches(root, base, head, scope, DEFAULT_DIFF_CAP, true)
-}
-
-/// Read inline evidence, omitting binary payloads and files beyond the selected leg's byte cap.
-pub fn measure_inline_patches(
-    root: &Path,
-    base: &str,
-    head: &str,
-    scope: Option<&[String]>,
-    cap: usize,
-) -> Result<Vec<MeasuredPatch>, String> {
-    measure_patches(root, base, head, scope, cap, false)
-}
-
-/// Measure changes against the merge base used by the three-dot diff.
-fn measure_patches(
-    root: &Path,
-    base: &str,
-    head: &str,
-    scope: Option<&[String]>,
-    omit_over: usize,
-    include_owners: bool,
-) -> Result<Vec<MeasuredPatch>, String> {
     if ![base, head]
         .into_iter()
         .all(|sha| sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -154,15 +133,11 @@ fn measure_patches(
             "--",
         ],
     )?;
-    let owners = if include_owners {
-        owners(root, &format!("{base}..{head}"))?
-    } else {
-        BTreeMap::new()
-    };
+    let owners = owners(root, &format!("{base}..{head}"))?;
     let merge_base = read(root, &["merge-base", base, head])?;
-    let merge_base = std::str::from_utf8(&merge_base).map_err(|_| "invalid merge base")?;
-    let before = blob_sizes(root, merge_base.trim())?;
-    let after = blob_sizes(root, head)?;
+    let merge_base = std::str::from_utf8(&merge_base)
+        .map_err(|_| "invalid merge base")?
+        .trim();
     names(&paths)?
         .into_iter()
         .filter(|paths| scope.is_none_or(|scope| paths.iter().any(|path| scope.contains(path))))
@@ -178,47 +153,24 @@ fn measure_patches(
                 "--",
             ];
             args.extend(paths.iter().map(String::as_str));
-            let sizes = paths.iter().map(|path| {
-                (
-                    path,
-                    before.get(path.as_bytes()),
-                    after.get(path.as_bytes()),
-                )
-            });
-            let oversized = sizes
-                .clone()
-                .any(|(_, old, new)| old.into_iter().chain(new).any(|&size| size > omit_over));
-            // Avoid asking Git to render blobs we already know cannot be included.
-            let patch = if oversized {
-                Vec::new()
-            } else {
-                read(root, &args)?
-            };
-            let binary = patch
+            let patch = read(root, &args)?;
+            let reason = if patch
                 .split(|&byte| byte == b'\n')
-                .any(|line| line.starts_with(b"Binary files ") && line.ends_with(b" differ"));
-            let omitted = oversized || binary || patch.len() > omit_over;
-            let bytes = if omitted {
-                let mut summary = Vec::new();
-                use std::io::Write;
-                let reason = if binary {
-                    "binary"
-                } else {
-                    "above the inline byte limit"
-                };
-                let describe = |size: Option<&usize>| {
-                    size.map_or_else(|| "absent".into(), |size| format!("{size} bytes"))
-                };
-                for (path, old, new) in sizes {
-                    writeln!(
-                        summary,
-                        "{path} ({}, formerly {}): diff omitted ({reason}).",
-                        describe(new),
-                        describe(old)
-                    )
-                    .expect("write to memory");
-                }
-                summary
+                .any(|line| line.starts_with(b"Binary files ") && line.ends_with(b" differ"))
+            {
+                Some("binary")
+            } else if patch
+                .split_inclusive(|&byte| byte == b'\n')
+                .any(|line| line.len() > DEFAULT_DIFF_CAP)
+            {
+                // The planner can split a large patch only at line boundaries.
+                Some("patch line exceeds the byte limit")
+            } else {
+                None
+            };
+            let omitted = reason.is_some();
+            let bytes = if let Some(reason) = reason {
+                summarize_patch(root, merge_base, head, &paths, reason)?
             } else {
                 patch
             };
@@ -242,27 +194,48 @@ fn measure_patches(
         .collect()
 }
 
-/// Read object sizes in bulk without opening file contents or interpreting paths as revisions.
-fn blob_sizes(root: &Path, revision: &str) -> Result<BTreeMap<Vec<u8>, usize>, String> {
-    let tree = read(root, &["ls-tree", "-r", "-l", "-z", revision])?;
-    let mut sizes = BTreeMap::new();
-    for entry in tree
-        .split(|&byte| byte == 0)
-        .filter(|entry| !entry.is_empty())
-    {
-        let separator = entry
-            .iter()
-            .position(|&byte| byte == b'\t')
-            .ok_or("invalid Git tree")?;
-        let metadata = std::str::from_utf8(&entry[..separator]).map_err(|_| "invalid Git tree")?;
+/// Render an omitted patch's paths and the corresponding object sizes from each side.
+fn summarize_patch(
+    root: &Path,
+    base: &str,
+    head: &str,
+    paths: &[String],
+    reason: &str,
+) -> Result<Vec<u8>, String> {
+    let old_path = &paths[0];
+    let new_path = paths.last().expect("diff entry has a path");
+    let describe =
+        |size: Option<usize>| size.map_or_else(|| "absent".into(), |size| format!("{size} bytes"));
+    let old = describe(blob_size(root, base, old_path)?);
+    let new = describe(blob_size(root, head, new_path)?);
+    let entry = if old_path == new_path {
+        format!("{new_path} ({new}, formerly {old})")
+    } else {
+        format!("{old_path} ({old}) -> {new_path} ({new})")
+    };
+    Ok(format!("{entry}: diff omitted ({reason}).\n").into_bytes())
+}
+
+/// Look up one literal path's size without walking unrelated tree entries.
+fn blob_size(root: &Path, revision: &str, path: &str) -> Result<Option<usize>, String> {
+    let tree = read(
+        root,
+        &["ls-tree", "-l", "-z", "--full-tree", revision, "--", path],
+    )?;
+    let tree = std::str::from_utf8(&tree).map_err(|_| "invalid Git tree")?;
+    for entry in tree.split('\0').filter(|entry| !entry.is_empty()) {
+        let (metadata, name) = entry.split_once('\t').ok_or("invalid Git tree")?;
+        if name != path {
+            continue;
+        }
         let mut fields = metadata.split_ascii_whitespace();
         if fields.nth(1) == Some("blob") {
-            let size = fields
+            return fields
                 .nth(1)
                 .and_then(|size| size.parse().ok())
-                .ok_or("invalid Git blob size")?;
-            sizes.insert(entry[separator + 1..].to_vec(), size);
+                .map(Some)
+                .ok_or_else(|| "invalid Git blob size".into());
         }
     }
-    Ok(sizes)
+    Ok(None)
 }

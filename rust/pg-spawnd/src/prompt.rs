@@ -17,6 +17,7 @@ pub(crate) use pg_worker_core::review_split::{
 pub(crate) enum InlineDiffError {
     MissingDiffRef,
     InvalidDiffRef,
+    BinaryPatch,
     TooLarge,
     Oversized(String),
     Git,
@@ -27,6 +28,7 @@ impl std::fmt::Display for InlineDiffError {
         match self {
             Self::MissingDiffRef => f.write_str("missing diff_ref"),
             Self::InvalidDiffRef => f.write_str("invalid diff_ref"),
+            Self::BinaryPatch => f.write_str("binary patch requires repository tools"),
             Self::TooLarge => {
                 f.write_str("inline_diff_failed: prompt_too_large: diff exceeds byte limit")
             }
@@ -223,13 +225,15 @@ fn prepare_transport(
     }
     match prepare_review_with_group(&review_args, leg, launch, &repos, mode == "on", group) {
         Ok(()) => Ok(None),
-        Err(e @ (InlineDiffError::TooLarge | InlineDiffError::Oversized(_))) => {
-            Err(crate::errors::ToolError::Refused {
-                kind: crate::errors::RefusalKind::Spawn,
-                message: e.to_string(),
-                legs: vec![],
-            })
-        }
+        Err(
+            e @ (InlineDiffError::TooLarge
+            | InlineDiffError::Oversized(_)
+            | InlineDiffError::BinaryPatch),
+        ) => Err(crate::errors::ToolError::Refused {
+            kind: crate::errors::RefusalKind::Spawn,
+            message: e.to_string(),
+            legs: vec![],
+        }),
         Err(e) => Err(crate::errors::ToolError::Internal(e.to_string())),
     }
 }

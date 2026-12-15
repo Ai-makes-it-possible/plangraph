@@ -740,7 +740,8 @@ fn split_executor_admission_waits_for_a_contended_leg_lock() {
     let error = admit(state.path(), plan(&[HYDROGEN], 1, 2.0), &mut ports)
         .err()
         .expect("held admission lock must time out");
+    assert!(is_queue_refusal(&error));
     let message = error.into_error_data().message;
-    assert!(message.starts_with("seat_admission_busy:"), "{message}");
+    assert!(message.starts_with("seat_queue_timeout:"), "{message}");
     assert!((ports.now() - 1002.0).abs() < 0.000_001);
 }

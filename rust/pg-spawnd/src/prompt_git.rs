@@ -17,6 +17,7 @@ fn diff_command(
     ensure_diff_commits(repo, diff)?;
     let mut cmd = workspace_resolver::git_command(Path::new(&repo.root));
     cmd.args([
+        "--no-replace-objects",
         "--literal-pathspecs",
         "-c",
         "core.hooksPath=",
@@ -61,14 +62,13 @@ pub(crate) fn has_diff(repo: &RepoEntry, diff: &DiffRef) -> Result<bool, InlineD
     }
 }
 
-/// Read a raw diff for the Git transport's byte-exact regression tests.
-#[cfg(test)]
+/// Read the complete patch within the byte cap, applying any literal paths to Git.
 pub(crate) fn read_diff(
     repo: &RepoEntry,
     diff: &DiffRef,
     cap: usize,
 ) -> Result<Vec<u8>, InlineDiffError> {
-    let mut cmd = diff_command(repo, diff, &["--binary"])?;
+    let mut cmd = diff_command(repo, diff, &["--no-color", "--binary"])?;
     collect_diff(
         cmd.spawn().map_err(|_| InlineDiffError::Git)?,
         cap,
@@ -76,27 +76,18 @@ pub(crate) fn read_diff(
     )
 }
 
-/// Render bounded review evidence from the registry root, with file summaries for omitted patches.
+/// Render a complete inline patch or refuse evidence that requires repository tools.
 pub(crate) fn read_inline_diff(
     repo: &RepoEntry,
     diff: &DiffRef,
     cap: usize,
 ) -> Result<Vec<u8>, InlineDiffError> {
-    ensure_diff_commits(repo, diff)?;
-    let files = pg_worker_core::review_split::measure_inline_patches(
-        Path::new(&repo.root),
-        &diff.base_sha,
-        &diff.head_sha,
-        diff.paths.as_deref(),
-        cap,
-    )
-    .map_err(|_| InlineDiffError::Git)?;
-    let mut bytes = Vec::new();
-    for file in files {
-        if bytes.len() + file.bytes.len() > cap {
-            return Err(InlineDiffError::TooLarge);
-        }
-        bytes.extend(file.bytes);
+    let bytes = read_diff(repo, diff, cap)?;
+    if bytes
+        .split(|&byte| byte == b'\n')
+        .any(|line| line == b"GIT binary patch")
+    {
+        return Err(InlineDiffError::BinaryPatch);
     }
     Ok(bytes)
 }

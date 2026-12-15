@@ -152,7 +152,8 @@ impl LaunchAdapter {
     pub(crate) fn from_env() -> Self {
         Self::from_lookup(&|key| std::env::var_os(key))
     }
-    fn from_lookup(lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Self {
+    /// Resolve the adapter commands from the supplied environment lookup.
+    pub(crate) fn from_lookup(lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Self {
         Self(
             lookup("PG_SPAWND_LAUNCH_CMD").filter(|s| !s.is_empty()),
             lookup("PG_SPAWND_PYTHON")
