@@ -145,3 +145,130 @@ fn inline_only_leg_review_keeps_the_repo_checkout() {
     assert!(rows[0]["review_workspace"].is_null(), "{rows:?}");
     assert!(rows[0]["cwd"].is_string(), "{rows:?}");
 }
+
+#[test]
+fn seat_review_of_local_diff_uses_the_existing_checkout_without_origin() {
+    let (tmp, work, _bare, base) = init_repo_with_origin();
+    git(&work, &["remote", "remove", "origin"]);
+    fs::write(work.join("change.rs"), "pub fn change() {}\n").unwrap();
+    git(&work, &["add", "change.rs"]);
+    git(
+        &work,
+        &["commit", "-m", "local change\n\nWriter: gemini run-1"],
+    );
+    let head = git(&work, &["rev-parse", "HEAD"]);
+    let state = tmp.path().join("state");
+    let log = tmp.path().join("spawner.jsonl");
+    let mock = write_mock_spawner(tmp.path(), &state, &log, "split_pair");
+    let output = Command::new(plangraph_bin())
+        .current_dir(&work)
+        .args([
+            "review",
+            "--base",
+            &base,
+            "--head",
+            &head,
+            "--seats",
+            "--dry-run",
+        ])
+        .arg("--state")
+        .arg(&state)
+        .env("PLANGRAPH_SPAWNER_CMD", &mock)
+        .env("PYTHONPATH", repo_root().join("src"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let logged = fs::read_to_string(log).unwrap();
+    let seat = logged
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|row| row["verb"] == "spawn")
+        .expect("seat dispatched");
+    assert_eq!(seat["cwd"].as_str(), work.to_str());
+    assert_eq!(seat["diff_ref"]["head"], head);
+    assert_eq!(seat["seats_requested"], true);
+}
+
+#[test]
+fn writer_run_seats_pin_the_recorded_head_in_the_same_object_store() {
+    let (tmp, work, _bare, base) = init_repo_with_origin();
+    fs::write(work.join("change.rs"), "pub fn change() {}\n").unwrap();
+    git(&work, &["add", "change.rs"]);
+    git(
+        &work,
+        &["commit", "-m", "writer change\n\nWriter: gemini run-1"],
+    );
+    let head = git(&work, &["rev-parse", "HEAD"]);
+
+    let state = tmp.path().join("state");
+    let run = "run-writerfixture";
+    let run_dir = state.join("runs").join(run);
+    fs::create_dir_all(&run_dir).unwrap();
+    fs::write(
+        run_dir.join("record.json"),
+        serde_json::json!({
+            "run_id": run, "role": "implement", "cwd": work,
+            "base_sha": base, "final_head": head
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let common = git(
+        &work,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    );
+    let log = tmp.path().join("spawner.jsonl");
+    let mock = write_mock_spawner(tmp.path(), &state, &log, "split_pair");
+    for moved in [false, true] {
+        if moved {
+            git(
+                &work,
+                &["commit", "--allow-empty", "-m", "advance writer checkout"],
+            );
+        }
+        let output = Command::new(plangraph_bin())
+            .current_dir(tmp.path())
+            .args(["review", "--run", run, "--dry-run", "--no-fetch", "--state"])
+            .arg(&state)
+            .env("PLANGRAPH_SPAWNER_CMD", &mock)
+            .env("PYTHONPATH", repo_root().join("src"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let logged = fs::read_to_string(&log).unwrap();
+        let seat = logged
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .rfind(|row| row["verb"] == "spawn")
+            .expect("seat dispatched");
+        assert_eq!(seat["diff_ref"]["head"], head);
+        assert_eq!(seat["seats_requested"], true);
+        let cwd = seat["cwd"].as_str().expect("explicit checkout");
+        if moved {
+            assert_ne!(Some(cwd), work.to_str());
+            assert!(std::path::Path::new(cwd).starts_with(&common));
+            assert!(
+                !std::path::Path::new(cwd).exists(),
+                "finished seat checkout retained"
+            );
+            assert_eq!(
+                git(&work, &["worktree", "list", "--porcelain"])
+                    .lines()
+                    .filter(|line| line.starts_with("worktree "))
+                    .count(),
+                1
+            );
+        } else {
+            assert_eq!(Some(cwd), work.to_str());
+        }
+    }
+}

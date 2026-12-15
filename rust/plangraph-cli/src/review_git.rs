@@ -1,6 +1,7 @@
 //! Git freshness, writer-family trailer extraction, and per-file diff helpers for `plangraph review`.
 use crate::base_fresh::{check_ref, python_command};
 use pg_worker_core::review_split::valid_diff_path;
+use pg_worker_core::run::record::RunRecord;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,6 +12,7 @@ pub struct ResolvedRange {
     pub git_common_dir: PathBuf,
     pub base_sha: String,
     pub head_sha: String,
+    pub local_seats: bool,
 }
 
 fn git_stdout(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
@@ -46,12 +48,50 @@ fn resolve_commit(repo: &Path, rev: &str) -> Result<String, String> {
     git_text(repo, &["rev-parse", "--verify", &spec])
 }
 
-/// Resolve repo paths, verify D-5661 freshness against `origin`, and ensure a non-empty diff.
+pub(super) fn writer_run_range(
+    state: &Path,
+    id: &str,
+) -> Result<(PathBuf, String, String), String> {
+    let record = RunRecord::read(state, id).map_err(|error| format!("writer run {id}: {error}"))?;
+    let value = |key| record.get(key).and_then(serde_json::Value::as_str);
+    if value("run_id") != Some(id) || value("role") != Some("implement") {
+        return Err("review --run requires a local implementation run".into());
+    }
+    let repo = value("cwd")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or("writer run has no absolute checkout path")?;
+    let commit = |key| {
+        value(key)
+            .filter(|sha| pg_worker_core::lane_delete::valid_sha(sha))
+            .map(str::to_owned)
+            .ok_or_else(|| format!("writer run has no recorded {key}"))
+    };
+    Ok((repo, commit("base_sha")?, commit("final_head")?))
+}
+
+pub(super) fn checkout_is_current(range: &ResolvedRange) -> Result<bool, String> {
+    if resolve_commit(&range.repo_root, "HEAD")? != range.head_sha {
+        return Ok(false);
+    }
+    if !git_text(
+        &range.repo_root,
+        &["status", "--porcelain", "--untracked-files=no"],
+    )?
+    .is_empty()
+    {
+        return Err("local review requires a clean tracked checkout at the recorded head".into());
+    }
+    Ok(true)
+}
+
+/// Resolve the exact diff and check D-5661 freshness for reviews backed by origin.
 pub fn resolve_and_check_fresh(
     repo: &Path,
     base: &str,
     head: &str,
     fetch_origin: bool,
+    allow_local_seats: bool,
 ) -> Result<ResolvedRange, String> {
     let top = git_text(repo, &["rev-parse", "--show-toplevel"])?;
     let repo_root = PathBuf::from(&top)
@@ -70,14 +110,16 @@ pub fn resolve_and_check_fresh(
     let head_sha = resolve_commit(repo, head)?;
     let base_sha = resolve_commit(repo, base)?;
 
-    // The one D-5661 gate (plangraph.spawner.base_fresh) decides; it refuses when no origin ref resolves.
-    check_ref(
-        &repo_root.to_string_lossy(),
-        &head_sha,
-        fetch_origin,
-        Some(&repo_root),
-    )
-    .map_err(|reason| format!("refused: {reason}"))?;
+    let local_seats = allow_local_seats && git_text(&repo_root, &["remote"])?.is_empty();
+    if !local_seats {
+        check_ref(
+            &repo_root.to_string_lossy(),
+            &head_sha,
+            fetch_origin,
+            Some(&repo_root),
+        )
+        .map_err(|reason| format!("refused: {reason}"))?;
+    }
 
     let changed = changed_names(repo, &base_sha, &head_sha)?;
     if changed.iter().all(|&b| b == 0) {
@@ -93,6 +135,7 @@ pub fn resolve_and_check_fresh(
         git_common_dir,
         base_sha,
         head_sha,
+        local_seats,
     })
 }
 

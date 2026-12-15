@@ -3,7 +3,8 @@
 use crate::atomic;
 use crate::base_fresh::python_command;
 use crate::review_git::{
-    measure_diff_files, resolve_and_check_fresh, writer_groups, ResolvedRange, WriterGroup,
+    checkout_is_current, measure_diff_files, resolve_and_check_fresh, writer_groups,
+    writer_run_range, ResolvedRange, WriterGroup,
 };
 use pg_worker_core::review_split::{
     group_banner, plan_groups_from_measured, SeatVerdict, TestGaming,
@@ -42,6 +43,7 @@ pub struct ReviewArgs {
     pub no_fetch: bool,
     pub dry_run: bool,
     pub seats: bool,
+    pub writer_checkout: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -66,7 +68,7 @@ pub struct SeatOutcome {
 
 /// Show review routing and attended handoff options.
 pub fn usage() -> &'static str {
-    "usage: plangraph review --repo <path> --head <sha> [--base origin/main] [--item <key>]... [--exclude-family FAMILY]... [--focus <file>] [--approval <path>] [--state <path>] [--wait <secs>] [--no-fetch] [--dry-run] [--seats]\n       plangraph review --report [--state <path>] [--head <sha>]\n       plangraph review publish-seat --state <path> --run-id <id> --head <sha> --out <path>\n       plangraph review collect-fix --manifest <path> --out <path>"
+    "usage: plangraph review (--repo <path> --head <sha> [--base origin/main] | --run <writer-run>) [--item <key>]... [--exclude-family FAMILY]... [--focus <file>] [--approval <path>] [--state <path>] [--wait <secs>] [--no-fetch] [--dry-run] [--seats]\n       plangraph review --report [--state <path>] [--head <sha>]\n       plangraph review publish-seat --state <path> --run-id <id> --head <sha> --out <path>\n       plangraph review collect-fix --manifest <path> --out <path>"
 }
 
 /// Parse review options. Item-bound reviews must produce the required GO seats.
@@ -76,7 +78,8 @@ pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
     }
     let mut repo: Option<PathBuf> = None;
     let mut head: Option<String> = None;
-    let mut base = "origin/main".to_owned();
+    let mut base = None;
+    let mut run = None;
     let mut items: Vec<String> = Vec::new();
     let mut excluded_families = Vec::new();
     let mut focus: Option<PathBuf> = None;
@@ -99,7 +102,8 @@ pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
         match flag {
             "--repo" => repo = Some(PathBuf::from(next_val(&mut i, flag)?)),
             "--head" => head = Some(next_val(&mut i, flag)?),
-            "--base" => base = next_val(&mut i, flag)?,
+            "--base" => base = Some(next_val(&mut i, flag)?),
+            "--run" => run = Some(next_val(&mut i, flag)?),
             "--item" => items.push(next_val(&mut i, flag)?),
             "--exclude-family" => {
                 let family = next_val(&mut i, flag)?;
@@ -130,10 +134,22 @@ pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
         i += 1;
     }
 
-    let head = head.ok_or_else(|| format!("--head is required\n{}", usage()))?;
-    let repo = repo.unwrap_or_else(|| PathBuf::from("."));
     let items = part_items(items)?;
-    let seats = seats || !items.is_empty();
+    let (repo, base, head) = if let Some(id) = &run {
+        if repo.is_some() || base.is_some() || head.is_some() {
+            return Err("--run supplies the repository, base and head".into());
+        }
+        let state =
+            resolve_state_dir(state.as_deref()).ok_or("review state directory unavailable")?;
+        writer_run_range(&state, id)?
+    } else {
+        (
+            repo.unwrap_or_else(|| PathBuf::from(".")),
+            base.unwrap_or_else(|| "origin/main".into()),
+            head.ok_or_else(|| format!("--head is required\n{}", usage()))?,
+        )
+    };
+    let seats = seats || run.is_some() || !items.is_empty();
     Ok(Some(ReviewArgs {
         repo,
         head,
@@ -148,6 +164,7 @@ pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
         no_fetch,
         dry_run,
         seats,
+        writer_checkout: run.is_some(),
     }))
 }
 
@@ -618,7 +635,7 @@ fn review_group(
             if args.seats {
                 card["required_review_pair"] = json!(true);
             }
-            if !mandatory_inline {
+            if !mandatory_inline && !resolved.local_seats {
                 place_on_worker_host(&mut card);
             }
             let repo_root = &resolved.repo_root;
@@ -685,7 +702,7 @@ fn review_group(
                             fields.remove("review_workspace");
                             fields.remove("repository_review_required");
                         }
-                    } else {
+                    } else if !resolved.local_seats {
                         place_on_worker_host(&mut replacement_card);
                     }
                     let mut replacement = spawn(&replacement_card, Some(id))?;
@@ -719,7 +736,34 @@ fn review_group(
 }
 
 pub fn execute(args: &ReviewArgs) -> Result<i32, String> {
-    let resolved = resolve_and_check_fresh(&args.repo, &args.base, &args.head, !args.no_fetch)?;
+    let mut resolved = resolve_and_check_fresh(
+        &args.repo,
+        &args.base,
+        &args.head,
+        !args.no_fetch,
+        args.seats && args.items.is_empty(),
+    )?;
+    resolved.local_seats |= args.writer_checkout;
+    if !resolved.local_seats || checkout_is_current(&resolved)? {
+        return execute_range(args, &resolved);
+    }
+    let checkout =
+        pg_worker_core::worktree::Detached::add(&resolved.repo_root, &resolved.head_sha, "review")
+            .map_err(|error| format!("could not prepare the review head: {error}"))?;
+    resolved.repo_root = checkout.path().to_path_buf();
+    let result = execute_range(args, &resolved);
+    // A failed group can still have a sibling seat running against this checkout.
+    if args.dry_run || matches!(result, Ok(0)) {
+        checkout
+            .remove_in(args.state.as_deref())
+            .map_err(|error| format!("could not remove review checkout: {error}"))?;
+    } else {
+        checkout.retain();
+    }
+    result
+}
+
+fn execute_range(args: &ReviewArgs, resolved: &ResolvedRange) -> Result<i32, String> {
     let groups = writer_groups(&resolved.repo_root, &resolved.base_sha, &resolved.head_sha)?;
     let families: Vec<String> = groups
         .iter()
@@ -763,7 +807,7 @@ pub fn execute(args: &ReviewArgs) -> Result<i32, String> {
             args.wait_s,
             args.dry_run,
         )?;
-        return crate::review_join::write_approval(args, &resolved, &families, &group);
+        return crate::review_join::write_approval(args, resolved, &families, &group);
     }
 
     let tmp = tempfile::tempdir().map_err(|e| format!("tempdir failed: {e}"))?;
@@ -775,7 +819,7 @@ pub fn execute(args: &ReviewArgs) -> Result<i32, String> {
     if groups.len() == 1 {
         outcomes = review_group(
             args,
-            &resolved,
+            resolved,
             state_dir.as_deref(),
             tmp.path(),
             focus_text.as_deref(),
@@ -789,7 +833,7 @@ pub fn execute(args: &ReviewArgs) -> Result<i32, String> {
             fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
             outcomes.extend(review_group(
                 args,
-                &resolved,
+                resolved,
                 state_dir.as_deref(),
                 &dir,
                 focus_text.as_deref(),

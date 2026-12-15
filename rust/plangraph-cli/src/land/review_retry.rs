@@ -164,6 +164,7 @@ pub(super) fn run(
                 no_fetch: false,
                 dry_run: false,
                 seats: true,
+                writer_checkout: false,
             })
         },
         |args| review::execute(&args),
