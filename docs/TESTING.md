@@ -102,9 +102,8 @@ priority to policy checks, changed tests and direct consumers. A changed package
 initializer selects local tests that explicitly import the package or a changed
 export. Local selection stops at re-export boundaries. The selector reports
 additional files deferred to CI. Workflow-only changes select CI regression
-tests in local preflight and the affected PR tier. The full suite runs on train PRs
-into main unless a verified dispatch already covers them. The merge queue and main
-push reuse a green full attempt for the same Git tree or run the full suite on a miss.
+tests in local preflight and the affected PR tier. The full suite runs on GitHub
+merge groups and manual dispatches. Main pushes run the fast gates.
 Outside file-only local preflight, conftest/shared helpers, config, and deleted or unmapped files can
 select the full suite. AST cannot establish arbitrary runtime, plugin, or filesystem dependencies.
 Request full verification when changing behavior with those dependencies.

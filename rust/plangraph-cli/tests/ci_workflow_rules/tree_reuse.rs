@@ -1,21 +1,18 @@
-//! Drive the workflow's selector and gate using a fixture for the GitHub API.
+//! Drive the CI event policy through the workflow's actual selector and gate.
+use super::{steps, workflow};
 use std::process::Command;
 
-/// Reuse links identify a successful attempt, while a cache miss selects every suite.
+/// Train labels and branch names cannot promote a PR to the merge queue's full tier.
 #[test]
 fn exact_tree_reuse_or_full_ci() {
-    let workflow = super::workflow();
-    let select = &workflow["jobs"]["select"];
-    let step = |id| {
-        super::steps(select)
-            .into_iter()
-            .find(|step| step["id"] == id)
-            .unwrap_or_else(|| panic!("missing selector step {id}"))
-    };
-    let lookup = step("tree-proof")["run"].as_str().unwrap();
-    let selector = step("sel")["run"].as_str().unwrap();
-    let gate = &workflow["jobs"]["ci-gate"];
-    let gate_step = super::steps(gate)
+    let workflow = workflow();
+    let selector = steps(&workflow["jobs"]["select"])
+        .into_iter()
+        .find(|step| step["id"] == "sel")
+        .unwrap()["run"]
+        .as_str()
+        .unwrap();
+    let gate = steps(&workflow["jobs"]["ci-gate"])
         .into_iter()
         .find(|step| step["name"] == "Gate")
         .unwrap()["run"]
@@ -23,143 +20,117 @@ fn exact_tree_reuse_or_full_ci() {
         .unwrap();
     let fixture = tempfile::tempdir().unwrap();
     let output = fixture.path().join("output");
-    let summary = fixture.path().join("summary");
-    let tree = "a".repeat(40);
-    let other_tree = "b".repeat(40);
-    let api = r#"
-        git() {
-          case "$2" in
-            "$GITHUB_SHA^{tree}") echo "$FIXTURE_TREE" ;;
-            "$GITHUB_SHA:.github/workflows/tests.yml") echo target-workflow ;;
-            "$SOURCE_HEAD:.github/workflows/tests.yml")
-              if [[ "$FIXTURE_STATE" == wrong-workflow ]]; then
-                echo different-workflow
-              else
-                echo target-workflow
-              fi ;;
-            *) return 1 ;;
-          esac
-        }
-        timeout() { shift; "$@"; }
-        gh() {
+    let script = r#"
+        python3() {
           case "$*" in
-            'api -X GET repos/fixture/repo/actions/artifacts '*)
-              if [[ "$FIXTURE_STATE" == unavailable ]]; then return 1; fi
-              if [[ "$*" == *"name=ci-full-tree-$MATCH_TREE"* ]]; then printf '18\n17\n'; fi ;;
-            'api repos/fixture/repo/actions/runs/17 '*)
-              if [[ "$FIXTURE_STATE" != red ]]; then printf '2\t%s\n' "$SOURCE_HEAD"; fi ;;
-            'api repos/fixture/repo/actions/runs/17/attempts/2/jobs?per_page=100 '*)
-              if [[ "$FIXTURE_STATE" != no-current-proof && "$*" == *"Publish full CI tree $MATCH_TREE"* ]]; then
-                echo true
-              fi ;;
-            *) return 1 ;;
+            'tools/ci_select.py select --affected --base base --head head --event pull_request')
+              printf '%s\n' full=false affected=true pytest=true >> "$GITHUB_OUTPUT" ;;
+            'tools/ci_select.py select')
+              printf '%s\n' full=true pytest=true pytest-postgres=true rust=true rust-worker=true rust-spike=true browser=true >> "$GITHUB_OUTPUT" ;;
+            "tools/ci_select.py gate --needs fixture --event $EVENT")
+              echo gate=checked >> "$GITHUB_OUTPUT"
+              return "$GATE_STATUS" ;;
+            *) return 22 ;;
           esac
         }
     "#;
-    for (event, tested_tree, state, reuse) in [
-        ("merge_group", &tree, "green", true),
-        ("push", &tree, "green", true),
-        ("merge_group", &other_tree, "green", false),
-        ("push", &other_tree, "green", false),
-        ("push", &tree, "red", false),
-        ("push", &tree, "no-current-proof", false),
-        ("push", &tree, "wrong-workflow", false),
-        ("merge_group", &tree, "unavailable", false),
+    for (event, action, full, pytest) in [
+        ("pull_request", "opened", false, true),
+        ("pull_request", "labeled", false, true),
+        ("pull_request", "synchronize", false, true),
+        ("merge_group", "checks_requested", true, true),
+        ("workflow_dispatch", "", true, true),
+        ("push", "", false, false),
     ] {
-        let selection = selector.replace("${{ github.event_name }}", event);
-        let script = format!(
-            "{api}\n({lookup}\n)\nTREE_REUSE=$(sed -n 's/^run=//p' \"$GITHUB_OUTPUT\")\n({selection}\n)\n\
-             if [[ -n $TREE_REUSE ]]; then TREE_RUN=$TREE_REUSE SELECT_RESULT=success; {gate_step}\nfi"
-        );
+        let (base, expected_base) = if event == "workflow_dispatch" {
+            ("", "origin/main")
+        } else {
+            ("base", "base")
+        };
         std::fs::write(&output, "").unwrap();
         let result = Command::new("bash")
-            .args(["-euo", "pipefail", "-c", &script])
-            .current_dir(super::root())
-            .env("FIXTURE_TREE", tested_tree)
-            .env("MATCH_TREE", &tree)
-            .env("SOURCE_HEAD", "c".repeat(40))
-            .env("FIXTURE_STATE", state)
+            .args([
+                "-euo",
+                "pipefail",
+                "-c",
+                &format!(
+                    "{script}\n({selector}\n)\nSELECT_FULL=$(sed -n 's/^full=//p' \"$GITHUB_OUTPUT\")\n{gate}"
+                ),
+            ])
+            .env("EVENT", event)
+            .env("BASE_SHA", base)
+            .env("HEAD_SHA", "head")
             .env("GITHUB_OUTPUT", &output)
-            .env("GITHUB_STEP_SUMMARY", &summary)
-            .env("GITHUB_SERVER_URL", "https://example.invalid")
-            .env("GITHUB_REPOSITORY", "fixture/repo")
-            .env("GITHUB_REPOSITORY_ID", "1")
-            .env("GITHUB_RUN_ID", "18")
-            .env("GITHUB_SHA", format!("candidate-{event}"))
-            .env("BASE_SHA", "base")
+            .env("PR_BASE_REF", "main")
+            .env("PR_HEAD_REF", "land/train-fixture")
+            .env("PR_LABELS", r#"["ci-full"]"#)
+            .env("PR_ACTION", action)
+            .env("NEEDS_JSON", "fixture")
+            .env("GATE_STATUS", "0")
             .output()
             .unwrap();
         assert!(
             result.status.success(),
-            "{}",
+            "{event}: {}",
             String::from_utf8_lossy(&result.stderr)
         );
-        let selected = std::fs::read_to_string(&output).unwrap();
-        assert_eq!(
-            selected.lines().any(|line| line == "run=17/attempts/2"),
-            reuse
-        );
-        if reuse {
-            let link = std::fs::read_to_string(&summary).unwrap();
-            assert!(link.contains("/fixture/repo/actions/runs/17/attempts/2"));
-            std::fs::remove_file(&summary).unwrap();
-        } else {
-            assert!(!summary.exists());
-        }
-        for suite in [
-            "full",
-            "pytest",
-            "pytest-postgres",
-            "rust",
-            "rust-worker",
-            "rust-spike",
-            "browser",
+        let outputs = std::fs::read_to_string(&output).unwrap();
+        for expected in [
+            format!("full={full}"),
+            format!("pytest={pytest}"),
+            format!("base={expected_base}"),
+            "gate=checked".into(),
         ] {
             assert!(
-                selected
-                    .lines()
-                    .any(|line| line == format!("{suite}={}", !reuse)),
-                "{suite}: {selected}"
+                outputs.lines().any(|line| line == expected),
+                "{event}: {outputs}"
             );
+        }
+        if event == "push" {
+            for suite in [
+                "pytest-postgres",
+                "rust",
+                "rust-worker",
+                "rust-spike",
+                "browser",
+            ] {
+                assert!(outputs.lines().any(|line| line == format!("{suite}=false")));
+            }
         }
     }
 }
 
-/// Measure the checkout only for an eligible full run and require its event commit.
+/// The gate refuses a successful job rollup when its tier disagrees with the hosting event.
 #[test]
 fn only_eligible_checkouts_record_a_tested_tree() {
-    let workflow = super::workflow();
-    let gate = &workflow["jobs"]["ci-gate"];
-    let record_step = super::steps(gate)
+    let workflow = workflow();
+    let gate = steps(&workflow["jobs"]["ci-gate"])
         .into_iter()
-        .find(|step| step["id"] == "tested-tree")
+        .find(|step| step["name"] == "Gate")
+        .unwrap()["run"]
+        .as_str()
         .unwrap();
-    let record = record_step["run"].as_str().unwrap();
-    let script = format!(
-        "git() {{ if [[ $2 == HEAD ]]; then echo checkout; else echo example-tree; fi; }}\n{record}"
-    );
-    for (eligible, event_head, expected_exit, expected_tree) in [
-        ("false", "checkout", true, false),
-        ("true", "wrong-commit", false, false),
-        ("true", "checkout", true, true),
+    for (event, full, gate_status, succeeds) in [
+        ("pull_request", "true", "0", false),
+        ("merge_group", "false", "0", false),
+        ("workflow_dispatch", "false", "0", false),
+        ("push", "true", "0", false),
+        ("merge_group", "true", "1", false),
+        ("merge_group", "true", "0", true),
     ] {
-        let fixture = tempfile::tempdir().unwrap();
-        let output = fixture.path().join("output");
         let result = Command::new("bash")
-            .args(["-euo", "pipefail", "-c", &script])
-            .env("PUBLISH_ELIGIBLE", eligible)
-            .env("GITHUB_SHA", event_head)
-            .env("RUNNER_TEMP", fixture.path())
-            .env("GITHUB_OUTPUT", &output)
+            .args([
+                "-euo",
+                "pipefail",
+                "-c",
+                &format!("python3() {{ return $GATE_STATUS; }}\n{gate}"),
+            ])
+            .env("EVENT", event)
+            .env("SELECT_FULL", full)
+            .env("NEEDS_JSON", "fixture")
+            .env("GATE_STATUS", gate_status)
             .output()
             .unwrap();
-        assert_eq!(result.status.success(), expected_exit);
-        assert_eq!(output.exists(), expected_tree);
-        if expected_tree {
-            assert_eq!(
-                std::fs::read_to_string(&output).unwrap(),
-                "tree=example-tree\n"
-            );
-        }
+        assert_eq!(result.status.success(), succeeds, "{event} full={full}");
     }
 }

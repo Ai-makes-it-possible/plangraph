@@ -245,6 +245,7 @@ write. The keeper commands come from `--keeper-router` / `--keeper-l1` or `PG_LA
 
 `merge_batch.py push` labels a new train PR into main `ci-full` through the REST labels endpoint
 when it opens it (`gh pr edit --add-label` fails on repositories with classic project cards).
+GitHub's merge queue selects the automatic full run through its `merge_group` event.
 The batch commands use the installed `plangraph` on PATH for Keeper and rollout commands, with
 `PLANGRAPH_BIN` as a fallback. A push can record the branch and PR when the journal CLI is
 unavailable and prints a warning. Keeper-backed settlement still requires the journal.
@@ -374,11 +375,10 @@ whose files do not ship in a deployed unit or binary. When `PG_LANDING_HOSTS` or
 `PG_LAND_DEPLOY_HOSTS` is unset, host registry lookup falls back to the site config's
 `paths.hosts` (`~/.config/plangraph/hosts.json` by default).
 
-The tests workflow groups events by pull request and head. A completed full
-`ci-gate` records its result against the exact PR merge commit, and a subsequent
-label event reflects that result. Applying `ci-full` to an affected-only merge
-candidate makes it eligible for a full run. A PR marked `land-part` keeps the
-affected selection.
+The tests workflow groups events by pull request and head. The PR's `ci-gate`
+reports affected checks for queue admission. The merge group receives a separate
+`ci-gate` for the full suite before GitHub lands it. A manual workflow dispatch
+can still run the full suite on demand.
 
 ### Train closing
 

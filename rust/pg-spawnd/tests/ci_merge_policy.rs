@@ -143,29 +143,24 @@ assert ci.gate(needs) == ['rust-windows: skipped'], ci.gate(needs)
     assert!(browser.contains("if: needs.select.outputs.browser == 'true'"));
     let selection = jobs.split_once("\n  scrub:").unwrap().0;
     for input in [
-        "PR_BASE_REF",
-        "PR_HEAD_REF",
-        "PR_LABELS",
-        "--event",
-        "--base-ref",
-        "--head-ref",
-        "--labels",
+        "merge_group|workflow_dispatch)",
+        "pull_request)",
+        "push)",
+        "select --affected --base",
         "steps.sel.outputs.browser",
         "steps.sel.outputs.full",
     ] {
         assert!(selection.contains(input), "missing {input}");
     }
     assert!(!selection.contains("PR_DRAFT"));
-    // Only a train push or a trusted full dispatch selects the full tier; no step forces `--full`.
-    assert_eq!(selection.matches("--full").count(), 0);
-    for input in ["--event", "--base-ref", "--head-ref", "--labels"] {
+    for input in [
+        "merge_group:true|workflow_dispatch:true|pull_request:false|push:false",
+        "tools/ci_select.py gate --needs",
+        "Verify computed GO on an affected PR",
+    ] {
         assert!(gate.contains(input), "ci-gate missing {input}");
     }
     full_tier::assert_selector_consumers(&workflow);
-    assert!(gate.contains("- name: Post ci-full evidence"));
-    assert!(gate.contains(
-        "success() && github.event_name == 'pull_request' && needs.select.outputs.full == 'true'"
-    ));
     assert!(workflow.contains("types: [opened, synchronize, reopened, edited, labeled]"));
     assert!(!workflow.contains("ready_for_review"));
 }

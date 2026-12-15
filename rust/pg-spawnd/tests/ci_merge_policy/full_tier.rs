@@ -50,8 +50,6 @@ pub(super) fn assert_selector_consumers(workflow: &str) {
     });
     let expected = BTreeMap::from([
         "helper/if",
-        "new-code-lang/steps/actions/cache/restore@v4/if",
-        "new-code-lang/steps/Require MIGRATION on a keeper schema rise/if",
         "pytest/strategy/matrix/include",
         "pytest/steps/Check nonempty selection/with/command",
         "pytest/steps/Fleet projection helper/with/shared",
@@ -62,6 +60,7 @@ pub(super) fn assert_selector_consumers(workflow: &str) {
         "pytest-postgres/steps/Fleet projection helper/with/shared",
         "pytest-postgres/steps/pytest (affected_tests.py run, contract suite + keeper storage tests on Postgres)/with/command",
         "pytest-postgres/steps/Upload Postgres per-test durations/if",
+        "readme-clean/if",
         "rust-test/steps/Report Rust tests nearing their timeout/if",
         "rust-test/steps/Upload Rust timeout advisories/if",
     ].map(|path| (path.to_owned(), 1)));

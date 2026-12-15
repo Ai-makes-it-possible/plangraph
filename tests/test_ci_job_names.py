@@ -313,9 +313,6 @@ def test_opened_and_labelled_checks_each_accept_the_other_completed_order():
     assert _render(concurrency["group"], action="opened") == _render(concurrency["group"], action="labeled")
     assert not _value(concurrency["cancel-in-progress"], action="opened")
     assert not _value(concurrency["cancel-in-progress"], action="labeled")
-    script = next(step["run"] for step in JOBS["select"]["steps"] if step.get("id") == "sel")
-    assert '[ "${PR_ACTION:-}" = opened ]' in script
-    assert '[ "${PR_ACTION:-}" = labeled ]' in script
 
 
 def test_a_push_to_the_same_pull_request_cancels_the_older_head_run():
