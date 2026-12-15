@@ -213,6 +213,7 @@ jobs:
       - name: Commit trailers (base-pinned checker)
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
         env:
+          PLANGRAPH_KEEPER_KEYS: ${{ vars.PLANGRAPH_KEEPER_KEYS }}
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -233,6 +234,9 @@ jobs:
           fi
           git show "$BASE:tools/ci_commit_gate.py" > "$RUNNER_TEMP/ci_commit_gate_base.py"
           python3 "$RUNNER_TEMP/ci_commit_gate_base.py" check --base "$BASE" --head "$HEAD" --exempt tools/ci_commit_exempt.txt
+          if [ -n "$PLANGRAPH_KEEPER_KEYS" ]; then
+            cargo run --quiet --locked --manifest-path rust/Cargo.toml -p pg-policy -- --known-plan-item-keys "$BASE" "$HEAD"
+          fi
       # The migration rule builds with the dependency cache of the default branch (restore only).
       - uses: actions/cache/restore@v4
         if: ${{ github.event_name == 'pull_request' && needs.select.outputs.full == 'true' }}
