@@ -33,6 +33,14 @@ pub(crate) struct LaunchSpec {
 fn internal(message: &str) -> ToolError {
     ToolError::Internal(message.into())
 }
+/// Classify launch refusals that do not make the request parameters invalid.
+fn spawn_refused(message: &str) -> ToolError {
+    ToolError::Refused {
+        kind: RefusalKind::Spawn,
+        message: message.to_owned(),
+        legs: vec![],
+    }
+}
 fn invalid() -> ToolError {
     internal("launch adapter returned an invalid launch spec")
 }
@@ -81,18 +89,13 @@ pub(crate) fn with_head_writers(request: &Value, repos: &RepoMap) -> Result<Valu
     }
     // The Python adapter cannot resolve a registered ref, so an unresolved one must not launch
     // without the head writer's exclusion. The malformed value is never echoed.
-    let refuse = |message: &str| ToolError::Refused {
-        kind: crate::errors::RefusalKind::Spawn,
-        message: message.to_owned(),
-        legs: vec![],
-    };
     let diff = serde_json::from_value::<pg_worker_core::workspace::DiffRef>(reference.clone())
         .map_err(|_| crate::placement::parameter("invalid registered-repository diff_ref"))?;
     let repo = repos
         .get(&diff.repo_id)
-        .ok_or_else(|| refuse("unknown registered repository in diff_ref"))?;
+        .ok_or_else(|| spawn_refused("unknown registered repository in diff_ref"))?;
     let writers = crate::prompt_git::head_writers(repo, &diff)
-        .map_err(|_| refuse("cannot read the Writer trailer of the registered head"))?;
+        .map_err(|_| spawn_refused("cannot read the Writer trailer of the registered head"))?;
     add_writers(&mut request, writers);
     Ok(request)
 }
@@ -111,8 +114,8 @@ fn add_writers(request: &mut Value, writers: Vec<String>) {
     request["writer_families"] = Value::Array(families);
 }
 
-/// Tell the Python adapter that Rust owns inline rendering after resolving local head writers.
-fn defer_legacy_inline(request: &mut Value) -> Result<(), ToolError> {
+/// Tell launch adapters that Rust owns inline rendering after resolving local head writers.
+fn defer_inline_rendering(request: &mut Value) -> Result<(), ToolError> {
     let reference = &request["card"]["diff_ref"];
     if reference.get("repo_id").is_some() {
         return Ok(());
@@ -128,10 +131,8 @@ fn defer_legacy_inline(request: &mut Value) -> Result<(), ToolError> {
         .ok_or_else(|| crate::placement::parameter("missing pinned local review head"))?;
     let writers =
         crate::prompt_git::local_head_writers(repo, head, Instant::now() + Duration::from_secs(10))
-            .map_err(|_| {
-                crate::placement::parameter("cannot read the Writer trailer of the local head")
-            })?;
-    // The legacy adapter defers payload rendering for registered-shaped cards. This
+            .map_err(|_| spawn_refused("cannot read the Writer trailer of the local head"))?;
+    // Registered-shaped cards tell the adapter to defer payload rendering. This
     // transport marker stays inside its request and never participates in Rust routing.
     request["card"]["diff_ref"] = serde_json::json!({"repo_id":"review-part"});
     add_writers(request, writers);
@@ -172,8 +173,8 @@ impl LaunchAdapter {
         let defer_inline = request
             .as_object_mut()
             .and_then(|object| object.remove("defer_inline_diff"));
-        if self.0.is_none() && defer_inline == Some(Value::Bool(true)) {
-            defer_legacy_inline(&mut request)?;
+        if defer_inline == Some(Value::Bool(true)) {
+            defer_inline_rendering(&mut request)?;
         }
         let bytes = serde_json::to_vec(&request).map_err(|_| invalid())?;
         let mut cmd = if let Some(program) = &self.0 {

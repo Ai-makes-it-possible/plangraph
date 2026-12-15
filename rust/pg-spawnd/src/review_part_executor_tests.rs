@@ -48,7 +48,6 @@ fn split_executor_dry_run_uses_valid_cards_and_returns_full_preview_records() {
     .as_object()
     .unwrap()
     .clone();
-    let interpreter = work.path().join("legacy-adapter");
     let spec =
         json!({"argv":["/bin/true"],"cwd":checkout,"env":{},"stdin":"review","prompt":"review"});
     std::fs::create_dir_all(&state).unwrap();
@@ -57,12 +56,15 @@ fn split_executor_dry_run_uses_valid_cards_and_returns_full_preview_records() {
         serde_json::to_vec(&spec).unwrap(),
     )
     .unwrap();
+    let interpreter = work.path().join("launch-adapter");
     pg_worker_core::executable_test_support::write_private_executable(
         &interpreter,
-        "#!/bin/sh\ncat > \"$4/request.json\"\ncat \"$4/fixture-launch.json\"\n",
+        "#!/bin/sh\ncd \"$(dirname \"$0\")/state\" || exit 1\ncat > request.json\ncat fixture-launch.json\n",
     );
-    let adapter = crate::launch::LaunchAdapter::from_lookup(&|key| {
-        (key == "PG_SPAWND_PYTHON").then(|| interpreter.as_os_str().to_owned())
+    let [legacy, custom] = ["PG_SPAWND_PYTHON", "PG_SPAWND_LAUNCH_CMD"].map(|setting| {
+        crate::launch::LaunchAdapter::from_lookup(&|key| {
+            (key == setting).then(|| interpreter.as_os_str().to_owned())
+        })
     });
     let mut launched = 0;
     let mut launch = |state: &Path, request: &Value| {
@@ -79,15 +81,22 @@ fn split_executor_dry_run_uses_valid_cards_and_returns_full_preview_records() {
             );
         }
         launched += 1;
-        let spec = adapter.request(state, request, std::time::Duration::from_secs(5))?;
-        let forwarded: Value =
-            serde_json::from_slice(&std::fs::read(state.join("request.json")).unwrap()).unwrap();
-        assert_eq!(
-            forwarded["card"]["diff_ref"],
-            json!({"repo_id":"review-part"})
-        );
-        assert_eq!(forwarded["writer_families"], json!(["fixture-writer"]));
-        assert!(forwarded.get("defer_inline_diff").is_none());
+        let prepare =
+            |adapter: &crate::launch::LaunchAdapter| -> Result<_, crate::errors::ToolError> {
+                let spec = adapter.request(state, request, std::time::Duration::from_secs(5))?;
+                let forwarded: Value =
+                    serde_json::from_slice(&std::fs::read(state.join("request.json")).unwrap())
+                        .unwrap();
+                assert_eq!(
+                    forwarded["card"]["diff_ref"],
+                    json!({"repo_id":"review-part"})
+                );
+                assert_eq!(forwarded["writer_families"], json!(["fixture-writer"]));
+                assert!(forwarded.get("defer_inline_diff").is_none());
+                Ok(spec)
+            };
+        let spec = prepare(&legacy)?;
+        prepare(&custom)?;
         Ok(spec)
     };
     for _ in 0..2 {
@@ -111,6 +120,43 @@ fn split_executor_dry_run_uses_valid_cards_and_returns_full_preview_records() {
         assert_eq!(result["seats"][2]["review_group"]["paths"], json!([]));
     }
     assert_eq!(launched, 3);
+}
+
+/// A pinned head that Git cannot read can be retried, while a malformed head is refused.
+#[cfg(unix)]
+#[test]
+fn split_executor_local_writer_read_failure_can_retry() {
+    let work = tempfile::tempdir().unwrap();
+    assert!(pg_worker_core::git_test_support::command(work.path())
+        .args(["init", "-q"])
+        .status()
+        .unwrap()
+        .success());
+    let adapter = crate::launch::LaunchAdapter::from_lookup(&|_| None);
+    for (head, message, parameter_refused) in [
+        (
+            "0".repeat(40),
+            "cannot read the Writer trailer of the local head",
+            false,
+        ),
+        ("malformed".into(), "missing pinned local review head", true),
+    ] {
+        let request = json!({
+            "role": "review",
+            "defer_inline_diff": true,
+            "card": {"diff_ref": {"repo": work.path(), "head": head}}
+        });
+        let error = adapter
+            .request(work.path(), &request, std::time::Duration::from_secs(5))
+            .err()
+            .expect("unreadable head must stop before adapter launch")
+            .into_error_data();
+        assert_eq!(error.message, message);
+        assert_eq!(
+            error.code == rmcp::model::ErrorCode::INVALID_PARAMS,
+            parameter_refused
+        );
+    }
 }
 
 /// A deterministic refusal is recorded once per part, even when dispatch resumes.

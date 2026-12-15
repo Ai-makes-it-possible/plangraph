@@ -254,6 +254,32 @@ fn review_parts_summarize_binary_rename_once() {
     );
 }
 
+/// Use the old blob from the same merge base that supplies the patch's old side.
+#[test]
+fn review_parts_summarize_binary_from_the_merge_base_on_diverged_branches() {
+    let (repo, git) = git_fixture();
+    let blob = repo.path().join("blob.bin");
+    std::fs::write(&blob, [0; 8]).unwrap();
+    git(&["add", "blob.bin"]);
+    git(&["commit", "-qm", "common ancestor"]);
+    let common = git(&["rev-parse", "HEAD"]);
+    std::fs::write(&blob, [0; 16]).unwrap();
+    git(&["commit", "-qam", "base-only change"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    git(&["checkout", "--detach", &common]);
+    std::fs::write(&blob, [0; 32]).unwrap();
+    git(&["commit", "-qam", "head-only change"]);
+    let head = git(&["rev-parse", "HEAD"]);
+
+    let files = measure_review_patches(repo.path(), &base, &head, None).unwrap();
+    assert_eq!(files.len(), 1);
+    assert!(files[0].omitted);
+    assert_eq!(
+        files[0].bytes,
+        b"blob.bin (32 bytes, formerly 8 bytes): diff omitted (binary).\n"
+    );
+}
+
 /// A stable unrelated tree entry must not be resolved to measure one changed file.
 #[test]
 fn review_parts_ignore_unrelated_blob_sizes() {

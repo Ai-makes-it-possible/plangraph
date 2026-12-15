@@ -708,7 +708,7 @@ fn rename_old_path_is_in_a_group_like_the_spawner_lists_it() {
 }
 
 #[test]
-fn binary_file_is_measured_as_the_inlined_base85_patch() {
+fn dry_run_defers_binary_evidence_to_split_review() {
     let (tmp, work, _bare, base) = init_repo_with_origin();
     git(&work, &["checkout", "-b", "feat"]);
     let bytes: Vec<u8> = (0..2000u32)
