@@ -61,6 +61,7 @@ fn terminal_writer_appends_ledger_with_log_tokens_once() {
     .unwrap();
     let record = json!({"run_id":"run-fixture", "host":"fixture", "started":0,
         "ended":120, "status":"failed", "exit_code":6, "resumes":1,
+        "parent_session":"fixture-orchestrator",
         "item_key":"plangraph:FIXTURE", "run_kind":"native-codex", "role":"implement",
         "requested_model": WRITER_MODEL, "plan":{"effort":{"level":"L2","reason":"size_bucket"}}});
     let mut running = record.clone();
@@ -75,6 +76,7 @@ fn terminal_writer_appends_ledger_with_log_tokens_once() {
     assert_eq!(row["host"], "fixture");
     assert_eq!(row["model"], WRITER_MODEL);
     assert_eq!(row["effort"], WRITER_EFFORT);
+    assert_eq!(row["parent_session"], "fixture-orchestrator");
     let args = model_args(&host.effort);
     assert_eq!(args[1], row["model"].as_str().unwrap());
     assert!(args[3].ends_with(row["effort"].as_str().unwrap()));
@@ -349,6 +351,7 @@ fn native_weak_review_exits_as_missing_verdict_without_running_gates() {
     assert!(record["review"].is_null());
 }
 
+/// Verify the default and the supported explicit efforts at admission.
 #[test]
 fn writer_effort_is_medium_unless_a_decision_names_a_higher_one() {
     assert_eq!(WRITER_MODEL, "gpt-6.2-sol");
@@ -361,14 +364,17 @@ fn writer_effort_is_medium_unless_a_decision_names_a_higher_one() {
         writer_effort(&json!({"effort":"xhigh","effort_decision":"D-6397"})).unwrap(),
         "xhigh"
     );
-    for card in [
-        json!({"effort":"high"}),
-        json!({"effort":"high","effort_decision":"because"}),
-        json!({"effort":"high","effort_decision":"D-"}),
-    ] {
-        assert!(writer_effort(&card)
-            .unwrap_err()
-            .starts_with("effort_needs_decision"));
+    let dir = tempfile::tempdir().unwrap();
+    let (mut host, _, _) = super::sandbox_tests::fixture_host(&dir);
+    for effort in ["medium", "high", "xhigh", "max"] {
+        let card = json!({"effort":effort});
+        check_launch_card(&card).unwrap();
+        host.effort = writer_effort(&card).unwrap();
+        let command = host
+            .writer_command("codex", None, &dir.path().join("run"))
+            .unwrap();
+        let setting = format!("model_reasoning_effort={effort}");
+        assert!(command.get_args().any(|arg| arg == setting.as_str()));
     }
     assert!(writer_effort(&json!({"effort":"low"}))
         .unwrap_err()
@@ -687,7 +693,7 @@ print(json.dumps({'run_id': 'run-rv1', 'status': 'completed', 'host': 'fixture-w
 #[test]
 fn card_refusals_exit_five_before_codex_starts() {
     for (card, reason) in [
-        (json!({"effort":"high"}), "effort_needs_decision"),
+        (json!({"effort":10}), "effort_invalid"),
         (json!({"effort":"low"}), "effort_invalid"),
         (json!({"push_ref":"main"}), "push_ref must name refs/heads/"),
     ] {

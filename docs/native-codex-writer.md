@@ -47,8 +47,8 @@ collection.
 
 The Rust worker fetches the pushed base into a per-run ref, refuses ancestry
 behind fetched origin/main, and creates a detached worktree in the
-run state directory under `runs/<run-id>/worktree`, outside the repository. It runs gpt-6.2-sol (lead writer leg, operator D-6397) at medium
-reasoning with the brief on stdin. Before the first turn, and again after a
+run state directory under `runs/<run-id>/worktree`, outside the repository. It runs gpt-6.2-sol with the brief on stdin. The effort defaults to medium (D-6397).
+Before the first turn, and again after a
 relaunch onto a refreshed base, it runs `pg-ctx nav-build --commit <base> --default` in the
 worktree so plain `pg-ctx nav <key>` uses that index. It saves `nav_index`
 (`index_identity`, `index_commit`, `index`) in the
@@ -58,10 +58,7 @@ turn and records `nav_index.unavailable`. On older installations whose usage
 output omits `--default`, the worker retries `pg-ctx nav-build --commit <base>`
 and records `nav_index.warning`. Use the recorded commit and identity with
 `pg-ctx nav --commit <base> --index <identity> <key>` on those installations.
-A card may name `effort` `high` or `xhigh` only
-together with `effort_decision: "D-<n>"`; any other effort refuses with
-`effort_invalid` or `effort_needs_decision` before Codex starts, and the manifest
-and ledger row record the effort used. The worker leases a private Cargo target
+The worker leases a private Cargo target
 for the run. Before every writer turn it ensures that directory exists on the
 host, then uses it as both the Cargo target and build directory in the sandbox.
 Owned fast checks reuse the target. Pool cleanup and disk hygiene protect the
@@ -259,7 +256,7 @@ Run records retain host, pushed base ref and resolved SHA, worktree, session ID,
 final head, resume count, fast-check result, every review round, the last review
 path/text/verdict/run ID, pushed ref and exit code. Exits are 0 accepted, 3 review
 changes at the round stop, 4 no verdict, 5 base or card refusal (stale or unpushed base, `effort_invalid`,
-`effort_needs_decision`, a `push_ref` outside `refs/heads/`), 6 writer failure,
+`effort_not_allowed`, a `push_ref` outside `refs/heads/`), 6 writer failure,
 7 final gate failure, 8 start disk refusal. Worktrees and logs remain for recovery.
 Exit 9 reports `result: BLOCKED` when writer relaunches are exhausted or their
 disk/base preparation fails. Exit 11 reports `result: QUOTA` when a turn hits the Codex
@@ -390,6 +387,20 @@ Route listings never show `native-codex`: it is a card `run_kind` that spawn sen
 (`src/plangraph/spawner/cli.py`); native dry runs are refused (`src/plangraph/spawner/overflow.py`).
 Check routing with a review dry run from a fresh `python3 -m plangraph.spawner.cli` process.
 Make the first native-codex run after a move a small canary; check its run record for the exit code and review path before real writers use the spawner.
+
+## Native writer effort
+
+The orchestrator sets the card's `effort` to `medium`, `high`, `xhigh`, or `max`
+for gpt-6.2-sol. Omit the field to use `medium`. The spawner reads each native
+writer model's `supported` list from `models` in
+`configuration/native_writer_efforts.json`, embedded when the spawner is built.
+
+To limit a model, add an `allowed_efforts` list drawn from its supported efforts.
+An omitted list allows every supported effort. An empty list refuses every effort. To keep
+admitting cards that omit `effort`, include `medium` in the list. The spawner
+reports the allowed values when it refuses an effort outside a configured list.
+The run record and throughput ledger carry the selected `effort` and the
+orchestrator's `parent_session` when supplied.
 
 ## Writer statistics ledger
 
