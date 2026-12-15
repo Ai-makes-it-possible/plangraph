@@ -74,6 +74,7 @@ pub mod git;
 mod go_collect;
 mod go_collect_cli;
 mod go_document;
+mod go_publish;
 mod go_statement;
 pub use go_statement::run_cli as go_statement_cli;
 #[cfg(test)]
@@ -122,6 +123,7 @@ pub mod split;
 mod split_tests;
 mod tick;
 mod tick_forge;
+mod tick_recovery;
 pub mod timeline;
 #[cfg(test)]
 mod timeline_tests;

@@ -16,6 +16,7 @@ const MAX_ANSWER_BYTES: u64 = 1024 * 1024;
 pub struct AcceptGate {
     dir: PathBuf,
     single_seat: SingleSeats,
+    writer_checks_only: BTreeMap<String, (String, String)>,
 }
 
 impl AcceptGate {
@@ -24,6 +25,7 @@ impl AcceptGate {
         Self {
             dir,
             single_seat: SingleSeats::exact(single_seat, "override"),
+            writer_checks_only: BTreeMap::new(),
         }
     }
 
@@ -34,6 +36,7 @@ impl AcceptGate {
             None => Ok(Self {
                 dir,
                 single_seat: SingleSeats::configured()?,
+                writer_checks_only: BTreeMap::new(),
             }),
         }
     }
@@ -41,6 +44,34 @@ impl AcceptGate {
     /// Identify the effective acceptance rule independently of the answer directory.
     pub(crate) fn policy_key(&self) -> String {
         format!("{REQUIRED_LEGS:?} {}", self.single_seat.key())
+    }
+
+    /// Admit exact writer receipts from the local launcher records after an empty review route.
+    pub(super) fn with_native_batches(
+        mut self,
+        batches: &super::own_replay::NativeBatches,
+    ) -> Self {
+        self.writer_checks_only = batches
+            .accepted
+            .iter()
+            .filter_map(|(head, batch)| {
+                batch.checked_at?;
+                Some((head.clone(), (batch.writer.clone()?, batch.base.clone())))
+            })
+            .collect();
+        self
+    }
+
+    /// Check the writer, source range and head stored together by landing intake.
+    fn checks_only(&self, part: &PartIn) -> bool {
+        self.writer_checks_only
+            .get(&part.head)
+            .is_some_and(|(writer, base)| {
+                part.receipt.head == part.head
+                    && &part.receipt.run_id == writer
+                    && part.receipt.writer_run_id.as_ref() == Some(writer)
+                    && part.own_base.as_ref() == Some(base)
+            })
     }
 }
 
@@ -283,10 +314,20 @@ pub(super) struct Admission {
 
 /// List each counted ACCEPT and the entry that admitted it, or name the unverified part and run.
 pub(super) fn require(gate: &AcceptGate, parts: &[PartIn]) -> Result<Vec<Admission>, String> {
-    let owners = all_answers(&gate.dir)?;
+    let owners = part_answers(gate, parts)?;
     let accepted = unique(&owners);
     let mut lines = Vec::new();
     for part in parts {
+        if gate.checks_only(part) {
+            lines.push(Admission {
+                line: format!(
+                    "accept #{} head {} from writer {} checks",
+                    part.pr, part.head, part.receipt.run_id
+                ),
+                rule: "writer-checks-only".into(),
+            });
+            continue;
+        }
         let found = accepted
             .get(part.receipt.run_id.as_str())
             .filter(|(_, answer)| answer.head == part.head);
@@ -325,22 +366,33 @@ pub(super) fn require(gate: &AcceptGate, parts: &[PartIn]) -> Result<Vec<Admissi
     Ok(lines)
 }
 
+/// Open the answer directory only when some part needs a review answer.
+fn part_answers(gate: &AcceptGate, parts: &[PartIn]) -> Result<Owners, String> {
+    if !parts.is_empty() && parts.iter().all(|part| gate.checks_only(part)) {
+        Ok(Owners::new())
+    } else {
+        all_answers(&gate.dir)
+    }
+}
+
 /// Retain only parts tied to a counted answer at the original writer head.
 pub(super) fn counted_parts(
     gate: &AcceptGate,
     parts: &[PartIn],
 ) -> Result<std::collections::BTreeSet<u64>, String> {
-    let owners = all_answers(&gate.dir)?;
+    let owners = part_answers(gate, parts)?;
     let accepted = unique(&owners);
     Ok(parts
         .iter()
         .filter(|part| {
-            accepted
-                .get(part.receipt.run_id.as_str())
-                .is_some_and(|(_, answer)| {
-                    answer.head == part.head
-                        && counting_rule(gate, &accepted, &part.receipt.run_id, answer).is_some()
-                })
+            gate.checks_only(part)
+                || accepted
+                    .get(part.receipt.run_id.as_str())
+                    .is_some_and(|(_, answer)| {
+                        answer.head == part.head
+                            && counting_rule(gate, &accepted, &part.receipt.run_id, answer)
+                                .is_some()
+                    })
         })
         .map(|part| part.pr)
         .collect())

@@ -26,10 +26,14 @@ main tip in that same step. Main then needs a full green run for the new tip
 before another freeze. The test permutations exercise arrivals, publication,
 consumption, a new run attempt and main going red in every order.
 
-The crate is a dependency-free workspace member so affected Rust checks run
-the model and its fixtures. The GO row is an in-memory value. Publishing or
+The crate is a workspace member so affected Rust checks run the model and its
+fixtures. The GO row is an in-memory value. Publishing or
 consuming a live GO, the separate human authorization, actual timestamps and
 rollout wiring are outside this model.
+
+The [selection dynamics model](dynamics.md) exercises the scheduling actors
+with deferral, overlapping paths, retry groups, and speculative candidates.
+Its saved replay compares policies over trains 9 to 16.
 
 ## B2 and B6 handoff fixtures
 

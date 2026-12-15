@@ -340,18 +340,28 @@ print(json.dumps([outcome, calls]))
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        String::from_utf8(output.stdout).unwrap()
+        (
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
     };
-    let first = step();
-    assert!(first.starts_with(r#"["deferred""#), "{first}");
+    let (first, first_error) = step();
+    assert!(
+        first.starts_with(r#"["deferred""#),
+        "{first}: {first_error}"
+    );
+    assert!(
+        first_error.contains("pre-push: refused delete of refs/heads/lane/landed"),
+        "{first_error}"
+    );
     assert_eq!(f.heads(), ["landed"], "a refused delete leaves the ref");
     // The operator marks the App's remote; the retry carries the same frozen pair.
     lane_support::git(
         &f.work,
         &["config", "remote.origin.plangraph-lane-delete", "app"],
     );
-    let second = step();
-    assert!(second.starts_with(r#"["done""#), "{second}");
+    let (second, second_error) = step();
+    assert!(second.starts_with(r#"["done""#), "{second}: {second_error}");
     assert!(f.heads().is_empty());
     let frozen = format!("refs/heads/lane/landed:{sha}");
     assert!(

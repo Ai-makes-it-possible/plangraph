@@ -107,6 +107,7 @@ rust/plangraph-cli/src/deploy_manifest/claude_hooks.rs -> deploy/systemd/README.
 rust/plangraph-cli/tests/host_sync_release/refresh_main.rs -> deploy/systemd/README.md
 rust/plangraph-cli/src/land/finish_close.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/finish_trailer_tests.rs -> docs/landing-train.md
+rust/pg-spawnd/src/writer_control.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/accept*.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/combine.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/cut*.rs -> docs/landing-train.md
@@ -149,10 +150,16 @@ rust/plangraph-cli/src/ci_watch/keeper/incident.rs -> CONTRIBUTING.md
 rust/plangraph-cli/tests/lessons/keeper_fixture.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/host_sync_release/fleet.rs -> docs/KEEPER.md
 rust/plangraph-cli/src/land/parallel.rs -> docs/landing-train.md
+rust/pg-train-model/src/dynamics/** -> rust/pg-train-model/dynamics.md
+rust/pg-train-model/tests/dynamics* -> rust/pg-train-model/dynamics.md
 rust/plangraph-cli/src/land/push.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/remerge.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/tick.rs -> docs/landing-train.md
+rust/plangraph-cli/src/land/tick_plan.rs -> docs/landing-train.md
+rust/plangraph-cli/src/land/tick_push.rs -> docs/landing-train.md
+rust/plangraph-cli/src/land/tick_recovery.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/tick_forge.rs -> docs/landing-train.md
+rust/plangraph-cli/src/land/tick_forge_api.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/tick_tests.rs -> docs/landing-train.md
 deploy/systemd/pg-land-train-tick.service -> docs/landing-train.md
 deploy/systemd/pg-fleet-lifecycle.service -> docs/SESSION-LIFECYCLE.md
@@ -250,6 +257,8 @@ rust/plangraph-cli/src/site/host_run/script.rs -> docs/site-config.md
 rust/plangraph-cli/tests/site_host_run/e2e.rs -> docs/site-config.md
 rust/plangraph-cli/src/land/ci_full.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/go_collect*.rs -> docs/landing-train.md
+rust/plangraph-cli/src/land/go_publish.rs -> docs/landing-train.md
+rust/plangraph-cli/src/land/go_publish_tests.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/go_document.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/go_statement.rs -> docs/landing-train.md
 rust/plangraph-cli/tests/go_verifier_entrypoint.rs -> docs/landing-train.md

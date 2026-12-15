@@ -90,6 +90,43 @@ fn native_batches_require_exact_passing_writer_checks() {
     );
 }
 
+/// An empty review route only admits the writer's exact checked head, even without an answers directory.
+#[test]
+fn check_only_admission_binds_the_writer_the_head_and_the_range() {
+    let fixture = Fixture::new();
+    let home = fixture.data.path();
+    let base = &fixture.main.tip;
+    let head = "a".repeat(40);
+    let writer = home.join(".local/state/plangraph/hosts/fixture/runs/run-exactwriter");
+    std::fs::create_dir_all(&writer).unwrap();
+    let mut record = json!({
+        "run_id": "run-exactwriter", "run_kind": "native-codex", "repo": fixture.fx.path(),
+        "admitted_base_sha": base, "final_head": head,
+        "review_status": "deferred_to_batch_seat", "review_causes": [{"reason":"limited"}],
+        "writer_checks_only": {"head": head, "accepted_at": 100},
+        "fast_checks": {"head": head, "status":"failed"},
+    });
+    let save = |record: &Value| {
+        std::fs::write(writer.join("record.json"), record.to_string()).unwrap();
+        crate::land::own_replay::native_batches(home, fixture.fx.path()).unwrap()
+    };
+    let batches = save(&record);
+    let mut part = crate::land::build_tests::part(1, &head, None);
+    assert!(batches.is_native(std::iter::once(&part)));
+    assert!(!batches.bind_part(&mut part));
+    record["fast_checks"]["status"] = json!("passed");
+    let batches = save(&record);
+    assert!(batches.bind_part(&mut part));
+    let gate =
+        accept::AcceptGate::new(home.join("absent-answers"), "").with_native_batches(&batches);
+    assert_eq!(
+        accept::require(&gate, &[part.clone()]).unwrap()[0].rule,
+        "writer-checks-only"
+    );
+    part.own_base = Some("b".repeat(40));
+    assert!(accept::require(&gate, &[part]).is_err());
+}
+
 /// A red train leaves its writer and exact failed head parked across driver invocations.
 #[test]
 fn red_part_stays_parked_after_source_train_leaves_the_request() {

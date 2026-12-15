@@ -8,20 +8,27 @@ use crate::ci_watch::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// Omit a part and its stack when the available evidence identifies one owner for every failure.
+type AttributedSelection = (BTreeSet<u64>, Vec<PartIn>);
+
+/// Omit each implicated stack when the available evidence identifies one owner per failure.
 pub(super) fn attribute(
     repo: &Path,
     manifest: &Manifest,
     tests: &BTreeSet<String>,
     part_failures: &BTreeMap<String, BTreeSet<u64>>,
-) -> Result<Option<(u64, Vec<PartIn>)>, String> {
+) -> Result<Option<AttributedSelection>, String> {
     let owners = build::part_path_owners(repo, manifest)?;
-    let mut matched = None;
+    let mut matched = BTreeSet::new();
     for test in tests {
-        let file_owner = test
-            .split("::")
-            .next()
-            .filter(|path| path.ends_with(".py"))
+        let pytest_path = test.split("::").next().filter(|path| path.ends_with(".py"));
+        let rust_path = crate::ci_watch::train_reds::rust_case(test).and_then(|case| {
+            let ("--test", target) = case.target? else {
+                return None;
+            };
+            Some(format!("rust/{}/tests/{target}.rs", case.package))
+        });
+        let file_owner = pytest_path
+            .or(rust_path.as_deref())
             .and_then(|path| owners.get(path.as_bytes()))
             .and_then(|candidates| match candidates.as_slice() {
                 [pr] => Some(*pr),
@@ -33,25 +40,25 @@ pub(super) fn attribute(
             return Ok(None);
         }
         let pr = *candidates.first().expect("a unique candidate");
-        if matched.replace(pr).is_some_and(|previous| previous != pr) {
+        if !manifest.parts.iter().any(|part| part.pr == pr) {
             return Ok(None);
         }
+        matched.insert(pr);
     }
-    let Some(pr) = matched else {
+    if matched.is_empty() {
         return Ok(None);
-    };
+    }
     let parts = selection(manifest);
-    let dropped: BTreeSet<_> = split::with_descendants(&parts, pr)
+    let dropped: BTreeSet<_> = matched
         .into_iter()
+        .flat_map(|pr| split::with_descendants(&parts, pr))
         .map(|part| part.pr)
         .collect();
-    Ok(Some((
-        pr,
-        parts
-            .into_iter()
-            .filter(|part| !dropped.contains(&part.pr))
-            .collect(),
-    )))
+    let remaining = parts
+        .into_iter()
+        .filter(|part| !dropped.contains(&part.pr))
+        .collect();
+    Ok(Some((dropped, remaining)))
 }
 
 /// Project the frozen READY bindings of the included parts.
@@ -60,7 +67,7 @@ fn selection(manifest: &Manifest) -> Vec<PartIn> {
 }
 
 /// Read the exact attempt's failed jobs with the same test parser as CI Watch.
-fn attempt_tests(
+pub(super) fn attempt_tests(
     gh: &mut impl Github,
     manifest: &Manifest,
     run: u64,
@@ -91,7 +98,21 @@ fn attempt_tests(
         if log.contains("[log truncated") {
             return Ok(BTreeSet::new());
         }
-        tests.extend(logs::failures(&log).into_keys());
+        let named = logs::named_failures(&log);
+        if named.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let has_rust_targets = named
+            .iter()
+            .any(|test| crate::ci_watch::train_reds::rust_case(test).is_some());
+        tests.extend(named.into_iter().filter(|test| {
+            !has_rust_targets
+                || crate::ci_watch::train_reds::rust_case(test).is_some()
+                || test
+                    .split("::")
+                    .next()
+                    .is_some_and(|path| path.ends_with(".py"))
+        }));
     }
     Ok(tests)
 }
@@ -146,14 +167,19 @@ pub(super) fn run(home: &Path, flags: &BTreeMap<String, String>) -> Result<Vec<S
         .map(|part| (part.pr, part.head.as_str()))
         .collect();
     let part_failures = open_heads::part_failure_owners(home, &gh.repo, &heads)?;
-    let Some((pr, remaining)) = attribute(repo, &manifest, &tests, &part_failures)? else {
+    let Some((dropped, remaining)) = attribute(repo, &manifest, &tests, &part_failures)? else {
         return Ok(vec![format!(
             "{candidate}: missing unique test ownership in part CI evidence or frozen test-file diffs"
         )]);
     };
+    let dropped = dropped
+        .iter()
+        .map(|pr| format!("#{pr}"))
+        .collect::<Vec<_>>()
+        .join(", ");
     if remaining.is_empty() {
         return Ok(vec![format!(
-            "{candidate}: part #{pr}; no independent parts remain to rebuild"
+            "{candidate}: evicted {dropped}; no independent parts remain to rebuild"
         )]);
     }
     let parts_file = need("parts")?;
@@ -190,7 +216,7 @@ pub(super) fn run(home: &Path, flags: &BTreeMap<String, String>) -> Result<Vec<S
     file.persist_noclobber(path)
         .map_err(|error| format!("cannot publish rebuild parts file: {error}"))?;
     Ok(vec![
-        format!("{candidate}: failing test attributed to part #{pr}"),
+        format!("{candidate}: evicted {dropped} after failure attribution"),
         command.join(" "),
     ])
 }
@@ -294,13 +320,48 @@ mod tests {
             let tests = ids.iter().map(|id| id.to_string()).collect::<BTreeSet<_>>();
             attribute(fx.path(), &manifest, &tests, &BTreeMap::new()).unwrap()
         };
-        let (pr, rest) = attribute(&["test_root.py::test_a"]).unwrap();
-        assert_eq!(pr, 1);
+        let (dropped, rest) = attribute(&["test_root.py::test_a"]).unwrap();
+        assert_eq!(dropped, BTreeSet::from([1, 2]));
         assert_eq!(rest.iter().map(|part| part.pr).collect::<Vec<_>>(), [3]);
         assert_eq!(rest[0].own_base.as_deref(), Some(base.as_str()));
         assert!(attribute(&["test_unknown.py::test_a"]).is_none());
         assert!(attribute(&["test_shared.py::test_a"]).is_none());
-        assert!(attribute(&["test_root.py::test_a", "test_other.py::test_b"]).is_none());
+        let (dropped, remaining) =
+            attribute(&["test_root.py::test_a", "test_other.py::test_b"]).unwrap();
+        assert_eq!(dropped, BTreeSet::from([1, 2, 3]));
+        assert!(remaining.is_empty());
+    }
+
+    #[test]
+    fn red_train_can_isolate_two_independent_bad_batches() {
+        let fx = Fx::new();
+        let base = fx.base();
+        std::fs::create_dir_all(fx.path().join("rust/example/tests")).unwrap();
+        let parts = [
+            "test_left.py",
+            "rust/example/tests/right.rs",
+            "test_good.py",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, file)| part(index as u64 + 1, &fx.commit(&base, file, "pass\n"), None))
+        .collect();
+        let manifest = build::build(&fx.input(parts, "", None))
+            .unwrap()
+            .manifest
+            .unwrap();
+        let tests = BTreeSet::from([
+            "test_left.py::test_a".into(),
+            "example::right test_b".into(),
+        ]);
+        let (dropped, remaining) = attribute(fx.path(), &manifest, &tests, &BTreeMap::new())
+            .unwrap()
+            .unwrap();
+        assert_eq!(dropped, BTreeSet::from([1, 2]));
+        assert_eq!(
+            remaining.iter().map(|part| part.pr).collect::<Vec<_>>(),
+            [3]
+        );
     }
 
     #[test]
@@ -323,7 +384,7 @@ mod tests {
         let attribute_one =
             |test| attribute(fx.path(), &manifest, &BTreeSet::from([test]), &evidence).unwrap();
         let (owner, remaining) = attribute_one(unchanged).unwrap();
-        assert_eq!(owner, 1);
+        assert_eq!(owner, BTreeSet::from([1]));
         assert_eq!(
             remaining.iter().map(|part| part.pr).collect::<Vec<_>>(),
             [2]

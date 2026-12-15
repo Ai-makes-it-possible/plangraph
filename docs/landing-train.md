@@ -161,6 +161,20 @@ The Rust GO-row fixtures use the `plangraph` executable beside their Cargo test 
 For a local package-only test run, build it first with
 `cargo build -p plangraph-cli --bin plangraph` from `rust/`.
 
+### Publish a computed GO
+
+Run the installed `plangraph land-train go-publish` with the train's verify
+arguments, `--pr`, `--ci-run`, `--attempt`, `--data-repo`, `--accept-dir`,
+`--item` and `--review-run`. The publisher checks the frozen READY receipts,
+the open item keys, the accepted delta, and the exact full CI attempt from
+live sources. It prints the proposed row by default. With `--apply yes`, it
+publishes a row-only PR to the protected decisions branch, checks for evidence
+changes before merging the row, and confirms the exact row on decisions main.
+
+The row carries the repository, PR, effective base, head, tree, manifest
+digest, CI run and attempt. The verifier refuses a computed row when any of
+those bindings changes.
+
 Run `plangraph land-train go-collect` with the proof arguments from `land-train verify` and
 `--pr N --ci-run ID --attempt N --data-repo DIR --evidence-out FILE`. The repository comes from the
 train checkout's origin. The data checkout supplies the decisions log at its forge's current main
@@ -277,6 +291,11 @@ the proposed parts before creating its branch. Push repeats the check on the act
 pushing. The preflight lists unbound reviews, unmet item dependencies, a stale base and migration
 errors together. It names any `MIGRATION <version>` required in the GO row. The landing journal
 returns the keeper's reason and HTTP status on a refusal.
+
+Settlement reuses a cooperative writer-stop receipt for the merge SHA named
+in the receipt. When resuming against a different merge, the owner-local
+agent checks containment and the writer's current head before recording a
+new receipt.
 
 ## A red train
 
@@ -417,8 +436,10 @@ directory `out`, and carries the build's `grant_digest` and `snapshot_position`.
 uses those settings. Use absolute paths for scheduled invocations. Each READY row
 has `part` and `accepted_at` (epoch seconds from the registrar's acceptance).
 The train reader discovers native heads in the shared and host-scoped run directories
-under local Plangraph state. Native replay skips observed heads until both the counted
-review and passing writer checks match the exact head. The manifest retains both run IDs.
+under local Plangraph state. Native replay requires passing writer checks and a counted
+review for the exact head. The manifest retains both run IDs. When the launcher records
+an empty review route, an open lane PR can enter on the exact writer's passing checks.
+Its manifest names the `writer-checks-only` rule and carries the writer run ID.
 
 The tick checks main and closes a selection when three uncovered parts are ready
 or the oldest has waited an hour. It also combines multiple open trains even
@@ -437,10 +458,19 @@ publication journal. A retry recovers the published branch or PR at its exact
 head. If a source or main moves while publication is pending, the journal keeps
 the selection for the landing owner to diagnose.
 
-The landing owner can install the user units `pg-land-train-tick.service` and
-`pg-land-train-tick.timer`. Set `PG_LAND_TICK_REPO` and `PG_LAND_TICK_CONFIG` in
-`~/.config/plangraph/land-train-tick.env`. The timer checks each minute, and the
-JSON mode controls whether each tick reports or applies its plan.
+Host sync installs and enables `pg-land-train-tick.timer` on the keeper host.
+Set `PG_LAND_TICK_REPO` and `PG_LAND_TICK_CONFIG` in
+`~/.config/plangraph/land-train-tick.env`. The timer checks each minute when
+that file exists, and the JSON mode controls whether the tick reports or applies
+its plan.
+
+In apply mode the tick observes red Tests attempts on its exact open train
+heads. If each failed target has one owner, it parks the implicated batch heads
+and their dependent stacks. It replays the retained selection, runs the failed
+targets and the required push policy checks, then opens one replacement PR
+for full CI. The retired PR and the tick outcome identify the dropped batches
+and their Plan-Item keys. The saved replacement plan lets a restart resume
+publication at the same head.
 
 ### Drive observed parallel trains
 

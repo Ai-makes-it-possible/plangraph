@@ -1,0 +1,176 @@
+//! Recover an attributed Tests failure from a frozen, independently replayed train.
+use super::tick_forge::Pull;
+use super::train::{Manifest, PartIn};
+use super::{build, deploy_derive, failure_attribution, git, go_verify, train_pace::ParkedPart};
+use crate::ci_watch::github::{same_head_repository, Gh, Github};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+#[derive(Deserialize, Serialize)]
+pub(super) struct Recovery {
+    pub run: u64,
+    pub attempt: u64,
+    pub tests: BTreeSet<String>,
+    pub dropped: Vec<ParkedPart>,
+}
+
+/// Supplement registrar input with exact open parts accepted after an empty review route.
+pub(super) fn writer_checked_parts(
+    gh: &mut Gh,
+    batches: &BTreeMap<String, super::own_replay::NativeBatch>,
+) -> Result<Vec<super::tick::Accepted>, String> {
+    if !batches
+        .values()
+        .any(|batch| batch.checked_at.is_some() && batch.writer.is_some())
+    {
+        return Ok(Vec::new());
+    }
+    let rows = gh.pages("pulls?state=open&per_page=100", None)?;
+    Ok(rows
+        .iter()
+        .filter_map(|pull| {
+            if !same_head_repository(pull, &gh.repo)
+                || pull["state"] != "open"
+                || pull["head"]["ref"]
+                    .as_str()
+                    .is_none_or(|branch| !branch.starts_with("lane/"))
+            {
+                return None;
+            }
+            let pr = pull["number"].as_u64().filter(|n| *n > 0)?;
+            let head = pull["head"]["sha"].as_str()?;
+            let batch = batches.get(head)?;
+            let writer = batch.writer.as_ref()?;
+            Some(super::tick::Accepted {
+                accepted_at: batch.checked_at?,
+                part: PartIn {
+                    pr,
+                    head: head.to_owned(),
+                    parent: None,
+                    own_base: Some(batch.base.clone()),
+                    receipt: super::train::PartReceipt {
+                        head: head.to_owned(),
+                        run_id: writer.clone(),
+                        writer_run_id: Some(writer.clone()),
+                    },
+                },
+            })
+        })
+        .collect())
+}
+
+/// Read the latest Tests run for the current same-repository train branch and head.
+pub(super) fn latest(gh: &mut impl Github, pull: &Pull) -> Result<Option<Value>, String> {
+    let rows = gh.page(
+        &format!(
+            "actions/workflows/tests.yml/runs?head_sha={}&event=pull_request&per_page=100",
+            pull.head
+        ),
+        Some("workflow_runs"),
+    )?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| {
+            row["head_sha"] == pull.head
+                && row["head_branch"] == pull.branch
+                && row["event"] == go_verify::EVENT
+                && row["path"] == go_verify::WORKFLOW_PATH
+                && !row["display_title"]
+                    .as_str()
+                    .is_some_and(|title| title.starts_with("PR metadata check "))
+        })
+        .filter_map(|row| Some((row["id"].as_u64()?, row)))
+        .max_by_key(|(id, _)| *id)
+        .map(|(_, row)| row))
+}
+
+/// Bind failure evidence to the manifest and keep only uniquely implicated stacks.
+pub(super) fn recover(
+    gh: &mut impl Github,
+    repo: &Path,
+    home: &Path,
+    slug: &str,
+    manifest: &Manifest,
+    row: &Value,
+    protected: &[String],
+) -> Result<Option<(Recovery, Vec<PartIn>)>, String> {
+    if row["status"] != "completed" || row["conclusion"] != "failure" {
+        return Ok(None);
+    }
+    let run = row["id"]
+        .as_u64()
+        .filter(|id| *id > 0)
+        .ok_or("tick: missing run ID")?;
+    let attempt = row["run_attempt"]
+        .as_u64()
+        .filter(|id| *id > 0)
+        .ok_or("tick: missing run attempt")?;
+    let included = manifest.parts.iter().map(PartIn::from).collect::<Vec<_>>();
+    build::verify_manifest_with(repo, manifest, &included, &[], protected)?;
+    let tests = failure_attribution::attempt_tests(gh, manifest, run, attempt)?;
+    if tests.is_empty()
+        || !tests
+            .iter()
+            .all(|test| crate::ci_watch::train_reds::replayable(test))
+    {
+        return Ok(None);
+    }
+    // CI Watch owns the first failed-job rerun for a configured flake.
+    if attempt == 1 {
+        let flakes = crate::ci_watch::configured_flakes(repo)?;
+        if tests.iter().any(|test| flakes.contains_key(test)) {
+            return Ok(None);
+        }
+    }
+    let heads = manifest
+        .parts
+        .iter()
+        .map(|part| (part.pr, part.head.as_str()))
+        .collect();
+    let part_failures = crate::ci_watch::open_heads::part_failure_owners(home, slug, &heads)?;
+    let Some((drop, remaining)) =
+        failure_attribution::attribute(repo, manifest, &tests, &part_failures)?
+    else {
+        return Ok(None);
+    };
+    let mut dropped = Vec::new();
+    for part in manifest.parts.iter().filter(|part| drop.contains(&part.pr)) {
+        let base = part
+            .own_base
+            .as_deref()
+            .unwrap_or_else(|| build::part_base(repo, &manifest.base, part.parent.as_ref()));
+        let range = format!("{base}..{}", part.head);
+        let log = git::out(repo, &["log", "--no-merges", "--format=%B", &range])?;
+        let items = deploy_derive::trailers(&log, "Plan-Item")
+            .into_iter()
+            .collect();
+        dropped.push(ParkedPart {
+            pr: part.pr,
+            head: part.head.clone(),
+            train: manifest.train_sha.clone(),
+            writer_run: part.receipt.writer_run_id.clone(),
+            part_receipt: part.receipt.clone(),
+            tests: tests.clone(),
+            log: format!("Tests run {run} attempt {attempt}"),
+            items,
+        });
+    }
+    Ok(Some((
+        Recovery {
+            run,
+            attempt,
+            tests,
+            dropped,
+        },
+        remaining,
+    )))
+}
+
+/// Record each evicted batch and its declared items in the tick output.
+pub(super) fn report(source: &Pull, replacement: Option<&Pull>, recovery: &Recovery) -> String {
+    json!({"tick":"recovered_red","source":source,"replacement":replacement,
+        "run":recovery.run,"attempt":recovery.attempt,"evicted":recovery.dropped})
+    .to_string()
+}

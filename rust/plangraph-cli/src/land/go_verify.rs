@@ -99,6 +99,30 @@ pub struct Approval {
     /// The standalone `MIGRATION <version>` field of the GO statement, when it has one.
     #[serde(default)]
     pub migration: Option<u32>,
+    /// The base, tree, manifest and CI attempt identified by a computed row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computed: Option<Computed>,
+}
+
+/// Immutable candidate evidence named by a computed GO row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Computed {
+    pub base: String,
+    pub tree: String,
+    pub manifest: String,
+    pub run: u64,
+    pub attempt: u32,
+}
+
+impl Computed {
+    /// Bind the published row to the effective base and exact tested attempt.
+    fn matches(&self, evidence: &Evidence) -> bool {
+        self.base == evidence.replay.main_in.as_deref().unwrap_or(&evidence.base)
+            && self.tree == evidence.tree
+            && self.manifest == evidence.manifest
+            && self.run == evidence.ci.run_id
+            && self.attempt == evidence.ci.attempt
+    }
 }
 
 /// The keeper schema version at the train base and at its head (`land-train keeper-schema`).
@@ -192,6 +216,16 @@ fn migration_approved(e: &Evidence) -> bool {
 
 /// Every reason the evidence does not prove a GO; empty when it does.
 pub fn verify(e: &Evidence, pins: &Pins) -> Vec<Refusal> {
+    verify_with_approval(e, pins, true)
+}
+
+/// Apply the protected checks before a computed row exists, including schema authorization.
+pub(super) fn verify_candidate(e: &Evidence, pins: &Pins) -> Vec<Refusal> {
+    verify_with_approval(e, pins, false)
+}
+
+/// Verify common evidence and require an existing GO when checking a landing.
+fn verify_with_approval(e: &Evidence, pins: &Pins, require_approval: bool) -> Vec<Refusal> {
     let mut out = Vec::new();
     let o = &e.observed;
     if o.repo != e.repo || o.pr != e.pr {
@@ -236,10 +270,14 @@ pub fn verify(e: &Evidence, pins: &Pins) -> Vec<Refusal> {
         ));
     }
     ci(e, pins, &mut out);
-    if !e
-        .approvals
-        .iter()
-        .any(|a| a.repo == e.repo && a.pr == e.pr && a.head == e.head && valid_d_id(&a.d_id))
+    if require_approval
+        && !e.approvals.iter().any(|a| {
+            a.repo == e.repo
+                && a.pr == e.pr
+                && a.head == e.head
+                && valid_d_id(&a.d_id)
+                && a.computed.as_ref().is_none_or(|binding| binding.matches(e))
+        })
     {
         out.push(no(
             "approval_missing",

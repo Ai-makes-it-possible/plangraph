@@ -108,7 +108,9 @@ fn native_defers_when_the_host_offers_no_repository_review_seat() {
     assert_eq!(record["review_causes"][1]["reason"], "limited");
     assert_eq!(record["review_rounds"], 0);
     assert_eq!(driver.reviews.len(), 1);
-    assert!(driver.pushed.is_empty());
+    assert_eq!(driver.pushed, ["final-head"]);
+    assert_eq!(record["writer_checks_only"]["head"], "final-head");
+    assert_eq!(record["fast_checks"]["status"], "passed");
 }
 
 #[test]
@@ -126,7 +128,7 @@ fn native_defers_when_no_repository_seat_remains_after_requested_changes() {
     assert_eq!(record["review_rounds"], 1);
     assert_eq!(record["review"]["verdict"], "REQUEST_CHANGES");
     assert_eq!(driver.reviews.len(), 2);
-    assert!(driver.pushed.is_empty());
+    assert_eq!(driver.pushed, ["final-head-2"]);
 }
 
 #[test]
@@ -141,7 +143,7 @@ fn native_defers_on_a_retry_after_a_review_error() {
     assert_eq!(record["review_status"], "deferred_to_batch_seat");
     assert_eq!(record["review_rounds"], 0);
     assert_eq!(driver.reviews.len(), 2);
-    assert!(driver.pushed.is_empty());
+    assert_eq!(driver.pushed, ["final-head"]);
 }
 
 /// A malformed optional handoff is recorded and the committed head proceeds to review.
