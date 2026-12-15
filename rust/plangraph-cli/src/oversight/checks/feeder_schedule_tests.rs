@@ -186,3 +186,18 @@ fn feeder_error_takes_precedence_over_all_refusal_fields() {
         );
     }
 }
+
+/// Incomplete events prevent feeder findings from clearing even before valid rows.
+#[test]
+fn beta_regression_feeder_batch_coverage() {
+    let mut probe = FakeProbe::default();
+    probe.file(
+        EVENTS,
+        7,
+        10_000,
+        fixture_rows(&[("legacy", 1), ("routine", 1)]),
+    );
+    for id in ["feeder.refusal", "feeder.stuck"] {
+        assert!(!check(id, &probe, 10_000, Value::Null).complete, "{id}");
+    }
+}

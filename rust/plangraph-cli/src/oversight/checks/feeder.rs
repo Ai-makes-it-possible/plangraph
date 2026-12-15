@@ -51,7 +51,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         } else {
             observe_refusals(ctx, &mut cursor, row)
         };
-        complete = observed.is_some();
+        complete &= observed.is_some();
         for signal in observed.into_iter().flatten() {
             let current = signals
                 .entry(signal.subject.clone())
