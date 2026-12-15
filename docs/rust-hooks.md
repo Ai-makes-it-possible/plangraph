@@ -325,3 +325,15 @@ and skips configuration, exclusion, and report option values.
 Workspace-wide `cargo test` and `cargo nextest run` use the same controller
 rule. The guard applies workspace routing when `--workspace` and package
 arguments appear together.
+
+## Pre-push open PR check
+
+The Git hook checks whitespace and trailers for each pushed branch tip.
+For destinations other than `refs/heads/alpha`, `refs/heads/beta` and
+`refs/heads/beta-2`, it calls `plangraph pre-push-open-pr` with the destination,
+its previous tip, the interpreter and commit-gate paths, and the checked range.
+The command queries open PRs, resolves exact folds from the PR plan or local
+batch record, and invokes the commit gate's shared ancestry check. A first
+push of a manifest-backed train still uses the manifest for the merge check.
+A missing GitHub CLI or unavailable network produces a skip diagnostic after
+local checks. A malformed PR snapshot refuses the push.
