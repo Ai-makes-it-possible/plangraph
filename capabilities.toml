@@ -29,6 +29,15 @@ documentation = "skills/plangraph-oversight/references/detection.md#landing-and-
 
 ["pg-spawnd batch-steps"]
 documentation = "docs/operations/spawner-disk-admission.md#native-writer-capacity-waits"
+
+["pg-spawnd ps"]
+documentation = "docs/spawner-ps.md#cross-host-ps"
+
+["pg-spawnd lane-admit"]
+documentation = "docs/native-writer-progress-admission.md#native-batch-ownership"
+
+["plangraph batch admit"]
+documentation = "docs/native-writer-progress-admission.md#native-batch-ownership"
 ["plangraph review advisory seats"]
 documentation = "docs/REVIEW-METHOD.md#advisory-review-of-a-local-checkout"
 

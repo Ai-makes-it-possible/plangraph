@@ -271,5 +271,6 @@ When a slot, target lease, review seat or exact-head CI result is pending, the
 supervisor keeps the current head and waits. The run record's `capacity_wait`
 contains the phase, reason, start time and retry number. The feeder and local
 admission omit these runs from writer-place occupancy while retaining their
-item claims. A successful admission records the finished wait. A cooperative
+item claims. The owner remains running and cancellable during the wait. A
+successful admission records the finished wait. A cooperative
 writer stop interrupts the next retry boundary.

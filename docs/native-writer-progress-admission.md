@@ -60,6 +60,23 @@ blockers in that case.
 
 ## Admission and replanning
 
+### Native batch ownership
+
+Rust submissions check the originating state's run records before placement,
+including its forwarded receipts. The explicit CLI batch preflight checks the
+configured spawn state. Target admission checks the owning host's records
+before launch. Admission checks the stored push ref and item keys on live,
+queued and starting native records. A conflicting request gets
+`duplicate_batch: RUN_ID`. Rust
+submissions from the same state serialize overlapping scopes through the
+launch acknowledgement. An orchestration-only host has zero writer places,
+including when its profile sets a per-project limit.
+
+On Linux, the native supervisor publishes its PID and start token before
+checking the workspace. A launch already marked cancelled stays cancelled.
+The CLI's dedicated bootstrap supplies its identity until the native supervisor
+starts. Cancellation uses the owning host's record and process-tree verification.
+
 A lock per ledger covers admission through run-record creation. Overlapping
 admission refuses with `round_admission_busy`, and an unfinished writer on the
 ledger refuses with `round_in_flight`. Keep the ledger in one spawner state

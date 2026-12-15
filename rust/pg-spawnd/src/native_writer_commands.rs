@@ -29,18 +29,15 @@ pub(super) fn cargo_admission(value: Option<&Value>, resume: bool) -> Result<Pla
     }
 }
 
+/// Bind the saved owner PID to the kernel start token used by cancellation.
 pub(super) fn mark_process(record: &mut Value) {
     record["pid"] = json!(std::process::id());
     record.as_object_mut().unwrap().remove("pid_start");
     #[cfg(target_os = "linux")]
-    if let Ok(stat) = fs::read_to_string("/proc/self/stat") {
-        if let Some(ticks) = stat
-            .rsplit_once(')')
-            .and_then(|(_, tail)| tail.split_whitespace().nth(19))
-            .and_then(|s| s.parse::<u64>().ok())
-        {
-            record["pid_start"] = json!(ticks);
-        }
+    if let Some(ticks) =
+        pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), std::process::id())
+    {
+        record["pid_start"] = json!(ticks);
     }
 }
 
@@ -144,6 +141,7 @@ impl Host {
     }
 }
 
+/// Start the owner-local native supervisor from its saved launch request.
 pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     if cfg!(windows) {
         return Err("native writer requires the POSIX overflow transport in slice 1".into());
@@ -163,6 +161,10 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     super::batch_steps::refuse_legacy(&record_path)?;
     let mut record = request["record"].clone();
     record["native_request_sha256"] = json!(request_digest);
+    mark_process(&mut record);
+    if !crate::writer_control::claim_launch(&record_path, &record)? {
+        return Ok(());
+    }
     let directory = record_path.parent().ok_or("record directory missing")?;
     if let Err(reason) = crate::card_sandbox::refuse(&request["card"]) {
         // No disk is selected for a card that is refused: the terminal record names the sandbox.
@@ -224,6 +226,7 @@ fn refuse_card(mut record: Value, record_path: &Path, reason: String) -> Result<
         .map_err(|error| error.to_string())
 }
 
+/// Reopen a writer after its saved cooperative stop.
 pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
     let [record] = args.as_slice() else {
         return Err("usage: pg-spawnd writer-resume RECORD".into());
@@ -264,16 +267,17 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
     native_writer::clear_ended(&mut resumed, native_writer::SAVED_REOPEN_FIELDS);
     resumed["status"] = json!("running");
     resumed["cargo_build"] = json!(placement);
+    mark_process(&mut resumed);
     execute_request(&request, resumed)
 }
 
+/// Settle launch configuration and run the admitted writer's first turn.
 fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
     let record_path = PathBuf::from(
         request["record_path"]
             .as_str()
             .ok_or("record_path missing")?,
     );
-    mark_process(&mut record);
     pg_spawnd::lane_guard::publish_marker(request, &mut record);
     let mut host = Host::from_request(request, &record, record_path)?;
     if let Err(reason) = host.configure(request) {

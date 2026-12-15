@@ -1,8 +1,13 @@
 # Cross-host ps
 
-`python3 -m plangraph.spawner.cli ps --all-hosts` uses the same merged listing
-as MCP `plangraph_agent_ps` (plain `ps` also includes configured hosts).
-Without site configuration, ps retains its local-only behavior. An optional
+Run `pg-spawnd ps` to list the configured fleet. Use `pg-spawnd ps --local` for
+the current host or `--state PATH` to select a different local state directory.
+The listing and feeder count a mirrored run once by run ID. When the owning
+host returns the run, its current status wins and the receipt can supply
+missing batch membership. A host error still has its own diagnostic row.
+
+The Rust fleet listing uses the existing Python transport collector to query
+hosts. Without site configuration, ps retains its local-only behavior. An optional
 `$XDG_CONFIG_HOME/plangraph/ps-hosts.json` (default: `~/.config/plangraph/ps-hosts.json`)
 supplies `{"hosts": [{"name": "display-label", "target": "ssh-alias"}]}`.
 Keep this file private and outside the repository. Names are public display

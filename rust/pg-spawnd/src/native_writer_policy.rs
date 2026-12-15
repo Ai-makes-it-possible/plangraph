@@ -51,7 +51,11 @@ fn scope<'a>(profile: &'a Value, keys: &Value) -> Option<&'a str> {
         .find_map(|key| limits.get_key_value(key).map(|(id, _)| id.as_str()))
 }
 
+/// Controller profiles disallow native writers regardless of configured capacity.
 fn limit(profile: &Value, project: Option<&str>, fleet: &Value) -> Value {
+    if profile["orchestration_only"] == true {
+        return json!(0);
+    }
     project.map_or_else(
         || fleet.clone(),
         |name| profile["project_writer_places"][name].clone(),
@@ -71,6 +75,13 @@ fn decision(request: &Value, action: &str) -> Result<Value, String> {
             &request["cores"],
             &request["total_mb"]
         )),
+        "duplicate-batch" => {
+            let state = crate::state::resolve_state(None, |key| std::env::var_os(key))?;
+            match check_card(&state, request) {
+                Ok(()) => json!({"admitted":true}),
+                Err(error) => json!({"admitted":false,"error":error}),
+            }
+        }
         "profile" => {
             if !request["profile"].is_object() {
                 return Err("native writer registry entry must be an object".into());
@@ -108,12 +119,17 @@ fn decision(request: &Value, action: &str) -> Result<Value, String> {
             let places = limit(profile, project, &request["places"]);
             match action {
                 "limit" => places,
-                "record" => json!({"writer_places":places,"writer_capacity_scope":project}),
+                "record" => registration(request, places, project),
                 _ => {
-                    let rows = request["state"]
-                        .as_str()
-                        .map(|state| occupancy(&json!(crate::records::list_runs(Path::new(state)))))
-                        .or_else(|| request.get("runs").map(occupancy));
+                    let rows = if let Some(state) = request["state"].as_str() {
+                        let state = Path::new(state);
+                        if request["card"]["lane_admitted"] == true {
+                            check_card(state, request)?;
+                        }
+                        Some(occupancy(&json!(crate::records::list_runs(state))))
+                    } else {
+                        request.get("runs").map(occupancy)
+                    };
                     let observed = rows.as_ref().unwrap_or(&request["occupancy"]);
                     let count = observed
                         .as_array()
@@ -129,6 +145,26 @@ fn decision(request: &Value, action: &str) -> Result<Value, String> {
         }
         _ => return Err("unknown native writer policy action".into()),
     })
+}
+
+/// Keep the batch destination and the bootstrap identity on the first durable record.
+fn registration(request: &Value, places: Value, project: Option<&str>) -> Value {
+    let record = json!({"writer_places":places,"writer_capacity_scope":project,
+        "push_ref":request["card"]["push_ref"]});
+    #[cfg(target_os = "linux")]
+    if let Some((pid, started)) = crate::writer_control::bootstrap_identity() {
+        let mut record = record;
+        record["pid"] = json!(pid);
+        record["pid_start"] = json!(started);
+        return record;
+    }
+    record
+}
+
+/// Preserve the refusal reason for placement and target callers.
+fn check_card(state: &Path, request: &Value) -> Result<(), String> {
+    crate::native_batch_admission::check_card(state, &request["card"])
+        .map_err(|error| error.into_error_data().message.into_owned())
 }
 
 /// JSON bridge for the Python dispatch boundary.
@@ -189,4 +225,16 @@ mod tests {
             }
         }
     }
+}
+
+/// Controller flags take priority over both general and repository-specific place limits.
+#[cfg(test)]
+#[test]
+fn orchestration_only_host_cannot_place_native_writers() {
+    let request = json!({
+        "profile":{"orchestration_only":true,"project_writer_places":{"demo":4}},
+        "card":{"item_keys":["demo:ITEM"]}, "places":8
+    });
+    assert_eq!(decision(&request, "limit").unwrap(), 0);
+    assert_eq!(decision(&request, "capacity").unwrap()[1], 0);
 }
