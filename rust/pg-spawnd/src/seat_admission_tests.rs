@@ -157,7 +157,7 @@ fn past_the_wait_bound_the_seat_is_refused_not_moved_to_a_sibling_leg() {
     let _full = admit(state.path(), plan(&[HYDROGEN], 1, 600.0), &mut quiet())
         .okay()
         .1;
-    let two = plan(&[HYDROGEN, "agy-gemini-4-argon-low"], 1, 20.0);
+    let two = plan(&[HYDROGEN, "agy-gemini-4-neon-medium"], 1, 20.0);
     let mut waiting = Fake::new(vec![two.clone()], |_| {});
     match admit(state.path(), two, &mut waiting) {
         Err(ToolError::Refused { message, .. }) => {
@@ -174,7 +174,8 @@ fn a_limit_that_leaves_only_sibling_legs_of_the_harness_is_refused() {
         .okay()
         .1;
     // The reroute leads with a sibling agy leg, which is no fallback seat.
-    let sibling = json!({"first_leg": leg("agy-gemini-4-argon-low"), "legs": [leg("agy-gemini-4-argon-low")]});
+    let sibling = leg("agy-gemini-4-neon-medium");
+    let sibling = json!({"first_leg": sibling, "legs": [sibling]});
     let mut waiting = Fake::new(vec![sibling], |_| {});
     match admit(state.path(), plan(&[HYDROGEN], 1, 600.0), &mut waiting) {
         Err(ToolError::Refused { message, .. }) => {
@@ -193,7 +194,7 @@ fn the_agy_cli_selector_keeps_secondary_agy_legs_out_of_the_queue_fallback() {
     // `leg: agy-cli` filters the route to the eligible agy legs before admission.
     let args: crate::placement::Args = serde_json::from_value(json!({"leg": "agy-cli"})).unwrap();
     let routed = json!({"first_leg": leg(HYDROGEN), "legs": [
-        leg(HYDROGEN), leg("agy-gemini-4-argon-medium"), leg("agy-gemini-4-argon-low"),
+        leg(HYDROGEN), leg("agy-gemini-4-neon-medium"), leg("agy-gemini-4-neon-high"),
         leg("opencode-go-deepseek-v4-flash")],
         "seat_admission": {"legs": {HYDROGEN: 1}, "queue_wait_seconds": 0.0}});
     let selected = crate::cli_review::select(&args, routed.to_string()).okay();
