@@ -1,10 +1,10 @@
 name: tests
 run-name: >-
-  ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title) && format('PR metadata check {0}', github.run_id) || (github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base) && format('Draft lane check {0}', github.run_id) || github.event.action == 'labeled' && format('Label check {0}', github.run_id) || github.event.action == 'opened' && format('PR open check {0}', github.run_id) || format('Tests: {0}', github.event.pull_request.title || github.ref_name) }}
+  ${{ ((github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && github.event.pull_request.base.ref != 'main' && !github.event.changes.base)) && format('PR metadata check {0}', github.run_id) || github.event.action == 'labeled' && format('Label check {0}', github.run_id) || github.event.action == 'opened' && format('PR open check {0}', github.run_id) || format('Tests: {0}', github.event.pull_request.title || github.ref_name) }}
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited, labeled]
+    types: [opened, synchronize, reopened, edited, labeled, ready_for_review]
   merge_group:
     types: [checks_requested]
   push:
@@ -16,11 +16,8 @@ on:
 # (tools/ci_select.py full_run_required): batch/* heads, parts (label land-part), lanes, the merge queue and the
 # push to main, which selects from the pushed-over sha to the pushed sha. Rust jobs then test only the changed
 # crates and the crates that depend on them (select output rust-packages; empty means the whole workspace).
-# An ordinary draft lane pull request gets a literal ci-gate and its no-test step. Suites stay skipped
-# (part admission is review, fast gates and affected tests on the writer host; D-6773).
-# A base edit evaluates the normal gate and suites against the changed base.
-# Marking a draft ready starts no run: the head already has its required ci-gate from the run its last push
-# started, and a second run would leave the required check pending for an hour (landing a draft part).
+# Draft lanes outside main can skip the suites using the existing non-test check context.
+# A base edit or a ready-for-review event evaluates normal gate and suite admission.
 # Title/body edits keep the base-pinned policy check under its own name and never share a full run's
 # concurrency group. Dispatches also get a unique group. The group is the pull request, not its head: a push
 # cancels the older head's run. Open and label events preserve an active run and reuse its completed result.
@@ -34,7 +31,7 @@ permissions:
 jobs:
   select:
     name: 'Select suites for this change'
-    if: &run-suites ${{ !(github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base) && !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
+    if: &run-suites ${{ !(github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && github.event.pull_request.base.ref != 'main' && !github.event.changes.base) && !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
     runs-on: ubuntu-24.04
     outputs:
       pytest: ${{ steps.sel.outputs.pytest }}
@@ -1631,7 +1628,7 @@ jobs:
         run: cargo test --manifest-path rust/spikes/temporal-spike/Cargo.toml --test replay
 
   ci-gate:
-    name: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title) && 'ci-pr-description' || 'ci-gate' }}
+    name: ${{ needs.select.result == 'skipped' && 'ci-pr-description' || 'ci-gate' }}
     runs-on: ubuntu-24.04
     needs: [select, scrub, file-size, new-code-lang, changelog-docs, helper, pytest, postgres-fixtures, pytest-postgres, rust, rust-lint, rust-cross, rust-test, rust-worker, rust-worker-guard, rust-spike, rust-windows, rust-windows-core, browser]
     if: ${{ always() }}
@@ -1640,10 +1637,10 @@ jobs:
       statuses: write
     steps:
       - name: Draft lane without test proof
-        if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base) && !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
+        if: ${{ needs.select.result == 'skipped' && !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
         run: printf '%s\n' 'Draft lane check. No test proof.'
       - uses: actions/checkout@v4
-        if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base) || (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
+        if: ${{ needs.select.result != 'skipped' || (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
         with: {fetch-depth: 0, persist-credentials: false}
       - name: Reuse completed full PR gate
         if: ${{ needs.select.outputs.duplicate != '' }}
@@ -1692,7 +1689,7 @@ jobs:
           exit "$status"
       # Use BASE: a PR cannot weaken the gate that judges it; L1 needs green ci-gate at merge.
       - name: Commit trailers
-        if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'push') && (!(github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base) || (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title))) }}
+        if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'push') && (needs.select.result != 'skipped' || (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title))) }}
         env:
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}

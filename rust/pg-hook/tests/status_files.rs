@@ -194,6 +194,7 @@ fn test_workflow_gate_needs_every_always_job() {
         == concat!(
             "    if: &run-suites ${{ !(github.event_name == 'pull_request' && ",
             "github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && ",
+            "github.event.pull_request.base.ref != 'main' && ",
             "!github.event.changes.base) && !(github.event_name == 'pull_request' && ",
             "github.event.action == 'edited' && !github.event.changes.base && ",
             "(github.event.changes.body || github.event.changes.title)) }}"
