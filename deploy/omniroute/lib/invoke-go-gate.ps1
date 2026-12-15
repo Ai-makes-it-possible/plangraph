@@ -54,7 +54,8 @@ if (-not $Root) {
 
 function Get-AutoOSPython {
     # Windows Store aliases can exit zero without executing a Python program.
-    $expected = 'plangraph-go-gate-python'
+    # A numeric literal reaches Python intact under Windows PowerShell 5.1.
+    $expected = '731902417'
     $candidates = @('python3', 'python')
     if ([Environment]::OSVersion.Platform -eq 'Win32NT') { $candidates = @('python', 'python3') }
     foreach ($candidate in $candidates) {
@@ -62,7 +63,7 @@ function Get-AutoOSPython {
             Select-Object -First 1
         if (-not $application) { continue }
         $c = $application.Source
-        $proof = & $c -c 'print("plangraph-go-gate-python")' 2>$null
+        $proof = & $c -c "print($expected)" 2>$null
         if ($proof -is [string] -and $LASTEXITCODE -eq 0 -and $proof -ceq $expected) { return $c }
     }
     return $null
