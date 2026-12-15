@@ -202,10 +202,11 @@ fn check_leading_dash_prompt(launcher: &sandbox::Launcher) {
     let out = s.launch("writer").output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", s.normalize(&out.stderr));
     let child = s.json("child.json");
+    let rendered = sandbox::writer_prompt(prompt, sandbox::LOCAL);
     assert!(child["argv"]
         .as_array()
         .unwrap()
-        .ends_with(&[json!("--"), json!(prompt)]));
+        .ends_with(&[json!("--"), json!(rendered)]));
 }
 
 #[cfg(target_os = "linux")]
@@ -268,7 +269,12 @@ fn check_destination_preview(s: &sandbox::Sandbox, wire: &serde_json::Value) {
         "{preview}"
     );
     assert!(
-        preview.contains(&format!("<{} chars>", prompt.chars().count())),
+        preview.contains(&format!(
+            "<{} chars>",
+            sandbox::writer_prompt(&prompt, sandbox::LOCAL)
+                .chars()
+                .count()
+        )),
         "{preview}"
     );
     s.no_launch();

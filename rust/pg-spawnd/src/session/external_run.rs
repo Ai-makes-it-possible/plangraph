@@ -75,7 +75,12 @@ fn fresh_prompt_under(
         } else {
             json!({})
         };
-        return Ok((plain_writer_prompt(&text, &cwd)?, fields));
+        let prompt = if writer {
+            plain_writer_prompt(&text, &cwd)?
+        } else {
+            text
+        };
+        return Ok((prompt, fields));
     };
     let base = pin_base(&cwd, &batch.base)?;
     let keys = crate::lane_guard::canonical_keys(batch.item_keys.iter().chain(card_keys));
@@ -95,10 +100,13 @@ pub(super) fn plain_writer_prompt(text: &str, cwd: &Path) -> io::Result<String> 
 }
 
 /// Re-render an existing writer brief during a respawn without a new lane admission.
-pub(super) fn read_writer_prompt(path: &Path) -> io::Result<String> {
+pub(super) fn read_writer_prompt(path: &Path, role: &str) -> io::Result<String> {
     let text = super::paths::read_text(path)?;
     match crate::batch_writer_brief::render(&text).map_err(io::Error::other)? {
-        Cow::Borrowed(_) => plain_writer_prompt(&text, &std::env::current_dir()?),
+        Cow::Borrowed(_) if is_writer(role) => {
+            plain_writer_prompt(&text, &std::env::current_dir()?)
+        }
+        Cow::Borrowed(_) => Ok(text),
         Cow::Owned(brief) => Ok(super::compose_batch(&brief)),
     }
 }
