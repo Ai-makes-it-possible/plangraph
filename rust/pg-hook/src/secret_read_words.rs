@@ -133,6 +133,7 @@ pub(super) fn simple_commands(text: &str) -> Vec<Vec<String>> {
     let chars: Vec<char> = text.chars().collect();
     let mut index = 0;
     let mut pending = VecDeque::new();
+    let mut substitutions = Vec::new();
     macro_rules! flush {
         () => {
             if in_word {
@@ -167,13 +168,23 @@ pub(super) fn simple_commands(text: &str) -> Vec<Vec<String>> {
             }
         } else if c == '\\' {
             escaped = true;
+        } else if substitutions.last().is_some_and(|&(end, _)| end == c) && (c == '`' || !double) {
+            boundary!();
+            commands.last_mut().unwrap().push(")".into());
+            commands.push(Vec::new());
+            (_, double) = substitutions.pop().unwrap();
+            in_word = double;
         } else if c == '`' || (c == '$' && next == Some('(')) {
             boundary!();
-            if c == '$' {
+            let end = if c == '$' {
                 index += 1;
-                commands.last_mut().unwrap().push("(".into());
-                boundary!();
-            }
+                ')'
+            } else {
+                '`'
+            };
+            substitutions.push((end, std::mem::take(&mut double)));
+            commands.last_mut().unwrap().push("(".into());
+            commands.push(Vec::new());
         } else if double {
             if c == '"' {
                 double = false;
@@ -198,6 +209,9 @@ pub(super) fn simple_commands(text: &str) -> Vec<Vec<String>> {
             }
             boundary!();
             if matches!(c, '(' | ')') {
+                if c == '(' && !substitutions.is_empty() {
+                    substitutions.push((')', false));
+                }
                 commands.last_mut().unwrap().push(c.to_string());
                 boundary!();
             }
@@ -274,4 +288,28 @@ pub(super) fn is_assignment(word: &str) -> bool {
 
 pub(super) fn base(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Substitutions parse their own words inside an outer double-quoted string.
+    #[test]
+    fn quoted_substitutions_keep_independent_command_words() {
+        for script in [
+            r#"echo "$(printf '%s' 'two words') suffix"; printf done"#,
+            r#"echo "`printf '%s' 'two words'` suffix"; printf done"#,
+            r#"echo "$(echo "$(printf '%s' 'two words')") suffix"; printf done"#,
+        ] {
+            let commands = simple_commands(script);
+            assert!(
+                commands
+                    .iter()
+                    .any(|words| words == &["printf", "%s", "two words"]),
+                "{commands:?}"
+            );
+            assert_eq!(commands.last().unwrap(), &["printf", "done"]);
+        }
+    }
 }
