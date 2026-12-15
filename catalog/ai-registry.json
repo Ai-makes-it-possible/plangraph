@@ -1964,13 +1964,6 @@
         "opencode/mimo-v2.6-flash-free"
       ]
     },
-    "free_concurrency": {
-      "$comment": [
-        "SPAWNFREE (S2) item 2: how many workers a free provider leg may serve at once on this host, keyed by the provider prefix of the free model id (tools/autoos-agent.py free_concurrency_cap). A run at or above its cap waits instead of starting into a 429.",
-        "Why: 3 Muse free workers started together on one account and all died on 'Rate limit exceeded' (L1-backlog lanes lstby2e, hx4m, rv3, measured 2026-09-27). Zen publishes no rpm for its free tier, so 1 is the measured-safe default until the vendor says more."
-      ],
-      "opencode": 1
-    },
     "review_concurrency": [
       {
         "provider": "opencode-go",
