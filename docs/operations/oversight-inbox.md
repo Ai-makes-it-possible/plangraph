@@ -5,6 +5,9 @@ the keeper host. Each check follows its cadence in
 `rust/plangraph-cli/src/oversight/checks.toml`. The runner updates
 `heartbeat.json` and appends check results to `runs.jsonl` under
 `~/.local/state/plangraph/oversight/`.
+The user service allows up to 90 seconds for each invocation. The oversight
+CLI tests launch the Cargo-built binary in a temporary home with an isolated
+environment.
 
 The service uses the standard checkout under `~/code/plangraph` for Git-backed
 checks. Set the service working directory for installations with another

@@ -7,6 +7,7 @@ mod admission;
 mod alpha;
 #[cfg(test)]
 mod alpha_tests;
+pub mod beta_push;
 pub mod build;
 #[cfg(test)]
 mod build_tests;

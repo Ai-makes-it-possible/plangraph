@@ -236,6 +236,19 @@ Use `--review` for a foreground review. For a detached user unit, add
 lifecycle journal. The unit result records the child exit code and reports
 a stuck-work alert for a failed child or empty review.
 
+## Beta push admission
+
+`plangraph land-train drive` records admission for a candidate selected to
+land after verifying its frozen selection, replaying its Git history, and
+checking the exact part reviews and full CI. The candidate PR supplies CI
+before promotion to `beta` or `beta-2`.
+
+The pre-push hook requires the recorded candidate SHA and part SHAs for both
+beta refs. It rechecks published main, the current part PR heads, and the
+latest successful attempt with trusted `ci-full` evidence for the candidate
+tree. A changed candidate needs new admission. A moved, closed, or already
+landed part prevents promotion.
+
 ## Close a landed train
 
 `plangraph land-train finish --pr N --previous-main SHA --data-repo DIR [--repo DIR]
