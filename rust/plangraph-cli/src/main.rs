@@ -3,6 +3,7 @@ mod router_liveness;
 mod skill_fit;
 mod snapshot_health;
 mod work_root;
+mod writer_launch;
 
 use plangraph_cli::{base_fresh, env, feeder, setup};
 use std::path::PathBuf;
@@ -14,6 +15,9 @@ fn main() {
 }
 fn run() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("spawn-writer") {
+        return writer_launch::run(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("skill") {
         return skill_fit::run(&args[1..]);
     }
