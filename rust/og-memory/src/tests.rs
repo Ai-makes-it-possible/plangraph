@@ -227,3 +227,12 @@ fn beta_regression_secret_assignment() {
         assert!(crate::secret::contains(text));
     }
 }
+
+/// Detect a mixed-character token even when it has internal separators.
+#[test]
+fn beta_regression_segmented_tokens() {
+    let pieces = ["aH7mQ9XT4cPe1DWq6Z3fY", "2LsUJ0bgR5NvK8weC9d9"];
+    for separator in ["_", "-", "/", "."] {
+        assert!(crate::secret::contains(&pieces.join(separator)));
+    }
+}
