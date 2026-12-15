@@ -282,12 +282,25 @@ fn record_paths(state: &Path) -> Vec<std::path::PathBuf> {
 
 /// List stored records and project display-only completion metadata.
 pub(crate) fn list_runs(state: &Path) -> Vec<Value> {
+    list_runs_matching(state, |_, _| true)
+}
+
+/// Read current local records for admission without changing records owned by another process.
+pub(crate) fn local_writer_records(state: &Path) -> Vec<Value> {
+    list_runs_matching(state, |record, dir| {
+        crate::native_writer_policy::live_writer(record) && !reap::dead(record, dir)
+    })
+}
+
+/// Filter each stored record with its actual run directory before projecting display metadata.
+fn list_runs_matching(state: &Path, keep: impl Fn(&Value, &Path) -> bool) -> Vec<Value> {
     let mut runs = Vec::new();
     for path in record_paths(state) {
         let Ok(mut record) = read_record_file(&path) else {
             continue;
         };
-        if !record.is_object() || !record["run_id"].is_string() {
+        let dir = path.parent().expect("record path has a run directory");
+        if !record.is_object() || !record["run_id"].is_string() || !keep(&record, dir) {
             continue;
         }
         for (source, dest) in [("parent_session", "parent_session"), ("item", "item_key")] {
@@ -301,7 +314,7 @@ pub(crate) fn list_runs(state: &Path) -> Vec<Value> {
                 }
             }
         }
-        if path.parent().unwrap().join("parent.delivered").exists() {
+        if dir.join("parent.delivered").exists() {
             record["_completion_acknowledged"] = true.into();
         }
         runs.push(record);

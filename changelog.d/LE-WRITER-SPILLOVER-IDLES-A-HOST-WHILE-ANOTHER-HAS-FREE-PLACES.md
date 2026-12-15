@@ -1,0 +1,1 @@
+- Native writer admission discounts proven dead local Linux writer owners when counting occupied places.

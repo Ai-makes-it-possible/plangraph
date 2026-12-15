@@ -89,6 +89,6 @@ fn gone(pid: &Value, started: &Value) -> bool {
 
 /// Retain records when the local process identity cannot be proven with this backend.
 #[cfg(not(target_os = "linux"))]
-fn dead(_: &Value, _: &Path) -> bool {
+pub(super) fn dead(_: &Value, _: &Path) -> bool {
     false
 }
