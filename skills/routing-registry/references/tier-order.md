@@ -91,7 +91,7 @@ provider 2026-10-18 (D-1816(12)): no OVH credit single exists any more.)
 
 The reason lives in the route/model `$comment` (e.g. `ORQWEN-DEAD`,
 `SCWREMOVAL`) AND in the availability ledger
-(`python tools/probe-ledger.py record --leg <provider/model> --status
+(`plangraph probe-ledger record --leg <provider/model> --status
 <served|failed|limited> --reason <text>`); `logs/routing/availability.json` is
 the machine-readable mirror (git-ignored runtime state). No silent churn.
 

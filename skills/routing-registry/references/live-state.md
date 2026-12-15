@@ -45,15 +45,19 @@ gated apply — do not "fix" the drift by editing either side by hand.
 
 - `deploy/omniroute/probes/` holds recorded probe output (the
   `probe-d657-*` TSVs, leg files): measurements, kept as data.
-- The ledger is `python tools/probe-ledger.py`:
+- The ledger is `plangraph probe-ledger`:
 
   ```sh
-  python tools/probe-ledger.py record --leg <provider/model> \
+  plangraph probe-ledger record --leg <provider/model> \
       --status <served|failed|limited> --reason <text> [--latency-ms <n>]
-  python tools/probe-ledger.py check --leg <provider/model> [--max-age-hours <n>]
-  python tools/probe-ledger.py dump
-  python tools/probe-ledger.py credit ...
+  plangraph probe-ledger check --leg <provider/model> [--max-age-hours <n>]
+  plangraph probe-ledger dump
+  plangraph probe-ledger credit ...
   ```
+
+  Run from the checkout, or put `--state PATH` before the subcommand to use
+  an explicit ledger. An unreadable or corrupt ledger exits with code 2 and
+  an error on stderr. Update commands preserve the existing bytes on refusal.
 
   State lives in `logs/routing/availability.json` — **git-ignored runtime
   state**. Recording is a live-host step; the repo carries the probe TSVs and
@@ -69,5 +73,5 @@ gated apply — do not "fix" the drift by editing either side by hand.
 - After an apply: confirm what actually served (the TORDER log pattern: the
   combo served by its free head, `Combo context limit: … (source=target)`).
 - When a route misbehaves: `--drift` first, then the ledger
-  (`probe-ledger.py check --leg …`), then the registry. Suspect the live state
+  (`plangraph probe-ledger check --leg …`), then the registry. Suspect the live state
   last, hand-edit it never.

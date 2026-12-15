@@ -868,6 +868,8 @@ required before claiming that host's five-minute done criterion.
 D-6054: OpenCode catalog integration tests use the shipped provider configuration
 and existing Python rendering helpers. Their inputs are listed in `RUST_INPUTS`
 so changes to catalog identities or rendering select the Rust CI suite.
+Run `plangraph probe-ledger` from the checkout to read or update measured routing
+availability. An unreadable or corrupt ledger refuses the command.
 
 Notification smoke: `tools/smoke-run-exit-notify.sh` targets
 `omniroute/cx-gpt-6.2-sol-medium` (D-6310).

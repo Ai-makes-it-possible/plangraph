@@ -58,6 +58,9 @@ fn run() -> i32 {
     if args.first().is_some_and(|arg| arg == "test-vacuity") {
         return plangraph_cli::test_vacuity::run(&args[1..]);
     }
+    if args.first().is_some_and(|arg| arg == "probe-ledger") {
+        return plangraph_cli::probe_ledger::run(&args[1..]);
+    }
     if args == ["review", "missing", "--input"] {
         return plangraph_cli::land::review_missing::run();
     }

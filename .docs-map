@@ -11,6 +11,8 @@ rust/plangraph-cli/src/fast_check_readiness.rs -> CONTRIBUTING.md
 rust/plangraph-cli/tests/omniroute_models_doc.rs -> deploy/omniroute/clients/models.md
 rust/plangraph-cli/tests/omniroute_leaf_permissions.rs -> deploy/omniroute/clients/opencode.jsonc
 rust/plangraph-cli/tests/omniroute_go_gate.rs -> deploy/omniroute/README.md
+rust/plangraph-cli/src/probe_ledger.rs -> skills/routing-registry/references/live-state.md
+rust/plangraph-cli/tests/probe_ledger.rs -> skills/routing-registry/references/live-state.md
 rust/plangraph-cli/src/fast_check_compile_baseline.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/fast_check_python.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/fast_check_lane_gate.rs -> CONTRIBUTING.md
