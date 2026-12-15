@@ -1,0 +1,1 @@
+- Allow alpha, beta and beta-2 to integrate open PR heads while preserving the pre-push ancestry check on topic branches.

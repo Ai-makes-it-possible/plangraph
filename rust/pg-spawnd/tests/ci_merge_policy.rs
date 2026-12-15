@@ -341,9 +341,10 @@ g = f.__globals__
 clean = SimpleNamespace(returncode=0, stdout='', stderr='')
 whitespace_clean = SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
 g['git'] = lambda *a: whitespace_clean
-for response, expected in [(SimpleNamespace(returncode=1, stdout='', stderr='offline'), 0), (SimpleNamespace(returncode=0, stdout='invalid json', stderr=''), 1), (SimpleNamespace(returncode=0, stdout='[{"headRefOid": "bad"}]', stderr=''), 1)]:
-    with patch.dict(g, git_out=lambda *a: 'b' * 40), patch.object(g['subprocess'], 'run', side_effect=[clean, response]):
-        assert f('a' * 40) == expected
+with patch.dict(g, git_out=lambda *a: 'b' * 40), patch.object(g['subprocess'], 'run', side_effect=[clean, clean]) as run:
+    f('a' * 40)
+    assert run.call_args.args[0][:2] == ['plangraph', 'pre-push-open-pr']
+    assert run.call_args.kwargs == {'check': True}
 with patch.dict(g, git_out=lambda *a: 'b' * 40), patch.object(g['subprocess'], 'run', return_value=SimpleNamespace(returncode=1, stdout='bad trailers', stderr='')) as run:
     assert f('a' * 40) != 0
     assert run.call_count == 1

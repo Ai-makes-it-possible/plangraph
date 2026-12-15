@@ -358,6 +358,7 @@ When the replay succeeds, `tools/ci_select.py entry-set --base <train head> --he
 runs from a separate scratch checkout of the train-head object (never from the batch) under isolated Python (`-I -B`)
 and `cut_gate::pin_env`. On success it prints `join ok` noting that the scratch head is not retained; on failure it
 refuses with the exact batch base, batch head and train head, followed by the last 40 lines of combined output.
+The joined regression inventory runs the Rust pre-push fixtures with the built CLI, including missing-preflight and refusal logging checks.
 
 ## Documentation writeback
 

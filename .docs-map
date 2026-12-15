@@ -4,6 +4,8 @@
 skills/profiling/** -> docs/TESTING.md
 rust/pg-ctx/** -> docs/repo-mirror.md
 rust/pg-hook/** -> docs/rust-hooks.md
+rust/plangraph-cli/tests/pre_push_open_pr.rs -> docs/rust-hooks.md
+rust/plangraph-cli/tests/pre_push_open_pr/** -> docs/rust-hooks.md
 rust/pg-spawnd/src/context_usage.rs -> docs/rust-hooks.md
 rust/pg-spawnd/tests/context_guard.rs -> docs/rust-hooks.md
 tools/hooks/context_guard.py -> docs/rust-hooks.md

@@ -24,3 +24,6 @@ documentation = "skills/plangraph-oversight/references/detection.md#landing-and-
 documentation = "docs/operations/spawner-disk-admission.md#native-writer-capacity-waits"
 ["pg-spawnd review seat admission"]
 documentation = "docs/routing.md#review-seat-concurrency"
+
+["plangraph pre-push-open-pr"]
+documentation = "docs/rust-hooks.md#pre-push-open-pr-check"
