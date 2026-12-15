@@ -294,6 +294,7 @@ fn writer_run_seats_pin_the_recorded_head_in_the_same_object_store() {
             .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
             .rfind(|row| row["verb"] == "spawn")
             .expect("seat dispatched");
+        assert_eq!(seat["diff_ref"]["base"], base);
         assert_eq!(seat["diff_ref"]["head"], head);
         assert_eq!(seat["seats_requested"], true);
         let cwd = seat["cwd"].as_str().expect("explicit checkout");
@@ -315,4 +316,16 @@ fn writer_run_seats_pin_the_recorded_head_in_the_same_object_store() {
             assert_eq!(Some(cwd), work.to_str());
         }
     }
+
+    let logged = fs::read_to_string(&log).unwrap();
+    let output = Command::new(plangraph_bin())
+        .args(["review", "--run", run, "--head", &head, "--state"])
+        .arg(&state)
+        .env("PLANGRAPH_SPAWNER_CMD", &mock)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr)
+        .contains("--run supplies the repository, base and head"));
+    assert_eq!(fs::read_to_string(&log).unwrap(), logged);
 }

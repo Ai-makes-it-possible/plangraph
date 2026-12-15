@@ -127,6 +127,8 @@ comparison. It compares the head with its first parent by default. Pass
 `--base REV` to select a different local base. Advisory reviews use the local
 commits and print their verdict without a landing approval or a remote fetch.
 Adding `--item` or `--approval` requests a landing review and its freshness check.
+Use `plangraph review --run RUN_ID` on the writer host to take the base and head
+from the saved implementation run. Local seats use a clean checkout of that head.
 For other repositories, the CLI locates the Python helpers through the local
 Plangraph checkout in the host registry or through the installed Python package.
 
