@@ -162,8 +162,10 @@ fn attempt(
         let log = record.path().with_file_name("live.log");
         record.set("live_log", json!(log));
         record.set("last_activity_ts", Value::Null);
-        let _ = record.transition(Status::Running, finalize::now());
+        // Persist the process identity for recovery while the first poll is still pending.
+        let mut heartbeat_saved = record.get("first_heartbeat_at").is_some();
         finalize::save(record);
+        let _ = record.transition(Status::Running, finalize::now());
         let review = ReviewInput::from_record(record, spec.stdin.as_ref().map_or(0, Vec::len));
         let launched = Instant::now();
         let c = Arc::new(Capture::new(CaptureCfg {
@@ -210,6 +212,12 @@ fn attempt(
                 Ok(Some(s)) => break (Some(s), false),
                 Err(_) => break (None, false),
                 _ => {}
+            }
+            if !heartbeat_saved {
+                if record.get("first_heartbeat_at").is_none() {
+                    record.set("first_heartbeat_at", json!(finalize::now()));
+                }
+                heartbeat_saved = finalize::save(record);
             }
             if let Some(review) = review
                 .as_ref()
