@@ -160,18 +160,20 @@ pub(crate) fn run(
                 index,
                 args.get("no_fallthrough") != Some(&json!(true)),
             );
-            let exhausted =
-                attempts.len() >= scopes.limits.max_attempts_per_part || next_leg.is_none();
+            let limit = if latest
+                .as_ref()
+                .is_some_and(|record| record["reason"] == "no_verdict")
+            {
+                scopes.limits.max_attempts_per_part.min(2)
+            } else {
+                scopes.limits.max_attempts_per_part
+            };
+            let exhausted = attempts.len() >= limit || next_leg.is_none();
             complete &= exhausted && active.is_none();
             let Some(next_leg) = next_leg else {
                 continue;
             };
-            if !needs_attempt(
-                attempts.len(),
-                scopes.limits.max_attempts_per_part,
-                active,
-                unix_seconds(),
-            ) {
+            if !needs_attempt(attempts.len(), limit, active, unix_seconds()) {
                 continue;
             }
             if !first_pass && Instant::now() >= deadline {

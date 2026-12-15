@@ -7,6 +7,10 @@ use pg_worker_core::run::{
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path, time::Duration};
 
+#[path = "review_retry_claude.rs"]
+mod claude;
+
+/// Finalize the seat and prepare any admitted replacement with a fresh launch.
 pub(crate) fn hook_with_group(
     args: Args,
     leg: Value,
@@ -14,7 +18,24 @@ pub(crate) fn hook_with_group(
     checkout: Option<pg_worker_core::work_copies::Disposable>,
     allow_shas: BTreeSet<String>,
     group: Option<(usize, usize, Vec<String>)>,
+    followup: Option<crate::seat_fallback::Followup>,
+) -> FinishHook {
+    hook_with_preparer(
+        args, leg, attempt, checkout, allow_shas, group, followup, prepare,
+    )
+}
+
+/// Allow the seat finalizer to be exercised with a fixture launch adapter.
+#[allow(clippy::too_many_arguments)]
+fn hook_with_preparer(
+    args: Args,
+    leg: Value,
+    attempt: u32,
+    checkout: Option<pg_worker_core::work_copies::Disposable>,
+    allow_shas: BTreeSet<String>,
+    group: Option<(usize, usize, Vec<String>)>,
     mut followup: Option<crate::seat_fallback::Followup>,
+    prepare_retry: Preparer,
 ) -> FinishHook {
     FinishHook::new(move |record, status| {
         let _checkout = if record.get("survivors").is_some() {
@@ -45,15 +66,26 @@ pub(crate) fn hook_with_group(
         {
             record.set("reason", json!(reason));
         }
-        let weak = quota.is_none()
+        let missing_claude = quota.is_none()
+            && status == Status::Completed
+            && claude::missing_verdict(record, &args, &leg);
+        let weak = !missing_claude
+            && quota.is_none()
             && status == Status::Completed
             && record.get("role").and_then(Value::as_str) == Some("review")
             && !crate::cli_review::binding_completed(record)
             && weak_acceptance(record);
-        let status = if weak {
+        let status = if missing_claude || weak {
             record.set("verdict", json!("no_verdict"));
             record.set("review_status", json!("no_verdict"));
-            record.set("reason", json!("no_verdict: files_read_missing"));
+            record.set(
+                "reason",
+                json!(if missing_claude {
+                    "no_verdict"
+                } else {
+                    "no_verdict: files_read_missing"
+                }),
+            );
             record.set("exit_code", json!(6));
             Status::Failed
         } else {
@@ -67,6 +99,26 @@ pub(crate) fn hook_with_group(
             &allow_shas,
             args.get("card").unwrap_or(&Value::Null),
         );
+        if claude::pinned(record, &args, &leg) {
+            claude::report_mismatch(record, &leg, attempt);
+        }
+        if missing_claude {
+            if let Some(retry) = claude::retry(
+                record,
+                args,
+                &leg,
+                attempt,
+                group,
+                &mut followup,
+                prepare_retry,
+            ) {
+                return Some(retry);
+            }
+            if !record.path().with_file_name("cancelled").exists() {
+                let _ = record.transition(Status::Failed, pg_worker_core::run::finalize::now());
+            }
+            return None;
+        }
         let missing_smart_verdict = followup.is_some()
             && ((status == Status::Completed
                 && record.get("review_result") != Some(&json!("verdict")))
@@ -303,6 +355,12 @@ type Prepared = (
     crate::launch::LaunchSpec,
     Option<crate::cli_review::Dispatch>,
 );
+type Preparer = fn(
+    &RunRecord,
+    &Args,
+    &Value,
+    Option<(usize, usize, &[String])>,
+) -> Result<Prepared, crate::errors::ToolError>;
 fn prepare(
     record: &RunRecord,
     args: &Args,
@@ -349,6 +407,7 @@ fn prepare(
     Ok((job_id, launch, review))
 }
 
+/// Record the next admitted attempt and hand its launch to the supervisor.
 #[allow(clippy::too_many_arguments)]
 fn advance(
     record: &mut RunRecord,
@@ -456,6 +515,7 @@ fn advance(
         "completion",
         "review_binding_error",
         "review_status",
+        "served_model_mismatch",
     ] {
         record.set(key, Value::Null);
     }
@@ -472,9 +532,12 @@ fn advance(
     for event in launch.events.unwrap_or_default() {
         let _ = record.push_event(Value::Object(event));
     }
-    let _ = record.push_event(
-        json!({"event":"review_quota_fallthrough","from":previous["id"],"to":leg["id"]}),
-    );
+    let event = if previous["id"] == leg["id"] {
+        "review_no_verdict_retry"
+    } else {
+        "review_quota_fallthrough"
+    };
+    let _ = record.push_event(json!({"event":event,"from":previous["id"],"to":leg["id"]}));
     record.set("exit_code", Value::Null);
     if record.save().is_err() {
         // The retry never acquired the run. Keep the prior receipt and diff binding for the pair.
@@ -767,3 +830,7 @@ mod tests {
 #[cfg(all(test, target_os = "linux"))]
 #[path = "review_retry_cargo_tests.rs"]
 mod cargo_tests;
+
+#[cfg(test)]
+#[path = "review_retry_claude_tests.rs"]
+mod claude_tests;

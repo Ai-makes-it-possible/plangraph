@@ -199,6 +199,29 @@ fn read_log(record: &RunRecord) -> std::io::Result<String> {
     std::fs::read_to_string(path)
 }
 
+/// Read a single consistent response-side model from the Claude event stream.
+pub(crate) fn reported_claude_model(record: &RunRecord) -> Option<String> {
+    let log = read_log(record).ok()?;
+    let mut models = std::collections::BTreeSet::new();
+    for frame in log
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+    {
+        let reported = match (frame["type"].as_str(), frame["subtype"].as_str()) {
+            (Some("assistant"), _) => frame["message"]["model"].as_str(),
+            (Some("system"), Some("init")) => frame["model"].as_str(),
+            _ => None,
+        };
+        if let Some(model) = reported.filter(|model| !model.trim().is_empty()) {
+            models.insert(model.to_owned());
+        }
+    }
+    if models.len() != 1 {
+        return None;
+    }
+    models.pop_first()
+}
+
 fn quota_args(record: &RunRecord, leg: &Value, card: &Value) -> Option<Vec<String>> {
     // stderr remains useful when logging failed, was disabled, or rotated away.
     let log = read_log(record).unwrap_or_default();
@@ -267,6 +290,7 @@ fn quota_args(record: &RunRecord, leg: &Value, card: &Value) -> Option<Vec<Strin
     Some(argv)
 }
 
+/// Bind a completed CLI review to its checked repository and reported result.
 pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: &Value) {
     if record.get("role").and_then(Value::as_str) != Some("review")
         || !eligible(leg)
@@ -325,32 +349,11 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
         return;
     }
     let reported_model = if leg["harness"] == "claude" {
-        let Ok(log) = read_log(record) else {
+        let Some(model) =
+            reported_claude_model(record).filter(|model| model.starts_with("claude-sonnet-5-5"))
+        else {
             return;
         };
-        let mut models = std::collections::BTreeSet::new();
-        for frame in log
-            .lines()
-            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        {
-            let reported = if frame["type"] == "assistant" {
-                frame["message"]["model"].as_str()
-            } else if frame["type"] == "system" && frame["subtype"] == "init" {
-                frame["model"].as_str()
-            } else {
-                None
-            };
-            if let Some(m) = reported {
-                models.insert(m.to_owned());
-            }
-        }
-        if models.len() != 1 {
-            return;
-        }
-        let model = models.into_iter().next().unwrap();
-        if !model.starts_with("claude-sonnet-5-5") {
-            return;
-        }
         Some(model)
     } else {
         None
