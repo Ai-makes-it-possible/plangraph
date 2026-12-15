@@ -79,6 +79,85 @@ Duplicate and wasted work:
 
 Selection check (`python3 tools/ci_select.py select --files ...`): `docs/` and `*.md` select nothing, except the Rust inputs in `RUST_INPUTS` (`docs/flow-watchdog.md` selects `rust`); `skills/*/SKILL.md` selects `pytest`, plus `rust` for a skill that Rust embeds (`skills/batch-writer/SKILL.md`); `skills/*/evals/evals.json` alone selects `pytest`, and every suite with `full=true` beside a non-text path (D-7122); `tools/ci_select.py` selects every suite; `rust/plangraph-cli/**` selects `pytest`, `pytest-postgres` and `rust` (and Windows); `src/plangraph/**` or `tests/**` selects `pytest` and `pytest-postgres`.
 
+### Closing note for CI-CANCELLED-RUNS-BY-CAUSE
+
+GitHub Actions returned 42 cancelled `land/*` runs across 13 branches for the
+query starting at 2026-11-21 19:00 UTC. All 42 were pull request runs. The
+evidence points to 31 replacements after a newer push, nine replacements on
+the same head, one cancellation by a user, and one likely job timeout. The
+counts in this note use a different time window from the CI cost report above.
+
+Run the following query with `OWNER/REPO` set to the repository. Each row in the
+table represents a matching run and its latest attempt. The head column shows
+the first 12 characters of the commit. Use
+`gh run view RUN_ID --repo OWNER/REPO --json headSha,headBranch` to retrieve
+the full commit and branch.
+
+```sh
+gh api --paginate -X GET repos/OWNER/REPO/actions/runs \
+  -f status=cancelled -f created='>=2026-11-21T19:00:00Z' -F per_page=100 \
+  --jq '.workflow_runs[] | select(.head_branch | startswith("land/"))'
+```
+
+The comparison used 130 `land/*` runs through 2026-11-26 00:00 UTC, 42
+repository activity records, and annotations for 308 cancelled or timed-out
+jobs. The 18 earlier attempts visible in the comparison window ended in
+failure. For a newer push, the branch activity connects the cancelled head to
+the replacement run's head. Some annotations identify only the concurrency
+group, so the replacement is inferred by comparing the related runs. The
+cancellation column uses the relevant job's completion time when available
+and the run's last update for queued runs with no jobs. A logged cancellation
+step provides a more precise time when available. All times are UTC.
+
+The confirmed user cancellation and the same-head replacements are evidence for
+the follow-up item `plangraph:CI-NON-PUSH-CANCELLATIONS`. The timeout on run
+45385108859 remains an inference from the job timing and historical workflow.
+
+| Run | Event | Attempt | Head commit | Branch | Created | Cancellation observation | Cause | Evidence |
+| --- | --- | ---: | --- | --- | --- | --- | --- | --- |
+| 44953045584 | pull_request | 1 | `8ea416048e73` | `land/train-20261121-8b` | 2026-11-21T21:43:52Z | 2026-11-21T21:53:33Z (job 136995047128) | Newer push | Push activity 51314574778 at 2026-11-21T21:52:12Z matches 44953856110. Concurrency annotation in job 136995047128. Attribution inferred. |
+| 44953854663 | pull_request | 1 | `8ea416048e73` | `land/train-20261121-8b` | 2026-11-21T21:53:20Z | 2026-11-21T21:53:23Z (run update) | Newer push | Push activity 51314574778 at 2026-11-21T21:52:12Z matches 44953856110. Queued run had no jobs. Attribution inferred. |
+| 44953856110 | pull_request | 1 | `afcfd60d347f` | `land/train-20261121-8b` | 2026-11-21T21:53:21Z | 2026-11-21T22:02:54Z (job 136997802259) | Newer push | Push activity 51315328815 at 2026-11-21T22:02:06Z matches 44954649960. Concurrency annotation in job 136997802259. Attribution inferred. |
+| 44954648287 | pull_request | 1 | `afcfd60d347f` | `land/train-20261121-8b` | 2026-11-21T22:02:43Z | 2026-11-21T22:02:45Z (run update) | Newer push | Push activity 51315328815 at 2026-11-21T22:02:06Z matches 44954649960. Queued run had no jobs. Attribution inferred. |
+| 44973875711 | pull_request | 1 | `b627322e2a2a` | `land/train-20261121-9` | 2026-11-22T01:58:09Z | 2026-11-22T01:58:10Z (job 137059321544) | Newer push | Push activity 51331894376 at 2026-11-22T01:56:59Z matches 44973876528. Concurrency annotation in job 137059321544. Attribution inferred. |
+| 44982808388 | pull_request | 1 | `06ce16c763d7` | `land/train-20261121-9` | 2026-11-22T03:56:00Z | 2026-11-22T03:56:00Z (job 137086809028) | Newer push | Push activity 51339653664 at 2026-11-22T03:55:35Z matches 44982808928. Concurrency annotation in job 137086809028. Attribution inferred. |
+| 44982808928 | pull_request | 1 | `16d5f979dabc` | `land/train-20261121-9` | 2026-11-22T03:56:00Z | 2026-11-22T04:01:00Z (job 137086997687) | New same-head PR run | 44983151396 started on the same head. Concurrency annotation in job 137086997687. Attribution inferred. |
+| 44985858180 | pull_request | 1 | `16d5f979dabc` | `land/train-20261121-9` | 2026-11-22T04:37:15Z | 2026-11-22T04:37:16Z (job 137096134041) | Newer push | Push activity 51342248884 at 2026-11-22T04:35:59Z matches 44985858931. Concurrency annotation in job 137096134041. Attribution inferred. |
+| 44985858931 | pull_request | 1 | `d70cb1c78f1d` | `land/train-20261121-9` | 2026-11-22T04:37:15Z | 2026-11-22T04:57:46Z (job 137096377836) | Newer push | Push activity 51343597542 at 2026-11-22T04:57:30Z matches 44987287430. Concurrency annotation in job 137096377836. Attribution inferred. |
+| 44987286714 | pull_request | 1 | `d70cb1c78f1d` | `land/train-20261121-9` | 2026-11-22T04:57:34Z | 2026-11-22T04:57:35Z (run update) | Newer push | Push activity 51343597542 at 2026-11-22T04:57:30Z matches 44987287430. Queued run had no jobs. Attribution inferred. |
+| 44991308840 | pull_request | 1 | `11e2a509dddf` | `land/train-20261121-9` | 2026-11-22T05:53:15Z | 2026-11-22T05:53:16Z (job 137112747030) | Newer push | Push activity 51347145716 at 2026-11-22T05:53:11Z matches 44991310118. Concurrency annotation in job 137112747030. Attribution inferred. |
+| 44991310118 | pull_request | 1 | `557756419129` | `land/train-20261121-9` | 2026-11-22T05:53:16Z | 2026-11-22T05:55:09Z (job 137112958202) | New same-head PR run | 44991432390 started on the same head. Concurrency annotation in job 137112958202. Attribution inferred. |
+| 44993595592 | pull_request | 1 | `557756419129` | `land/train-20261121-9` | 2026-11-22T06:24:44Z | 2026-11-22T06:24:46Z (job 137119779284) | Newer push | Push activity 51349194792 at 2026-11-22T06:24:41Z matches 44993596373. Concurrency annotation in job 137119779284. Attribution inferred. |
+| 44993596373 | pull_request | 1 | `78a4e3e7d7ed` | `land/train-20261121-9` | 2026-11-22T06:24:45Z | 2026-11-22T06:24:58Z (run update) | New same-head PR run | 44993609936 started on the same head. Queued run had no jobs. Attribution inferred. |
+| 44999332806 | pull_request | 1 | `78a4e3e7d7ed` | `land/train-20261121-9` | 2026-11-22T07:40:57Z | 2026-11-22T07:40:59Z (job 137137183165) | Newer push | Push activity 51354162647 at 2026-11-22T07:40:54Z matches 44999334184. Concurrency annotation in job 137137183165. Attribution inferred. |
+| 45001451789 | pull_request | 1 | `1a004a13308e` | `land/train-20261121-9` | 2026-11-22T08:09:08Z | 2026-11-22T08:09:10Z (job 137143678356) | Newer push | Push activity 51356063713 at 2026-11-22T08:09:04Z matches 45001452641. Concurrency annotation in job 137143678356. Attribution inferred. |
+| 45012565732 | pull_request | 1 | `e7831129acbc` | `land/train-20261122-10` | 2026-11-22T10:27:59Z | 2026-11-22T10:28:01Z (job 137177885131) | Newer push | Push activity 51365937651 at 2026-11-22T10:27:56Z matches 45012567367. Concurrency annotation in job 137177885131. Attribution inferred. |
+| 45014554437 | pull_request | 1 | `542a07d68f8b` | `land/train-20261122-10` | 2026-11-22T10:52:46Z | 2026-11-22T10:52:47Z (job 137183959216) | Newer push | Push activity 51367752239 at 2026-11-22T10:52:43Z matches 45014555195. Concurrency annotation in job 137183959216. Attribution inferred. |
+| 45017811956 | pull_request | 1 | `6bc1d67b0e91` | `land/train-20261122-10` | 2026-11-22T11:32:16Z | 2026-11-22T11:32:17Z (job 137193817329) | Newer push | Push activity 51370722000 at 2026-11-22T11:32:12Z matches 45017812797. Concurrency annotation in job 137193817329. Attribution inferred. |
+| 45017812797 | pull_request | 1 | `8957f3162d5f` | `land/train-20261122-10` | 2026-11-22T11:32:17Z | 2026-11-22T11:34:00Z (job 137194076832) | New same-head PR run | 45017948062 started on the same head. Concurrency annotation in job 137194076832. Attribution inferred. |
+| 45017948062 | pull_request | 1 | `8957f3162d5f` | `land/train-20261122-10` | 2026-11-22T11:33:57Z | 2026-11-22T11:54:50Z (run update) | Newer push | Push activity 51372371431 at 2026-11-22T11:53:59Z matches 45019561304. Queued run had no jobs. Attribution inferred. |
+| 45019559552 | pull_request | 1 | `8957f3162d5f` | `land/train-20261122-10` | 2026-11-22T11:54:03Z | 2026-11-22T11:54:05Z (run update) | Newer push | Push activity 51372371431 at 2026-11-22T11:53:59Z matches 45019561304. Queued run had no jobs. Attribution inferred. |
+| 45035566659 | pull_request | 1 | `fa6ff049c255` | `land/train-20261122-11` | 2026-11-22T14:56:57Z | 2026-11-22T14:56:59Z (job 137248438076) | Newer push | Push activity 51387365805 at 2026-11-22T14:56:54Z matches 45035567759. Concurrency annotation in job 137248438076. Attribution inferred. |
+| 45037550746 | pull_request | 1 | `26de3856192a` | `land/train-20261122-11` | 2026-11-22T15:18:18Z | 2026-11-22T15:18:19Z (job 137254552471) | Newer push | Push activity 51389217475 at 2026-11-22T15:18:14Z matches 45037552042. Concurrency annotation in job 137254552471. Attribution inferred. |
+| 45040594797 | pull_request | 1 | `7e3cf0432e55` | `land/train-20261122-11` | 2026-11-22T15:51:27Z | 2026-11-22T15:51:28Z (job 137263935823) | Newer push | Push activity 51392044009 at 2026-11-22T15:51:22Z matches 45040596549. Concurrency annotation in job 137263935823. Attribution inferred. |
+| 45040596549 | pull_request | 1 | `ce2928e8d204` | `land/train-20261122-11` | 2026-11-22T15:51:28Z | 2026-11-22T15:54:04Z (job 137264202635) | New same-head PR run | 45040822086 started on the same head. Concurrency annotation in job 137264202635. Attribution inferred. |
+| 45052513651 | pull_request | 1 | `ce2928e8d204` | `land/train-20261122-11` | 2026-11-22T17:59:47Z | 2026-11-22T17:59:49Z (job 137300568900) | Newer push | Push activity 51403053554 at 2026-11-22T17:59:44Z matches 45052515578. Concurrency annotation in job 137300568900. Attribution inferred. |
+| 45075114420 | pull_request | 1 | `24ee0b974748` | `land/train-20261122-12` | 2026-11-22T21:59:21Z | 2026-11-22T22:12:05Z (job 137370613836) | Newer push | Push activity 51424336230 at 2026-11-22T22:11:49Z matches 45076351583. Concurrency annotation in job 137370613836. Attribution inferred. |
+| 45076350282 | pull_request | 1 | `24ee0b974748` | `land/train-20261122-12` | 2026-11-22T22:11:53Z | 2026-11-22T22:11:55Z (run update) | Newer push | Push activity 51424336230 at 2026-11-22T22:11:49Z matches 45076351583. Queued run had no jobs. Attribution inferred. |
+| 45076351583 | pull_request | 1 | `8e18cac1d212` | `land/train-20261122-12` | 2026-11-22T22:11:54Z | 2026-11-22T22:18:44Z (job 137374654474) | Newer push | Push activity 51424881626 at 2026-11-22T22:18:30Z matches 45076988757. Concurrency annotation in job 137374654474. Attribution inferred. |
+| 45076986516 | pull_request | 1 | `8e18cac1d212` | `land/train-20261122-12` | 2026-11-22T22:18:34Z | 2026-11-22T22:18:37Z (run update) | Newer push | Push activity 51424881626 at 2026-11-22T22:18:30Z matches 45076988757. Queued run had no jobs. Attribution inferred. |
+| 45080471517 | pull_request | 1 | `94689d1c794b` | `land/train-20261122-12` | 2026-11-22T22:56:23Z | 2026-11-22T22:56:25Z (job 137387260474) | Newer push | Push activity 51427866250 at 2026-11-22T22:56:19Z matches 45080473403. Concurrency annotation in job 137387260474. Attribution inferred. |
+| 45080473403 | pull_request | 1 | `970ca0e832c9` | `land/train-20261122-12` | 2026-11-22T22:56:24Z | 2026-11-22T22:56:39Z (run update) | New same-head PR run | 45080492526 started on the same head. Queued run had no jobs. Attribution inferred. |
+| 45080492526 | pull_request | 1 | `970ca0e832c9` | `land/train-20261122-12` | 2026-11-22T22:56:38Z | 2026-11-22T23:07:24Z (job 137387522111) | Newer push | Push activity 51428758217 at 2026-11-22T23:07:15Z matches 45081496720. Concurrency annotation in job 137387522111. Attribution inferred. |
+| 45161902544 | pull_request | 1 | `11db4f328666` | `land/train-20261123-17` | 2026-11-23T11:05:06Z | 2026-11-23T11:13:20Z (job 137649286556) | Newer push | Push activity 51493816891 at 2026-11-23T11:13:04Z matches 45163165185. Concurrency annotation in job 137649286556. Attribution inferred. |
+| 45224575341 | pull_request | 1 | `fb58d3de8885` | `land/train-20261123-20b` | 2026-11-23T17:09:45Z | 2026-11-23T17:09:56Z (job 137867517826) | New same-head PR run | 45224606941 started on the same head. Concurrency annotation in job 137867517826. Attribution inferred. |
+| 45374976754 | pull_request | 1 | `508e7350b41e` | `land/train-20261124-36` | 2026-11-24T10:27:32Z | 2026-11-24T10:37:36Z (job 138378756110) | User cancellation | GitHub identifies a cancelling user in job 138378756110. |
+| 45385108859 | pull_request | 1 | `7ae3375a8e4a` | `land/train-20261124-40` | 2026-11-24T11:32:27Z | 2026-11-24T12:18:04Z (cancelled step of job 138414024919) | Job timeout (likely) | The sole cancelled Windows job job 138414024919 began setup at 11:33:05Z. Its active step was cancelled at 12:18:04Z, 44m 59s later. The workflow at this head sets a 45-minute job limit. GitHub logged a generic cancellation and the branch had no replacement run. |
+| 45492431938 | pull_request | 1 | `8bb93f4bc942` | `land/train-20261124-48` | 2026-11-24T21:34:16Z | 2026-11-24T21:34:27Z (job 138793982652) | New same-head PR run | 45492456573 started on the same head. Concurrency annotation in job 138793982652. Attribution inferred. |
+| 45564794074 | pull_request | 2 | `b4d9b0bb7196` | `land/train-20261125-67` | 2026-11-25T07:00:28Z | 2026-11-25T07:22:54Z (job 139045497338) | Newer push | Push activity 51783183426 at 2026-11-25T07:22:45Z matches 45567672699. Concurrency annotation in job 139045497338. Attribution inferred. |
+| 45607390874 | pull_request | 1 | `26e0dd526964` | `land/train-20261125-chatgpt-5` | 2026-11-25T11:45:30Z | 2026-11-25T11:45:38Z (job 139181686345) | New same-head PR run | 45607401404 started on the same head. Concurrency annotation in job 139181686345. Attribution inferred. |
+| 45651729679 | pull_request | 1 | `17aaebbcc6c3` | See run metadata | 2026-11-25T16:11:57Z | 2026-11-25T16:22:41Z (job 139337794780) | Newer push | Push activity 51847870978 at 2026-11-25T16:22:24Z matches 45653142992. Concurrency annotation in job 139337794780. Attribution inferred. |
+
 ## Known limits of the commit gate
 
 - Gate-Edit and Test-Removal ids are checked for shape (D-<digits>) only, not against the decision log.
