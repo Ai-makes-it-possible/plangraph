@@ -26,6 +26,13 @@ pub(crate) fn write_approval(
         println!("{group}");
         return Ok(1);
     }
+    if args.advisory() {
+        println!(
+            "REVIEW head={} verdict=PASS approval=none",
+            resolved.head_sha
+        );
+        return Ok(0);
+    }
     let path = args.approval.clone().unwrap_or_else(|| {
         resolved
             .git_common_dir

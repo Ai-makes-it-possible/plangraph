@@ -198,7 +198,7 @@ rust/pg-spawnd/src/review_part_attempt.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/review_retry_claude*.rs -> docs/spawner-operations.md
 rust/pg-spawnd/src/review_large_input_tests.rs -> docs/SPAWNER.md
 rust/worker-core/src/run/review_silence.rs -> docs/SPAWNER.md
-rust/plangraph-cli/src/review_join.rs -> docs/SPAWNER.md
+rust/plangraph-cli/src/review_join.rs -> docs/SPAWNER.md, docs/REVIEW-METHOD.md
 rust/pg-spawnd/src/native_writer_policy.rs -> docs/placement-rules.md
 rust/pg-spawnd/src/seat_admission.rs -> docs/routing.md
 rust/pg-spawnd/src/seat_catalog.rs -> docs/routing.md
@@ -270,6 +270,9 @@ rust/pg-ctx/src/nav/connected.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/review_pack.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/test_vacuity.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/tests/connected_review.rs -> docs/REVIEW-METHOD.md
+rust/plangraph-cli/src/review.rs -> docs/REVIEW-METHOD.md
+rust/plangraph-cli/src/review_git.rs -> docs/REVIEW-METHOD.md
+rust/plangraph-cli/tests/review_cmd_paths.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/review_handoff.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/tests/review_handoff.rs -> docs/REVIEW-METHOD.md
 rust/pg-spawnd/src/native_review_verdict.rs -> docs/REVIEW-METHOD.md

@@ -1,9 +1,8 @@
 //! `plangraph review` command: check freshness, read writer families, split oversize diffs,
 //! spawn review seats via the spawner route, parse verdicts/test-gaming, and write land approvals.
 use crate::atomic;
-use crate::base_fresh::python_command;
 use crate::review_git::{
-    measure_diff_files, resolve_and_check_fresh, writer_groups, ResolvedRange, WriterGroup,
+    measure_diff_files, resolve_range, review_python, writer_groups, ResolvedRange, WriterGroup,
 };
 use pg_worker_core::review_split::{
     group_banner, plan_groups_from_measured, SeatVerdict, TestGaming,
@@ -44,6 +43,13 @@ pub struct ReviewArgs {
     pub seats: bool,
 }
 
+impl ReviewArgs {
+    /// Advisory seats report a verdict without issuing a landing approval.
+    pub(super) fn advisory(&self) -> bool {
+        self.seats && self.items.is_empty() && self.approval.is_none()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SeatOutcome {
     pub index: usize,
@@ -76,7 +82,7 @@ pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
     }
     let mut repo: Option<PathBuf> = None;
     let mut head: Option<String> = None;
-    let mut base = "origin/main".to_owned();
+    let mut base = None;
     let mut items: Vec<String> = Vec::new();
     let mut excluded_families = Vec::new();
     let mut focus: Option<PathBuf> = None;
@@ -99,7 +105,7 @@ pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
         match flag {
             "--repo" => repo = Some(PathBuf::from(next_val(&mut i, flag)?)),
             "--head" => head = Some(next_val(&mut i, flag)?),
-            "--base" => base = next_val(&mut i, flag)?,
+            "--base" => base = Some(next_val(&mut i, flag)?),
             "--item" => items.push(next_val(&mut i, flag)?),
             "--exclude-family" => {
                 let family = next_val(&mut i, flag)?;
@@ -134,6 +140,13 @@ pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
     let repo = repo.unwrap_or_else(|| PathBuf::from("."));
     let items = part_items(items)?;
     let seats = seats || !items.is_empty();
+    let base = base.unwrap_or_else(|| {
+        if seats && items.is_empty() && approval.is_none() {
+            format!("{head}^")
+        } else {
+            "origin/main".into()
+        }
+    });
     Ok(Some(ReviewArgs {
         repo,
         head,
@@ -184,7 +197,7 @@ fn spawner_command(repo_root: &Path) -> Command {
             return cmd;
         }
     }
-    let mut cmd = python_command(Some(repo_root));
+    let mut cmd = review_python(repo_root);
     cmd.args(["-m", "plangraph.spawner.cli"]);
     cmd
 }
@@ -719,7 +732,8 @@ fn review_group(
 }
 
 pub fn execute(args: &ReviewArgs) -> Result<i32, String> {
-    let resolved = resolve_and_check_fresh(&args.repo, &args.base, &args.head, !args.no_fetch)?;
+    let freshness = (!args.advisory()).then_some(!args.no_fetch);
+    let resolved = resolve_range(&args.repo, &args.base, &args.head, freshness)?;
     let groups = writer_groups(&resolved.repo_root, &resolved.base_sha, &resolved.head_sha)?;
     let families: Vec<String> = groups
         .iter()
@@ -831,6 +845,13 @@ pub fn execute(args: &ReviewArgs) -> Result<i32, String> {
     }
 
     let all_pass = !outcomes.is_empty() && outcomes.iter().all(|s| s.passed);
+    if all_pass && args.advisory() {
+        println!(
+            "REVIEW head={} verdict=PASS approval=none",
+            resolved.head_sha
+        );
+        return Ok(0);
+    }
     let approval_path = args.approval.clone().unwrap_or_else(|| {
         resolved
             .git_common_dir

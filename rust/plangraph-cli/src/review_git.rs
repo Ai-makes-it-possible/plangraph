@@ -43,15 +43,33 @@ fn git_text(repo: &Path, args: &[&str]) -> Result<String, String> {
 
 fn resolve_commit(repo: &Path, rev: &str) -> Result<String, String> {
     let spec = format!("{rev}^{{commit}}");
-    git_text(repo, &["rev-parse", "--verify", &spec])
+    git_text(repo, &["rev-parse", "--verify", "--end-of-options", &spec])
 }
 
-/// Resolve repo paths, verify D-5661 freshness against `origin`, and ensure a non-empty diff.
-pub fn resolve_and_check_fresh(
+/// Locate the local Plangraph helper source when reviewing another repository.
+pub(super) fn review_python(repo: &Path) -> std::process::Command {
+    let source = if repo.join("src/plangraph/spawner/cli.py").is_file() {
+        Some(repo.to_path_buf())
+    } else {
+        crate::site::config::resolve_hosts_path(&|key| std::env::var(key).ok())
+            .and_then(|path| pg_worker_core::hosts::HostRegistry::load(&path).ok())
+            .and_then(|registry| {
+                registry
+                    .self_host()
+                    .repos
+                    .get("plangraph")
+                    .map(|entry| PathBuf::from(&entry.root))
+            })
+    };
+    python_command(source.as_deref())
+}
+
+/// Resolve a non-empty pinned range. Approval reviews also check D-5661 freshness against `origin`.
+pub fn resolve_range(
     repo: &Path,
     base: &str,
     head: &str,
-    fetch_origin: bool,
+    freshness: Option<bool>,
 ) -> Result<ResolvedRange, String> {
     let top = git_text(repo, &["rev-parse", "--show-toplevel"])?;
     let repo_root = PathBuf::from(&top)
@@ -70,14 +88,15 @@ pub fn resolve_and_check_fresh(
     let head_sha = resolve_commit(repo, head)?;
     let base_sha = resolve_commit(repo, base)?;
 
-    // The one D-5661 gate (plangraph.spawner.base_fresh) decides; it refuses when no origin ref resolves.
-    check_ref(
-        &repo_root.to_string_lossy(),
-        &head_sha,
-        fetch_origin,
-        Some(&repo_root),
-    )
-    .map_err(|reason| format!("refused: {reason}"))?;
+    if let Some(fetch_origin) = freshness {
+        check_ref(
+            &repo_root.to_string_lossy(),
+            &head_sha,
+            fetch_origin,
+            Some(&repo_root),
+        )
+        .map_err(|reason| format!("refused: {reason}"))?;
+    }
 
     let changed = changed_names(repo, &base_sha, &head_sha)?;
     if changed.iter().all(|&b| b == 0) {
@@ -137,7 +156,7 @@ pub fn writer_groups(
 ) -> Result<Vec<WriterGroup>, String> {
     let read =
         pg_worker_core::writer_families::commit_families(repo, base_sha, head_sha, &[], &|| {
-            python_command(Some(repo))
+            review_python(repo)
         })?;
     let groups = group_by_families(&read.per_commit);
     Ok(groups)

@@ -29,6 +29,9 @@ documentation = "skills/plangraph-oversight/references/detection.md#landing-and-
 
 ["pg-spawnd batch-steps"]
 documentation = "docs/operations/spawner-disk-admission.md#native-writer-capacity-waits"
+["plangraph review advisory seats"]
+documentation = "docs/REVIEW-METHOD.md#advisory-review-of-a-local-checkout"
+
 ["pg-spawnd review seat admission"]
 documentation = "docs/routing.md#review-seat-concurrency"
 

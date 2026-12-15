@@ -382,6 +382,8 @@ import `plangraph.spawner` at runtime; the boundary is enforced by
 ### Card-driven routing core
 
 Card-driven routing and the required benchmark release gate (D-2576): `docs/operations/spawner-card-routing.md`.
+Use [advisory review seats](REVIEW-METHOD.md#advisory-review-of-a-local-checkout)
+to review committed local changes without requesting a landing approval.
 
 ## 1. Architecture Overview
 

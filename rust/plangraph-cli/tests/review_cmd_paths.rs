@@ -4,6 +4,50 @@ mod review_support;
 use review_support::*;
 use std::{fs, process::Command};
 
+/// Advisory seats can review a local range with no remote-tracking ref.
+#[test]
+fn advisory_seats_review_a_range_without_a_remote() {
+    let (tmp, work, _bare, _) = init_repo_with_origin();
+    git(&work, &["remote", "remove", "origin"]);
+    fs::write(work.join("fixture-seed.txt"), "review this change\n").unwrap();
+    git(&work, &["commit", "-am", "change\n\nWriter: gemini run-1"]);
+    let head = git(&work, &["rev-parse", "HEAD"]);
+    let state = tmp.path().join("state");
+    let log = tmp.path().join("spawner.jsonl");
+    let mock = write_mock_spawner(tmp.path(), &state, &log, "split_pair");
+    let registry = tmp.path().join("hosts.json");
+    let mut hosts: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../docs/schemas/examples/hosts.example.json"
+    ))
+    .unwrap();
+    hosts["hosts"][0]["repos"]["plangraph"]["root"] = serde_json::json!(repo_root());
+    fs::write(&registry, hosts.to_string()).unwrap();
+    let out = Command::new(plangraph_bin())
+        .args(["review", "--seats", "--head", &head])
+        .arg("--repo")
+        .arg(&work)
+        .arg("--state")
+        .arg(&state)
+        .env("PLANGRAPH_SPAWNER_CMD", mock)
+        .env_remove("PYTHONPATH")
+        .env("PYTHONNOUSERSITE", "1")
+        .env("PG_LANDING_HOSTS", registry)
+        .env("XDG_STATE_HOME", tmp.path().join("site-state"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(fs::read_to_string(log)
+        .unwrap()
+        .contains("\"verb\": \"spawn\""));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("verdict=PASS approval=none"), "{stdout}");
+    assert!(!work.join(".git/reviews").exists());
+}
+
 #[test]
 fn bracket_file_name_is_measured_literally_not_as_a_wildcard() {
     let (tmp, work, _bare, base) = init_repo_with_origin();

@@ -120,6 +120,16 @@ An integration scope checks changed contracts against callers and readers
 outside their file scopes. Findings are deduplicated and each needs a check
 against the pinned checkout before it is passed to the writer.
 
+### Advisory review of a local checkout
+
+Run `plangraph review --seats --repo PATH --head REV` to review a local
+comparison. It compares the head with its first parent by default. Pass
+`--base REV` to select a different local base. Advisory reviews use the local
+commits and print their verdict without a landing approval or a remote fetch.
+Adding `--item` or `--approval` requests a landing review and its freshness check.
+For other repositories, the CLI locates the Python helpers through the local
+Plangraph checkout in the host registry or through the installed Python package.
+
 The 400-line limit is informed by Cisco and SmartBear's field study of human
 reviews. Magistrate's delegation prompt specifies groups of one to five related
 files. The EMNLP 2025 experiment isolates context length from retrieval and
