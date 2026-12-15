@@ -127,3 +127,8 @@ D-6054: wait continuations use transient user services and durable job results.
 Enforcement: `rust/plangraph-cli/src/watchers.rs::tests::watcher_service_is_detached_and_executes_durable_runner`
 and `rust/plangraph-cli/tests/watchers.rs::resume_digest_keeps_pending_and_completed_watcher_outcomes`.
 Protocol and startup recovery: `skills/plangraph-spawn/SKILL.md`.
+
+## Merge writer mode
+
+The brief must open with the merge-writer mode to authorize the named heads.
+Enforcement: `rust/pg-spawnd/src/role_header.rs::merge_writer_mode_precedes_the_header_and_retains_all_three_heads`.

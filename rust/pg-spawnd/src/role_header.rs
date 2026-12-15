@@ -3,6 +3,7 @@
 use serde_json::Value;
 
 const TABLE: &str = include_str!("../../../src/plangraph/config/role_headers.json");
+const MERGE_MODE: &str = "MERGE WRITER";
 /// Instructions for writer turns managed by the native driver.
 pub const NATIVE_RULES: &str = concat!(
     "Native writer rules: new code is Rust with Rust tests. ",
@@ -22,13 +23,20 @@ pub fn header(agent: &str, role: &str) -> String {
         .expect("role header exists")
         .replace("{agent}", &name)
 }
-/// Recognize a leading batch skill or the sections of a generated batch brief.
+/// Recognize merge authority only on the opening line of the brief.
+pub(crate) fn merge_writer_body(brief: &str) -> Option<&str> {
+    let (mode, body) = brief.split_once('\n')?;
+    (mode.trim_end_matches('\r') == MERGE_MODE).then(|| body.trim_start_matches(['\r', '\n']))
+}
+
+/// Recognize a leading batch skill, merge mode or the sections of a generated batch brief.
 pub(crate) fn is_batch(brief: &str) -> bool {
-    brief
-        .lines()
-        .zip(brief.lines().skip(1))
-        .take(11)
-        .any(|(opening, name)| opening.trim() == "---" && name.trim() == "name: batch-writer")
+    merge_writer_body(brief).is_some()
+        || brief
+            .lines()
+            .zip(brief.lines().skip(1))
+            .take(11)
+            .any(|(opening, name)| opening.trim() == "---" && name.trim() == "name: batch-writer")
         || (brief.lines().any(|line| line == "# Items") && brief.contains("\n# Run values"))
 }
 
@@ -42,7 +50,11 @@ pub fn skill_name(brief: &str) -> &'static str {
 }
 /// Render the header and byte-identical skill, with driver rules for native Codex.
 pub fn compose(agent: &str, brief: &str, skill: Option<&str>) -> String {
-    let head = header(agent, "implement");
+    let (mode, role, brief) = match merge_writer_body(brief) {
+        Some(body) => (format!("{MERGE_MODE}\n\n"), "merge_writer", body),
+        None => (String::new(), "implement", brief),
+    };
+    let head = header(agent, role);
     let body = brief
         .strip_prefix(head.as_str())
         .map_or(brief, |rest| rest.trim_start_matches('\n'));
@@ -60,11 +72,41 @@ pub fn compose(agent: &str, brief: &str, skill: Option<&str>) -> String {
         String::new()
     };
     let body = body.strip_prefix(&rules_block).unwrap_or(body);
-    format!("{head}\n\n{skill_block}{rules_block}{body}")
+    format!("{mode}{head}\n\n{skill_block}{rules_block}{body}")
 }
+
+/// Keep the explicit mode first when a native launch adds its memory preface.
+pub fn with_memory(prompt: &str, memory: &str) -> String {
+    match merge_writer_body(prompt) {
+        Some(body) => format!("{MERGE_MODE}\n\n{memory}{body}"),
+        None => format!("{memory}{prompt}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An explicit opening mode scopes merge authority to the assigned heads.
+    #[test]
+    fn merge_writer_mode_precedes_the_header_and_retains_all_three_heads() {
+        let heads = ["1".repeat(40), "2".repeat(40), "3".repeat(40)];
+        let brief = format!("MERGE WRITER\n\nAssigned heads:\n{}\n", heads.join("\n"));
+        let skill = include_str!("../../../skills/batch-writer/SKILL.md");
+        assert_eq!(skill_name(&brief), "batch-writer");
+        let rendered = compose("codex", &brief, Some(skill));
+        assert!(rendered.starts_with("MERGE WRITER\n\nYou run as the Codex agent."));
+        assert!(rendered.contains("Merge only the heads listed in the brief"));
+        assert!(!rendered.contains(&header("codex", "implement")));
+        assert_eq!(rendered.matches("MERGE WRITER\n\n").count(), 1);
+        assert!(rendered.ends_with(&format!("Assigned heads:\n{}\n", heads.join("\n"))));
+        assert_eq!(compose("codex", &rendered, Some(skill)), rendered);
+        let with_memory = with_memory(&rendered, "Memory preface\n\n");
+        assert!(with_memory.starts_with("MERGE WRITER\n\nMemory preface\n\nYou run as"));
+
+        let quoted = format!("# Items\n\n{brief}");
+        assert!(compose("codex", &quoted, Some(skill)).starts_with(&header("codex", "implement")));
+    }
 
     #[test]
     fn header_names_codex_without_autoos() {
