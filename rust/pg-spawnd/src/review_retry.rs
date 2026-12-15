@@ -9,6 +9,8 @@ use std::{collections::BTreeSet, path::Path, time::Duration};
 
 #[path = "review_retry_claude.rs"]
 mod claude;
+#[path = "review_retry/order.rs"]
+mod order;
 
 /// Finalize the seat and prepare any admitted replacement with a fresh launch.
 pub(crate) fn hook_with_group(
@@ -254,6 +256,7 @@ fn weak_acceptance(record: &RunRecord) -> bool {
     })
 }
 
+/// Prepare the next admitted review attempt in the retry order.
 fn next(
     record: &mut RunRecord,
     args: Args,
@@ -263,8 +266,7 @@ fn next(
     followup: &mut Option<crate::seat_fallback::Followup>,
 ) -> Option<RunSpec> {
     let value = record.to_value();
-    let legs = value["plan"]["legs"].as_array();
-    let index = legs.and_then(|legs| legs.iter().position(|leg| leg["id"] == previous["id"]))?;
+    let candidates = order::Candidates::new(&value, previous)?;
     let spent: BTreeSet<_> = value["attempts"]
         .as_array()
         .into_iter()
@@ -272,7 +274,7 @@ fn next(
         .filter(|row| row["bounded_review_stop"] == true)
         .filter_map(|row| row["leg"]["family"].as_str())
         .collect();
-    for leg in &legs.unwrap()[index + 1..] {
+    for leg in candidates.legs() {
         if leg["family"]
             .as_str()
             .is_some_and(|family| spent.contains(family))
@@ -280,17 +282,17 @@ fn next(
             continue;
         }
         if followup.is_some()
+            && !candidates.preferred(leg)
             && !crate::seat_fallback::smart_alternates(&value["plan"])
                 .is_some_and(|ids| ids.contains(&leg["id"]))
         {
             continue;
         }
-        // The routed plan and launch admission share the Python writer resolver.
-        if record
-            .get("attempts")
-            .and_then(Value::as_array)
-            .is_some_and(|attempts| attempts.iter().any(|a| a["leg"]["id"] == leg["id"]))
-        {
+        if candidates.already_tried(leg) {
+            continue;
+        }
+        if candidates.on_capped_plan(leg) {
+            skip(record, leg, "opencode_go_monthly_limit");
             continue;
         }
         if record.path().with_file_name("cancelled").exists() {

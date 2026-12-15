@@ -1,0 +1,1 @@
+- Native review retries recognize the OpenCode Go monthly cap and try the admitted free variant first when available.

@@ -484,6 +484,15 @@ in the route. Explicit legs, required pairs, and split groups retain their
 planned seats. `route_policy.json` supplies the queue timing and limits for
 legs outside the catalog rules. [Seat admission](checkpoints/LE-SEAT-BURST-DRAINS-SMART-REVIEW-LEG.md)
 
+## Review quota fallback
+
+When a native review hits a quota, the spawner records the refusal on the
+attempt and prefers the same upstream model at another admitted provider.
+An OpenCode Go monthly cap also makes the admitted free Muse or SubQ variant
+eligible for priority. Further attempts skip the capped Go subscription
+models and use the remaining admitted legs in route order.
+The journal records the start of an attempt even when it exits on the first poll.
+
 ## Planner pack order
 
 `planner.context_pack` puts the card and files first and the check-output tail last, so a

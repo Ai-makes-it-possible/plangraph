@@ -196,6 +196,12 @@ rust/pg-spawnd/src/review_part_*.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/native_writer_review_part_join.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/review_part_attempt.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/review_retry_claude*.rs -> docs/spawner-operations.md
+rust/pg-spawnd/src/review_retry.rs -> docs/routing.md
+rust/pg-spawnd/src/review_retry/** -> docs/routing.md
+rust/pg-spawnd/tests/review_quota.rs -> docs/routing.md
+rust/pg-spawnd/tests/review_quota/provider_order.rs -> docs/routing.md
+rust/worker-core/src/run/review_quota.rs -> docs/routing.md
+rust/worker-core/src/run/monitor.rs -> docs/routing.md
 rust/pg-spawnd/src/review_large_input_tests.rs -> docs/SPAWNER.md
 rust/worker-core/src/run/review_silence.rs -> docs/SPAWNER.md
 rust/plangraph-cli/src/review_join.rs -> docs/SPAWNER.md, docs/REVIEW-METHOD.md

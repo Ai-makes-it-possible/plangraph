@@ -102,6 +102,9 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
+#[path = "review_quota/provider_order.rs"]
+mod provider_order;
+
 #[test]
 fn python_review_quota_on_clean_exit_is_still_a_refusal() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

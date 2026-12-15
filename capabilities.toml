@@ -35,6 +35,9 @@ documentation = "docs/REVIEW-METHOD.md#advisory-review-of-a-local-checkout"
 ["pg-spawnd review seat admission"]
 documentation = "docs/routing.md#review-seat-concurrency"
 
+["pg-spawnd review quota fallback"]
+documentation = "docs/routing.md#review-quota-fallback"
+
 ["plangraph pre-push-open-pr"]
 documentation = "docs/rust-hooks.md#pre-push-open-pr-check"
 
