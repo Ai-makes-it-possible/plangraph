@@ -17,7 +17,10 @@ pub(crate) mod quota;
 mod review_record;
 #[path = "native_writer_round.rs"]
 pub(crate) mod rounds;
-pub(crate) use review_record::{record_head_acceptance, record_review};
+pub(crate) use review_record::{
+    admit_batch_push, offer_writer_checks, record_head_acceptance, record_review,
+    record_writer_checks_only,
+};
 #[path = "native_writer_stage.rs"]
 mod stage;
 #[path = "native_writer_timing.rs"]
@@ -153,7 +156,7 @@ pub(crate) struct ReviewBase {
 pub(crate) const REVIEW_TRIES: usize = 3;
 /// Free disk a writer start needs, before and after its worktree is created.
 pub(crate) const DISK_FLOOR_GB: u64 = 5;
-const REVIEW_DEFERRED: &str = "deferred_to_batch_seat";
+pub(crate) const REVIEW_DEFERRED: &str = "deferred_to_batch_seat";
 /// Fast-check fix turns per head before the run fails.
 const FAST_CHECK_FIXES: usize = 2;
 /// A refused push can trigger two fix turns, subject to the overall review cap.

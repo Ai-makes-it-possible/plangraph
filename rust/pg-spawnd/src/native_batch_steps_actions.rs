@@ -320,6 +320,12 @@ impl StepActions for Actions {
         self.clean_head(Some(head))?;
         self.stamp(head, Some(stamp))?;
         let run = self.review_run(head, stamp)?;
+        if let Some(review) =
+            native_writer::offer_writer_checks(&mut self.record, head, &self.host.run_id, &run)
+        {
+            self.host.save(&self.record)?;
+            return Ok(review);
+        }
         let id = run["run_id"]
             .as_str()
             .filter(|id| valid_run_id(id))
@@ -396,10 +402,7 @@ impl StepActions for Actions {
         self.host.gates()?;
         let _guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
         self.clean_head(Some(head))?;
-        self.record["review"] = accepted;
-        if !native_writer::record_head_acceptance(&mut self.record, head) {
-            return Err("accepted head has no native review seat evidence".into());
-        }
+        native_writer::admit_batch_push(&mut self.record, head, accepted)?;
         self.host.save(&self.record)?;
         self.shell.push(head, stamp)
     }

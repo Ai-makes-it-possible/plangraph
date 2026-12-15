@@ -304,7 +304,8 @@ fn rebuild(
         accept: accept::AcceptGate::configured(
             request.accept_dir.clone(),
             request.single_seat.as_deref(),
-        )?,
+        )?
+        .with_native_batches(&request.batches),
         attributes: request.attributes.clone(),
         cap: None,
         out: request.out.clone(),

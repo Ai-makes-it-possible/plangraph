@@ -29,6 +29,7 @@ pub(super) struct NativeBatch {
     pub(super) base: String,
     pub(super) writer: Option<String>,
     seats: BTreeSet<String>,
+    pub(super) checked_at: Option<i64>,
 }
 
 impl NativeBatch {
@@ -38,7 +39,7 @@ impl NativeBatch {
             return false;
         };
         if part.check_receipt().is_err()
-            || !self.seats.contains(&part.receipt.run_id)
+            || (self.checked_at.is_none() && !self.seats.contains(&part.receipt.run_id))
             || part
                 .own_base
                 .as_ref()
@@ -53,6 +54,9 @@ impl NativeBatch {
         }
         part.own_base = Some(self.base.clone());
         part.receipt.writer_run_id = Some(writer.to_owned());
+        if !self.seats.contains(&part.receipt.run_id) {
+            part.receipt.run_id = writer.to_owned();
+        }
         true
     }
 }
@@ -129,6 +133,32 @@ pub(super) fn native_batches(
         else {
             continue;
         };
+        let checked = &record["writer_checks_only"];
+        if let Some((head, at)) = checked["head"]
+            .as_str()
+            .zip(checked["accepted_at"].as_f64())
+        {
+            if super::chain::full_sha(head)
+                && at.is_finite()
+                && at > 0.0
+                && record["final_head"] == head
+                && record["review_status"] == "deferred_to_batch_seat"
+                && record["review_causes"]
+                    .as_array()
+                    .is_some_and(|causes| !causes.is_empty())
+                && record["fast_checks"]["head"] == head
+                && record["fast_checks"]["status"] == "passed"
+            {
+                merge_batch(
+                    &mut batches,
+                    head,
+                    base,
+                    writer,
+                    BTreeSet::new(),
+                    Some(at as i64),
+                )?;
+            }
+        }
         for review in record["reviews"].as_array().into_iter().flatten() {
             let acceptance = &review["head_acceptance"];
             let Some(head) = acceptance["head"]
@@ -160,30 +190,45 @@ pub(super) fn native_batches(
             else {
                 continue;
             };
-            if let Some(previous) = batches.get_mut(head) {
-                if previous.base != base {
-                    return Err(format!(
-                        "conflicting writer ranges for accepted head {head}"
-                    ));
-                }
-                if previous.writer.as_deref() == Some(writer) {
-                    previous.seats.extend(seats);
-                } else {
-                    previous.writer = None;
-                }
-            } else {
-                batches.insert(
-                    head.into(),
-                    NativeBatch {
-                        base: base.into(),
-                        writer: Some(writer.to_owned()),
-                        seats,
-                    },
-                );
-            }
+            merge_batch(&mut batches, head, base, writer, seats, None)?;
         }
     }
     Ok(batches)
+}
+
+/// Combine receipts for one writer and refuse an exact head claimed by several writers.
+fn merge_batch(
+    batches: &mut BTreeMap<String, NativeBatch>,
+    head: &str,
+    base: &str,
+    writer: &str,
+    seats: BTreeSet<String>,
+    checked_at: Option<i64>,
+) -> Result<(), String> {
+    if let Some(previous) = batches.get_mut(head) {
+        if previous.base != base {
+            return Err(format!(
+                "conflicting writer ranges for accepted head {head}"
+            ));
+        }
+        if previous.writer.as_deref() == Some(writer) {
+            previous.seats.extend(seats);
+            previous.checked_at = previous.checked_at.max(checked_at);
+        } else {
+            previous.writer = None;
+        }
+    } else {
+        batches.insert(
+            head.into(),
+            NativeBatch {
+                base: base.into(),
+                writer: Some(writer.to_owned()),
+                seats,
+                checked_at,
+            },
+        );
+    }
+    Ok(())
 }
 
 /// Replay onto the current prefix, then restore the scratch checkout to that prefix.

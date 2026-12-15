@@ -12,6 +12,13 @@ pub(super) fn cargo_refusal(failure: &str) -> bool {
 
 /// Require a genuine ACCEPT for this head or a bounded check-fix descendant.
 fn accepted_review(record: &Value, head: &str) -> bool {
+    if record["review_status"] == super::REVIEW_DEFERRED
+        && record["writer_checks_only"]["head"] == head
+        && record["fast_checks"]["head"] == head
+        && record["fast_checks"]["status"] == "passed"
+    {
+        return true;
+    }
     let review = &record["review"];
     review["verdict"] == "ACCEPT"
         && review["head"].is_string()

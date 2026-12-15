@@ -1,5 +1,59 @@
 //! Native review record fields shared by legacy and batch writer execution.
+use pg_worker_core::batch_steps::{Review, Verdict};
 use serde_json::{json, Value};
+
+/// Record a check-only acceptance for a genuine empty review route at this exact head.
+pub(crate) fn record_writer_checks_only(record: &mut Value, head: &str) {
+    record["writer_checks_only"] = json!({
+        "head": head,
+        "accepted_at": pg_worker_core::run::finalize::now(),
+    });
+}
+
+/// Issue a batch checkpoint for an empty review route without recording a review seat.
+pub(crate) fn offer_writer_checks(
+    record: &mut Value,
+    head: &str,
+    writer: &str,
+    run: &Value,
+) -> Option<Review> {
+    if run["head"] != head || run["status"] != super::REVIEW_DEFERRED {
+        return None;
+    }
+    record_deferred_route(record, run);
+    let mut run = run.clone();
+    run["run_id"] = json!(writer);
+    run["verdict"] = json!("ACCEPT");
+    record["batch_review_receipts"][writer] = run;
+    Some(Review {
+        verdict: Verdict::Accept,
+        review: writer.to_owned(),
+    })
+}
+
+/// Store the exact reason the launcher offered no reviewer.
+pub(super) fn record_deferred_route(record: &mut Value, review: &Value) {
+    record["review_status"] = json!(super::REVIEW_DEFERRED);
+    record["review_causes"] = review["causes"].clone();
+}
+
+/// Bind the checked batch head to either a reviewed acceptance or its deferred route.
+pub(crate) fn admit_batch_push(
+    record: &mut Value,
+    head: &str,
+    accepted: Value,
+) -> Result<(), String> {
+    if accepted["status"] == super::REVIEW_DEFERRED {
+        record_deferred_route(record, &accepted);
+        record_writer_checks_only(record, head);
+    } else {
+        record["review"] = accepted;
+        if !record_head_acceptance(record, head) {
+            return Err("accepted head has no native review seat evidence".into());
+        }
+    }
+    Ok(())
+}
 
 /// Keep the seat decision available to schedule checks and record a provisional round verdict.
 pub(crate) fn record_review(record: &mut Value, review: Value) {

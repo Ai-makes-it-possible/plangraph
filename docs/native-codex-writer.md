@@ -183,8 +183,9 @@ The review seat follows the current spawner route. A card can pin a seat with
 The review record includes the selected leg and its harness. Before each
 automatic review attempt, the worker checks the host's route for repository-capable seats.
 An empty route records `review_status: deferred_to_batch_seat` and the per-leg
-`review_causes`, exits successfully after final gates, and leaves the head for
-the batch review. Once a seat is admitted, normal verdict retries apply.
+`review_causes`. With passing checks on the exact head, the worker records a
+`writer_checks_only` acceptance and uses the normal lane push gates. Once a
+seat is admitted, normal verdict retries apply.
 The card's `review_dir` selects a target-host directory; the default is
 `<worktree>/reviews`. The run record stores `writer_status_path` and
 `writer_slices_path`. A card can set either path explicitly using an absolute

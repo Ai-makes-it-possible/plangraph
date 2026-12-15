@@ -414,7 +414,9 @@ directory `out`, and carries the build's `grant_digest` and `snapshot_position`.
 uses those settings. Use absolute paths for scheduled invocations. Each READY row
 has `part` and `accepted_at` (epoch seconds from the registrar's acceptance).
 Native replay binds the part's counted review and passing writer-host checks to
-the exact head. The manifest retains the writer run ID alongside the review run ID.
+the exact head. When the launcher records an empty review route, an open lane
+PR can enter on the exact writer's passing checks. Its manifest names the
+`writer-checks-only` rule and carries the writer run ID.
 
 The tick checks main and closes a selection when three uncovered parts are ready
 or the oldest has waited an hour. It also combines multiple open trains even
@@ -433,10 +435,19 @@ publication journal. A retry recovers the published branch or PR at its exact
 head. If a source or main moves while publication is pending, the journal keeps
 the selection for the landing owner to diagnose.
 
-The landing owner can install the user units `pg-land-train-tick.service` and
-`pg-land-train-tick.timer`. Set `PG_LAND_TICK_REPO` and `PG_LAND_TICK_CONFIG` in
-`~/.config/plangraph/land-train-tick.env`. The timer checks each minute, and the
-JSON mode controls whether each tick reports or applies its plan.
+Host sync installs and enables `pg-land-train-tick.timer` on the keeper host.
+Set `PG_LAND_TICK_REPO` and `PG_LAND_TICK_CONFIG` in
+`~/.config/plangraph/land-train-tick.env`. The timer checks each minute when
+that file exists, and the JSON mode controls whether the tick reports or applies
+its plan.
+
+In apply mode the tick observes red Tests attempts on its exact open train
+heads. If each failed target has one owner, it parks the implicated batch heads
+and their dependent stacks. It replays the retained selection, runs the failed
+targets and the required push policy checks, then opens one replacement PR
+for full CI. The retired PR and the tick outcome identify the dropped batches
+and their Plan-Item keys. The saved replacement plan lets a restart resume
+publication at the same head.
 
 ### Drive observed parallel trains
 

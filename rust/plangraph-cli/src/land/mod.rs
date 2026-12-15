@@ -122,6 +122,7 @@ pub mod split;
 mod split_tests;
 mod tick;
 mod tick_forge;
+mod tick_recovery;
 pub mod timeline;
 #[cfg(test)]
 mod timeline_tests;

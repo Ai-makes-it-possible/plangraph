@@ -1,5 +1,6 @@
 use super::*;
 use crate::land::build_tests::part;
+use std::collections::BTreeSet;
 
 fn incoming(pr: u64, accepted_at: i64) -> Accepted {
     Accepted {
@@ -38,9 +39,43 @@ struct FakeForge {
     runs: Vec<u64>,
     fail_close: bool,
     joined_failure: Option<String>,
+    red: Option<(u64, Recovery, Vec<PartIn>)>,
+    replayed: Vec<BTreeSet<String>>,
+    fail_replay: bool,
 }
 
 impl LandingForge for FakeForge {
+    fn red_recovery(
+        &mut self,
+        _: &Path,
+        pull: &Pull,
+        _: &Manifest,
+        _: &[String],
+    ) -> Result<Option<(Recovery, Vec<PartIn>)>, String> {
+        Ok(self.red.take().and_then(|(pr, recovery, remaining)| {
+            (pr == pull.number).then_some((recovery, remaining))
+        }))
+    }
+    fn require_failed_targets(
+        &mut self,
+        _: &Path,
+        _: &Manifest,
+        tests: &BTreeSet<String>,
+    ) -> Result<(), String> {
+        self.replayed.push(tests.clone());
+        if self.fail_replay {
+            return Err("named failure persists".into());
+        }
+        Ok(())
+    }
+    fn retire_red(
+        &mut self,
+        source: &Pull,
+        replacement: Option<&Pull>,
+        _: &Recovery,
+    ) -> Result<(), String> {
+        self.supersede(source, replacement.expect("independent parts remain"))
+    }
     fn require_joined(&mut self, _: &Path, _: &Manifest) -> Result<(), String> {
         self.joined_failure.clone().map_or(Ok(()), Err)
     }
@@ -169,6 +204,55 @@ fn tick_builds_three_parts_folds_one_aged_part_and_resumes_publication() {
     run(&main, &mut forge).unwrap();
     assert_eq!(forge.runs, [100, 101]);
     assert_eq!(forge.closed, [(100, 101)]);
+
+    let source = forge.open[0].clone();
+    let tests = BTreeSet::from(["tests/test_case.py::test_fails".to_owned()]);
+    let removed = &entries[1].part;
+    forge.red = Some((
+        source.number,
+        Recovery {
+            run: 72,
+            attempt: 1,
+            tests: tests.clone(),
+            dropped: vec![crate::land::train_pace::ParkedPart {
+                pr: removed.pr,
+                head: removed.head.clone(),
+                train: source.head,
+                writer_run: None,
+                part_receipt: removed.receipt.clone(),
+                tests: tests.clone(),
+                log: "Tests run 72 attempt 1".into(),
+                items: BTreeSet::from(["fixture:BROKEN".into()]),
+            }],
+        },
+        [0, 2, 3]
+            .into_iter()
+            .map(|i| entries[i].part.clone())
+            .collect(),
+    ));
+    forge.fail_replay = true;
+    assert_eq!(
+        run(&main, &mut forge).unwrap_err(),
+        "named failure persists"
+    );
+    assert_eq!(forge.runs, [100, 101]);
+    assert_eq!(forge.replayed, [tests.clone()]);
+    forge.fail_replay = false;
+    forge.fail_close = true;
+    assert_eq!(
+        run(&main, &mut forge).unwrap_err(),
+        "temporary source close failure"
+    );
+    assert_eq!(forge.runs, [100, 101, 102]);
+    forge.fail_close = false;
+    let report = run(&main, &mut forge).unwrap();
+    assert!(report[0].contains("fixture:BROKEN"));
+    assert_eq!(forge.runs, [100, 101, 102]);
+    let pace =
+        crate::land::train_pace::Pace::read(&journal.with_file_name("train-pace.json")).unwrap();
+    assert!(pace.part_is_parked(&removed.head));
+    assert_eq!(pace.cap(), 2);
+    assert!(!journal.exists());
 }
 
 #[test]

@@ -248,6 +248,7 @@ pub(super) fn writer_attempt(
         }
         gate_fixes = 0;
         let accepted = record["review"]["head"].as_str().unwrap_or_default();
+        let mut checks_only = false;
         let accepted_exactly = record["review"]["verdict"] == "ACCEPT" && accepted == head;
         let accepted_check_fix = record["review"]["verdict"] == "ACCEPT"
             && record["check_fix_from"].as_str() == Some(accepted)
@@ -287,14 +288,14 @@ pub(super) fn writer_attempt(
             }
             base_retries = 0;
             if review["status"] == REVIEW_DEFERRED {
-                record["review_status"] = json!(REVIEW_DEFERRED);
-                record["review_causes"] = review["causes"].clone();
-                record["status_line"] = json!("DEFERRED");
-                return Ok(0);
+                super::review_record::record_deferred_route(record, &review);
+                checks_only = true;
+            } else {
+                record.as_object_mut().unwrap().remove("writer_checks_only");
+                record_review(record, review);
             }
-            record_review(record, review);
         }
-        if record["review"]["verdict"] == "REQUEST_CHANGES" {
+        if !checks_only && record["review"]["verdict"] == "REQUEST_CHANGES" {
             let text = record["review"]["text"].as_str().unwrap_or("").to_owned();
             let stop = rounds::review_stop(driver, record, &head, &text)?;
             if let Some(reason) = stop {
@@ -308,7 +309,7 @@ pub(super) fn writer_attempt(
             resume_review_fix(driver, record, &session, &head, &format!("The review of your head {head} requests changes. Fix every confirmed HIGH and MED finding with a test that fails without the fix, or refute it with evidence in your final message; commit and end your turn; keep this session.\n{}", prompt_text::quote("REVIEW", &text)))?;
             continue;
         }
-        if record["review"]["verdict"] == "ACCEPT" {
+        if checks_only || record["review"]["verdict"] == "ACCEPT" {
             if !driver.pending_steer(record).map_err(|e| (7, e))?.is_empty() {
                 if round_cap(record) || session.is_empty() {
                     return Err((7, "steer pending after the final review round".into()));
@@ -344,7 +345,11 @@ pub(super) fn writer_attempt(
             driver.gates().map_err(|error| (7, error))?;
             verify_round_head(driver, record, &session, &head)?;
             if driver.stamped(&head) {
-                record_head_acceptance(record, &head);
+                if checks_only {
+                    super::record_writer_checks_only(record, &head);
+                } else {
+                    record_head_acceptance(record, &head);
+                }
             }
             driver.save(record).map_err(|error| (7, error))?;
             match push::accepted(driver, record, &head) {

@@ -206,9 +206,10 @@ not_deployed = "docs/lane-lifetime.md: activation requires the land App installa
 [[unit]]
 name = "pg-land-train-tick"
 files = ["pg-land-train-tick.service", "pg-land-train-tick.timer"]
+enable = "pg-land-train-tick.timer"
 hosts = ["keeper"]
 env_files = ["land-train-tick.env"]
-first_run = "not enabled by install (a tick opens pull requests): after PG_LAND_TICK_REPO and PG_LAND_TICK_CONFIG are set in land-train-tick.env, the operator runs systemctl --user enable --now pg-land-train-tick.timer"
+first_run = "host sync enables pg-land-train-tick.timer; with land-train-tick.env installed, the service journals a wait, publication, or exact-head recovery"
 
 [[unit]]
 name = "pg-reconcile-merged"
