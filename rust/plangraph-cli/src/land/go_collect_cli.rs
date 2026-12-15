@@ -3,16 +3,11 @@ use super::go_collect::{collect, Local, Target};
 use super::go_verify::{Approval, DeltaAcceptance, KeeperSchema, Observed, Replay, WORKFLOW_PATH};
 use super::{chain, git, go_statement, main_gh};
 use crate::ci_watch::github::{self, Gh, Github};
-use crate::keeper_commit_map::Aliases;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::Path, process::Command};
 
 /// Read unique, project-scoped GO decisions for the exact PR head.
-pub(super) fn approvals(
-    text: &str,
-    observed: &Observed,
-    aliases: &Aliases,
-) -> Result<Vec<Approval>, String> {
+pub(super) fn approvals(text: &str, observed: &Observed) -> Result<Vec<Approval>, String> {
     let project = observed.repo.rsplit('/').next().unwrap_or(&observed.repo);
     let mut result = BTreeMap::new();
     for row in text.lines() {
@@ -27,7 +22,7 @@ pub(super) fn approvals(
             continue;
         };
         if !go_statement::binding(statement, &observed.repo)
-            .is_some_and(|(pr, head)| pr == observed.pr && aliases.same(&head, &observed.pr_head))
+            .is_some_and(|(pr, head)| pr == observed.pr && head == observed.pr_head)
         {
             continue;
         }
@@ -71,8 +66,7 @@ fn decision_ledger(data: &Path, observed: &Observed) -> Result<Vec<Approval>, St
     if read_tip(&mut data_gh)? != tip {
         return Err("decision ledger ref drift while collecting GO evidence".into());
     }
-    let project = observed.repo.rsplit('/').next().unwrap_or(&observed.repo);
-    approvals(&text, observed, &Aliases::configured(project)?)
+    approvals(&text, observed)
 }
 
 /// Resolve the forge repository name from a local checkout.

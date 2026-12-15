@@ -3,7 +3,6 @@
 //! Both readers (this one and `merge_batch_land.require_migration_go`) take the same grammar: the
 //! statement names one pull request and one full `GO-HEAD`, and its `;`-separated fields after the first
 //! hold exactly one `MIGRATION <version>`, written as the plain decimal number and nothing else.
-use crate::keeper_commit_map::Aliases;
 use regex::Regex;
 use std::{
     io::{self, Read, Write},
@@ -158,18 +157,16 @@ pub fn migration_field(statement: &str) -> Result<Option<u32>, String> {
     }
 }
 
-/// Extract the migration for this pull request and canonical head.
+/// The migration of the GO row of this exact pull request and head: an error when the statement is bound to
+/// another pull request or head, so a row for another head never supplies evidence for this one.
 pub fn migration_for(
     statement: &str,
     repo: &str,
     pr: u64,
     head: &str,
-    aliases: &Aliases,
 ) -> Result<Option<u32>, String> {
     match binding(statement, repo) {
-        Some((n, h)) if n == pr && aliases.same(&h, &head.to_ascii_lowercase()) => {
-            migration_field(statement)
-        }
+        Some((n, h)) if n == pr && h == head.to_lowercase() => migration_field(statement),
         Some((n, h)) => Err(format!(
             "the GO statement is for #{n} at {h}, not #{pr} at {head}"
         )),

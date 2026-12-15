@@ -211,20 +211,6 @@ fn run() -> i32 {
             return 2;
         }
     };
-    #[cfg(unix)]
-    if matches!(args.as_slice(), [keeper, command, ..] if keeper == "keeper" && command == "commit-map")
-    {
-        return match plangraph_cli::keeper_commit_map::cli(&effective, &args[2..]) {
-            Ok(report) => {
-                println!("{report}");
-                0
-            }
-            Err(error) => {
-                eprintln!("{error}");
-                2
-            }
-        };
-    }
     if args.first().is_some_and(|arg| arg == "spec") {
         return plangraph_cli::spec::run(&effective, &args[1..]);
     }

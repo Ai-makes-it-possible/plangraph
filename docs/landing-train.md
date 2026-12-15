@@ -253,13 +253,6 @@ another row took that D-id on the data main meanwhile: then the row is written a
 D-id on a new branch and the stale PR is closed. Keys the keeper shows `done` or `cancelled` are
 skipped.
 
-For a rewritten project, set `PG_SCHEMA` and `PG_DSN` in the environment of
-`land-train finish`, `land-train go-collect`, and `land-train keeper-schema --slug OWNER/NAME`.
-The commands read the project's
-[imported commit map](KEEPER.md#audit-a-git-history-rewrite) to match recorded
-GO heads. Finish and keeper-schema also resolve the local Git range.
-Finish queries hosted CI using the head reported by the forge.
-
 Without `--apply` it does every read and the `go-row check` and prints the row and what it would
 write. The keeper commands come from `--keeper-router` / `--keeper-l1` or `PG_LAND_KEEPER_ROUTER` /
 `PG_LAND_KEEPER_L1` (a command line split on spaces). Set `PG_URL` and the system

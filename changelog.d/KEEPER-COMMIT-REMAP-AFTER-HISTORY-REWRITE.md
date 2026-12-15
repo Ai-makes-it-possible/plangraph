@@ -1,1 +1,0 @@
-Keeper can audit and import a filter-repo commit map and check ancestry against rewritten Git object names. The Rust train GO collector, finish command, and keeper-schema reader resolve recorded GO heads through the project map. Finish and keeper-schema also resolve the local Git range.

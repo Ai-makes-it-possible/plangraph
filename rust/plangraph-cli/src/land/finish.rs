@@ -10,7 +10,6 @@
 //! key the keeper shows done is skipped, so a train never gets a second row or decision id.
 //! A dry run (the default) does every read and the `go-row check`, and prints what `--apply` writes.
 use super::finish_row::{self as row, Go, CHANGELOG, DECISIONS_LOG};
-use crate::keeper_commit_map::Aliases;
 use crate::wait::{Options, Outcome};
 use crate::wait_ci::{latest_run, Run};
 use serde_json::Value;
@@ -41,10 +40,6 @@ pub struct Finish {
 /// Everything `finish` does outside its own memory, so that a test can stand in for GitHub,
 /// the keeper and the clock while git runs for real.
 pub trait Host {
-    /// Read aliases for the landed project; local fakes use identity resolution by default.
-    fn commit_aliases(&self, _project: &str) -> Result<Aliases, String> {
-        Ok(Aliases::default())
-    }
     /// Run `command`: its stdout, or its first error line when it fails.
     fn run(&mut self, command: Command) -> Result<String, String>;
     /// The newest tests run of `head` on `branch` of `slug`.
@@ -58,11 +53,6 @@ pub trait Host {
 pub struct RealHost;
 
 impl Host for RealHost {
-    /// Read the selected Keeper schema before inspecting local history.
-    fn commit_aliases(&self, project: &str) -> Result<Aliases, String> {
-        Aliases::configured(project)
-    }
-
     fn run(&mut self, mut command: Command) -> Result<String, String> {
         let out = command.output().map_err(|e| format!("{command:?}: {e}"))?;
         let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -149,7 +139,6 @@ fn slug_of(host: &mut dyn Host, dir: &Path) -> Result<String, String> {
     crate::ci_watch::github::repository(&url)
 }
 
-/// Parse JSON from a forge command with a fixed diagnostic on malformed output.
 fn json(text: &str, what: &str) -> Result<Value, String> {
     serde_json::from_str(text).map_err(|_| format!("{what}: invalid JSON"))
 }
@@ -158,10 +147,6 @@ fn json(text: &str, what: &str) -> Result<Value, String> {
 struct Landed {
     slug: String,
     data_slug: String,
-    project: String,
-    aliases: Aliases,
-    repo_head: String,
-    previous_main: String,
     head: String,
     merge: String,
     run: u64,
@@ -169,14 +154,8 @@ struct Landed {
     migration: Option<u32>,
 }
 
-/// Read forge evidence at the reported head and Git history at its canonical revisions.
 fn read_landed(f: &Finish, host: &mut dyn Host) -> Result<Landed, String> {
     let slug = slug_of(host, &f.repo)?;
-    let project = f
-        .project
-        .clone()
-        .unwrap_or_else(|| slug.rsplit('/').next().unwrap_or(&slug).into());
-    let aliases = host.commit_aliases(&project)?;
     let data_slug = slug_of(host, &f.data_repo)?;
     let pr = f.pr.to_string();
     let view = host.run(gh(&[
@@ -202,8 +181,6 @@ fn read_landed(f: &Finish, host: &mut dyn Host) -> Result<Landed, String> {
     ) else {
         return Err(format!("PR #{pr}: gh shows no head or merge commit"));
     };
-    let repo_head = aliases.required(head)?.to_owned();
-    let previous_main = aliases.required(&f.previous_main)?.to_owned();
     let run = match host.tests_run(&slug, branch, head)? {
         Some(run) if run.status == "completed" && run.conclusion == "success" => run.id,
         Some(run) => {
@@ -219,23 +196,19 @@ fn read_landed(f: &Finish, host: &mut dyn Host) -> Result<Landed, String> {
         python
             .args(["-B", "-P", "-c", script])
             .arg(&f.repo)
-            .args([&repo_head, &previous_main]);
+            .args([head, f.previous_main.as_str()]);
         host.run(python)
     };
     let keys: Vec<String> = serde_json::from_str(&run_py(host, TRAIN_KEYS)?)
         .map_err(|_| "train keys: invalid keeper output".to_string())?;
     if keys.is_empty() {
-        return Err(format!("no Plan-Item keys in {previous_main}..{repo_head}"));
+        return Err(format!("no Plan-Item keys in {}..{head}", f.previous_main));
     }
     let migration: Option<u32> = serde_json::from_str(&run_py(host, TRAIN_MIGRATION)?)
         .map_err(|_| "train migration: invalid keeper output".to_string())?;
     Ok(Landed {
         slug,
         data_slug,
-        project,
-        aliases,
-        repo_head,
-        previous_main,
         head: head.into(),
         merge: merge.into(),
         run,
@@ -247,7 +220,15 @@ fn read_landed(f: &Finish, host: &mut dyn Host) -> Result<Landed, String> {
 /// Finish a merged train by recording its GO and deploy evidence and asking Keeper to close it.
 pub fn finish(f: &Finish, host: &mut dyn Host) -> Result<Vec<String>, String> {
     let landed = read_landed(f, host)?;
-    let project = &landed.project;
+    let project = match &f.project {
+        Some(project) => project.clone(),
+        None => landed
+            .slug
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
+    };
     host.run(git(&f.data_repo, &["fetch", "-q", "origin", BASE]))?;
     let show = |host: &mut dyn Host, path: &str| {
         host.run(git(
@@ -257,11 +238,12 @@ pub fn finish(f: &Finish, host: &mut dyn Host) -> Result<Vec<String>, String> {
     };
     let log = show(host, DECISIONS_LOG)?;
     let changelog = show(host, CHANGELOG)?;
-    // Resume the existing row unless main has taken its decision ID.
+    // A rerun continues where an earlier run stopped: never a second row for the same train. A
+    // pushed row whose D-id another row took on main meanwhile is written again with a fresh one.
     let mut stale = None;
-    let found = match resume::find_row(&log, f.pr, &landed) {
+    let found = match resume::find_row(&log, f.pr, &landed.head) {
         Some((decision, cell)) => Some((decision, cell, Stage::Merged)),
-        None => match resume::pushed_row(host, &f.data_repo, f.pr, &landed)? {
+        None => match resume::pushed_row(host, &f.data_repo, f.pr, &landed.head)? {
             Some((decision, _, Stage::Pushed { branch, .. }))
                 if resume::taken(&log, &changelog, decision) =>
             {
@@ -289,8 +271,8 @@ pub fn finish(f: &Finish, host: &mut dyn Host) -> Result<Vec<String>, String> {
             };
             let cell = row::go_cell(&go);
             let stage = Stage::New {
-                table_row: row::table_row(decision, project, &cell),
-                line: row::changelog_line(decision, project, &go),
+                table_row: row::table_row(decision, &project, &cell),
+                line: row::changelog_line(decision, &project, &go),
                 stale,
             };
             (decision, cell, stage)
@@ -305,13 +287,14 @@ pub fn finish(f: &Finish, host: &mut dyn Host) -> Result<Vec<String>, String> {
             "--repo",
             &repo,
             "--head",
-            &landed.repo_head,
+            &landed.head,
             "--exclude",
-            &landed.previous_main,
+            &f.previous_main,
             "--row",
             &cell,
         ],
     ));
+    // A refusal exits non-zero: its answer is the error text.
     let answer = check.unwrap_or_else(|refusal| refusal);
     if answer.trim() != "accept" {
         return Err(format!(
@@ -382,7 +365,7 @@ pub fn finish(f: &Finish, host: &mut dyn Host) -> Result<Vec<String>, String> {
             landed.data_slug
         ));
     }
-    close::record_and_close(f, host, project, &landed.keys, lines)
+    close::record_and_close(f, host, &project, &landed.keys, lines)
 }
 
 #[path = "finish_close.rs"]
