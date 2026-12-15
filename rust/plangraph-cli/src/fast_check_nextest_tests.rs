@@ -1,0 +1,32 @@
+use super::*;
+use serde_json::json;
+use std::{fs, io::Write};
+
+/// Nextest must list a test case for every declared harness-free integration target.
+#[test]
+fn fast_checks_refuse_unsupported_harness_during_nextest_list() {
+    let fixture = tempfile::tempdir().unwrap();
+    let rust = fixture.path().join("rust");
+    fs::create_dir_all(rust.join("demo")).unwrap();
+    fs::write(rust.join("Cargo.toml"), "[workspace]\nmembers = ['demo']\n").unwrap();
+    fs::write(
+        rust.join("demo/Cargo.toml"),
+        "[package]\nname = 'demo'\n[[test]]\nname = 'custom'\nharness = false\n",
+    )
+    .unwrap();
+    let validate_inventory = |value: serde_json::Value| {
+        let mut file = tempfile::tempfile().unwrap();
+        write!(file, "{value}").unwrap();
+        validate(fixture.path(), file)
+    };
+    let mut inventory = json!({"rust-suites":{"demo::custom":{"testcases":{}}}});
+    assert!(validate_inventory(inventory.clone())
+        .unwrap_err()
+        .contains("demo::custom"));
+    inventory["rust-suites"]["demo::custom"]["testcases"]["fixture"] = json!({"ignored":false});
+    assert!(validate_inventory(inventory).is_ok());
+    let workflow = [".github/workflows/new.yml".to_owned()];
+    assert!(step_for("", &workflow).is_some());
+    assert!(step_for("rust=true\n", &[]).is_some());
+    assert!(step_for("rust=false\n", &["docs/guide.md".into()]).is_none());
+}

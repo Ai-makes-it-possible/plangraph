@@ -21,6 +21,7 @@ use std::{
 };
 
 const LABELS: &[&str] = &[
+    "workspace-nextest-list/test",
     "rust-test-env",
     "scrub",
     "file-size",
@@ -33,7 +34,13 @@ const LABELS: &[&str] = &[
     "rust/clippy",
     "rust/test",
 ];
-const CARGO_LABELS: &[&str] = &["jail-helper", "rust/fmt", "rust/clippy", "rust/test"];
+const CARGO_LABELS: &[&str] = &[
+    "workspace-nextest-list/test",
+    "jail-helper",
+    "rust/fmt",
+    "rust/clippy",
+    "rust/test",
+];
 type Reasons = BTreeMap<String, BTreeSet<String>>;
 
 #[test]

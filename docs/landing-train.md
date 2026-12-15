@@ -222,6 +222,14 @@ Use `--review` for a foreground review. For a detached user unit, add
 lifecycle journal. The unit result records the child exit code and reports
 a stuck-work alert for a failed child or empty review.
 
+### New workflow jobs
+
+A train that introduces a workflow job needs a green result for that job on
+the last active part carrying the train's exact workflow blob. The push check
+binds the part SHA to its same-repository PR branch and checks every expected
+job instance in one completed Actions attempt. Run `land-train check-chain`
+to see the source branch, run and attempt IDs, and successful job IDs.
+
 ## Replay earlier CI failures
 
 Before pushing an updated train or an open PR head, run

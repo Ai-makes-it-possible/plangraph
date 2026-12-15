@@ -327,3 +327,8 @@ rust/pg-spawnd/src/native_batch_steps_tests.rs -> docs/operations/spawner-disk-a
 rust/pg-spawnd/src/native_batch_steps_lifecycle_tests.rs -> docs/operations/spawner-disk-admission.md
 rust/plangraph-cli/src/land/prior_ci* -> docs/landing-train.md
 rust/plangraph-cli/src/land/prior_ci/** -> docs/landing-train.md
+rust/plangraph-cli/src/fast_check_nextest*.rs -> docs/TESTING.md
+rust/plangraph-cli/tests/fast_checks/nextest.rs -> docs/TESTING.md
+rust/plangraph-cli/src/land/new_ci_jobs*.rs -> docs/landing-train.md
+rust/plangraph-cli/src/land/new_ci_jobs/** -> docs/landing-train.md
+rust/plangraph-cli/tests/new_ci_job_admission.rs -> docs/landing-train.md

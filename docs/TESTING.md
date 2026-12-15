@@ -136,6 +136,12 @@ flags statically identifiable PowerShell, Node and Cargo launches with limits be
 Targets: typical affected run under 3 minutes; full parallel run under 8 minutes.
 These are performance goals, not assertions to weaken when a host is overloaded.
 
+### Workspace test inventory
+
+Fast checks run `cargo nextest list --workspace` before compiling the selected
+test targets when the main Rust job is selected or a workflow changes.
+Nextest must report at least one case for each harness-free integration target.
+
 ## Preflight Rust target and sccache
 
 Install the repository-pinned cargo-nextest release (see `.github/actions/setup-nextest/action.yml`)

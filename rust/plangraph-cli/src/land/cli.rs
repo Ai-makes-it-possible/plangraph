@@ -480,12 +480,11 @@ pub(super) fn run_inner(
         return super::join_check::tree_cli(&flags, python);
     }
     if cmd == "check-chain" {
-        super::chain::check_push(
+        return super::chain::check_push(
             Path::new(&need("repo")?),
             &need("head")?,
             Path::new(&need("heads")?),
-        )?;
-        return Ok(Vec::new());
+        );
     }
     if cmd == "replay-prior-ci" {
         return super::prior_ci::record(

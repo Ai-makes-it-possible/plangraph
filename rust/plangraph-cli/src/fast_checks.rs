@@ -25,6 +25,8 @@ mod full;
 mod gate;
 #[path = "fast_check_lane_gate.rs"]
 mod lane_gate;
+#[path = "fast_check_nextest.rs"]
+mod nextest;
 #[path = "fast_check_worktree.rs"]
 mod owned;
 #[path = "fast_check_python.rs"]
@@ -458,6 +460,23 @@ fn execute(args: &[String]) -> Result<()> {
         None
     };
     if let Some((pin, encoded, _mount, target, cargo_path, deadline)) = &cargo {
+        if let Some(index) = steps.iter().position(|step| step.label == nextest::LABEL) {
+            let step = steps.remove(index);
+            let tick = Instant::now();
+            pin.revalidate().map_err(|error| error.to_string())?;
+            let result = nextest::run(&root, &step, target, cargo_path.as_deref(), encoded);
+            let seconds = tick.elapsed();
+            println!("{} wall seconds: {:.3}", step.label, seconds.as_secs_f64());
+            checks.push(Check {
+                label: step.label.clone(),
+                rc: i32::from(result.is_err()),
+                seconds: seconds.as_secs_f64(),
+            });
+            if let Err(error) = result {
+                eprintln!("{}: {error}", step.label);
+                return finish(start.elapsed(), &checks, &[step.label], results.as_deref());
+            }
+        }
         for step in steps.iter().filter(|step| readiness::applies(step)) {
             let mut command = Command::new(&step.args[0]);
             replay::scrub_test_env(&mut command);

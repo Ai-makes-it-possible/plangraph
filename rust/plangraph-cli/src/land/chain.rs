@@ -226,7 +226,8 @@ fn train_base(repo: &Path, tip: &str) -> Result<String, String> {
     git::out(repo, &["rev-parse", &format!("{last}^")]).map_err(unavailable)
 }
 
-pub(super) fn check_push(repo: &Path, tip: &str, manifest: &Path) -> Result<(), String> {
+/// Validate the first-parent push and prove new workflow jobs on their original source heads.
+pub(super) fn check_push(repo: &Path, tip: &str, manifest: &Path) -> Result<Vec<String>, String> {
     let branch = manifest
         .file_name()
         .and_then(|name| name.to_str())
@@ -245,10 +246,17 @@ pub(super) fn check_push(repo: &Path, tip: &str, manifest: &Path) -> Result<(), 
     }
     let base = train_base(repo, tip)?;
     validate(repo, &base, tip, &heads, Some(MAIN_REF))?;
+    let workflow_base = git::out(repo, &["merge-base", tip, MAIN_REF])?;
+    let original = super::delivery::source_heads(repo, tip)?;
+    let sources = match &original {
+        Some(heads) => heads.iter().map(String::as_str).collect(),
+        None => heads,
+    };
+    let proofs = super::new_ci_jobs::check(repo, &workflow_base, tip, &sources)?;
     if let Some(branch) = branch {
         super::prior_ci::require(repo, &branch, tip)?;
     }
-    Ok(())
+    Ok(proofs)
 }
 
 #[cfg(test)]

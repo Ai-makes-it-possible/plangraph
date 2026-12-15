@@ -55,6 +55,9 @@ pub(super) fn attempt_jobs(
         }
         let batch = value["jobs"].as_array().ok_or("missing attempt job rows")?;
         for row in batch {
+            if row["run_id"] != run || row["run_attempt"] != attempt {
+                return Err("attempt job identity mismatch".into());
+            }
             let id = row["id"]
                 .as_u64()
                 .filter(|id| *id > 0)
@@ -75,7 +78,7 @@ pub(super) fn attempt_jobs(
 }
 
 /// Encode branch names as one API query value.
-fn query(value: &str) -> String {
+pub(super) fn query(value: &str) -> String {
     value
         .bytes()
         .map(|byte| {
