@@ -1,1 +1,3 @@
-The Claude fleet-session run record keeps the launching session as `parent_session` (the `--parent` name of `fleet-launch`), written only when the name is a valid session name (alphanumeric start, then alphanumeric `.` `_` `-`, at most 128 characters; the same rule as `annotate_native` in `spawner/notify.py`) and omitted otherwise. Nothing new reads the field yet. No deploy step beyond the normal binary update.
+- `plangraph:PARENT-SESSION-IN-LAUNCH-RECORD` records the launching session from `fleet-launch --parent` as `parent_session` on Claude fleet-session runs. A valid name starts with an ASCII letter or digit, uses only ASCII letters, digits, `.`, `_`, or `-`, and has at most 128 characters. Invalid names leave the field absent.
+- The plan-order launcher and handoff are tracked in `plangraph:NATIVE-LAUNCH-RECEIPT-LAUNCH-STATUS`.
+- Deploy the parent-record change through the normal binary update. No deploy needed for this changelog correction.
