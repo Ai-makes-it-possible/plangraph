@@ -37,7 +37,7 @@ impl RustFailures {
 }
 
 /// Decode Cargo's replay hint to the package and binary kind and name.
-pub(super) fn cargo_target(line: &str) -> Option<String> {
+pub(crate) fn cargo_target(line: &str) -> Option<String> {
     let line = line.trim();
     let line = line
         .strip_prefix("error: test failed, to rerun pass ")

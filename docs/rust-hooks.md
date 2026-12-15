@@ -337,3 +337,7 @@ batch record, and invokes the commit gate's shared ancestry check. A first
 push of a manifest-backed train still uses the manifest for the merge check.
 A missing GitHub CLI or unavailable network produces a skip diagnostic after
 local checks. A malformed PR snapshot refuses the push.
+
+Open PR and beta train updates with an earlier failed Tests attempt require the
+same head's replay receipt. The refusal names the run, attempt and failed jobs.
+See [replay earlier CI failures](landing-train.md#replay-earlier-ci-failures).

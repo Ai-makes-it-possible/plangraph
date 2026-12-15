@@ -57,7 +57,9 @@ fn run() -> i32 {
         return keeper_restart::run(&args[1..]);
     }
     if args.first().is_some_and(|arg| arg == "pre-push-open-pr") {
-        return pg_hook::pre_push::run(&args[1..]);
+        return pg_hook::pre_push::run(&args[1..], |branch, head| {
+            plangraph_cli::land::prior_ci::require(std::path::Path::new("."), branch, head)
+        });
     }
     if args.first().map(String::as_str) == Some("fast-checks") {
         return plangraph_cli::fast_checks::run(&args[1..]);

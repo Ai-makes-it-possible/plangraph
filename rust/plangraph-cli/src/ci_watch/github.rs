@@ -8,6 +8,10 @@ pub trait Github {
     /// First page only (newest first), one REST call.
     fn page(&mut self, endpoint: &str, field: Option<&str>) -> Result<Vec<Value>, String>;
     fn log(&mut self, job: u64) -> Result<String, String>;
+    /// Read the failed steps of a pinned job if its full log exceeded the size limit.
+    fn failed_log(&mut self, _run: u64, _attempt: u64, _job: u64) -> Result<String, String> {
+        Err("failed step logs are not supported here".into())
+    }
     fn rerun(&mut self, run: u64) -> Result<(), String>;
     fn flake_artifacts(&mut self, _run: u64) -> Result<Vec<Value>, String> {
         Ok(Vec::new())
@@ -125,6 +129,28 @@ impl Github for Gh {
             log.push_str("\n[log truncated at 1 MiB]");
         }
         Ok(log)
+    }
+    fn failed_log(&mut self, run: u64, attempt: u64, job: u64) -> Result<String, String> {
+        let mut command = Command::new("gh");
+        command.args([
+            "run",
+            "view",
+            &run.to_string(),
+            "--attempt",
+            &attempt.to_string(),
+            "--job",
+            &job.to_string(),
+            "--log-failed",
+            "--repo",
+            &self.repo,
+        ]);
+        let output =
+            pg_worker_core::host_command::capture(&mut command, std::time::Duration::from_secs(60))
+                .map_err(|error| error.to_string())?;
+        if !output.status.success() || output.stdout.len() > 8 * LOG_CAP {
+            return Err("failed step log unavailable".into());
+        }
+        String::from_utf8(output.stdout).map_err(|_| "non-UTF8 failed step log".into())
     }
     fn flake_artifacts(&mut self, run: u64) -> Result<Vec<Value>, String> {
         self.pages(

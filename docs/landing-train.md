@@ -222,6 +222,22 @@ Use `--review` for a foreground review. For a detached user unit, add
 lifecycle journal. The unit result records the child exit code and reports
 a stuck-work alert for a failed child or empty review.
 
+## Replay earlier CI failures
+
+Before pushing an updated train or an open PR head, run
+`plangraph land-train replay-prior-ci --repo . --branch BRANCH --head SHA` if
+the previous Tests attempt failed. The command reads the failed job IDs and
+replays the exact Rust and pytest cases it can identify in a disposable checkout.
+The receipt binds the branch, candidate SHA, run and attempt, and failed job IDs.
+The push hook and train PR publication check the latest forge evidence against
+that receipt.
+
+Set `PLANGRAPH_CI_WINDOWS_HOST` to the native Windows registry host when a red
+Windows step needs replay. The host must have the Plangraph CLI and Rust toolchain
+installed. The routed command checks the candidate SHA and requires native Windows.
+An unidentified failure refuses admission. For a suspected flake, use
+`gh run rerun RUN_ID --failed` to retry the existing attempt.
+
 ## Close a landed train
 
 `plangraph land-train finish --pr N --previous-main SHA --data-repo DIR [--repo DIR]

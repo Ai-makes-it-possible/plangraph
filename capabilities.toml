@@ -27,3 +27,6 @@ documentation = "docs/routing.md#review-seat-concurrency"
 
 ["plangraph pre-push-open-pr"]
 documentation = "docs/rust-hooks.md#pre-push-open-pr-check"
+
+["plangraph land-train replay-prior-ci"]
+documentation = "docs/landing-train.md#replay-earlier-ci-failures"

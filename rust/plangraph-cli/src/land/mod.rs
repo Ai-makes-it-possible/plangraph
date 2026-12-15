@@ -75,6 +75,7 @@ mod go_collect;
 mod go_collect_cli;
 mod go_document;
 mod go_statement;
+pub mod prior_ci;
 pub use go_statement::run_cli as go_statement_cli;
 #[cfg(test)]
 mod go_statement_tests;

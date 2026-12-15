@@ -227,6 +227,12 @@ fn train_base(repo: &Path, tip: &str) -> Result<String, String> {
 }
 
 pub(super) fn check_push(repo: &Path, tip: &str, manifest: &Path) -> Result<(), String> {
+    let branch = manifest
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_suffix(".heads"))
+        .map(|name| format!("land/{name}"))
+        .filter(|branch| super::push::is_train_branch(branch));
     let manifest = std::fs::read_to_string(manifest)
         .map_err(|err| format!("train manifest unavailable: {err}"))?;
     let heads: Vec<&str> = manifest
@@ -238,7 +244,11 @@ pub(super) fn check_push(repo: &Path, tip: &str, manifest: &Path) -> Result<(), 
         return Err("train head must be a full lowercase SHA".into());
     }
     let base = train_base(repo, tip)?;
-    validate(repo, &base, tip, &heads, Some(MAIN_REF)).map(|_| ())
+    validate(repo, &base, tip, &heads, Some(MAIN_REF))?;
+    if let Some(branch) = branch {
+        super::prior_ci::require(repo, &branch, tip)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

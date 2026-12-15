@@ -41,18 +41,25 @@ fn git(args: &[&str]) -> io::Result<Output> {
 }
 
 /// Run the open-PR check after the hook has checked whitespace and trailers.
-pub fn run(args: &[String]) -> i32 {
+pub fn run(args: &[String], prior_ci: impl Fn(&str, &str) -> Result<(), String>) -> i32 {
     let [remote_ref, remote_oid, python, gate, base, head] = args else {
         eprintln!("usage: plangraph pre-push-open-pr REMOTE_REF REMOTE_OID PYTHON GATE BASE HEAD");
         return 2;
     };
-    if matches!(
-        remote_ref.as_str(),
-        "refs/heads/alpha" | "refs/heads/beta" | "refs/heads/beta-2"
-    ) {
+    let branch = remote_ref.strip_prefix("refs/heads/").unwrap_or_default();
+    if branch == "alpha" {
         return 0;
     }
-    match check(remote_ref, remote_oid, python, gate, base, head) {
+    if matches!(branch, "beta" | "beta-2") {
+        return match prior_ci(branch, head) {
+            Ok(()) => 0,
+            Err(reason) => {
+                eprintln!("pre-push: {reason}: push refused");
+                1
+            }
+        };
+    }
+    match check(remote_ref, remote_oid, python, gate, base, head, &prior_ci) {
         Ok(code) => code,
         Err(reason) => {
             eprintln!("pre-push: {reason}: push refused");
@@ -69,7 +76,8 @@ fn check(
     gate: &str,
     base: &str,
     head: &str,
-) -> Result<i32, &'static str> {
+    prior_ci: &dyn Fn(&str, &str) -> Result<(), String>,
+) -> Result<i32, String> {
     let probe = configured_output(
         Command::new("gh")
             .args([
@@ -91,7 +99,14 @@ fn check(
     let prs: Vec<Pull> =
         serde_json::from_slice(&probe.stdout).map_err(|_| "invalid open PR response")?;
     if prs.iter().any(|pr| !valid_oid(&pr.head_ref_oid)) {
-        return Err("invalid open PR response");
+        return Err("invalid open PR response".into());
+    }
+    let branch = remote_ref.strip_prefix("refs/heads/").unwrap_or_default();
+    if prs
+        .iter()
+        .any(|pr| pr.head_ref_name == branch && !pr.is_cross_repository)
+    {
+        prior_ci(branch, head)?;
     }
     for sha in prs
         .iter()
@@ -128,7 +143,7 @@ fn check(
         .map(|pr| pr.head_ref_oid.as_str())
         .collect();
     let folded = heads.difference(&unfolded).copied();
-    run_gate(python, gate, base, head, heads.iter().copied(), folded)
+    run_gate(python, gate, base, head, heads.iter().copied(), folded).map_err(str::to_owned)
 }
 
 /// Report an unavailable network probe while retaining the preceding local gate result.
