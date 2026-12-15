@@ -48,6 +48,7 @@ fn tick_does_not_treat_a_native_head_with_unusable_checks_as_a_legacy_part() {
         at: 4000,
     };
     let config = Config {
+        computed_go_request: None,
         mode: Mode::Shadow,
         parts: dir.path().join("ready.json"),
         accept_dir: dir.path().join("answers"),
@@ -214,6 +215,7 @@ fn tick_builds_three_parts_folds_one_aged_part_and_resumes_publication() {
         at: 1000,
     };
     let config = Config {
+        computed_go_request: None,
         mode: Mode::Apply,
         parts: dir.path().join("ready.json"),
         accept_dir: dir.path().join("answers"),
@@ -349,6 +351,7 @@ fn tick_cuts_the_counted_writer_ranges_and_reuses_the_published_candidate() {
         at: 4000,
     };
     let config = Config {
+        computed_go_request: None,
         mode: Mode::Apply,
         parts: dir.path().join("ready.json"),
         accept_dir: dir.path().join("answers"),

@@ -473,9 +473,9 @@ the selection for the landing owner to diagnose.
 
 Host sync installs and enables `pg-land-train-tick.timer` on the keeper host.
 Set `PG_LAND_TICK_REPO` and `PG_LAND_TICK_CONFIG` in
-`~/.config/plangraph/land-train-tick.env`. The timer checks each minute when
-that file exists, and the JSON mode controls whether the tick reports or applies
-its plan.
+`~/.config/plangraph/land-train-tick.env` to run the timer each minute. The JSON
+mode controls whether it reports or applies its plan. A [computed-GO request](computed-go-landing.md)
+can verify a published GO in shadow mode or call the guarded land command.
 
 In apply mode the tick observes red Tests attempts on its exact open train
 heads. If each failed target has one owner, it parks the implicated batch heads

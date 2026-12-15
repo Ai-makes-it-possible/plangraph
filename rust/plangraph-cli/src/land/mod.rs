@@ -75,6 +75,9 @@ pub mod git;
 mod go_collect;
 mod go_collect_cli;
 mod go_document;
+mod go_land;
+#[cfg(test)]
+mod go_land_tests;
 mod go_publish;
 mod go_statement;
 pub use go_statement::run_cli as go_statement_cli;
