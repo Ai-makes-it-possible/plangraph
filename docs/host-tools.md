@@ -378,7 +378,7 @@ worker and workstation SSH entries in the fleet registry. Set
 differs from the SSH hostname. The SSH result governs placement because
 launch uses SSH. The recorded Tailscale result helps diagnose a link failure.
 
-After two misses the worker is refused and `pg alerts` lists an open
+The first missed SSH probe outside maintenance blocks placement and `pg alerts` lists an open
 finding with the affected run IDs. The probe combines the coordinator's
 placed run records with the last available remote inventory. Recovery clears
 the finding and records which runs to check. Placement continues to apply its

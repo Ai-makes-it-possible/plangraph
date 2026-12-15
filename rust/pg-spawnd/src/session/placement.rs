@@ -210,6 +210,7 @@ impl Placement {
         Ok(host)
     }
 
+    /// Select a reachable session host with memory above its placement floor.
     fn select(&self, explicit: Option<&str>) -> Result<Host, String> {
         let mut pool = if explicit.is_some() || self.hosts.is_empty() {
             let (host, _) = self.fallback(explicit, |_| {
@@ -225,6 +226,7 @@ impl Placement {
         } else if let Some(index) = pool.iter().position(|h| self.local(h)) {
             pool.drain(..index);
         }
+        let state = super::round_state::spawn_state_dir();
         let mut best = None;
         for host in pool {
             if explicit.is_none() && !host.enabled() {
@@ -234,6 +236,16 @@ impl Placement {
                 break;
             }
             let name = host.name();
+            if let Some(reason) = self
+                .policy_host(&host)
+                .and_then(|name| pg_worker_core::worker_host::placement_refusal(&state, name))
+            {
+                eprintln!("skip {name}: {reason}");
+                if explicit.is_some() {
+                    return Err(format!("refused host {name}: {reason}"));
+                }
+                continue;
+            }
             let floor = match host.floor() {
                 Ok(value) => value,
                 Err(error) => {

@@ -68,11 +68,16 @@ fn main() {
         if !flag("--ignored") {
             println!("fleet_launch_parity: test");
             println!("fleet_launch_shadow: test");
+            println!("fleet_launch_worker_liveness: test");
         }
         return;
     }
     use sandbox::Launcher;
     let rust = Launcher::Rust(None);
+    if !flag("--exact") || flag("fleet_launch_worker_liveness") {
+        skips_an_unreachable_worker_for_writer_and_reviewer_sessions(&rust);
+        println!("fleet_launch_worker_liveness passed");
+    }
     if !flag("--exact") || flag("fleet_launch_shadow") {
         shadow::check_missing_seed(&rust);
         shadow::check(&rust);
@@ -137,6 +142,51 @@ fn check(launcher: &sandbox::Launcher) {
         records::check_batch_prompt(launcher);
         check_leading_dash_prompt(launcher);
         check_failed_before_init(launcher);
+    }
+}
+
+#[cfg(target_os = "linux")]
+/// A coordinator's outage record excludes a worker even if its memory probe succeeds.
+fn skips_an_unreachable_worker_for_writer_and_reviewer_sessions(launcher: &sandbox::Launcher) {
+    use pg_worker_core::worker_host::{Observation, Store};
+    use sandbox::{Sandbox, REMOTE};
+    use serde_json::json;
+    use std::fs;
+
+    let s = Sandbox::new(launcher);
+    s.hosts(json!([
+        {"name": REMOTE, "ssh": "fixture-hop", "memory_floor_gib": 1},
+        {"name": "fixture-backup", "ssh": "fixture-backup", "memory_floor_gib": 1}
+    ]));
+    fs::write(s.path("memory-fixture-hop"), "MemAvailable: 8388608 kB\n").unwrap();
+    fs::write(
+        s.path("memory-fixture-backup"),
+        "MemAvailable: 4194304 kB\n",
+    )
+    .unwrap();
+    fs::write(s.path("ssh.stdout"), "forwarded dry run\n").unwrap();
+    let state = s.path("worker-state");
+    let store = Store::new(&state, REMOTE).unwrap();
+    for (now, ssh, expected) in [(60, false, "fixture-backup"), (120, true, REMOTE)] {
+        store
+            .observe_liveness(Observation {
+                now,
+                ssh,
+                tailscale: Some(ssh),
+                remote_runs: None,
+                placed_runs: Default::default(),
+            })
+            .unwrap();
+        for role in ["writer", "review"] {
+            let out = s
+                .launch(role)
+                .arg("--dry-run")
+                .env("PLANGRAPH_SPAWN_STATE", &state)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(0), "{}", s.normalize(&out.stderr));
+            assert_eq!(s.json("ssh.json")["payload"]["host"], expected);
+        }
     }
 }
 
