@@ -35,6 +35,10 @@ For an operator-approved exception, supply its D-id in
 The base must exist locally. The tool diffs the merge base against the working tree,
 including staged, unstaged and untracked files. JSON output explains the plan;
 without `--run` it only prints the plan. Invalid refs fail rather than selecting nothing.
+
+The Rust `plangraph fast-checks` planner omits untracked `reviews/status.txt` and
+top-level `reviews/*.log` writer outputs. Tracked changes under `reviews/` still
+participate in selection.
 `--workers 4` overrides the default `-n auto`; `PYTEST_XDIST_AUTO_NUM_WORKERS=4`
 also caps auto on resource-constrained hosts. Exit status propagates pytest failures.
 `--run` is quiet (`-q --tb=short --no-header`, only durations over 1 s); `--loud` restores

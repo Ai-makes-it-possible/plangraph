@@ -8,6 +8,7 @@ rust/pg-spawnd/src/context_usage.rs -> docs/rust-hooks.md
 rust/pg-spawnd/tests/context_guard.rs -> docs/rust-hooks.md
 tools/hooks/context_guard.py -> docs/rust-hooks.md
 rust/plangraph-cli/src/fast_check_readiness.rs -> CONTRIBUTING.md
+rust/plangraph-cli/src/fast_check_worktree.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/fast_checks/paths.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/support/fast_check_paths.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/support/fast_check_remap.rs -> docs/TESTING.md
