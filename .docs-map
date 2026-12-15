@@ -26,6 +26,8 @@ rust/pg-reap/** -> docs/pg-reap.md
 rust/test_support/keeper_schema.rs -> docs/keeper-postgres.md
 rust/worker-core/src/host_readiness_hooks.rs -> docs/host-tools.md
 rust/worker-core/src/host_readiness_native.rs -> docs/host-tools.md
+rust/worker-core/src/host_projection*.rs -> docs/host-tools.md
+rust/plangraph-cli/tests/genconfig.rs -> docs/fleet-sync.md
 rust/worker-core/tests/host_readiness/** -> docs/host-tools.md
 rust/worker-core/src/bin/pg-host-readiness.rs -> docs/host-tools.md
 rust/worker-core/src/env_check.rs -> docs/TESTING.md

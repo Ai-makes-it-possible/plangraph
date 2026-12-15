@@ -13,6 +13,10 @@ fn main() {
     std::process::exit(run());
 }
 fn run() -> i32 {
+    let mut native_args = std::env::args_os().skip(1);
+    if native_args.next().as_deref() == Some(std::ffi::OsStr::new("genconfig")) {
+        return pg_worker_core::host_projection_cli::run(native_args);
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("skill") {
         return skill_fit::run(&args[1..]);

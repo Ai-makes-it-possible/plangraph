@@ -238,7 +238,10 @@ form in the settings so host sync can resolve the path without executing the hoo
 
 
 After fast-forwarding the main checkout, run `host-sync --install-release REPO`
-with the host's shared `CARGO_TARGET_DIR` in the environment. On the first
+with the host's shared `CARGO_TARGET_DIR` in the environment. If activation
+fails while refreshing the registry projections, the release install log
+includes the [registry field diagnostic](../../docs/fleet-sync.md).
+On the first
 rollout, build the entry point with
 `cargo build --manifest-path REPO/rust/Cargo.toml --release -p plangraph-cli --bin host-sync`.
 The manual installer publishes

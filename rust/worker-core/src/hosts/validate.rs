@@ -153,7 +153,7 @@ fn rel_no_dotdot(os: Os, p: &str) -> bool {
         && p.split(['/', '\\']).all(|s| s != "..")
 }
 
-pub(super) fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     id.len() <= 32
         && id.starts_with(|c: char| c.is_ascii_lowercase())
         && id

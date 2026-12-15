@@ -38,9 +38,21 @@ pub(super) fn verify_activation(
 
     let registry = home.join(".config/plangraph/hosts.json");
     let valid = fs::read(&registry).unwrap();
-    fs::write(&registry, "invalid registry").unwrap();
+    fs::write(
+        &registry,
+        r#"{"hosts":[{"id":"local","transport":"local"},{"id":"a.b","os":"linux","transport":"ssh","repos":{"plangraph":{"root":"/srv/repo"}}}]}"#,
+    )
+    .unwrap();
     let failed = install(&[]);
     assert!(!failed.status.success(), "{failed:?}");
+    let diagnostic = [failed.stdout, failed.stderr].concat();
+    let diagnostic = String::from_utf8_lossy(&diagnostic);
+    assert!(
+        diagnostic.lines().any(|line| line.contains("FAIL")
+            && line.contains("hosts[1].id")
+            && line.contains("a.b")),
+        "{diagnostic}"
+    );
     assert_eq!(read_revision(), build);
     fs::write(&registry, valid).unwrap();
 

@@ -44,6 +44,10 @@ config mapping, then plangraph/omniroute-base-url in XDG_CONFIG_HOME (else
 HOME/.config). This file fallback supports plain-shell spawn CLI runs without
 launcher exports. File read failures mean unconfigured; no URL or key is logged.
 
+For gateway-backed seats, the host can fill `AUTOOS_OMNIROUTE_KEY` from
+`~/.config/plangraph/omniroute-client.key`. The rendering layer references the
+environment name in the child config. See [OpenCode gateway credentials](opencode-gateway.md#client-and-management-credentials).
+
 The witness endpoint now uses the same effective child-base resolver, including
 an existing `OPENCODE_CONFIG_CONTENT` omniroute settings baseURL. File-derived
 endpoints use the shared URL validator (no userinfo, query or fragment; HTTPS

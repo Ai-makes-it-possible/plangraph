@@ -349,7 +349,9 @@ After merge, install the matching spawner and `pg-host-readiness` binaries on
 the three hosts and ensure noninteractive SSH can find them. Configure the
 registry on each host so `self` names that host. `host-sync --install-release`
 refreshes both projections during installation. After a registry-only edit,
-run `python3 -m plangraph.fleet_sync genconfig write` to refresh them immediately.
+run `plangraph genconfig write` to refresh them immediately.
+Use `plangraph genconfig check` to check for differences
+without writing. See [Fleet code sync](fleet-sync.md) for registry diagnostics.
 Restart the affected spawner units. Run
 `python3 -m plangraph.spawner.host_ready --json` on each placement origin.
 Confirm each host reports a trusted checkout, matching main SHA, working
