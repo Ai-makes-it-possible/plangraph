@@ -204,6 +204,7 @@ pub(crate) const REVIEW_TRIES: usize = 3;
 /// Free disk a writer start needs, before and after its worktree is created.
 pub(crate) const DISK_FLOOR_GB: u64 = 5;
 pub(crate) const REVIEW_DEFERRED: &str = "deferred_to_batch_seat";
+const REVIEW_UNSEATED_EXIT: i32 = 12;
 /// Fast-check fix turns per head before the run fails.
 const FAST_CHECK_FIXES: usize = 2;
 /// A refused push can trigger two fix turns, subject to the overall review cap.
@@ -447,7 +448,7 @@ pub(crate) fn admit_disk(
     record: &mut Value,
 ) -> Result<(), (i32, String)> {
     wait::retry(driver, record, "disk", wait::cargo_capacity, |driver| {
-        driver.disk_free()?.require(DISK_FLOOR_GB)
+        driver.check_disk_floor(DISK_FLOOR_GB)
     })
     .map_err(|error| (if error == STOPPED { 10 } else { 8 }, error))
 }
@@ -718,7 +719,22 @@ fn review_round(
 ) -> Result<Value, (i32, String)> {
     let mut last = String::from("no review run");
     for _ in 0..REVIEW_TRIES {
-        match wait::review(driver, record, head, previous, false, || Ok(())) {
+        if pg_worker_core::run::finalize::now() >= deadline {
+            return Err((REVIEW_UNSEATED_EXIT, format!("review_deadline: {last}")));
+        }
+        let result = wait::review(driver, record, head, previous, false, || {
+            if pg_worker_core::run::finalize::now() >= deadline {
+                return Err("review_deadline: reviewer family coverage still outstanding".into());
+            }
+            Ok(())
+        });
+        if pg_worker_core::run::finalize::now() >= deadline {
+            return Err((
+                REVIEW_UNSEATED_EXIT,
+                "review_deadline: reviewer family coverage still outstanding".into(),
+            ));
+        }
+        match result {
             Ok(review) if review["head"] == head && review["status"] == REVIEW_DEFERRED => {
                 return Ok(review)
             }
@@ -762,26 +778,6 @@ fn review_round(
         4,
         format!("weak_verdict: no review run returned a verdict on {head}: {last}"),
     ))
-}
-fn final_gates(
-    driver: &mut impl Driver,
-    record: &mut Value,
-    head: &str,
-) -> Result<(), (i32, String)> {
-    let started = stage::now();
-    let gates = wait::retry(
-        driver,
-        record,
-        "pre-review-checks",
-        wait::check_capacity,
-        |driver| driver.pre_review_gates(),
-    );
-    stage::record(record, "final_gates", head, started);
-    gates.map_err(|e| (7, e))?;
-    if driver.head().map_err(|e| (7, e))? != head {
-        return Err((7, "HEAD changed during final gates".into()));
-    }
-    Ok(())
 }
 #[cfg(test)]
 #[path = "native_writer_infra_tests.rs"]

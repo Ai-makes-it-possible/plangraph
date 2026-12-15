@@ -21,6 +21,7 @@ struct Fake {
     shared_review: Option<(std::sync::Arc<std::sync::atomic::AtomicUsize>, usize)>,
     review_busy: usize,
     parked: Vec<Value>,
+    pre_review_failure: Option<&'static str>,
 }
 fn fake(checks: Vec<&'static str>) -> Fake {
     Fake {
@@ -40,6 +41,7 @@ fn fake(checks: Vec<&'static str>) -> Fake {
         shared_review: None,
         review_busy: 0,
         parked: Vec::new(),
+        pre_review_failure: None,
     }
 }
 impl Driver for Fake {

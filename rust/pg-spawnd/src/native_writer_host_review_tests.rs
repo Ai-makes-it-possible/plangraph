@@ -335,7 +335,7 @@ fn native_sonnet_pass_requires_reported_tests() {
 fn keeper_accept_requires_contract_tests_from_any_seat() {
     let state = tempfile::tempdir().unwrap();
     let head = "b".repeat(40);
-    let paths = ["src/plangraph/keeper/daemon.py".to_owned()];
+    let paths = ["src/plangraph/keeper/fixture_api.py".to_owned()];
     for (tests, expected) in [
         ("none: sandbox unavailable", "no_verdict"),
         (

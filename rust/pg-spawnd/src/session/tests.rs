@@ -370,15 +370,23 @@ fn the_refusal_redacts_a_command_stored_raw_by_an_older_watchdog() {
     assert!(!reason.contains("hunter2"), "{reason}");
 }
 
+/// A plain writer brief names the test and build host while a review brief keeps its original text.
 #[test]
 fn a_plain_writer_brief_names_its_test_and_build_host() {
     let fixture = tempfile::tempdir().unwrap();
     let prompt = fixture.path().join("brief");
     std::fs::write(&prompt, "Plain writer brief").unwrap();
     let (rendered, _) =
-        external_run::fresh_prompt_with(&prompt, fixture.path(), |_, _, _| Ok(())).unwrap();
+        external_run::fresh_prompt(&prompt, fixture.path(), "writer", None, None).unwrap();
     assert!(rendered.starts_with("Plain writer brief\n"));
     assert!(rendered
         .lines()
         .any(|line| line.starts_with("TEST_AND_BUILD_HOST: ")));
+    let (review, _) =
+        external_run::fresh_prompt(&prompt, fixture.path(), "review", None, None).unwrap();
+    assert_eq!(review, "Plain writer brief");
+    assert_eq!(
+        external_run::read_writer_prompt(&prompt, "review").unwrap(),
+        review
+    );
 }

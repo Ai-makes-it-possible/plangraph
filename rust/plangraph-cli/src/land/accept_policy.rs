@@ -319,7 +319,7 @@ mod tests {
         );
     }
 
-    /// The spawner guide lists the same IDs and seat legs as the shipped policy.
+    /// The spawner reliability guide lists the same IDs and seat legs as the shipped policy.
     #[test]
     fn documented_single_seats_match_the_route_policy() {
         let config: Value = serde_json::from_str(include_str!(
@@ -353,9 +353,9 @@ mod tests {
                 format!("- `{id}` uses `{target}`{conditions}.")
             })
             .collect();
-        let documented: Vec<_> = include_str!("../../../../docs/SPAWNER.md")
+        let documented: Vec<_> = include_str!("../../../../docs/spawner-reliability.md")
             .lines()
-            .skip_while(|line| *line != "### Train part single-seat rules")
+            .skip_while(|line| *line != "## Train part single-seat rules")
             .skip(1)
             .skip_while(|line| line.is_empty())
             .take_while(|line| line.starts_with("- `"))

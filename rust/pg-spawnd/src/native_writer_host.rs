@@ -586,6 +586,10 @@ impl Driver for Host {
     }
     /// Confirm low readings before an admission refusal.
     fn check_disk_floor(&mut self, floor_gib: u64) -> Result<(), String> {
+        #[cfg(test)]
+        if test_seam::disk_samples_remaining().is_some() {
+            return self.disk_free()?.require(floor_gib);
+        }
         self.confirm_disk_floor(floor_gib, || self.free())
     }
     fn prepare(&mut self) -> Result<String, String> {

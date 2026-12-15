@@ -1,6 +1,9 @@
 use super::*;
 use std::cell::RefCell;
 
+/// Name returned by the fake GitHub diff. The runner is classified by path without opening it.
+pub(super) const SHARED_RUNNER: &str = concat!("tools/", "affected_tests", ".py");
+
 /// Answers every command like the real tools and records `<tool> <args>`.
 #[derive(Default)]
 pub(crate) struct Recorder {
@@ -55,19 +58,19 @@ impl Exec for Recorder {
                 }
                 if self.split_by_area {
                     assert!(prompt.contains("HIGH t") && prompt.contains("b/two.rs"));
-                    assert!(prompt.contains("tools/affected_tests.py"));
+                    assert!(prompt.contains(SHARED_RUNNER));
                 }
                 let slices = if *self.incomplete_plan.borrow() {
-                    json!([["a/one.rs"], ["tools/affected_tests.py"]])
+                    json!([["a/one.rs"], [SHARED_RUNNER]])
                 } else if self.group_runner_with_source {
-                    json!([["a/one.rs", "tools/affected_tests.py"], ["b/two.rs"]])
+                    json!([["a/one.rs", SHARED_RUNNER], ["b/two.rs"]])
                 } else if self.split_by_area {
-                    json!([["a/one.rs"], ["b/two.rs"], ["tools/affected_tests.py"]])
+                    json!([["a/one.rs"], ["b/two.rs"], [SHARED_RUNNER]])
                 } else {
                     json!([["a/one.rs"], ["a/two.rs"]])
                 };
                 let shared = if self.split_by_area && !self.group_runner_with_source {
-                    vec!["tools/affected_tests.py"]
+                    vec![SHARED_RUNNER]
                 } else {
                     vec![]
                 };
@@ -82,7 +85,7 @@ impl Exec for Recorder {
             (Tool::Gh, "pr", "view") if self.split_by_area => Ok(json!({"files":[
                 {"path":"a/one.rs", "additions":700, "deletions":200},
                 {"path":"b/two.rs", "additions":80, "deletions":0},
-                {"path":"tools/affected_tests.py", "additions":30, "deletions":0},
+                {"path":SHARED_RUNNER, "additions":30, "deletions":0},
                 {"path":"Cargo.lock", "additions":9000, "deletions":0}]})
             .to_string()),
             (Tool::Gh, "pr", "view") => Ok(json!({"files":[

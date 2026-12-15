@@ -9,6 +9,7 @@ const TABLE: &str = "
         old_sha text NOT NULL,
         new_sha text NOT NULL,
         digest text NOT NULL,
+        map_sha256 text GENERATED ALWAYS AS (digest) STORED,
         source text NOT NULL DEFAULT 'git-filter-repo commit-map',
         imported_at timestamptz NOT NULL DEFAULT current_timestamp,
         PRIMARY KEY (project, digest, old_sha),
@@ -97,30 +98,37 @@ fn evidence(tx: &mut Transaction<'_>, project: &str) -> Result<Vec<String>, Stri
 }
 
 /// Record all pairs and their source digest in the caller's transaction.
-fn insert(tx: &mut Transaction<'_>, project: &str, map: &CommitMap) -> Result<(), String> {
+fn insert(tx: &mut Transaction<'_>, project: &str, map: &CommitMap) -> Result<u64, String> {
     tx.batch_execute(TABLE)
         .map_err(|_| "cannot create keeper commit aliases")?;
-    let (old, new): (Vec<_>, Vec<_>) = map.pairs.iter().unzip();
-    for (old, new) in old.chunks(8192).zip(new.chunks(8192)) {
-        tx.execute(
-            "INSERT INTO commit_aliases (project, old_sha, new_sha, digest)
+    let canonical: bool = tx.query_one(
+        "SELECT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'commit_aliases'::regclass AND attname = 'digest' AND NOT attisdropped)",
+        &[],
+    ).map_err(|_| "cannot inspect keeper commit aliases")?.get(0);
+    let digest = if canonical { "digest" } else { "map_sha256" };
+    let statement = format!(
+        "INSERT INTO commit_aliases (project, old_sha, new_sha, {digest})
              SELECT $1, edge.old_sha, edge.new_sha, $4
                FROM unnest($2::text[], $3::text[]) AS edge(old_sha, new_sha)
-             ON CONFLICT (project, digest, old_sha) DO NOTHING",
-            &[&project, &old, &new, &map.digest],
-        )
-        .map_err(|_| "cannot record keeper commit aliases")?;
+             ON CONFLICT (project, {digest}, old_sha) DO NOTHING"
+    );
+    let (old, new): (Vec<_>, Vec<_>) = map.pairs.iter().unzip();
+    let mut inserted = 0;
+    for (old, new) in old.chunks(8192).zip(new.chunks(8192)) {
+        inserted += tx
+            .execute(&statement, &[&project, &old, &new, &map.digest])
+            .map_err(|_| "cannot record keeper commit aliases")?;
     }
-    Ok(())
+    Ok(inserted)
 }
 
 /// Apply a validated file atomically, or report its effect using a read-only transaction.
-pub(super) fn load(
+pub(crate) fn load(
     env: &BTreeMap<String, String>,
     project: &str,
     file: &Path,
     dry_run: bool,
-) -> Result<Value, String> {
+) -> Result<(Value, u64), String> {
     let bytes = std::fs::read(file).map_err(|error| format!("cannot read commit-map: {error}"))?;
     let map = CommitMap::parse(&bytes)?;
     let (mut client, schema) = connect(env, project)?;
@@ -150,12 +158,14 @@ pub(super) fn load(
             .chain(&map.pairs),
     )?;
     let audit = aliases.audit(evidence(&mut tx, project)?);
-    if !dry_run {
-        insert(&mut tx, project, &map)?;
-    }
+    let inserted = if dry_run {
+        0
+    } else {
+        insert(&mut tx, project, &map)?
+    };
     tx.commit()
         .map_err(|_| "cannot commit keeper commit-map transaction")?;
-    Ok(json!({
+    let report = json!({
         "project": project,
         "digest": map.digest,
         "pairs": map.pairs.len(),
@@ -164,11 +174,16 @@ pub(super) fn load(
         "mapped_evidence_rows": audit.mapped_evidence_rows,
         "unmapped_shas": audit.unmapped_shas,
         "removed_shas": audit.removed_shas,
-    }))
+    });
+    Ok((report, inserted))
 }
 
 /// Read the project's alias graph in one read-only database transaction.
-pub(super) fn read(env: &BTreeMap<String, String>, project: &str) -> Result<Aliases, String> {
+pub(crate) fn read(
+    env: &BTreeMap<String, String>,
+    project: &str,
+    require_keeper: bool,
+) -> Result<Aliases, String> {
     let (mut client, schema) = connect(env, project)?;
     let mut tx = client
         .build_transaction()
@@ -176,6 +191,20 @@ pub(super) fn read(env: &BTreeMap<String, String>, project: &str) -> Result<Alia
         .start()
         .map_err(|_| "cannot start keeper alias read")?;
     prepare(&mut tx, &schema)?;
+    if require_keeper {
+        let present: bool = tx
+            .query_one(
+                "SELECT to_regclass('items') IS NOT NULL AND to_regclass('evidence') IS NOT NULL",
+                &[],
+            )
+            .map_err(|_| "cannot inspect the keeper schema")?
+            .get(0);
+        if !present {
+            return Err(format!(
+                "schema {schema} is missing Keeper items or evidence"
+            ));
+        }
+    }
     let pairs = stored(&mut tx, project)?;
     tx.commit().map_err(|_| "cannot finish keeper alias read")?;
     Aliases::from_pairs(pairs.iter().map(|(old, new)| (old, new)))
@@ -195,9 +224,23 @@ pub(super) fn ancestor(
     {
         return Err("ancestry requires full lowercase commit SHAs".into());
     }
-    let aliases = read(env, project)?;
+    let aliases = read(env, project, false)?;
     let old = aliases.required(ancestor)?;
     let new = aliases.required(descendant)?;
-    let is_ancestor = crate::land::git::is_ancestor(repo, old, new)?;
+    let is_ancestor = is_ancestor(repo, Some(old), Some(new))?;
     Ok(json!({"project": project, "ancestor": old, "descendant": new, "is_ancestor": is_ancestor}))
+}
+
+/// Ask Git about surviving commit names. Removed commits cannot establish ancestry.
+pub(crate) fn is_ancestor(
+    repo: &Path,
+    ancestor: Option<&str>,
+    descendant: Option<&str>,
+) -> Result<bool, String> {
+    match (ancestor, descendant) {
+        (Some(ancestor), Some(descendant)) => {
+            crate::land::git::is_ancestor(repo, ancestor, descendant)
+        }
+        _ => Ok(false),
+    }
 }

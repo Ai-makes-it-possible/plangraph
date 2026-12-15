@@ -259,7 +259,7 @@ fn checkout_marker(path: &Path) -> io::Result<bool> {
     }
 }
 
-/// Return the nearest checkout enclosing a candidate, including linked worktrees.
+/// Return the nearest checkout enclosing a candidate, using `.` for the current directory.
 pub(crate) fn enclosing_repo(path: &Path) -> io::Result<Option<&Path>> {
     for parent in path.ancestors() {
         // The last ancestor of a relative path represents the current directory.

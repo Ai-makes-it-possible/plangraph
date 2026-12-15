@@ -1,7 +1,7 @@
 //! Import commit identities from a git-filter-repo rewrite without editing keeper evidence.
 
 #[cfg(unix)]
-mod storage;
+pub(crate) mod storage;
 
 #[cfg(unix)]
 use serde::Serialize;
@@ -67,7 +67,7 @@ impl CommitMap {
 
 /// A full lowercase Git SHA-1 or SHA-256 object name.
 #[cfg(unix)]
-fn is_oid(value: &str) -> bool {
+pub(crate) fn is_oid(value: &str) -> bool {
     matches!(value.len(), 40 | 64)
         && value
             .bytes()
@@ -76,7 +76,7 @@ fn is_oid(value: &str) -> bool {
 
 /// Git filter-repo uses the all-zero object name for a removed commit.
 #[cfg(unix)]
-fn is_zero(value: &str) -> bool {
+pub(crate) fn is_zero(value: &str) -> bool {
     value.bytes().all(|byte| byte == b'0')
 }
 
@@ -144,7 +144,7 @@ impl Aliases {
             return Ok(Self::default());
         }
         #[cfg(unix)]
-        return storage::read(&std::env::vars().collect(), project);
+        return storage::read(&std::env::vars().collect(), project, false);
         #[cfg(not(unix))]
         {
             let _ = project;
@@ -204,7 +204,7 @@ pub fn cli(env: &BTreeMap<String, String>, args: &[String]) -> Result<serde_json
                 && file_flag == "--file"
                 && (rest.is_empty() || rest == ["--dry-run"]) =>
         {
-            storage::load(env, project, Path::new(file), !rest.is_empty())
+            storage::load(env, project, Path::new(file), !rest.is_empty()).map(|(report, _)| report)
         }
         (
             "ancestor",

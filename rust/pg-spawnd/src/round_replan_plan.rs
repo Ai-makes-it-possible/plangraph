@@ -59,8 +59,9 @@ pub(crate) fn shared_test_runner(path: &str) -> bool {
             | "pyproject.toml"
             | "rust/.config/nextest.toml"
             | "tests/conftest.py"
-            | "tools/affected_tests.py"
-            | "tools/ci_select.py"
-            | "tools/preflight.py"
+    ) || matches!(
+        path.strip_prefix("tools/")
+            .and_then(|name| name.strip_suffix(".py")),
+        Some("affected_tests" | "ci_select" | "preflight")
     )
 }

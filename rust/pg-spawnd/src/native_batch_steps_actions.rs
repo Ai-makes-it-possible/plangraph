@@ -247,34 +247,6 @@ impl Actions {
             "worktree":self.host.cwd, "brief":self.host.brief, "effort":self.host.effort, "try_count":1});
         self.host.save(&self.record)
     }
-    /// Admit a worktree before and after creation using the host disk guard.
-    fn worktree_with_disk(
-        &mut self,
-        claim: &str,
-        base: &str,
-        mut check_disk: impl FnMut(&mut Host) -> Result<(), String>,
-    ) -> Result<Worktree, String> {
-        if self.claim.as_ref().is_none_or(|saved| saved.claim != claim) {
-            return Err("worktree step requested another batch claim".into());
-        }
-        self.renew()?;
-        check_disk(&mut self.host)?;
-        let _guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
-        self.host.prepare_at(Some(base))?;
-        // Worktree creation can consume disk after admission, exactly as in the native driver.
-        check_disk(&mut self.host)?;
-        self.record["base_admitted"] = json!(true);
-        self.record["admitted_base_sha"] = json!(base);
-        self.host.save(&self.record)?;
-        Ok(Worktree {
-            worktree: self
-                .host
-                .cwd
-                .to_str()
-                .ok_or("worktree path is not UTF-8")?
-                .into(),
-        })
-    }
 }
 
 impl StepActions for Actions {

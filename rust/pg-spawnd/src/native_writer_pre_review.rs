@@ -24,7 +24,13 @@ pub(super) fn final_gates(
     head: &str,
 ) -> Result<(), (i32, String)> {
     let started = stage::now();
-    let gates = driver.pre_review_gates();
+    let gates = super::wait::retry(
+        driver,
+        record,
+        "pre-review-checks",
+        super::wait::check_capacity,
+        |driver| driver.pre_review_gates(),
+    );
     stage::record(record, "final_gates", head, started);
     gates
         .and_then(|()| {

@@ -3,6 +3,7 @@
 use crate::host::{line_has, Host, JobState, Process};
 use crate::record::{Agent, Record};
 use std::io::Write;
+#[cfg(target_os = "linux")]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -10,6 +11,8 @@ use std::process::{Command, Stdio};
 /// How long a signalled process may take to exit before the stop counts as failed.
 pub const EXIT_WAIT_MS: i32 = 10_000;
 
+/// Pin a Linux process identity across inspection and signalling.
+#[cfg(target_os = "linux")]
 fn pidfd_open(pid: u32) -> std::io::Result<OwnedFd> {
     // SAFETY: pidfd_open takes a pid and zero flags and returns a new descriptor we own.
     let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
@@ -78,6 +81,8 @@ impl Host for System {
         ))
     }
 
+    /// Read process identity from Linux procfs.
+    #[cfg(target_os = "linux")]
     fn process(&self, pid: u32) -> Process {
         match std::fs::read_to_string(self.proc_root.join(format!("{pid}/stat"))) {
             Ok(stat) => classify(&stat, pid),
@@ -86,6 +91,8 @@ impl Host for System {
         }
     }
 
+    /// Signal the recorded Linux process and confirm exit.
+    #[cfg(target_os = "linux")]
     fn terminate(&mut self, pid: u32, start: u64) -> Result<(), String> {
         let fd = match pidfd_open(pid) {
             Ok(fd) => fd,
@@ -136,6 +143,18 @@ impl Host for System {
         }
     }
 
+    /// Preserve unknown identity on hosts without Linux procfs.
+    #[cfg(not(target_os = "linux"))]
+    fn process(&self, _pid: u32) -> Process {
+        Process::Unknown
+    }
+
+    /// Refuse to stop a process without the Linux identity and exit checks.
+    #[cfg(not(target_os = "linux"))]
+    fn terminate(&mut self, _pid: u32, _start: u64) -> Result<(), String> {
+        Err("process termination requires Linux pidfds".into())
+    }
+
     fn has_children(&self, pid: u32) -> Option<bool> {
         let mut readable = false;
         for entry in std::fs::read_dir(&self.proc_root).ok()?.flatten() {
@@ -150,11 +169,19 @@ impl Host for System {
         readable.then_some(false)
     }
 
+    /// Identify a worktree by its filesystem identity and Git directory.
+    #[cfg(unix)]
     fn worktree_id(&self, cwd: &Path) -> Option<String> {
         use std::os::unix::fs::MetadataExt;
         let meta = std::fs::metadata(cwd).ok()?;
         let git_dir = git(cwd, &["rev-parse", "--absolute-git-dir"])?;
         Some(format!("{}:{}:{git_dir}", meta.dev(), meta.ino()))
+    }
+
+    /// Preserve unknown identity on hosts without Unix device and inode metadata.
+    #[cfg(not(unix))]
+    fn worktree_id(&self, _cwd: &Path) -> Option<String> {
+        None
     }
 
     fn turn_ended(&self, rec: &Record) -> Option<bool> {
@@ -233,6 +260,7 @@ impl System {
 /// Whether the whole process (every thread) has exited, as the kernel reports it through a
 /// pidfd; None when that cannot be asked. A zombie leader's state letter says nothing about its
 /// other threads, and a scan of /proc can miss one that is being replaced.
+#[cfg(target_os = "linux")]
 fn exited(pid: u32) -> Option<bool> {
     let fd = match pidfd_open(pid) {
         Ok(fd) => fd,
@@ -255,6 +283,7 @@ fn exited(pid: u32) -> Option<bool> {
 /// What the `/proc/<pid>/stat` text of `pid` says about the process. A zombie leader whose other
 /// threads still run is a running process: only the kernel's word on the whole thread group
 /// (the pidfd) ends it, never the state letter and never a scan of /proc.
+#[cfg(target_os = "linux")]
 pub fn classify(stat: &str, pid: u32) -> Process {
     match (proc_state(stat), proc_start_ticks(stat)) {
         (Some('Z' | 'X'), Some(start)) => match exited(pid) {

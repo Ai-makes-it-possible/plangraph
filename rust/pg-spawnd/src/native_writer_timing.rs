@@ -35,6 +35,7 @@ pub(crate) fn execute_turn(
     driver
         .prepare_turn(record)
         .map_err(super::wait::driver_error)?;
+    let previous_blocker = super::report::blocker_snapshot(record);
     let values = record.as_object_mut().unwrap();
     let turns = values.entry("writer_turns").or_insert_with(|| json!([]));
     let turns = turns

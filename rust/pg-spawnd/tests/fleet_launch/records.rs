@@ -342,6 +342,7 @@ pub fn check_router_prompt(launcher: &Launcher) {
     assert_eq!(args.last(), Some(&json!(PROMPT)));
 }
 
+/// Check the typed writer brief and one local admission diagnostic.
 pub fn check_batch_prompt(launcher: &Launcher) {
     let s = Sandbox::new(launcher);
     let git = |args: &[&str]| {
@@ -366,10 +367,7 @@ pub fn check_batch_prompt(launcher: &Launcher) {
         &out,
         0,
         &format!("{SID}\nfleet-launch: session writer-0001\nfleet-launch: started {SID}\n"),
-        concat!(
-            "lane guard: local-only (PG_URL unset)\n",
-            "lane guard: local-only (PG_URL unset)\n",
-        ),
+        "lane guard: local-only (PG_URL unset)\n",
     );
     let child = s.json("child.json");
     let prompt = child["argv"]
@@ -389,6 +387,7 @@ pub fn check_batch_prompt(launcher: &Launcher) {
         prompt.split_once("# Run values").map(|(_, run)| run),
         include_str!("../fixtures/batch-writer-run-values.txt")
             .replace(fixture_base, &base)
+            .replace("$HOST", LOCAL)
             .strip_prefix("# Run values"),
     );
     let spec = s.json("state/launch/sessions/writer-0001.json");

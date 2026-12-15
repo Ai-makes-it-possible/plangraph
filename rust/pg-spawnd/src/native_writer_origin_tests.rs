@@ -19,7 +19,7 @@ fn pin_base_names_missing_origin_main() {
     let dir = tempfile::tempdir().unwrap();
     let host = local_base_fixture(dir.path());
     let pin = "refs/plangraph/native/test/base";
-    let admission = super::worktree::Admission::new(None);
+    let admission = super::super::worktree::Admission::new(None);
     git_in(&host.repo, &["remote", "remove", "origin"]);
     assert_eq!(
         host.pin_base(&admission, pin).unwrap_err(),

@@ -146,13 +146,6 @@ the selected GO statement as a JSON string, or `null` when the cell has no singl
 The keeper, train collector and landing verifier use the same parser for timestamp prefixes
 and numbered rulings.
 
-`plangraph go-statement --document` reads an entire decisions log on standard input.
-It writes one JSON object keyed by canonical decision id, omitting duplicate ids and rows
-without an unambiguous GO. Each record contains the statement, timestamp prefix, GO-KEYS
-scope, PR number, optional PR repository qualifier, and full GO-HEAD. A missing GO-KEYS block
-has a null scope, while a malformed block has an empty scope. Keeper snapshots share the index
-by document SHA-256. Cached ready reads use the index already stored in the decision book.
-
 For schema-raising batches, `merge_batch land --go-row FILE` uses `plangraph go-statement` to
 read the GO for the exact PR and head. The Rust batch landing fixture puts the Cargo-built CLI
 on `PATH` so it exercises this parser with an isolated home and forge.
@@ -255,6 +248,25 @@ beta refs. It rechecks published main, the current part PR heads, and the
 latest successful attempt with trusted `ci-full` evidence for the candidate
 tree. A changed candidate needs new admission. A moved, closed, or already
 landed part prevents promotion.
+
+### New workflow jobs
+
+A train that introduces a workflow job needs a green result for the job on
+the last active part carrying the exact workflow blob. Run
+`plangraph land-train check-chain` to see the source branch and the successful
+Actions attempt and job IDs.
+
+## Replay earlier CI failures
+
+Before updating a train or an open PR whose previous Tests attempt failed, run
+`plangraph land-train replay-prior-ci --repo . --branch BRANCH --head SHA`.
+The receipt binds the candidate SHA, branch, attempt and failed job IDs to the
+exact Rust and pytest cases replayed in a disposable checkout. The push hook
+and train publication check the receipt against the latest forge evidence.
+
+For Windows replay set `PLANGRAPH_CI_WINDOWS_HOST` to a native Windows registry
+host with Plangraph and Rust installed. An unidentified failure refuses
+admission. Retry a suspected flake with `gh run rerun RUN_ID --failed`.
 
 ## Close a landed train
 

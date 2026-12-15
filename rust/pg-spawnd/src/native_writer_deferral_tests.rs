@@ -166,6 +166,17 @@ fn refused_deferred_slices_do_not_end_the_writer_run() {
     assert_eq!(driver.pushed.len(), 1, "{record}");
 }
 
+/// A saved deadline in the past refuses review before asking a seat to run.
+#[test]
+fn expired_review_deadline_does_not_request_a_seat() {
+    let mut driver = fake();
+    let result = review_round(&mut driver, &mut json!({}), "final-head", None, 0.0);
+    let (exit, reason) = result.unwrap_err();
+    assert_eq!(exit, REVIEW_UNSEATED_EXIT);
+    assert!(reason.starts_with("review_deadline:"));
+    assert!(driver.reviews.is_empty());
+}
+
 /// Admission refusals and expired review budgets release the writer without retrying.
 #[test]
 fn native_review_unseated_releases_the_writer_and_keeps_the_head() {

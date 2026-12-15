@@ -38,25 +38,39 @@ fn git(args: &[&str]) -> io::Result<Output> {
 
 /// Run the open-PR check after the hook has checked whitespace and trailers.
 pub fn run(args: &[String]) -> i32 {
+    run_with_prior_ci(args, |_, _| Ok(()))
+}
+
+/// Check earlier CI evidence for the exact head of an existing same-repository PR.
+pub fn run_with_prior_ci(
+    args: &[String],
+    prior_ci: impl Fn(&str, &str) -> Result<(), String>,
+) -> i32 {
     let args = match args {
         [mode, rest @ ..] if mode == "--snapshot" => return snapshot::run(rest),
         // Older hook checkouts pass the interpreter and gate path to the same entry point.
-        [remote, oid, _, _, base, head] => return run_push(remote, oid, base, head),
+        [remote, oid, _, _, base, head] => return run_push(remote, oid, base, head, &prior_ci),
         args => args,
     };
     let [remote_ref, remote_oid, base, head] = args else {
         eprintln!("usage: plangraph pre-push-open-pr REMOTE_REF REMOTE_OID MAIN HEAD");
         return 2;
     };
-    run_push(remote_ref, remote_oid, base, head)
+    run_push(remote_ref, remote_oid, base, head, &prior_ci)
 }
 
 /// Check one destination after whitespace and trailers have passed.
-fn run_push(remote_ref: &str, remote_oid: &str, base: &str, head: &str) -> i32 {
+fn run_push(
+    remote_ref: &str,
+    remote_oid: &str,
+    base: &str,
+    head: &str,
+    prior_ci: &dyn Fn(&str, &str) -> Result<(), String>,
+) -> i32 {
     if remote_ref == "refs/heads/alpha" {
         return 0;
     }
-    match check(remote_ref, remote_oid, base, head) {
+    match check(remote_ref, remote_oid, base, head, prior_ci) {
         Ok(code) => code,
         Err(reason) => {
             eprintln!("pre-push: {reason}: push refused");
@@ -66,9 +80,15 @@ fn run_push(remote_ref: &str, remote_oid: &str, base: &str, head: &str) -> i32 {
 }
 
 /// Use the launch SHA supplied by the writer driver, never a moving integration or remote writer ref.
-fn check(remote_ref: &str, remote_oid: &str, base: &str, head: &str) -> Result<i32, &'static str> {
+fn check(
+    remote_ref: &str,
+    remote_oid: &str,
+    base: &str,
+    head: &str,
+    prior_ci: &dyn Fn(&str, &str) -> Result<(), String>,
+) -> Result<i32, String> {
     if !valid_oid(base) || !valid_oid(head) {
-        return Err("invalid open PR check range");
+        return Err("invalid open PR check range".into());
     }
     let branch = remote_ref.strip_prefix("refs/heads/").unwrap_or_default();
     let launch = std::env::var_os("PLANGRAPH_WRITER_LAUNCH_BASE");
@@ -88,7 +108,7 @@ fn check(remote_ref: &str, remote_oid: &str, base: &str, head: &str) -> Result<i
     let ancestry = ancestry::Git(None);
     if let Some(launch) = launch {
         if !ancestry.contains(head, launch)? {
-            return Err("writer launch base is outside the pushed history");
+            return Err("writer launch base is outside the pushed history".into());
         }
     }
     let pending = ancestry.pending(head, base, launch)?;
@@ -110,14 +130,13 @@ fn check(remote_ref: &str, remote_oid: &str, base: &str, head: &str) -> Result<i
         require_success,
     );
     let Ok(probe) = probe else {
-        return offline();
+        return offline().map_err(str::to_owned);
     };
     let prs: Vec<Pull> =
         serde_json::from_slice(&probe.stdout).map_err(|_| "invalid open PR response")?;
     if prs.iter().any(|pr| !valid_oid(&pr.head_ref_oid)) {
         return Err("invalid open PR response".into());
     }
-    let branch = remote_ref.strip_prefix("refs/heads/").unwrap_or_default();
     if prs
         .iter()
         .any(|pr| pr.head_ref_name == branch && !pr.is_cross_repository)
@@ -132,7 +151,7 @@ fn check(remote_ref: &str, remote_oid: &str, base: &str, head: &str) -> Result<i
         if git(&["cat-file", "-e", &format!("{sha}^{{commit}}")]).is_err()
             && git(&["fetch", "--quiet", "origin", sha]).is_err()
         {
-            return offline();
+            return offline().map_err(str::to_owned);
         }
     }
 
@@ -158,9 +177,11 @@ fn check(remote_ref: &str, remote_oid: &str, base: &str, head: &str) -> Result<i
         .map(|pr| pr.head_ref_oid.as_str())
         .collect();
     let folded = heads.difference(&unfolded).copied().collect();
-    ancestry.check(head, &pending, &heads, &folded, writer, |line| {
-        eprintln!("{line}")
-    })
+    ancestry
+        .check(head, &pending, &heads, &folded, writer, |line| {
+            eprintln!("{line}")
+        })
+        .map_err(str::to_owned)
 }
 
 /// Writer merge boundaries still apply when no PR snapshot can be fetched.

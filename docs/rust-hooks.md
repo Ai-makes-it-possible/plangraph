@@ -350,3 +350,7 @@ The exact targets `refs/heads/beta` and `refs/heads/beta-2` require the
 [land driver's candidate admission](landing-train.md#beta-push-admission).
 A first push of a manifest-backed `land/train-*` candidate uses the existing
 manifest check to stage the candidate for CI.
+
+Open PR and beta updates with a failed Tests attempt require the same head's
+[replay receipt](landing-train.md#replay-earlier-ci-failures). The refusal names
+the attempt and failed jobs.

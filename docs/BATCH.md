@@ -73,6 +73,8 @@ is passed. When the fetch fails, the dry run reports `unknown, no fetch`.
 The dry run uses the native `plangraph apply-batch-dry-run` command and
 loads the checkout's Keeper validators through Python. Install or build the
 `plangraph` binary with the checkout's Python runtime available on the host.
+Linux and macOS builds record the configured interpreter's shared-library
+directory so hooks can invoke the CLI with a clean environment.
 Refusals identify the original batch operation. The dry run checks definition
 text lengths, review tiers and the serialized request body before reporting
 the plan. A reachable Keeper validates the batch in a transaction that rolls

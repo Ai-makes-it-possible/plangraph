@@ -19,6 +19,12 @@ fn run() -> i32 {
         return pg_worker_core::host_projection_cli::run(native_args);
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "launch") {
+        return plangraph_cli::plan_order_launch::run(&args[1..]);
+    }
+    if args.first().is_some_and(|arg| arg == "apply-batch-dry-run") {
+        return plangraph_cli::apply_batch_dry_run::run(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("spawn-writer") {
         return writer_launch::run(&args[1..]);
     }
@@ -222,6 +228,20 @@ fn run() -> i32 {
             return 2;
         }
     };
+    #[cfg(unix)]
+    if matches!(args.as_slice(), [keeper, command, ..] if keeper == "keeper" && command == "commit-remap")
+    {
+        return match plangraph_cli::keeper_commit_remap::run(&effective, &args[2..]) {
+            Ok(report) => {
+                println!("{report}");
+                0
+            }
+            Err(error) => {
+                eprintln!("keeper commit-remap: {error}");
+                2
+            }
+        };
+    }
     #[cfg(unix)]
     if matches!(args.as_slice(), [keeper, command, ..] if keeper == "keeper" && command == "commit-map")
     {

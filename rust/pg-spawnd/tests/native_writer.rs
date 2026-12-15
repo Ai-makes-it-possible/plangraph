@@ -418,7 +418,7 @@ printf '{{"index_identity":"fixture-index","index_commit":"%s","index":"fixture-
         .env("FIXTURE_LEGACY_NAV", legacy_nav)
         .env("FIXTURE_NATIVE_CARD_CMD", card_fixture::command("emit_card"))
         .env("FIXTURE_BATCH_INPUT", include_str!("fixtures/batch-writer-input.txt"))
-        .env("FIXTURE_BATCH_RUN_VALUES", include_str!("fixtures/batch-writer-run-values.txt"))
+        .env("FIXTURE_BATCH_RUN_VALUES", include_str!("fixtures/batch-writer-run-values.txt").replace("$HOST", "fixture"))
         .env("GIT_AUTHOR_NAME", "Fixture").env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
         .env("GIT_COMMITTER_NAME", "Fixture").env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
         .env("NATIVE_BINARY", spawnd)
@@ -680,11 +680,11 @@ async def check():
         final = service.result(retried['run_id'])
         assert final['status'] == status, final
         assert final['manifest']['try_count'] == tries, final
-        assert final['manifest']['brief'] == brief, final
+        assert final['manifest']['brief'] == brief + '\n\nTEST_AND_BUILD_HOST: ' + os.environ['PLANGRAPH_HOST_NAME'] + '\n', final
         assert final['manifest']['worktree'] == final['cwd'], final
         if marker == 'reject marker':
             assert final['exit_code'] == 3 and final['review']['verdict'] == 'REQUEST_CHANGES', final
-            assert final['round_stop'] == 'no_progress' and final['review_rounds'] == 3, final
+            assert final['round_stop'] == 'high_file_churn' and final['review_rounds'] == 3, final
             assert final['resumes'] == 2 and final['session_id'] == 'fixture-session', final
             messages = final['steer_messages']
             assert len(messages) == 1 and messages[0]['message'] == 'drop the fixture scope', messages

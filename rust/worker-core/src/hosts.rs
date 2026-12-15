@@ -281,7 +281,7 @@ impl HostEntry {
 }
 
 mod validate;
-pub(crate) use validate::valid_repo_id;
+pub(crate) use validate::{valid_id, valid_repo_id};
 
 #[cfg(test)]
 pub(crate) use validate::canonicalize_prefix;

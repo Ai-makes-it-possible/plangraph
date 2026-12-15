@@ -37,3 +37,51 @@ documentation = "docs/rust-hooks.md#pre-push-open-pr-check"
 
 ["plangraph pre-push-open-pr --snapshot"]
 documentation = "docs/rust-hooks.md#pre-push-open-pr-check"
+
+["native Codex review admission deadline"]
+documentation = "docs/native-codex-writer.md#review-admission-deadline"
+
+["pg-spawnd resume"]
+documentation = "docs/native-codex-writer.md#resume-a-fix-round"
+
+["plangraph land-train tick alpha catch-up"]
+documentation = "docs/landing-train/ALPHA-GATHERS-EVERY-WRITER-HEAD-BY-CODE.md#main-catch-up-on-landing-ticks"
+
+["native Codex alpha base"]
+documentation = "docs/landing-train/ALPHA-GATHERS-EVERY-WRITER-HEAD-BY-CODE.md#alpha-intake"
+
+["native writer disk-floor watchdog"]
+documentation = "docs/operations/spawner-disk-admission.md#native-writer-disk-floor-watchdog"
+
+["pg-disk-hygiene affected-test scratch"]
+documentation = "docs/TESTING.md"
+
+["pg-spawnd lane-admit"]
+documentation = "docs/native-codex-writer.md#launch-admission"
+
+["native writer base admission deadline"]
+documentation = "docs/native-codex-writer.md#launch-admission"
+
+["native writer sandbox write preflight"]
+documentation = "docs/native-codex-writer.md#host-preflight"
+
+["plangraph spawn-writer"]
+documentation = "docs/operations/spawner-writer-launch.md"
+
+["plangraph_agent_status"]
+documentation = "docs/SPAWNER.md"
+
+["pg-spawnd place"]
+documentation = "docs/operations/spawner-placement-shadow.md"
+
+["native writer fix-round findings"]
+documentation = "docs/operations/spawner-prompt-rules.md#native-fix-round-findings"
+
+["plangraph land-train replay-prior-ci"]
+documentation = "docs/landing-train.md#replay-earlier-ci-failures"
+
+["plangraph land-train check-chain"]
+documentation = "docs/landing-train.md#new-workflow-jobs"
+
+["plangraph fast-checks"]
+documentation = "docs/TESTING.md#workspace-test-inventory"

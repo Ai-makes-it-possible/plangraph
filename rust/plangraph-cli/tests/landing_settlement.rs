@@ -292,7 +292,7 @@ fn settle_retries_a_real_hook_refusal_with_the_same_frozen_sha() {
     write_script(&f.bin, "pg-worktree-sweep", "#!/bin/sh\nexit 0\n");
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let binary = Path::new(env!("CARGO_BIN_EXE_plangraph"));
-    let step = || {
+    let step = |expected_outcome| {
         let script = r#"
 import json, os, sys
 sys.path.insert(0, os.environ['TOOLS'])
@@ -340,19 +340,16 @@ print(json.dumps([outcome, calls]))
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        (
-            String::from_utf8(output.stdout).unwrap(),
-            String::from_utf8(output.stderr).unwrap(),
-        )
+        let log = String::from_utf8(output.stderr).unwrap();
+        let (outcome, calls): (String, Vec<Vec<String>>) =
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|err| panic!("{err}\n{log}"));
+        assert_eq!(outcome, expected_outcome, "{calls:?}\n{log}");
+        (calls, log)
     };
-    let (first, first_error) = step();
+    let (first, refusal) = step("deferred");
     assert!(
-        first.starts_with(r#"["deferred""#),
-        "{first}: {first_error}"
-    );
-    assert!(
-        first_error.contains("pre-push: refused delete of refs/heads/lane/landed"),
-        "{first_error}"
+        refusal.contains("pre-push: refused delete of refs/heads/lane/landed"),
+        "{refusal}"
     );
     assert_eq!(f.heads(), ["landed"], "a refused delete leaves the ref");
     // The operator marks the App's remote; the retry carries the same frozen pair.
@@ -360,14 +357,17 @@ print(json.dumps([outcome, calls]))
         &f.work,
         &["config", "remote.origin.plangraph-lane-delete", "app"],
     );
-    let (second, second_error) = step();
-    assert!(second.starts_with(r#"["done""#), "{second}: {second_error}");
+    let (second, _) = step("done");
     assert!(f.heads().is_empty());
+    assert_eq!(first, second, "the retry reuses the cleanup arguments");
     let frozen = format!("refs/heads/lane/landed:{sha}");
-    assert!(
-        first.contains(&frozen) && second.contains(&frozen),
-        "{first} {second}"
-    );
+    let lane_cleanup = first
+        .iter()
+        .find(|argv| argv.get(1).is_some_and(|arg| arg == "lane-cleanup"))
+        .expect("settlement invokes lane-cleanup");
+    assert!(lane_cleanup
+        .windows(2)
+        .any(|pair| pair[0] == "--refs" && pair[1] == frozen));
 }
 
 fn keeper_fixture(fixture: &str) {

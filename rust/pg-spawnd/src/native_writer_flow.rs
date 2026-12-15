@@ -1,9 +1,9 @@
 //! Review the completed writer batch before running its affected checks.
 use super::{
-    fast_checks_through_infra, final_gates, prompt_text, push, push_failure,
-    record_head_acceptance, record_review, resume, resume_review_fix, review_round, round_cap,
-    rounds, stage, timing, verify_round_head, Driver, FAST_CHECK_FIXES, NO_COMMIT_RESUMES,
-    PUSH_FIXES, REVIEW_DEFERRED, REVIEW_TRIES, REVIEW_UNSEATED_EXIT, STOPPED,
+    fast_checks_through_infra, pre_review::final_gates, prompt_text, push, push_failure,
+    record_head_acceptance, record_review, report, resume, resume_review_fix, review_round,
+    round_cap, rounds, stage, timing, verify_round_head, Driver, FAST_CHECK_FIXES,
+    NO_COMMIT_RESUMES, PUSH_FIXES, REVIEW_DEFERRED, REVIEW_TRIES, REVIEW_UNSEATED_EXIT, STOPPED,
 };
 use serde_json::{json, Value};
 
@@ -273,7 +273,6 @@ pub(super) fn writer_attempt(
             record["review_ready"] = json!({
                 "head": head, "status": "passed", "review_base": record["review_base"],
             });
-            let started = stage::now();
             let deadline = record["review_deadline_unix"]
                 .as_f64()
                 .filter(|_| base_retries > 0)
@@ -289,7 +288,7 @@ pub(super) fn writer_attempt(
             let started = stage::now();
             stage::review_started(record);
             driver.save(record).map_err(|e| (6, e))?;
-            let review = review_round(driver, record, &head, previous.as_ref());
+            let review = review_round(driver, record, &head, previous.as_ref(), deadline);
             stage::review_finished(record);
             stage::record(record, "review", &head, started);
             let review = review?;
@@ -374,6 +373,15 @@ pub(super) fn writer_attempt(
             }
             driver.save(record).map_err(|error| (7, error))?;
             match push::accepted(driver, record, &head) {
+                Ok(()) if checks_only => {
+                    return Err((
+                        REVIEW_UNSEATED_EXIT,
+                        format!(
+                            "review route has no eligible seats: {}",
+                            record["review_causes"]
+                        ),
+                    ))
+                }
                 Ok(()) => return Ok(0),
                 Err(failure) => {
                     let failures = push_failure(record, &head, &failure);

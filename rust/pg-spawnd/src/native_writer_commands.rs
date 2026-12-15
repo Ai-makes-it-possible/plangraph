@@ -2,10 +2,7 @@ use super::{native_writer, writer_effort, Driver, Host, WRITER_EFFORT};
 use pg_worker_core::cargo_build_target::{self, Placement};
 use pg_worker_core::run::record::valid_run_id;
 use serde_json::{json, Value};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 pub(super) fn read_record(path: &Path) -> Result<Value, String> {
     crate::records::read_record_file(path)
@@ -170,6 +167,7 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         // No disk is selected for a card that is refused: the terminal record names the sandbox.
         return refuse_card(record, &record_path, reason);
     }
+    copy_writer_artifacts(&request, &mut record);
     let id = record["run_id"]
         .as_str()
         .filter(|id| valid_run_id(id))
@@ -269,7 +267,20 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
     native_writer::clear_ended(&mut resumed, native_writer::SAVED_REOPEN_FIELDS);
     resumed["status"] = json!("running");
     resumed["cargo_build"] = json!(placement);
+    copy_writer_artifacts(&request, &mut resumed);
     execute_request(&request, resumed)
+}
+
+/// Retain explicitly named writer artifacts even if disk admission or configuration fails.
+fn copy_writer_artifacts(request: &Value, record: &mut Value) {
+    if record["review_dir"].is_null() {
+        record["review_dir"] = request["card"]["review_dir"].clone();
+    }
+    for field in ["writer_status_path", "writer_slices_path", "herdr_pane_id"] {
+        if let Some(path) = request["card"][field].as_str() {
+            record[field] = json!(path);
+        }
+    }
 }
 
 /// Take exclusive ownership of review output before the writer can run.
@@ -305,11 +316,6 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
         record["plan"]["static_v0"] = json!("native-codex");
     }
     record["cwd"] = json!(host.cwd);
-    for field in ["writer_status_path", "writer_slices_path", "herdr_pane_id"] {
-        if let Some(path) = request["card"][field].as_str() {
-            record[field] = json!(path);
-        }
-    }
     host.bind_writer_artifact_paths(&mut record);
     match writer_base(&record, &request["card"]) {
         Ok(base) => host.base_ref = base,

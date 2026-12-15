@@ -129,6 +129,11 @@ use pg_worker_core::host_probe::probe;
 
 /// Dispatch local commands before starting the spawner transport.
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("genconfig")) {
+        std::process::exit(pg_worker_core::host_projection_cli::run(
+            std::env::args_os().skip(2),
+        ));
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("uv-guard")) {
         std::process::exit(pg_spawnd::uv_guard::run(
             std::env::args_os().skip(2).collect(),

@@ -16,7 +16,7 @@ pub(super) enum Integrated {
     Conflict(Vec<String>),
 }
 
-const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
+pub(super) const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
 pub(super) const DEFAULT_WRITER_BASE: &str = "refs/heads/alpha";
 
 /// The object name of exactly `name` among `listing` lines of `<sha>\t<ref>`; prefix and
@@ -30,13 +30,11 @@ pub(super) fn exact_ref(listing: &str, name: &str) -> Option<String> {
 
 impl Host {
     /// Git's own output with no trimming because a ref name may end in whitespace.
-    #[cfg(test)]
     pub(super) fn listing_in(command: &mut std::process::Command) -> Result<String, String> {
         Self::bytes_in(command).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
     }
 
     /// Git's stdout as the raw bytes, for output that carries file names.
-    #[cfg(test)]
     fn bytes_in(command: &mut std::process::Command) -> Result<Vec<u8>, String> {
         let result = command.output().map_err(|e| e.to_string())?;
         if !result.status.success() {
@@ -47,55 +45,8 @@ impl Host {
         }
         Ok(result.stdout)
     }
-    /// Pin `base_ref` at `pin`: the pushed ref when `origin` has exactly that ref, else the
-    /// host repository's own exact ref (a lane head never pushed). A ref found in neither
-    /// place is refused by name; an unreachable `origin` stays an error.
-    pub(super) fn pin_base(&self, pin: &str) -> Result<(), String> {
-        self.repo_git(&[
-            "fetch",
-            "--no-write-fetch-head",
-            "origin",
-            "+refs/heads/main:refs/remotes/origin/main",
-        ])?;
-        let remote = self.repo_listing(&["ls-remote", "origin", &self.base_ref])?;
-        if let Some(remote_sha) = exact_ref(&remote, &self.base_ref) {
-            if self.base_ref == DEFAULT_WRITER_BASE {
-                if let Ok(local_sha) =
-                    self.repo_git(&["rev-parse", "--verify", DEFAULT_WRITER_BASE])
-                {
-                    if local_sha != remote_sha {
-                        eprintln!("writer base: local alpha {local_sha} differs from origin/alpha {remote_sha}");
-                    }
-                }
-            }
-            return self
-                .repo_git(&[
-                    "fetch",
-                    "--no-write-fetch-head",
-                    "origin",
-                    &format!("+{}:{pin}", self.base_ref),
-                ])
-                .map(drop);
-        }
-        if self.base_ref == DEFAULT_WRITER_BASE {
-            return Err("writer base: origin/alpha is unavailable".into());
-        }
-        let local = self.repo_listing(&[
-            "for-each-ref",
-            "--format=%(objectname)%09%(refname)",
-            &self.base_ref,
-        ])?;
-        let sha = exact_ref(&local, &self.base_ref).ok_or_else(|| {
-            format!(
-                "base_ref {} exists neither on origin nor in the host repository",
-                self.base_ref
-            )
-        })?;
-        let commit = self.repo_git(&["rev-parse", "--verify", &format!("{sha}^{{commit}}")])?;
-        self.repo_git(&["update-ref", pin, &commit]).map(drop)
-    }
-
-    fn review_main_pin(&self) -> String {
+    /// Keep the review baseline isolated from concurrent fetches.
+    pub(super) fn review_main_pin(&self) -> String {
         format!("refs/plangraph/native/{}/review-main", self.run_id)
     }
 

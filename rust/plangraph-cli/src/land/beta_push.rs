@@ -20,19 +20,29 @@ fn is_beta(reference: &str) -> bool {
 
 /// Use positive admission for beta; keep the open-PR refusal for an unadmitted destination.
 pub fn gate(args: &[String]) -> i32 {
+    let repo = Path::new(".");
+    let prior_ci = |branch: &str, head: &str| super::check_ci_push(repo, branch, head);
     let (base, head) = match args {
         [reference, _, base, head] | [reference, _, _, _, base, head] if is_beta(reference) => {
             (base, head)
         }
-        _ => return pg_hook::pre_push::run(args),
+        _ => return pg_hook::pre_push::run_with_prior_ci(args, prior_ci),
     };
-    match check(Path::new("."), head, base) {
+    match check(repo, head, base).and_then(|admitted| {
+        if admitted {
+            let branch = args[0]
+                .strip_prefix("refs/heads/")
+                .expect("beta destination");
+            prior_ci(branch, head)?;
+        }
+        Ok(admitted)
+    }) {
         Ok(true) => {
             eprintln!("pre-push: beta candidate {head} admitted with frozen parts and green CI");
             0
         }
         Ok(false) => {
-            let status = pg_hook::pre_push::run(args);
+            let status = pg_hook::pre_push::run_with_prior_ci(args, prior_ci);
             eprintln!("pre-push: beta candidate {head} lacks frozen train admission: push refused");
             if status == 0 {
                 1

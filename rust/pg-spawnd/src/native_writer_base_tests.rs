@@ -381,13 +381,18 @@ fn native_writer_base_uses_origin_alpha_and_refuses_local_alpha() {
     git_in(&host.repo, &["branch", "alpha", "HEAD"]);
     let pin = host.base_pin();
     assert_eq!(
-        host.pin_base(&pin).unwrap_err(),
+        host.pin_base(&super::worktree::Admission::new(None), &pin)
+            .unwrap_err(),
         "writer base: origin/alpha is unavailable"
     );
     git_in(&host.repo, &["push", "origin", "main:alpha"]);
-    host.pin_base(&pin).unwrap();
+    host.pin_base(&super::worktree::Admission::new(None), &pin)
+        .unwrap();
     assert_eq!(
         git_in(&host.repo, &["rev-parse", &pin]),
         git_in(&host.repo, &["rev-parse", "main"])
     );
 }
+
+#[path = "native_writer_origin_tests.rs"]
+mod upstream_origin;

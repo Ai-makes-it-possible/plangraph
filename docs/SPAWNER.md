@@ -73,14 +73,8 @@ Item-bound reviews request the two seats required by GO. The planner can substit
 for Muse or DeepSeek for SubQ according to admission policy. It refuses the review when it
 cannot fill both slots.
 
-### Train part single-seat rules
-
-- `gpt-high` uses `gpt` with a different writer family, effort `high`, decision `D-6804`.
-- `hydrogen` uses `agy-gemini-4-hydrogen-high`.
-
-The landing gate reads these entries from `_train_part_single_seat` in the review
-route policy. A train manifest records the entry used for each part. An entry can
-expire at an RFC 3339 timestamp set in `expires_at`.
+See [train part single-seat rules](spawner-reliability.md#train-part-single-seat-rules)
+for the configured landing exceptions.
 
 A native writer places its fast checks on the least-loaded eligible fleet host and can retry a loaded-host timeout once elsewhere. The run record keeps both host IDs when that retry occurs. [Fast-check placement](native-codex-writer.md#fast-check-placement)
 
@@ -391,6 +385,8 @@ For local runs supervised by the Rust spawner, the first live child poll marks t
 run `running` and records `first_heartbeat_at`. A child that exits before that poll
 reports its terminal result. Spawn waits up to five seconds for this acknowledgement
 when no longer wait was requested. A run that is still waiting returns `queued`.
+
+A native writer checkout without upstream main reports `base_stale: no_origin_main`.
 
 An implement brief that opens with the batch-writer skill uses it for the writer prompt. Generated batch briefs can also identify themselves with their Items and Run values sections.
 
