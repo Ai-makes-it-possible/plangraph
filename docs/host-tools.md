@@ -10,6 +10,9 @@ placement. Append `--dry-run` to preview the installation and root executable
 prerequisite.
 See [the WSL rollout notes](operations/worker-disks.md#wsl-cache-guard).
 
+Landed deployment can use the `host-sync` subcommand of the installed
+`plangraph` binary when the host has no standalone `host-sync` executable.
+
 NOTE Host-sync sessions. Add `host-sync --check-protoc` to the host setup check
 and record its output on all three workers. On the affected worker, install the
 well-known include files that match its system protoc and repeat the check.
@@ -93,16 +96,18 @@ emits only the resolved paths. It never starts children.
 reader. The legacy modes return `[absolute_cwd_paths, build_running_boolean]`.
 Host release installs stage the same build of `pg-process-cwds` and
 `pg-disk-hygiene` in the user binary directory, with both artifact digests in
-the release receipt. The landed deployment for `bin:pg-process-cwds` uses
-the host's approved noninteractive privileged commands to prepare the new
-reader and atomically replace the root-owned copy. Its readback checks the
-artifact, owner, executable mode and capability. Verify both legacy modes
-and the new mode before enabling the updated hygiene service. The helper
+the release receipt. The landed deployment for `bin:pg-process-cwds` checks
+that receipt for both binaries before using the host's approved noninteractive
+privileged commands. It tests the capability and inventory protocol on the
+prepared reader before atomically replacing the root-owned copy. Readback
+checks the published reader against that release, including its ownership,
+mode, capability and inventory response. The helper
 serves as the fallback after denied direct access and is authoritative in
 reader mode. If direct access and the reader fail, hygiene can still use readable
 process evidence for owner-private paths when all unreadable processes lack
 the ability to bypass that privacy. The fallback counts unreadable processes
-owned by the hygiene user in `skipped`. Cleanup still checks readable
+owned by the hygiene user in `skipped`. The inventory ignores exited
+processes whose parent has yet to reap their PID. Cleanup still checks readable
 references, leases, run ownership, and age. An incomplete inventory that cannot prove
 a path idle keeps the path. Apply reports a reader fault as a failed invocation
 and includes the named cause in the report and any associated pressure alert.
@@ -119,6 +124,10 @@ An unreadable or malformed local record stops cleanup.
 Per-run Cargo targets inside a pool participate in the existing idle sweep.
 A live run, a lease, readable process references or a young target keeps the
 target. The pool's warm slots keep their existing capacity policy.
+Seeding a run from the primary Cargo target uses a shared lease, so concurrent
+launches can acquire their leases. Cargo's own locks still exclude a running
+build from the copy. A seed may copy at most 4 GiB of logical file contents and
+must also fit the available space above the writer's start floor.
 
 ### Project protection and removal journal
 

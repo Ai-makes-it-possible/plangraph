@@ -93,7 +93,8 @@ mod inventory {
             self.unreadable_own_processes += row.unreadable_own_processes;
         }
 
-        pub(crate) fn decode(bytes: &[u8]) -> io::Result<Self> {
+        /// Decode and validate the path inventory returned by a process reader.
+        pub fn decode(bytes: &[u8]) -> io::Result<Self> {
             let rows: Self = serde_json::from_slice(bytes).map_err(|_| invalid_inventory())?;
             if rows.version != 1
                 || rows.references().any(|path| {

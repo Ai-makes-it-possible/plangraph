@@ -45,8 +45,8 @@ impl Driver for Fake {
     fn refresh_base(&mut self) -> Result<String, String> {
         Ok("base".into())
     }
-    fn disk_gb(&mut self) -> Result<u64, String> {
-        Ok(50)
+    fn disk_free(&mut self) -> Result<crate::native_writer::DiskSample, String> {
+        Ok(crate::native_writer::DiskSample::fixture(50))
     }
     fn execute(&mut self, _: Option<&str>, prompt: &str) -> Result<String, String> {
         self.turns += 1;

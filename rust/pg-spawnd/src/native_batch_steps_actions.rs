@@ -256,11 +256,15 @@ impl StepActions for Actions {
             return Err("worktree step requested another batch claim".into());
         }
         self.renew()?;
-        native_writer::check_disk_floor(self.host.disk_gb()?)?;
+        self.host
+            .disk_free()?
+            .require(native_writer::DISK_FLOOR_GB)?;
         let _guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
         self.host.prepare_at(Some(base))?;
         // Worktree creation can consume disk after admission, exactly as in the native driver.
-        native_writer::check_disk_floor(self.host.disk_gb()?)?;
+        self.host
+            .disk_free()?
+            .require(native_writer::DISK_FLOOR_GB)?;
         self.record["base_admitted"] = json!(true);
         self.record["admitted_base_sha"] = json!(base);
         self.host.save(&self.record)?;

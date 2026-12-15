@@ -2,7 +2,7 @@
 //! resume, swept only when dead.
 #![cfg(unix)]
 use pg_worker_core::{
-    cargo_cache::try_exclusive_lease,
+    cargo_cache::{try_exclusive_lease, try_shared_lease},
     cargo_pool,
     cargo_run_target::{
         acquire_run_target, reclaim_run_target, run_target_path, sweep_at_for_tests,
@@ -127,6 +127,33 @@ fn the_seed_copy_skips_a_source_whose_lease_or_cargo_lock_is_held() {
     drop(lock);
     let run = acquire_run_target(&primary, "run-free", u64::MAX).unwrap();
     assert!(run.path.join("debug/deps/libdep.rlib").exists());
+}
+
+/// A primary-target seed and legacy spawn may hold shared leases at the same time.
+#[test]
+fn seed_is_compatible_with_a_shared_primary_lease() {
+    let tmp = tempfile::tempdir().unwrap();
+    let primary = tmp.path().join("target");
+    warm(&primary);
+    let _spawn = try_shared_lease(&primary).unwrap().unwrap();
+
+    let run = acquire_run_target(&primary, "run-shared", u64::MAX).unwrap();
+    assert!(run.path.join("debug/deps/libdep.rlib").is_file());
+}
+
+/// A large warm target is skipped even when a single run can afford to copy it.
+#[test]
+fn seed_caps_the_bytes_copied_per_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let primary = tmp.path().join("target");
+    warm(&primary);
+    fs::File::create(primary.join("debug/deps/oversized.rlib"))
+        .unwrap()
+        .set_len(5 << 30)
+        .unwrap();
+
+    let run = acquire_run_target(&primary, "run-oversized", u64::MAX).unwrap();
+    assert!(!run.path.join("debug").exists());
 }
 
 #[test]

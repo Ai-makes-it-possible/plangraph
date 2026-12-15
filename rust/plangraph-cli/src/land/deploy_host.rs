@@ -25,11 +25,29 @@ pub trait Sys {
 pub struct RealSys;
 
 impl Sys for RealSys {
+    /// Run host commands, using the bundled host-sync when no standalone command is installed.
     fn run(&self, argv: &[&str]) -> Result<(bool, String), String> {
         let (cmd, args) = argv.split_first().ok_or("empty command")?;
         let out = std::process::Command::new(cmd)
             .args(args)
             .output()
+            .or_else(|error| {
+                if *cmd != "host-sync" || error.kind() != std::io::ErrorKind::NotFound {
+                    return Err(error);
+                }
+                // Installing a release can replace this process's executable before readback.
+                let bundled = std::env::current_exe()
+                    .ok()
+                    .filter(|path| crate::host_sync::is_executable(path))
+                    .unwrap_or_else(|| {
+                        crate::host_sync::release::binary_dir(&self.home())
+                            .join(crate::host_sync::release::executable("plangraph"))
+                    });
+                std::process::Command::new(bundled)
+                    .arg("host-sync")
+                    .args(args)
+                    .output()
+            })
             .map_err(|e| format!("{cmd}: {e}"))?;
         Ok((
             out.status.success(),
@@ -67,6 +85,17 @@ pub fn parse_show(text: &str) -> RunRead {
         exec_main_exit_timestamp: get("ExecMainExitTimestamp").map(str::to_owned),
         oneshot: get("Type") == Some("oneshot"),
         invocation: get("InvocationID").map(str::to_owned),
+    }
+}
+
+/// Translate binary release verification into the deployment status contract.
+fn binary_status(installed: bool) -> RunRead {
+    RunRead {
+        is_active: if installed { "installed" } else { "stale" }.into(),
+        result: None,
+        exec_main_exit_timestamp: None,
+        oneshot: false,
+        invocation: None,
     }
 }
 
@@ -197,7 +226,7 @@ impl Step<'_> {
 
     /// Installs `unit` and returns the invocation its restart started.
     pub fn install(&self, unit: &str) -> Result<Option<String>, String> {
-        self.require_landed()?;
+        let head = self.require_landed()?;
         let repo = self.repo.to_string_lossy().into_owned();
         if let Some(bin) = unit.strip_prefix("bin:") {
             let mut argv = vec!["host-sync", "--install-release", &repo];
@@ -207,8 +236,12 @@ impl Step<'_> {
             }
             #[cfg(target_os = "linux")]
             if bin == "pg-process-cwds" {
-                super::deploy_process_reader::install(self.sys)?;
+                let digest = super::deploy_process_reader::release_digest(self.sys, &repo, &head)?
+                    .ok_or("process reader and disk hygiene need a verified release receipt")?;
+                super::deploy_process_reader::install(self.sys, &digest)?;
             }
+            #[cfg(not(target_os = "linux"))]
+            let _ = head;
             return Ok(None);
         }
         let entry = self.entry(&self.manifest()?, unit)?;
@@ -249,11 +282,24 @@ impl Step<'_> {
         Ok(Some(id.trim().to_owned()).filter(|s| !s.is_empty()))
     }
 
+    /// Read the unit status or verify the landed release identity of an installed binary.
     pub fn read(&self, unit: &str) -> Result<RunRead, String> {
         if let Some(bin) = unit.strip_prefix("bin:") {
             let installed = match self.require_landed() {
                 Ok(head) => {
                     let repo = self.repo.to_string_lossy().into_owned();
+                    #[cfg(target_os = "linux")]
+                    if bin == "pg-process-cwds" {
+                        let digest =
+                            super::deploy_process_reader::release_digest(self.sys, &repo, &head)?;
+                        let installed = match digest {
+                            Some(digest) => {
+                                super::deploy_process_reader::published(self.sys, &digest)?
+                            }
+                            None => false,
+                        };
+                        return Ok(binary_status(installed));
+                    }
                     let mut argv = vec!["host-sync", "--check-release", &repo, &head];
                     argv.extend(self.release_flag(bin));
                     let (ok, out) = self.sys.run(&argv)?;
@@ -263,17 +309,7 @@ impl Step<'_> {
                 }
                 Err(_) => false,
             };
-            #[cfg(target_os = "linux")]
-            let installed = installed
-                && (bin != "pg-process-cwds" || super::deploy_process_reader::current(self.sys)?);
-            let is_active = if installed { "installed" } else { "stale" };
-            return Ok(RunRead {
-                is_active: is_active.into(),
-                result: None,
-                exec_main_exit_timestamp: None,
-                oneshot: false,
-                invocation: None,
-            });
+            return Ok(binary_status(installed));
         }
         let (_, out) = self
             .sys

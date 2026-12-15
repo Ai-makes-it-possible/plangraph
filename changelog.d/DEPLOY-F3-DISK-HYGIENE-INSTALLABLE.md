@@ -1,1 +1,2 @@
 - Preview the WSL cache guard installation, including its root executable, system units and memory floor, before activating the disk hygiene rollout.
+- Landed binary deployment reads and installs releases with the bundled host-sync command on hosts without a standalone executable.

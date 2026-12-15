@@ -68,6 +68,7 @@ fn local_base_fixture(dir: &Path) -> Host {
 
 #[cfg(unix)]
 #[test]
+/// A live turn below its stop floor is terminated and its limiting sample is recorded.
 fn host_reaps_a_writer_when_disk_crosses_the_stop_floor() {
     const FIXTURE: &str = "PG_NATIVE_DISK_FLOOR_FIXTURE";
     let Some(root) = std::env::var_os(FIXTURE) else {
@@ -97,16 +98,10 @@ fn host_reaps_a_writer_when_disk_crosses_the_stop_floor() {
     let dir = tempfile::tempdir_in(root).unwrap();
     let mut host = local_base_fixture(dir.path());
     host.cwd = host.repo.clone();
-    for (name, script) in [
-        ("codex", "#!/bin/sh\necho $$ > writer.pid\nexec sleep 4\n"),
-        (
-            "df",
-            "#!/bin/sh\nif [ -s \"$3/writer.pid\" ]; then echo 'x x x 0'; else echo 'x x x 10485760'; fi\n",
-        ),
-    ] {
-        let path = dir.path().join(name);
-        pg_worker_core::executable_test_support::write_private_executable(&path, script);
-    }
+    pg_worker_core::executable_test_support::write_private_executable(
+        dir.path().join("codex"),
+        "#!/bin/sh\necho $$ > writer.pid\nexec sleep 600\n",
+    );
     let path = std::env::var_os("PATH").unwrap();
     host.tool_path = std::env::join_paths(
         std::iter::once(dir.path().to_path_buf()).chain(std::env::split_paths(&path)),
@@ -115,9 +110,23 @@ fn host_reaps_a_writer_when_disk_crosses_the_stop_floor() {
     .into_string()
     .unwrap();
 
+    let refusal = session::execute_with_disk_guard(&host, None, "brief", || {
+        if !host.cwd.join("writer.pid").is_file() {
+            return Ok(());
+        }
+        DiskSample {
+            path: host.cwd.clone(),
+            bytes: 0,
+        }
+        .require(2)
+    })
+    .unwrap_err();
     assert_eq!(
-        host.execute(None, "brief").unwrap_err(),
-        "disk_low: under 2 GB stop floor"
+        refusal,
+        format!(
+            "disk_low: need 2 GiB free at {}; available_bytes=0",
+            host.cwd.display()
+        )
     );
     let pid = fs::read_to_string(host.cwd.join("writer.pid")).unwrap();
     let pid: i32 = pid.trim().parse().unwrap();
@@ -342,3 +351,23 @@ mod ledger_base;
 
 #[path = "native_writer_rebase_tests.rs"]
 mod rebase;
+
+/// Admission reads filesystem counters even when the launch PATH supplies a misleading df.
+#[cfg(unix)]
+#[test]
+fn native_disk_admission_uses_the_host_filesystem_counters() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = local_base_fixture(dir.path());
+    host.cwd = host.repo.clone();
+    let df = dir.path().join("df");
+    pg_worker_core::executable_test_support::write_private_executable(
+        &df,
+        "#!/bin/sh\n: > \"$3/mock-df-invoked\"\nprintf 'device 100 100 0 100%% /fixture\\n'\n",
+    );
+    host.tool_path = dir.path().to_str().unwrap().into();
+
+    assert_eq!(host.worktree_free().unwrap().path, host.cwd);
+    assert!(!host.cwd.join("mock-df-invoked").exists());
+    host.cwd = host.cwd.join("missing/checkout");
+    assert_eq!(host.worktree_free().unwrap().path, host.repo);
+}

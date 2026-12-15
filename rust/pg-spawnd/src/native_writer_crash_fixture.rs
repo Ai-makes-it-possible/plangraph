@@ -11,8 +11,8 @@ impl Driver for CrashOnSecond<'_> {
     fn refresh_base(&mut self) -> Result<String, String> {
         self.inner.refresh_base()
     }
-    fn disk_gb(&mut self) -> Result<u64, String> {
-        self.inner.disk_gb()
+    fn disk_free(&mut self) -> Result<crate::native_writer::DiskSample, String> {
+        self.inner.disk_free()
     }
     fn execute(&mut self, session: Option<&str>, prompt: &str) -> Result<String, String> {
         let result = self.inner.execute(session, prompt);
