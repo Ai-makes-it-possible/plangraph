@@ -522,3 +522,12 @@ After each successful turn, the host submits public envelopes from
 `.og-memory/remember.jsonl` and stores the submission report in the run
 record. A resume keeps the session's original brief. Graph access and
 promotion use the [memory contract](og-memory-contract.md).
+
+### Review admission deadline
+
+The native writer shares one review deadline across route and seat attempts for
+a head. Set `PLANGRAPH_NATIVE_REVIEW_SECONDS` on the writer host to override the
+default of 1800 seconds. An exhausted deadline or an admission refusal ends the
+writer as `review_unseated`. The record retains the head and the review
+diagnostic. Alpha intake runs separately, and any subsequent review can use
+the recorded head without reserving the original writer place.

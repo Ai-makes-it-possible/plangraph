@@ -79,6 +79,9 @@ impl Status {
     }
 }
 
+/// A native writer ended before its head obtained a complete review.
+pub const REVIEW_UNSEATED: &str = "review_unseated";
+
 /// Whether a persisted run status releases its item and worktree ownership.
 pub fn releases_ownership(status: &str) -> bool {
     match Status::parse(status) {
@@ -87,7 +90,12 @@ pub fn releases_ownership(status: &str) -> bool {
         Some(status) => status.is_terminal(),
         None => matches!(
             status,
-            "timed_out" | "killed" | "succeeded" | "skipped" | "terminated_after_answer"
+            "timed_out"
+                | "killed"
+                | "succeeded"
+                | "skipped"
+                | "terminated_after_answer"
+                | REVIEW_UNSEATED
         ),
     }
 }

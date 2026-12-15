@@ -3,12 +3,21 @@ use super::{
     fast_checks_through_infra, final_gates, prompt_text, push, push_failure,
     record_head_acceptance, record_review, resume, resume_review_fix, review_round, round_cap,
     rounds, stage, timing, verify_round_head, Driver, FAST_CHECK_FIXES, NO_COMMIT_RESUMES,
-    PUSH_FIXES, REVIEW_DEFERRED, REVIEW_TRIES, STOPPED,
+    PUSH_FIXES, REVIEW_DEFERRED, REVIEW_TRIES, REVIEW_UNSEATED_EXIT, STOPPED,
 };
 use serde_json::{json, Value};
 #[path = "native_writer_report.rs"]
 mod report;
 use report::continue_batch;
+
+/// Use the host's positive review budget, defaulting to thirty minutes.
+pub(crate) fn review_budget_seconds() -> u32 {
+    std::env::var("PLANGRAPH_NATIVE_REVIEW_SECONDS")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .filter(|seconds| (1..=86_400).contains(seconds))
+        .unwrap_or(1800)
+}
 
 /// Run the exact-head affected checks after review and retain the full failure output for repairs.
 fn run_checked_head(
@@ -262,13 +271,20 @@ pub(super) fn writer_attempt(
             record["review_ready"] = json!({
                 "head": head, "status": "passed", "review_base": record["review_base"],
             });
+            let started = stage::now();
+            let deadline = record["review_deadline_unix"]
+                .as_f64()
+                .filter(|_| base_retries > 0)
+                .unwrap_or_else(|| {
+                    pg_worker_core::run::finalize::now() + f64::from(review_budget_seconds())
+                });
+            record["review_deadline_unix"] = json!(deadline);
             driver.save(record).map_err(|e| (6, e))?;
             let previous = (record["review"]["verdict"] == "REQUEST_CHANGES"
                 || record["check_fix_from"] == record["review"]["head"]
                     && record["check_fix_from"].is_string())
             .then(|| record["review"].clone());
-            let started = stage::now();
-            let review = review_round(driver, &head, previous.as_ref());
+            let review = review_round(driver, &head, previous.as_ref(), deadline);
             stage::record(record, "review", &head, started);
             let review = review?;
             if review["status"] == "base_stale" {
@@ -287,10 +303,12 @@ pub(super) fn writer_attempt(
             }
             base_retries = 0;
             if review["status"] == REVIEW_DEFERRED {
-                record["review_status"] = json!(REVIEW_DEFERRED);
                 record["review_causes"] = review["causes"].clone();
                 record["status_line"] = json!("DEFERRED");
-                return Ok(0);
+                return Err((
+                    REVIEW_UNSEATED_EXIT,
+                    format!("review route has no eligible seats: {}", review["causes"]),
+                ));
             }
             record_review(record, review);
         }

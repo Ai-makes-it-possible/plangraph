@@ -97,9 +97,9 @@ fn native_defers_when_the_host_offers_no_repository_review_seat() {
         ..fake()
     };
     let record = run(&mut driver, json!({}), "brief");
-    assert_eq!(record["exit_code"], 0);
-    assert_eq!(record["status"], "completed");
-    assert_eq!(record["review_status"], "deferred_to_batch_seat");
+    assert_eq!(record["exit_code"], REVIEW_UNSEATED_EXIT);
+    assert_eq!(record["status"], "review_unseated");
+    assert_eq!(record["review_status"], "review_unseated");
     assert_eq!(record["final_head"], "final-head");
     assert_eq!(
         record["review_causes"][0]["reason"],
@@ -119,9 +119,9 @@ fn native_defers_when_no_repository_seat_remains_after_requested_changes() {
         ..fake()
     };
     let record = run(&mut driver, json!({}), "brief");
-    assert_eq!(record["exit_code"], 0);
-    assert_eq!(record["status"], "completed");
-    assert_eq!(record["review_status"], "deferred_to_batch_seat");
+    assert_eq!(record["exit_code"], REVIEW_UNSEATED_EXIT);
+    assert_eq!(record["status"], "review_unseated");
+    assert_eq!(record["review_status"], "review_unseated");
     assert_eq!(record["final_head"], "final-head-2");
     assert_eq!(record["review_rounds"], 1);
     assert_eq!(record["review"]["verdict"], "REQUEST_CHANGES");
@@ -137,8 +137,8 @@ fn native_defers_on_a_retry_after_a_review_error() {
         ..fake()
     };
     let record = run(&mut driver, json!({}), "brief");
-    assert_eq!(record["status"], "completed");
-    assert_eq!(record["review_status"], "deferred_to_batch_seat");
+    assert_eq!(record["status"], "review_unseated");
+    assert_eq!(record["review_status"], "review_unseated");
     assert_eq!(record["review_rounds"], 0);
     assert_eq!(driver.reviews.len(), 2);
     assert!(driver.pushed.is_empty());
@@ -162,4 +162,31 @@ fn refused_deferred_slices_do_not_end_the_writer_run() {
         "schema refused: missing done_criteria"
     );
     assert_eq!(driver.pushed.len(), 1, "{record}");
+}
+
+/// Admission refusals and expired review budgets release the writer without retrying.
+#[test]
+fn native_review_unseated_releases_the_writer_and_keeps_the_head() {
+    for reason in [
+        "two distinct review families unavailable: missing fixture-family",
+        "seat_queue_timeout: fixture-family",
+        "review_deadline: missing verdicts",
+    ] {
+        let mut driver = Fake {
+            review_refusal: Some(reason),
+            ..fake()
+        };
+        let live = json!({"status":"running","run_kind":"native-codex","role":"implement"});
+        assert!(crate::native_writer_policy::live_writer(&live));
+        let record = run(&mut driver, live, "brief");
+        assert_eq!(record["status"], "review_unseated", "{record}");
+        assert!(record["ended"].is_number());
+        assert!(!crate::native_writer_policy::live_writer(&record));
+        assert!(pg_worker_core::run_finished(&record).unwrap());
+        assert_eq!(record["final_head"], "final-head");
+        assert_eq!(record["alpha"]["writer"], "final-head");
+        assert!(record["reason"].as_str().unwrap().contains(reason));
+        assert_eq!(driver.reviews.len(), 1);
+        assert!(driver.pushed.is_empty());
+    }
 }
