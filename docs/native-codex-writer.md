@@ -43,6 +43,8 @@ Failed preflights retry after 60, 180 and 600 seconds and then report
 When one-minute load exceeds the CPU count, writer starts are reserved at
 least 45 seconds apart. Stale base refusals show the refresh command
 `git fetch && git merge origin/main`.
+If `origin` is unconfigured or its reachable repository has no `main` branch,
+base admission reports `base_stale: no_origin_main`.
 
 ## Writer lifecycle
 

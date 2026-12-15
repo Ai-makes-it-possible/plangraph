@@ -12,3 +12,6 @@ documentation = "docs/native-codex-writer.md#launch-admission"
 
 ["plangraph spawn-writer"]
 documentation = "docs/operations/spawner-writer-launch.md"
+
+["plangraph_agent_status"]
+documentation = "docs/SPAWNER.md"

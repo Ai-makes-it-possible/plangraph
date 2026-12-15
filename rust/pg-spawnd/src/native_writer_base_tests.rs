@@ -371,3 +371,6 @@ fn native_disk_admission_uses_the_host_filesystem_counters() {
     host.cwd = host.cwd.join("missing/checkout");
     assert_eq!(host.worktree_free().unwrap().path, host.repo);
 }
+
+#[path = "native_writer_origin_tests.rs"]
+mod upstream_origin;

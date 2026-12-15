@@ -24,21 +24,22 @@ fn mcp_run_receipts_are_compact_unless_verbose() {
             .as_str()
             .unwrap()
             .ends_with("record.json"));
-        assert!(
-            serde_json::to_string_pretty(receipt)
-                .unwrap()
-                .lines()
-                .count()
-                <= 40
-        );
+        let text = serde_json::to_string_pretty(receipt).unwrap();
+        assert!(text.lines().count() <= 40);
+        assert!(text.len() < 2048, "{text}");
     };
     assert_compact(&spawned);
     let verbose_spawn = payload(f.spawn(5.0));
     assert!(verbose_spawn["plan"].is_object(), "{verbose_spawn}");
+    let record_path = f.state.path().join("runs").join(&id).join("record.json");
+    let mut record: Value = serde_json::from_slice(&std::fs::read(&record_path).unwrap()).unwrap();
+    let routing_detail = "entry ".repeat(10_000);
+    record["plan"]["fixture_detail"] = json!(routing_detail);
+    std::fs::write(record_path, record.to_string()).unwrap();
     for verb in ["status", "result", "cancel"] {
         assert_compact(&payload(f.call(verb, json!({"run_id":id}))));
         let full = payload(f.call(verb, json!({"run_id":id,"verbose":true})));
-        assert!(full["plan"].is_object(), "{full}");
+        assert_eq!(full["plan"]["fixture_detail"], routing_detail);
     }
 }
 
@@ -58,6 +59,27 @@ fn explicit_writer_checkout_uses_the_cli_placement_owner() {
     ));
     assert_eq!(receipt["run_id"], "run-worktree");
     assert_eq!(receipt["host"], "worker");
+}
+
+/// A real scratch checkout fails before the placement adapter with a named base reason.
+#[test]
+fn explicit_checkout_without_origin_names_the_missing_main() {
+    let mut f = Fixture::new("exit 7", Value::Null, &[]);
+    let cwd = f.state.path().join("scratch");
+    assert!(std::process::Command::new("git")
+        .args(["init", "--quiet", "--template="])
+        .arg(&cwd)
+        .status()
+        .unwrap()
+        .success());
+    let response = f.call(
+        "spawn",
+        json!({"prompt":"fixture", "card":{"cwd":cwd, "estimate_tokens":200}}),
+    );
+    assert_eq!(
+        response["error"]["data"]["reason"], "no_origin_main",
+        "{response}"
+    );
 }
 
 /// Exercise the real MCP dispatcher with verbose routing evidence in a fixture adapter.

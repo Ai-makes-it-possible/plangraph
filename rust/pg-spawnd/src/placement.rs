@@ -285,6 +285,21 @@ pub(crate) fn checkout_spawn(state: &Path, args: &Args) -> Result<Value, ToolErr
     crate::card_sandbox::check(args)?;
     let args = crate::leg_ref::admit(&crate::leg_ref::AdapterCatalog::new(state), args)?;
     crate::spawn::validate(&args)?;
+    let cwd = args
+        .get("cwd")
+        .and_then(Value::as_str)
+        .or_else(|| args["card"]["cwd"].as_str());
+    if args.get("dry_run") != Some(&Value::Bool(true))
+        && cwd
+            .map(Path::new)
+            .is_some_and(crate::base_admission::checkout_lacks_origin)
+    {
+        return Err(ToolError::Refused {
+            kind: RefusalKind::Base(crate::base_admission::NO_ORIGIN_MAIN),
+            message: crate::base_admission::MISSING_MAIN.into(),
+            legs: vec![],
+        });
+    }
     let mut flags = Vec::new();
     if let Some(cwd) = args.get("cwd").filter(|cwd| !cwd.is_null()) {
         flags.extend([

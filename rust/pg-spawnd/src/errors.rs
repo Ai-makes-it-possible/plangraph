@@ -7,6 +7,7 @@ pub(crate) enum RefusalKind {
     Parameter,
     Spawn,
     Benchmark,
+    Base(&'static str),
     /// A parameter refusal of the lane guard; the data carries its stable `reason` code
     /// (`lane_unreadable`, `lane_collision`, ...).
     Lane(&'static str),
@@ -32,14 +33,14 @@ impl ToolError {
                 legs,
             } => {
                 let reason = match &kind {
-                    RefusalKind::Lane(reason) => Some(*reason),
+                    RefusalKind::Lane(reason) | RefusalKind::Base(reason) => Some(*reason),
                     _ => None,
                 };
                 let (code, name, exit) = match kind {
                     RefusalKind::Parameter | RefusalKind::Lane(_) => {
                         (-32602, "ParameterRefused", 2)
                     }
-                    RefusalKind::Spawn => (-32000, "SpawnRefused", 2),
+                    RefusalKind::Spawn | RefusalKind::Base(_) => (-32000, "SpawnRefused", 2),
                     RefusalKind::Benchmark => (-32602, "BenchmarkError", 3),
                 };
                 let mut data = json!({"type":name,"exit_code":exit,"legs":legs});
@@ -90,6 +91,7 @@ pub(crate) fn refused_record_error(value: &Value) -> Option<ErrorData> {
     };
     let message = value["error"]
         .as_str()
+        .or_else(|| value["reason"].as_str())
         .unwrap_or("benchmark rows missing")
         .to_owned();
     let mut data = json!({"type":refusal,"exit_code":exit_code,
@@ -98,6 +100,8 @@ pub(crate) fn refused_record_error(value: &Value) -> Option<ErrorData> {
     // A refusal of the lane guard keeps its stable reason, whichever door reported it.
     if let Some(reason) = crate::lane_admit::refusal_reason(&message) {
         data["reason"] = json!(reason);
+    } else if message == crate::base_admission::MISSING_MAIN {
+        data["reason"] = json!(crate::base_admission::NO_ORIGIN_MAIN);
     }
     Some(ErrorData::new(ErrorCode(code), message, Some(data)))
 }

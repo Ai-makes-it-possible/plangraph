@@ -2,6 +2,9 @@
 use super::{output, Host};
 use crate::native_writer::ReviewBase;
 
+#[path = "native_writer_origin.rs"]
+mod origin;
+
 /// A merge or rebase either finished or stopped on these unmerged paths (at least one).
 #[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
@@ -70,12 +73,7 @@ impl Host {
     /// host repository's own exact ref (a lane head never pushed). A ref found in neither
     /// place is refused by name; an unreachable `origin` stays an error.
     pub(super) fn pin_base(&self, pin: &str) -> Result<(), String> {
-        self.repo_git(&[
-            "fetch",
-            "--no-write-fetch-head",
-            "origin",
-            "+refs/heads/main:refs/remotes/origin/main",
-        ])?;
+        self.refresh_main()?;
         let remote = self.repo_listing(&["ls-remote", "origin", &self.base_ref])?;
         if exact_ref(&remote, &self.base_ref).is_some() {
             return self

@@ -306,3 +306,6 @@ rust/pg-spawnd/src/uv_guard*.rs -> docs/spawner-sessions.md
 rust/pg-spawnd/src/launch_admission.rs -> docs/native-codex-writer.md
 rust/plangraph-cli/src/writer_launch.rs -> docs/operations/spawner-writer-launch.md
 rust/plangraph-cli/tests/writer_launch.rs -> docs/operations/spawner-writer-launch.md
+rust/pg-spawnd/src/base_admission.rs -> docs/SPAWNER.md
+rust/pg-spawnd/src/native_writer_origin*.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/tests/mcp_run_receipts.rs -> docs/SPAWNER.md
