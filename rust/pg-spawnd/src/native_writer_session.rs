@@ -72,7 +72,9 @@ fn follow_up_payload(
 
 /// Run a turn under the live host disk stop floor.
 pub(super) fn execute(host: &Host, session: Option<&str>, prompt: &str) -> Result<String, String> {
-    execute_with_disk_guard(host, session, prompt, || host.free()?.require(2))
+    execute_with_disk_guard(host, session, prompt, || {
+        host.confirm_disk_floor(2, || host.free())
+    })
 }
 
 /// Supervise a turn using the supplied disk guard while the child is still running.

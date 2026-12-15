@@ -1,0 +1,1 @@
+- Reap idle affected-test scratch after three hours on filesystems above the cleanup floor.

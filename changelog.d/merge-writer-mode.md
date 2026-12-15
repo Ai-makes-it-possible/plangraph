@@ -1,0 +1,1 @@
+- Give explicitly assigned merge writers a scoped launch header and an ordered procedure for merging the named heads.

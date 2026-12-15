@@ -1,7 +1,7 @@
 use super::*;
 use pg_worker_core::{
-    disk_hygiene::Layout,
-    disk_runtime::{disk_space, disk_usage},
+    disk_hygiene::{reclaim_with_final_protection, Layout},
+    disk_runtime::{disk_space, disk_usage, DiskSpace},
 };
 
 pub(super) fn mark_pytest(path: &Path) {
@@ -84,6 +84,7 @@ fn round2_unmarked_dead_pid_directory_does_not_get_pytest_exceptions() {
         .any(|item| item.path == lost_marker && item.reason == "unrecognized"));
 }
 
+/// Selector scratch expires after three hours even when the disk has room.
 #[test]
 fn selector_scratch_reclaim_uses_the_selector_lease_marker() {
     use std::os::unix::fs::DirBuilderExt;
@@ -93,14 +94,19 @@ fn selector_scratch_reclaim_uses_the_selector_lease_marker() {
     fs::create_dir(&scratch[0]).unwrap();
     let valid = scratch[0].join("pg-affected-valid");
     let invalid = scratch[0].join("pg-affected-invalid");
-    for (target, marker) in [
-        (&valid, "plangraph-affected-pytest-v1\n"),
-        (&invalid, "other lease\n"),
+    let recent = scratch[0].join("pg-affected-recent");
+    for (target, marker, hours) in [
+        (&valid, "plangraph-affected-pytest-v1\n", 4),
+        (&invalid, "other lease\n", 4),
+        (&recent, "plangraph-affected-pytest-v1\n", 2),
     ] {
         fs::DirBuilder::new().mode(0o700).create(target).unwrap();
         fs::write(target.join(".lease"), marker).unwrap();
         fs::create_dir(target.join("pytest-0")).unwrap();
-        age_tree(target, SystemTime::now() - Duration::from_secs(7 * 3600));
+        age_tree(
+            target,
+            SystemTime::now() - Duration::from_secs(hours * 3600),
+        );
     }
 
     let layout = Layout {
@@ -121,20 +127,34 @@ fn selector_scratch_reclaim_uses_the_selector_lease_marker() {
         cleanup_free_bytes: 1,
         alarm_free_bytes: 1,
     };
+    let sample = |_: &Path| {
+        Ok(DiskSpace {
+            free: 100 << 30,
+            total: 160 << 30,
+        })
+    };
     let found = layout
-        .discover(&mut report, &budget, limits, disk_space, None)
+        .discover(&mut report, &budget, limits, sample, None)
         .unwrap();
-    for target in [&valid, &invalid] {
+    for target in [&valid, &invalid, &recent] {
         assert!(found.iter().any(|item| &item.path == target));
     }
     let checks = ReclaimChecks {
         inventory: &|_| Ok(HygieneInventory::default()),
         protection: &|item, end| layout.protection(item, tmp.path(), end),
-        space: &disk_usage,
+        space: &|path| sample(path).map(|value| value.free),
     };
-    assert!(reclaim(&mut report, found, &budget, &checks));
+    assert!(reclaim_with_final_protection(
+        &mut report,
+        found,
+        &budget,
+        &checks,
+        checks.protection,
+        Some(tmp.path()),
+    ));
     assert!(!valid.exists(), "{report:?}");
     assert!(invalid.is_dir(), "{report:?}");
+    assert!(recent.is_dir(), "{report:?}");
     assert!(report
         .kept
         .iter()

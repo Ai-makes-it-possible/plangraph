@@ -17,6 +17,7 @@ serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 serde = "1"
 sha2 = "0.10"
 regex = "1"
+rand = "0.9"
 quick-xml = "0.38.4"
 saphyr = "0.3.4"
 shlex = "1"
@@ -56,7 +57,6 @@ windows-sys = { version = "0.61", features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 base64 = "0.22"
-rand = "0.9"
 fancy-regex = "0.16"
 
 [[test]]

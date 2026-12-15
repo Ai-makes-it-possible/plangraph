@@ -13,6 +13,16 @@ use std::{
 };
 
 const MARKER: &[u8] = b"plangraph-affected-pytest-v1\n";
+const SELECTOR_SWEEP_AFTER: Duration = Duration::from_secs(3 * 3600);
+
+/// Preserve the general maintenance cutoff for other scratch kinds.
+pub(crate) fn sweep_after(selector_scratch: bool, general: Duration) -> Duration {
+    if selector_scratch {
+        SELECTOR_SWEEP_AFTER
+    } else {
+        general
+    }
+}
 
 pub(crate) fn is_run(path: &Path) -> bool {
     path.file_name()

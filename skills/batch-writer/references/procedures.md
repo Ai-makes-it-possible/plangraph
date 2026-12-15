@@ -1,5 +1,15 @@
 # Batch writer procedures
 
+## Merge writer
+
+Verify the assigned checkout and the ordered, full commit SHAs in the brief.
+Create one merge commit per head, in the listed order, with `git merge --no-ff --no-commit`
+on each named SHA followed by the required checks and commit. Resolve conflicts to preserve
+both behaviours and take the union of both sides of `.docs-map`. If preserving both
+behaviours needs an operator decision, report the head and the conflicting requirements.
+If a head is already an ancestor, report it as already merged. Never replace or rewrite it.
+Use the brief's trailers and record each resulting merge SHA in the run status.
+
 ## Train resolver
 
 A train resolver brief
@@ -14,6 +24,20 @@ in every resolution commit body.
 A merge of main into
 your lane that resolves a conflict in `.github/workflows/*` or another gate file needs
 the item's `Gate-Edit: D-id` trailer in the merge message, or the pre-push gate refuses it.
+
+## Base failures
+
+For a fails-at-base note, quote the replay command, full base SHA, failing
+pytest node IDs and output from the scrubbed fast-check environment. Add a
+`Fails-at-Base: <base-sha> <pytest-node-id>` trailer for each claimed failure
+unless the Run values say otherwise.
+
+## Review prompt
+
+Write the item keys with their Done-when lines, the skipped items with their reasons, and
+the range BASE..HEAD. From round 2 on add the previously reviewed head and each earlier
+finding with what you did: `fixed in <sha>` or `refuted: <evidence>`. REVIEW_CMD adds the
+review skill to the prompt.
 
 ## Per-round push
 
