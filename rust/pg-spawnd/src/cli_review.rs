@@ -103,6 +103,7 @@ pub(crate) fn prepare(
     launch: &mut LaunchSpec,
     leg: &Value,
 ) -> Result<Option<Dispatch>, ToolError> {
+    crate::review_test_evidence::require_sandbox(launch)?;
     let head = clean_head(&launch.cwd)?;
     let card = &args["card"];
     let reference = &card["diff_ref"];
@@ -363,18 +364,15 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
         ["FAIL"] => "fail",
         _ => return,
     };
-    if verdict == "pass"
-        && crate::review_test_evidence::required(leg)
-        && crate::review_test_evidence::reported(&text).is_none()
-    {
+    let paths =
+        crate::review_citation::diff_paths(Path::new(cwd), value["review_base"].as_str(), head);
+    if verdict == "pass" && !crate::review_test_evidence::sufficient(&text, leg, &paths) {
         record.set("stdout_tail", json!(text));
         record.set("verdict", json!("no_verdict"));
         record.set("review_status", json!("no_verdict"));
         record.set("reason", json!("review_tests_unavailable"));
         return;
     }
-    let paths =
-        crate::review_citation::diff_paths(Path::new(cwd), value["review_base"].as_str(), head);
     if verdict == "pass" && !crate::review_citation::names_file(&text, &paths) {
         record.set("stdout_tail", json!(text));
         record.set("verdict", json!("no_verdict"));

@@ -148,7 +148,7 @@ pub(crate) fn has_repository_evidence(text: &str, paths: &[String]) -> bool {
         .is_match(text);
     !disavowed
         && pg_worker_core::review_split::files_read_text(text)
-            .is_some_and(|files| crate::review_citation::names_file(&files, paths))
+            .is_some_and(|files| crate::review_citation::names_diff_file(&files, paths))
 }
 
 #[cfg(test)]

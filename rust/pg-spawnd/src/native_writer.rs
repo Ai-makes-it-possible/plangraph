@@ -709,12 +709,7 @@ fn review_round(
                         .to_owned(),
                 ));
             }
-            Ok(review) => {
-                last = review["reason"]
-                    .as_str()
-                    .unwrap_or("weak_verdict")
-                    .to_owned()
-            }
+            Ok(review) => last = crate::native_review_verdict::weak_diagnostic(&review),
             Err(error) => last = error,
         }
     }

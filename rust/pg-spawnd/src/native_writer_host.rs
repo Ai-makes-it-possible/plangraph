@@ -364,7 +364,11 @@ impl Host {
             .split('\0')
             .filter(|path| !path.is_empty())
             .collect::<Vec<_>>();
-        pg_spawnd::batch_writer_brief::named_tests(&self.repo, &self.cwd, &paths)
+        let mut tests = pg_spawnd::batch_writer_brief::named_tests(&self.repo, &self.cwd, &paths)?;
+        if crate::review_test_evidence::keeper_change(paths.iter().copied()) {
+            tests.push(crate::review_test_evidence::KEEPER_CONTRACT.into());
+        }
+        Ok(tests)
     }
 
     /// Refuse omitted tests on branches whose writer brief declares its inventory.

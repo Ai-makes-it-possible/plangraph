@@ -109,6 +109,10 @@ scope. Stamped scopes are evaluated against current project/phase policy.
 
 ## Review in parts
 
+A native batch review must cite a path in its reviewed diff. Paths without an
+extension count. If the writer discards a verdict as weak, its final diagnostic
+includes the first finding when one was reported.
+
 `plangraph review` uses one pinned comparison. The manifest records the base,
 head, scopes, and patch digests. The default file scope is limited to 400 added
 plus deleted lines and 12 changed files. Approved families review every scope.

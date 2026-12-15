@@ -1,5 +1,8 @@
 use super::*;
 
+const FIXTURE_FINDING: &str =
+    r"MED src/lib.rs:1 - fixture finding - ENTRY POINT src/lib.rs:1\nVERDICT: REQUEST_CHANGES";
+
 pub(super) fn write_review_transport_fixture(
     cli: &Path,
     script: impl AsRef<str>,
@@ -36,7 +39,7 @@ prompt = pathlib.Path(value('--prompt-file')).read_text()
 assert 'HIGH src/lib.rs:1 - previous finding' in prompt, prompt
 assert 'delta ' + card['diff_ref']['base'] + '..' + card['diff_ref']['head'] in prompt, prompt
 print(json.dumps(dict(run_id='run-retry', status='completed', host='fixture-worker', head_sha=card['diff_ref']['head'], stdout_tail='VERDICT: REQUEST_CHANGES')))
-"#).unwrap();
+"#.replace("VERDICT: REQUEST_CHANGES", FIXTURE_FINDING)).unwrap();
     let retried = host.review(head, Some(&previous)).unwrap();
     assert_eq!(retried["verdict"], "REQUEST_CHANGES", "{retried}");
 }
@@ -89,6 +92,10 @@ pub(super) fn check_review_replaces_unreadable_run(host: &mut Host, head: &str, 
     let run = host.state.join("runs/run-pruned/record.json");
     fs::create_dir_all(run.parent().unwrap()).unwrap();
     write_review_transport_fixture(cli, format!("import json\nprint(json.dumps(dict(run_id='run-replacement', status='completed', host='fixture-worker', head_sha={head:?}, stdout_tail='VERDICT: REQUEST_CHANGES')))\n")).unwrap();
+    let replacement = fs::read_to_string(cli)
+        .unwrap()
+        .replace("VERDICT: REQUEST_CHANGES", FIXTURE_FINDING);
+    fs::write(cli, replacement).unwrap();
     for corrupt in [false, true] {
         fs::write(&run, "corrupt record").unwrap();
         fs::write(
