@@ -428,6 +428,10 @@ trailers and failures that do not reproduce produce a warning with the claiming
 commit and test. The affected test selection still determines whether the head
 passes.
 
+The Rust fast-check integration fixtures provide their own interpreter for the
+isolated pytest probe. That interpreter delegates the affected fixture scripts
+to Python, so the fixtures can run on hosts without pytest.
+
 The native writer unit tests share a simulated driver fixture. The fixture is
 included in the test module so check plans can keep using the existing test names.
 The lifecycle integration fixture supplies its cards from Rust and gives a reason
