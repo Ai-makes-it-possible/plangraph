@@ -1,0 +1,1 @@
+Attended review handoff now publishes exact-head seat receipts and collects a single fix brief after the recipient verifies every required seat's content and identity. Incomplete or changed artifacts identify the slots that need another run.
