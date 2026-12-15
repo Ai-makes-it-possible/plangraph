@@ -98,7 +98,11 @@ fn command_operands(words: &[String]) -> Vec<String> {
 
 /// Detect an explicit Cargo test target or name, ignoring values of build options.
 fn cargo_filter(args: &[String]) -> bool {
-    let options = args.iter().take_while(|arg| arg.as_str() != "--");
+    let separator = args
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(args.len());
+    let options = args[..separator].iter();
     let all_packages = options
         .clone()
         .any(|arg| matches!(arg.as_str(), "--workspace" | "--all"));
@@ -151,6 +155,23 @@ fn cargo_filter(args: &[String]) -> bool {
                 | "--retries"
                 | "--partition"
         );
+    }
+    args.get(separator + 1..).is_some_and(binary_filter)
+}
+
+/// Identify a positive test-name filter in arguments forwarded to the test binary.
+fn binary_filter(args: &[String]) -> bool {
+    let mut args = args.iter().map(String::as_str);
+    while let Some(arg) = args.next() {
+        match arg {
+            "--" => return args.any(|name| !name.is_empty()),
+            "--skip" | "--test-threads" | "--shuffle-seed" | "--format" | "--color"
+            | "--logfile" | "-Z" => {
+                args.next();
+            }
+            name if !name.is_empty() && !name.starts_with('-') => return true,
+            _ => {}
+        }
     }
     false
 }

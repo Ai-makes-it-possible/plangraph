@@ -90,3 +90,21 @@ fn beta_regression_controller_eval() {
         assert!(whole_suite(command, 0).is_some(), "{command}");
     }
 }
+
+/// Count positive test names without interpreting libtest option values as names.
+#[test]
+fn beta_regression_controller_binary_filters() {
+    for command in [
+        "cargo test -- --test-threads 1",
+        "cargo test -- --skip named_test",
+    ] {
+        assert!(whole_suite(command, 0).is_some(), "{command}");
+    }
+    for command in [
+        "cargo test -- --exact named_test",
+        "cargo test -- named_test",
+        "cargo test -- --test-threads 1 named_test",
+    ] {
+        assert!(whole_suite(command, 0).is_none(), "{command}");
+    }
+}
