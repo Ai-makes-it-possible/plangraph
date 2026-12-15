@@ -5,6 +5,7 @@ use super::inbox::Store;
 use super::probe_fake::FakeProbe;
 use super::runner::{run_checks, runner_line, Runtime};
 use std::collections::BTreeSet;
+use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -117,4 +118,84 @@ fn stale_finding_checks_prior_heartbeat_then_clears_after_recovery() {
     assert!(stale.is_open());
     assert_eq!(stale.id, missing.id);
     assert_eq!(stale.evidence["age_seconds"], 181);
+}
+
+/// A tracked retirement reaches the inbox even while the operator-order input is unavailable.
+#[test]
+fn overdue_retirement_enters_the_inbox_with_its_decision_and_paths() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    std::fs::create_dir(root.join("configuration")).unwrap();
+    std::fs::write(
+        root.join("configuration/retired.toml"),
+        r#"
+[[retired]]
+name = "fixture"
+decision = "D-1"
+date = "2020-01-01"
+patterns = ["retired_operation"]
+paths = ["source.txt"]
+allowed = {}
+"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("source.txt"), "retired_operation\n").unwrap();
+    for args in [
+        ["init", "-q"].as_slice(),
+        &["add", "configuration/retired.toml", "source.txt"],
+        &["commit", "-qm", "retirement fixture"],
+    ] {
+        let output = Command::new("git")
+            .current_dir(root)
+            .envs([
+                ("GIT_AUTHOR_NAME", "Fixture"),
+                ("GIT_AUTHOR_EMAIL", "fixture@example.test"),
+                ("GIT_COMMITTER_NAME", "Fixture"),
+                ("GIT_COMMITTER_EMAIL", "fixture@example.test"),
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+    }
+    let store = Store::new(&root.join("inbox"));
+    let runtime = Runtime {
+        env: [("PG_ALPHA_REPO".into(), root.to_string_lossy().into_owned())].into(),
+        home: root.into(),
+        host: "fixture".into(),
+        roles: BTreeSet::new(),
+        config: Config::parse(BUILTIN).unwrap(),
+        probe: Arc::new(FakeProbe::default()),
+    };
+    let clock = FakeClock(1_600_000_000);
+    let report = run_checks(
+        &clock,
+        Arc::new(runtime),
+        &store,
+        Some("retirement.overdue"),
+        Duration::from_secs(120),
+    )
+    .unwrap();
+    assert_eq!(report.checked, 1);
+    let inbox = store.read().unwrap();
+    let rows = inbox.list("attended-impl", clock.0);
+    let retirement = rows
+        .iter()
+        .find(|row| row.check == "retirement.overdue")
+        .expect("retirement finding");
+    assert_eq!(retirement.evidence["decision"], "D-1");
+    assert_eq!(retirement.evidence["paths"]["source.txt"], 1);
+    assert_eq!(retirement.severity, Severity::Warn);
+}
+
+/// The timer starts checks in a checkout so their Git inputs resolve.
+#[test]
+fn scheduled_oversight_checks_start_in_the_checkout() {
+    let service = include_str!("../../../../deploy/systemd/pg-oversight.service");
+    assert!(
+        service
+            .lines()
+            .any(|line| line == "WorkingDirectory=-%h/code/plangraph"),
+        "the timer defaults to the home directory without a checkout setting"
+    );
 }

@@ -6,6 +6,10 @@ the keeper host. Each check follows its cadence in
 `heartbeat.json` and appends check results to `runs.jsonl` under
 `~/.local/state/plangraph/oversight/`.
 
+The service uses the standard checkout under `~/code/plangraph` for Git-backed
+checks. Set the service working directory for installations with another
+checkout location.
+
 Run `plangraph oversight inbox --role overseer --hosts all --actionable`
 at the start of the oversight beat. The command reports an unreachable
 runner as stale and keeps its last available findings. Omit `--hosts all`
