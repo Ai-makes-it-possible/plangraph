@@ -173,6 +173,7 @@ entry point causes the verdict to be rejected.
 Run `plangraph review publish-seat --state PATH --run-id ID --head SHA --out PATH`
 for each completed seat. The command reads the saved run's final answer, verifies
 the exact head and terminal verdict, then writes the private artifact atomically.
+Every unquoted `HEAD:` declaration must contain only the candidate SHA.
 The last line must be `VERDICT: ACCEPT`, `VERDICT: PASS`,
 `VERDICT: REQUEST_CHANGES`, or `VERDICT: REJECT`.
 Its JSON receipt includes the canonical `path`, `bytes`, `sha256`, `run_id`,

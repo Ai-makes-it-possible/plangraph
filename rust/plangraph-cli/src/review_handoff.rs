@@ -2,8 +2,8 @@
 use pg_worker_core::{
     review_run::read_live_log,
     review_split::{
-        has_files_read, parse_head_line_text, parse_test_gaming_text, parse_verdict_text,
-        unquoted_lines, SeatVerdict, TestGaming,
+        has_files_read, parse_test_gaming_text, parse_verdict_text, unquoted_lines, SeatVerdict,
+        TestGaming,
     },
     review_text::render_review,
     run::record::{run_dir, valid_run_id},
@@ -84,7 +84,14 @@ fn valid_head(head: &str) -> bool {
 
 /// Check the candidate echo, final decision and passing seat requirements.
 fn decision(text: &str, head: &str) -> Result<SeatVerdict> {
-    if !parse_head_line_text(text).is_some_and(|seen| seen.eq_ignore_ascii_case(head)) {
+    let mut heads = unquoted_lines(text)
+        .filter_map(|line| line.trim().strip_prefix("HEAD:"))
+        .map(str::trim);
+    if !heads
+        .next()
+        .is_some_and(|seen| seen.eq_ignore_ascii_case(head))
+        || heads.any(|seen| !seen.eq_ignore_ascii_case(head))
+    {
         return Err("review answer has no exact HEAD".into());
     }
     let last = unquoted_lines(text)
