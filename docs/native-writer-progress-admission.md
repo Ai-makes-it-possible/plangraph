@@ -47,8 +47,9 @@ well. Each finding needs nonempty text and a boolean `confirmed`. Use
 confirmed blockers and stops further review-driven fixes.
 
 Native batch fixes require one class-search row in the writer status file for
-each HIGH or MED finding. Number the findings in review order, starting at
-one. Use `CLASS HEAD/N | class | searched: files and symbols | none` or replace
+each HIGH or MED finding. The prompt groups the findings by file and keeps
+their original review numbers, starting at one. Use
+`CLASS HEAD/N | class | searched: files and symbols | none` or replace
 `none` with the number of sibling fixes followed by `more fixed`. The fix
 receipt stays incomplete if any row is missing, duplicate, or malformed.
 

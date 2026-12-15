@@ -57,8 +57,9 @@ then the role skill (`batch-writer` for a batch brief, `implement`, or `review`)
 byte-identical from the run checkout's `origin/main` (the working-tree copy of the same file when no
 `origin/main` exists; if neither is readable the prompt carries the header only), then the caller's brief. A brief
 that already starts with the skill text gets it once.
-The native writer places its fixed gate and Cargo rules between the skill and
-the caller's brief.
+The native writer puts its fixed gate and Cargo rules next to the skill.
+In a versioned batch launch prompt, the role header is followed by the item
+specs, the skill and any native rules, and finally the Run values block.
 
 A review leg whose catalog `tool_mode` is `inline-only` gets the `review_inline` header and
 no skill text: the header holds the inline rules (no tools, the change is quoted in the

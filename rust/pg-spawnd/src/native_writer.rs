@@ -411,6 +411,7 @@ pub(crate) fn admit_disk(
     })
     .map_err(|error| (if error == STOPPED { 10 } else { 8 }, error))
 }
+/// Prepare a writer session and keep its assigned work with any open findings.
 fn lifecycle(
     driver: &mut impl Driver,
     record: &mut Value,
@@ -447,7 +448,7 @@ fn lifecycle(
         let launch = match open {
             Some(text) => format!(
                 "{prompt}\nOpen findings of the last review on this worktree; evaluate them:\n{}\n",
-                prompt_text::quote("REVIEW", &text)
+                prompt_text::quote("REVIEW", &prompt_text::review_findings(&text))
             ),
             None => match latest_push_failure(record) {
                 Some(failure) => {

@@ -176,3 +176,18 @@ fn review_fix_refuses_a_missing_class_report_row() {
     super::complete_fix_round(&mut record, "fixed").unwrap();
     assert_eq!(record["writer_fix_round"]["status"], "completed");
 }
+
+/// Group findings by the path they cite while preserving their class-report numbers.
+#[cfg(target_os = "linux")]
+#[test]
+fn fix_prompt_groups_findings_by_file_in_original_review_order() {
+    let text = "HIGH src/lib.rs:12 - first - ENTRY POINT src/main.rs:1\n\
+                MED src/main.rs:7 - second - ENTRY POINT src/lib.rs:5\n\
+                3. **MED** `src/lib.rs:18` - third - ENTRY POINT src/main.rs:1\n\
+                HIGH: uncited\nVERDICT: REQUEST_CHANGES";
+    let prompt = super::fix_prompt("reviewed", text);
+    assert!(prompt.contains("src/lib.rs: findings 1, 3"), "{prompt}");
+    assert!(prompt.contains("src/main.rs: finding 2"), "{prompt}");
+    assert!(prompt.contains("No file cited: finding 4"), "{prompt}");
+    assert!(prompt.contains(text), "{prompt}");
+}

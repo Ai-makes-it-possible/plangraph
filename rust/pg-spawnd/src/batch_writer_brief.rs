@@ -4,10 +4,12 @@ use serde::Deserialize;
 use std::{borrow::Cow, fmt::Write, path::Path};
 #[path = "batch_writer_inputs.rs"]
 mod inputs;
+#[path = "batch_writer_run.rs"]
+mod run_values;
+use run_values::RunValues;
 
 const PREFIX: &str = "PLANGRAPH-BATCH-INPUT-V1\n";
-const FAST_CHECKS_COMMAND: &str = "plangraph fast-checks --owned-worktree";
-const RUN_WORD_LIMIT: usize = 150;
+pub(crate) const RENDERED_HEADER: &str = "# Batch writer brief\n\n# Items\n";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,107 +32,8 @@ struct Item {
     required_inputs: Vec<inputs::Requirement>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RunValues {
-    name: String,
-    worktree: String,
-    base: String,
-    writer_family: String,
-    status_file: String,
-    /// Older producers still send their own list; the brief names the one stamp command instead.
-    #[serde(default)]
-    #[allow(dead_code)]
-    fast_checks: Vec<String>,
-    /// The writer pushes `lane/<NAME>` with its receipt once per round, on the stamped final
-    /// head; a producer whose host pushes the accepted head itself (the feeder) sets this to
-    /// `false`.
-    #[serde(default = "push_by_default")]
-    push: bool,
-    review_cmd: String,
-    review_wait_seconds: u64,
-    round_cap: u8,
-    trailers: Vec<String>,
-}
-
-fn push_by_default() -> bool {
-    true
-}
-
 fn single_line(value: &str) -> bool {
     !value.trim().is_empty() && !value.chars().any(char::is_control)
-}
-
-impl RunValues {
-    /// Render the run-specific instructions within the word budget.
-    fn render(self, brief: &mut String, checkout: &Path, host: &str) -> Result<(), String> {
-        let worktree = self.worktree.clone();
-        let name = self.name.clone();
-        let fields = [
-            ("NAME", self.name.clone()),
-            ("WORKTREE", self.worktree),
-            ("BASE", self.base),
-            ("WRITER_FAMILY", self.writer_family),
-            ("TEST_AND_BUILD_HOST", host.to_owned()),
-            ("STATUS_FILE", self.status_file),
-        ];
-        if fields.iter().any(|(_, value)| !single_line(value))
-            || !single_line(&self.review_cmd)
-            || self.review_wait_seconds == 0
-            || !(1..=8).contains(&self.round_cap)
-            || self.trailers.is_empty()
-            || self.trailers.iter().any(|value| !single_line(value))
-        {
-            return Err("invalid batch writer Run values".into());
-        }
-        brief.push_str("# Run values\n");
-        let run_start = brief.len();
-        for (label, value) in fields {
-            writeln!(brief, "{label}: {value}").unwrap();
-        }
-        writeln!(brief, "FAST_CHECKS: {FAST_CHECKS_COMMAND}").unwrap();
-        if self.push {
-            let target = format!("refs/heads/lane/{}", name.replace('\'', "'\"'\"'"));
-            writeln!(
-                brief,
-                "PUSH: plangraph fast-checks --push-lane \"$(git rev-parse HEAD)\" '{target}'"
-            )
-            .unwrap();
-        }
-        writeln!(
-            brief,
-            "REVIEW_CMD: {}\nREVIEW_WAIT_SECONDS: {}\nROUND_CAP: {}\nTrailers:",
-            self.review_cmd, self.review_wait_seconds, self.round_cap
-        )
-        .unwrap();
-        for trailer in self.trailers {
-            writeln!(brief, "{trailer}").unwrap();
-        }
-        // Read gate paths from the checkout and omit them and item trailers from the word count.
-        let words = brief[run_start..]
-            .lines()
-            .filter(|line| !line.starts_with("Plan-Item:"))
-            .map(|line| line.split_whitespace().count())
-            .sum::<usize>();
-        let paths = match crate::brief_gate_paths::read(&checkout.to_string_lossy())? {
-            Some(paths) => Some(paths),
-            None => crate::brief_gate_paths::read(&worktree)?,
-        };
-        if let Some(paths) = paths {
-            writeln!(
-                brief,
-                "GATE_PATHS (do not edit; a Gate-Edit D-id is required): {}",
-                paths.join(" ")
-            )
-            .unwrap();
-        }
-        if words > RUN_WORD_LIMIT {
-            return Err(format!(
-                "batch writer Run values must contain at most {RUN_WORD_LIMIT} words (got {words})"
-            ));
-        }
-        Ok(())
-    }
 }
 
 /// The parsed versioned batch input of `text`; none for a plain brief.
@@ -139,7 +42,14 @@ fn parse(text: &str) -> Option<Result<BatchInput, String>> {
         text.strip_prefix(PREFIX.trim_end_matches('\n'))?
             .strip_prefix("\r\n")
     })?;
-    Some(serde_json::from_str(payload).map_err(|err| format!("invalid batch writer input: {err}")))
+    Some(
+        serde_json::from_str::<BatchInput>(payload)
+            .map_err(|err| format!("invalid batch writer input: {err}"))
+            .and_then(|input| {
+                input.run.check()?;
+                Ok(input)
+            }),
+    )
 }
 
 /// The members of a batch input, checked once for the renderer and for admission: at least one,
@@ -322,7 +232,7 @@ fn render_input_on_host<'a>(
         item_keys: items.iter().map(|item| item.key.clone()).collect(),
         lane_override,
     };
-    let mut rendered = "# Batch writer brief\n\n# Items\n".to_owned();
+    let mut rendered = RENDERED_HEADER.to_owned();
     for item in items {
         writeln!(
             rendered,
