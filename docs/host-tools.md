@@ -10,6 +10,9 @@ placement. Append `--dry-run` to preview the installation and root executable
 prerequisite.
 See [the WSL rollout notes](operations/worker-disks.md#wsl-cache-guard).
 
+Landed deployment can use the `host-sync` subcommand of the installed
+`plangraph` binary when the host has no standalone `host-sync` executable.
+
 NOTE Host-sync sessions. Add `host-sync --check-protoc` to the host setup check
 and record its output on all three workers. On the affected worker, install the
 well-known include files that match its system protoc and repeat the check.
