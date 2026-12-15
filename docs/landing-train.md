@@ -292,6 +292,11 @@ pushing. The preflight lists unbound reviews, unmet item dependencies, a stale b
 errors together. It names any `MIGRATION <version>` required in the GO row. The landing journal
 returns the keeper's reason and HTTP status on a refusal.
 
+Settlement reuses a cooperative writer-stop receipt for the merge SHA named
+in the receipt. When resuming against a different merge, the owner-local
+agent checks containment and the writer's current head before recording a
+new receipt.
+
 ## A red train
 
 Changes to shared test execution or setup need a successful full Tests workflow on their

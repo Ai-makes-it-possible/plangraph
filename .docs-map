@@ -103,6 +103,7 @@ rust/plangraph-cli/src/deploy_manifest/claude_hooks.rs -> deploy/systemd/README.
 rust/plangraph-cli/tests/host_sync_release/refresh_main.rs -> deploy/systemd/README.md
 rust/plangraph-cli/src/land/finish_close.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/finish_trailer_tests.rs -> docs/landing-train.md
+rust/pg-spawnd/src/writer_control.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/accept*.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/combine.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/cut*.rs -> docs/landing-train.md
