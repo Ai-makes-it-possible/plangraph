@@ -20,7 +20,7 @@ on:
 # A base edit or a ready-for-review event evaluates normal gate and suite admission.
 # Title/body edits keep the base-pinned policy check under its own name and never share a full run's
 # concurrency group. Dispatches also get a unique group. The group is the pull request, not its head: a push
-# cancels the older head's run. Open and label events preserve an active run and reuse its completed result.
+# cancels the older head's run. Open and label events preserve an active run.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title))) && github.run_id || 'pr' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'opened' && !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
@@ -42,9 +42,6 @@ jobs:
       browser: ${{ steps.sel.outputs.browser }}
       full: ${{ steps.sel.outputs.full }}
       affected: ${{ steps.sel.outputs.affected }}
-      duplicate: ${{ steps.sel.outputs.duplicate }}
-      tested: ${{ steps.sel.outputs.tested }}
-      evidence: ${{ steps.sel.outputs.evidence }}
       rust-packages: ${{ steps.sel.outputs.rust-packages }}
       base: ${{ steps.sel.outputs.base }}
       pytest-durations: ${{ steps.durations.outputs.artifact }}
@@ -55,53 +52,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
-      # A push to main of a commit the land App authorized after its full run passed (landing mode tested-ff)
-      # runs only the fast jobs; the record is the commit's statuses (tools/ci_select.py landing_evidence).
-      # Without the repository variable LAND_CREATOR_ID nothing is trusted and the affected selection runs.
-      # The diff base: the pull request base, the merge queue base, or the sha a push to main moved from.
       - id: sel
         name: Select test suites
         env:
-          GH_TOKEN: ${{ github.token }}
-          LAND_CREATOR_ID: ${{ vars.LAND_CREATOR_ID }}
-          # Numeric GitHub user ID of the repository's trusted dispatch producer.
-          CI_FULL_DISPATCH_ACTOR_ID: ${{ vars.CI_FULL_DISPATCH_ACTOR_ID }}
-          REUSE_FULL: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == github.event.repository.default_branch && github.event.pull_request.head.repo.id == github.event.repository.id }}
+          EVENT: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
-          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
-          PR_HEAD_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
-          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_ACTION: ${{ github.event.action }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          # Verify before running checkout code. The archive policy is PR-only and still needs its base-pinned check.
-          if [ "$REUSE_FULL" = true ] && [ -n "$CI_FULL_DISPATCH_ACTOR_ID" ] &&
-            git show "$BASE_SHA:tools/ci_select.py" > "$RUNNER_TEMP/ci_select_base.py" &&
-            proof=$(python3 -I "$RUNNER_TEMP/ci_select_base.py" reuse-full --repo "$GITHUB_REPOSITORY" \
-              --repo-id "$GITHUB_REPOSITORY_ID" --actor-id "$CI_FULL_DISPATCH_ACTOR_ID" \
-              --run-id "$GITHUB_RUN_ID" --base "$BASE_SHA" --head "$HEAD_SHA" --merge "$GITHUB_SHA" \
-              --workflow-sha "$GITHUB_WORKFLOW_SHA") &&
-            git show "$BASE_SHA:tests/test_workflow_archive.py" > .git/workflow_archive_reuse.py &&
-            python3 -I .git/workflow_archive_reuse.py "$BASE_SHA"; then
-            printf '%s\n' "$proof" >> "$GITHUB_OUTPUT"
-            echo "base=$BASE_SHA" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          extra=()
-          if [ "${{ github.event_name }}" = pull_request ] && { [ "${PR_ACTION:-}" = opened ] || [ "${PR_ACTION:-}" = labeled ]; }; then
-            if gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/statuses?per_page=100" > "$RUNNER_TEMP/statuses.json"; then
-              extra=(--statuses "$RUNNER_TEMP/statuses.json" --pr-number "$PR_NUMBER" --merge "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID")
-            fi
-          elif [ "${{ github.event_name }}" = push ] && [ -n "$LAND_CREATOR_ID" ]; then
-            if gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/statuses?per_page=100" > "$RUNNER_TEMP/statuses.json"; then
-              extra=(--statuses "$RUNNER_TEMP/statuses.json" --tree "$(git rev-parse '${{ github.sha }}^{tree}')" \
-                --land-creator-id "$LAND_CREATOR_ID")
-            fi
-          fi
-          env -u GH_TOKEN python3 tools/ci_select.py select --event "${{ github.event_name }}" \
-            --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS" \
-            --base "$BASE_SHA" --head "$HEAD_SHA" "${extra[@]}"
+          set -euo pipefail
+          case "$EVENT" in
+            merge_group|workflow_dispatch)
+              # With no diff or event arguments the selector enables the complete suite.
+              python3 tools/ci_select.py select
+              BASE_SHA=${BASE_SHA:-origin/main}
+              ;;
+            pull_request)
+              python3 tools/ci_select.py select --affected --base "$BASE_SHA" --head "$HEAD_SHA" --event "$EVENT"
+              ;;
+            push)
+              for suite in full pytest pytest-postgres rust rust-worker rust-spike browser; do
+                echo "$suite=false" >> "$GITHUB_OUTPUT"
+              done
+              ;;
+            *)
+              echo "Unsupported CI event: $EVENT" >&2
+              exit 1
+              ;;
+          esac
           echo "base=$BASE_SHA" >> "$GITHUB_OUTPUT"
       # Resolve the source once so every shard uses the same weights even if another train lands mid-run.
       - name: Select timings from the latest green full run landed on main
@@ -162,7 +139,7 @@ jobs:
   scrub:
     name: 'Public scrub: no private names or secrets'
     needs: select
-    if: ${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}
+    if: &run-fast-suites ${{ !cancelled() && needs.select.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -209,7 +186,7 @@ jobs:
   file-size:
     name: 'File size limit (400 lines)'
     needs: select
-    if: ${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}
+    if: *run-fast-suites
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -223,7 +200,7 @@ jobs:
   new-code-lang:
     name: 'New code is Rust'
     needs: select
-    if: ${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}
+    if: *run-fast-suites
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -284,7 +261,7 @@ jobs:
           fi
       # A schema rise must name the new version in the standalone MIGRATION line of the PR body.
       - name: Require MIGRATION on a keeper schema rise
-        if: ${{ github.event_name == 'pull_request' && needs.select.outputs.full == 'true' }}
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' }}
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -298,7 +275,7 @@ jobs:
   changelog-docs:
     name: 'Changelog fragment and docs'
     needs: select
-    if: ${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}
+    if: *run-fast-suites
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -320,7 +297,8 @@ jobs:
   readme-clean:
     name: 'Clean container: README 15-minute path'
     continue-on-error: true
-    if: *run-suites
+    needs: select
+    if: ${{ !cancelled() && needs.select.outputs.full == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -1677,7 +1655,6 @@ jobs:
     if: ${{ always() }}
     permissions:
       contents: read
-      statuses: write
     steps:
       - name: Draft lane without test proof
         if: ${{ needs.select.result == 'skipped' && !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
@@ -1685,20 +1662,19 @@ jobs:
       - uses: actions/checkout@v4
         if: ${{ needs.select.result != 'skipped' || (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
         with: {fetch-depth: 0, persist-credentials: false}
-      - name: Reuse completed full PR gate
-        if: ${{ needs.select.outputs.duplicate != '' }}
-        run: printf '%s\n' 'Full PR checks already ran on this merge commit.'
       - name: Gate
         if: *run-suites
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
-          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
-          PR_HEAD_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
-          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          SELECT_FULL: ${{ needs.select.outputs.full }}
         run: |
-          python3 tools/ci_select.py gate --needs "$NEEDS_JSON" --event "$EVENT" \
-            --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS"
+          set -euo pipefail
+          python3 tools/ci_select.py gate --needs "$NEEDS_JSON" --event "$EVENT"
+          case "$EVENT:$SELECT_FULL" in
+            merge_group:true|workflow_dispatch:true|pull_request:false|push:false) ;;
+            *) echo "Wrong CI tier for $EVENT: full=$SELECT_FULL" >&2; exit 1 ;;
+          esac
       # The jobs ci_select.py gate does not list: each must have succeeded whenever its own `if` holds; a missing or
       # skipped one fails here. deploy/ci-watch/matrix.toml names them for the computed GO as well.
       - name: Gate (jobs added beside the suites)
@@ -1706,7 +1682,6 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           SELECT_RESULT: ${{ needs.select.result }}
-          DUPLICATE: ${{ needs.select.outputs.duplicate }}
           FULL: ${{ needs.select.outputs.full }}
           AFFECTED: ${{ needs.select.outputs.affected }}
           RUST: ${{ needs.select.outputs.rust }}
@@ -1715,7 +1690,7 @@ jobs:
           PYTEST_PG: ${{ needs.select.outputs.pytest-postgres }}
         run: |
           set -euo pipefail
-          if [ "$SELECT_RESULT" != success ] || [ -n "$DUPLICATE" ]; then exit 0; fi
+          if [ "$SELECT_RESULT" != success ]; then exit 0; fi
           status=0
           require() {
             result=$(jq -r --arg job "$1" '.[$job].result // "missing"' <<< "$NEEDS_JSON")
@@ -1755,9 +1730,9 @@ jobs:
       # verify and the step passes. Once the file exists, a refusal fails ci-gate.
       - name: Verify computed GO
         if: ${{ success() && github.event_name == 'pull_request' && needs.select.outputs.full == 'true' }}
-        env:
+        env: &go-evidence-env
           GO_EVIDENCE: ${{ runner.temp }}/go-evidence.json
-        run: |
+        run: &verify-go |
           set -euo pipefail
           if [ ! -f "$GO_EVIDENCE" ]; then
             echo "no go evidence file: nothing to verify"

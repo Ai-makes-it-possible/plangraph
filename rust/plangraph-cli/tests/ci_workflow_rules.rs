@@ -398,3 +398,7 @@ fn only_the_expected_jobs_may_run_on_a_workstation_runner() {
     want.sort();
     assert_eq!(seen, want);
 }
+
+#[cfg(target_os = "linux")]
+#[path = "ci_workflow_rules/tree_reuse.rs"]
+mod tree_reuse;

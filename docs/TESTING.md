@@ -124,7 +124,7 @@ Outside file-only local preflight, conftest/shared helpers, config, and deleted 
 select the full suite. AST cannot establish arbitrary runtime, plugin, or filesystem dependencies.
 Request full verification when changing behavior with those dependencies.
 
-CI runs the full suite on the **merge candidate into main** or reuses a verified dispatch for a same-repository default-branch pull request, not routinely in writer loops (docs/ci-gate.md):
+The command below reproduces the full Python selection used in CI (docs/ci-gate.md).
 
 ```sh
 python3 tools/affected_tests.py --full --run -n auto --maxfail 10
