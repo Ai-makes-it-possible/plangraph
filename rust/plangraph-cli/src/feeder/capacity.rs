@@ -2,7 +2,6 @@ use super::deadline::check_work;
 use super::runtime::Options;
 use super::{canonical_host, same_host, windows_ram, writer_limit, Env, HostFacts, Policy, Run};
 use pg_worker_core::{cargo_pool, fleet_series::valid_host, host_probe, host_profile::HostProfile};
-use serde_json::{json, Value};
 use std::io::Read;
 use std::path::Path;
 
@@ -251,13 +250,30 @@ pub(super) fn apply(
     )
     .unwrap_or(usize::MAX);
     let load_paced = !cpu.psi && cpu.load1.is_some_and(|load| load >= cpu.cpus as f64);
-    let cap = writer_limit(&facts.host, policy);
+    let cap =
+        writer_limit(&facts.host, policy).map(|fallback| limits.writer_ceiling.unwrap_or(fallback));
+    let refusal = cap.and_then(|cap| {
+        if facts.free_disk_bytes < policy.disk_floor_bytes {
+            Some("no_writer_place: work_disk")
+        } else if limits
+            .build_queue_limit
+            .is_some_and(|limit| limits.build_queue_depth >= limit)
+        {
+            Some("no_writer_place: build_queue_full")
+        } else if facts.running_writers >= cap {
+            Some("no_writer_place: host_profile_ceiling")
+        } else if slots_by_ram == 0 {
+            Some("no_writer_place: memory")
+        } else {
+            None
+        }
+    });
     let paced_slots = if load_paced {
         slots_by_ram.min(1)
     } else {
         slots_by_ram
     };
-    let new_writers_allowed = cap.map_or(0, |cap| {
+    let new_writers_allowed = cap.filter(|_| refusal.is_none()).map_or(0, |cap| {
         paced_slots.min(cap.saturating_sub(facts.running_writers))
     });
     let limit = cap.map(|cap| cap.min(facts.running_writers.saturating_add(new_writers_allowed)));
@@ -270,43 +286,6 @@ pub(super) fn apply(
         load_paced,
         limit,
         refusal,
-    })
-}
-
-/// The capacity line of a live decision: why this host admits or refuses. `load1` is null and
-/// `load_paced` false when the host reports no load; `writer_limit` is null for a host the
-/// policy does not list.
-pub(super) fn evidence(
-    facts: &HostFacts,
-    free_ram_bytes: u64,
-    policy: &Policy,
-    measured: Measured,
-    budget: &Budget,
-    limits: Limits,
-) -> Value {
-    let cpu = measured.cpu;
-    let pressure_source = match (cpu.psi, facts.cpu_pressure_avg300) {
-        (false, _) => "load_fallback",
-        (true, Some(_)) => "psi",
-        (true, None) => "psi_unreadable",
-    };
-    json!({
-        "host":facts.host, "cpus":cpu.cpus, "load1":cpu.load1, "running_writers":facts.running_writers,
-        "free_ram_bytes":free_ram_bytes, "ram_floor_bytes":policy.ram_floor_bytes,
-        "wsl_free_ram_bytes":measured.wsl_free_ram_bytes,
-        "windows_free_ram_bytes":measured.windows.map(|windows| windows.free_bytes),
-        "windows_ram_source":measured.windows.map(|windows| windows.source),
-        "windows_ram_floor_bytes":measured.windows.map(|_| policy.windows_ram_floor_bytes),
-        "ram_per_writer_bytes":policy.ram_per_run_bytes,
-        "slots_by_ram":budget.slots_by_ram, "new_writers_allowed":budget.new_writers_allowed,
-        "load_paced":budget.load_paced, "writer_limit":budget.limit,
-        "writer_ceiling":limits.writer_ceiling, "place_refusal":budget.refusal,
-        "build_queue_depth":limits.build_queue_depth, "build_queue_limit":limits.build_queue_limit,
-        "cpu_pressure_avg300":facts.cpu_pressure_avg300,
-        "cpu_pressure_max_percent":policy.cpu_pressure_max_percent,
-        "cpu_pressure_source":pressure_source,
-        "free_disk_bytes":facts.free_disk_bytes,
-        "quota_remaining_percent":facts.quota_remaining_percent, "observed_at":facts.observed_at,
     })
 }
 
@@ -333,6 +312,7 @@ mod tests {
                 load1: None,
                 psi: true,
             },
+            Limits::default(),
         )
         .unwrap();
         assert_eq!(budget.slots_by_ram, 8);

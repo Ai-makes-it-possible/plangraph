@@ -17,7 +17,6 @@ pub(super) struct RunValues {
     status_file: String,
     /// Older producers still send their own list; the brief names the one stamp command instead.
     #[serde(default)]
-    #[allow(dead_code)]
     fast_checks: Vec<String>,
     /// The writer pushes `lane/<NAME>` with its receipt once per round, on the stamped final
     /// head; a producer whose host pushes the accepted head itself (the feeder) sets this to
@@ -35,6 +34,35 @@ fn push_by_default() -> bool {
 }
 
 impl RunValues {
+    /// Refuse contradictory legacy controls before rendering the canonical check command.
+    fn check_controls(&self) -> Result<(), String> {
+        let review = self.review_cmd.trim();
+        let tokens: Vec<_> = review.split_ascii_whitespace().collect();
+        let mixed_ownership = review
+            .strip_prefix("REVIEW: orchestrator")
+            .map(str::trim_start)
+            .is_some_and(|tail| tail.starts_with(['&', '|', ';']));
+        let rule = if mixed_ownership {
+            "review ownership"
+        } else if tokens.first() == Some(&"git")
+            && tokens.contains(&"reset")
+            && tokens.contains(&"--hard")
+        {
+            "review command"
+        } else if self.fast_checks.iter().any(|command| {
+            let words: Vec<_> = command.split_ascii_whitespace().collect();
+            matches!(
+                words.as_slice(),
+                ["cargo", "test"] | ["pytest"] | ["python3", "-m", "pytest"]
+            ) || words.starts_with(&["cargo", "test"]) && words.contains(&"--workspace")
+        }) {
+            "affected checks"
+        } else {
+            return Ok(());
+        };
+        Err(format!("batch writer Run values contradict {rule}"))
+    }
+
     /// Reject malformed run fields before admission or rendering.
     pub(super) fn check(&self) -> Result<(), String> {
         if [
@@ -57,7 +85,7 @@ impl RunValues {
         if self.trailers.iter().any(|trailer| !commit_trailer(trailer)) {
             return Err("invalid batch writer trailer: use commit trailer fields only".into());
         }
-        Ok(())
+        self.check_controls()
     }
 
     /// Render the run-specific instructions within the word budget.

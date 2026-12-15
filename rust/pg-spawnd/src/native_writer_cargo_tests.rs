@@ -176,3 +176,48 @@ fn a_resumed_run_gets_its_old_target_back_and_a_completed_run_removes_it() {
     resumed.end_cargo_target(true);
     assert!(!target.exists(), "a completed run removes it");
 }
+
+/// Gate planning uses the committed head even when the worktree contains other inputs.
+#[test]
+fn pre_review_lint_plan_uses_only_committed_paths() {
+    use pg_worker_core::{executable_test_support::write_executable, git_test_support};
+
+    let run = tempfile::tempdir().unwrap();
+    let (mut host, _, worktree) = fixture_host(&run);
+    let git = |args: &[&str]| {
+        let output = git_test_support::command(&worktree)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    let base_pin = host.base_pin();
+    git(&["update-ref", &base_pin, "HEAD"]);
+    fs::write(worktree.join("committed file.rs"), "// committed\n").unwrap();
+    git(&["add", "committed file.rs"]);
+    git(&["commit", "-qm", "writer change"]);
+
+    fs::create_dir(worktree.join("rust")).unwrap();
+    fs::create_dir(worktree.join("tools")).unwrap();
+    fs::create_dir(worktree.join("reviews")).unwrap();
+    for path in [
+        "rust/Cargo.toml",
+        "tools/ci_select.py",
+        "reviews/status.txt",
+    ] {
+        fs::write(worktree.join(path), "").unwrap();
+    }
+    let bin = run.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    write_executable(
+        bin.join("plangraph"),
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > lint-plan-args\n",
+    );
+    host.tool_path = format!("{}:{}", bin.display(), host.tool_path);
+    host.pre_review_lints().unwrap();
+
+    assert_eq!(
+        fs::read_to_string(worktree.join("lint-plan-args")).unwrap(),
+        format!("fast-checks\n--plan\n--base\n{base_pin}\n--files\ncommitted file.rs\n"),
+    );
+}

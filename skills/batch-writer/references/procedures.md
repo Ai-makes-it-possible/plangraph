@@ -1,5 +1,15 @@
 # Batch writer procedures
 
+## Merge writer
+
+Verify the assigned checkout and the ordered, full commit SHAs in the brief.
+Create one merge commit per head, in the listed order, with `git merge --no-ff --no-commit`
+on each named SHA followed by the required checks and commit. Resolve conflicts to preserve
+both behaviours and take the union of both sides of `.docs-map`. If preserving both
+behaviours needs an operator decision, report the head and the conflicting requirements.
+If a head is already an ancestor, report it as already merged. Never replace or rewrite it.
+Use the brief's trailers and record each resulting merge SHA in the run status.
+
 ## Writer-owned review
 
 8. Write the review prompt file: the item keys with their Done-when lines, the skipped

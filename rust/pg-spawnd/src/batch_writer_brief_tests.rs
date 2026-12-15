@@ -398,3 +398,29 @@ fn generated_batch_starts_with_items_before_writer_workflow() {
         );
     }
 }
+
+/// Reject contradictory Run instructions before the writer is assigned a turn.
+#[test]
+fn run_values_refuse_contradictory_commands() {
+    for (field, value, rule) in [
+        (
+            "review_cmd",
+            json!("REVIEW: orchestrator && fixture-review"),
+            "review ownership",
+        ),
+        (
+            "review_cmd",
+            json!("git reset --hard HEAD"),
+            "review command",
+        ),
+        (
+            "fast_checks",
+            json!(["cargo test --workspace"]),
+            "affected checks",
+        ),
+    ] {
+        let mut input = fixture();
+        input["run"][field] = value;
+        assert_rejected(input, &format!("batch writer Run values contradict {rule}"));
+    }
+}

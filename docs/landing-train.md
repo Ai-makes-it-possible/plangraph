@@ -453,13 +453,10 @@ whose files do not ship in a deployed unit or binary. When `PG_LANDING_HOSTS` or
 `PG_LAND_DEPLOY_HOSTS` is unset, host registry lookup falls back to the site config's
 `paths.hosts` (`~/.config/plangraph/hosts.json` by default).
 
-The tests workflow groups events by pull request and head. A completed full
-`ci-gate` records its result against the exact PR merge commit, and a subsequent
-label event reflects that result. Applying `ci-full` to an affected-only merge
-candidate makes it eligible for a full run. Native batch publication requests
-`land-part` when it opens its draft PR. Create the repository label before
-rolling out the publisher. The lane branch uses affected CI on opening, and the
-label preserves that selection when GitHub delivers the label event.
+The tests workflow reports affected checks on the pull request's `ci-gate`.
+The merge group receives a separate `ci-gate` for the full suite before GitHub
+lands it. A manual dispatch can also run the full suite. Native batch
+publication requests `land-part` when opening its draft PR.
 
 ### Train closing
 

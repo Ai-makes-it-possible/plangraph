@@ -1,1 +1,3 @@
 Start plan writers and review seats with pg-spawnd, using the existing route and host admission and carrying the full item roster and review head.
+
+`plangraph launch writer` and `plangraph launch seat` submit prepared plan-order parts to the spawner. The launch card carries the complete item roster. Native writer cards use their existing `base_ref` contract, and seats use a disposable checkout at the exact review head. The spawner chooses the implementation route or review seats and performs host admission. Deploy the updated CLI on the orchestration host, switch the plan-order callers to it, and retire the installed wrapper copies after the writer and merge-close readbacks pass.

@@ -5,6 +5,8 @@ description: Use when a brief assigns MERGE WRITER mode or a batch with Run valu
 
 # Batch writer
 
+**MERGE WRITER** on the brief's opening line selects [merge mode](references/procedures.md#merge-writer) when the brief authorizes merging the listed heads.
+
 Read the assigned specs and Run values before you act. Run values give NAME, WORKTREE, BASE, WRITER_FAMILY,
 STATUS_FILE, FAST_CHECKS, REVIEW_CMD (command and longest wait), ROUND_CAP (at most 8),
 seconds-fast checks and commit trailers. Run values take precedence.

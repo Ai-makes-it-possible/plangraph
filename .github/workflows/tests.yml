@@ -11,11 +11,8 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# The full suite runs exactly once, on the merge candidate into main: a train head (land/train-*) or a pull
-# request labelled ci-full at merge time, or a manual dispatch on a train ref. Every other event runs the affected selection
-# (tools/ci_select.py full_run_required): batch/* heads, parts (label land-part), lanes, the merge queue and the
-# push to main, which selects from the pushed-over sha to the pushed sha. Rust jobs then test only the changed
-# crates and the crates that depend on them (select output rust-packages; empty means the whole workspace).
+# Merge groups and manual dispatches run the full suite. Pull requests run affected
+# suites and gates. Pushes to main run the fast gates.
 # Draft lanes outside main can skip the suites using the existing non-test check context.
 # A base edit or a ready-for-review event evaluates normal gate and suite admission.
 # Title/body edits keep the base-pinned policy check under its own name and never share a full run's
@@ -223,7 +220,7 @@ jobs:
       - uses: ./.github/actions/setup-rust
       # Restore before either check can build into rust/target.
       - uses: actions/cache/restore@v4
-        if: ${{ github.event_name == 'pull_request' && needs.select.outputs.full == 'true' }}
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' }}
         with:
           path: |
             ~/.cargo/registry
@@ -1739,6 +1736,10 @@ jobs:
             exit 0
           fi
           cargo run --locked --quiet --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- land-train go-verify --evidence "$GO_EVIDENCE"
+      - name: Verify computed GO on an affected PR
+        if: ${{ success() && github.event_name == 'pull_request' && needs.select.outputs.full == 'false' }}
+        env: *go-evidence-env
+        run: *verify-go
       # Evidence for the landing mode tested-ff: the full run of a train pull request says which tree it
       # tested. `ci-full` is posted only when that tree is the head commit's tree (tools/ci_select.py ci-full);
       # it is evidence for the lander, never a required check: the step runs after the required checks and

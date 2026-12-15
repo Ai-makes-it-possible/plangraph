@@ -39,10 +39,25 @@ fn visit_jobs(workflow: &str, mut visit: impl FnMut(&str, &str)) {
     }
 }
 
-/// Check the full-tier selector's consumers apart from the separately tested aggregate gate.
+/// Pin full-tier consumers and keep the migration check on main-bound pull requests.
 pub(super) fn assert_selector_consumers(workflow: &str) {
     let mut actual = BTreeMap::new();
+    let mut main_pr_steps = BTreeMap::from([
+        ("early-policy/steps/actions/cache/restore@v4/if", false),
+        (
+            "early-policy/steps/Require MIGRATION on a keeper schema rise/if",
+            false,
+        ),
+    ]);
     visit_jobs(workflow, |path, text| {
+        if let Some(seen) = main_pr_steps.get_mut(path) {
+            assert_eq!(
+                text,
+                "${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' }}",
+                "{path}"
+            );
+            *seen = true;
+        }
         let count = text.matches("needs.select.outputs.full").count();
         if count != 0 && !path.starts_with("ci-gate/") {
             *actual.entry(path.to_owned()).or_default() += count;
@@ -50,8 +65,6 @@ pub(super) fn assert_selector_consumers(workflow: &str) {
     });
     let expected = BTreeMap::from([
         "helper/if",
-        "early-policy/steps/actions/cache/restore@v4/if",
-        "early-policy/steps/Require MIGRATION on a keeper schema rise/if",
         "pytest/strategy/matrix/include",
         "pytest/steps/Check nonempty selection/with/command",
         "pytest/steps/Fleet projection helper/with/shared",
@@ -67,6 +80,10 @@ pub(super) fn assert_selector_consumers(workflow: &str) {
         "rust-test/steps/Upload Rust timeout advisories/if",
     ].map(|path| (path.to_owned(), 1)));
     assert_eq!(actual, expected, "full-tier selector consumers");
+    assert!(
+        main_pr_steps.values().all(|seen| *seen),
+        "main-bound migration steps: {main_pr_steps:?}"
+    );
 }
 
 /// Require exactly one install from the shared hashed lockfile in each job that needs it.

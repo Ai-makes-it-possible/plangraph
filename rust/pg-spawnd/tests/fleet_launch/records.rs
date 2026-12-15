@@ -382,10 +382,7 @@ pub fn check_batch_prompt(launcher: &Launcher) {
     assert!(prompt.contains(&workflow), "{prompt}");
     let run = include_str!("../fixtures/batch-writer-run-values.txt")
         .replace(fixture_base, &base)
-        .replace(
-            "STATUS_FILE:",
-            &format!("TEST_AND_BUILD_HOST: {LOCAL}\nSTATUS_FILE:"),
-        );
+        .replace("$HOST", LOCAL);
     assert!(prompt.ends_with(&run), "{prompt}");
     let spec = s.json("state/launch/sessions/writer-0001.json");
     let id = spec["run_id"].as_str().unwrap();

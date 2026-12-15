@@ -28,10 +28,14 @@ pub(super) fn mark_process(record: &mut Value) {
     record["pid"] = json!(std::process::id());
     record.as_object_mut().unwrap().remove("pid_start");
     #[cfg(target_os = "linux")]
-    if let Some(ticks) =
-        pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), std::process::id())
-    {
-        record["pid_start"] = json!(ticks);
+    let start =
+        pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), std::process::id());
+    #[cfg(windows)]
+    let start = pg_worker_core::run::group_windows::creation_time(std::process::id());
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let start: Option<u64> = None;
+    if let Some(start) = start {
+        record["pid_start"] = json!(start);
     }
 }
 
@@ -270,7 +274,20 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
     resumed["status"] = json!("running");
     resumed["cargo_build"] = json!(placement);
     mark_process(&mut resumed);
+    copy_writer_artifacts(&request, &mut resumed);
     execute_request(&request, resumed)
+}
+
+/// Retain explicitly named writer artifacts even if disk admission or configuration fails.
+fn copy_writer_artifacts(request: &Value, record: &mut Value) {
+    if record["review_dir"].is_null() {
+        record["review_dir"] = request["card"]["review_dir"].clone();
+    }
+    for field in ["writer_status_path", "writer_slices_path", "herdr_pane_id"] {
+        if let Some(path) = request["card"][field].as_str() {
+            record[field] = json!(path);
+        }
+    }
 }
 
 /// Settle launch configuration and run the admitted writer's first turn.

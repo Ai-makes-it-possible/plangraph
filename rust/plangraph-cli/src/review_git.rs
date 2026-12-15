@@ -1,5 +1,5 @@
 //! Git freshness, writer-family trailer extraction, and per-file diff helpers for `plangraph review`.
-use crate::base_fresh::{check_ref, python_command};
+use crate::base_fresh::{check_ref_with_lag, python_command};
 use crate::review::ReviewArgs;
 use pg_worker_core::review_split::valid_diff_path;
 use pg_worker_core::run::record::RunRecord;

@@ -487,10 +487,9 @@ fn lifecycle(
         let open = (record["review"]["verdict"] == "REQUEST_CHANGES")
             .then(|| record["review"]["text"].as_str().unwrap_or("").to_owned());
         let launch = match open {
-            Some(text) => format!(
-                "{prompt}\nOpen findings of the last review on this worktree; evaluate them:\n{}\n",
-                prompt_text::quote("REVIEW", &prompt_text::review_findings(&text))
-            ),
+            Some(text) => {
+                timing::relaunch_findings(&prompt, record, &text, saved_session.is_none())
+            }
             None => match latest_push_failure(record) {
                 Some(failure) => {
                     format!("{prompt}\nUnresolved push failure on this worktree:\n{failure}\n")

@@ -72,7 +72,13 @@ fn without_a_psi_file_load_falls_back_to_one_new_writer_per_tick_and_says_so() {
     // With a PSI file the same load does not pace.
     policy.max_writers.insert("workstation".into(), 8);
     let mut facts = live_facts("workstation", 0, 86_000_000_000);
-    let b = capacity::apply(&mut facts, &mut policy, cpu(32, Some(100.0), true)).unwrap();
+    let b = capacity::apply(
+        &mut facts,
+        &mut policy,
+        cpu(32, Some(100.0), true),
+        capacity::Limits::default(),
+    )
+    .unwrap();
     assert_eq!((b.new_writers_allowed, b.load_paced), (8, false));
 }
 #[test]

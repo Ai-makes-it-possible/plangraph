@@ -439,7 +439,7 @@ impl Host {
             let previous_head = rebase["previous_head"].as_str()?;
             (saved["head"] == previous_head).then_some((previous_head, saved["text"].as_str()?))
         });
-        if let Some(result) = late_review::recover(&self.state, &pending, head)? {
+        if let Some(result) = late_review::recover_before(&self.state, &pending, head, deadline)? {
             return Ok(result);
         }
         self.reviews_started += 1;

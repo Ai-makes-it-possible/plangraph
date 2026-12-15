@@ -8,12 +8,12 @@ use crate::{
 use serde_json::Value;
 use std::{
     io::{Read, Write},
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 const USAGE: &str = "usage: pg-spawnd lane-admit --state PATH (JSON {prompt, card} on stdin)";
 /// The refusal reasons of the lane guard, as they open a refusal message.
-const REASONS: [&str; 5] = [
+const REASONS: [&str; 7] = [
     "duplicate_batch",
     "lane_unreadable",
     "lane_collision",
@@ -74,7 +74,7 @@ fn execute_with(
     }
     // The options no host state decides are refused before any run record is read.
     crate::native_writer_host::check_launch_card(&args["card"])?;
-    let admitted = admit(&PathBuf::from(state), &args)
+    let admitted = admit(Path::new(state), &args)
         .map_err(|error| error.into_error_data().message.into_owned())?;
     writeln!(out, "{}", admitted["card"]).map_err(|error| error.to_string())
 }
@@ -134,6 +134,11 @@ fn admit_with(
         .ok_or_else(|| parameter("prompt must be a string"))?;
     let extra = card_keys(card, inherited_item);
     let keys = launch_keys(prompt, &extra).map_err(parameter)?;
+    crate::launch_admission::check_items(prompt, &keys).map_err(lane_refusal)?;
+    if let Some(path) = card["review_dir"].as_str() {
+        crate::launch_admission::check_review_dir(state, Path::new(path), None)
+            .map_err(lane_refusal)?;
+    }
     crate::native_batch_admission::check(state, card, &keys)?;
     let repo = card["repo"].as_str().map(Path::new);
     let reason = card

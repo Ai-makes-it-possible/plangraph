@@ -166,8 +166,14 @@ read has a 15-second limit. After a failed read, the feeder uses a cached value
 for at most one facts window (300 seconds by default). Without a fresh value it
 refuses as `windows_ram_unreadable`. Dry runs can read the cache.
 
-Live hosts use free RAM above `ram_floor_bytes`, divided by `ram_per_run_bytes`,
-to measure `slots_by_ram`. The host also respects its configured writer limit.
+Live hosts admit by free RAM above `ram_floor_bytes`, divided by
+`ram_per_run_bytes` to measure `slots_by_ram`. The host profile's
+`writer_places` or `max_writers` caps the resulting writer limit, with the
+feeder's configured limit as the fallback. Low work disk or a build queue with
+at least one waiting writer per pool slot pauses new writers. Active builds
+consume pool slots. Only writers waiting for a build lease count toward the
+queue. The decision records the queue depth and limit, writer ceiling and the
+binding `no_writer_place` reason.
 CPU pressure above `cpu_pressure_max_percent` (50% by
 default) refuses new writers and reports the measured `some avg300` and the threshold.
 Facts files can supply `cpu_pressure_avg300`. Where the kernel has no
