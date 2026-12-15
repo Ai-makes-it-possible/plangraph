@@ -115,6 +115,7 @@ pub struct SlowKeeper<'a> {
     pub max_time_secs: u32,
 }
 pub(crate) const KEEPER_TIMEOUT: &str = "keeper request timed out";
+const KEEPER_CALL_SECONDS: u32 = 20;
 mod http;
 use http::http_response;
 pub use http::MERGE_INDEX_EXPIRED;
@@ -128,7 +129,7 @@ impl Transport for Keeper<'_> {
         body: Option<Value>,
         end: Option<Instant>,
     ) -> Result<Value, String> {
-        post(self.env, verb, body, 20, end)
+        post(self.env, verb, body, KEEPER_CALL_SECONDS, end)
     }
 }
 impl Transport for SlowKeeper<'_> {
@@ -214,6 +215,13 @@ pub(super) struct Adapters<'a, T> {
     pub state: PathBuf,
     pub host: String,
 }
+
+/// Bound an in-flight keeper call independently of the cutoff for starting batches.
+fn batch_call_deadline() -> Instant {
+    let cap = Instant::now() + Duration::from_secs(KEEPER_CALL_SECONDS.into());
+    deadlines().map_or(cap, |d| cap.min(d.hard))
+}
+
 impl<T: Transport> Launch for Adapters<'_, T> {
     fn time_left(&self) -> bool {
         check_work().is_ok()
@@ -221,7 +229,11 @@ impl<T: Transport> Launch for Adapters<'_, T> {
     fn claim(&mut self, key: &str) -> Result<u64, ClaimError> {
         let result = self
             .keeper
-            .call("claim?fmt=json", Some(json!({"key":key})))
+            .call_before(
+                "claim?fmt=json",
+                Some(json!({"key":key})),
+                Some(batch_call_deadline()),
+            )
             .map_err(|e| {
                 if let Some(code) = e.strip_prefix("item_refused:") {
                     ClaimError::Refused(code.into())
@@ -275,7 +287,9 @@ impl<T: Transport> Launch for Adapters<'_, T> {
         if files.is_empty() {
             return Ok(None);
         }
-        let snapshot = self.keeper.call("snapshot?fmt=json", None)?;
+        let snapshot =
+            self.keeper
+                .call_before("snapshot?fmt=json", None, Some(batch_call_deadline()))?;
         let now = chrono::Utc::now();
         let others = snapshot["items"]
             .as_array()
@@ -378,7 +392,9 @@ impl<T: Transport> Adapters<'_, T> {
         claims: &BTreeMap<String, u64>,
         spawner_ran: &mut bool,
     ) -> io::Result<Value> {
-        check_work().map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?;
+        if deadlines().is_some_and(|d| Instant::now() >= d.launch) {
+            return Err(io::Error::from(io::ErrorKind::TimedOut));
+        }
         let dir = tempfile::Builder::new()
             .prefix("launch-")
             .tempdir_in(&self.state)
@@ -402,7 +418,7 @@ impl<T: Transport> Adapters<'_, T> {
         .arg("--prompt-file")
         .arg(prompt_path)
         .args(["--wait", "0"]);
-        let window = deadlines().map(|d| (d.work, d.launch));
+        let window = deadlines().map(|d| (d.launch, d.launch));
         let receipt = capture_until(cmd.stdin(Stdio::null()), window, spawner_ran, true, |out| {
             receipts::parse_launch(&out.stdout, out.status.code())
         });

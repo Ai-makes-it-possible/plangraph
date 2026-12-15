@@ -338,3 +338,9 @@ rust/pg-spawnd/src/native_writer_cargo_tests.rs -> docs/operations/spawner-disk-
 rust/pg-spawnd/src/native_writer_host_seams.rs -> docs/operations/spawner-disk-admission.md
 rust/pg-spawnd/src/native_batch_steps_tests.rs -> docs/operations/spawner-disk-admission.md
 rust/pg-spawnd/src/native_batch_steps_lifecycle_tests.rs -> docs/operations/spawner-disk-admission.md
+rust/plangraph-cli/src/feeder/shadow.rs -> docs/writer-feeder.md
+rust/plangraph-cli/src/oversight/checks/feeder_shadow.rs -> docs/writer-feeder.md
+rust/plangraph-cli/src/feeder/runtime/tests.rs -> docs/writer-feeder.md
+rust/plangraph-cli/src/feeder/runtime/state.rs -> docs/writer-feeder.md
+rust/plangraph-cli/src/feeder/runtime/capacity_line.rs -> docs/writer-feeder.md
+rust/plangraph-cli/src/feeder/backlog.rs -> docs/writer-feeder.md

@@ -530,6 +530,8 @@ PRs. An accepted and green main-bound PR receives a merge question after
 both conditions have held for more than an hour. The period begins at the
 later of exact-head acceptance and the latest required check completion.
 The same observation feeds the `pr.ready` oversight check.
+Use `--format count` to emit the number of accepted heads still awaiting landing.
+The count excludes receipts that the supplied seat policy no longer accepts.
 
 Provide `--accept-dir DIR` and optionally `--single-seat LEGS` to compare the
 historical receipt with the current train seat policy. The oversight runner

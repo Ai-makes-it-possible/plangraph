@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "operational_sources.rs"]
-mod sources;
+pub(super) mod sources;
 
 pub(super) const TRAIN_AGE: &str = "landing.train-age";
 pub(super) const HAND_CUT: &str = "landing.train-provenance";

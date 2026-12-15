@@ -549,7 +549,17 @@ fn a_failed_launch_and_a_yielded_member_release_by_their_own_epochs() {
         "{row}"
     );
     let registry = registry.lock().unwrap();
-    assert_released_with_own_epochs(&registry, &["plangraph:ALPHA-1", "plangraph:ALPHA-2"]);
+    let first = "plangraph:ALPHA-1";
+    let yielded = "plangraph:ALPHA-2";
+    assert_eq!(
+        registry.releases,
+        [
+            (yielded.into(), 101),
+            (first.into(), 100),
+            (first.into(), registry.epochs[first])
+        ]
+    );
+    assert_ne!(registry.epochs[first], 100);
     assert!(registry.claimed.contains_key("plangraph:OTHER"));
 }
 

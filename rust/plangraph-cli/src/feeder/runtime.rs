@@ -1,10 +1,14 @@
 //! Thin I/O adapter. No selection logic belongs here; these calls can become activities.
 use super::adapters::{Adapters, Env, Keeper, Transport};
-use super::deadline::{check_work, Deadlines, DEADLINE};
+use super::deadline::{check_work, Deadlines};
 use super::{capacity, sources, *};
 use pg_worker_core::host_launch::feeder_off;
-use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use state::{append_event, exit_code, lock, raise_no_progress};
+use std::fs;
+
+mod capacity_line;
+use capacity_line::capacity_line;
+mod state;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -12,6 +16,8 @@ use std::time::{Duration, Instant};
 pub(super) struct Options {
     pub(super) dry: bool,
     pub(super) readback: bool,
+    pub(super) record_shadow: bool,
+    started: Option<Instant>,
     live: bool,
     policy: PathBuf,
     facts: PathBuf,
@@ -25,11 +31,14 @@ pub(super) struct Options {
     pub(super) cpu_count: fn() -> std::io::Result<usize>,
     pub(super) disk_usage: fn(&Path) -> std::io::Result<u64>,
     local_quota: sources::LocalQuota,
+    landing_backlog: fn(&Path, &Env, Option<usize>) -> backlog::Backlog,
 }
 fn options(home: &Path, args: &[String]) -> Result<Options, String> {
     let mut o = Options {
         dry: false,
         readback: false,
+        record_shadow: false,
+        started: None,
         live: false,
         policy: "deploy/feeder/policy.toml".into(),
         facts: home.join(".config/plangraph/feeder-facts.json"),
@@ -41,6 +50,7 @@ fn options(home: &Path, args: &[String]) -> Result<Options, String> {
         cpu_count: || std::thread::available_parallelism().map(std::num::NonZeroUsize::get),
         disk_usage: pg_worker_core::disk_runtime::disk_usage,
         local_quota: super::adapters::quota_snapshots,
+        landing_backlog: backlog::sample,
     };
     let mut once = false;
     let mut explicit_facts = false;
@@ -50,13 +60,14 @@ fn options(home: &Path, args: &[String]) -> Result<Options, String> {
             "--once" => once = true,
             "--dry-run" => o.dry = true,
             "--readback" => o.readback = true,
+            "--record-shadow" => o.record_shadow = true,
             "--live-facts" => o.live = true,
             "--policy" | "--facts" | "--house-rules" | "--repo" => {
                 let value = PathBuf::from(args.next().ok_or("option requires a path")?);
                 match arg.as_str() { "--policy" => o.policy=value, "--facts" => { o.facts=value; explicit_facts = true; },
                     "--house-rules" => o.rules=value, _ => o.repo=value }
             }
-            _ => return Err("usage: plangraph feed --once [--dry-run | --readback] [--live-facts | --facts PATH] [--policy PATH] [--house-rules PATH] [--repo PATH]".into()),
+            _ => return Err("usage: plangraph feed --once [--dry-run [--record-shadow] | --readback] [--live-facts | --facts PATH] [--policy PATH] [--house-rules PATH] [--repo PATH]".into()),
         }
     }
     if !once {
@@ -69,6 +80,9 @@ fn options(home: &Path, args: &[String]) -> Result<Options, String> {
         return Err("repo must be an absolute checkout path".into());
     }
     o.dry |= o.readback;
+    if o.record_shadow && (!o.dry || o.readback) {
+        return Err("--record-shadow requires --dry-run".into());
+    }
     Ok(o)
 }
 
@@ -81,10 +95,28 @@ pub(super) fn load_policy(path: &Path) -> Result<Policy, String> {
 fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Result<Value, String> {
     let off = feeder_off(home);
     let mut policy = load_policy(&o.policy)?;
+    if !(1..TICK_LAUNCH_SECS).contains(&policy.tick_budget_seconds) {
+        return Err("invalid tick_budget_seconds".into());
+    }
+    let _deadline = o.started.map(|start| {
+        Deadlines {
+            work: start + Duration::from_secs(policy.tick_budget_seconds),
+            launch: start + Duration::from_secs(TICK_LAUNCH_SECS),
+            hard: start + Duration::from_secs(TICK_DEADLINE_SECS),
+        }
+        .install()
+    });
     if !o.repo.is_absolute() {
         return Err("repo must be an absolute checkout path".into());
     }
     let local = sources::registry_policy(home, &mut policy)?;
+    let host = sources::host_override(env).or(local.as_deref());
+    if let Some(host) = host {
+        if sources::non_writer_host(home, host, &policy)? {
+            return Ok(json!({"decision":"excluded","reason":"non_writer_host",
+                             "host":host,"refusals":[]}));
+        }
+    }
     let keeper = Keeper { env };
     let ready = super::form::ready(&keeper)?;
     validate_ready(&ready)?;
@@ -110,40 +142,6 @@ fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Result<Value, 
     Ok(row)
 }
 
-/// The capacity line of a live decision: why this host admits or refuses. `load1` is null and
-/// `load_paced` false when the host reports no load; `writer_limit` is null for a host the
-/// policy does not list.
-fn capacity_line(
-    facts: &HostFacts,
-    free_ram_bytes: u64,
-    policy: &Policy,
-    measured: capacity::Measured,
-    budget: &capacity::Budget,
-) -> Value {
-    let cpu = measured.cpu;
-    let pressure_source = match (cpu.psi, facts.cpu_pressure_avg300) {
-        (false, _) => "load_fallback",
-        (true, Some(_)) => "psi",
-        (true, None) => "psi_unreadable",
-    };
-    json!({
-        "host":facts.host, "cpus":cpu.cpus, "load1":cpu.load1, "running_writers":facts.running_writers,
-        "free_ram_bytes":free_ram_bytes, "ram_floor_bytes":policy.ram_floor_bytes,
-        "wsl_free_ram_bytes":measured.wsl_free_ram_bytes,
-        "windows_free_ram_bytes":measured.windows.map(|windows| windows.free_bytes),
-        "windows_ram_source":measured.windows.map(|windows| windows.source),
-        "windows_ram_floor_bytes":measured.windows.map(|_| policy.windows_ram_floor_bytes),
-        "ram_per_writer_bytes":policy.ram_per_run_bytes,
-        "slots_by_ram":budget.slots_by_ram, "new_writers_allowed":budget.new_writers_allowed,
-        "load_paced":budget.load_paced, "writer_limit":budget.limit,
-        "cpu_pressure_avg300":facts.cpu_pressure_avg300,
-        "cpu_pressure_max_percent":policy.cpu_pressure_max_percent,
-        "cpu_pressure_source":pressure_source,
-        "free_disk_bytes":facts.free_disk_bytes,
-        "quota_remaining_percent":facts.quota_remaining_percent, "observed_at":facts.observed_at,
-    })
-}
-
 /// Everything after the keeper and run reads. `--live-facts` derives the writer limit from the
 /// RAM budget of a live sample; `--facts` keeps the limit the policy lists. Both refuse a host
 /// the policy does not list by name, in `admit`.
@@ -160,7 +158,6 @@ fn decide(
     running: &[Run],
     keeper: Option<&dyn Transport>,
 ) -> Result<Value, String> {
-    let eligible = pick(ready, running, &policy).is_some();
     let host = sources::host_override(env).or(local);
     let now = (o.clock)();
     let (sample, measured, windows_error) = if o.live {
@@ -190,14 +187,19 @@ fn decide(
         sources::FactsOutcome::Ready(facts) => (facts, None),
         sources::FactsOutcome::QuotaStale { reason, facts } => (facts, Some(reason)),
     };
-    let kill_switch_ignored = o.readback && facts.kill_switch;
-    if o.readback {
+    let kill_switch_ignored = o.dry && facts.kill_switch;
+    if o.dry {
         facts.kill_switch = false;
     }
     if let Some(keeper) = keeper {
         facts.fleet = attempts::read(keeper, &facts.host, &policy, now);
         check_work()?;
     }
+    let mut filtered = ready.clone();
+    let family_skips = attempts::skip_barren(&mut filtered, &facts.fleet);
+    let ready = &filtered;
+    let eligible = pick(ready, running, &policy).is_some();
+    let configured_cap = writer_limit(&facts.host, &policy);
     let measurement = if let Some(measured) = measured {
         let free_ram_bytes = facts.free_ram_bytes;
         let budget = capacity::apply(&mut facts, &mut policy, measured.cpu)?;
@@ -211,9 +213,11 @@ fn decide(
     } else {
         None
     };
-    let windows_error = windows_error.as_deref().filter(|_| o.readback);
+    let windows_error = windows_error
+        .as_deref()
+        .filter(|_| o.readback || measured.is_some_and(|sample| sample.windows.is_none()));
     let mut reasons = refusals_with_ram(&facts, &policy, stale_quota.as_deref(), windows_error);
-    if o.readback {
+    if o.readback || o.record_shadow {
         if let Some(keeper) = keeper {
             match keeper.call("whoami?fmt=json", None) {
                 Ok(principal) => {
@@ -228,6 +232,10 @@ fn decide(
         }
     }
     check_work()?;
+    let backlog = (o.landing_backlog)(&o.repo, env, policy.landing_backlog_max);
+    if let Some(reason) = &backlog.refusal {
+        reasons.push(reason.clone());
+    }
     let decorate = |mut row: Value| {
         if kill_switch_ignored {
             row["kill_switch_ignored"] = json!(true);
@@ -237,6 +245,17 @@ fn decide(
         }
         // Every tick row names its host so the decision log line stands alone.
         row["host"] = json!(facts.host);
+        row["limits"] = json!({
+            "configured_writer_cap": configured_cap,
+            "provider_quota_remaining_percent": facts.quota_remaining_percent,
+            "provider_quota_floor_percent": policy.quota_floor_percent,
+            "landing_backlog": backlog,
+        });
+        if !family_skips.is_empty() {
+            let mut skipped = row["skipped"].as_array().cloned().unwrap_or_default();
+            skipped.extend(family_skips);
+            row["skipped"] = json!(skipped);
+        }
         if o.live && !o.dry && !off {
             let ready = || {
                 let implementations = ready["items"].as_array().map_or(0, Vec::len);
@@ -282,63 +301,27 @@ fn decide(
     Ok(decorate(row))
 }
 
-#[cfg(unix)]
-fn lock(state: &Path) -> Result<File, String> {
-    use std::os::fd::AsRawFd;
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(state.join("feed.lock"))
-        .map_err(|_| "cannot open feeder lock")?;
-    // SAFETY: valid owned fd; flock is released when the File drops.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err("feeder_already_running".into());
-    }
-    Ok(file)
-}
-#[cfg(not(unix))]
-fn lock(_: &Path) -> Result<File, String> {
-    Err("feeder requires Unix locking".into())
-}
-
-fn append_event(state: &Path, row: &Value) -> std::io::Result<()> {
-    OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(state.join("events.jsonl"))?
-        .write_all(format!("{row}\n").as_bytes())
-}
-
-fn exit_code(row: &Value) -> i32 {
-    if row["error"] == true {
-        2
-    } else {
-        0
-    }
-}
-
-fn raise_no_progress(row: &mut Value) {
-    if row["error"] == true {
-        row["finding"] = json!("no_progress");
-    }
-}
-
 pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {
-    let start = Instant::now();
-    let _deadline = Deadlines {
-        work: start + Duration::from_secs(TICK_WORK_SECS),
-        launch: start + Duration::from_secs(TICK_LAUNCH_SECS),
-        hard: start + Duration::from_secs(TICK_DEADLINE_SECS),
+    if let [verb, path] = args {
+        if verb == "windows-ram-sample" {
+            return match super::windows_ram::publish_sample(Path::new(path)) {
+                Ok(()) => 0,
+                Err(error) => {
+                    eprintln!("windows-ram-sample: {error}");
+                    2
+                }
+            };
+        }
     }
-    .install();
-    let o = match options(home, args) {
+    let start = Instant::now();
+    let mut o = match options(home, args) {
         Ok(o) => o,
         Err(e) => {
             eprintln!("{e}");
             return 2;
         }
     };
+    o.started = Some(start);
     let state = home.join(".local/state/plangraph/feeder");
     let mut held_lock = None;
     let result = (|| {
@@ -348,21 +331,22 @@ pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {
         }
         decision(home, env, &o, &state)
     })();
+    let held_on_error = result.is_err() && feeder_off(home);
     let (mut row, code) = match result {
         Ok(row) => {
             let code = exit_code(&row);
             (row, code)
         }
-        Err(e) if feeder_off(home) => super::kill_switch::refusal(e),
+        Err(e) if !o.dry && held_on_error => super::kill_switch::refusal(e),
         Err(e) => {
-            let reasons = if check_work().is_err() {
-                &[DEADLINE][..]
+            let code = if o.dry && !o.record_shadow && held_on_error {
+                0
             } else {
-                &[]
+                2
             };
             (
-                json!({"decision":"refused","reason":e,"error":true,"refusals":reasons}),
-                2,
+                json!({"decision":"refused","reason":e,"error":true,"refusals":[e]}),
+                code,
             )
         }
     };
@@ -381,6 +365,18 @@ pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {
     }
     row["at"] = json!(chrono::Utc::now().to_rfc3339());
     row["dry_run"] = json!(o.dry);
+    if o.dry && held_on_error {
+        row["kill_switch_ignored"] = json!(true);
+    }
+    if o.record_shadow {
+        let result = fs::create_dir_all(&state)
+            .and_then(|()| shadow::record(&state.join("shadow.json"), (o.clock)(), &row));
+        if result.is_err() {
+            eprintln!("cannot record feeder shadow");
+            println!("{row}");
+            return 2;
+        }
+    }
     if !o.dry {
         let log = append_event(&state, &row);
         if log.is_err() {
@@ -398,99 +394,4 @@ mod deadline_tests;
 #[cfg(test)]
 mod live_tests;
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn error_flag_always_raises_no_progress_finding_even_for_routine_reasons() {
-        let mut row =
-            json!({"decision":"refused","reason":"ram","finding":"routine_refusal","error":true});
-        raise_no_progress(&mut row);
-        assert_eq!(row["finding"], "no_progress");
-        assert_eq!(exit_code(&row), 2);
-    }
-
-    #[test]
-    fn routine_admission_refusals_are_healthy_unit_exits() {
-        for reason in [
-            "max_writers",
-            "ram",
-            "disk",
-            "provider_quota",
-            "kill_switch",
-        ] {
-            assert_eq!(exit_code(&json!({"decision":"refused","reason":reason})), 0);
-        }
-        assert_eq!(
-            exit_code(&json!({"decision":"refused","reason":"keeper unavailable","error":true})),
-            2
-        );
-    }
-    #[test]
-    #[cfg(unix)]
-    fn lock_excludes_concurrent_ticks_then_reopens() {
-        const CHILD: &str = "PG_FEEDER_LOCK_TEST_CHILD";
-        const RAN: &str = "feeder lock checks ran";
-        if std::env::var_os(CHILD).is_some() {
-            let d = tempfile::tempdir().unwrap();
-            let first = lock(d.path()).unwrap();
-            assert!(lock(d.path()).is_err());
-            drop(first);
-            assert!(lock(d.path()).is_ok());
-            println!("{RAN}");
-            return;
-        }
-        // A child that another test forks while the lock file is open keeps its flock until it
-        // execs, so the reacquire check runs alone in a fresh single-threaded process of this
-        // test binary, where no other test can fork.
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "feeder::runtime::tests::lock_excludes_concurrent_ticks_then_reopens",
-                "--test-threads=1",
-                "--nocapture",
-            ])
-            .env(CHILD, "1")
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(out.status.success() && stdout.contains(RAN), "{stdout}");
-    }
-    #[test]
-    fn concurrent_events_remain_independent_json_lines() {
-        let d = tempfile::tempdir().unwrap();
-        std::thread::scope(|scope| {
-            for writer in 0..8 {
-                let path = d.path();
-                scope.spawn(move|| {
-                for n in 0..16 {append_event(path,&json!({"decision":"refused","writer":writer,"n":n,"reason":"x".repeat(2048)})).unwrap();}
-            });
-            }
-        });
-        let text = fs::read_to_string(d.path().join("events.jsonl")).unwrap();
-        let rows: Vec<Value> = text
-            .lines()
-            .map(|s| serde_json::from_str(s).unwrap())
-            .collect();
-        assert_eq!(rows.len(), 128);
-        let unique: std::collections::BTreeSet<_> = rows
-            .iter()
-            .map(|v| (v["writer"].as_u64().unwrap(), v["n"].as_u64().unwrap()))
-            .collect();
-        assert_eq!(unique.len(), 128);
-    }
-    #[test]
-    fn relative_repo_is_refused_before_any_read_or_claim() {
-        let d = tempfile::tempdir().unwrap();
-        let error = options(
-            d.path(),
-            &[
-                "--once".into(),
-                "--dry-run".into(),
-                "--repo".into(),
-                "relative".into(),
-            ],
-        )
-        .unwrap_err();
-        assert!(error.contains("absolute"));
-    }
-}
+mod tests;

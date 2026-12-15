@@ -11,6 +11,43 @@ use std::process::Command;
 
 const REVIEWS: &str = ".local/share/plangraph/handoffs/plan-order/reviews";
 
+/// The installed shadow path evaluates the hold without modifying writer state.
+#[test]
+fn dry_tick_records_would_spawn_under_the_hold() {
+    let feeder = Feeder::new("fixture-writer");
+    feeder.write(MARKER, "");
+    let args = [FIXED_FACTS, &["--dry-run", "--record-shadow"]].concat();
+    let (exit, row) = feeder.feed("", &args);
+    assert_eq!(exit, 0, "{row}");
+    assert_eq!(row["decision"], "would_spawn");
+    assert_eq!(row["host"], "fixture-writer");
+    assert_eq!(row["reason"], "eligible");
+    assert_eq!(row["kill_switch_ignored"], true);
+    assert!(row["item_key"].is_string());
+    let saved: Value =
+        serde_json::from_slice(&fs::read(feeder.at(STATE).join("shadow.json")).unwrap()).unwrap();
+    assert_eq!(saved[0]["batches"][0][0], row["item_key"]);
+    for file in ["claims", "releases", "spawns", REVIEWS] {
+        assert!(!feeder.at(file).exists(), "{file}");
+    }
+}
+
+/// A registered orchestration-only host exits before it needs Keeper or capacity.
+#[test]
+fn controller_role_excludes_the_host_before_probing() {
+    let feeder = Feeder::new("fixture-controller");
+    feeder.write(
+        ".config/plangraph/hosts.json",
+        r#"{"self":"fixture-controller","hosts":[{"id":"fixture-controller","roles":["orchestrate"]}]}"#,
+    );
+    fs::remove_file(feeder.at("ready.json")).unwrap();
+    let (exit, row) = feeder.feed("", &["--dry-run", "--live-facts"]);
+    assert_eq!(exit, 0, "{row}");
+    assert_eq!(row["reason"], "non_writer_host");
+    assert_eq!(row["refusals"], json!([]));
+    assert!(row["capacity"].is_null());
+}
+
 fn assert_policy_error_host(env_host: Option<&str>, registry: Option<&str>, expected: &str) {
     let home = tempfile::tempdir().unwrap();
     if let Some(registry) = registry {

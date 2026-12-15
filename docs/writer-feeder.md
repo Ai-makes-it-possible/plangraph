@@ -2,7 +2,7 @@
 
 `plangraph feed --once` fills available native Codex writer slots on the current
 host. Run the supplied `deploy/systemd/pg-feeder.service` and `.timer` every two
-minutes after configuring the host; these units are examples and are not installed
+minutes in dry-run mode after configuring the host; these units are examples and are not installed
 by the CLI. `KillMode=process` lets detached supervisors and writers outlive the
 oneshot tick. Launches disable cross-host overflow so admission and writer caps
 apply to the host that will execute them. The spawner can still queue/refuse if its
@@ -15,7 +15,8 @@ path so an older editable installation cannot silently change adapter contracts;
 additional caller module paths are preserved.
 
 `--dry-run` prints one JSON decision and never claims, spawns, writes a prompt,
-creates feeder state, or appends an event. Normal ticks append one JSON line to
+appends a live event. Manual dry runs without `--record-shadow` write no state.
+Live ticks append one JSON line to
 `~/.local/state/plangraph/feeder/events.jsonl`, including refusals and adapter
 errors. Decisions are `idle`, `refused`, `would_spawn`, `pending` or `spawned`.
 Each row lists admission refusals in check order in `refusals`. A tick that
@@ -28,9 +29,12 @@ Write sets use repository-relative paths. The feeder collapses redundant slash a
 Each batch consumes one slot and one run's RAM. The next batch avoids all files
 held by earlier batches in the tick. A dry run lists each batch, card and brief
 under `would_start`. A live tick lists accepted launches under `started`.
-Both lists report `slots` and the `stopped` reason. The feeder stops claiming
-and starting launches after 60 seconds from service entry. A launch already
-started can return a receipt through second 80. Compensation shares the time
+Both lists report `slots` and the `stopped` reason. The feeder stops starting new
+batches at `tick_budget_seconds` from service entry (60 seconds by default).
+An in-flight batch gets its bounded Keeper calls and can launch through second
+80. If a member drops, the feeder releases the whole batch and picks again
+without that member. A failed release stays held until the item's lease expires.
+Compensation shares the time
 through second 100 among held claims. If the launch receipt is unreadable and
 time remains in the launch window, the feeder uses `plangraph-spawn ps --local`
 to adopt a unique admission that names the status file reserved for that attempt. If the listing is
@@ -160,9 +164,9 @@ read has a 15-second limit. After a failed read, the feeder uses a cached value
 for at most one facts window (300 seconds by default). Without a fresh value it
 refuses as `windows_ram_unreadable`. Dry runs can read the cache.
 
-Live hosts admit by free RAM (D-5122). Free RAM above `ram_floor_bytes`, divided by
-`ram_per_run_bytes`, is `slots_by_ram`; the host's writer limit is its running writers
-plus `new_writers_allowed`. CPU pressure above `cpu_pressure_max_percent` (50% by
+Live hosts use free RAM above `ram_floor_bytes`, divided by `ram_per_run_bytes`,
+to measure `slots_by_ram`. The host also respects its configured writer limit.
+CPU pressure above `cpu_pressure_max_percent` (50% by
 default) refuses new writers and reports the measured `some avg300` and the threshold.
 Facts files can supply `cpu_pressure_avg300`. Where the kernel has no
 `/proc/pressure/cpu` file (only a missing file counts; an unreadable or malformed one
@@ -334,3 +338,46 @@ pace and implementation or unseated review work is ready, oversight reports
 the alert even on ticks with zero admitted runs.
 The feeder fills those places through its usual admission policy. A successful
 Codex quota probe can clear unscoped 429 bookings captured before that call.
+
+## Scheduled shadow decisions
+
+Install the shipped feeder service with its timer and remove any local service
+override that changes its command. The unit runs with `--dry-run --record-shadow`.
+A dry tick evaluates capacity and work with the kill switch bypassed and marks
+its decision with `kill_switch_ignored` while the hold is present. It never claims
+or launches work. Hosts whose registry entry has explicit roles without
+`implement` return `non_writer_host` before a capacity or Keeper read.
+
+The scheduled tick atomically retains a 30-minute history in
+`~/.local/state/plangraph/feeder/shadow.json`. Each sample records the batches,
+host, idle slot count, stop reason and refusal list. The
+`plangraph oversight run --check feeder.shadow` report emits a `FEEDER-SHADOW`
+line with matching batches, shadow-only batches, actual-only placements and idle
+slots. Run the check on each feeder host. The report covers the local spawner's
+recorded placements and names a coverage gap when recent shadow samples are absent.
+
+## Windows task samples
+
+Schedule the native Windows executable to run
+`plangraph feed windows-ram-sample PATH` every two minutes. Use a file on a
+Windows volume readable from WSL under the service account. Set
+`PLANGRAPH_WINDOWS_RAM_SAMPLE` in the service environment to the WSL path of
+that file. This makes the service read the Windows task sample directly. A
+missing, stale or future sample refuses writer admission.
+
+## Independent admission limits
+
+The configured per-host writer cap bounds live RAM and CPU-based slots. The
+capacity line reports the effective limit and the decision's `limits` object
+reports the configured cap, provider quota reading and floor, and landing backlog.
+
+Set `landing_backlog_max` to enforce a backlog bound. The feeder uses
+`plangraph land-train waiting --repo PATH --format count` under the tick's discovery
+budget. This is the existing exact-head landing projection, with the same
+acceptance records and forge observations. The count excludes heads whose
+acceptance has invalidated under the current seat policy. The feeder refuses
+when the count exceeds the configured maximum or the projection cannot be read.
+
+The feeder also skips a family after `barren_family_pause_runs` failed ended
+implement attempts across hosts, among its recent attempts in the last day.
+The skip names the family and observed failure count.

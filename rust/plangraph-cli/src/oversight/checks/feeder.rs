@@ -87,7 +87,14 @@ fn enabled(ctx: &Context<'_>) -> Result<bool, String> {
 /// Alarm when an enabled feeder stops emitting ticks for the configured period.
 fn silence(ctx: &Context<'_>, mut cursor: Cursor) -> Result<Observation, String> {
     let start = *cursor.watching_since.get_or_insert(ctx.now);
-    let last = cursor.last_event.unwrap_or(start);
+    let shadow_at = super::feeder_shadow::read(ctx.probe, ctx.home)?
+        .into_iter()
+        .flatten()
+        .map(|row| row.at)
+        .filter(|at| *at <= ctx.now)
+        .max();
+    let last_event = cursor.last_event.max(shadow_at);
+    let last = last_event.unwrap_or(start);
     let elapsed = ctx.now.saturating_sub(last);
     let signal = (elapsed >= ctx.check.limit.saturating_mul(ctx.check.period)).then(|| {
         let mut signal = Signal::new(
@@ -95,7 +102,7 @@ fn silence(ctx: &Context<'_>, mut cursor: Cursor) -> Result<Observation, String>
             Severity::Urgent,
             "enabled feeder has stopped logging ticks",
         );
-        signal.evidence = json!({"last_event": cursor.last_event, "observed_seconds": elapsed});
+        signal.evidence = json!({"last_event": last_event, "observed_seconds": elapsed});
         signal
     });
     result(signal.into_iter().collect(), cursor, true)

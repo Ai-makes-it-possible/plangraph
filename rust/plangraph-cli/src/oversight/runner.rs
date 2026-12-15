@@ -54,6 +54,7 @@ pub(super) struct RunReport {
     pub dropped: usize,
     elapsed_ms: u64,
     errors: BTreeMap<String, String>,
+    pub shadow: Option<Value>,
     #[serde(skip)]
     pub urgent: Vec<Finding>,
 }
@@ -132,6 +133,7 @@ pub(super) fn run_checks(
         dropped: 0,
         elapsed_ms: 0,
         errors: BTreeMap::new(),
+        shadow: None,
         urgent: Vec::new(),
     };
     let default_blind = Check::meta_blind();
@@ -149,6 +151,9 @@ pub(super) fn run_checks(
             let mut new_state = None;
             match result {
                 Some(Ok(observation)) => {
+                    if id == checks::feeder_shadow::ID {
+                        report.shadow = Some(observation.data.clone());
+                    }
                     let mut dropped = 0;
                     if observation.complete || !observation.signals.is_empty() {
                         let change = inbox.observe_with_coverage(

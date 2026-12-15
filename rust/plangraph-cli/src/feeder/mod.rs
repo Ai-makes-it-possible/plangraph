@@ -5,6 +5,7 @@ mod batch_admission;
 pub use batch_admission::run as admit_batch;
 mod attempts;
 pub use attempts::Fleet;
+mod backlog;
 mod capacity;
 mod deadline;
 mod form;
@@ -16,6 +17,7 @@ mod receipts;
 mod runtime;
 mod scope;
 mod selection;
+pub(crate) mod shadow;
 mod sources;
 mod specs;
 mod windows_ram;
@@ -74,10 +76,14 @@ pub struct Policy {
     pub cpu_pressure_max_percent: f64,
     pub facts_max_age_seconds: i64,
     pub estimate_tokens: u64,
+    /// How long a tick may start new batches after service entry.
+    pub tick_budget_seconds: u64,
     /// Related ready items one writer batch may hold; 1 keeps one item per run.
     pub batch_max_items: usize,
     pub barren_window_runs: usize,
     pub barren_pause_runs: usize,
+    pub barren_family_pause_runs: usize,
+    pub landing_backlog_max: Option<usize>,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -94,9 +100,12 @@ impl Default for Policy {
             cpu_pressure_max_percent: 50.0,
             facts_max_age_seconds: 300,
             estimate_tokens: 100_000,
+            tick_budget_seconds: TICK_WORK_SECS,
             batch_max_items: 6,
             barren_window_runs: 6,
             barren_pause_runs: 4,
+            barren_family_pause_runs: 3,
+            landing_backlog_max: None,
         }
     }
 }
@@ -216,6 +225,7 @@ fn refusals_with_ram(
         || !(1..=MAX_BATCH_ITEMS).contains(&p.batch_max_items)
         || !(1..=50).contains(&p.barren_window_runs)
         || !(1..=p.barren_window_runs).contains(&p.barren_pause_runs)
+        || !(1..=50).contains(&p.barren_family_pause_runs)
     {
         reasons.push("invalid_policy".into());
     }

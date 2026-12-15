@@ -18,6 +18,7 @@ mod disk_tests;
 mod feeder;
 #[cfg(test)]
 mod feeder_schedule_tests;
+pub(super) mod feeder_shadow;
 #[cfg(test)]
 mod feeder_tests;
 pub(super) mod friction;
@@ -47,6 +48,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     "feeder.refusal",
     "feeder.stuck",
     "feeder.silent",
+    feeder_shadow::ID,
     "hold.unowned",
     "timer.failed",
     "timer.late",
@@ -118,6 +120,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         ci_variables::ID => ci_variables::evaluate(),
         alpha::ID => alpha::evaluate(ctx),
         retirement::ID => retirement::evaluate(ctx),
+        feeder_shadow::ID => feeder_shadow::evaluate(ctx),
         "feeder.error" | "feeder.refusal" | "feeder.stuck" | "feeder.silent" | "hold.unowned" => {
             feeder::evaluate(ctx)
         }
