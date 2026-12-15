@@ -66,6 +66,9 @@ tests select that absolute interpreter in place with no PATH. The default-interp
 temporary Unix PATH containing only a symlink to the resolved interpreter.
 Replay helpers use `-I`; CLI tests clear the environment and use temporary HOME/state.
 The commit-message fixture tests drop every inherited `GIT_*` variable so they cannot act on the hook's own repository.
+Before Git invokes the copied commit-message hook, the fixture publishes it through the shared atomic writer
+and probes process startup with the bounded text-file-busy retry. A successful startup confirms that any
+write descriptor inherited by a concurrent fork has closed.
 The isolated-interpreter CLI regression supplies `-I` through a test-only Unix shim,
 never through production arguments. Import regressions explicitly seed sibling and
 `PYTHONPATH` modules. Echo fixtures use binary streams. Windows corpus substitution

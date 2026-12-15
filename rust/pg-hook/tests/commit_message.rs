@@ -22,7 +22,7 @@ fn repo() -> tempfile::TempDir {
     std::fs::create_dir(&tools).unwrap();
     let hooks = tools.join("hooks");
     std::fs::create_dir(&hooks).unwrap();
-    pg_worker_core::executable_test_support::write_executable(
+    pg_worker_core::executable_test_support::write_ready_executable(
         hooks.join("commit-msg"),
         std::fs::read(env!("CARGO_BIN_EXE_commit-msg")).unwrap(),
     );

@@ -3,6 +3,21 @@
 #[path = "executable_fixtures/copies.rs"]
 mod copies;
 
+/// Git starts the copied commit hook itself, so its fixture must complete the exec probe.
+#[test]
+fn git_commit_message_fixture_probes_the_hook_before_git_execs_it() {
+    let source = include_str!("../../pg-hook/tests/commit_message.rs");
+    let hook = source
+        .split_once("hooks.join(\"commit-msg\")")
+        .expect("commit-msg fixture destination")
+        .0;
+    assert!(
+        hook.trim_end()
+            .ends_with("executable_test_support::write_ready_executable("),
+        "the fixture must probe the executable before Git can run it"
+    );
+}
+
 #[test]
 fn executable_fixtures_use_the_shared_writer() {
     // Cargo runs integration tests in their crate directory. A shared build can
