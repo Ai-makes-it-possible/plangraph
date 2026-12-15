@@ -38,6 +38,13 @@ least 45 seconds apart. Stale base refusals show the refresh command
 
 ## Writer lifecycle
 
+The writer supervisor samples available filesystem bytes on the host at the
+worktree and any separately pinned Cargo mount. Before creating the worktree
+it samples the nearest existing ancestor. A disk-floor refusal records the
+limiting path and `available_bytes`. The start floor is 5 GiB and the live
+turn stop floor is 2 GiB. A turn that has already exited proceeds to result
+collection.
+
 The Rust worker fetches the pushed base into a per-run ref, refuses ancestry
 behind fetched origin/main, and creates a detached worktree in the
 run state directory under `runs/<run-id>/worktree`, outside the repository. It runs gpt-6.2-sol (lead writer leg, operator D-6397) at medium

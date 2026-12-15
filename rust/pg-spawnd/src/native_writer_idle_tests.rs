@@ -54,8 +54,8 @@ fn a_fix_turn_without_a_commit_is_resumed_not_reviewed_again() {
         fn refresh_base(&mut self) -> Result<String, String> {
             self.0.refresh_base()
         }
-        fn disk_gb(&mut self) -> Result<u64, String> {
-            self.0.disk_gb()
+        fn disk_free(&mut self) -> Result<crate::native_writer::DiskSample, String> {
+            self.0.disk_free()
         }
         fn execute(&mut self, session: Option<&str>, prompt: &str) -> Result<String, String> {
             self.0.execute(session, prompt)

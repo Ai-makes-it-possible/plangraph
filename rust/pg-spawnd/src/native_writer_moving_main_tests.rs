@@ -22,8 +22,8 @@ impl Driver for FastCheckFlow {
     fn refresh_base(&mut self) -> Result<String, String> {
         panic!("the fixture base does not move")
     }
-    fn disk_gb(&mut self) -> Result<u64, String> {
-        Ok(20)
+    fn disk_free(&mut self) -> Result<crate::native_writer::DiskSample, String> {
+        Ok(crate::native_writer::DiskSample::fixture(20))
     }
     fn execute(&mut self, session: Option<&str>, prompt: &str) -> Result<String, String> {
         let red = self.host.cwd.join("fixture-red");
@@ -144,8 +144,8 @@ impl Driver for MovingMain {
     fn prepare_review(&mut self, head: &str) -> Result<Option<native_writer::ReviewBase>, String> {
         self.host.prepare_review(head)
     }
-    fn disk_gb(&mut self) -> Result<u64, String> {
-        Ok(20)
+    fn disk_free(&mut self) -> Result<crate::native_writer::DiskSample, String> {
+        Ok(crate::native_writer::DiskSample::fixture(20))
     }
     fn execute(&mut self, session: Option<&str>, _: &str) -> Result<String, String> {
         if self.absorbed && session.is_some() {

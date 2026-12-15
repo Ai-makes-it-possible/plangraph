@@ -1,0 +1,1 @@
+- The native writer uses host filesystem counters for disk admission and records the limiting path and available byte count when it refuses or stops a turn.
