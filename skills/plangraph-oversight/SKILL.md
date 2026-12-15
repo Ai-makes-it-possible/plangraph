@@ -22,6 +22,10 @@ enforced.
 
 ## Every beat
 
+Read `plangraph oversight inbox --role overseer --hosts all --actionable`
+at the start of the beat. Link each finding to its fix item with
+`plangraph oversight ack ID --item KEY`.
+
 Measure each line from its source, never from memory or an earlier message. Report the
 number with its time. Then run the detection checks of `references/detection.md`: run endings by
 layer, writers told to commit again, flaky tests on unrelated heads, build capacity, review seats,

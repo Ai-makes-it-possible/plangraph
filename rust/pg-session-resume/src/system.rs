@@ -278,7 +278,8 @@ fn job_dir(home: &Path, rec: &Record) -> Option<PathBuf> {
 }
 
 /// `rollout-*-<thread>.jsonl` under ~/.codex/sessions/<year>/<month>/<day>/.
-fn codex_rollouts(home: &Path, thread: &str) -> Vec<PathBuf> {
+/// Resolve the local Codex rollout files for a session handle.
+pub fn codex_rollouts(home: &Path, thread: &str) -> Vec<PathBuf> {
     let list = |dir: &Path| -> Vec<PathBuf> {
         std::fs::read_dir(dir)
             .into_iter()

@@ -1,3 +1,5 @@
+expected_roles = ["orchestrator", "overseer"]
+
 # <host> names the runner, <check> names the evaluated check, and <normalized reason> groups events.
 [[check]]
 id = "feeder.error"
@@ -97,3 +99,196 @@ hosts = ["keeper"]
 dedup = "host.memory:<host>:<subject>"
 to = ["orchestrator", "overseer"]
 clear_after = 1
+
+[[check]]
+id = "feeder.refusal"
+signal = "non-routine feeder refusals"
+algorithm = "threshold"
+period = 120
+hosts = ["worker", "keeper"]
+dedup = "feeder.refusal:<host>:<reason>"
+to = ["orchestrator"]
+limit = 3
+
+[[check]]
+id = "feeder.stuck"
+signal = "routine feeder refusal with ready work and no running writer"
+algorithm = "absence"
+period = 600
+hosts = ["worker", "keeper"]
+dedup = "feeder.stuck:<host>:<reason>"
+to = ["orchestrator"]
+limit = 30
+
+[[check]]
+id = "feeder.silent"
+signal = "last feeder event on an enabled timer"
+algorithm = "absence"
+period = 120
+hosts = ["worker", "keeper"]
+dedup = "feeder.silent:<host>"
+to = ["orchestrator", "overseer"]
+limit = 3
+
+[[check]]
+id = "hold.unowned"
+signal = "age and ownership sidecar of a feeder or quota hold"
+algorithm = "threshold"
+period = 900
+hosts = ["worker", "keeper"]
+dedup = "hold.unowned:<marker>:<host>"
+to = ["overseer"]
+limit = 21600
+
+[[check]]
+id = "timer.failed"
+signal = "systemd Result, ExecMainStatus and ActiveState"
+algorithm = "threshold"
+period = 300
+hosts = ["all"]
+dedup = "timer.failed:<unit>:<host>"
+to = ["overseer"]
+urgent = 3
+
+[[check]]
+id = "timer.late"
+signal = "last trigger and enabled state of manifest timers"
+algorithm = "absence"
+period = 300
+hosts = ["all"]
+dedup = "timer.late:<unit>:<host>"
+to = ["overseer"]
+limit = 3
+
+[[check]]
+id = "timer.noisy"
+signal = "repeated normalized service journal warnings despite exit zero"
+algorithm = "rate"
+period = 600
+hosts = ["all"]
+dedup = "timer.noisy:<unit>:<normalized line hash>"
+to = ["overseer"]
+limit = 10
+
+[[check]]
+id = "units.failed"
+signal = "system and user failed units outside the accepted baseline"
+algorithm = "threshold"
+period = 300
+hosts = ["all"]
+dedup = "units.failed:<unit>:<host>"
+to = ["overseer"]
+
+[[check]]
+id = "disk.free"
+signal = "free bytes per configured mount"
+algorithm = "threshold"
+period = 300
+hosts = ["all"]
+dedup = "disk.free:<mount>:<host>"
+to = ["overseer", "orchestrator"]
+limit = 5000000000
+urgent = 2000000000
+
+[[check]]
+id = "disk.growth"
+signal = "free-space and configured-root size slope, crash dump size"
+algorithm = "rate"
+period = 600
+hosts = ["all"]
+dedup = "disk.growth:<mount>:<dir>:<host>"
+to = ["overseer"]
+limit = 24
+urgent = 6
+
+[[check]]
+id = "session.silent"
+signal = "transcript activity and an open session task"
+algorithm = "absence"
+period = 300
+hosts = ["keeper"]
+dedup = "session.silent:<session id>"
+to = ["overseer"]
+limit = 900
+urgent = 3600
+
+[[check]]
+id = "session.expected"
+signal = "expected role with a live and recently active session"
+algorithm = "absence"
+period = 300
+hosts = ["keeper"]
+dedup = "session.expected:<role>"
+to = ["overseer"]
+limit = 3600
+
+[[check]]
+id = "session.ctx"
+signal = "used context divided by the recorded model window, with a burn projection"
+algorithm = "threshold"
+period = 300
+hosts = ["keeper"]
+dedup = "session.ctx:<session id>"
+to = ["overseer"]
+limit = 85
+urgent = 95
+
+[[check]]
+id = "bus.unanswered"
+signal = "ask messages with no response by the addressed role"
+algorithm = "absence"
+period = 300
+hosts = ["keeper"]
+dedup = "bus.unanswered:<message id>"
+to = ["overseer"]
+limit = 600
+
+[[check]]
+id = "bus.spool"
+signal = "age of the oldest unsubmitted fleet-msg spool file"
+algorithm = "absence"
+period = 300
+hosts = ["all"]
+dedup = "bus.spool:<host>"
+to = ["overseer"]
+limit = 300
+
+[[check]]
+id = "ci.main-red"
+signal = "latest required jobs on the main tip"
+algorithm = "threshold"
+period = 300
+hosts = ["keeper"]
+dedup = "ci.main-red:<workflow>:<job>"
+to = ["orchestrator", "overseer"]
+limit = 900
+
+[[check]]
+id = "integration.unproven"
+signal = "candidate tip without green full-suite evidence at the exact head"
+algorithm = "threshold"
+period = 900
+hosts = ["keeper"]
+dedup = "integration.unproven:<branch>:<sha8>"
+to = ["orchestrator"]
+limit = 1800
+
+[[check]]
+id = "quota.runway"
+signal = "pool quota burn and time until reset"
+algorithm = "rate"
+period = 900
+hosts = ["keeper"]
+dedup = "quota.runway:<pool>"
+to = ["overseer", "orchestrator"]
+limit = 10800
+
+[[check]]
+id = "keeper.health"
+signal = "keeper health response, reachability and expected schema version"
+algorithm = "threshold"
+period = 120
+hosts = ["keeper"]
+dedup = "keeper.health:<host>:<kind>"
+to = ["overseer"]
+limit = 2

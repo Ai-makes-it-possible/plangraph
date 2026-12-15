@@ -31,6 +31,7 @@ impl Severity {
 #[derive(Clone, Debug)]
 pub(super) struct Signal {
     pub subject: String,
+    pub key: Option<String>,
     pub window_count: Option<u64>,
     pub severity: Severity,
     pub summary: String,
@@ -41,6 +42,7 @@ impl Signal {
     pub(super) fn new(subject: &str, severity: Severity, summary: &str) -> Self {
         Self {
             subject: subject.into(),
+            key: None,
             window_count: None,
             severity,
             summary: one_line(summary, 200),

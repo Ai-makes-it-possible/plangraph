@@ -79,6 +79,9 @@ rust/pg-spawnd/tests/session_watchdog_writer.rs -> docs/spawner-sessions.md
 rust/plangraph-cli/src/lessons/** -> CONTRIBUTING.md
 rust/plangraph-cli/src/site/** -> docs/site-config.md
 rust/plangraph-cli/src/oversight/** -> docs/host-tools.md
+rust/plangraph-cli/tests/oversight.rs -> docs/operations/oversight-inbox.md
+rust/plangraph-cli/tests/fixtures/oversight/** -> docs/operations/oversight-inbox.md
+deploy/systemd/pg-oversight.* -> docs/operations/oversight-inbox.md
 rust/plangraph-cli/src/ci_watch/open_heads.rs -> docs/host-tools.md
 rust/plangraph-cli/tests/oversight_ready.rs -> docs/host-tools.md
 rust/plangraph-cli/src/fast_check_queue.rs -> docs/host-tools.md

@@ -13,8 +13,11 @@ fn check(id: &str, probe: &FakeProbe, now: i64, prior: Value) -> Observation {
     let config = Config::parse(BUILTIN).unwrap();
     super::evaluate(&Context {
         check: config.check.iter().find(|row| row.id == id).unwrap(),
+        config: &config,
         probe,
         env: &Default::default(),
+        host: "fixture",
+        roles: &Default::default(),
         home: Path::new(HOME),
         prior,
         now,

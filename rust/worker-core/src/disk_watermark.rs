@@ -220,14 +220,7 @@ pub fn record_configured(
     report: &mut HygieneReport,
     room: impl Fn() -> bool,
 ) {
-    let builds = shared
-        .iter()
-        .flat_map(|root| crate::cargo_pool::existing_pool_slots(root));
-    let roots: Vec<_> = worktrees
-        .into_iter()
-        .chain(builds)
-        .chain(scratch.iter().cloned())
-        .collect();
+    let roots = configured_paths(worktrees, shared, scratch);
     let paths = roots.iter().map(PathBuf::as_path);
     match record_crossings(state, paths, &room, &report.kept) {
         Ok(events) => {
@@ -242,6 +235,23 @@ pub fn record_configured(
             .skipped
             .push(format!("disk watermark unavailable: {error}")),
     }
+}
+
+/// Select the directories sampled by disk hygiene and oversight.
+pub fn configured_paths(
+    worktrees: impl IntoIterator<Item = PathBuf>,
+    shared: &[PathBuf],
+    scratch: &[PathBuf],
+) -> Vec<PathBuf> {
+    worktrees
+        .into_iter()
+        .chain(
+            shared
+                .iter()
+                .flat_map(|root| crate::cargo_pool::existing_pool_slots(root)),
+        )
+        .chain(scratch.iter().cloned())
+        .collect()
 }
 
 impl HygieneReport {

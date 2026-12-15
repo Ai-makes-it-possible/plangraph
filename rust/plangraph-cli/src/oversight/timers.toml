@@ -1,0 +1,159 @@
+[[timer]]
+unit = "ctx-watchdog.timer"
+period = 300
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "flow-watchdog.timer"
+period = 300
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "host-ready.timer"
+period = 60
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "liveness-watchdog@.timer"
+period = 600
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "pg-ci-watch.timer"
+period = 300
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "pg-disk-hygiene.timer"
+period = 1800
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "pg-feeder.timer"
+period = 120
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "pg-host-link.timer"
+period = 60
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "pg-host-ssh-link@.timer"
+period = 60
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "pg-keeper-backup.timer"
+period = 86400
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "pg-lane-cleanup.timer"
+period = 86400
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "pg-live-probe.timer"
+period = 86400
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "pg-merge-close-continue.timer"
+period = 60
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "pg-merge-close.timer"
+period = 600
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "pg-oversight.timer"
+period = 60
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "pg-reconcile-merged.timer"
+period = 3600
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "pg-session-resume.timer"
+period = 60
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "pg-snapshot-pull.timer"
+period = 300
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "pg-throughput.timer"
+period = 3600
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "pg-worker-liveness.timer"
+period = 60
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "pg-worktree-sweep.timer"
+period = 86400
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "pg-wsl-cache-guard.timer"
+period = 180
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "plangraph-agents-view.timer"
+period = 300
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "plangraph-crit-path-stall.timer"
+period = 1800
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "plangraph-oversight-check.timer"
+period = 1800
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "plangraph-prod-checkout.timer"
+period = 300
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "plangraph-projector-reconcile.timer"
+period = 86400
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "plangraph-quota-alarms.timer"
+period = 900
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "plangraph-remote-probe.timer"
+period = 120
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "plangraph-render.timer"
+period = 300
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "plangraph-review-probe.timer"
+period = 900
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "plangraph-stall-watchdog.timer"
+period = 120
+checks = ["timer.failed", "timer.late"]

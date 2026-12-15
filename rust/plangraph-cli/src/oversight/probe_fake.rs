@@ -1,10 +1,11 @@
-use super::probe::{FileRead, Metadata, Probe};
+use super::probe::{CommandOutput, Disk, FileRead, Metadata, Probe};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Default)]
 pub(super) struct FakeProbe {
     pub files: BTreeMap<PathBuf, (Metadata, Vec<u8>)>,
+    pub commands: BTreeMap<String, (i32, String)>,
     pub reads_fail: bool,
 }
 
@@ -43,5 +44,35 @@ impl Probe for FakeProbe {
                 bytes: bytes[start as usize..].to_vec(),
             }
         }))
+    }
+
+    fn stat(&self, path: &Path) -> Result<Option<Metadata>, String> {
+        Ok(self.files.get(path).map(|(meta, _)| meta.clone()))
+    }
+
+    fn list_dir(&self, path: &Path) -> Result<Vec<PathBuf>, String> {
+        Ok(self
+            .files
+            .keys()
+            .filter(|file| file.parent() == Some(path))
+            .cloned()
+            .collect())
+    }
+
+    fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, String> {
+        let query = format!("{program} {}", args.join(" "));
+        let (code, stdout) = self.commands.get(&query).ok_or("command has no fixture")?;
+        Ok(CommandOutput {
+            code: Some(*code),
+            stdout: stdout.clone(),
+        })
+    }
+
+    fn statvfs(&self, _: &Path) -> Result<Disk, String> {
+        Err("disk has no fixture".into())
+    }
+
+    fn http_get(&self, _: &str, _: bool) -> Result<Vec<u8>, String> {
+        Err("HTTP request has no fixture".into())
     }
 }
