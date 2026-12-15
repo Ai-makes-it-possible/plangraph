@@ -143,15 +143,15 @@ impl Driver for Fake {
             std::thread::yield_now();
         }
     }
+    /// Keep the first capacity-wait record for each phase and track busy fast checks.
     fn save(&mut self, record: &Value) -> Result<(), String> {
-        if !record["capacity_wait"].is_null() {
-            if !self
+        if !record["capacity_wait"].is_null()
+            && !self
                 .parked
                 .iter()
                 .any(|prior| prior["capacity_wait"]["phase"] == record["capacity_wait"]["phase"])
-            {
-                self.parked.push(record.clone());
-            }
+        {
+            self.parked.push(record.clone());
         }
         if record["fast_checks"]["status"] == "busy" && record["ended"].is_null() {
             self.saved_busy.push(record["fast_checks"].clone());
