@@ -417,7 +417,8 @@ Native replay binds the part's counted review and passing writer-host checks to
 the exact head. The manifest retains the writer run ID alongside the review run ID.
 
 Apply ticks bring published alpha up to main before the CI decision for the
-next train. See [main catch-up on landing ticks](landing-train/ALPHA-GATHERS-EVERY-WRITER-HEAD-BY-CODE.md#main-catch-up-on-landing-ticks).
+next train. Catch-up checks patch equivalence on each conflicted path and
+preserves unrelated main changes. See [main catch-up on landing ticks](landing-train/ALPHA-GATHERS-EVERY-WRITER-HEAD-BY-CODE.md#main-catch-up-on-landing-ticks).
 
 The tick checks main and closes a selection when three uncovered parts are ready
 or the oldest has waited an hour. It also combines multiple open trains even

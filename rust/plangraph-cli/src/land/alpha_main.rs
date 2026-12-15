@@ -2,32 +2,61 @@
 use super::git;
 use std::path::Path;
 
-/// Require one patch-equivalent main commit and no extra net change from merge wrappers.
-pub(super) fn equivalent(repo: &Path, alpha: &str, main: &str) -> Result<bool, String> {
+/// Prove that main's entire change to each conflicted path is already present in alpha's history.
+pub(super) fn equivalent(
+    repo: &Path,
+    alpha: &str,
+    main: &str,
+    conflicts: &[String],
+) -> Result<bool, String> {
     let cherry = git::out(repo, &["cherry", alpha, main])?;
-    let Some(commit) = cherry
-        .strip_prefix("- ")
-        .filter(|text| !text.contains('\n'))
-    else {
+    let patches: Vec<_> = cherry
+        .lines()
+        .filter_map(|line| line.strip_prefix("- "))
+        .collect();
+    if patches.is_empty() || conflicts.is_empty() {
         return Ok(false);
-    };
-    let fork = git::out(repo, &["merge-base", alpha, main])?;
-    let parent = format!("{commit}^");
-    let delta = |from, to| {
-        git::bytes(
-            repo,
-            &[
-                "diff",
-                "--raw",
-                "--no-renames",
-                "--abbrev=40",
-                "-z",
-                from,
-                to,
-            ],
-        )
-    };
-    Ok(delta(&parent, commit)? == delta(&fork, main)?)
+    }
+    let fork = git::out(repo, &["merge-base", "--all", alpha, main])?;
+    if fork.contains('\n') {
+        return Ok(false);
+    }
+    for path in conflicts {
+        let main_change = path_delta(repo, &fork, main, path)?;
+        if main_change.is_empty() {
+            return Ok(false);
+        }
+        let mut proven = false;
+        for commit in &patches {
+            if path_delta(repo, &format!("{commit}^"), commit, path)? == main_change {
+                proven = true;
+                break;
+            }
+        }
+        if !proven {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Compare blob IDs and modes for a literal path, including deletions and type changes.
+fn path_delta(repo: &Path, from: &str, to: &str, path: &str) -> Result<Vec<u8>, String> {
+    git::bytes(
+        repo,
+        &[
+            "--literal-pathspecs",
+            "diff",
+            "--raw",
+            "--no-renames",
+            "--no-abbrev",
+            "-z",
+            from,
+            to,
+            "--",
+            path,
+        ],
+    )
 }
 
 /// Retain alpha's side of each conflict made redundant by the patch already in its history.
@@ -35,10 +64,13 @@ pub(super) fn retain_alpha(repo: &Path, conflicts: &[String]) -> Result<(), Stri
     for path in conflicts {
         let ours = format!(":2:{path}");
         if git::out(repo, &["rev-parse", "--verify", &ours]).is_ok() {
-            git::out(repo, &["checkout", "--ours", "--", path])?;
-            git::out(repo, &["add", "--", path])?;
+            git::out(
+                repo,
+                &["--literal-pathspecs", "checkout", "--ours", "--", path],
+            )?;
+            git::out(repo, &["--literal-pathspecs", "add", "--", path])?;
         } else {
-            git::out(repo, &["rm", "--", path])?;
+            git::out(repo, &["--literal-pathspecs", "rm", "--", path])?;
         }
     }
     Ok(())

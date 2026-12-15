@@ -55,12 +55,43 @@ fn alpha_keeps_both_writer_heads_and_retains_conflicts_in_the_outbox() {
 /// The main update lands on alpha even when its patch was cherry-picked and extended there.
 #[test]
 fn alpha_main_sync_keeps_the_extended_cherry_pick() {
+    let (origin, main, result) = sync_cherry_pick(None);
+    assert_eq!(result.state, "integrated", "{:?}", result.conflicts);
+    assert!(super::git::is_ancestor(origin.path(), &main, &result.alpha).unwrap());
+    assert_eq!(g(origin.path(), &["show", "alpha:fixture"]), "extended fix");
+    assert_eq!(g(origin.path(), &["rev-parse", "alpha"]), result.alpha);
+}
+
+/// An unrelated landing does not invalidate proof for the conflicting path.
+#[test]
+fn alpha_main_sync_preserves_an_unrelated_main_landing() {
+    let (origin, main, result) = sync_cherry_pick(Some("independent"));
+    assert_eq!(result.state, "integrated", "{:?}", result.conflicts);
+    assert!(super::git::is_ancestor(origin.path(), &main, &result.alpha).unwrap());
+    assert_eq!(g(origin.path(), &["show", "alpha:fixture"]), "extended fix");
+    assert_eq!(
+        g(origin.path(), &["show", "alpha:independent"]),
+        "main addition"
+    );
+}
+
+/// A later change to the conflicted path invalidates the cherry-pick proof.
+#[test]
+fn alpha_main_sync_reports_a_later_conflicting_change() {
+    let (origin, main, result) = sync_cherry_pick(Some("fixture"));
+    assert_eq!(result.state, "conflict");
+    assert_eq!(result.conflicts, ["fixture"]);
+    assert!(!super::git::is_ancestor(origin.path(), &main, &result.alpha).unwrap());
+    assert_eq!(g(origin.path(), &["rev-parse", "alpha"]), result.before);
+}
+
+/// Publish a cherry-pick and an optional subsequent landing, then run catch-up.
+fn sync_cherry_pick(extra: Option<&str>) -> (tempfile::TempDir, String, super::alpha::Intake) {
     let temp = tempfile::tempdir().unwrap();
-    let origin = temp.path().join("origin");
+    let origin = tempfile::tempdir().unwrap();
     let local = temp.path().join("checkout");
-    std::fs::create_dir(&origin).unwrap();
     std::fs::create_dir(&local).unwrap();
-    g(&origin, &["init", "-q", "--bare"]);
+    g(origin.path(), &["init", "-q", "--bare"]);
     let repo = local.as_path();
     g(repo, &["init", "-q", "-b", "main"]);
     let commit = |content: &str, title: &str| {
@@ -75,15 +106,22 @@ fn alpha_main_sync_keeps_the_extended_cherry_pick() {
     commit("extended fix\n", "extend hotfix");
     g(repo, &["checkout", "-q", "main"]);
     g(repo, &["cherry-pick", "-x", &patch]);
+    assert_ne!(g(repo, &["rev-parse", "HEAD"]), patch);
+    if let Some(path) = extra {
+        std::fs::write(repo.join(path), "main addition\n").unwrap();
+        g(repo, &["add", "--", path]);
+        g(repo, &["commit", "-qm", "subsequent landing"]);
+    }
     let main = g(repo, &["rev-parse", "HEAD"]);
-    assert_ne!(main, patch);
     assert!(super::git::is_ancestor(repo, &base, &main).unwrap());
-    g(repo, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    g(
+        repo,
+        &["remote", "add", "origin", origin.path().to_str().unwrap()],
+    );
     g(repo, &["push", "origin", "main", "alpha"]);
     let result = super::alpha::sync_main(repo).unwrap().unwrap();
-    assert_eq!(result.state, "integrated", "{:?}", result.conflicts);
-    assert!(super::git::is_ancestor(repo, &main, &result.alpha).unwrap());
-    assert_eq!(g(&origin, &["show", "alpha:fixture"]), "extended fix");
-    assert_eq!(g(&origin, &["rev-parse", "alpha"]), result.alpha);
-    assert!(super::alpha::sync_main(repo).unwrap().is_none());
+    if result.state == "integrated" {
+        assert!(super::alpha::sync_main(repo).unwrap().is_none());
+    }
+    (origin, main, result)
 }

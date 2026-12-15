@@ -76,7 +76,7 @@ fn integrate_from(repo: &Path, rev: &str, sync_from: Option<&str>) -> Result<Int
             &chrono::Utc::now().to_rfc3339(),
             |dir, conflicts| {
                 if sync_from.is_some()
-                    && super::alpha_main::equivalent(dir, &row.before, &row.writer)?
+                    && super::alpha_main::equivalent(dir, &row.before, &row.writer, conflicts)?
                 {
                     super::alpha_main::retain_alpha(dir, conflicts)?;
                     Ok(true)
