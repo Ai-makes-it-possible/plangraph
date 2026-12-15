@@ -52,6 +52,63 @@ fn alpha_keeps_both_writer_heads_and_retains_conflicts_in_the_outbox() {
     );
 }
 
+/// Writer intake publishes from the remote alpha tip while preserving a divergent local ref.
+#[test]
+fn alpha_intake_publishes_with_a_divergent_local_alpha() {
+    let remote = tempfile::tempdir().unwrap();
+    // Keep post-publication verification from interpreting the local remote as a forge slug.
+    let origin = remote.path().join("origin fixture.git");
+    let checkout = tempfile::tempdir().unwrap();
+    let repo = checkout.path();
+    g(
+        remote.path(),
+        &["init", "-q", "--bare", origin.to_str().unwrap()],
+    );
+    g(repo, &["init", "-q", "-b", "main"]);
+    g(repo, &["commit", "--allow-empty", "-qm", "base"]);
+    let base = g(repo, &["rev-parse", "HEAD"]);
+    g(repo, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    g(repo, &["checkout", "-qb", "alpha"]);
+    g(repo, &["commit", "--allow-empty", "-qm", "published alpha"]);
+    let published = g(repo, &["rev-parse", "HEAD"]);
+    g(repo, &["push", "origin", "main", "alpha"]);
+
+    g(repo, &["checkout", "-qb", "local-alpha", &base]);
+    g(
+        repo,
+        &["commit", "--allow-empty", "-qm", "local-only alpha"],
+    );
+    let local = g(repo, &["rev-parse", "HEAD"]);
+    g(repo, &["update-ref", "refs/heads/alpha", &local]);
+    g(repo, &["checkout", "-qb", "writer", &base]);
+    std::fs::write(repo.join("writer.txt"), "completed writer\n").unwrap();
+    g(repo, &["add", "writer.txt"]);
+    g(repo, &["commit", "-qm", "writer"]);
+    let writer = g(repo, &["rev-parse", "HEAD"]);
+
+    let args = [
+        "alpha",
+        "--repo",
+        repo.to_str().unwrap(),
+        "--head",
+        &writer,
+        "--publish",
+        "yes",
+    ]
+    .map(str::to_owned);
+    let output = run_inner(repo, &args, &|| panic!("fixture needs no Python")).unwrap();
+    let row: serde_json::Value = serde_json::from_str(&output[0]).unwrap();
+    assert_eq!(row["before"], published);
+    assert_eq!(row["publication_error"], "invalid origin repository");
+    let result = g(&origin, &["rev-parse", "alpha"]);
+    assert_eq!(row["alpha"], result);
+    assert!(super::git::is_ancestor(&origin, &published, &result).unwrap());
+    assert!(super::git::is_ancestor(&origin, &writer, &result).unwrap());
+    let outbox = format!("refs/plangraph/alpha-outbox/{writer}");
+    assert!(super::git::out(repo, &["rev-parse", "--verify", &outbox]).is_err());
+    assert_eq!(g(repo, &["rev-parse", "alpha"]), local);
+}
+
 /// The main update lands on alpha even when its patch was cherry-picked and extended there.
 #[test]
 fn alpha_main_sync_keeps_the_extended_cherry_pick() {

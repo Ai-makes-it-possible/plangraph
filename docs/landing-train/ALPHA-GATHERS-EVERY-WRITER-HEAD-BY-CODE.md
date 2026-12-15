@@ -9,6 +9,11 @@ sides. Other conflicts leave alpha in place and record the two heads and paths
 under `plangraph/alpha` in the Git common directory. Omit `--publish yes` to
 integrate locally. Publication uses Git's regular push hooks.
 
+Published writer intake fetches the remote alpha under the intake lock. A
+local alpha can carry pending heads forward when it contains the published
+tip. On divergence, intake starts from the published tip and pushes the
+exact merged commit. The writer's outbox pin is released after the push.
+
 The affected verification runs after the merge, outside the intake lock. A green
 head that contains main can advance `alpha-good`. Writers with an implicit base
 start from the fetched `origin/alpha` tip. A card that pins outside the alpha line records
