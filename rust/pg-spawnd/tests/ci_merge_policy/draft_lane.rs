@@ -75,7 +75,7 @@ fn draft_lane_test_proof_depends_on_base_and_ready_state() {
     );
     assert_eq!(
         field(step("name", "Commit trailers"), "if"),
-        expr(&format!("always() && (github.event_name == 'pull_request' || github.event_name == 'push') && ({policy_or_suites})"))
+        expr(&format!("always() && (github.event_name == 'pull_request' || github.event_name == 'push') && needs.select.result == 'skipped' && ({METADATA})"))
     );
     assert_eq!(
         field(step("name", "Draft lane without test proof"), "if"),

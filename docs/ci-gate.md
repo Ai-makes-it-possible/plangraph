@@ -25,7 +25,7 @@ Cargo tracks changes in local dependencies, including retirement rules in
 worker-core. The command runs the test-source guard, language and retirement
 policy, and Class-Search validation for the supplied range.
 
-The `select` job (`tools/ci_select.py`) maps changed paths to the suites `pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike` and `browser`; `scrub`, `file-size`, `new-code-lang` and `changelog-docs` run on every selected change. `rust` also starts the native Windows job. Unknown paths, or a change under `.github/`, `requirements-ci.txt`, or `tools/ci_select.py`, run every suite; a docs-only change runs only those four fast jobs and `ci-gate`, except a Rust input under `docs/` (`RUST_INPUTS`, for example `docs/flow-watchdog.md`), which also selects `rust`. A change only under `.github/workflows/` selects `pytest` and `rust`. The selector's condition controls whether a draft shortcut or a title or body edit skips those jobs.
+The `select` job (`tools/ci_select.py`) maps changed paths to the suites `pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike` and `browser`; `scrub`, `file-size`, `new-code-lang` and `changelog-docs` run on every selected change. `rust` also starts the native Windows job. Unknown paths, or a change under `.github/`, `requirements-ci.txt`, or `tools/ci_select.py`, run every suite; a docs-only change runs only those four fast jobs, `early-policy`, and `ci-gate`, except a Rust input under `docs/` (`RUST_INPUTS`, for example `docs/flow-watchdog.md`), which also selects `rust`. A change only under `.github/workflows/` selects `pytest` and `rust`. The selector's condition controls whether a draft shortcut or a title or body edit skips those jobs.
 
 For a same-repository pull request targeting the default branch, `select` first tries to reuse a verified `workflow_dispatch` full run on the exact head and workflow blob (D-7162; it records the run, attempt and blob for `ci-gate`). When that proof is missing or stale, the pull request runs the full suite itself. A manual dispatch is that full run. Outside this reuse scope the full suite runs exactly once, on the merge candidate into `main` (`full_run_required`): a `land/train-*` head or a pull request labelled `ci-full` at merge time (not a `land-part` part), both targeting `main`. Every other event runs the affected selection of its own diff: `batch/*` heads, parts, lanes, the merge queue, and the push to `main`, which selects from `github.event.before` to `github.sha`. The Python jobs then run `tools/affected_tests.py --base <select base>`; the Rust Linux job runs clippy and `cargo test` only for the select output `rust-packages` (changed crates plus the crates that depend on them, from `tools/preflight.py` `rust_commands`), and the Windows job only the listed crates among `pg-spawnd` and `pg-worker-core`. An empty list, on a full run or when a Rust input outside `rust/` changed, tests the whole workspace. `land` accepts a green `workflow_dispatch` full run on the exact head in place of the pull request run's jobs, and records the dispatch's rerun attempts like a pull request run's.
 
@@ -38,6 +38,16 @@ The `ci-gate` job fails if any selected suite failed, was skipped, or was cancel
 A non-doc change satisfies the changelog check with a new or edited direct-child `changelog.d/<ITEM-KEY>.md` fragment that adds an entry line against the merge-base (excluding README.md). Ordinary PRs must not edit `CHANGELOG.md`, even for docs-only changes or with a skip trailer. `tools/changelog_fold.py` folds fragments in a release commit recognized by a nonempty `Release: <version or description>` trailer in its final trailer paragraph. CI and the Rust writer gate check each commit, including merge-resolution edits.
 
 Branch protection on `main` requires only the `ci-gate` check — no review requirement, admins not enforced. Rollback: delete the protection.
+
+## Early policy job
+
+`early-policy` needs only `select` and runs beside the suites. It reads the
+commit-trailer checker from the base revision on pull requests and pushes.
+On a full pull-request run it also checks for the required `MIGRATION` line
+using the default-branch Cargo dependency cache. `ci-gate` requires the
+job to succeed, and `land-train go-verify` requires it in the full-run evidence.
+Title and description edits still run the base-pinned checker in the
+`ci-pr-description` check because those edits skip suite selection.
 
 A `Commit trailers` step (`tools/ci_commit_gate.py`) checks each PR commit for a non-Claude `Writer:` trailer — the Writer may name a Claude model only as `claude-<model> <run|session|uuid id> [(note)]` (shape-only check; `claude-<model>` and the run-hex id are lowercase only, a uuid may be any case; the optional note is one parenthesised span that may not contain `)` (so no nested parens), a newline, or a second `Writer:` marker in any case) — and a `Test-Removal:` trailer when tests are removed. Exempt shas are listed in `tools/ci_commit_exempt.txt`.
 
@@ -204,6 +214,7 @@ Audit of what a full run executes (no job was merged or re-wired; that needs a r
 | `scrub` | Public scrub: no private names or secrets | scrub tool | none |
 | `file-size` | File size limit (1,000 lines) | `tools/check_file_size.py` | none |
 | `new-code-lang` | New code is Rust | `tools/check_new_code_lang.py` | none |
+| `early-policy` | early-policy | Base-pinned trailer checker and full-PR migration check | none |
 | `changelog-docs` | Changelog fragment and docs | `tools/check_changelog_docs.py`, commit gate | none |
 | `pytest` | Python tests, general (shard N of M) | General Python tests across four full-run shards. Browser and keeper storage tests have separate jobs. | none |
 | `pytest-postgres` | Python tests, Postgres keeper: contract and storage (shard N of M) | Keeper contracts and storage tests, including `test_keeper_pg_*`, `test_projector_ddl` and `test_worker_claim`, on PostgreSQL. | none |

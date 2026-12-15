@@ -50,8 +50,8 @@ pub(super) fn assert_selector_consumers(workflow: &str) {
     });
     let expected = BTreeMap::from([
         "helper/if",
-        "new-code-lang/steps/actions/cache/restore@v4/if",
-        "new-code-lang/steps/Require MIGRATION on a keeper schema rise/if",
+        "early-policy/steps/actions/cache/restore@v4/if",
+        "early-policy/steps/Require MIGRATION on a keeper schema rise/if",
         "pytest/strategy/matrix/include",
         "pytest/steps/Check nonempty selection/with/command",
         "pytest/steps/Fleet projection helper/with/shared",
