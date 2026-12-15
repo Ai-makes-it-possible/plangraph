@@ -185,7 +185,7 @@ fn verify_disposable(row: &WorkCopy, roots: &[PathBuf]) -> io::Result<()> {
     Ok(())
 }
 
-/// Require the source repository to retain every clone ref through origin or local alpha.
+/// Require the source repository to retain every clone ref under a branch, tag or origin.
 fn source_retains_refs(repo: &Path, clone: &Path, base: &str) -> io::Result<bool> {
     let tips = git(
         clone,
@@ -196,25 +196,12 @@ fn source_retains_refs(repo: &Path, clone: &Path, base: &str) -> io::Result<bool
             "HEAD",
             "--branches",
             "--tags",
+            "--branches",
+            "--tags",
         ],
     )
     .map_err(io::Error::other)?;
-    let alpha = git(
-        repo,
-        &[
-            "for-each-ref",
-            "--format=%(refname) %(objectname)",
-            "refs/heads/alpha",
-        ],
-    )
-    .map_err(io::Error::other)?;
-    let mut revisions = format!("{tips}\n^{base}\n");
-    if let Some(head) = alpha
-        .lines()
-        .find_map(|line| line.strip_prefix("refs/heads/alpha "))
-    {
-        revisions.push_str(&format!("^{head}\n"));
-    }
+    let revisions = format!("{tips}\n^{base}\n");
     // An object absent from the source also fails the publication check.
     Ok(git_stdin(
         repo,

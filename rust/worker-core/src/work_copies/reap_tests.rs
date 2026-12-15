@@ -111,3 +111,58 @@ fn a_placement_skips_hot_drives_in_order_and_refuses_an_all_hot_host() {
     assert!(select(15).unwrap().unwrap().0.starts_with("/fallback"));
     assert!(select(14).unwrap_err().to_string().contains("high-water"));
 }
+
+/// Source branches and tags retain the extra refs in a clone of an older revision.
+#[test]
+fn beta_regression_pristine_clone_of_older_revision_is_disposable() {
+    let (source, creation_head) = testutil::repo();
+    testutil::write(source.path(), "advanced.txt", "advanced\n");
+    let newer = testutil::commit_all(source.path(), "advance default branch");
+    git(source.path(), &["checkout", "--detach", &newer]).unwrap();
+    testutil::write(source.path(), "released.txt", "released\n");
+    let released = testutil::commit_all(source.path(), "create tag-only history");
+    git(source.path(), &["tag", "release", &released]).unwrap();
+    git(source.path(), &["checkout", "main"]).unwrap();
+    let (_layout, root, row) = terminal_clone(source.path(), &creation_head);
+    verify_disposable(&row, &[root]).unwrap();
+}
+
+/// Keep the temporary layout alive while exercising a terminal clone.
+fn terminal_clone(
+    source: &std::path::Path,
+    creation_head: &str,
+) -> (tempfile::TempDir, std::path::PathBuf, WorkCopy) {
+    let layout = tempfile::tempdir().unwrap();
+    let tree = layout.path().join("sample/review/checkout");
+    std::fs::create_dir_all(tree.parent().unwrap()).unwrap();
+    git(
+        source,
+        &[
+            "clone",
+            "-q",
+            "--shared",
+            "--",
+            source.to_str().unwrap(),
+            tree.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    git(&tree, &["checkout", "--detach", creation_head]).unwrap();
+    let row = WorkCopy {
+        host: "fixture".into(),
+        project: "sample".into(),
+        path: crate::workspace_launch::git_worktree_path(&tree.canonicalize().unwrap()),
+        repository: Some(source.into()),
+        kind: CheckoutKind::Review,
+        run_id: None,
+        item_keys: Vec::new(),
+        head: Some(creation_head.into()),
+        creation_head: Some(creation_head.into()),
+        state: CopyState::Ended,
+        size_bytes: 0,
+        last_use: 0,
+        present: true,
+    };
+    let root = crate::workspace_launch::git_worktree_path(&layout.path().canonicalize().unwrap());
+    (layout, root, row)
+}
