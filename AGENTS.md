@@ -49,6 +49,12 @@ One set of names for every agent (owner, 2026-12-11). Work moves
   `beta` only when that beta is accepted, green and frozen and lands first. A batch whose tests
   fail on beta is dropped from beta, never fixed in place for rounds.
 - `alpha` holds all finished work, reviewed or not.
+- Nothing enters `beta` without a passing review of the whole alpha range against main by two
+  reviewer families outside the writer families (`plangraph review` on the alpha head, in parts,
+  then `plangraph review --gate`); this whole-range review, which also sees the overlaps between
+  batches, is the default way to review while the review models can handle its size. On beta only
+  the full CI run and small fixes (at most 300 changed lines) follow; beta is not reviewed again
+  (owner, 2026-12-15, D-7221).
 - `beta` (and `beta-2` while `beta` is in CI) is the next train to main: accepted batches only,
   one pull request, one full CI run. Only the attended session cuts and lands it.
 - No other train or integration branch name is used. The rules are in

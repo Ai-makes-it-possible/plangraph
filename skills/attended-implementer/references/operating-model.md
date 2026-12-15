@@ -130,8 +130,8 @@ The branch names are fixed (owner, 2026-12-11); no other name is made up for a t
 | Branch | Holds | Rule |
 |---|---|---|
 | `codex/batch-<topic>` (or another family's prefix) | one writer's batch | starts from green `main`; from a green, frozen `beta` only for a named dependency; 5 to 20 items |
-| `alpha` | all finished work, reviewed or not | gathers heads for review and trains; never a pull request |
-| `beta` | accepted batches only, 4 to 8 | the next train: one pull request, one full CI run, then main |
+| `alpha` | all finished work, reviewed or not | gathers heads; its whole range is reviewed by two families before any cut of beta; never a pull request |
+| `beta` | a reviewed alpha range only (`plangraph review --gate`) | the next train: one pull request, one full CI run, small fixes, then main; no second review |
 | `beta-2` | the second train while `beta` is in CI | becomes `beta` when that has landed or is given up |
 | `main` | released work | the hosts update themselves from it |
 
@@ -155,7 +155,11 @@ After a landing, main is merged into alpha and `beta` is cut anew. While the bat
   4. A red that alpha shows without the batch is alpha's, not the writer's: the batch still goes to review.
   5. A batch that still fails after two fix rounds or 30 minutes is taken out by a revert on alpha; its items reopen
      and the batches after it stay. A later repair restores the change explicitly: git remembers the reverted merge.
-  6. Reviews and small tests run on the batch's own change; the full test run only on beta.
+  6. The review runs on the whole alpha range against main, in parts side by side, by two reviewer families outside
+     the writer families, so it sees the overlaps between batches; it is the default while the review models handle
+     the size (owner, 2026-12-15, D-7221). Nothing enters beta without it: `plangraph review --gate` refuses the cut,
+     and the `beta` ruleset requires its `review-gate` status. Small tests run on the batch's own change; the full
+     test run only on beta, which then takes small fixes (at most 300 changed lines) and no second review.
      Every fix round, of a batch or of a train, runs the tests that failed last first and only those until they are
      green, then the full selection once (owner, 2026-12-12). A brief for a red names the failing test ids and the
      command that runs just them; one writer per cause, not one writer for every red at once.
@@ -163,8 +167,8 @@ After a landing, main is merged into alpha and `beta` is cut anew. While the bat
      green part: the batches the failing tests do not touch go on, the red batch goes back to one writer with its
      failing tests, and the next small train starts at once (owner, 2026-12-12).
   7. Beta holds accepted batches only and leaves a stuck one behind: four batches, one more after a green train, half
-     after a red one, never over eight. Alpha has no limit. At most two trains are in the full run; the review of a
-     train runs beside its CI; the first that is green and accepted lands, the other is put on the new main. A batch
+     after a red one, never over eight. Alpha has no limit. At most two trains are in the full run; a train is
+     reviewed before its cut, never beside its CI; the first that is green lands, the other is put on the new main. A batch
      that needs an unaccepted one waits for it, by name, and nothing else does.
   8. At the start of a session and of every pass: merge unmerged heads, fill every writer place, then read reviews
      and CI. "Waiting for train X" is never a reason for an empty place, and never stands in a handoff.
