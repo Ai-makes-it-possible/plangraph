@@ -2,7 +2,6 @@ use super::deadline::check_work;
 use super::runtime::Options;
 use super::{canonical_host, same_host, windows_ram, writer_limit, Env, HostFacts, Policy, Run};
 use pg_worker_core::{cargo_pool, fleet_series::valid_host, host_probe, host_profile::HostProfile};
-use serde_json::{json, Value};
 use std::io::Read;
 use std::path::Path;
 
@@ -227,7 +226,7 @@ fn waiting_for_build(run: &Run) -> bool {
 /// Hosts admit by free RAM (D-5122): new writer slots = (free RAM - floor) / RAM per writer.
 /// Load never refuses; a host without a PSI file whose load1 is at or above its cpu count
 /// only starts one new writer per tick, so builds already running get room first.
-/// A listed host's effective limit also respects its configured writer cap.
+/// A listed host uses its profile ceiling or policy cap. A full build queue or low disk pauses launches.
 pub(super) fn apply(
     facts: &mut HostFacts,
     policy: &mut Policy,
@@ -251,8 +250,26 @@ pub(super) fn apply(
     )
     .unwrap_or(usize::MAX);
     let load_paced = !cpu.psi && cpu.load1.is_some_and(|load| load >= cpu.cpus as f64);
-    let cap = writer_limit(&facts.host, policy);
-    let paced_slots = if load_paced {
+    let cap = writer_limit(&facts.host, policy).map(|cap| limits.writer_ceiling.unwrap_or(cap));
+    let refusal = cap.and_then(|ceiling| {
+        if facts.free_disk_bytes < policy.disk_floor_bytes {
+            Some("no_writer_place: work_disk")
+        } else if limits
+            .build_queue_limit
+            .is_some_and(|limit| limits.build_queue_depth >= limit)
+        {
+            Some("no_writer_place: build_queue_full")
+        } else if facts.running_writers >= ceiling && limits.writer_ceiling.is_some() {
+            Some("no_writer_place: host_profile_ceiling")
+        } else if slots_by_ram == 0 {
+            Some("no_writer_place: memory")
+        } else {
+            None
+        }
+    });
+    let paced_slots = if refusal.is_some() {
+        0
+    } else if load_paced {
         slots_by_ram.min(1)
     } else {
         slots_by_ram
@@ -270,43 +287,6 @@ pub(super) fn apply(
         load_paced,
         limit,
         refusal,
-    })
-}
-
-/// The capacity line of a live decision: why this host admits or refuses. `load1` is null and
-/// `load_paced` false when the host reports no load; `writer_limit` is null for a host the
-/// policy does not list.
-pub(super) fn evidence(
-    facts: &HostFacts,
-    free_ram_bytes: u64,
-    policy: &Policy,
-    measured: Measured,
-    budget: &Budget,
-    limits: Limits,
-) -> Value {
-    let cpu = measured.cpu;
-    let pressure_source = match (cpu.psi, facts.cpu_pressure_avg300) {
-        (false, _) => "load_fallback",
-        (true, Some(_)) => "psi",
-        (true, None) => "psi_unreadable",
-    };
-    json!({
-        "host":facts.host, "cpus":cpu.cpus, "load1":cpu.load1, "running_writers":facts.running_writers,
-        "free_ram_bytes":free_ram_bytes, "ram_floor_bytes":policy.ram_floor_bytes,
-        "wsl_free_ram_bytes":measured.wsl_free_ram_bytes,
-        "windows_free_ram_bytes":measured.windows.map(|windows| windows.free_bytes),
-        "windows_ram_source":measured.windows.map(|windows| windows.source),
-        "windows_ram_floor_bytes":measured.windows.map(|_| policy.windows_ram_floor_bytes),
-        "ram_per_writer_bytes":policy.ram_per_run_bytes,
-        "slots_by_ram":budget.slots_by_ram, "new_writers_allowed":budget.new_writers_allowed,
-        "load_paced":budget.load_paced, "writer_limit":budget.limit,
-        "writer_ceiling":limits.writer_ceiling, "place_refusal":budget.refusal,
-        "build_queue_depth":limits.build_queue_depth, "build_queue_limit":limits.build_queue_limit,
-        "cpu_pressure_avg300":facts.cpu_pressure_avg300,
-        "cpu_pressure_max_percent":policy.cpu_pressure_max_percent,
-        "cpu_pressure_source":pressure_source,
-        "free_disk_bytes":facts.free_disk_bytes,
-        "quota_remaining_percent":facts.quota_remaining_percent, "observed_at":facts.observed_at,
     })
 }
 
@@ -333,6 +313,7 @@ mod tests {
                 load1: None,
                 psi: true,
             },
+            Limits::default(),
         )
         .unwrap();
         assert_eq!(budget.slots_by_ram, 8);

@@ -108,6 +108,15 @@ fn run_mode(
     std::fs::create_dir_all(&state).map_err(|e| e.to_string())?;
     let journal = state.join("train-tick.json");
     let _lock = crate::atomic::try_lock(&journal).map_err(|e| format!("tick: lock: {e}"))?;
+    if matches!(config.mode, Mode::Apply) {
+        let sync = super::alpha::sync_main(repo)?;
+        if let Some(sync) = sync.filter(|row| row.state == "conflict") {
+            return Ok(vec![
+                serde_json::json!({"tick":"wait","reason":"alpha_main_conflict","alpha_sync":sync})
+                    .to_string(),
+            ]);
+        }
+    }
     if let Some(request) = config.computed_go_request.as_deref().filter(|_| !beta_only) {
         if let Some(row) =
             super::go_land::run(home, repo, request, matches!(config.mode, Mode::Apply))?

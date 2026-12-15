@@ -10,6 +10,7 @@ pub(super) fn capacity_line(
     policy: &Policy,
     measured: capacity::Measured,
     budget: &capacity::Budget,
+    limits: capacity::Limits,
 ) -> Value {
     let cpu = measured.cpu;
     let pressure_source = match (cpu.psi, facts.cpu_pressure_avg300) {
@@ -27,6 +28,8 @@ pub(super) fn capacity_line(
         "ram_per_writer_bytes":policy.ram_per_run_bytes,
         "slots_by_ram":budget.slots_by_ram, "new_writers_allowed":budget.new_writers_allowed,
         "load_paced":budget.load_paced, "writer_limit":budget.limit,
+        "writer_ceiling":limits.writer_ceiling, "place_refusal":budget.refusal,
+        "build_queue_depth":limits.build_queue_depth, "build_queue_limit":limits.build_queue_limit,
         "cpu_pressure_avg300":facts.cpu_pressure_avg300,
         "cpu_pressure_max_percent":policy.cpu_pressure_max_percent,
         "cpu_pressure_source":pressure_source,

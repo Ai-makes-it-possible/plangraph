@@ -204,7 +204,7 @@ fn decide(
         let free_ram_bytes = facts.free_ram_bytes;
         let limits = capacity::live_limits(&o.repo, &facts.host, &policy, running)?;
         let budget = capacity::apply(&mut facts, &mut policy, measured.cpu, limits)?;
-        Some(capacity::evidence(
+        Some(capacity_line(
             &facts,
             free_ram_bytes,
             &policy,
@@ -219,6 +219,17 @@ fn decide(
         .as_deref()
         .filter(|_| o.readback || measured.is_some_and(|sample| sample.windows.is_none()));
     let mut reasons = refusals_with_ram(&facts, &policy, stale_quota.as_deref(), windows_error);
+    if let Some((reason, factor)) = reasons
+        .iter_mut()
+        .find(|reason| *reason == "max_writers")
+        .zip(
+            measurement
+                .as_ref()
+                .and_then(|row| row["place_refusal"].as_str()),
+        )
+    {
+        *reason = factor.into();
+    }
     if o.readback || o.record_shadow {
         if let Some(keeper) = keeper {
             match keeper.call("whoami?fmt=json", None) {
