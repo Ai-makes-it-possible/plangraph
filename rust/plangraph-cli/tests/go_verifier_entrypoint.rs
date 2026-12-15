@@ -109,7 +109,7 @@ fn go_statement_cli_batches_decisions_by_id() {
 #[test]
 fn go_statement_document_matches_shared_go_row_fixtures() {
     let table: serde_json::Value =
-        serde_json::from_str(include_str!("../../../tests/fixtures/go_row_prefixes.json")).unwrap();
+        serde_json::from_str(include_str!("fixtures/go_row_prefixes.json")).unwrap();
     let cases = table["rows"].as_array().unwrap();
     let mut document = String::new();
     for (index, case) in cases.iter().enumerate() {
