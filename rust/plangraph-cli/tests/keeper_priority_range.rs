@@ -1,4 +1,5 @@
 //! Exercise the existing Python keeper until its storage port lands.
+//! The creation cases exercise validation from `src/plangraph/keeper/store_input.py`.
 #[path = "../../test_support/keeper_postgres.rs"]
 mod keeper_postgres;
 #[cfg(test)]
@@ -6,6 +7,7 @@ mod keeper_postgres;
 mod test_python;
 
 use std::path::Path;
+use std::process::Command;
 
 fn keeper_case(case: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -39,6 +41,31 @@ fn keeper_priority_refuses_out_of_range_without_mutation() {
 #[test]
 fn keeper_priority_accepts_scale_and_preserves_oversight_threshold() {
     keeper_case("accept");
+}
+
+/// A Keeper input change alone schedules this fixture through the fast-check CLI.
+#[test]
+fn keeper_input_change_selects_priority_fixture() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .current_dir(root)
+        .args([
+            "fast-checks",
+            "--plan",
+            "--files",
+            "src/plangraph/keeper/store_input.py",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let plan = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        plan.lines().any(|line| {
+            line.starts_with("plangraph-cli/integration/test:")
+                && line.contains("--test keeper_priority_range")
+        }),
+        "{plan}"
+    );
 }
 
 const CASE: &str = r#"

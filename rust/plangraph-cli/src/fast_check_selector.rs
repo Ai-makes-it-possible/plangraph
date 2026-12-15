@@ -4,6 +4,7 @@ use super::{
     output, step, Result, Step,
 };
 use crate::fast_check_packages::{packages, Package};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 #[path = "fast_check_affected.rs"]
@@ -65,8 +66,12 @@ pub(super) fn test_command(manifest: &str, args: Vec<String>) -> Vec<String> {
 }
 
 /// Run only named targets or filtered unit tests for every affected package.
-fn affected_cargo_steps(root: &Path, paths: &[String], packages: &[Package]) -> Result<Vec<Step>> {
-    let references = affected_rust::references(root, paths)?;
+fn affected_cargo_steps(
+    root: &Path,
+    paths: &[String],
+    references: &BTreeSet<String>,
+    packages: &[Package],
+) -> Vec<Step> {
     let mut steps = Vec::new();
     for package in packages {
         let owner = package.manifest.trim_end_matches("/Cargo.toml");
@@ -77,7 +82,7 @@ fn affected_cargo_steps(root: &Path, paths: &[String], packages: &[Package]) -> 
         } else {
             "rust/Cargo.toml"
         };
-        let selection = affected_rust::targets(root, owner, paths.iter().chain(&references));
+        let selection = affected_rust::targets(root, owner, paths.iter().chain(references));
         let mut cargo = [
             "cargo",
             "test",
@@ -114,13 +119,14 @@ fn affected_cargo_steps(root: &Path, paths: &[String], packages: &[Package]) -> 
             });
         }
     }
-    Ok(steps)
+    steps
 }
 
 /// Print affected Cargo argv for hosted CI, which owns its execution environment.
 pub(super) fn print_rust_test_plan(root: &Path, paths: &[String]) -> Result<()> {
     let packages = packages(root, paths, true, false)?;
-    let steps = affected_cargo_steps(root, paths, &packages)?;
+    let references = affected_rust::references(root, paths)?;
+    let steps = affected_cargo_steps(root, paths, &references, &packages);
     let commands = steps.into_iter().map(|step| step.args).collect::<Vec<_>>();
     println!(
         "{}",
@@ -239,8 +245,13 @@ pub(super) fn plan(
     let rust = ["rust", "rust-worker", "rust-spike"]
         .iter()
         .any(|job| enabled(job));
-    // The selection decides the guard run and the pg-spawnd prebuild; a checkout without the
-    // fleet test and without Rust jobs needs neither.
+    let references = if !train && (rust || python) {
+        affected_rust::references(root, paths)?
+    } else {
+        BTreeSet::new()
+    };
+    let rust = rust || !references.is_empty();
+    // The selection decides both the guard run and the pg-spawnd prebuild.
     let affected_tests: Vec<String> = match &affected {
         Some(affected) if rust || root.join("tests/test_fleet_snapshot.py").is_file() => {
             let mut select = affected.args.clone();
@@ -263,8 +274,7 @@ pub(super) fn plan(
         _ => Vec::new(),
     };
     if rust {
-        // Reuse the existing guard against pytest dependencies in Rust jobs, once: the
-        // affected tests run it when they select it.
+        // Run the guard once, through the affected tests when they select it.
         if !affected_tests.iter().any(|t| t == GUARD_TEST) {
             steps.insert(
                 0,
@@ -300,9 +310,8 @@ pub(super) fn plan(
                     || p.manifest.starts_with("rust/spikes/") && !enabled("rust-spike"))
             });
         }
-        let bounded_tests = (!train)
-            .then(|| affected_cargo_steps(root, paths, &selected))
-            .transpose()?;
+        let bounded_tests =
+            (!train).then(|| affected_cargo_steps(root, paths, &references, &selected));
         let (main, own): (Vec<Package>, Vec<Package>) = selected.into_iter().partition(|p| {
             !p.manifest.starts_with("rust/worker/") && !p.manifest.starts_with("rust/spikes/")
         });
