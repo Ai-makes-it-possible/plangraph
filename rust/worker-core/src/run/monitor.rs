@@ -42,6 +42,7 @@ pub(super) fn monitor(
         spec = next;
     }
 }
+/// Launch and monitor one attempt, returning any replacement selected at exit.
 fn attempt(
     rt: Arc<Runtime>,
     mut spec: RunSpec,
@@ -162,10 +163,10 @@ fn attempt(
         let log = record.path().with_file_name("live.log");
         record.set("live_log", json!(log));
         record.set("last_activity_ts", Value::Null);
-        // Persist the process identity for recovery while the first poll is still pending.
+        // Publish the start and process identity before the child can finish on the first poll.
         let mut heartbeat_saved = record.get("first_heartbeat_at").is_some();
-        finalize::save(record);
         let _ = record.transition(Status::Running, finalize::now());
+        finalize::save(record);
         let review = ReviewInput::from_record(record, spec.stdin.as_ref().map_or(0, Vec::len));
         let launched = Instant::now();
         let c = Arc::new(Capture::new(CaptureCfg {
