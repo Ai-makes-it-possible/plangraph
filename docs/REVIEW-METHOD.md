@@ -130,6 +130,21 @@ families, findings by severity and part, and repeated seats. Select a head with
 show HIGH findings absent from the split review. Missing comparison results
 remain visible as incomplete evidence.
 
+## Review gate from alpha to beta
+
+Work enters beta, and through beta main, only after a review of the whole range
+(owner 2026-12-15, item `plangraph:LE-UNREVIEWED-WORK-REACHES-THE-TRAIN`). Review the
+whole alpha or beta head against main with `plangraph review`, so the seats see the
+overlaps between batches; per-batch reviews are not the default. A passing review
+writes `approval-<head>.txt` in the repository's `reviews` folder.
+`plangraph review --gate --repo <path> --head <sha>` passes a head when such an
+approval exists for it or for an ancestor, with at least two passing reviewer
+families outside the writer families (`--families`), and the non-merge commits after
+the reviewed head that are not on main change at most 300 lines (`--max-fix-lines`):
+beta then only runs CI and takes small fixes, and merging main needs no new review.
+`--post-status <owner/repo>` sets the GitHub commit status `review-gate`, which the
+ruleset of `beta` requires before any push.
+
 The rollout targets 25 minutes for a large split review. Evaluate the first
 three completed heads against their full-diff comparison before drawing a
 quality conclusion. Inspect any additional HIGH against the pinned code.
