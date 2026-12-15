@@ -162,7 +162,13 @@ refuses as `windows_ram_unreadable`. Dry runs can read the cache.
 
 Live hosts admit by free RAM (D-5122). Free RAM above `ram_floor_bytes`, divided by
 `ram_per_run_bytes`, is `slots_by_ram`; the host's writer limit is its running writers
-plus `new_writers_allowed`. CPU pressure above `cpu_pressure_max_percent` (50% by
+plus `new_writers_allowed`, bounded by `writer_places` or `max_writers` in the host
+profile. A work drive below the disk minimum pauses new writers. So does a build
+queue with at least one parked writer per pool slot. Active builds consume pool
+slots, while only writers waiting for a build lease count toward the queue.
+The decision records the queue depth and limit, writer ceiling and the binding
+`no_writer_place` reason whenever available capacity reaches zero.
+CPU pressure above `cpu_pressure_max_percent` (50% by
 default) refuses new writers and reports the measured `some avg300` and the threshold.
 Facts files can supply `cpu_pressure_avg300`. Where the kernel has no
 `/proc/pressure/cpu` file (only a missing file counts; an unreadable or malformed one

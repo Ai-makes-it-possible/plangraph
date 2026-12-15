@@ -110,40 +110,6 @@ fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Result<Value, 
     Ok(row)
 }
 
-/// The capacity line of a live decision: why this host admits or refuses. `load1` is null and
-/// `load_paced` false when the host reports no load; `writer_limit` is null for a host the
-/// policy does not list.
-fn capacity_line(
-    facts: &HostFacts,
-    free_ram_bytes: u64,
-    policy: &Policy,
-    measured: capacity::Measured,
-    budget: &capacity::Budget,
-) -> Value {
-    let cpu = measured.cpu;
-    let pressure_source = match (cpu.psi, facts.cpu_pressure_avg300) {
-        (false, _) => "load_fallback",
-        (true, Some(_)) => "psi",
-        (true, None) => "psi_unreadable",
-    };
-    json!({
-        "host":facts.host, "cpus":cpu.cpus, "load1":cpu.load1, "running_writers":facts.running_writers,
-        "free_ram_bytes":free_ram_bytes, "ram_floor_bytes":policy.ram_floor_bytes,
-        "wsl_free_ram_bytes":measured.wsl_free_ram_bytes,
-        "windows_free_ram_bytes":measured.windows.map(|windows| windows.free_bytes),
-        "windows_ram_source":measured.windows.map(|windows| windows.source),
-        "windows_ram_floor_bytes":measured.windows.map(|_| policy.windows_ram_floor_bytes),
-        "ram_per_writer_bytes":policy.ram_per_run_bytes,
-        "slots_by_ram":budget.slots_by_ram, "new_writers_allowed":budget.new_writers_allowed,
-        "load_paced":budget.load_paced, "writer_limit":budget.limit,
-        "cpu_pressure_avg300":facts.cpu_pressure_avg300,
-        "cpu_pressure_max_percent":policy.cpu_pressure_max_percent,
-        "cpu_pressure_source":pressure_source,
-        "free_disk_bytes":facts.free_disk_bytes,
-        "quota_remaining_percent":facts.quota_remaining_percent, "observed_at":facts.observed_at,
-    })
-}
-
 /// Everything after the keeper and run reads. `--live-facts` derives the writer limit from the
 /// RAM budget of a live sample; `--facts` keeps the limit the policy lists. Both refuse a host
 /// the policy does not list by name, in `admit`.
@@ -200,19 +166,32 @@ fn decide(
     }
     let measurement = if let Some(measured) = measured {
         let free_ram_bytes = facts.free_ram_bytes;
-        let budget = capacity::apply(&mut facts, &mut policy, measured.cpu)?;
-        Some(capacity_line(
+        let limits = capacity::live_limits(&o.repo, &facts.host, &policy, running)?;
+        let budget = capacity::apply(&mut facts, &mut policy, measured.cpu, limits)?;
+        Some(capacity::evidence(
             &facts,
             free_ram_bytes,
             &policy,
             measured,
             &budget,
+            limits,
         ))
     } else {
         None
     };
     let windows_error = windows_error.as_deref().filter(|_| o.readback);
     let mut reasons = refusals_with_ram(&facts, &policy, stale_quota.as_deref(), windows_error);
+    if let Some((reason, factor)) = reasons
+        .iter_mut()
+        .find(|reason| *reason == "max_writers")
+        .zip(
+            measurement
+                .as_ref()
+                .and_then(|row| row["place_refusal"].as_str()),
+        )
+    {
+        *reason = factor.into();
+    }
     if o.readback {
         if let Some(keeper) = keeper {
             match keeper.call("whoami?fmt=json", None) {

@@ -304,6 +304,7 @@ fn observe_refusals(ctx: &Context<'_>, cursor: &mut Cursor, row: &Value) -> Opti
                         | "kill_switch"
                         | "canary_in_progress"
                 ) || reason.starts_with("cpu_pressure ")
+                    || reason.starts_with("no_writer_place: ")
             })
             .collect(),
         // Rows without classification or live capacity are incomplete evidence.

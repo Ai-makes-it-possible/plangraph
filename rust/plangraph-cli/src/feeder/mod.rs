@@ -13,6 +13,7 @@ mod lanes;
 pub(crate) mod pool;
 pub(crate) mod quota;
 mod receipts;
+mod run;
 mod runtime;
 mod scope;
 mod selection;
@@ -25,6 +26,7 @@ pub(crate) use adapters::{KEEPER_TIMEOUT, MERGE_INDEX_EXPIRED};
 pub(crate) use deadline::request_limit;
 pub use form::run as form_batches;
 pub use quota::run_status as quota_status;
+pub use run::Run;
 pub use runtime::run;
 pub use selection::{decode_task, pick, pick_batch, prepare_ready, validate_ready};
 use serde::{Deserialize, Serialize};
@@ -98,50 +100,6 @@ impl Default for Policy {
             barren_window_runs: 6,
             barren_pause_runs: 4,
         }
-    }
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-pub struct Run {
-    #[serde(default, deserialize_with = "null_default")]
-    pub run_id: String,
-    #[serde(default)]
-    pub started: Option<f64>,
-    #[serde(default, deserialize_with = "null_default")]
-    pub item_key: String,
-    #[serde(default, deserialize_with = "null_default")]
-    pub host: String,
-    #[serde(default, deserialize_with = "null_default")]
-    pub status: String,
-    #[serde(default, deserialize_with = "null_default")]
-    pub role: String,
-    #[serde(default, deserialize_with = "null_default")]
-    pub leg_id: String,
-    #[serde(default, deserialize_with = "null_default")]
-    pub files: Vec<String>,
-    /// Every item of a batch run; empty for a run of one item.
-    #[serde(default, deserialize_with = "null_default")]
-    pub item_keys: Vec<String>,
-    /// The writer still owns its items while waiting without a host place.
-    #[serde(default)]
-    pub writer_place_released: bool,
-}
-impl Run {
-    /// Whether this run works on `key`, as its item or as a member of its batch.
-    pub fn holds(&self, key: &str) -> bool {
-        self.item_key == key || self.item_keys.iter().any(|k| k == key)
-    }
-    pub fn active(&self) -> bool {
-        !pg_worker_core::run::record::releases_ownership(&self.status)
-    }
-    pub fn diagnostic(&self) -> bool {
-        self.run_id.is_empty()
-            && self.item_key.is_empty()
-            && self.role.is_empty()
-            && self.status == "unknown"
-    }
-    pub fn writer(&self) -> bool {
-        !self.diagnostic() && self.active() && self.role != "review" && self.role != "research"
     }
 }
 

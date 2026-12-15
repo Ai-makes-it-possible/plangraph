@@ -1,6 +1,9 @@
 ["plangraph spec start"]
 documentation = "docs/spec-tools.md#start-from-a-plan"
 
+["plangraph feed --live-facts"]
+documentation = "docs/writer-feeder.md"
+
 ["plangraph spec render"]
 documentation = "docs/spec-tools.md#validate-and-render"
 
