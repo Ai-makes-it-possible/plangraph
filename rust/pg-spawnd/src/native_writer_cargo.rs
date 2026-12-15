@@ -143,9 +143,12 @@ impl Host {
         {
             return Ok(());
         }
+        let base = self.base_pin();
+        let paths = self.committed_paths(&base, "HEAD")?;
         let plan = super::output(
             self.command("plangraph")
-                .args(["fast-checks", "--plan", "--base", &self.base_pin()])
+                .args(["fast-checks", "--plan", "--base", &base, "--files"])
+                .args(paths)
                 .current_dir(&self.cwd),
         )?;
         for command in plan.lines().filter_map(|line| {
@@ -233,6 +236,42 @@ mod tests {
     fn pinned(host: &Host, pin: &Placement) {
         fs::create_dir_all(host.record_path.parent().unwrap()).unwrap();
         fs::write(&host.record_path, json!({"cargo_build":pin}).to_string()).unwrap();
+    }
+
+    /// The writer's report must stay in place without widening the committed lint plan.
+    #[test]
+    fn pre_review_lint_plan_uses_committed_paths_with_status_present() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut host, _, cwd) = fixture_host(&dir);
+        let git = |args: &[&str]| {
+            super::super::output(pg_worker_core::git_test_support::command(&cwd).args(args))
+                .unwrap()
+        };
+        git(&["update-ref", &host.base_pin(), "HEAD"]);
+        fs::create_dir_all(cwd.join("rust/pg-spawnd/src")).unwrap();
+        fs::write(cwd.join("rust/pg-spawnd/src/committed change.rs"), "").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "change"]);
+        for path in [
+            "rust/Cargo.toml",
+            "tools/ci_select.py",
+            "reviews/status.txt",
+        ] {
+            fs::create_dir_all(cwd.join(path).parent().unwrap()).unwrap();
+            fs::write(cwd.join(path), "").unwrap();
+        }
+        pg_worker_core::executable_test_support::write_private_executable(
+            dir.path().join("plangraph"),
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > plan-args\n",
+        );
+        host.tool_path = format!("{}:{}", dir.path().display(), host.tool_path);
+        host.pre_review_lints().unwrap();
+        let args = fs::read_to_string(cwd.join("plan-args")).unwrap();
+        assert!(
+            args.ends_with("--files\nrust/pg-spawnd/src/committed change.rs\n"),
+            "{args}"
+        );
+        assert!(cwd.join("reviews/status.txt").is_file());
     }
 
     #[test]

@@ -6,3 +6,5 @@ pinned checkout launch in dry runs.
 Defer split evidence for custom launch adapters and retry local Writer-trailer
 reads that fail. Run affected worker E2E fixtures with their test-only
 unjailed environment so they can coordinate through shared fixture files.
+Plan native pre-review lints from committed paths so writer reports do not
+expand the affected lint selection.
