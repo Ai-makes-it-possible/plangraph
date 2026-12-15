@@ -27,6 +27,18 @@ const CLASSES: [(&str, &[&str]); 4] = [
     ("Verify other recent HIGH/MED findings do not recur", &[]),
 ];
 
+/// Require a green receipt for the requested head from the checkout or its common state.
+pub(crate) fn require_local_fast_checks(cwd: &Path, head: &str) -> Result<(), ToolError> {
+    use pg_worker_core::fast_check_stamp as stamp;
+    let gitdir = crate::cli_review::git(cwd, &["rev-parse", "--absolute-git-dir"])?;
+    let own = fs::read_to_string(Path::new(&gitdir).join("fast-checks").join(head))
+        .is_ok_and(|text| stamp::text_is_green(&text, head));
+    if !own && !stamp::green(cwd, head) {
+        return Err(parameter("CLI review requires fast-checks stamp for HEAD"));
+    }
+    Ok(())
+}
+
 /// Description of a HIGH/MED/P1/P2 finding line, or None. Accepts `HIGH: x`,
 /// `FINDING: HIGH path - x`, `1. **MED** x`; path prefixes are not classified.
 pub(crate) fn finding_description(line: &str) -> Option<&str> {
