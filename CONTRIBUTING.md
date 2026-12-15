@@ -249,6 +249,7 @@ The MCP snapshot guard has a path-specific `tools/new_code_allowlist.txt` entry
 <!-- D-7209 (2026-12-11) grants the Python edits of the keeper's SQLite removal. -->
 <!-- D-7215 (2026-12-14) grants the Python edits of the keeper GO caller switches and the review order until their Rust ports land. -->
 <!-- D-7216 (2026-12-15) owner: the one Python line of a Rust port may pass runtime variables to the declared Rust subcommand; Codex 0.177.4 on dell and the workstation; Kimi K3.1 Pro and Gemini may seat reviews; gpt-6.2-sol research runs at high effort. -->
+<!-- D-7220 (2026-12-15) owner: the feeder runs only in dry mode until it and the pipeline are proven; the attended oversight compares its shadow decisions with the real placements every pass; tools/ci_select.py is ported to Rust in full. -->
 with `(D-5062), retired by MCP-RUST`; keep lane exceptions scoped to that lane's files.
 The D-5504/D-5506 `mcp_tools.py` exception only splits schema data out of the full Python MCP transport; it also retires with MCP-RUST.
 Keep both OOM diagnostic regression and quota snapshot module/test entries in `tools/new_code_allowlist.txt` when merging these concurrent in-flight changes.
