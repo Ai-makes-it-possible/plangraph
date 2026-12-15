@@ -70,6 +70,7 @@ fn a_host_the_policy_does_not_list_refuses_by_name_even_with_free_ram() {
         Admission::Refuse("unknown_host:mystery".into())
     );
 }
+
 #[test]
 fn no_free_ram_above_the_floor_gives_no_slot_whatever_the_load() {
     let mut policy = Policy::default();
@@ -118,6 +119,7 @@ mod proc_fixture {
                 dry: true,
                 readback: false,
                 record_shadow: false,
+                started: None,
                 live: true,
                 policy: at("policy.toml"),
                 facts: at("facts.json"),

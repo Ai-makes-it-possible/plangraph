@@ -29,9 +29,12 @@ Write sets use repository-relative paths. The feeder collapses redundant slash a
 Each batch consumes one slot and one run's RAM. The next batch avoids all files
 held by earlier batches in the tick. A dry run lists each batch, card and brief
 under `would_start`. A live tick lists accepted launches under `started`.
-Both lists report `slots` and the `stopped` reason. The feeder stops claiming
-and starting launches after 60 seconds from service entry. A launch already
-started can return a receipt through second 80. Compensation shares the time
+Both lists report `slots` and the `stopped` reason. The feeder stops starting new
+batches at `tick_budget_seconds` from service entry (60 seconds by default).
+An in-flight batch gets its bounded Keeper calls and can launch through second
+80. If a member drops, the feeder releases the whole batch and picks again
+without that member. A failed release stays held until the item's lease expires.
+Compensation shares the time
 through second 100 among held claims. If the launch receipt is unreadable and
 time remains in the launch window, the feeder uses `plangraph-spawn ps --local`
 to adopt a unique admission that names the status file reserved for that attempt. If the listing is

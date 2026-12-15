@@ -29,9 +29,9 @@ impl fmt::Display for SpawnError {
 /// Claim every member of `batch` in order, then keep the claims that hold their files against
 /// every other claimed item. Only claims this host holds count as its own batch: a member
 /// another host holds is a rival like any other item. A refused claim or a yielded reservation
-/// drops only that item and releases only its own claim. Infrastructure failures release every
-/// claim of this batch. The items dropped on the way, with their reasons, go to `dropped` even
-/// when the batch fails.
+/// excludes that item from future picks and releases this batch before recomputing it.
+/// Infrastructure failures release every claim of this batch. The items dropped on the way,
+/// with their reasons, go to `dropped` even when the batch fails.
 fn claim_batch(
     batch: &[Task],
     launch: &mut impl Launch,
@@ -64,7 +64,7 @@ fn claim_batch(
             Ok(Some(rival)) => {
                 let reason = match launch.release_pending(&item.key, *epoch, own.len() as u32) {
                     Ok(()) => format!("files_reserved_by:{rival}"),
-                    Err(e) => format!("files_reserved_by:{rival}; release failed: {e}"),
+                    Err(e) => format!("files_reserved_by:{rival}; release failed: {e}; claim left to keeper lease"),
                 };
                 own.retain(|key| *key != item.key);
                 dropped.push(json!({"item_key":item.key,"reason":reason}));
@@ -82,10 +82,9 @@ fn claim_batch(
             }
         }
     }
-    // A batch without its seed is not the next work in priority order: release it whole and
-    // let the caller pick again, so lower-priority items never overtake the seed's slot.
-    if held.first().is_none_or(|(t, _)| t.key != batch[0].key) {
-        // A claim that cannot be released stays held until its lease ends: say so.
+    // A dropped member may have been the only link between two other members. Start a fresh
+    // selection from the next ready inventory so every launched batch is connected.
+    if held.len() != batch.len() {
         release_held(&held, launch, dropped);
         return Ok(Vec::new());
     }
@@ -105,7 +104,7 @@ fn release_held(
                 .err()
                 .map(|e| {
                     skipped
-                        .push(json!({"item_key":item.key,"reason":format!("release failed: {e}")}));
+                        .push(json!({"item_key":item.key,"reason":format!("release failed: {e}; claim left to keeper lease")}));
                     (item.key.clone(), e)
                 })
         })
@@ -258,6 +257,9 @@ pub fn tick(
         if let Some(reason) = reasons.first() {
             break json!({"decision":"refused","item_key":seed.key,"reason":reason,"refusals":reasons});
         }
+        if !launch.time_left() {
+            break json!({"decision":"idle","reason":"tick_budget"});
+        }
         let (items, mut row) = if dry {
             let status = status_path(&batch, 0, reviews);
             let row = json!({"decision":"would_spawn","host":facts.host,"reason":"eligible",
@@ -265,9 +267,6 @@ pub fn tick(
                 "brief":batch_brief(&batch, rules, &status)});
             (batch, row)
         } else {
-            if !launch.time_left() {
-                break json!({"decision":"idle","reason":"tick_deadline"});
-            }
             let mut dropped = Vec::new();
             let claimed = claim_batch(&batch, launch, &mut dropped);
             ready["items"]

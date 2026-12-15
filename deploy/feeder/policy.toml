@@ -10,6 +10,7 @@ quota_max_age_seconds = 10800
 quota_facts_max_age_seconds = 900
 estimate_tokens = 100000
 batch_max_items = 6
+tick_budget_seconds = 60
 # Barren-rate experiment uses the last six ended runs on this host.
 barren_window_runs = 6
 barren_pause_runs = 4

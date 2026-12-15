@@ -342,3 +342,4 @@ rust/plangraph-cli/src/feeder/shadow.rs -> docs/writer-feeder.md
 rust/plangraph-cli/src/oversight/checks/feeder_shadow.rs -> docs/writer-feeder.md
 rust/plangraph-cli/src/feeder/runtime/tests.rs -> docs/writer-feeder.md
 rust/plangraph-cli/src/feeder/runtime/state.rs -> docs/writer-feeder.md
+rust/plangraph-cli/src/feeder/runtime/capacity_line.rs -> docs/writer-feeder.md

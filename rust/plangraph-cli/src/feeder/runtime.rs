@@ -1,11 +1,13 @@
 //! Thin I/O adapter. No selection logic belongs here; these calls can become activities.
 use super::adapters::{Adapters, Env, Keeper, Transport};
-use super::deadline::{check_work, Deadlines, DEADLINE};
+use super::deadline::{check_work, Deadlines};
 use super::{capacity, sources, *};
 use pg_worker_core::host_launch::feeder_off;
 use state::{append_event, lock};
 use std::fs;
 
+mod capacity_line;
+use capacity_line::capacity_line;
 mod state;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -15,6 +17,7 @@ pub(super) struct Options {
     pub(super) dry: bool,
     pub(super) readback: bool,
     pub(super) record_shadow: bool,
+    started: Option<Instant>,
     live: bool,
     policy: PathBuf,
     facts: PathBuf,
@@ -34,6 +37,7 @@ fn options(home: &Path, args: &[String]) -> Result<Options, String> {
         dry: false,
         readback: false,
         record_shadow: false,
+        started: None,
         live: false,
         policy: "deploy/feeder/policy.toml".into(),
         facts: home.join(".config/plangraph/feeder-facts.json"),
@@ -89,6 +93,17 @@ pub(super) fn load_policy(path: &Path) -> Result<Policy, String> {
 fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Result<Value, String> {
     let off = feeder_off(home);
     let mut policy = load_policy(&o.policy)?;
+    if !(1..TICK_LAUNCH_SECS).contains(&policy.tick_budget_seconds) {
+        return Err("invalid tick_budget_seconds".into());
+    }
+    let _deadline = o.started.map(|start| {
+        Deadlines {
+            work: start + Duration::from_secs(policy.tick_budget_seconds),
+            launch: start + Duration::from_secs(TICK_LAUNCH_SECS),
+            hard: start + Duration::from_secs(TICK_DEADLINE_SECS),
+        }
+        .install()
+    });
     if !o.repo.is_absolute() {
         return Err("repo must be an absolute checkout path".into());
     }
@@ -123,40 +138,6 @@ fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Result<Value, 
         row["skipped"] = json!(skipped);
     }
     Ok(row)
-}
-
-/// The capacity line of a live decision: why this host admits or refuses. `load1` is null and
-/// `load_paced` false when the host reports no load; `writer_limit` is null for a host the
-/// policy does not list.
-fn capacity_line(
-    facts: &HostFacts,
-    free_ram_bytes: u64,
-    policy: &Policy,
-    measured: capacity::Measured,
-    budget: &capacity::Budget,
-) -> Value {
-    let cpu = measured.cpu;
-    let pressure_source = match (cpu.psi, facts.cpu_pressure_avg300) {
-        (false, _) => "load_fallback",
-        (true, Some(_)) => "psi",
-        (true, None) => "psi_unreadable",
-    };
-    json!({
-        "host":facts.host, "cpus":cpu.cpus, "load1":cpu.load1, "running_writers":facts.running_writers,
-        "free_ram_bytes":free_ram_bytes, "ram_floor_bytes":policy.ram_floor_bytes,
-        "wsl_free_ram_bytes":measured.wsl_free_ram_bytes,
-        "windows_free_ram_bytes":measured.windows.map(|windows| windows.free_bytes),
-        "windows_ram_source":measured.windows.map(|windows| windows.source),
-        "windows_ram_floor_bytes":measured.windows.map(|_| policy.windows_ram_floor_bytes),
-        "ram_per_writer_bytes":policy.ram_per_run_bytes,
-        "slots_by_ram":budget.slots_by_ram, "new_writers_allowed":budget.new_writers_allowed,
-        "load_paced":budget.load_paced, "writer_limit":budget.limit,
-        "cpu_pressure_avg300":facts.cpu_pressure_avg300,
-        "cpu_pressure_max_percent":policy.cpu_pressure_max_percent,
-        "cpu_pressure_source":pressure_source,
-        "free_disk_bytes":facts.free_disk_bytes,
-        "quota_remaining_percent":facts.quota_remaining_percent, "observed_at":facts.observed_at,
-    })
 }
 
 /// Everything after the keeper and run reads. `--live-facts` derives the writer limit from the
@@ -326,19 +307,14 @@ pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {
         }
     }
     let start = Instant::now();
-    let _deadline = Deadlines {
-        work: start + Duration::from_secs(TICK_WORK_SECS),
-        launch: start + Duration::from_secs(TICK_LAUNCH_SECS),
-        hard: start + Duration::from_secs(TICK_DEADLINE_SECS),
-    }
-    .install();
-    let o = match options(home, args) {
+    let mut o = match options(home, args) {
         Ok(o) => o,
         Err(e) => {
             eprintln!("{e}");
             return 2;
         }
     };
+    o.started = Some(start);
     let state = home.join(".local/state/plangraph/feeder");
     let mut held_lock = None;
     let result = (|| {
@@ -356,14 +332,13 @@ pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {
         }
         Err(e) if !o.dry && held_on_error => super::kill_switch::refusal(e),
         Err(e) => {
-            let reason = if check_work().is_err() { DEADLINE } else { &e };
             let code = if o.dry && !o.record_shadow && held_on_error {
                 0
             } else {
                 2
             };
             (
-                json!({"decision":"refused","reason":e,"error":true,"refusals":[reason]}),
+                json!({"decision":"refused","reason":e,"error":true,"refusals":[e]}),
                 code,
             )
         }

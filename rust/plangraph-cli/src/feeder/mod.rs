@@ -75,6 +75,8 @@ pub struct Policy {
     pub cpu_pressure_max_percent: f64,
     pub facts_max_age_seconds: i64,
     pub estimate_tokens: u64,
+    /// How long a tick may start new batches after service entry.
+    pub tick_budget_seconds: u64,
     /// Related ready items one writer batch may hold; 1 keeps one item per run.
     pub batch_max_items: usize,
     pub barren_window_runs: usize,
@@ -95,6 +97,7 @@ impl Default for Policy {
             cpu_pressure_max_percent: 50.0,
             facts_max_age_seconds: 300,
             estimate_tokens: 100_000,
+            tick_budget_seconds: TICK_WORK_SECS,
             batch_max_items: 6,
             barren_window_runs: 6,
             barren_pause_runs: 4,
