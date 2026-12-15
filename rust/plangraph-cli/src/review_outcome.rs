@@ -27,7 +27,8 @@ pub(super) fn print_seat(seat: &SeatOutcome) {
     );
 }
 
-fn extract_seat_text(record: &Value, run_dir: Option<&Path>) -> String {
+/// Read the final answer from the seat artifact, record or captured live log.
+pub(super) fn extract_seat_text(record: &Value, run_dir: Option<&Path>) -> String {
     if let Some(dir) = run_dir {
         let review_txt = dir.join("seat").join("review.txt");
         if let Ok(content) = fs::read_to_string(review_txt) {

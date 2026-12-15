@@ -7,7 +7,10 @@
 //! in which the seats were booked.
 use super::SeatOutcome;
 use pg_worker_core::lockfile::{try_lock, LockGuard};
-use pg_worker_core::review_split::SeatVerdict;
+use pg_worker_core::{
+    review_split::{parse_verdict_text, SeatVerdict},
+    run::record::{run_dir, valid_run_id},
+};
 use regex::Regex;
 use serde_json::{json, Value};
 use std::fs::{self, OpenOptions};
@@ -88,16 +91,21 @@ fn take_lock(dir: &Path) -> Option<LockGuard> {
 /// still pending, and the run either did not complete or its answer had no verdict. A completed
 /// run with an explicit verdict has one whatever its exit code (a denied-tools OpenCode review
 /// ends exit 1 with a final REQUEST_CHANGES).
-fn is_no_verdict(seat: &SeatOutcome) -> bool {
+fn is_no_verdict(state: &Path, seat: &SeatOutcome, record: &Value) -> bool {
     !seat.passed
         && seat.verdict != Some(SeatVerdict::Pending)
-        && (seat.status != "completed" || seat.verdict.is_none())
+        && (seat.status != "completed"
+            || (seat.verdict.is_none() && {
+                let dir = run_dir(state, &seat.run_id).ok();
+                let text = super::outcome::extract_seat_text(record, dir.as_deref());
+                parse_verdict_text(&text).is_none()
+            }))
 }
 
 /// The one booking path of a terminal seat, used by the foreground review and by the deferred
 /// finisher of a seat that was pending: books a no-verdict outcome at its terminal time.
 pub(super) fn book(state: &Path, seat: &SeatOutcome, record: &Value) {
-    if !is_no_verdict(seat) || !pg_worker_core::run::record::valid_run_id(&seat.run_id) {
+    if !valid_run_id(&seat.run_id) || !is_no_verdict(state, seat, record) {
         return;
     }
     let ended_at = record["ended"]
