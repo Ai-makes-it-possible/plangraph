@@ -231,6 +231,9 @@ pub(crate) fn execute(
     if verb.as_deref() == Some("worker-active-runs") {
         return crate::worker_liveness::inventory(&rest, out);
     }
+    if verb.as_deref() == Some("package-sample") {
+        return crate::package_probe::worker_sample(&rest, out);
+    }
     if verb.as_deref() == Some("ledger-report") {
         return crate::writer_ledger::report(rest, out);
     }

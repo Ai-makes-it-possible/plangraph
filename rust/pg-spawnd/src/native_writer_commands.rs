@@ -26,18 +26,19 @@ pub(super) fn cargo_admission(value: Option<&Value>, resume: bool) -> Result<Pla
     }
 }
 
+/// Bind the native supervisor to its process start identity for status readers.
 pub(super) fn mark_process(record: &mut Value) {
     record["pid"] = json!(std::process::id());
     record.as_object_mut().unwrap().remove("pid_start");
     #[cfg(target_os = "linux")]
-    if let Ok(stat) = fs::read_to_string("/proc/self/stat") {
-        if let Some(ticks) = stat
-            .rsplit_once(')')
-            .and_then(|(_, tail)| tail.split_whitespace().nth(19))
-            .and_then(|s| s.parse::<u64>().ok())
-        {
-            record["pid_start"] = json!(ticks);
-        }
+    let start =
+        pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), std::process::id());
+    #[cfg(windows)]
+    let start = pg_worker_core::run::group_windows::creation_time(std::process::id());
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let start: Option<u64> = None;
+    if let Some(start) = start {
+        record["pid_start"] = json!(start);
     }
 }
 
@@ -304,7 +305,7 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
         record["plan"]["static_v0"] = json!("native-codex");
     }
     record["cwd"] = json!(host.cwd);
-    for field in ["writer_status_path", "writer_slices_path"] {
+    for field in ["writer_status_path", "writer_slices_path", "herdr_pane_id"] {
         if let Some(path) = request["card"][field].as_str() {
             record[field] = json!(path);
         }

@@ -404,6 +404,26 @@ Runtime path: `src/plangraph/planner/routing.py` is the only module allowed to
 import `plangraph.spawner` at runtime; the boundary is enforced by
 `tests/test_spawner_import_guard.py`. Selection runs without a feature flag.
 
+### Package progress
+
+Use native MCP `plangraph_package_probe` with `{"run":"run-id"}` for an exact
+registered run, or `{"run":"all"}` for registered implementer runs. A probe
+samples the owner over its fleet SSH route when the record is an origin receipt.
+It returns recorded process liveness, log size and modification time, writer
+status counts and last line, commits ahead of the admitted base, host load and
+memory, and free disk. When the launch card supplies an exact `herdr_pane_id`,
+the owner also queries that pane's agent state. Unavailable evidence is reported
+as null, unknown, or a per-run error.
+
+The spawner saves each observation beside its run record. The next probe reports
+log deltas and time since the last observed change. A run reports `running`,
+`idle-finished`, `blocked-prompt`, `stalled`, or `dead`. The default stall
+threshold is 600 seconds, configurable through `stall_seconds`.
+
+Call `plangraph_package_wait` with exact `runs`, `until: "any_done"` or
+`until: "stalled"`, and a `timeout` in seconds. It returns the latest probe
+rows and whether the requested condition matched within the server-side wait.
+
 ### Card-driven routing core
 
 Card-driven routing and the required benchmark release gate (D-2576): `docs/operations/spawner-card-routing.md`.

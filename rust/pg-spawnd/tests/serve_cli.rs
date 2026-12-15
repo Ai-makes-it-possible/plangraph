@@ -13,6 +13,7 @@ use std::path::Path;
 use std::time::Duration;
 
 const FIXTURE: &str = include_str!("../src/tools_list.json");
+const PACKAGE_FIXTURE: &str = include_str!("../src/package_probe_tools.json");
 
 #[test]
 fn state_is_required_and_never_created() {
@@ -186,6 +187,9 @@ fn tools_list_matches_embedded_fixture() {
     client.initialize();
     let response = client.request("tools/list", serde_json::json!({}));
     let mut fixture: serde_json::Value = serde_json::from_str(FIXTURE).expect("fixture");
+    fixture.as_array_mut().unwrap().extend(
+        serde_json::from_str::<Vec<serde_json::Value>>(PACKAGE_FIXTURE).expect("package tools"),
+    );
     let mut listed = response["result"]["tools"].clone();
     for (catalogue, native) in [(&mut listed, true), (&mut fixture, false)] {
         for tool in catalogue.as_array_mut().expect("tool array") {
@@ -217,7 +221,7 @@ fn tools_list_matches_embedded_fixture() {
     assert_eq!(listed, fixture);
     assert_eq!(
         response["result"]["tools"].as_array().expect("array").len(),
-        16
+        18
     );
 }
 
