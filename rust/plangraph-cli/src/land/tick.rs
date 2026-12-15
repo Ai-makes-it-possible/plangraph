@@ -260,8 +260,7 @@ fn tick_mode(
         let sources = manifests(&config.out, &all_pulls)?;
         let mut parts = combine::source_parts(&sources)?;
         let mut accepted = Vec::new();
-        for mut entry in ready {
-            entry.part.check_receipt()?;
+        for entry in ready {
             if entry.accepted_at <= 0
                 || entry.accepted_at > main.at
                 || !super::chain::full_sha(&entry.part.head)
@@ -274,20 +273,17 @@ fn tick_mode(
             if !pace.part_is_parked(&entry.part.head)
                 && !git::is_ancestor(repo, &entry.part.head, &main.tip)?
             {
-                if entry.part.own_base.is_none() {
-                    entry.part.own_base = batches
-                        .get(&entry.part.head)
-                        .map(|batch| batch.base.clone());
-                }
                 accepted.push(entry);
             }
         }
-        if beta_only || accepted.iter().any(|row| row.part.own_base.is_some()) {
+        if beta_only || super::own_replay::is_native(batches, accepted.iter().map(|row| &row.part))
+        {
             if !beta_only && pulls.len() >= 2 {
                 return Ok(vec![
                     r#"{"tick":"wait","reason":"two_trains_active"}"#.into()
                 ]);
             }
+            accepted.retain_mut(|row| super::own_replay::bind_part(batches, &mut row.part));
             let eligible = accepted
                 .iter()
                 .map(|row| row.part.clone())
@@ -315,6 +311,9 @@ fn tick_mode(
             )?;
             (plan, Vec::new())
         } else {
+            for row in &accepted {
+                row.part.check_receipt()?;
+            }
             if parts.len() > pace.cap() {
                 return Ok(vec![
                     serde_json::json!({"tick":"wait","reason":"train_capacity","cap":pace.cap()})

@@ -330,7 +330,7 @@ pub(super) fn counted_parts(
     gate: &AcceptGate,
     parts: &[PartIn],
 ) -> Result<std::collections::BTreeSet<u64>, String> {
-    let owners = accepts(&gate.dir)?;
+    let owners = all_answers(&gate.dir)?;
     let accepted = unique(&owners);
     Ok(parts
         .iter()
