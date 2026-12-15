@@ -10,6 +10,33 @@ use std::{
     time::Duration,
 };
 
+/// Check the assigned scope in the original brief before publishing a fix-turn receipt.
+fn follow_up_has_scope(brief: &str) -> bool {
+    let mut batch = false;
+    let mut review_only = false;
+    let mut lines = brief.lines().map(str::trim_end);
+    let has_item_section = lines.by_ref().any(|line| {
+        batch |= matches!(line, "# Batch writer" | "# Batch writer brief");
+        review_only |= line == "Scope: review-only";
+        matches!(line, "# Items" | "# Item map" | "# Work items")
+    });
+    if review_only {
+        return true;
+    }
+    if has_item_section {
+        let assignment = lines
+            .take_while(|line| !line.starts_with("# "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        return !super::context::item_keys(&assignment).is_empty();
+    }
+    if batch {
+        return !super::context::item_keys(brief).is_empty();
+    }
+    !brief.trim().is_empty()
+}
+
+/// Send a new turn inline or publish the original brief and a resumed turn in a private file.
 fn follow_up_payload(
     host: &Host,
     directory: &Path,
@@ -19,6 +46,9 @@ fn follow_up_payload(
     let turn = format!("{prompt}\nReview directory: {}\n", host.reviews.display());
     if session.is_none() {
         return Ok(turn);
+    }
+    if !follow_up_has_scope(&host.brief) {
+        return Err("follow-up brief: original work-item section is empty".into());
     }
     let mut file = tempfile::Builder::new()
         .prefix("follow-up-")
@@ -223,6 +253,50 @@ mod tests {
     use super::*;
     use crate::native_writer_host::sandbox_tests::fixture_host;
     use serde_json::json;
+
+    /// A fix turn retains the dispatched item text and refuses an empty assignment.
+    #[test]
+    fn fix_launch_requires_original_work_items_or_review_only_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut host, _, _) = fixture_host(&dir);
+        fs::create_dir(&host.reviews).unwrap();
+        let receipts = &host.reviews;
+        for missing in [
+            "",
+            "# Batch writer brief\n\n# Run values\nNAME: fixture",
+            "# Run values\nNAME: fixture\n\n# Items\n\n# Notes\n### demo:UNASSIGNED",
+            "# Item map\n\n# Follow-up notes\nScope: review-only",
+        ] {
+            host.brief = missing.into();
+            let error = follow_up_payload(&host, receipts, Some("fixture"), "fix").unwrap_err();
+            assert_eq!(
+                error,
+                "follow-up brief: original work-item section is empty"
+            );
+        }
+        assert_eq!(fs::read_dir(receipts).unwrap().count(), 0);
+
+        for original in [
+            "# Run values\nNAME: fixture\n\n# Items\n\n### demo:CLAIMED\nWhy: original text  \n",
+            "# Item map\n\nPlan item: demo:CLAIMED\n\nWhy: original text",
+            "# Run values\nScope: review-only\n\n# Items\n",
+            "Implement the described change in the fixture repository.",
+        ] {
+            host.brief = original.into();
+            let pointer = follow_up_payload(&host, receipts, Some("fixture"), "fix").unwrap();
+            let path: String =
+                serde_json::from_str(pointer.strip_prefix("Read follow-up brief at ").unwrap())
+                    .unwrap();
+            let receipt = fs::read_to_string(path).unwrap();
+            assert_eq!(
+                receipt,
+                format!(
+                    "{original}\n\n# Follow-up\n\nfix\nReview directory: {}\n",
+                    host.reviews.display()
+                )
+            );
+        }
+    }
 
     #[test]
     fn native_preflight_rejects_interactive_approval_before_launching() {
