@@ -4,6 +4,14 @@ const AGY: &str = "agy-gemini-4-hydrogen-high";
 const MUSE: &str = "opencode-go-muse-ember";
 const SUBQ: &str = "opencode-go-subq-savant";
 
+/// Provider prefixes must never reintroduce a shared cap for unrelated free models.
+#[test]
+fn registry_only_declares_plan_and_model_seat_limits() {
+    let catalog: Value =
+        serde_json::from_str(include_str!("../../../catalog/ai-registry.json")).unwrap();
+    assert!(catalog["policy"].get("free_concurrency").is_none());
+}
+
 /// A review can move from a full subscription account to an available provider.
 #[test]
 fn six_catalog_reviews_share_paid_opencode_go_and_agy() {

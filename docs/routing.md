@@ -475,7 +475,8 @@ decision, or expiry requirements. [Train part single-seat rules](SPAWNER.md#trai
 The native spawner matches the provider plan in the registry's
 `policy.review_concurrency`. OpenCode Go subscription models share a limit
 even when a promotional model name ends in `-free`. Keyless OpenCode limits
-apply per model. The native route reports active review records in
+apply per model so saturation on one model leaves other models eligible.
+The native route reports active review records in
 `seat_admission.in_use_by_provider`.
 
 When a catalog bucket fills, an unpinned review can use another eligible leg
