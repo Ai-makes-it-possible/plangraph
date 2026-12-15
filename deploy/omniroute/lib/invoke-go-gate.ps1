@@ -53,14 +53,17 @@ if (-not $Root) {
 }
 
 function Get-AutoOSPython {
-    # The Store 'python3' stub on Windows answers a shrug and exit 0-ish, so each
-    # candidate is proven by running it, not by finding it.
+    # Windows Store aliases can exit zero without executing a Python program.
+    $expected = 'plangraph-go-gate-python'
     $candidates = @('python3', 'python')
     if ([Environment]::OSVersion.Platform -eq 'Win32NT') { $candidates = @('python', 'python3') }
-    foreach ($c in $candidates) {
-        if (-not (Get-Command $c -CommandType Application -ErrorAction SilentlyContinue)) { continue }
-        & $c -c 'import sys' *> $null
-        if ($LASTEXITCODE -eq 0) { return $c }
+    foreach ($candidate in $candidates) {
+        $application = Get-Command $candidate -CommandType Application -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if (-not $application) { continue }
+        $c = $application.Source
+        $proof = & $c -c 'print("plangraph-go-gate-python")' 2>$null
+        if ($proof -is [string] -and $LASTEXITCODE -eq 0 -and $proof -ceq $expected) { return $c }
     }
     return $null
 }
