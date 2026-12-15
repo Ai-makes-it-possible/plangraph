@@ -21,3 +21,6 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 plangraph = ["config/*.json", "**/*.sql", "review/*.md"]
+
+[tool.setuptools.data-files]
+"share/plangraph" = ["catalog/ai-registry.json"]

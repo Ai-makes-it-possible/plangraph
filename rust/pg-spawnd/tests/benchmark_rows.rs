@@ -129,6 +129,7 @@ print(json.dumps({'seeded': seeded, 'rows': list(rows), 'measured': measured, 'b
             "mimo-v2.6-pro",
             "opencode-deepseek-v4.1-flash-free",
             "agy-gpt-oss-120b",
+            "opencode-go-kimi-k3.1-pro",
         ]
     );
     let ambient = &result["ambient"]["plan"];
@@ -303,4 +304,37 @@ assert legacy_path.read_bytes() == before
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[test]
+fn kimi_k31_pro_is_a_web_capable_moonshot_review_leg() {
+    let output = test_python::command()
+        .env_remove("PLANGRAPH_ROUTE_POLICY")
+        .args([
+            "-c",
+            r#"
+import json
+from plangraph.planner.routing import plan_spawn
+
+plan = plan_spawn({'estimate_tokens': 1000}, role='review',
+                  writer_families=('gpt',), catalog_rows=(),
+                  installed=lambda _: True,
+                  leg_reader=lambda *args, **kwargs: {'state': 'available', 'evidence': None})
+print(json.dumps(plan.to_dict()['legs']))
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let legs: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+    let kimi = legs
+        .iter()
+        .find(|leg| leg["id"] == "opencode-go-kimi-k3.1-pro")
+        .expect("the review route should offer Kimi K3.1 Pro");
+    assert_eq!(kimi["family"], "moonshot");
+    assert_eq!(kimi["web_access"], true);
 }

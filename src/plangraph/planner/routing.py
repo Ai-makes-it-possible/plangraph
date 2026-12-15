@@ -425,7 +425,7 @@ def plan_spawn(card, *, role, writer_families=(), exclude_families=(), leg_reade
     native = legs is DEFAULT_LEGS
     native_review = role == "review" and native
     native_implement = role == "implement" and native
-    from .legs import (CLAUDE_FALLBACKS, LOW_RISK_ONLY_LEGS, REVIEW_ARGON,
+    from .legs import (CATALOG_REVIEW_IDS, CLAUDE_FALLBACKS, LOW_RISK_ONLY_LEGS, REVIEW_ARGON,
                        REVIEW_ARGON_LOW, REVIEW_GPT, REVIEW_MIMO_PRO, REVIEW_ORDER, REVIEW_SONNET,
                        claude_fallback_legs, review_route_pool)
     if native_review:
@@ -666,7 +666,7 @@ def plan_spawn(card, *, role, writer_families=(), exclude_families=(), leg_reade
         elif role == "review" and leg.tool_mode == "inline-only" and 'diff_ref' not in card and (
                 not delta_document or leg.id == REVIEW_MIMO_PRO):
             reason = "inline_only_needs_diff"
-        elif native_review and leg.id not in REVIEW_ORDER and seat_family(leg.family) != "openai" and not (
+        elif native_review and leg.id not in REVIEW_ORDER and leg.id not in CATALOG_REVIEW_IDS and seat_family(leg.family) != "openai" and not (
                 low_risk and leg.id in LOW_RISK_ONLY_LEGS) and not (
                 leg.family == "subq" and large_context):
             reason = "review_route_excluded"

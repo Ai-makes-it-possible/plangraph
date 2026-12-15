@@ -17,6 +17,7 @@ import json
 import math
 import os
 import re
+import sysconfig
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -123,6 +124,28 @@ def _leg(id, tier, harness, model, family, windows, max_req, trains, claude=Fals
          note=""):
     return Leg(id, tier, harness, model, family, tuple(windows), max_req, trains,
                claude, note)
+
+
+def _catalog_seats():
+    path = Path(__file__).resolve().parents[3] / "catalog/ai-registry.json"
+    if not path.is_file():
+        path = Path(sysconfig.get_path("data")) / "share/plangraph/ai-registry.json"
+    if not path.is_file():
+        return
+    registry = json.loads(path.read_text(encoding="utf-8"))
+    for seat_id, seat in registry["policy"].get("spawner_seats", {}).items():
+        provider_id, _, model_id = seat["model"].partition("/")
+        provider = registry["providers"][provider_id.replace("-", "_")]
+        model = registry["models"][model_id]
+        windows = tuple(window for window, minimum in zip(WINDOW_CLASSES, (128000, 256000, 1000000))
+                        if model["context_advertised"] >= minimum)
+        yield Leg(seat_id, provider["tier"], seat["harness"], seat["model"], model["family"],
+                  windows, model["context_usable"]["tokens"], provider["trains_on_prompts"],
+                  roles=tuple(seat["roles"]), benchmark_optional=True, web_access=seat["web_access"])
+
+
+CATALOG_SEATS = tuple(_catalog_seats())
+CATALOG_REVIEW_IDS = frozenset(leg.id for leg in CATALOG_SEATS if "review" in leg.roles)
 
 
 DEFAULT_LEGS: tuple[Leg, ...] = (
@@ -239,6 +262,7 @@ DEFAULT_LEGS = (
         "opencode-go/subq-savant-1.4-free", "subq", ("128k", "256k", "1m"), 4194304,
         True, roles=("research", "review"), benchmark_optional=True, web_access=True,
         note="D-7190: SubQ Savant 1.4 4M-context (4,194,304 tokens) research and large-context audit leg (not zero-retention: prompts retained; slow first token at 224k-1M+, hidden daily request cap; free via opencode-go)"),
+    *CATALOG_SEATS,
     _replace(_legacy["deepseek"], model="omniroute/deepseek-direct-flash", roles=("implement",)),
     Leg("claude-haiku-5.5", "subscription", "claude", "claude-haiku-5-5", "claude",
         ("128k", "256k"), 180000, False, claude_family=True, roles=("review",),
@@ -422,7 +446,8 @@ def routed_review_legs() -> list[Leg]:
     from .route_policy import load_route_policy
     denied = set(load_route_policy().review_tools_denied_legs)
     pool = {leg.id: leg for leg in review_route_pool()}
-    return [pool[leg_id] for leg_id in REVIEW_ORDER
+    return [pool[leg_id] for leg_id in (*REVIEW_ORDER, *(leg.id for leg in CATALOG_SEATS
+                                                      if leg.id in CATALOG_REVIEW_IDS))
             if leg_id not in denied and leg_id in pool and leg_active(pool[leg_id])
             and not credential_skip_reason(pool[leg_id])]
 
