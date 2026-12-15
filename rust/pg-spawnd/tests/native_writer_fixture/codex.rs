@@ -20,7 +20,8 @@ if 'resume' in sys.argv:
     expected = ('brief marker' if 'external fix' in prompt else
                 'brief marker client marker' if 'client marker' in original else
                 'brief marker reject marker\nWhy: fixture item\n# Run values\nNAME: fixture-batch\n')
-    assert heading and original == expected, original
+    record = json.loads((pathlib.Path.cwd().parent/'record.json').read_text())
+    assert heading and original == expected + '\n\nTEST_AND_BUILD_HOST: ' + record['host'] + '\n', original
     typed = '### demo:FIXTURE' in original
 # A typed batch assigns items, and a commit must name one; a plain brief assigns none.
 trailer = ['-m', 'Plan-Item: demo:FIXTURE'] if typed else []

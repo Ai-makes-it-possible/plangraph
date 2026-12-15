@@ -1,3 +1,4 @@
+pub mod apply_batch_dry_run;
 pub mod atomic;
 pub mod base_fresh;
 pub mod baseline;
@@ -22,6 +23,8 @@ pub mod handoff_form;
 pub mod host_link_bridge;
 pub mod host_sync;
 pub mod keeper_commit_map;
+#[cfg(unix)]
+pub mod keeper_commit_remap;
 pub mod keeper_define;
 pub mod keeper_deploy;
 pub mod keeper_events;
@@ -38,6 +41,7 @@ pub mod merge_close_unit;
 pub mod operator_turns;
 pub mod oversight;
 pub mod paths;
+pub mod plan_order_launch;
 pub mod review;
 mod review_git;
 mod review_handoff;

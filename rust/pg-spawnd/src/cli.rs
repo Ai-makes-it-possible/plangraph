@@ -120,6 +120,9 @@ pub(crate) fn execute(
     if first.as_deref() == Some("--child-start") && args.len() == 0 {
         return Ok(());
     }
+    if first.as_deref() == Some("--child-writer-paths") {
+        return crate::native_writer_sandbox::probe_write_paths(args.as_slice());
+    }
     if first.as_deref() == Some("native-tools") {
         let check_sandbox = match args.as_slice() {
             [] => false,
@@ -233,6 +236,9 @@ pub(crate) fn execute(
     }
     if verb.as_deref() == Some("worker-active-runs") {
         return crate::worker_liveness::inventory(&rest, out);
+    }
+    if verb.as_deref() == Some("package-sample") {
+        return crate::package_probe::worker_sample(&rest, out);
     }
     if verb.as_deref() == Some("ledger-report") {
         return crate::writer_ledger::report(rest, out);

@@ -12,6 +12,27 @@ that backend, with its own PostgreSQL service in CI.
   derives from the configured `db` path. That path anchors local files such as
   the keeper liveness marker and gives test keepers distinct schemas.
 
+## Rehearse a history rewrite
+
+Set `PG_DSN` for a local Keeper database connection and pass the existing schema
+and Keeper project explicitly. This command previews a filter-repo map.
+
+```sh
+plangraph keeper commit-remap load --schema keeper --project demo --map .git/filter-repo/commit-map
+```
+
+The JSON report includes the SHA-256 of the original map bytes, the number of
+recorded commit evidence rows that resolve, and the distinct unmapped or removed
+SHAs. Add `--apply` to record every pair and the source digest in that Keeper
+schema. The import is transactional and can be repeated with the same map.
+Evidence rows keep their original references.
+
+`plangraph keeper commit-remap resolve --schema keeper --project demo SHA`
+reads back an alias. Use `after-main --schema keeper --project demo --repo DIR SHA MAIN_SHA`
+in place of `resolve` to verify ancestry against a pinned main commit.
+Keep production history intact until Keeper evidence and GO readers also use the
+alias table.
+
 ## Seam
 
 `src/plangraph/keeper/db.py` stays the only way the keeper opens a database. `open_db(path, create=, backend=, dsn=, schema=)`

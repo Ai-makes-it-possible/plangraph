@@ -143,8 +143,8 @@ caller-supplied snapshots and had no production entry point.
 
 `plangraph go-statement [--json]` reads one UTF-8 decision cell from standard input and writes
 the selected GO statement as a JSON string, or `null` when the cell has no single GO ruling.
-The keeper calls this command. The train collector and landing verifier use the same parser
-for timestamp prefixes and numbered rulings.
+The keeper, train collector and landing verifier use the same parser for timestamp prefixes
+and numbered rulings.
 
 For schema-raising batches, `merge_batch land --go-row FILE` uses `plangraph go-statement` to
 read the GO for the exact PR and head. The Rust batch landing fixture puts the Cargo-built CLI
@@ -248,6 +248,25 @@ beta refs. It rechecks published main, the current part PR heads, and the
 latest successful attempt with trusted `ci-full` evidence for the candidate
 tree. A changed candidate needs new admission. A moved, closed, or already
 landed part prevents promotion.
+
+### New workflow jobs
+
+A train that introduces a workflow job needs a green result for the job on
+the last active part carrying the exact workflow blob. Run
+`plangraph land-train check-chain` to see the source branch and the successful
+Actions attempt and job IDs.
+
+## Replay earlier CI failures
+
+Before updating a train or an open PR whose previous Tests attempt failed, run
+`plangraph land-train replay-prior-ci --repo . --branch BRANCH --head SHA`.
+The receipt binds the candidate SHA, branch, attempt and failed job IDs to the
+exact Rust and pytest cases replayed in a disposable checkout. The push hook
+and train publication check the receipt against the latest forge evidence.
+
+For Windows replay set `PLANGRAPH_CI_WINDOWS_HOST` to a native Windows registry
+host with Plangraph and Rust installed. An unidentified failure refuses
+admission. Retry a suspected flake with `gh run rerun RUN_ID --failed`.
 
 ## Close a landed train
 
@@ -456,6 +475,13 @@ review for the exact head before moving beta or publishing a computed GO for mai
 When the launcher records an empty review route, the writer's exact passing checks
 can still qualify a candidate for CI. The beta cut, beta push admission, and
 computed GO refuse a part whose only receipt is the writer's checks.
+
+Apply ticks bring published alpha up to main before the CI decision for the
+next train. Catch-up checks patch equivalence on each conflicted path and
+preserves unrelated main changes. See [main catch-up on landing ticks](landing-train/ALPHA-GATHERS-EVERY-WRITER-HEAD-BY-CODE.md#main-catch-up-on-landing-ticks).
+
+Writer intake publishes the exact Git merge result from the fetched alpha
+history. See [alpha intake](landing-train/ALPHA-GATHERS-EVERY-WRITER-HEAD-BY-CODE.md#alpha-intake).
 
 The tick checks main and closes a selection when three uncovered parts are ready
 or the oldest has waited an hour. It also combines multiple open trains even

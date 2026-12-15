@@ -338,7 +338,7 @@ fn fetch_refuses_a_catalog_without_the_route_tables_and_never_creates_one() {
     let missing = tmp.path().join("missing.db");
     let source = tmp.path().join("source.json");
     std::fs::write(&source, r#"{"data": []}"#).unwrap();
-    let config = repo().join("configuration/benchmark_legs.toml");
+    let config = repo().join("rust/plangraph-cli/benchmark_legs.toml");
     for catalog in [&bare, &missing] {
         let output = fetch(&[
             "--config",
@@ -364,7 +364,7 @@ fn live_fetch_without_a_private_key_fails_with_one_line_naming_the_key_file() {
             .args(["bench-fetch", "--no-own", "--catalog"])
             .arg(&catalog)
             .arg("--config")
-            .arg(repo().join("configuration/benchmark_legs.toml"))
+            .arg(repo().join("rust/plangraph-cli/benchmark_legs.toml"))
             .env_remove("ARTIFICIALANALYSIS_API_KEY")
             .env("HOME", tmp.path())
             .env("PLANGRAPH_ENV_FILE", tmp.path().join("absent.env"))

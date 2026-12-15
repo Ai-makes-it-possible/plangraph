@@ -139,7 +139,7 @@ index version and stores each model's full JSON record, including nulls, in
 `benchmark_source_models`. It also stores queryable index, pricing and
 performance columns. Performance V3 means take precedence over older medians.
 
-`configuration/benchmark_legs.toml` names one cell per route leg model, harness
+`rust/plangraph-cli/benchmark_legs.toml` names one cell per route leg model, harness
 and effort; its source slug is the model id's last segment (lowercase, dots as
 dashes, effort appended) unless an alias `slug` is given. Each matched cell
 with a score becomes a `catalog_benchmark_measurements` row with origin `aa-index`. The

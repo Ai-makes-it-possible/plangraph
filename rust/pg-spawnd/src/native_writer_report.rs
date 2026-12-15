@@ -1,8 +1,8 @@
 use super::{resume, Driver};
 use regex::Regex;
 use serde_json::{json, Value};
-use std::sync::LazyLock;
-use std::{io::Read, path::Path};
+use sha2::{Digest, Sha256};
+use std::{io::Read, path::Path, sync::LazyLock, time::SystemTime};
 
 static PROMPT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:^|[\s=;|&(]|\\)read-host(?:[\s;|&)]|$)")
@@ -70,6 +70,96 @@ fn command_problem(line: &str) -> Option<&'static str> {
     }
 }
 
+/// A bounded status report and the modification time of the file that supplied it.
+struct StatusReport {
+    text: String,
+    modified: Option<SystemTime>,
+}
+
+/// Read the writer's report without following links or exceeding the record limit.
+fn read_status(record: &Value) -> Result<Option<StatusReport>, (i32, String)> {
+    use pg_spawnd::record_file::{open_record, MAX_RECORD_BYTES};
+    let Some(path) = record["writer_status_path"].as_str() else {
+        return Ok(None);
+    };
+    let file = match open_record(Path::new(path)) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err((7, format!("writer status: {error}"))),
+    };
+    let modified = file
+        .metadata()
+        .and_then(|metadata| metadata.modified())
+        .ok();
+    let mut status = String::new();
+    file.take(MAX_RECORD_BYTES + 1)
+        .read_to_string(&mut status)
+        .map_err(|error| (7, format!("writer status: {error}")))?;
+    if status.len() as u64 > MAX_RECORD_BYTES {
+        return Err((7, "writer status exceeds the file size limit".into()));
+    }
+    Ok(Some(StatusReport {
+        text: status,
+        modified,
+    }))
+}
+
+/// Identify a report revision without retaining its full contents during a writer turn.
+#[derive(PartialEq, Eq)]
+pub(super) struct BlockerSnapshot {
+    digest: [u8; 32],
+    modified: Option<SystemTime>,
+    reason_digest: [u8; 32],
+    reason: String,
+}
+
+/// Capture the latest explicit blocker, if the current status report contains one.
+pub(super) fn blocker_snapshot(record: &Value) -> Option<BlockerSnapshot> {
+    let status = read_status(record).ok()??;
+    let reason =
+        pg_worker_core::redact::redact(status.text.lines().rev().find_map(blocker_reason)?);
+    Some(BlockerSnapshot {
+        digest: Sha256::digest(status.text.as_bytes()).into(),
+        modified: status.modified,
+        reason_digest: Sha256::digest(reason.as_bytes()).into(),
+        reason: pg_worker_core::redact::redacted_tail(&reason, 1, 4096),
+    })
+}
+
+/// Save a blocker on the turn only when that turn updated the report.
+pub(super) fn record_blocker(
+    record: &mut Value,
+    turn: usize,
+    head: &str,
+    previous: Option<&BlockerSnapshot>,
+) {
+    if let Some(blocker) = blocker_snapshot(record).filter(|blocker| Some(blocker) != previous) {
+        record["writer_turns"][turn]["blocker"] = json!({
+            "head": head, "reason": blocker.reason, "reason_digest": blocker.reason_digest
+        });
+    }
+}
+
+/// Return the blocker independently reported on the last two turns of this exact head.
+pub(super) fn repeated_blocker<'a>(record: &'a Value, head: &str) -> Option<&'a str> {
+    let [.., previous, latest] = record["writer_turns"].as_array()?.as_slice() else {
+        return None;
+    };
+    let blocker = &latest["blocker"];
+    if blocker["head"] == head && blocker == &previous["blocker"] {
+        blocker["reason"].as_str()
+    } else {
+        None
+    }
+}
+
+/// Parse a top-level blocker row in the writer report.
+fn blocker_reason(row: &str) -> Option<&str> {
+    row.strip_prefix("BLOCKED ")
+        .map(str::trim)
+        .filter(|reason| !reason.is_empty())
+}
+
 /// Collect outstanding items or report why the writer cannot finish them.
 fn unreported_items(record: &Value) -> Result<Vec<String>, (i32, String)> {
     let brief = record["manifest"]["brief"].as_str().unwrap_or_default();
@@ -77,23 +167,9 @@ fn unreported_items(record: &Value) -> Result<Vec<String>, (i32, String)> {
         return Ok(Vec::new());
     }
     let mut declared = pg_spawnd::lane_guard::record_keys(record);
-    let mut status = String::new();
-    if let Some(path) = record["writer_status_path"].as_str() {
-        use pg_spawnd::record_file::{open_record, MAX_RECORD_BYTES};
-        match open_record(Path::new(path)) {
-            Ok(file) => {
-                file.take(MAX_RECORD_BYTES + 1)
-                    .read_to_string(&mut status)
-                    .map_err(|error| (7, format!("writer status: {error}")))?;
-                if status.len() as u64 > MAX_RECORD_BYTES {
-                    return Err((7, "writer status exceeds the file size limit".into()));
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err((7, format!("writer status: {error}"))),
-        }
-    }
-    lint(&status).map_err(|reason| (7, reason))?;
+    let status = read_status(record)?;
+    let status = status.as_ref().map_or("", |status| status.text.as_str());
+    lint(status).map_err(|reason| (7, reason))?;
     for row in status.lines() {
         let Some((key, detail)) = ["DONE ", "SKIPPED ", "ALREADY DONE "]
             .into_iter()
@@ -108,10 +184,7 @@ fn unreported_items(record: &Value) -> Result<Vec<String>, (i32, String)> {
     }
     let outstanding: Vec<_> = declared.into_iter().collect();
     if !outstanding.is_empty() {
-        let blocked = status
-            .lines()
-            .filter_map(|row| row.strip_prefix("BLOCKED ").map(str::trim))
-            .find(|reason| !reason.is_empty());
+        let blocked = status.lines().find_map(blocker_reason);
         if let Some(reason) = blocked {
             return Err((
                 7,
@@ -156,4 +229,37 @@ pub(super) fn continue_batch(
         "Continue with {next}. Write and check those items, record DONE or SKIPPED for each item and end your turn."
     ))?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, time::Duration};
+
+    /// A rewritten report with identical text is fresh evidence when its revision changes.
+    #[test]
+    fn identical_blocker_text_with_a_new_file_revision_counts_as_a_report() {
+        let directory = tempfile::tempdir().unwrap();
+        let status = directory.path().join("status.txt");
+        let write_report = |second| {
+            fs::write(&status, "BLOCKED deployment pending\n").unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&status)
+                .unwrap()
+                .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(second))
+                .unwrap();
+        };
+        let mut record = json!({"writer_status_path":status, "writer_turns":[{},{}]});
+        write_report(10);
+        record_blocker(&mut record, 0, "head", None);
+        let previous = blocker_snapshot(&record);
+        write_report(20);
+        record_blocker(&mut record, 1, "head", previous.as_ref());
+        assert_eq!(
+            repeated_blocker(&record, "head"),
+            Some("deployment pending")
+        );
+        assert_eq!(repeated_blocker(&record, "other-head"), None);
+    }
 }

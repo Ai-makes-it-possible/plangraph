@@ -1,0 +1,1 @@
+- Batch dry runs report checkout freshness, refuse stale checkouts unless explicitly allowed, and ask a reachable Keeper to validate the batch in a rolled-back transaction.

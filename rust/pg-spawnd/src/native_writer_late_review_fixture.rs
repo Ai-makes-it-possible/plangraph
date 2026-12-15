@@ -49,17 +49,35 @@ pub(super) fn check_late_review_reuses_completed_run(host: &mut Host, head: &str
     fs::create_dir_all(&run).unwrap();
     let record = run.join("record.json");
     let started = pg_worker_core::run::finalize::now().floor() as u64;
+    let phase_budget = 600;
+    let writer_record = fs::read(&host.record_path).unwrap();
+    let mut writer: Value = serde_json::from_slice(&writer_record).unwrap();
+    writer["review_deadline_unix"] = json!(started + phase_budget);
+    fs::write(&host.record_path, writer.to_string()).unwrap();
     let mut receipt = json!({"run_id":"run-late","status":"running","started":started});
     fs::write(&record, receipt.to_string()).unwrap();
-    write_review_transport_fixture(
-        cli,
-        format!(
-            "import sys\nassert sys.argv[sys.argv.index('--wait')+1] == '3600'\nprint({:?})\n",
-            receipt.to_string()
-        ),
-    )
-    .unwrap();
+    write_review_transport_fixture(cli, format!("print({:?})\n", receipt.to_string())).unwrap();
+    let args_path = host.state.join("late-review-argv");
+    let original_cli = std::mem::take(&mut host.review_cli);
+    host.review_cli = vec![
+        "sh".into(),
+        "-c".into(),
+        "output=$1; shift; printf '%s\\n' \"$@\" > \"$output\"; exec \"$@\"".into(),
+        "review-fixture".into(),
+        args_path.to_string_lossy().into_owned(),
+    ];
+    host.review_cli.extend(original_cli.iter().cloned());
     let running = host.review(head, None).unwrap();
+    host.review_cli = original_cli;
+    let args = fs::read_to_string(args_path).unwrap();
+    let wait: u64 = args
+        .lines()
+        .skip_while(|arg| *arg != "--wait")
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(wait > 0 && wait < phase_budget);
     assert_eq!(running["status"], "review_running");
     assert_eq!(running["run_id"], "run-late");
     assert_eq!(
@@ -85,6 +103,7 @@ pub(super) fn check_late_review_reuses_completed_run(host: &mut Host, head: &str
         artifact,
         format!("HEAD: {head}\nTESTS: none: reviewer supplied no test result\nFILES READ: src/lib.rs\nVERDICT: ACCEPT\n")
     );
+    fs::write(&host.record_path, writer_record).unwrap();
 }
 
 pub(super) fn check_review_replaces_unreadable_run(host: &mut Host, head: &str, cli: &Path) {

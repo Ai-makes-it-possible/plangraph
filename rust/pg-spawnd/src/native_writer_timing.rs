@@ -35,6 +35,7 @@ pub(crate) fn execute_turn(
     driver
         .prepare_turn(record)
         .map_err(super::wait::driver_error)?;
+    let previous_blocker = super::report::blocker_snapshot(record);
     let values = record.as_object_mut().unwrap();
     let turns = values.entry("writer_turns").or_insert_with(|| json!([]));
     let turns = turns
@@ -71,6 +72,9 @@ pub(crate) fn execute_turn(
     if let Ok(head) = driver.head() {
         super::stage::record(record, "writing", &head, started);
         record["final_head"] = json!(head);
+        if result.is_ok() {
+            super::report::record_blocker(record, index, &head, previous_blocker.as_ref());
+        }
         let owned = writer_slice_keys(record);
         if !owned.is_empty() {
             record["writer_slice_keys"] = json!(owned);
@@ -283,4 +287,25 @@ mod tests {
             [json!("demo:CREATED"), json!("demo:RECONCILED")]
         );
     }
+}
+
+/// Group findings using their source citation while retaining original CLASS row numbers.
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn native_fix_prompt_groups_findings_by_file() {
+    let text = "HIGH src/z.rs:4 - first\nMED src/a.rs:8 - second\nHIGH src/z.rs:10 - third\nMED missing location\nVERDICT: REQUEST_CHANGES";
+    let prompt = fix_prompt("reviewed", text);
+    let first_group = prompt.find("File src/z.rs").unwrap();
+    let other_group = prompt.find("File src/a.rs").unwrap();
+    let unlocated = prompt.find("Findings without a file").unwrap();
+    assert!(
+        other_group < first_group && first_group < unlocated,
+        "{prompt}"
+    );
+    assert!(prompt[other_group..first_group].contains("Finding 2"));
+    let group = &prompt[first_group..unlocated];
+    assert!(group.contains("Finding 1") && group.contains("Finding 3"));
+    assert!(prompt[unlocated..].contains("Finding 4"));
+    assert!(prompt.contains("CLASS reviewed/N"));
+    assert!(prompt.contains(text), "{prompt}");
 }

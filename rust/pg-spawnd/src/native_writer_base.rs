@@ -1,6 +1,9 @@
-//! Pins a native run's base: the pushed ref when `origin` has it, else the host repository's own.
-use super::{output, Host};
+//! Compare the native writer's pinned base and exact head against upstream main.
+use super::Host;
 use crate::native_writer::ReviewBase;
+#[path = "native_writer_git_paths.rs"]
+mod git_paths;
+pub(super) use git_paths::lossless_path;
 
 #[path = "native_writer_review_delta.rs"]
 mod review_delta;
@@ -13,51 +16,24 @@ pub(super) enum Integrated {
     Conflict(Vec<String>),
 }
 
-const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
+pub(super) const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
+pub(super) const DEFAULT_WRITER_BASE: &str = "refs/heads/alpha";
 
 /// The object name of exactly `name` among `listing` lines of `<sha>\t<ref>`; prefix and
 /// suffix matches of other refs are not the ref, and the ref bytes are compared as given.
-fn exact_ref(listing: &str, name: &str) -> Option<String> {
+pub(super) fn exact_ref(listing: &str, name: &str) -> Option<String> {
     listing.split('\n').find_map(|line| {
         let (sha, found) = line.split_once('\t')?;
         (found == name).then(|| sha.to_owned())
     })
 }
 
-/// A path as text without loss: a backslash is `\\`, and each byte that is not valid UTF-8 is
-/// `\xNN`, so two different paths never give the same text.
-pub(super) fn lossless_path(bytes: &[u8]) -> String {
-    let mut text = String::new();
-    let mut rest = bytes;
-    while !rest.is_empty() {
-        let (valid, bad) = match std::str::from_utf8(rest) {
-            Ok(valid) => (valid, 0),
-            Err(e) => (
-                std::str::from_utf8(&rest[..e.valid_up_to()]).unwrap_or_default(),
-                e.error_len().unwrap_or(rest.len() - e.valid_up_to()),
-            ),
-        };
-        text.push_str(&valid.replace('\\', "\\\\"));
-        let end = valid.len() + bad;
-        for byte in &rest[valid.len()..end] {
-            text.push_str(&format!("\\x{byte:02x}"));
-        }
-        rest = &rest[end..];
-    }
-    text
-}
-
 impl Host {
-    fn repo_git(&self, args: &[&str]) -> Result<String, String> {
-        output(self.command("git").arg("-C").arg(&self.repo).args(args))
-    }
-    /// Git's own output with no trimming: a ref name may end in whitespace.
-    fn repo_listing(&self, args: &[&str]) -> Result<String, String> {
-        Self::listing_in(self.command("git").arg("-C").arg(&self.repo).args(args))
-    }
+    /// Git's own output with no trimming because a ref name may end in whitespace.
     pub(super) fn listing_in(command: &mut std::process::Command) -> Result<String, String> {
         Self::bytes_in(command).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
     }
+
     /// Git's stdout as the raw bytes, for output that carries file names.
     fn bytes_in(command: &mut std::process::Command) -> Result<Vec<u8>, String> {
         let result = command.output().map_err(|e| e.to_string())?;
@@ -69,52 +45,9 @@ impl Host {
         }
         Ok(result.stdout)
     }
-    /// Pin `base_ref` at `pin`: the pushed ref when `origin` has exactly that ref, else the
-    /// host repository's own exact ref (a lane head never pushed). A ref found in neither
-    /// place is refused by name; an unreachable `origin` stays an error.
-    pub(super) fn pin_base(&self, pin: &str) -> Result<(), String> {
-        self.repo_git(&[
-            "fetch",
-            "--no-write-fetch-head",
-            "origin",
-            "+refs/heads/main:refs/remotes/origin/main",
-        ])?;
-        let remote = self.repo_listing(&["ls-remote", "origin", &self.base_ref])?;
-        if exact_ref(&remote, &self.base_ref).is_some() {
-            return self
-                .repo_git(&[
-                    "fetch",
-                    "--no-write-fetch-head",
-                    "origin",
-                    &format!("+{}:{pin}", self.base_ref),
-                ])
-                .map(drop);
-        }
-        let local = self.repo_listing(&[
-            "for-each-ref",
-            "--format=%(objectname)%09%(refname)",
-            &self.base_ref,
-        ])?;
-        let sha = exact_ref(&local, &self.base_ref).ok_or_else(|| {
-            format!(
-                "base_ref {} exists neither on origin nor in the host repository",
-                self.base_ref
-            )
-        })?;
-        let commit = self.repo_git(&["rev-parse", "--verify", &format!("{sha}^{{commit}}")])?;
-        self.repo_git(&["update-ref", pin, &commit]).map(drop)
-    }
-
-    fn review_main_pin(&self) -> String {
+    /// Keep the review baseline isolated from concurrent fetches.
+    pub(super) fn review_main_pin(&self) -> String {
         format!("refs/plangraph/native/{}/review-main", self.run_id)
-    }
-
-    pub(super) fn admit_review_main(&self, base: &str) -> Result<(), String> {
-        let main = self.repo_git(&["rev-parse", "--verify", ORIGIN_MAIN])?;
-        self.repo_git(&["merge-base", "--is-ancestor", &main, base])
-            .map_err(|_| "stale base: pushed ref does not contain origin/main".to_owned())?;
-        self.repo_git(&["update-ref", &self.review_main_pin(), &main])
-            .map(drop)
     }
 
     /// Exclude upstream work only when the recorded main falls inside the initial writer range.

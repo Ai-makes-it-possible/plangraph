@@ -32,7 +32,7 @@ pub fn admit_launch(request: &LaunchRequest) -> Result<Vec<String>, Refusal> {
 
 /// Reserve admission until the writer publishes its run record with the checked keys.
 #[cfg(target_os = "linux")]
-pub(crate) fn reserve_launch(state: &Path) -> io::Result<LockGuard> {
+pub fn reserve_launch(state: &Path) -> io::Result<LockGuard> {
     std::fs::create_dir_all(state)?;
     lock_with_retry(
         &state.join("lane-admission.lock"),

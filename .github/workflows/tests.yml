@@ -158,8 +158,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # D-1751: public-pattern scrub over the whole tree. No --words and no private rules:
-  # the private word list never enters CI; output is path:line:rule only. Runs on every change.
+  # D-4713: use the base branch's scanner and rules for PR content.
   scrub:
     name: 'Public scrub: no private names or secrets'
     needs: select
@@ -168,11 +167,42 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with: {path: candidate, fetch-depth: 0, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: scrub-policy
+          persist-credentials: false
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - name: scrub_check (public patterns)
-        run: python tools/split/scrub_check.py . --rules tools/split/manifest.toml --rules tools/split/scrub_ci.toml
+      - name: Scrub public patterns
+        run: |
+          python -E scrub-policy/tools/split/scrub_check.py candidate \
+            --rules scrub-policy/tools/split/manifest.toml \
+            --rules scrub-policy/tools/split/scrub_ci.toml
+      - name: Scrub private words in proposed changes
+        env:
+          SCRUB_WORD_LIST: ${{ secrets.PLANGRAPH_SCRUB_WORD_LIST }}
+          SCRUB_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if ! grep -Eq '^[[:space:]]*[^[:space:]#]' <<< "$SCRUB_WORD_LIST"; then
+            echo 'Public scrub requires the private word list' >&2
+            exit 1
+          fi
+          umask 077
+          words=$(mktemp "$RUNNER_TEMP/scrub-words.XXXXXX")
+          trap 'rm -f -- "$words"' EXIT
+          printf '%s\n' "$SCRUB_WORD_LIST" > "$words"
+          unset SCRUB_WORD_LIST
+          range=()
+          if [[ -n "$SCRUB_BASE" && "$SCRUB_BASE" != 0000000000000000000000000000000000000000 ]]; then
+            range=(--base "$SCRUB_BASE" --head HEAD)
+          fi
+          python -E scrub-policy/tools/split/scrub_check.py candidate \
+            --rules scrub-policy/tools/split/manifest.toml \
+            --rules scrub-policy/tools/split/scrub_ci.toml --words "$words" "${range[@]}"
 
   # AO-400LOC (D-3198): a file over 400 lines needs a .filesize-baseline entry
   # that only shrinks vs the base: PR origin/main, push the pushed-over sha, else HEAD~1.

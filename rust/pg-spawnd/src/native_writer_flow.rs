@@ -1,14 +1,20 @@
 //! Review the completed writer batch before running its affected checks.
 use super::{
-    fast_checks_through_infra, final_gates, prompt_text, push, push_failure,
-    record_head_acceptance, record_review, resume, resume_review_fix, review_round, round_cap,
-    rounds, stage, timing, verify_round_head, Driver, FAST_CHECK_FIXES, NO_COMMIT_RESUMES,
-    PUSH_FIXES, REVIEW_DEFERRED, REVIEW_TRIES, STOPPED,
+    fast_checks_through_infra, pre_review::final_gates, prompt_text, push, push_failure,
+    record_head_acceptance, record_review, report, resume, resume_review_fix, review_round,
+    round_cap, rounds, stage, timing, verify_round_head, Driver, FAST_CHECK_FIXES,
+    NO_COMMIT_RESUMES, PUSH_FIXES, REVIEW_DEFERRED, REVIEW_TRIES, REVIEW_UNSEATED_EXIT, STOPPED,
 };
 use serde_json::{json, Value};
-#[path = "native_writer_report.rs"]
-mod report;
-use report::continue_batch;
+
+/// Use the host's positive review budget, defaulting to thirty minutes.
+pub(crate) fn review_budget_seconds() -> u32 {
+    std::env::var("PLANGRAPH_NATIVE_REVIEW_SECONDS")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .filter(|seconds| (1..=86_400).contains(seconds))
+        .unwrap_or(1800)
+}
 
 /// Run the exact-head affected checks after review and retain the full failure output for repairs.
 fn run_checked_head(
@@ -161,7 +167,7 @@ pub(super) fn writer_attempt(
         record["final_head"] = json!(head);
         let committed = last_turn_head != head;
         last_turn_head.clone_from(&head);
-        if continue_batch(driver, record, &session, committed)? {
+        if report::continue_batch(driver, record, &session, committed)? {
             continue;
         }
         record.as_object_mut().unwrap().remove("unreported_items");
@@ -201,6 +207,11 @@ pub(super) fn writer_attempt(
         }
         record["final_head"] = json!(head);
         if !has_commits {
+            if !session.is_empty() {
+                if let Some(reason) = report::repeated_blocker(record, &head) {
+                    return Err((4, format!("writer_blocked: {reason}")));
+                }
+            }
             idle += 1;
             if idle > NO_COMMIT_RESUMES || session.is_empty() {
                 return Err((
@@ -217,10 +228,8 @@ pub(super) fn writer_attempt(
         }
         idle = 0;
         checked_head = Some(head.clone());
-        if let Err((code, failure)) = final_gates(driver, record, &head) {
-            record["pre_review_gate_failure"] = json!({"head":head, "output":failure});
-            record["head_gate"] = pg_spawnd::head_gate::diagnostic(&base, &head, false, &failure);
-            if failure == STOPPED || session.is_empty() {
+        if let Err((code, failure)) = final_gates(driver, record, &base, &head) {
+            if code == 4 || failure == STOPPED || session.is_empty() {
                 return Err((code, failure));
             }
             if rounds::observe(driver, record, &head, "fast_check", 1, &failure)
@@ -264,6 +273,13 @@ pub(super) fn writer_attempt(
             record["review_ready"] = json!({
                 "head": head, "status": "passed", "review_base": record["review_base"],
             });
+            let deadline = record["review_deadline_unix"]
+                .as_f64()
+                .filter(|_| base_retries > 0)
+                .unwrap_or_else(|| {
+                    pg_worker_core::run::finalize::now() + f64::from(review_budget_seconds())
+                });
+            record["review_deadline_unix"] = json!(deadline);
             driver.save(record).map_err(|e| (6, e))?;
             let previous = (record["review"]["verdict"] == "REQUEST_CHANGES"
                 || record["check_fix_from"] == record["review"]["head"]
@@ -272,7 +288,7 @@ pub(super) fn writer_attempt(
             let started = stage::now();
             stage::review_started(record);
             driver.save(record).map_err(|e| (6, e))?;
-            let review = review_round(driver, record, &head, previous.as_ref());
+            let review = review_round(driver, record, &head, previous.as_ref(), deadline);
             stage::review_finished(record);
             stage::record(record, "review", &head, started);
             let review = review?;
@@ -324,7 +340,7 @@ pub(super) fn writer_attempt(
                     record.as_object_mut().unwrap().remove("check_fix_from");
                     continue;
                 }
-                final_gates(driver, record, &head)?;
+                final_gates(driver, record, &base, &head)?;
             }
             if let Err(failure) = run_checked_head(driver, record, &head)? {
                 fixes += 1;
@@ -358,6 +374,15 @@ pub(super) fn writer_attempt(
             }
             driver.save(record).map_err(|error| (7, error))?;
             match push::accepted(driver, record, &head) {
+                Ok(()) if checks_only => {
+                    return Err((
+                        REVIEW_UNSEATED_EXIT,
+                        format!(
+                            "review route has no eligible seats: {}",
+                            record["review_causes"]
+                        ),
+                    ))
+                }
                 Ok(()) => return Ok(0),
                 Err(failure) => {
                     let failures = push_failure(record, &head, &failure);

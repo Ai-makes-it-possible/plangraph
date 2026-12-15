@@ -1,14 +1,8 @@
 use super::{native_writer, writer_effort, Driver, Host, WRITER_EFFORT};
-#[cfg(unix)]
-use crate::native_writer_remote_resume as remote_resume;
 use pg_worker_core::cargo_build_target::{self, Placement};
-use pg_worker_core::run::record::{run_dir, valid_run_id};
+use pg_worker_core::run::record::valid_run_id;
 use serde_json::{json, Value};
-use std::{
-    fs,
-    io::{Read, Write},
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 pub(super) fn read_record(path: &Path) -> Result<Value, String> {
     crate::records::read_record_file(path)
@@ -41,18 +35,19 @@ pub(super) fn mark_process(record: &mut Value) {
     }
 }
 
-/// Choose the last green alpha run base unless the card justifies a pinned alternative.
+/// Choose the published alpha tip unless the card requests an admitted alternative.
 fn writer_base(record: &Value, card: &Value) -> Result<String, String> {
+    use super::base::DEFAULT_WRITER_BASE;
     const GOOD: &str = "refs/heads/alpha-good";
     let Some(base) = record["base_ref"].as_str() else {
-        return Ok(GOOD.into());
+        return Ok(DEFAULT_WRITER_BASE.into());
     };
     // The transport rewrites a pinned source checkout to a content-addressed placement ref.
     let placement = base
         .strip_prefix("refs/heads/plangraph-placement/")
         .is_some_and(|name| name.len() == 32 && name.bytes().all(|byte| byte.is_ascii_hexdigit()))
         && card["lane_admitted"] == true;
-    if matches!(base, GOOD | "refs/heads/alpha")
+    if matches!(base, GOOD | DEFAULT_WRITER_BASE)
         || placement
         || card["base_reason"]
             .as_str()
@@ -99,7 +94,7 @@ impl Host {
             record_path,
             base_ref: record["base_ref"]
                 .as_str()
-                .unwrap_or("refs/heads/alpha-good")
+                .unwrap_or(super::base::DEFAULT_WRITER_BASE)
                 .into(),
             tool_path: record["tool_path"]
                 .as_str()
@@ -129,6 +124,9 @@ impl Host {
         } else {
             pg_spawnd::batch_writer_brief::render_in(prompt, &self.repo)?.into_owned()
         };
+        if request["card"]["lane_admitted"] == true {
+            crate::launch_admission::show_assigned(&mut self.brief, &request["card"]["item_keys"]);
+        }
         if let Some(files) = request["card"]["files"].as_array() {
             let paths = files.iter().filter_map(Value::as_str).collect::<Vec<_>>();
             let required =
@@ -170,6 +168,7 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         // No disk is selected for a card that is refused: the terminal record names the sandbox.
         return refuse_card(record, &record_path, reason);
     }
+    copy_writer_artifacts(&request, &mut record);
     let id = record["run_id"]
         .as_str()
         .filter(|id| valid_run_id(id))
@@ -205,15 +204,18 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     execute_request(&request, record)
 }
 
+/// Publish a named refusal even when no writer worktree was created.
 fn refuse_card(mut record: Value, record_path: &Path, reason: String) -> Result<(), String> {
     let state = record_path
         .ancestors()
         .nth(3)
         .ok_or("record_path has no state root")?;
-    record["cwd"] = json!(record_path
-        .parent()
-        .ok_or("record directory missing")?
-        .join("worktree"));
+    if record["cwd"].is_null() {
+        record["cwd"] = json!(record_path
+            .parent()
+            .ok_or("record directory missing")?
+            .join("worktree"));
+    }
     record["status"] = json!("refused");
     record["exit_code"] = json!(5);
     record["reason"] = json!(reason);
@@ -280,6 +282,11 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
     );
     pg_spawnd::lane_guard::publish_marker(request, &mut record);
     let mut host = Host::from_request(request, &record, record_path)?;
+    let _review_owner =
+        match crate::launch_admission::claim_review_dir(&host.state, &host.reviews, &host.run_id) {
+            Ok(owner) => owner,
+            Err(reason) => return refuse_card(record, &host.record_path, reason),
+        };
     if let Err(reason) = host.configure(request) {
         record["status"] = json!("failed");
         record["exit_code"] = json!(5);
@@ -298,11 +305,6 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
         record["plan"]["static_v0"] = json!("native-codex");
     }
     record["cwd"] = json!(host.cwd);
-    for field in ["writer_status_path", "writer_slices_path"] {
-        if let Some(path) = request["card"][field].as_str() {
-            record[field] = json!(path);
-        }
-    }
     host.bind_writer_artifact_paths(&mut record);
     match writer_base(&record, &request["card"]) {
         Ok(base) => host.base_ref = base,
@@ -333,7 +335,7 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
 fn writer_base_defaults_to_green_alpha_and_requires_a_reason_for_main() {
     assert_eq!(
         writer_base(&json!({}), &json!({})).unwrap(),
-        "refs/heads/alpha-good"
+        "refs/heads/alpha"
     );
     let main = json!({"base_ref": "refs/heads/main"});
     assert!(writer_base(&main, &json!({}))
@@ -345,243 +347,6 @@ fn writer_base_defaults_to_green_alpha_and_requires_a_reason_for_main() {
     );
 }
 
-fn read_prompt(path: &Path) -> Result<String, String> {
-    let mut text = String::new();
-    crate::records::open_record(path)
-        .and_then(|file| file.take(1024 * 1024 + 1).read_to_string(&mut text))
-        .map_err(|e| format!("resume prompt unreadable: {e}"))?;
-    if text.trim().is_empty() || text.len() > 1024 * 1024 {
-        return Err("resume prompt must contain between 1 byte and 1 MiB of text".into());
-    }
-    Ok(text)
-}
-
-enum ResumeMode<'a> {
-    PromptFile(&'a Path),
-    #[cfg(unix)]
-    Request(&'a remote_resume::Request, &'a mut dyn Write),
-}
-
-#[cfg(unix)]
-impl ResumeMode<'_> {
-    fn acknowledge(self, record: &Value) {
-        if let Self::Request(_, output) = self {
-            // Losing the reply cannot cancel an already-admitted round.
-            let _ = writeln!(output, "{}", remote_resume::acknowledged(record));
-            let _ = output.flush();
-        }
-    }
-}
-
-/// Resume the saved session once the owning supervisor has ended and its worktree is available.
-fn reopen(state: &Path, id: &str, mode: ResumeMode<'_>) -> Result<Value, String> {
-    let directory = run_dir(state, id).map_err(|_| "unknown run id")?;
-    let path = directory.join("record.json");
-    let _owner = crate::writer_control::supervisor_guard(&path).map_err(|reason| {
-        let active = read_record(&path).unwrap_or(Value::Null);
-        let lane = active["batch_key"]
-            .as_str()
-            .or(active["item_key"].as_str())
-            .unwrap_or(id);
-        let session = active["session_id"].as_str().unwrap_or("unknown");
-        let reviewed = active["review"]["head"].as_str().unwrap_or("unknown");
-        let current = active["cwd"]
-            .as_str()
-            .and_then(|cwd| pg_spawnd::head_gate::git(Path::new(cwd), &["rev-parse", "HEAD"]).ok());
-        format!(
-            "{reason}: lane {lane}, session {session}, reviewed head {reviewed}, actual head {}",
-            current.as_deref().unwrap_or("unknown")
-        )
-    })?;
-    let mut record = read_record(&path)?;
-    #[cfg(target_os = "linux")]
-    super::batch_steps::check_legacy(&record)?;
-    if record["run_id"] != id
-        || record["run_kind"] != "native-codex"
-        || record["overflow_remote"] == true
-        || record["origin_receipt"] == true
-    {
-        return Err("resume must run on the native writer's owning host".into());
-    }
-    #[cfg(unix)]
-    if let ResumeMode::Request(request, _) = &mode {
-        if request.check(id, &record)?.is_some() {
-            mode.acknowledge(&record);
-            return Ok(record);
-        }
-    }
-    if !matches!(
-        record["status"].as_str(),
-        Some("completed" | "failed" | "cancelled")
-    ) || !record["ended"].is_number()
-        || record["survivors"]
-            .as_array()
-            .is_some_and(|rows| !rows.is_empty())
-    {
-        return Err("native writer has no safely ended run to resume".into());
-    }
-    let session = record["session_id"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .ok_or("run has no Codex session")?
-        .to_owned();
-    let request_path = directory.join("native-request.json");
-    let request = crate::native_writer_scope::read_verified_request(&record, &request_path)?;
-    if request["record"]["run_id"] != id {
-        return Err("native request belongs to another run".into());
-    }
-    #[cfg(unix)]
-    if matches!(mode, ResumeMode::Request(..)) && request["record"]["host"] != record["host"] {
-        return Err("native request belongs to another host".into());
-    }
-    let mut host = Host::from_request(&request, &record, path)?;
-    pg_worker_core::work_copies::existing_run(id, &host.cwd).map_err(|error| error.to_string())?;
-    if !host.cwd.is_dir() {
-        return Err("native writer worktree is gone".into());
-    }
-    host.configure(&request)?;
-    let head = host.head()?;
-    if let Some(reviewed) = record["review"]["head"]
-        .as_str()
-        .filter(|_| record["review"]["verdict"] == "REQUEST_CHANGES")
-    {
-        native_writer::verify_round_head(&mut host, &record, &session, reviewed)
-            .map_err(|(_, reason)| reason)?;
-    }
-    // Cancellation can stop the supervisor before it records the worktree's HEAD.
-    let cancelled_without_head = record["status"] == "cancelled" && record["final_head"].is_null();
-    if !cancelled_without_head && record["final_head"] != head {
-        return Err("native worktree HEAD differs from the ended run".into());
-    }
-    let placement = cargo_admission(record.get("cargo_build"), true)?;
-    host.confirm_disk_floor(native_writer::DISK_FLOOR_GB, || host.worktree_free())?;
-    let recheck = match &mode {
-        #[cfg(unix)]
-        ResumeMode::Request(request, _) => request.recheck,
-        ResumeMode::PromptFile(_) => false,
-    };
-    if !recheck {
-        if let Some(reason) = native_writer::rounds::resume_stop(&record) {
-            return Err(format!(
-                "{reason}: native writer stopped by the batch ledger"
-            ));
-        }
-    }
-    let prompt = match &mode {
-        ResumeMode::PromptFile(path) => read_prompt(path)?,
-        #[cfg(unix)]
-        ResumeMode::Request(request, _) => {
-            match crate::native_writer_scope::admit(
-                state,
-                &record,
-                &request.add_items,
-                request.decision.as_deref(),
-            )? {
-                Some(grant) => {
-                    let prompt = format!(
-                        "{}\nAuthorized by {}: {}.",
-                        request.prompt,
-                        grant.decision,
-                        grant.add_items.join(", ")
-                    );
-                    crate::native_writer_scope::record_admission(&mut record, &grant);
-                    prompt
-                }
-                None => request.prompt.clone(),
-            }
-        }
-    };
-    let log_offset = fs::metadata(directory.join("native.log"))
-        .map_err(|e| format!("native session log unavailable: {e}"))?
-        .len();
-    host.reviews_started = record["reviews"].as_array().map_or(0, Vec::len);
-    record["resume_from"] = json!({
-        "head":head,"status":record["status"],"started":record["started"],
-        "ended":record["ended"],"exit_code":record["exit_code"],"log_offset":log_offset
-    });
-    record["resume_number"] = json!(record["resume_number"]
-        .as_u64()
-        .unwrap_or(0)
-        .checked_add(1)
-        .ok_or("resume number overflow")?);
-    record["status"] = json!("running");
-    record["cargo_build"] = json!(placement);
-    record["started"] = json!(chrono::Utc::now().timestamp_millis() as f64 / 1000.0);
-    record["review_rounds"] = json!(0);
-    native_writer::clear_ended(&mut record, native_writer::RESUME_REOPEN_FIELDS);
-    record.as_object_mut().unwrap().remove("final_head");
-    record
-        .as_object_mut()
-        .unwrap()
-        .remove("resume_prompt_sha256");
-    #[cfg(unix)]
-    if let ResumeMode::Request(request, _) = &mode {
-        request.remember(&mut record);
-    }
-    mark_process(&mut record);
-    host.save(&record)?;
-    #[cfg(unix)]
-    mode.acknowledge(&record);
-    Ok(if recheck {
-        native_writer::run_recheck(&mut host, record)
-    } else {
-        native_writer::run_resume(&mut host, record, &session, &prompt)
-    })
-}
-
-#[cfg(unix)]
-fn resume_from_stdin(state: &Path, id: &str, output: &mut dyn Write) -> Result<(), String> {
-    let result = remote_resume::Request::read(std::io::stdin())
-        .and_then(|request| reopen(state, id, ResumeMode::Request(&request, output)));
-    if let Err(error) = result {
-        writeln!(output, "{}", remote_resume::refused(id, error)).map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
-pub(crate) fn resume(args: Vec<String>, output: &mut dyn Write) -> Result<(), String> {
-    let usage = "usage: pg-spawnd resume RUN_ID --prompt-file PATH [--state PATH]";
-    let mut args = args.iter().map(String::as_str);
-    let id = args.next().ok_or(usage)?;
-    if id == "--help" || id == "-h" {
-        return writeln!(output, "{usage}").map_err(|e| e.to_string());
-    }
-    let mut prompt_path = None;
-    let mut state = None;
-    #[cfg(unix)]
-    let mut request_stdin = false;
-    while let Some(flag) = args.next() {
-        match flag {
-            "--prompt-file" if prompt_path.is_none() => {
-                prompt_path = Some(args.next().ok_or(usage)?)
-            }
-            "--state" if state.is_none() => state = Some(args.next().ok_or(usage)?),
-            #[cfg(unix)]
-            "--request-stdin" if !request_stdin => request_stdin = true,
-            _ => return Err(usage.into()),
-        }
-    }
-    let state = crate::state::resolve_state(state, |key| std::env::var_os(key))?;
-    #[cfg(unix)]
-    if request_stdin {
-        if prompt_path.is_some() {
-            return Err(usage.into());
-        }
-        return resume_from_stdin(&state, id, output);
-    }
-    let prompt = Path::new(prompt_path.ok_or(usage)?);
-    let directory = run_dir(&state, id).map_err(|_| "unknown run id")?;
-    if !directory.join("record.json").exists() {
-        return Err("unknown run id".into());
-    }
-    let record = reopen(&state, id, ResumeMode::PromptFile(prompt))?;
-    writeln!(output, "{record}").map_err(|e| e.to_string())?;
-    if record["status"] != "completed" {
-        return Err(record["reason"]
-            .as_str()
-            .or_else(|| record["round_stop"].as_str())
-            .unwrap_or("native resume failed")
-            .into());
-    }
-    Ok(())
-}
+#[path = "native_writer_resume.rs"]
+mod resume;
+pub(crate) use resume::resume;

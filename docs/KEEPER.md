@@ -49,6 +49,10 @@ priority, source, note, description, host, corrects, state, epoch, claimed_by, d
 
 ### Audit a Git history rewrite
 
+Both administration spellings use the same project alias graph. See the
+[commit-remap commands](keeper-postgres.md#rehearse-a-history-rewrite)
+for the explicit-schema interface.
+
 On Unix, use the Keeper database's `PG_DSN` and set `PG_SCHEMA` to the
 specific Keeper schema. Preview the filter-repo map with a read-only database
 connection, then omit `--dry-run` to import it with an administrator connection.

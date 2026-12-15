@@ -314,3 +314,38 @@ pub(crate) fn list_runs(state: &Path) -> Vec<Value> {
     });
     runs
 }
+
+#[cfg(test)]
+mod receipt_budget_tests {
+    use super::*;
+
+    /// Bound the emitted JSON even when escaping the failure reason expands it.
+    #[test]
+    fn mcp_status_bounds_large_reasons_and_keeps_verbose_plan() {
+        let reason = "review failed: ".to_owned() + &"\\\"é".repeat(2048);
+        let row = json!({
+            "run_id": "run-test", "host": "worker", "status": "failed",
+            "chosen_leg": {"id": "fixture-leg"}, "reason": reason,
+            "plan": {"notes": "plan".repeat(15_000)}
+        });
+        let state = Path::new("state");
+        let reply = crate::mcp_receipts::mcp_run_text(row.clone(), state, false);
+        assert!(
+            reply.len() < 2000,
+            "status receipt measured {} bytes",
+            reply.len()
+        );
+        let compact: Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(compact["run_id"], "run-test");
+        assert_eq!(compact["status"], "failed");
+        assert_eq!(compact["host"], "worker");
+        assert_eq!(compact["leg"], "fixture-leg");
+        assert!(compact["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("review failed: "));
+        assert!(compact["plan"].is_null());
+        let verbose = crate::mcp_receipts::mcp_run_text(row.clone(), state, true);
+        assert_eq!(serde_json::from_str::<Value>(&verbose).unwrap(), row);
+    }
+}

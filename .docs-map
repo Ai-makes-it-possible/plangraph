@@ -26,6 +26,8 @@ rust/pg-reap/** -> docs/pg-reap.md
 rust/test_support/keeper_schema.rs -> docs/keeper-postgres.md
 rust/worker-core/src/host_readiness_hooks.rs -> docs/host-tools.md
 rust/worker-core/src/host_readiness_native.rs -> docs/host-tools.md
+rust/worker-core/src/host_projection*.rs -> docs/host-tools.md
+rust/plangraph-cli/tests/genconfig.rs -> docs/fleet-sync.md
 rust/worker-core/tests/host_readiness/** -> docs/host-tools.md
 rust/worker-core/src/bin/pg-host-readiness.rs -> docs/host-tools.md
 rust/worker-core/src/env_check.rs -> docs/TESTING.md
@@ -42,6 +44,8 @@ src/plangraph/routing_support/clients.py -> docs/lean-review-harness.md
 src/plangraph/routing_support/review_mode.py -> docs/lean-review-harness.md
 src/plangraph/spawner/** -> docs/SPAWNER.md
 rust/plangraph-cli/src/spawner_cli_skill_tests.rs -> docs/SPAWNER.md
+rust/plangraph-cli/src/plan_order_launch.rs -> docs/SPAWNER.md
+rust/plangraph-cli/tests/plan_order_launch.rs -> docs/SPAWNER.md
 rust/worker-core/src/writer_* -> docs/SPAWNER.md
 rust/worker-core/src/turn_budget/** -> docs/turn-budget-hook.md
 rust/pg-spawnd/src/records_reap.rs -> docs/spawner-ps.md
@@ -68,6 +72,7 @@ rust/pg-spawnd/src/round_replan* -> docs/native-writer-progress-admission.md
 rust/pg-spawnd/src/native_writer_cargo.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_effort.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_worktree.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/native_writer_session_preflight.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/head_gate*.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/external_run_gate_tests.rs -> docs/operations/spawner-prompt-rules.md
 rust/pg-spawnd/src/native_writer_test_driver.rs -> docs/native-codex-writer.md
@@ -178,6 +183,7 @@ rust/plangraph-cli/src/land/driver_recovery_tests.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/admission.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/admission_tests.rs -> docs/landing-train.md
 rust/pg-spawnd/src/native_writer_flow.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/native_writer_pre_review.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_report.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_scope.rs -> docs/native-codex-writer.md
 rust/plangraph-cli/src/land/waiting.rs -> docs/landing-train.md

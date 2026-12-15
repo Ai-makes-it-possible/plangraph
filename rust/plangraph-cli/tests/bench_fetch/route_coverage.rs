@@ -26,7 +26,7 @@ fn entry(slug: &str, score: Value, cost: Value) -> Value {
 }
 
 /// Every leg the route may rank gets u_core once the configured cells are fetched: a leg added to
-/// the route without a cell in configuration/benchmark_legs.toml fails here.
+/// the route without a cell in rust/plangraph-cli/benchmark_legs.toml fails here.
 #[test]
 fn every_route_candidate_has_a_benchmark_row_after_a_fixture_fetch() {
     let tmp = tempfile::tempdir().unwrap();
@@ -43,7 +43,7 @@ fn every_route_candidate_has_a_benchmark_row_after_a_fixture_fetch() {
         "{}",
         String::from_utf8_lossy(&seeded.stderr)
     );
-    let config_path = repo().join("configuration/benchmark_legs.toml");
+    let config_path = repo().join("rust/plangraph-cli/benchmark_legs.toml");
     // One source entry per distinct slug, shared by cells that use the same source model.
     let cells = fetch(&["--config", config_path.to_str().unwrap(), "--cells"]);
     assert_eq!(cells.status.code(), Some(0));

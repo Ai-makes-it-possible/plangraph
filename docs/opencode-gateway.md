@@ -64,6 +64,16 @@ The witness and child configuration share the same resolver; private call-log
 credentials stay in the parent. Existing explicit child URLs and config-only
 root-placeholder precedence remain unchanged.
 
+## Client and management credentials
+
+The host key reader uses an existing `AUTOOS_OMNIROUTE_KEY` first. For gateway
+legs without that environment value, it reads `~/.config/plangraph/omniroute-client.key`.
+On POSIX, the current user must own the regular file and its containing
+directory, with permissions `0600` and `0700` or stricter. The reader can fall
+back to the legacy key source when the file is absent. An invalid configured
+file leaves the key unresolved. The renderer keeps an environment reference
+in the child configuration.
+
 The management token for the gateway management API (call logs, the
 provider-state and quota-utilization readers in `quota_snapshots`) is read by `opencode_render.load_token`:
 `PLANGRAPH_GATEWAY_LOG_TOKEN`, then the file named by

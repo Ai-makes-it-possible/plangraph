@@ -43,7 +43,7 @@ fn host_push_reclaims_cargo_after_the_other_build_releases_its_lease() {
     .unwrap();
     host.run_id = "run-localbase".into();
     let head = host.prepare().unwrap();
-    let target = dir.path().join("cargo-target");
+    let target = dir.path().join("build").join("cargo-target");
     host.record_path = dir
         .path()
         .join("runs")

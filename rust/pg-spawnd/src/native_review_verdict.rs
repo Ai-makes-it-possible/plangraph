@@ -2,6 +2,18 @@
 use pg_worker_core::review_split::unquoted_lines;
 use serde_json::{json, Value};
 
+/// Identify terminal admission diagnostics emitted by the review planner and seat queue.
+pub(crate) fn seat_refusal(reason: &str) -> bool {
+    [
+        "two distinct review families unavailable",
+        "seat_queue_timeout:",
+        "seat_leg_limited:",
+        "review_deadline:",
+    ]
+    .iter()
+    .any(|diagnostic| reason.contains(diagnostic))
+}
+
 /// Structured verdict of one review text bound to `head`: the last VERDICT line decides and
 /// must be canonical; a `HEAD: <sha>` line naming another head, or an ACCEPT that names no
 /// changed file, is `no_verdict`.

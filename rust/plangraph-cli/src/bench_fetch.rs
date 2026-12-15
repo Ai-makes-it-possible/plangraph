@@ -19,7 +19,7 @@ use std::{
 };
 
 const USAGE: &str = "usage: plangraph bench-fetch [--config FILE] [--source FILE] [--catalog DB] [--attempts FILE | --no-own] [--days N] | bench-fetch [--config FILE] --cells";
-const DEFAULT_CONFIG: &str = "configuration/benchmark_legs.toml";
+const DEFAULT_CONFIG: &str = "rust/plangraph-cli/benchmark_legs.toml";
 /// Own runs on one cell before the pass rate is stored; the planner ranks by it from this count
 /// on (`OWN_P_HAT_MIN_RUNS`).
 const OWN_MIN_RUNS: usize = 20;

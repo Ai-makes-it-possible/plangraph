@@ -19,6 +19,8 @@ const REASONS: [&str; 5] = [
     "lane_collision",
     "lane_too_many_keys",
     "keeper_lanes_unknown",
+    "no_admitted_item",
+    "review_dir_in_use",
 ];
 
 /// The stable reason a refusal message opens with, when the lane guard refused.
@@ -147,11 +149,7 @@ fn admit_with(
     )
     .map_err(|refusal| match refusal.code {
         "batch_input" => parameter(refusal.message),
-        code => ToolError::Refused {
-            kind: RefusalKind::Lane(code),
-            message: refusal.message,
-            legs: vec![],
-        },
+        _ => lane_refusal(refusal),
     })?;
     let mut admitted = args.clone();
     // Only this guard may say the keys were admitted; a caller-supplied mark is dropped.
@@ -166,6 +164,15 @@ fn admit_with(
         card.insert("lane_override".into(), Value::String(reason));
     }
     Ok(admitted)
+}
+
+/// Preserve the admission reason in both CLI and placement replies.
+fn lane_refusal(refusal: pg_spawnd::lane_guard::Refusal) -> ToolError {
+    ToolError::Refused {
+        kind: RefusalKind::Lane(refusal.code),
+        message: refusal.message,
+        legs: vec![],
+    }
 }
 
 /// Admit against fixture run records and a Keeper response with no open lanes.

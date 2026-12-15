@@ -133,7 +133,7 @@ fn install_with(
                 "checkout changed during release verification",
             ));
         }
-        projections::refresh(&repo, home)?;
+        projections::refresh(home)?;
         if receipt.activated_head() != release.head {
             if ReleaseStamp::from_repo(&repo)? != release {
                 return Err(io::Error::other(
@@ -179,7 +179,7 @@ fn install_with(
         plan::check_installed(&metadata, &installed, keeper).map_err(io::Error::other)?;
         Ok(digests)
     })?;
-    projections::refresh(&repo, home)?;
+    projections::refresh(home)?;
     if ReleaseStamp::from_repo(&repo)? != release || !release_inputs_clean(&repo)? {
         return Err(io::Error::other(
             "checkout release inputs changed during publication",

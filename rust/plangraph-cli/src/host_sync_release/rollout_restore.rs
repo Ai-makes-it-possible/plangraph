@@ -144,7 +144,7 @@ impl Snapshot {
         if self.reload {
             reload(&self.repo)?;
         }
-        super::super::projections::refresh(&self.repo, home).map_err(|e| e.to_string())?;
+        super::super::projections::refresh(home).map_err(|e| e.to_string())?;
         Ok(())
     }
 

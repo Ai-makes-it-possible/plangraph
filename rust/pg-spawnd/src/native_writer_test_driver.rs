@@ -6,6 +6,7 @@ struct Fake {
     calls: Vec<Option<String>>,
     heads: usize,
     stale: bool,
+    prepare_error: Option<&'static str>,
     disk: u64,
     disk_after_prepare: Option<u64>,
     gates: bool,
@@ -39,6 +40,7 @@ struct Fake {
     reviews: Vec<Option<serde_json::Value>>,
     defer_review_on: Option<usize>,
     fail_first_review: bool,
+    review_refusal: Option<&'static str>,
     pushed: Vec<String>,
     alpha_heads: Vec<String>,
     push_failures: usize,
@@ -64,6 +66,9 @@ impl Driver for Fake {
         self.round_state.as_deref()
     }
     fn prepare(&mut self) -> Result<String, String> {
+        if let Some(reason) = self.prepare_error {
+            return Err(reason.into());
+        }
         if self.stale {
             Err("stale base".into())
         } else {
@@ -180,6 +185,9 @@ impl Driver for Fake {
         previous: Option<&serde_json::Value>,
     ) -> Result<serde_json::Value, String> {
         self.reviews.push(previous.cloned());
+        if let Some(reason) = self.review_refusal {
+            return Err(reason.into());
+        }
         if self.fail_first_review && self.reviews.len() == 1 {
             return Err("temporary route preview failure".into());
         }

@@ -28,6 +28,12 @@ extending a collection replaces buckets by key. An earlier cutoff cannot
 replace a later observation of the same bucket. The weekly comparison returns
 both seven-day windows with observed seconds and commits per observed day.
 
+The oversight CI-pressure check compares main CI attempts against the item
+keys in the landed-item ledger for the same rolling 24-hour window. It uses
+the latest observed cutoff at or before the check time and requires the cutoff
+to be at most two hours old. A gap in hourly coverage or a stale cutoff makes
+the sample unavailable.
+
 Train counts, part counts and elapsed build-to-land time come from the
 existing landing table. Set `PLANGRAPH_THROUGHPUT_RUNS` to a path list of runs directories
 containing native writer and associated reviewer records. The collector uses

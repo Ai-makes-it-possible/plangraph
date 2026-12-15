@@ -236,6 +236,7 @@ impl LandingForge for Forge {
             }
             return Ok(pull);
         }
+        super::prior_ci::require(repo, branch, head)?;
         ensure_branch(repo, branch, head)?;
         self.request(
             "--method",

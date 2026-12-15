@@ -66,6 +66,8 @@ pub mod host_overflow;
 pub mod host_policy_copy;
 pub mod host_probe;
 pub mod host_profile;
+pub mod host_projection;
+pub mod host_projection_cli;
 pub mod host_readiness;
 pub mod hosts;
 pub mod idle_targets;

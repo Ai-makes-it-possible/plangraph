@@ -73,14 +73,8 @@ Item-bound reviews request the two seats required by GO. The planner can substit
 for Muse or DeepSeek for SubQ according to admission policy. It refuses the review when it
 cannot fill both slots.
 
-### Train part single-seat rules
-
-- `gpt-high` uses `gpt` with a different writer family, effort `high`, decision `D-6804`.
-- `hydrogen` uses `agy-gemini-4-hydrogen-high`.
-
-The landing gate reads these entries from `_train_part_single_seat` in the review
-route policy. A train manifest records the entry used for each part. An entry can
-expire at an RFC 3339 timestamp set in `expires_at`.
+See [train part single-seat rules](spawner-reliability.md#train-part-single-seat-rules)
+for the configured landing exceptions.
 
 A native writer places its fast checks on the least-loaded eligible fleet host and can retry a loaded-host timeout once elsewhere. The run record keeps both host IDs when that retry occurs. [Fast-check placement](native-codex-writer.md#fast-check-placement)
 
@@ -154,6 +148,7 @@ names every refusal.
 Spawn records carry `placement` with `host`, `reason`, and `free_mb`. Route planning accepts
 a placement snapshot. Other eligible spawns try SSH overflow when local admission refuses.
 Dry runs launch nothing; a workspace review's dry run still records the `placement` host. Private or unknown repositories stay local; a local benchmark database does not keep a spawn local.
+
 Repository-required reviews that use the existing checkout apply orchestration fallback
 health thresholds. In-worker native reviews with a disposable checkout can run locally
 without host registration if worker placement is allowed and the host meets disk and RAM limits.
@@ -162,6 +157,22 @@ Native writer capacity and its queue are described in [placement rules](placemen
 Named hosts, the host launch policy, explicit overflow and the remote launch
 (receipts, commit transfer) are in
 [remote placement](operations/spawner-remote-placement.md).
+
+### Start a plan-order part
+
+`plangraph launch writer --card part.json --prompt-file brief.md` submits the
+prepared writer brief to the implement route. The card names the source
+checkout in `repo` and the ordered part roster in `item_keys`. A regular
+writer card gives the full commit in `head`. A native writer card uses
+`run_kind: "native-codex"` and `base_ref`, with an optional full `head`.
+
+`plangraph launch seat --card part.json --prompt-file review.md` sends the
+part roster and the exact `diff_ref.head` with the review request. Include
+`diff_ref.repo` and `diff_ref.base` in the card. The spawner selects seats
+that can inspect a repository and starts them in a disposable checkout of
+the requested head. Both commands return the spawner's JSON receipt and exit status,
+and accept `--state` and `--parent-session`. The launcher starts with a
+zero-second completion wait. Use the receipt's run IDs to follow the runs.
 
 Install the package on each host, then use `python -m plangraph.spawner.cli`
 (or `python tools/plangraph-spawn.py` from a source checkout). No central keeper
@@ -266,6 +277,10 @@ requested and served IDs, including when an effort variant serves its base model
 A writer child holds the gateway API key and session tag and can submit calls
 with that tag. The witness proves the model served for tagged gateway calls;
 it does not prove independence from the child or bind a response to its answer.
+For a gateway leg, the host reads `~/.config/plangraph/omniroute-client.key`
+when the launch environment has no `AUTOOS_OMNIROUTE_KEY` value. The child
+receives the key under that environment name. See [OpenCode gateway credentials](opencode-gateway.md#client-and-management-credentials)
+for file permissions and fallback behavior.
 The management log credential stays in the parent. The child-writable OpenCode
 store remains review-only request-side evidence.
 The provider-state snapshot behind leg routing (`routing_support/quota_snapshots.py`)
@@ -343,6 +358,10 @@ scope in both required slots. When SubQ is unavailable on the route, its
 designated DeepSeek leg can fill that slot. Landed approvals carry the joined
 receipt and preserve the reviewers' actual run and family identities.
 
+Split reviews requested by a native writer inherit its review deadline. A
+deadline limits the writer's wait for the receipt while the supervisor keeps
+its review work separate from the writer place.
+
 Integration scopes list changed contracts with cross-scope and unchanged
 readers, with at most 150 edges per scope. The reviewer verifies references
 found through text search when the pinned index is incomplete. A witnessed
@@ -374,6 +393,8 @@ run `running` and records `first_heartbeat_at`. A child that exits before that p
 reports its terminal result. Spawn waits up to five seconds for this acknowledgement
 when no longer wait was requested. A run that is still waiting returns `queued`.
 
+A native writer checkout without upstream main reports `base_stale: no_origin_main`.
+
 An implement brief that opens with the batch-writer skill uses it for the writer prompt. Generated batch briefs can also identify themselves with their Items and Run values sections.
 
 Run `plangraph host-run` from the orchestrator or a worker-placed run. Inside a Codex workspace-write sandbox, it exits before starting SSH because the sandbox remaps the owner of the system SSH configuration.
@@ -385,6 +406,26 @@ Only actual probe results write liveness state. Gateway adapters call
 Runtime path: `src/plangraph/planner/routing.py` is the only module allowed to
 import `plangraph.spawner` at runtime; the boundary is enforced by
 `tests/test_spawner_import_guard.py`. Selection runs without a feature flag.
+
+### Package progress
+
+Use native MCP `plangraph_package_probe` with `{"run":"run-id"}` for an exact
+registered run, or `{"run":"all"}` for registered implementer runs. A probe
+samples the owner over its fleet SSH route when the record is an origin receipt.
+It returns recorded process liveness, log size and modification time, writer
+status counts and last line, commits ahead of the admitted base, host load and
+memory, and free disk. When the launch card supplies an exact `herdr_pane_id`,
+the owner also queries that pane's agent state. Unavailable evidence is reported
+as null, unknown, or a per-run error.
+
+The spawner saves each observation beside its run record. The next probe reports
+log deltas and time since the last observed change. A run reports `running`,
+`idle-finished`, `blocked-prompt`, `stalled`, or `dead`. The default stall
+threshold is 600 seconds, configurable through `stall_seconds`.
+
+Call `plangraph_package_wait` with exact `runs`, `until: "any_done"` or
+`until: "stalled"`, and a `timeout` in seconds. It returns the latest probe
+rows and whether the requested condition matched within the server-side wait.
 
 ### Card-driven routing core
 

@@ -554,6 +554,11 @@ bin = "live_probe_child"
 not_deployed = "test helper of the live probe tests"
 
 [[binary]]
+package = "pg-worker-core"
+bin = "pg-pilot-preflight"
+not_deployed = "installed manually on the pilot host as documented in docs/setup.md"
+
+[[binary]]
 package = "pg-session-resume"
 bin = "pg-session-resume"
 not_deployed = "docs/SESSION-LIFECYCLE.md: its timer and Stop hook are not enabled yet and need a routing D-id; the binary is installed once they are"

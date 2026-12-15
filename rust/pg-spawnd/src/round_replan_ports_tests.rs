@@ -1,7 +1,7 @@
 use super::*;
 #[path = "round_replan_ports_fixture.rs"]
 pub(crate) mod fixture;
-use fixture::Recorder;
+use fixture::{Recorder, SHARED_RUNNER};
 
 #[test]
 fn a_refusal_runs_to_completion_through_the_command_ports() {
@@ -39,10 +39,7 @@ fn a_refusal_runs_to_completion_through_the_command_ports() {
     assert_eq!(job["plan"]["leg"], "strongest");
     assert_eq!(job["plan"]["slices"][0]["files"], json!(["a/one.rs"]));
     assert_eq!(job["plan"]["slices"][1]["files"], json!(["b/two.rs"]));
-    assert_eq!(
-        job["plan"]["slices"][2]["files"],
-        json!(["tools/affected_tests.py"])
-    );
+    assert_eq!(job["plan"]["slices"][2]["files"], json!([SHARED_RUNNER]));
     // Every open finding of the last round rides on every slice, verbatim.
     for item in defined.iter() {
         assert!(item["description"].as_str().unwrap().contains("HIGH t"));

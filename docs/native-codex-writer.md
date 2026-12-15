@@ -22,11 +22,26 @@ The native worker snapshots repository Git configuration around each writer
 turn. A change ends the run with `GATEFAIL git config` and records the previous
 and current `core.hooksPath` values before head admission.
 
+## Launch admission
+
+Native launches require at least one assigned key. Use a separate `Plan item: project:KEY`
+line for each item in a plain brief. The launch also accepts `Item key:` and keyed level-two
+or level-three headings. Card keys count as assigned keys and appear in the writer brief.
+An unassigned item label is refused before launch. Each live writer holds its review
+directory exclusively, independently of its assigned keys.
+
+The native writer's Git admission commands share a two-minute window within
+the spawn handshake. A timed-out Git process group is reaped before the writer
+ends the original run with `base_admission_timeout` and an `admission_step`.
+
 ## Host preflight
 
 Before a new Codex session, the target checks the client version and the
 unattended approval policy, then checks that a shell can run and Git can read
 the worktree HEAD inside the writer sandbox. Each probe has a 30-second bound.
+Native writer preflight also creates disposable files in both Git directories,
+the leased Cargo target and the sandbox's temporary directory. A failed write
+names the directory role in a `preflight_write` refusal before a model turn starts.
 The native supervisor checks the selected client's Codex home for interactive
 approval settings before it starts preflight.
 Set a routing leg's `minimum_client_version` to require a newer Codex CLI.
@@ -35,6 +50,8 @@ Failed preflights retry after 60, 180 and 600 seconds and then report
 When one-minute load exceeds the CPU count, writer starts are reserved at
 least 45 seconds apart. Stale base refusals show the refresh command
 `git fetch && git merge origin/main`.
+If `origin` is unconfigured or its reachable repository has no `main` branch,
+base admission reports `base_stale: no_origin_main`.
 
 ## Writer lifecycle
 
@@ -83,6 +100,8 @@ Pre-review Cargo lints use the writer's reserved target and the shared Rust
 build settings for incremental compilation, debug information and parallel jobs.
 Each planned Cargo format or Clippy command has a 900-second deadline. A timeout
 names the Cargo command and its deadline in the pre-review gate failure.
+A pre-review timeout ends the round as `gate_unavailable` and preserves the
+saved head for recheck without opening a writer fix turn.
 The writer records the exact candidate head and review basis before launching a review.
 The basis records the destination base, the upstream fork, the observed main and
 the selected diff base. The review worker checks the upstream fork against its own
@@ -265,10 +284,13 @@ usage limit: the run books the limit for every routed Codex leg and sets
 A resume clears these fields. An interrupted review fix keeps its commits in the
 worktree for recovery. Other quota stops publish the committed head through the push gate.
 
-Run `pg-spawnd resume RUN_ID --prompt-file PATH` on the writer's host for an
-external fix round. Use `--state PATH` when the run has a custom state root.
-The run must have ended, and its worktree must still match any saved final head.
-A review fix also requires the current head to match the reviewed head and the
+Run `pg-spawnd resume RUN_ID [--prompt-file PATH]` on the writer's host to
+continue an ended run in a fresh linked worktree. Use `--state PATH` when the
+run has a custom state root. The new run starts at the saved final head or,
+if the run recorded no head, its admitted base. It carries the saved Codex
+session when one is available and uses a continuation prompt by default.
+The remote fix-round control route verifies the same worktree and requires the
+current head to match the reviewed head and the
 tracked files to be clean. The run records the review round, input head and
 session in `writer_fix_round`. Its output head becomes eligible for review and
 publication when that turn completes with a clean worktree.
@@ -287,6 +309,11 @@ The command reuses the recorded Codex session, tool PATH, worktree and review
 directory. It runs the same gates and exact-head review before publishing the
 new result. The record keeps the previous outcome in `resume_from` and the
 ledger appends a row for the fix round's usage.
+
+Before asking for a commit again, the supervisor checks the last two writer
+turns on the saved head. Matching `BLOCKED` reasons end the round and preserve
+the reason with that head. Each turn must update the status report for its
+blocker to count.
 
 Before a native push, the owning host checks its admitted shared Cargo target
 against the cap. If needed it reclaims identified Cargo output under the target's
@@ -520,8 +547,8 @@ For a review-driven fix, the worker groups findings by the file cited in the
 review and includes the original review for context.
 
 Terminal writer runs hand committed work from completed review fix turns and
-other turns to alpha. The default base is `refs/heads/alpha-good`. A card that
-pins another work base supplies `base_reason`.
+other turns to alpha. The default base is the fetched `origin/alpha` tip. A card that
+pins outside the alpha line supplies `base_reason`.
 Batch completion reads item dispositions from the same status path published
 in the run record. For an admitted run it uses the lane's recorded membership,
 so headings in the brief body cannot add work to the batch.
@@ -546,3 +573,12 @@ After each successful turn, the host submits public envelopes from
 `.og-memory/remember.jsonl` and stores the submission report in the run
 record. A resume keeps the session's original brief. Graph access and
 promotion use the [memory contract](og-memory-contract.md).
+
+### Review admission deadline
+
+The native writer shares one review deadline across route and seat attempts for
+a head. Set `PLANGRAPH_NATIVE_REVIEW_SECONDS` on the writer host to override the
+default of 1800 seconds. An exhausted deadline or an admission refusal ends the
+writer as `review_unseated`. The record retains the head and the review
+diagnostic. Alpha intake runs separately, and any subsequent review can use
+the recorded head without reserving the original writer place.

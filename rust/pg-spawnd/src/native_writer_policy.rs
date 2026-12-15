@@ -225,6 +225,22 @@ mod tests {
             }
         }
     }
+
+    /// A registry role restriction wins over both host-wide and project reservations.
+    #[test]
+    fn native_writer_capacity_respects_registry_roles() {
+        let mut request = json!({
+            "profile":{"roles":["orchestrate","review"],"orchestration_only":true,
+                       "project_writer_places":{"fixture":3}},
+            "card":{"item_key":"fixture:WAITING"},
+            "places":2,
+            "occupancy":[]
+        });
+        assert_eq!(decision(&request, "limit").unwrap(), 0);
+        assert_eq!(decision(&request, "capacity").unwrap(), json!([0, 0]));
+        request["profile"]["roles"] = json!(["implement", "review"]);
+        assert_eq!(decision(&request, "limit").unwrap(), 3);
+    }
 }
 
 /// Controller flags take priority over both general and repository-specific place limits.

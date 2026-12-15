@@ -570,6 +570,10 @@ impl Driver for Host {
     }
     /// Confirm low readings before an admission refusal.
     fn check_disk_floor(&mut self, floor_gib: u64) -> Result<(), String> {
+        #[cfg(test)]
+        if test_seam::disk_samples_remaining().is_some() {
+            return self.disk_free()?.require(floor_gib);
+        }
         self.confirm_disk_floor(floor_gib, || self.free())
     }
     fn prepare(&mut self) -> Result<String, String> {
@@ -698,17 +702,14 @@ impl Driver for Host {
     }
     /// Pin the commit even if the intake command is unavailable.
     fn collect_alpha(&mut self, head: &str) -> Result<Option<Value>, String> {
-        let reference = format!("refs/plangraph/alpha-outbox/{head}");
-        self.git(&["update-ref", &reference, head])?;
-        let row = output(
-            self.command("plangraph")
-                .args(["land-train", "alpha", "--repo"])
-                .arg(&self.repo)
-                .args(["--head", head, "--publish", "yes"]),
-        )?;
+        let row = output(&mut review_route::alpha_command(self, head)?)?;
         serde_json::from_str(&row)
             .map(Some)
             .map_err(|error| error.to_string())
+    }
+    /// Detach intake so its Git and check operations run after writer-place release.
+    fn defer_alpha(&mut self, head: &str) -> Result<Option<Value>, String> {
+        review_route::detach_alpha(self, head).map(Some)
     }
     fn has_commits_beyond(&mut self, base: &str, head: &str) -> Result<bool, String> {
         self.git(&[
@@ -962,5 +963,5 @@ mod slices;
 mod check_host;
 
 #[path = "native_writer_worktree.rs"]
-mod worktree;
+pub(crate) mod worktree;
 use check_host::transported_receipt;

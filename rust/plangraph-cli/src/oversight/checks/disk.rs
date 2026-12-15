@@ -1,7 +1,10 @@
 use super::{Context, Observation};
-use crate::oversight::finding::{Severity, Signal};
-use serde::{Deserialize, Serialize};
-use serde_json::json;
+#[cfg(any(target_os = "linux", test))]
+use {
+    crate::oversight::finding::{Severity, Signal},
+    serde::{Deserialize, Serialize},
+    serde_json::json,
+};
 
 #[cfg(target_os = "linux")]
 use {
@@ -12,9 +15,12 @@ use {
     },
 };
 
+#[cfg(any(target_os = "linux", test))]
 const GIB: u64 = 1 << 30;
+#[cfg(target_os = "linux")]
 const RING: usize = 12;
 
+#[cfg(any(target_os = "linux", test))]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct Sample {
     pub at: i64,
@@ -184,6 +190,7 @@ pub(super) fn low_space(
 }
 
 /// Keep a bounded time series with one sample per observation time.
+#[cfg(target_os = "linux")]
 fn append(
     previous: &BTreeMap<String, Vec<Sample>>,
     key: &str,
@@ -199,6 +206,7 @@ fn append(
 }
 
 /// Estimate bytes per hour from time-ordered samples.
+#[cfg(any(target_os = "linux", test))]
 fn slope(samples: &[Sample]) -> Option<f64> {
     let first = samples.first()?.at;
     let n = samples.len() as f64;
@@ -216,6 +224,7 @@ fn slope(samples: &[Sample]) -> Option<f64> {
 }
 
 /// Report projected time to the configured free-space floor.
+#[cfg(target_os = "linux")]
 fn projected(
     mount: &str,
     samples: &[Sample],
@@ -251,6 +260,7 @@ fn projected(
 }
 
 /// Report sustained directory growth and large crash dumps.
+#[cfg(any(target_os = "linux", test))]
 pub(super) fn growth(
     root: &str,
     id: &str,

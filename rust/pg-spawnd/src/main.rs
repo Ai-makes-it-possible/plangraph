@@ -7,6 +7,7 @@ mod agent_view;
 mod agent_view_projection;
 mod attempt_coverage;
 mod attempt_outcome;
+mod base_admission;
 mod card_sandbox;
 mod cli;
 mod cli_review;
@@ -37,6 +38,7 @@ mod land_go_tests;
 mod lane_admit;
 mod late_review;
 mod launch;
+mod launch_admission;
 mod leg_ref;
 mod lifecycle_cli;
 mod manage_key_alert;
@@ -111,6 +113,7 @@ mod settings_web;
 mod shim;
 mod spawn;
 use pg_spawnd::state;
+mod package_probe;
 #[cfg(test)]
 mod state_tests;
 mod test_inventory;
@@ -130,6 +133,11 @@ use pg_worker_core::host_probe::probe;
 
 /// Dispatch local commands before starting the spawner transport.
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("genconfig")) {
+        std::process::exit(pg_worker_core::host_projection_cli::run(
+            std::env::args_os().skip(2),
+        ));
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("uv-guard")) {
         std::process::exit(pg_spawnd::uv_guard::run(
             std::env::args_os().skip(2).collect(),

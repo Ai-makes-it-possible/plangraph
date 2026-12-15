@@ -1,7 +1,6 @@
 """The generated registry lists public repositories and keeps remote placement closed per host."""
 import pytest
 
-from plangraph.fleet_sync import genconfig
 from plangraph.spawner import overflow
 
 
@@ -10,36 +9,6 @@ def host(name='worker', **extra):
                 roles=['implement'], state_dir='/state', repos={
                     'plangraph': {'root': '/srv/pg'}, 'private-thing': {'root': '/srv/other'}},
                 **extra)
-
-
-def overflow_config(registry):
-    return genconfig.generate(registry)['overflow-hosts.json']
-
-
-def test_registry_without_public_repos_key_lists_this_public_repository():
-    config = overflow_config({'self': 'worker', 'hosts': [dict(host(), transport='local')]})
-    assert config['public_repos'] == ['/srv/pg']
-    assert config['public_repo_ids'] == {'plangraph': '/srv/pg'}
-
-
-@pytest.mark.parametrize('listed', [[], ['private-thing']])
-def test_explicit_public_repos_wins_over_the_default(listed):
-    config = overflow_config({'self': 'worker', 'public_repos': listed,
-                              'hosts': [dict(host(), transport='local')]})
-    assert config['public_repos'] == [{'private-thing': '/srv/other'}[k] for k in listed]
-
-
-def test_remote_host_repos_follow_the_default_public_list():
-    entry = overflow_config({'self': 'me', 'hosts': [host()]})['hosts']['worker']
-    assert entry['repos'] == {'plangraph': '/srv/pg'}
-
-
-@pytest.mark.parametrize('extra,open_', [({}, False), ({'remote_placement': False}, False),
-                                         ({'remote_placement': 'yes'}, False),
-                                         ({'remote_placement': True}, True)])
-def test_generated_host_carries_a_switch_that_defaults_off(extra, open_):
-    entry = overflow_config({'self': 'me', 'hosts': [host(**extra)]})['hosts']['worker']
-    assert entry['remote_placement'] is open_
 
 
 @pytest.fixture

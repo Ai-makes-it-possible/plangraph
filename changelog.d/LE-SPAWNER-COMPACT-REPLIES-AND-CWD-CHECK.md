@@ -1,0 +1,1 @@
+- Keep default spawner status receipts under 2 KB and name a missing upstream main during writer admission.

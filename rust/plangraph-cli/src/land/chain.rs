@@ -226,7 +226,14 @@ fn train_base(repo: &Path, tip: &str) -> Result<String, String> {
     git::out(repo, &["rev-parse", &format!("{last}^")]).map_err(unavailable)
 }
 
-pub(super) fn check_push(repo: &Path, tip: &str, manifest: &Path) -> Result<(), String> {
+/// Validate the first-parent push and prove new workflow jobs on their original source heads.
+pub(super) fn check_push(repo: &Path, tip: &str, manifest: &Path) -> Result<Vec<String>, String> {
+    let branch = manifest
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_suffix(".heads"))
+        .map(|name| format!("land/{name}"))
+        .filter(|branch| super::push::is_train_branch(branch));
     let manifest = std::fs::read_to_string(manifest)
         .map_err(|err| format!("train manifest unavailable: {err}"))?;
     let heads: Vec<&str> = manifest
@@ -238,7 +245,18 @@ pub(super) fn check_push(repo: &Path, tip: &str, manifest: &Path) -> Result<(), 
         return Err("train head must be a full lowercase SHA".into());
     }
     let base = train_base(repo, tip)?;
-    validate(repo, &base, tip, &heads, Some(MAIN_REF)).map(|_| ())
+    validate(repo, &base, tip, &heads, Some(MAIN_REF))?;
+    let workflow_base = git::out(repo, &["merge-base", tip, MAIN_REF])?;
+    let original = super::delivery::source_heads(repo, tip)?;
+    let sources = match &original {
+        Some(heads) => heads.iter().map(String::as_str).collect(),
+        None => heads,
+    };
+    let proofs = super::new_ci_jobs::check(repo, &workflow_base, tip, &sources)?;
+    if let Some(branch) = branch {
+        super::prior_ci::require(repo, &branch, tip)?;
+    }
+    Ok(proofs)
 }
 
 #[cfg(test)]

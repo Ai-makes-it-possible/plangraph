@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 
 /// Shared Python catalogue plus the Rust-only settings tool.
 pub(crate) const TOOLS_JSON: &str = include_str!("tools_list.json");
+const PACKAGE_TOOLS_JSON: &str = include_str!("package_probe_tools.json");
 
 /// Advertise native tool options on top of the shared catalogue.
 pub(crate) fn tools() -> Vec<Tool> {
@@ -36,7 +37,13 @@ pub(crate) fn tools() -> Vec<Tool> {
                     });
                 }
             }
-            serde_json::from_value(catalogue).expect("valid native tool catalogue")
+            let mut tools: Vec<Tool> =
+                serde_json::from_value(catalogue).expect("valid native tool catalogue");
+            tools.extend(
+                serde_json::from_str::<Vec<Tool>>(PACKAGE_TOOLS_JSON)
+                    .expect("valid package probe catalogue"),
+            );
+            tools
         })
         .clone()
 }
@@ -96,6 +103,15 @@ pub(crate) fn dispatch(
     runs: Option<&crate::runs::Runs>,
 ) -> Result<CallToolResult, McpError> {
     let name = request.name.as_ref();
+    if matches!(name, "plangraph_package_probe" | "plangraph_package_wait") {
+        let args = request.arguments.clone().unwrap_or_default();
+        let payload =
+            crate::package_probe::mcp(state, host, name == "plangraph_package_wait", &args)
+                .map_err(crate::errors::ToolError::into_error_data)?;
+        return Ok(CallToolResult::success(vec![ContentBlock::text(
+            payload.to_string(),
+        )]));
+    }
     let verbose = request
         .arguments
         .as_ref()

@@ -78,6 +78,9 @@ fn request(name: &str) -> CallToolRequestParams {
 fn lists_the_embedded_fixture() {
     let listed = list_tools().tools;
     let mut fixture: serde_json::Value = serde_json::from_str(TOOLS_JSON).expect("fixture");
+    fixture.as_array_mut().unwrap().extend(
+        serde_json::from_str::<Vec<serde_json::Value>>(PACKAGE_TOOLS_JSON).expect("package tools"),
+    );
     let mut base = serde_json::to_value(&listed).expect("tools");
     for tool in base.as_array_mut().unwrap() {
         if tool["name"] == "plangraph_agent_route" {
@@ -118,7 +121,7 @@ fn lists_the_embedded_fixture() {
         }
     }
     assert_eq!(base, fixture);
-    assert_eq!(listed.len(), 16);
+    assert_eq!(listed.len(), 18);
 }
 
 #[test]
@@ -172,4 +175,27 @@ fn unknown_tool_is_protocol_error_naming_no_internals() {
         .expect_err("unknown tool");
     assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
     assert_eq!(error.message, "unknown tool: no_such_tool");
+}
+
+/// A blocked package is visible from the MCP entry point.
+#[test]
+fn package_probe_reports_a_blocked_prompt() {
+    let state = tempfile::tempdir().unwrap();
+    let run = state.path().join("runs/run-fixture");
+    std::fs::create_dir_all(&run).unwrap();
+    std::fs::write(
+        run.join("record.json"),
+        r#"{"run_id":"run-fixture","role":"implement","status":"needs_input","host":"fixture"}"#,
+    )
+    .unwrap();
+    let request = serde_json::from_value(serde_json::json!({
+        "name":"plangraph_package_probe",
+        "arguments":{"run":"run-fixture"}
+    }))
+    .unwrap();
+    let result = dispatch(&request, state.path(), "fixture", None).unwrap();
+    let reply = serde_json::to_value(result).unwrap();
+    let payload: serde_json::Value =
+        serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(payload["runs"][0]["verdict"], "blocked-prompt");
 }

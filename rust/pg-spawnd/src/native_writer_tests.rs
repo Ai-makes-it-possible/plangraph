@@ -5,6 +5,25 @@ use serde_json::json;
 
 include!("native_writer_test_driver.rs");
 
+/// A timed-out native run settles under the launch id before any model turn.
+#[test]
+fn base_admission_timeout_settles_the_original_run() {
+    let mut driver = Fake {
+        disk: 1000,
+        prepare_error: Some("base_admission_timeout: fetch origin/main"),
+        ..Default::default()
+    };
+    let record = run(&mut driver, json!({"run_id":"run-admission"}), "brief");
+    assert_eq!(record["run_id"], "run-admission");
+    assert_eq!(record["status"], "failed");
+    assert_eq!(record["reason"], "base_admission_timeout");
+    assert_eq!(record["admission_step"], "fetch origin/main");
+    assert!(record["ended"].is_number());
+    assert_eq!(driver.last_saved, record);
+    assert!(driver.calls.is_empty());
+    assert_eq!(driver.heads, 0);
+}
+
 #[path = "native_writer_ledger_tests.rs"]
 mod ledger_tests;
 

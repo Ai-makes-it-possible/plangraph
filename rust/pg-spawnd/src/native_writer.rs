@@ -1,5 +1,6 @@
 //! Native CLI writer lifecycle, independent of placement and transport.
 use crate::writer_control::STOPPED;
+use pg_worker_core::run::record::REVIEW_UNSEATED;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 #[path = "native_writer_checks.rs"]
@@ -7,15 +8,22 @@ mod checks;
 use checks::fast_checks_through_infra;
 #[path = "native_writer_flow.rs"]
 mod flow;
+pub(crate) use flow::review_budget_seconds;
 use flow::writer_attempt;
+#[path = "native_fix_findings.rs"]
+mod fix_findings;
 #[path = "native_writer_nav.rs"]
 pub(crate) mod nav;
+#[path = "native_writer_pre_review.rs"]
+mod pre_review;
 #[path = "native_writer_prompt.rs"]
 mod prompt_text;
 #[path = "native_writer_push.rs"]
 mod push;
 #[path = "native_writer_quota.rs"]
 pub(crate) mod quota;
+#[path = "native_writer_report.rs"]
+mod report;
 #[path = "native_writer_review_record.rs"]
 mod review_record;
 #[path = "native_writer_round.rs"]
@@ -75,6 +83,10 @@ pub(crate) trait Driver {
     /// Preserve a terminal writer head and hand it to alpha intake.
     fn collect_alpha(&mut self, _head: &str) -> Result<Option<Value>, String> {
         Ok(None)
+    }
+    /// Schedule alpha intake without making a terminal writer hold its place during verification.
+    fn defer_alpha(&mut self, head: &str) -> Result<Option<Value>, String> {
+        self.collect_alpha(head)
     }
     /// Run the fast checks on `head`; success writes that head's stamp.
     fn fast_checks(&mut self, head: &str) -> Result<(), String>;
@@ -192,6 +204,7 @@ pub(crate) const REVIEW_TRIES: usize = 3;
 /// Free disk a writer start needs, before and after its worktree is created.
 pub(crate) const DISK_FLOOR_GB: u64 = 5;
 pub(crate) const REVIEW_DEFERRED: &str = "deferred_to_batch_seat";
+const REVIEW_UNSEATED_EXIT: i32 = 12;
 /// Fast-check fix turns per head before the run fails.
 const FAST_CHECK_FIXES: usize = 2;
 /// A refused push can trigger two fix turns, subject to the overall review cap.
@@ -257,14 +270,15 @@ pub(crate) fn run(driver: &mut impl Driver, mut record: Value, brief: &str) -> V
     finish(driver, record, result)
 }
 
-pub(crate) fn run_resume(
+/// Continue from an admitted head, carrying a saved Codex session when one exists.
+pub(crate) fn run_resume<'a>(
     driver: &mut impl Driver,
     mut record: Value,
-    session: &str,
+    session: impl Into<Option<&'a str>>,
     prompt: &str,
 ) -> Value {
     let result = push::retry(driver, &mut record).unwrap_or_else(|| {
-        writer_attempt(driver, &mut record, prompt, Some(session), false)
+        writer_attempt(driver, &mut record, prompt, session.into(), false)
             .or_else(|failure| quota_stop(driver, &mut record, failure))
     });
     finish(driver, record, result)
@@ -294,6 +308,7 @@ pub(crate) fn run_recheck(driver: &mut impl Driver, mut record: Value) -> Value 
     finish(driver, record, result)
 }
 
+/// Save the terminal state, including the admission step when the base deadline expired.
 fn finish(
     driver: &mut impl Driver,
     mut record: Value,
@@ -303,18 +318,36 @@ fn finish(
         Ok(code) => (code, None),
         Err((code, why)) => (code, Some(why)),
     };
-    // Even a failed writer may have committed; retain the last observable head.
-    if let Ok(head) = driver.head() {
+    let timeout = crate::native_writer_host::worktree::TIMEOUT;
+    if let Some(step) = reason
+        .as_deref()
+        .and_then(|why| why.strip_prefix(timeout))
+        .and_then(|detail| detail.strip_prefix(": "))
+    {
+        record["admission_step"] = json!(step);
+        record["error"] = json!(reason);
+        reason = Some(timeout.into());
+    } else if let Ok(head) = driver.head() {
         if exit == 0 && record["final_head"] != head {
             exit = 7;
             reason = Some("HEAD changed after review".into());
         }
         record["final_head"] = json!(head);
+        if exit == REVIEW_UNSEATED_EXIT {
+            record["review_status"] = json!(REVIEW_UNSEATED);
+            record["review_alert"] = json!({"head":head,"reason":reason});
+            eprintln!(
+                "{REVIEW_UNSEATED} {head}: {}",
+                reason.as_deref().unwrap_or_default()
+            );
+        }
         collect_terminal_head(driver, &mut record, &head);
     }
     record["exit_code"] = json!(exit);
     record["status"] = json!(if reason.as_deref() == Some(STOPPED) {
         "stopped"
+    } else if exit == REVIEW_UNSEATED_EXIT {
+        REVIEW_UNSEATED
     } else if exit == 2 {
         "refused"
     } else if exit == 0 {
@@ -330,7 +363,7 @@ fn finish(
             "untested"
         });
     }
-    if matches!(exit, 4 | 9)
+    if matches!(exit, 4 | 9 | REVIEW_UNSEATED_EXIT)
         || (exit == 7
             && reason
                 .as_deref()
@@ -367,7 +400,11 @@ pub(super) fn collect_terminal_head(driver: &mut impl Driver, record: &mut Value
     };
     match driver.has_commits_beyond(base, head).and_then(|changed| {
         if changed {
-            driver.collect_alpha(head)
+            if record["review_status"] == REVIEW_UNSEATED {
+                driver.defer_alpha(head)
+            } else {
+                driver.collect_alpha(head)
+            }
         } else {
             Ok(None)
         }
@@ -411,7 +448,7 @@ pub(crate) fn admit_disk(
     record: &mut Value,
 ) -> Result<(), (i32, String)> {
     wait::retry(driver, record, "disk", wait::cargo_capacity, |driver| {
-        driver.disk_free()?.require(DISK_FLOOR_GB)
+        driver.check_disk_floor(DISK_FLOOR_GB)
     })
     .map_err(|error| (if error == STOPPED { 10 } else { 8 }, error))
 }
@@ -661,10 +698,26 @@ fn review_round(
     record: &mut Value,
     head: &str,
     previous: Option<&Value>,
+    deadline: f64,
 ) -> Result<Value, (i32, String)> {
     let mut last = String::from("no review run");
     for _ in 0..REVIEW_TRIES {
-        match wait::review(driver, record, head, previous, false, || Ok(())) {
+        if pg_worker_core::run::finalize::now() >= deadline {
+            return Err((REVIEW_UNSEATED_EXIT, format!("review_deadline: {last}")));
+        }
+        let result = wait::review(driver, record, head, previous, false, || {
+            if pg_worker_core::run::finalize::now() >= deadline {
+                return Err("review_deadline: reviewer family coverage still outstanding".into());
+            }
+            Ok(())
+        });
+        if pg_worker_core::run::finalize::now() >= deadline {
+            return Err((
+                REVIEW_UNSEATED_EXIT,
+                "review_deadline: reviewer family coverage still outstanding".into(),
+            ));
+        }
+        match result {
             Ok(review) if review["head"] == head && review["status"] == REVIEW_DEFERRED => {
                 return Ok(review)
             }
@@ -700,31 +753,14 @@ fn review_round(
             Err(error) if error == STOPPED => return Err((10, error)),
             Err(error) => last = error,
         }
+        if crate::native_review_verdict::seat_refusal(&last) {
+            return Err((REVIEW_UNSEATED_EXIT, last));
+        }
     }
     Err((
         4,
         format!("weak_verdict: no review run returned a verdict on {head}: {last}"),
     ))
-}
-fn final_gates(
-    driver: &mut impl Driver,
-    record: &mut Value,
-    head: &str,
-) -> Result<(), (i32, String)> {
-    let started = stage::now();
-    let gates = wait::retry(
-        driver,
-        record,
-        "pre-review-checks",
-        wait::check_capacity,
-        |driver| driver.pre_review_gates(),
-    );
-    stage::record(record, "final_gates", head, started);
-    gates.map_err(|e| (7, e))?;
-    if driver.head().map_err(|e| (7, e))? != head {
-        return Err((7, "HEAD changed during final gates".into()));
-    }
-    Ok(())
 }
 #[cfg(test)]
 #[path = "native_writer_infra_tests.rs"]

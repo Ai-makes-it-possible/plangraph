@@ -1,4 +1,4 @@
-use super::sandbox::{Launcher, Sandbox, LOCAL, PROMPT, REMOTE, SID};
+use super::sandbox::{writer_prompt, Launcher, Sandbox, LOCAL, PROMPT, REMOTE, SID};
 use super::test_python;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
@@ -385,9 +385,14 @@ fn check_destination(launcher: &Launcher) {
         "{}\n"
     );
     let child = s.json("child.json");
+    let delivered = if matches!(launcher, Launcher::Rust(_)) {
+        writer_prompt(prompt, REMOTE)
+    } else {
+        prompt.to_owned()
+    };
     assert_eq!(
         child["argv"].as_array().unwrap().last(),
-        Some(&json!(prompt))
+        Some(&json!(delivered))
     );
     assert_eq!(child["forwarded"], Value::Null);
     super::dry_run::assert_fixed_permission_mode(

@@ -87,7 +87,7 @@ def main(argv=None):
             return advance.advance(json.loads(args.registry.read_text()), args.sha,
                                    args.hosts, args.go, args.dry_run)
         elif args.command == 'genconfig':
-            return genconfig.sync(json.loads(args.registry.read_text()), args.verb == 'write')
+            return subprocess.run([__import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "genconfig", args.verb, "--registry", str(args.registry)], timeout=30).returncode
         else:
             try:
                 sha = json.loads(release.release_path().read_text())['sha']

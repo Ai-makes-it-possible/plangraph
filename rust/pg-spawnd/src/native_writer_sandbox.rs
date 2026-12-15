@@ -10,7 +10,75 @@ use std::{
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     process::Command,
+    time::Duration,
 };
+
+/// Carry the turn's sandbox settings into its no-model probes.
+pub(super) fn sandbox_options(writer: &Command) -> impl Iterator<Item = &OsStr> {
+    writer
+        .get_args()
+        .filter(|arg| arg.to_string_lossy().starts_with("sandbox_"))
+}
+
+/// Exercise the mounted directories without taking any Git or Cargo lock.
+pub(crate) fn probe_write_paths(args: &[String]) -> Result<(), String> {
+    let [common, worktree, target] = args else {
+        return Err("preflight_write: expected Git directories and Cargo target".into());
+    };
+    for (label, path) in [
+        ("Git common directory", Path::new(common)),
+        ("Git worktree directory", Path::new(worktree)),
+        ("Cargo target", Path::new(target)),
+        ("temporary directory", &std::env::temp_dir()),
+    ] {
+        tempfile::tempfile_in(path)
+            .map_err(|error| format!("preflight_write: {label}: {error}"))?;
+    }
+    Ok(())
+}
+
+/// Run the write probe with the selected Codex binary and the actual turn's sandbox options.
+pub(super) fn preflight_writes(
+    codex: &Path,
+    cwd: &Path,
+    tool_path: &str,
+    writer: &Command,
+) -> Result<(), String> {
+    let dirs =
+        git_dirs(cwd, Some(tool_path)).map_err(|error| format!("preflight_write: {error}"))?;
+    let target = writer
+        .get_envs()
+        .find_map(|(key, value)| (key == "CARGO_TARGET_DIR").then_some(value).flatten())
+        .ok_or("preflight_write: Cargo target is missing")?;
+    let executable =
+        std::env::current_exe().map_err(|error| format!("preflight_write: {error}"))?;
+    let mut command = Command::new(codex);
+    apply_env(&mut command, std::env::vars_os(), tool_path);
+    command
+        .current_dir(cwd)
+        .arg("sandbox")
+        .args(["-c", "approval_policy=never"]);
+    for option in sandbox_options(writer) {
+        command.arg("-c").arg(option);
+    }
+    command
+        .arg("--")
+        .arg(executable)
+        .arg("--child-writer-paths")
+        .args(dirs)
+        .arg(target);
+    let output = pg_worker_core::host_command::capture(&mut command, Duration::from_secs(30))
+        .map_err(|error| format!("preflight_write: {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    Err(stderr
+        .lines()
+        .find(|line| line.starts_with("preflight_write:"))
+        .unwrap_or("preflight_write: sandbox probe failed")
+        .to_owned())
+}
 
 /// Exact variable names the writer child receives (no prefix match). `PATH` is set separately from the admitted tool path.
 /// Harness auth stays (`CODEX_HOME`, `OPENAI_*`); git, ssh, proxy and TLS settings stay because the
