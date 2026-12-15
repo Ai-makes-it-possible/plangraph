@@ -102,6 +102,8 @@ newer than the last successful launch, `launched_ts` - stamped only by a launch 
 id) and path containment always apply, and the
 record's old handoff is never reused.
 The stored launch spec is re-validated before the old session is stopped.
+The restart prompt takes its handoff and card from the launcher selection.
+A different path in old prompt text produces a warning and leaves that pair intact.
 The previous session id is excluded when resolving the new one (UUID in launcher
 stdout, else a short id on a `background` row of the same name, else the newest `background` row by
 name + startedAt near launch), and a post-stop launch failure keeps the record and marker for a
