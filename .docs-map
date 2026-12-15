@@ -144,6 +144,8 @@ rust/plangraph-cli/src/ci_watch/keeper/incident.rs -> CONTRIBUTING.md
 rust/plangraph-cli/tests/lessons/keeper_fixture.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/host_sync_release/fleet.rs -> docs/KEEPER.md
 rust/plangraph-cli/src/land/parallel.rs -> docs/landing-train.md
+rust/pg-train-model/src/dynamics/** -> rust/pg-train-model/dynamics.md
+rust/pg-train-model/tests/dynamics* -> rust/pg-train-model/dynamics.md
 rust/plangraph-cli/src/land/push.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/remerge.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/tick.rs -> docs/landing-train.md
