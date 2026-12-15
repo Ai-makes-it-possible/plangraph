@@ -266,3 +266,26 @@ fn beta_regression_feeder_silence_after_reenable() {
         1
     );
 }
+
+/// A hold loses ownership at the declared deadline even within its age limit.
+#[test]
+fn beta_regression_feeder_expired_owner() {
+    let mut probe = FakeProbe::default();
+    let marker = format!("{HOME}/.config/plangraph/feeder.off");
+    probe.file(&marker, 2, 100, "");
+    probe.file(
+        format!("{marker}.owner"),
+        3,
+        100,
+        "owner = 'fixture'\nlift = 'after review'\ndeadline = '1970-01-01T00:03:20Z'\n",
+    );
+    assert!(check("hold.unowned", &probe, 199, Value::Null)
+        .signals
+        .is_empty());
+    assert_eq!(
+        check("hold.unowned", &probe, 200, Value::Null)
+            .signals
+            .len(),
+        1
+    );
+}

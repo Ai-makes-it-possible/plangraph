@@ -391,6 +391,7 @@ struct Owner {
 fn holds(ctx: &Context<'_>) -> Result<Vec<Signal>, String> {
     let config = ctx.home.join(".config/plangraph");
     let state = ctx.home.join(".local/state/plangraph");
+    let now = chrono::DateTime::from_timestamp(ctx.now, 0);
     let mut signals = Vec::new();
     for (marker, location) in [("feeder.off", config), ("quota-pause", state)] {
         let Some(meta) = ctx.probe.stat(&location.join(marker))? else {
@@ -407,7 +408,8 @@ fn holds(ctx: &Context<'_>) -> Result<Vec<Signal>, String> {
             .is_some_and(|owner| {
                 !owner.owner.trim().is_empty()
                     && !owner.lift.trim().is_empty()
-                    && chrono::DateTime::parse_from_rfc3339(&owner.deadline).is_ok()
+                    && chrono::DateTime::parse_from_rfc3339(&owner.deadline)
+                        .is_ok_and(|deadline| now.is_some_and(|now| deadline > now))
             });
         if !valid_owner || age > ctx.check.limit {
             let mut signal = Signal::new(
