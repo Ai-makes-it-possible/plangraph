@@ -326,6 +326,9 @@ A relaunched session receives the open findings of the last REQUEST_CHANGES revi
 round counts carry over, so the cap holds across relaunches. An interrupted
 review fix keeps its publication guard until the replacement session completes
 a turn and leaves a clean worktree.
+A crash during a review fix permits base refresh and relaunch only if the worktree
+is still clean at the reviewed head. A partial commit or tracked edit stays in
+the worktree for recovery.
 The last writer failure remains in the record for the orchestrator.
 
 This first relaunch slice covers failure of the writer child while the native

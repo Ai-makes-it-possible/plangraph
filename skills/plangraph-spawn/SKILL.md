@@ -14,6 +14,8 @@ Start the run with `tools/plangraph-spawn spawn --card @card.json --role impleme
 Use the returned run ID with `tools/plangraph-spawn status RUN_ID`,
 `tools/plangraph-spawn wait RUN_ID --timeout SECONDS`, and `tools/plangraph-spawn result RUN_ID`.
 Never use `pgrep -f` wait loops: they can match the waiting process itself.
+If every run exits 7, stop and diagnose the shared cause. Retry through the driver
+once the cause is fixed. Never recreate the driver loop by hand.
 For reviews use `--role review --review-of RUN_ID`; the private writer record
 is the source of the family fence. Unknown runs must never run unfenced.
 For a seat set never name legs: `spawn --card @card.json --role review
@@ -27,6 +29,8 @@ An exceptional hand pick needs an audited override reason of at least ten charac
 
 Waits that trigger a later action must use the Rust CLI's detached watcher service:
 `plangraph watcher-launch /absolute/job-dir NAME -- /absolute/command ARG...`.
+Keep orchestration out of agent runs: start the driver detached and use one wait
+that exits, with a wake per batch or every 30 minutes.
 The command owns the entire wait and authorized continuation, including any pending
 push or merge; no continuation may exist only in a session child shell. Use a
 transient user service, never `systemd-run --scope`, `run_in_background`, or `&`.
