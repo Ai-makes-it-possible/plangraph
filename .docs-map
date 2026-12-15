@@ -259,6 +259,8 @@ rust/plangraph-cli/tests/site_host_run/e2e.rs -> docs/site-config.md
 rust/plangraph-cli/src/land/ci_full.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/go_collect*.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/go_publish.rs -> docs/landing-train.md
+rust/plangraph-cli/src/land/go_land.rs -> docs/computed-go-landing.md
+rust/plangraph-cli/src/land/go_land_tests.rs -> docs/computed-go-landing.md
 rust/plangraph-cli/src/land/go_publish_tests.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/go_document.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/go_statement.rs -> docs/landing-train.md

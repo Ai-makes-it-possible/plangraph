@@ -283,3 +283,28 @@ fn approvals_resolve_a_historical_go_head() {
     assert_eq!(approvals[0].head, e.observed.pr_head);
     assert_eq!(approvals[0].migration, Some(28));
 }
+
+/// A historical commit mapping can carry a manual GO but cannot rebind a computed proof.
+#[cfg(unix)]
+#[test]
+fn computed_go_requires_the_literal_observed_head() {
+    let e = green();
+    let old = "a".repeat(40);
+    let aliases = crate::keeper_commit_map::Aliases::from_pairs([(&old, &e.head)]).unwrap();
+    let manifest = "f".repeat(64);
+    let row = |head: &str| {
+        format!(
+            "| D-100 | name | GO #9 GO-HEAD {head} GO-REPOSITORY {} GO-BASE {} GO-TREE {} GO-MANIFEST {manifest} CI-RUN 5 CI-ATTEMPT 2 |",
+            e.repo, e.base, e.tree,
+        )
+    };
+    assert!(
+        super::super::go_collect_cli::approvals(&row(&old), &e.observed, &aliases)
+            .unwrap()
+            .is_empty()
+    );
+    let found =
+        super::super::go_collect_cli::approvals(&row(&e.head), &e.observed, &aliases).unwrap();
+    assert_eq!(found.len(), 1);
+    assert!(found[0].computed.is_some());
+}

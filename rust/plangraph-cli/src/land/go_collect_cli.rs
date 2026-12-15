@@ -28,9 +28,14 @@ pub(super) fn approvals(
         let Some(statement) = go_statement::statement(decision) else {
             continue;
         };
-        if !go_statement::binding(statement, &observed.repo)
-            .is_some_and(|(pr, head)| pr == observed.pr && aliases.same(&head, &observed.pr_head))
-        {
+        let Some((pr, head)) = go_statement::binding(statement, &observed.repo) else {
+            continue;
+        };
+        if pr != observed.pr || !aliases.same(&head, &observed.pr_head) {
+            continue;
+        }
+        let computed = super::go_publish::computed(statement, &observed.repo)?;
+        if computed.is_some() && head != observed.pr_head {
             continue;
         }
         let approval = Approval {
@@ -39,7 +44,7 @@ pub(super) fn approvals(
             pr: observed.pr,
             head: observed.pr_head.clone(),
             migration: go_statement::migration_field(statement)?,
-            computed: super::go_publish::computed(statement, &observed.repo)?,
+            computed,
         };
         if result
             .insert(*id, approval.clone())

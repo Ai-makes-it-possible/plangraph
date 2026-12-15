@@ -13,6 +13,9 @@ documentation = "docs/landing-train.md#drive-observed-parallel-trains"
 ["plangraph land-train tick"]
 documentation = "docs/landing-train.md#train-closing"
 
+["plangraph land-train tick computed GO"]
+documentation = "docs/computed-go-landing.md"
+
 ["plangraph land-train go-publish"]
 documentation = "docs/landing-train.md#publish-a-computed-go"
 
