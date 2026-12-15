@@ -46,6 +46,7 @@ unverified host.
 | File | Role | Host |
 | --- | --- | --- |
 | pg-snapshot-pull.service | reader-host local plan copy refresh every 5 min | reader host |
+| pg-snapshot-pull-health.service | journal alert when a failed pull leaves a missing or stale local copy | reader host |
 | pg-snapshot-pull.timer | timer driving pg-snapshot-pull.service every 5 min | reader host |
 | og-memory-copy.service + .timer | Refreshes the private Omnigraph outage copy every 15 min. Check age with `og-memory doctor`. | Linux hosts with Omnigraph configured |
 | pg-host-link.service + .timer | Tailscale link to the coordinator | worker host |

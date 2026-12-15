@@ -232,7 +232,7 @@ first_run = "systemctl --user start pg-ci-watch.service exits 0 and journals the
 
 [[unit]]
 name = "pg-snapshot-pull"
-files = ["pg-snapshot-pull.service", "pg-snapshot-pull.timer"]
+files = ["pg-snapshot-pull.service", "pg-snapshot-pull.timer", "pg-snapshot-pull-health.service"]
 hosts = ["worker", "wsl"]
 first_run = "systemctl --user start pg-snapshot-pull.service exits 0 and the local plan copy is newer"
 

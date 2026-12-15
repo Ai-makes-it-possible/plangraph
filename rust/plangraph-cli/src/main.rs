@@ -1,6 +1,7 @@
 mod bootstrap_memory_copy;
 mod router_liveness;
 mod skill_fit;
+mod snapshot_health;
 mod work_root;
 
 use plangraph_cli::{base_fresh, env, feeder, setup};
@@ -33,6 +34,9 @@ fn run() -> i32 {
     }
     if args.first().map(String::as_str) == Some("flow-snapshot") {
         return plangraph_cli::flow_snapshot::cli(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("snapshot-health") {
+        return snapshot_health::run(&args[1..]);
     }
     if args.first().map(String::as_str) == Some("handoff-form") {
         return plangraph_cli::handoff_form::run(&args[1..]);
