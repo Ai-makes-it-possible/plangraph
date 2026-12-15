@@ -41,6 +41,8 @@ src/plangraph/routing_support/clients.py -> docs/lean-review-harness.md
 src/plangraph/routing_support/review_mode.py -> docs/lean-review-harness.md
 src/plangraph/spawner/** -> docs/SPAWNER.md
 rust/plangraph-cli/src/spawner_cli_skill_tests.rs -> docs/SPAWNER.md
+rust/plangraph-cli/src/plan_order_launch.rs -> docs/SPAWNER.md
+rust/plangraph-cli/tests/plan_order_launch.rs -> docs/SPAWNER.md
 rust/worker-core/src/writer_* -> docs/SPAWNER.md
 rust/worker-core/src/turn_budget/** -> docs/turn-budget-hook.md
 rust/pg-spawnd/src/records_reap.rs -> docs/spawner-ps.md

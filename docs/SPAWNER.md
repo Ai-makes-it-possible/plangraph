@@ -154,6 +154,7 @@ names every refusal.
 Spawn records carry `placement` with `host`, `reason`, and `free_mb`. Route planning accepts
 a placement snapshot. Other eligible spawns try SSH overflow when local admission refuses.
 Dry runs launch nothing; a workspace review's dry run still records the `placement` host. Private or unknown repositories stay local; a local benchmark database does not keep a spawn local.
+
 Repository-required reviews that use the existing checkout apply orchestration fallback
 health thresholds. In-worker native reviews with a disposable checkout can run locally
 without host registration if worker placement is allowed and the host meets disk and RAM limits.
@@ -162,6 +163,22 @@ Native writer capacity and its queue are described in [placement rules](placemen
 Named hosts, the host launch policy, explicit overflow and the remote launch
 (receipts, commit transfer) are in
 [remote placement](operations/spawner-remote-placement.md).
+
+### Start a plan-order part
+
+`plangraph launch writer --card part.json --prompt-file brief.md` submits the
+prepared writer brief to the implement route. The card names the source
+checkout in `repo` and the ordered part roster in `item_keys`. A regular
+writer card gives the full commit in `head`. A native writer card uses
+`run_kind: "native-codex"` and `base_ref`, with an optional full `head`.
+
+`plangraph launch seat --card part.json --prompt-file review.md` sends the
+part roster and the exact `diff_ref.head` with the review request. Include
+`diff_ref.repo` and `diff_ref.base` in the card. The spawner selects seats
+that can inspect a repository and starts them in a disposable checkout of
+the requested head. Both commands return the spawner's JSON receipt and exit status,
+and accept `--state` and `--parent-session`. The launcher starts with a
+zero-second completion wait. Use the receipt's run IDs to follow the runs.
 
 Install the package on each host, then use `python -m plangraph.spawner.cli`
 (or `python tools/plangraph-spawn.py` from a source checkout). No central keeper
