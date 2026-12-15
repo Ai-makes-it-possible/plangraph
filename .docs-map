@@ -303,3 +303,5 @@ rust/plangraph-cli/src/spec/** -> docs/spec-tools.md
 rust/plangraph-cli/tests/spec_tools.rs -> docs/spec-tools.md
 rust/pg-spawnd/src/review_silence*.rs -> docs/spawner-seats.md
 rust/pg-spawnd/src/uv_guard*.rs -> docs/spawner-sessions.md
+rust/pg-spawnd/src/native_writer_fresh_resume.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/native_writer_resume.rs -> docs/native-codex-writer.md

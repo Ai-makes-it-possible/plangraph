@@ -27,6 +27,12 @@ impl Host {
             return Err("native worktree base differs from the admitted batch base".into());
         }
         self.admit_review_main(&base)?;
+        self.create_checkout(&base)?;
+        Ok(base)
+    }
+
+    /// Register a detached checkout at the given commit, including recovery after cleanup.
+    pub(super) fn create_checkout(&self, base: &str) -> Result<(), String> {
         fs::create_dir_all(self.cwd.parent().ok_or("worktree parent missing")?)
             .map_err(|e| e.to_string())?;
         {
@@ -47,7 +53,7 @@ impl Host {
                             .arg(&self.repo)
                             .args(["worktree", "add", "--detach", "--"])
                             .arg(&self.cwd)
-                            .arg(&base),
+                            .arg(base),
                     )
                     .map_err(std::io::Error::other)
                 },
@@ -55,6 +61,6 @@ impl Host {
             .map_err(|error| error.to_string())?;
         }
         fs::create_dir_all(&self.reviews).map_err(|e| e.to_string())?;
-        Ok(base)
+        Ok(())
     }
 }

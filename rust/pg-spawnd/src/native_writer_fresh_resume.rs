@@ -1,0 +1,133 @@
+//! Start a separate owner-local writer from an ended run's durable commit.
+use super::{cargo_admission, continuation_prompt, mark_process, read_record, recovery_head, Host};
+use crate::native_writer::{self, Driver};
+use pg_worker_core::run::{record::new_run_id, record::run_dir, record_io::atomic_write_private};
+use serde_json::{json, Value};
+use std::{fs, path::Path};
+
+/// Reuse the verified card and session while keeping the source run record immutable.
+pub(super) fn run(state: &Path, source: &str, prompt: Option<&Path>) -> Result<Value, String> {
+    let directory = run_dir(state, source).map_err(|_| "unknown run id")?;
+    let path = directory.join("record.json");
+    let _source = crate::writer_control::supervisor_guard(&path)?;
+    let prior = read_record(&path)?;
+    if prior["run_id"] != source
+        || prior["run_kind"] != "native-codex"
+        || prior["role"] != "implement"
+    {
+        return Err("resume requires an ended native writer".into());
+    }
+    if prior["host"].as_str().is_none_or(str::is_empty) {
+        return Err("resume missing host".into());
+    }
+    if prior["overflow_remote"] == true || prior["origin_receipt"] == true {
+        return Err("resume must run on the native writer's owning host".into());
+    }
+    if !prior["ended"].is_number() || !pg_worker_core::run_finished(&prior).unwrap_or(false) {
+        return Err("native writer has no safely ended run to resume".into());
+    }
+    if let Some(reason) = native_writer::rounds::resume_stop(&prior) {
+        return Err(format!(
+            "{reason}: native writer stopped by the batch ledger"
+        ));
+    }
+    let head = recovery_head(&prior)?;
+    let base = prior["base_sha"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .unwrap_or(head);
+    for (name, sha) in [("final_head", head), ("base_sha", base)] {
+        if sha.len() != 40 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(format!("resume invalid {name}"));
+        }
+    }
+    let prompt = continuation_prompt(prompt)?;
+    let mut request = crate::native_writer_scope::read_verified_request(
+        &prior,
+        &directory.join("native-request.json"),
+    )?;
+    if request["record"]["run_id"] != source || request["record"]["host"] != prior["host"] {
+        return Err("native request belongs to another writer".into());
+    }
+    let repo = Path::new(prior["repo"].as_str().ok_or("resume missing repo")?);
+    let id = new_run_id();
+    let destination = run_dir(state, &id).map_err(|error| error.to_string())?;
+    let record_path = destination.join("record.json");
+    let checkout = pg_worker_core::work_disks::repository_directory(
+        repo,
+        pg_worker_core::work_disks::CheckoutKind::Runs,
+    )
+    .map_err(|error| error.to_string())?
+    .map_or_else(|| destination.join("worktree"), |root| root.join(&id));
+    let cargo = cargo_admission(prior.get("cargo_build"), true)?;
+    let mut record = request["record"].clone();
+    record["run_id"] = json!(id);
+    record["status"] = json!("running");
+    record["started"] = json!(pg_worker_core::run::finalize::now());
+    record["cwd"] = json!(checkout);
+    record["cargo_build"] = json!(cargo);
+    record["review_dir"] = json!(checkout.join("reviews"));
+    record["base_sha"] = json!(base);
+    record["admitted_base_sha"] = json!(base);
+    record["base_admitted"] = json!(true);
+    record["resume_from"] =
+        json!({"run_id":source,"head":head,"status":prior["status"],"ended":prior["ended"]});
+    record["session_id"] = prior["session_id"].clone();
+    record["item_keys"] = prior["item_keys"].clone();
+    record["scope_admissions"] = prior["scope_admissions"].clone();
+    for key in ["writer_status_path", "writer_slices_path"] {
+        record.as_object_mut().unwrap().remove(key);
+    }
+    request["record_path"] = json!(record_path);
+    request["record"] = record.clone();
+    let mut host = Host::from_request(&request, &record, record_path.clone())?;
+    host.configure(&request)?;
+
+    // Inspect the original history before registering or mutating the next worktree.
+    let check = |args: &[&str]| {
+        crate::native_writer_host::output(host.command("git").arg("-C").arg(repo).args(args))
+    };
+    check(&["cat-file", "-e", &format!("{head}^{{commit}}")])
+        .map_err(|_| "resume head is unavailable")?;
+    check(&["merge-base", "--is-ancestor", base, head])
+        .map_err(|_| "resume head lacks its admitted base")?;
+    host.worktree_free()?
+        .require(native_writer::DISK_FLOOR_GB)?;
+    #[cfg(target_os = "linux")]
+    let lane_lock =
+        pg_spawnd::lane_launch::reserve_launch(state).map_err(|error| error.to_string())?;
+    let keys = pg_spawnd::lane_guard::record_keys(&record)
+        .into_iter()
+        .collect::<Vec<_>>();
+    pg_spawnd::lane_launch::admit_launch(&pg_spawnd::lane_launch::LaunchRequest {
+        prompt: request["prompt"].as_str().unwrap_or_default(),
+        extra: &keys,
+        state,
+    })
+    .map_err(|error| error.message)?;
+    fs::create_dir_all(&destination).map_err(|error| error.to_string())?;
+    let _owner = crate::writer_control::supervisor_guard(&record_path)?;
+    host.create_checkout(head)?;
+    host.git(&["update-ref", &host.base_pin(), base])?;
+    let request_path = destination.join("native-request.json");
+    atomic_write_private(&request_path, request.to_string().as_bytes())
+        .map_err(|error| error.to_string())?;
+    record["native_request_sha256"] =
+        json!(crate::native_writer_scope::read_request(&request_path)?.1);
+    mark_process(&mut record);
+    host.save(&record)?;
+    #[cfg(target_os = "linux")]
+    drop(lane_lock);
+
+    let session = prior["session_id"]
+        .as_str()
+        .filter(|value| !value.is_empty());
+    let prompt = if session.is_some() {
+        prompt
+    } else {
+        format!("{}\n\n{prompt}", host.brief)
+    };
+    Ok(native_writer::run_resume(
+        &mut host, record, session, &prompt,
+    ))
+}

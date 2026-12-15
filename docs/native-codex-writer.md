@@ -261,10 +261,13 @@ usage limit: the run books the limit for every routed Codex leg and sets
 A resume clears these fields. An interrupted review fix keeps its commits in the
 worktree for recovery. Other quota stops publish the committed head through the push gate.
 
-Run `pg-spawnd resume RUN_ID --prompt-file PATH` on the writer's host for an
-external fix round. Use `--state PATH` when the run has a custom state root.
-The run must have ended, and its worktree must still match any saved final head.
-A review fix also requires the current head to match the reviewed head and the
+Run `pg-spawnd resume RUN_ID [--prompt-file PATH]` on the writer's host to
+continue an ended run in a fresh linked worktree. Use `--state PATH` when the
+run has a custom state root. The new run starts at the saved final head or,
+if the run recorded no head, its admitted base. It carries the saved Codex
+session when one is available and uses a continuation prompt by default.
+The remote fix-round control route verifies the same worktree and requires the
+current head to match the reviewed head and the
 tracked files to be clean. The run records the review round, input head and
 session in `writer_fix_round`. Its output head becomes eligible for review and
 publication when that turn completes with a clean worktree.

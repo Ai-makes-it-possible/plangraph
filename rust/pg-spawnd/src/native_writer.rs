@@ -323,14 +323,15 @@ pub(crate) fn run(driver: &mut impl Driver, mut record: Value, brief: &str) -> V
     finish(driver, record, result)
 }
 
-pub(crate) fn run_resume(
+/// Continue from an admitted head, carrying a saved Codex session when one exists.
+pub(crate) fn run_resume<'a>(
     driver: &mut impl Driver,
     mut record: Value,
-    session: &str,
+    session: impl Into<Option<&'a str>>,
     prompt: &str,
 ) -> Value {
     let result = push::retry(driver, &mut record).unwrap_or_else(|| {
-        writer_attempt(driver, &mut record, prompt, Some(session), false)
+        writer_attempt(driver, &mut record, prompt, session.into(), false)
             .or_else(|failure| quota_stop(driver, &mut record, failure))
     });
     finish(driver, record, result)
