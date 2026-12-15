@@ -1,0 +1,1 @@
+- Require the recorded full build-host suite at the exact train head before handing it off for landing, and verify the same report in oversight.

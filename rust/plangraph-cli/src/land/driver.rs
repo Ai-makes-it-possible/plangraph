@@ -243,6 +243,10 @@ fn drive_with_pace(
         ),
         Step::Land { train } => {
             let ready = &ready[&train];
+            let head = &ready.manifest.train_sha;
+            pg_worker_core::fast_check_stamp::full::verify_recorded(repo, head, main.at).map_err(
+                |error| format!("drive: full host-suite stamp refused for {head}: {error}"),
+            )?;
             Ok(
                 json!({"action":"land","branch":train,"head":ready.manifest.train_sha,
                 "manifest":ready.train.manifest,"replay":ready.replay}),

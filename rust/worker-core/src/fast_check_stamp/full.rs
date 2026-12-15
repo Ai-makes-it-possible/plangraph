@@ -172,6 +172,47 @@ fn check_suites(stamp: &FullStamp, expected: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+/// Check the suite policy and Git binding common to publication and local consumers.
+fn check_report(repo: &Path, head: &str, now: i64, stamp: &FullStamp) -> Result<(), String> {
+    if stamp.version != VERSION {
+        return Err(format!(
+            "unsupported full host-suite version {}",
+            stamp.version
+        ));
+    }
+    if !full_oid(head)
+        || stamp.head != head
+        || object_id(repo, &format!("{head}^{{commit}}"))? != head
+        || object_id(repo, &format!("{head}^{{tree}}"))? != stamp.tree
+    {
+        return Err(format!(
+            "full host-suite receipt head/tree differs from {head}"
+        ));
+    }
+    if stamp.host.trim().is_empty()
+        || stamp.run_id.trim().is_empty()
+        || stamp.job_id.trim().is_empty()
+    {
+        return Err("full host-suite receipt has an empty host/run/job".into());
+    }
+    if stamp.finished_at <= 0 || stamp.finished_at > now {
+        return Err("invalid finished_at for full host-suite receipt".into());
+    }
+    if stamp.expires_at.is_some_and(|expires| expires <= now) {
+        return Err("full host-suite receipt is past expires_at".into());
+    }
+    if stamp.exit != 0 {
+        return Err(format!(
+            "full host-suite run failed with exit {}",
+            stamp.exit
+        ));
+    }
+    let required = policy_suites(repo, head)?;
+    let required: Vec<&str> = required.iter().map(String::as_str).collect();
+    check_suites(stamp, &required)
+}
+
+/// Authenticate the runner's bytes at receipt delivery and verify their report.
 fn validate(
     repo: &Path,
     registry: &HostRegistry,
@@ -182,27 +223,9 @@ fn validate(
         return Err("full host-suite receipt SHA256 mismatch".into());
     }
     let stamp: FullStamp = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-    if stamp.version != VERSION {
-        return Err(format!(
-            "unsupported full host-suite version {}",
-            stamp.version
-        ));
-    }
-    if !full_oid(expected.head)
-        || stamp.head != expected.head
-        || object_id(repo, &format!("{}^{{commit}}", expected.head))? != expected.head
-        || object_id(repo, &format!("{}^{{tree}}", expected.head))? != stamp.tree
-    {
-        return Err(format!(
-            "full host-suite receipt head/tree differs from {}",
-            expected.head
-        ));
-    }
     if stamp.host != expected.host
         || stamp.run_id != expected.run_id
         || stamp.job_id != expected.job_id
-        || stamp.run_id.trim().is_empty()
-        || stamp.job_id.trim().is_empty()
     {
         return Err("full host-suite receipt host/run/job differs from admission".into());
     }
@@ -214,24 +237,18 @@ fn validate(
             expected.host, expected.repo_id
         ));
     }
-    if stamp.finished_at <= 0 || stamp.finished_at > expected.now {
-        return Err("invalid finished_at for full host-suite receipt".into());
+    check_report(repo, expected.head, expected.now, &stamp)?;
+    Ok(stamp)
+}
+
+/// Verify a receipt already authenticated and published in the repository's local state.
+pub fn verify_recorded(repo: &Path, head: &str, now: i64) -> Result<FullStamp, String> {
+    if !full_oid(head) {
+        return Err("full host-suite lookup requires a full head object ID".into());
     }
-    if stamp
-        .expires_at
-        .is_some_and(|expires| expires <= expected.now)
-    {
-        return Err("full host-suite receipt is past expires_at".into());
-    }
-    if stamp.exit != 0 {
-        return Err(format!(
-            "full host-suite run failed with exit {}",
-            stamp.exit
-        ));
-    }
-    let required = policy_suites(repo, expected.head)?;
-    let required: Vec<&str> = required.iter().map(String::as_str).collect();
-    check_suites(&stamp, &required)?;
+    let path = stamp_path(repo, head)?;
+    let stamp = serde_json::from_slice(&read(&path)?).map_err(|error| error.to_string())?;
+    check_report(repo, head, now, &stamp)?;
     Ok(stamp)
 }
 

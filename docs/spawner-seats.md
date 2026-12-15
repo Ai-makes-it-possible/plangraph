@@ -186,6 +186,11 @@ registered non-inventory host carrying the admitted repository.
 
 Require this verified host evidence at the integration head before offering it
 for landing. Lane fast-check receipts and hosted CI reports cannot satisfy it.
+`plangraph land-train drive` checks the locally published report before handing a
+green train off for landing. The coordinator records the build host's report for
+each new integration head, including a head produced by a remerge. Oversight reads
+the same published report and raises a finding after the candidate's evidence deadline
+if the report is missing, expired, invalid, or bound to a different tree.
 
 ## Consecutive silent reviews
 

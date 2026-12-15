@@ -449,8 +449,8 @@ paths for `manifest`, `open`, `freeze`, `parts`, and `result` artifacts. Include
 `out`, `accept_dir`, `grant_digest`, and `snapshot_position`. Rebuilds use
 `single_seat`, `attributes` text and `protected` paths when supplied.
 
-Each invocation executes one transition. A landing handoff carries the tested
-head and replay proof for the existing GO gate. A remerge advances the local
+Each invocation executes one transition. A landing handoff carries the tested head and replay proof
+for the GO gate and requires [full host-suite evidence](spawner-seats.md#full-host-suite-evidence-for-integration). A remerge advances the local
 branch and gives the caller one new head for full CI and a remerge-diff review.
 A combination or red-train split uses the regular builder and preserves the
 original part receipts. The caller publishes remerges and any candidates emitted
