@@ -1,5 +1,5 @@
 //! Replay a linear batch onto the train head and check the joined tree in a private checkout.
-use super::cut_gate::{pin_env, resolve};
+use super::cut_gate::resolve;
 use super::git;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 
 const CMD: &str = "join-check";
 
-/// Maximum number of combined output lines returned when entry-set checks fail.
-const TAIL_LINES: usize = 40;
+mod entry_set;
+pub(super) use entry_set::EntrySet;
+
 pub(super) const JOINED_DEADLINE: Duration = Duration::from_secs(600);
 
 /// Dispatch an exact joined tree to the strongest available registered build host.
@@ -193,87 +194,50 @@ pub(super) trait Checks {
     fn run(&self, checkout: &Path, base: &str, head: &str) -> Result<(), String>;
 }
 
-/// Runs `tools/ci_select.py entry-set --run` under an isolated Python interpreter in the scratch checkout.
-pub(super) struct EntrySet<'a> {
-    pub script: &'a Path,
-    pub python: &'a dyn Fn() -> Command,
+struct BatchRange {
+    base: String,
+    head: String,
+    commits: Vec<String>,
 }
 
-impl EntrySet<'_> {
-    /// Builds the Python CLI arguments for `entry-set` on `base..head` in `checkout`.
-    pub(super) fn argv(&self, checkout: &Path, base: &str, head: &str) -> Vec<String> {
-        vec![
-            "-I".into(),
-            "-B".into(),
-            self.script.to_string_lossy().into_owned(),
-            "entry-set".into(),
-            "--base".into(),
-            base.into(),
-            "--head".into(),
-            head.into(),
-            "--root".into(),
-            checkout.to_string_lossy().into_owned(),
-            "--run".into(),
-        ]
+impl BatchRange {
+    /// Resolve and validate the declared batch history before preparing a scratch checkout.
+    fn resolve(repo: &Path, base: &str, head: &str) -> Result<Self, String> {
+        let base = resolve(CMD, repo, base)?;
+        let head = resolve(CMD, repo, head)?;
+        if !git::is_ancestor(repo, &base, &head)? {
+            return Err(format!(
+                "join refused: batch base {base} is not an ancestor of batch head {head}"
+            ));
+        }
+        let range = format!("{base}..{head}");
+        let commits = git::commits(repo, &range)?;
+        if commits.is_empty() {
+            return Err(format!("join refused: no commits in {range}"));
+        }
+        let merges = git::out(repo, &["rev-list", "--merges", "--reverse", &range])?;
+        if let Some(sha) = merges.lines().next() {
+            return Err(format!(
+                "join refused: {sha} is a merge commit; cherry-pick needs a linear batch"
+            ));
+        }
+        Ok(Self {
+            base,
+            head,
+            commits,
+        })
     }
 }
 
-impl Checks for EntrySet<'_> {
-    fn run(&self, checkout: &Path, base: &str, head: &str) -> Result<(), String> {
-        let mut cmd = (self.python)();
-        pin_env(&mut cmd);
-        let out = cmd
-            .args(self.argv(checkout, base, head))
-            .current_dir(checkout)
-            .output()
-            .map_err(|e| format!("entry-set unavailable: {e}"))?;
-        if out.status.success() {
-            return Ok(());
-        }
-        let mut combined = String::from_utf8_lossy(&out.stdout).into_owned();
-        if !combined.is_empty() && !combined.ends_with('\n') && !out.stderr.is_empty() {
-            combined.push('\n');
-        }
-        combined.push_str(&String::from_utf8_lossy(&out.stderr));
-        let lines: Vec<&str> = combined.lines().collect();
-        if lines.is_empty() {
-            return Err(format!("entry-set exited with {}", out.status));
-        }
-        let start = lines.len().saturating_sub(TAIL_LINES);
-        Err(lines[start..].join("\n"))
-    }
-}
-
-/// Cherry-picks `batch_base..batch_head` onto `train_head` in a private scratch checkout without `-x`, runs
-/// `checks`, and returns the joined head sha. Never publishes objects or modifies `repo`.
-pub(super) fn join(
+/// Replay a validated batch in a private scratch checkout and check the joined tree.
+fn replay(
     repo: &Path,
     train_head: &str,
-    batch_base: &str,
-    batch_head: &str,
+    batch: &BatchRange,
     checks: &dyn Checks,
 ) -> Result<String, String> {
-    let train_head = resolve(CMD, repo, train_head)?;
-    let batch_base = resolve(CMD, repo, batch_base)?;
-    let batch_head = resolve(CMD, repo, batch_head)?;
-    if !git::is_ancestor(repo, &batch_base, &batch_head)? {
-        return Err(format!(
-            "join refused: batch base {batch_base} is not an ancestor of batch head {batch_head}"
-        ));
-    }
-    let range = format!("{batch_base}..{batch_head}");
-    let commits = git::commits(repo, &range)?;
-    if commits.is_empty() {
-        return Err(format!("join refused: no commits in {range}"));
-    }
-    let merges = git::out(repo, &["rev-list", "--merges", "--reverse", &range])?;
-    if let Some(sha) = merges.lines().next() {
-        return Err(format!(
-            "join refused: {sha} is a merge commit; cherry-pick needs a linear batch"
-        ));
-    }
-    let checkout = git::Checkout::new(repo, &train_head)?;
-    for sha in &commits {
+    let checkout = git::Checkout::new(repo, train_head)?;
+    for sha in &batch.commits {
         let out = git::run(checkout.path(), None, &["cherry-pick", sha])?;
         if !out.status.success() {
             if is_empty_cherry_pick(checkout.path())? {
@@ -288,11 +252,28 @@ pub(super) fn join(
     }
     let joined_head = git::out(checkout.path(), &["rev-parse", "HEAD"])?;
     checks
-        .run(checkout.path(), &train_head, &joined_head)
+        .run(checkout.path(), train_head, &joined_head)
         .map_err(|output| {
-            format!("join refused: checks failed on the train head plus the batch:\n{output}")
+            format!(
+                "join refused: checks failed for batch {}..{} on train {train_head}:\n{output}",
+                batch.base, batch.head
+            )
         })?;
     Ok(joined_head)
+}
+
+/// Resolve fixture inputs and exercise the same replay as the CLI.
+#[cfg(test)]
+pub(super) fn join(
+    repo: &Path,
+    train_head: &str,
+    batch_base: &str,
+    batch_head: &str,
+    checks: &dyn Checks,
+) -> Result<String, String> {
+    let train_head = resolve(CMD, repo, train_head)?;
+    let batch = BatchRange::resolve(repo, batch_base, batch_head)?;
+    replay(repo, &train_head, &batch, checks)
 }
 
 /// Returns true when a failed cherry-pick stopped only because the commit changed nothing against HEAD
@@ -335,13 +316,8 @@ fn cherry_pick_failure(checkout: &Path, sha: &str, stderr: &[u8]) -> String {
     )
 }
 
-fn short(sha: &str) -> &str {
-    sha.get(..12).unwrap_or(sha)
-}
-
-/// `join-check --repo DIR --train-head REV --batch-base REV --batch-head REV`.
-/// Checks out `train-head` scripts in a separate temp dir outside the join checkout so batch edits
-/// cannot alter `tools/ci_select.py` or the helper tools it loads.
+/// Replay the batch and verify it with `tools/ci_select.py` from the original train head.
+/// The separate script checkout keeps batch edits from changing the checks or their helpers.
 pub fn run_cli(
     flags: &BTreeMap<String, String>,
     python: &dyn Fn() -> Command,
@@ -357,9 +333,7 @@ pub fn run_cli(
     let batch_base_rev = need("batch-base")?;
     let batch_head_rev = need("batch-head")?;
     let train_head = resolve(CMD, &repo, &train_rev)?;
-    let batch_base = resolve(CMD, &repo, &batch_base_rev)?;
-    let batch_head = resolve(CMD, &repo, &batch_head_rev)?;
-    let count = git::commits(&repo, &format!("{batch_base}..{batch_head}"))?.len();
+    let batch = BatchRange::resolve(&repo, &batch_base_rev, &batch_head_rev)?;
     let train_scripts = git::Checkout::new(&repo, &train_head)?;
     let script = train_scripts.path().join("tools/ci_select.py");
     if !script.is_file() {
@@ -371,15 +345,17 @@ pub fn run_cli(
         script: &script,
         python,
     };
-    let _joined = join(&repo, &train_head, &batch_base, &batch_head, &checks)?;
+    replay(&repo, &train_head, &batch, &checks)?;
     Ok(vec![format!(
-        "join ok: {count} commits checked on {}, checks passed (scratch head not retained)",
-        short(&train_head),
+        "join ok: {} commits checked on {}, checks passed (scratch head not retained)",
+        batch.commits.len(),
+        train_head.get(..12).unwrap_or(&train_head),
     )])
 }
 
-#[test]
-fn rejects_an_unrelated_batch_base_before_replay() {
+/// Create a train and a batch with unrelated roots.
+#[cfg(test)]
+fn unrelated_batch() -> (tempfile::TempDir, String, String) {
     use super::build_tests::g;
     let repo = tempfile::tempdir().unwrap();
     let path = repo.path();
@@ -387,6 +363,14 @@ fn rejects_an_unrelated_batch_base_before_replay() {
     g(path, &["commit", "--allow-empty", "-qm", "train"]);
     let head = g(path, &["commit-tree", "HEAD^{tree}", "-m", "batch"]);
     let train = g(path, &["rev-parse", "HEAD"]);
+    (repo, train, head)
+}
+
+/// Refuse unrelated history without modifying the caller's checkout.
+#[test]
+fn rejects_an_unrelated_batch_base_before_replay() {
+    let (repo, train, head) = unrelated_batch();
+    let path = repo.path();
     let checks = EntrySet {
         script: Path::new("unused"),
         python: &|| panic!("checks must not run for a divergent base"),
@@ -396,5 +380,21 @@ fn rejects_an_unrelated_batch_base_before_replay() {
         error,
         format!("join refused: batch base {train} is not an ancestor of batch head {head}")
     );
-    assert_eq!(g(path, &["rev-parse", "HEAD"]), train);
+    assert_eq!(super::build_tests::g(path, &["rev-parse", "HEAD"]), train);
+}
+
+/// Reject an unrelated batch base before looking for scripts in the train checkout.
+#[test]
+fn rejects_a_batch_base_outside_the_batch_history() {
+    let (repo, train, head) = unrelated_batch();
+    let flags = BTreeMap::from([
+        ("repo".into(), repo.path().to_str().unwrap().into()),
+        ("train-head".into(), train.clone()),
+        ("batch-base".into(), train.clone()),
+        ("batch-head".into(), head.clone()),
+    ]);
+    assert_eq!(
+        run_cli(&flags, &|| panic!("preflight must not start")).unwrap_err(),
+        format!("join refused: batch base {train} is not an ancestor of batch head {head}")
+    );
 }

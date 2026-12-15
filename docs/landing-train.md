@@ -285,6 +285,8 @@ own head before `merge_batch.py build` admits them. The part table records the r
 If a runner-wide part causes a train CI failure, drop it for its next train after its own
 CI passes, unless a single commit fixes it. Track pre-existing races as fixes on main.
 
+See [recovering a train without a READY snapshot](landing-train/TRAIN-LEAVES-A-STUCK-BATCH-BEHIND.md#recovering-a-train-without-a-ready-snapshot).
+
 `land::split` (rust/plangraph-cli/src/land/split.rs) plans the retries of a red train; every retry is a new frozen
 candidate (rule 3.52 (8), D-6535).
 
@@ -355,7 +357,7 @@ are dropped with `cherry-pick --skip`; a conflict aborts the pick and refuses na
 When the replay succeeds, `tools/ci_select.py entry-set --base <train head> --head <joined head> --root <checkout> --run`
 runs from a separate scratch checkout of the train-head object (never from the batch) under isolated Python (`-I -B`)
 and `cut_gate::pin_env`. On success it prints `join ok` noting that the scratch head is not retained; on failure it
-refuses with the last 40 lines of combined output.
+refuses with the exact batch base, batch head and train head, followed by the last 40 lines of combined output.
 
 ## Documentation writeback
 
