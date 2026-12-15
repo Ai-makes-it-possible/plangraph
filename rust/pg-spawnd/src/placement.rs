@@ -5,6 +5,8 @@ use crate::{
 use serde_json::{Map, Value};
 use std::{path::Path, time::Duration};
 pub(crate) type Args = Map<String, Value>;
+/// Budget for the spawn adapter to return a placement receipt before any caller wait.
+pub(crate) const SPAWN_ADMISSION_TIMEOUT_SECS: f64 = 380.0;
 pub(crate) fn parameter(message: impl Into<String>) -> ToolError {
     ToolError::Refused {
         kind: RefusalKind::Parameter,
@@ -82,7 +84,13 @@ pub(crate) fn run(
         ))),
     }
 }
+/// Prepare the card and arguments shared by the adapter's route and spawn verbs.
 pub(crate) fn route_args(args: &Args) -> Result<Vec<String>, ToolError> {
+    route_args_for_card(args, route_card(args)?)
+}
+
+/// Apply site policy and resolve a registered diff reference to an adapter checkout.
+pub(crate) fn route_card(args: &Args) -> Result<Value, ToolError> {
     crate::leg_ref::check_review_role(args)?;
     let mut card = args
         .get("card")
@@ -104,6 +112,11 @@ pub(crate) fn route_args(args: &Args) -> Result<Vec<String>, ToolError> {
             "repo": repo.root, "base": diff.base_sha, "head": diff.head_sha, "paths": diff.paths,
         });
     }
+    Ok(card)
+}
+
+/// Serialize a resolved card with the requested routing options.
+pub(crate) fn route_args_for_card(args: &Args, card: Value) -> Result<Vec<String>, ToolError> {
     let card = card.to_string();
     let role = args
         .get("role")
@@ -330,7 +343,7 @@ fn spawn_adapter(state: &Path, args: &Args, flags: Vec<String>) -> Result<Value,
         .transpose()?
         .unwrap_or(0.0);
     // The Python origin may wait five minutes for a worker before returning a receipt.
-    let timeout = Duration::try_from_secs_f64(380.0 + wait)
+    let timeout = Duration::try_from_secs_f64(SPAWN_ADMISSION_TIMEOUT_SECS + wait)
         .map_err(|_| parameter("wait_seconds exceeds the supported adapter duration"))?;
     if wait > 0.0 {
         argv.extend(["--wait".into(), wait.to_string()]);

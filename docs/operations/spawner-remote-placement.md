@@ -54,3 +54,24 @@ existing exact base/head bundle path.
 Unreadable receipts or receipts without a nonblank remote run ID produce a
 local tracking ID, `acknowledged_unknown=true` and `status=unknown` on the
 selected host; they are never refused or retried.
+
+## Start a writer or review seats
+
+Run the launcher from the dispatch host with a JSON spawn card and a UTF-8
+prompt file.
+
+```sh
+pg-spawnd writer start writer-card.json brief.md
+pg-spawnd seat start part-card.json review-prompt.md
+```
+
+Set `cwd` to the writer checkout, or use a native writer card with `repo` and
+`run_kind: "native-codex"`. For a seat, set `diff_ref` to the repository and
+base plus the full commit SHA in `head` (`head_sha` with a registered
+`repo_id`). Include every item assigned to that part in `item_keys`. If
+`item_key` is absent, the launcher uses the first key as the primary identity.
+The seat launcher requires a green fast-checks receipt for that commit.
+
+The spawner selects the writer route or review seats and applies its host
+admission policy. Use the returned JSON receipt to track a writer run or a
+group of review seats.

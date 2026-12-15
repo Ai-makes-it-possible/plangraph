@@ -335,3 +335,5 @@ rust/pg-spawnd/src/native_writer_cargo_tests.rs -> docs/operations/spawner-disk-
 rust/pg-spawnd/src/native_writer_host_seams.rs -> docs/operations/spawner-disk-admission.md
 rust/pg-spawnd/src/native_batch_steps_tests.rs -> docs/operations/spawner-disk-admission.md
 rust/pg-spawnd/src/native_batch_steps_lifecycle_tests.rs -> docs/operations/spawner-disk-admission.md
+rust/pg-spawnd/src/plan_start.rs -> docs/operations/spawner-remote-placement.md
+rust/pg-spawnd/tests/plan_start.rs -> docs/operations/spawner-remote-placement.md

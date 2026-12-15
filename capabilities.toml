@@ -37,3 +37,9 @@ documentation = "docs/rust-hooks.md#pre-push-open-pr-check"
 
 ["plangraph pre-push-open-pr --snapshot"]
 documentation = "docs/rust-hooks.md#pre-push-open-pr-check"
+
+["pg-spawnd writer start"]
+documentation = "docs/operations/spawner-remote-placement.md#start-a-writer-or-review-seats"
+
+["pg-spawnd seat start"]
+documentation = "docs/operations/spawner-remote-placement.md#start-a-writer-or-review-seats"

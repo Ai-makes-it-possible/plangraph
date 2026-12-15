@@ -145,12 +145,7 @@ pub(crate) fn prepare(
                 return Err(parameter("CLI review diff head does not match worktree"));
             }
         }
-        let gitdir = git(&launch.cwd, &["rev-parse", "--absolute-git-dir"])?;
-        let own = std::fs::read_to_string(Path::new(&gitdir).join("fast-checks").join(&head))
-            .is_ok_and(|text| stamp::text_is_green(&text, &head));
-        if !own && !stamp::green(&launch.cwd, &head) {
-            return Err(parameter("CLI review requires fast-checks stamp for HEAD"));
-        }
+        crate::pre_review::require_local_fast_checks(&launch.cwd, &head)?;
     }
     let old = launch
         .prompt
