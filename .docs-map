@@ -305,3 +305,7 @@ rust/pg-spawnd/src/review_silence*.rs -> docs/spawner-seats.md
 rust/pg-spawnd/src/uv_guard*.rs -> docs/spawner-sessions.md
 rust/plangraph-cli/src/setup_oversight.rs -> docs/setup.md
 rust/plangraph-cli/src/oversight/checks/units/oversight.rs -> docs/setup.md
+rust/plangraph-cli/src/oversight/checks/operational*.rs -> skills/plangraph-oversight/references/detection.md
+rust/plangraph-cli/src/throughput/items_landed.rs -> skills/plangraph-oversight/references/detection.md
+rust/plangraph-cli/tests/oversight_operational.rs -> skills/plangraph-oversight/references/detection.md
+rust/plangraph-cli/tests/support/oversight_cli.rs -> skills/plangraph-oversight/references/detection.md

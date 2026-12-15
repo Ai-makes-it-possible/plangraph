@@ -19,7 +19,7 @@ mod review_record;
 pub(crate) mod rounds;
 pub(crate) use review_record::{record_head_acceptance, record_review};
 #[path = "native_writer_stage.rs"]
-mod stage;
+pub(super) mod stage;
 #[path = "native_writer_timing.rs"]
 mod timing;
 use timing::resume_review_fix;

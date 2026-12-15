@@ -302,3 +302,63 @@ hosts = ["keeper"]
 dedup = "oversight.unit:<subject>:<host>"
 to = ["attended-impl", "routing"]
 limit = 1
+
+[[check]]
+id = "landing.train-age"
+signal = "ready alpha PRs without a recent verified train landing"
+algorithm = "threshold"
+period = 300
+hosts = ["keeper"]
+dedup = "landing.train-age:<host>:<subject>"
+to = ["attended-impl", "routing"]
+limit = 21600
+
+[[check]]
+id = "landing.train-provenance"
+signal = "train PR head without its land-train receipt"
+algorithm = "threshold"
+period = 300
+hosts = ["keeper"]
+dedup = "landing.train-provenance:<host>:<subject>"
+to = ["attended-impl", "routing"]
+limit = 21600
+
+[[check]]
+id = "writer.early-end"
+signal = "native writers ending before two turns in one hour, grouped by reason"
+algorithm = "threshold"
+period = 300
+hosts = ["all"]
+dedup = "writer.early-end:<host>:<subject>"
+to = ["attended-impl", "routing"]
+limit = 3
+
+[[check]]
+id = "writer.review-hold"
+signal = "active reviews past their deadline in seconds"
+algorithm = "threshold"
+period = 300
+hosts = ["all"]
+dedup = "writer.review-hold:<host>:<subject>"
+to = ["attended-impl", "routing"]
+limit = 3600
+
+[[check]]
+id = "landing.ci-per-item"
+signal = "main test runs divided by merged items over 24 hours"
+algorithm = "threshold"
+period = 300
+hosts = ["keeper"]
+dedup = "landing.ci-per-item:<host>:<subject>"
+to = ["attended-impl", "routing"]
+limit = 1
+
+[[check]]
+id = "keeper.close-age"
+signal = "seconds since the last keeper close with priority-ten work open"
+algorithm = "threshold"
+period = 300
+hosts = ["keeper"]
+dedup = "keeper.close-age:<host>:<subject>"
+to = ["attended-impl", "routing"]
+limit = 7200

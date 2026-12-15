@@ -104,11 +104,23 @@ pub(crate) fn observe(
     single: Option<&str>,
 ) -> Result<Vec<Waiting>, String> {
     let slug = repository(&git::out(repo, &["remote", "get-url", "origin"])?)?;
-    let mut gh = Gh { repo: slug.clone() };
+    observe_in_repository(home, repo, &slug, now, accept_dir, single)
+}
+
+/// Read the same landing projection when the forge repository is explicitly configured.
+pub(super) fn observe_in_repository(
+    home: &Path,
+    repo: &Path,
+    slug: &str,
+    now: i64,
+    accept_dir: Option<&Path>,
+    single: Option<&str>,
+) -> Result<Vec<Waiting>, String> {
+    let mut gh = Gh { repo: slug.into() };
     let pulls = gh.pages("pulls?state=open&per_page=100", None)?;
-    let mut receipts = receipts(&home.join(".local/state/plangraph/runs"), &slug, &pulls)?;
+    let mut receipts = receipts(&home.join(".local/state/plangraph/runs"), slug, &pulls)?;
     for pull in &pulls {
-        if train_pr(pull, &slug) {
+        if train_pr(pull, slug) {
             let head = pull_head(pull)?;
             if let Some(at) = crate::land::delta::accepted_at(home, head)? {
                 add_receipt(&mut receipts, head, at, &[]);
@@ -130,7 +142,7 @@ pub(crate) fn observe(
     let frozen = crate::land::delivery::heads(repo)?;
     project(
         repo,
-        &slug,
+        slug,
         &mut gh,
         pulls,
         Projection {

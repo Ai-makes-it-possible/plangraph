@@ -12,3 +12,6 @@ documentation = "docs/setup.md#keeper-oversight-timer"
 
 ["plangraph setup apply --component plangraph-oversight-check"]
 documentation = "docs/setup.md#keeper-oversight-timer"
+
+["plangraph oversight run --due"]
+documentation = "skills/plangraph-oversight/references/detection.md#landing-and-writer-health"

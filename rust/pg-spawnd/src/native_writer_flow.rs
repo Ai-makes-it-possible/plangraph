@@ -268,7 +268,10 @@ pub(super) fn writer_attempt(
                     && record["check_fix_from"].is_string())
             .then(|| record["review"].clone());
             let started = stage::now();
+            stage::review_started(record);
+            driver.save(record).map_err(|e| (6, e))?;
             let review = review_round(driver, &head, previous.as_ref());
+            stage::review_finished(record);
             stage::record(record, "review", &head, started);
             let review = review?;
             if review["status"] == "base_stale" {

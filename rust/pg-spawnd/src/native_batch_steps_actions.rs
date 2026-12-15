@@ -319,7 +319,12 @@ impl StepActions for Actions {
         self.renew()?;
         self.clean_head(Some(head))?;
         self.stamp(head, Some(stamp))?;
-        let run = self.review_run(head, stamp)?;
+        native_writer::stage::review_started(&mut self.record);
+        self.host.save(&self.record)?;
+        let run = self.review_run(head, stamp);
+        native_writer::stage::review_finished(&mut self.record);
+        self.host.save(&self.record)?;
+        let run = run?;
         let id = run["run_id"]
             .as_str()
             .filter(|id| valid_run_id(id))

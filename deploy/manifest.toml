@@ -260,7 +260,7 @@ first_run = "systemctl --user start plangraph-agents-view.service exits 0 and th
 [[unit]]
 name = "pg-oversight"
 files = ["pg-oversight.service", "pg-oversight.timer"]
-hosts = ["keeper"]
+hosts = ["all"]
 first_run = "systemctl --user start pg-oversight.service updates the oversight heartbeat and journals its check summary"
 
 [[unit]]
