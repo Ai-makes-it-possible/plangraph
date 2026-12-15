@@ -637,8 +637,9 @@ or approval sections in this format and includes the typed facts in the brief.
 If a plangraph lane's How names external code, it must also name the
 plangraph implementation target.
 
-Use `plangraph keeper define --check --file FILE`
-to validate a create batch before submission. Keeper reports row errors and
+Use `plangraph keeper define --check --file FILE` to validate a create batch
+before submission. Both `keeper --as ROLE define --check` and `pg define --check`
+use the guarded Rust request. Keeper reports row errors and
 validates the candidate graph in preview mode. The Rust client interprets
 file-level parents, item attachments, and an
 optional `--tier` before sending the batch. Keep the CLI and the Keeper service

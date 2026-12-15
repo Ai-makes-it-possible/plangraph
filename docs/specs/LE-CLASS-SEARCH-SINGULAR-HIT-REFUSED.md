@@ -3,7 +3,7 @@
 - plan_source. Keeper item `plangraph:LE-CLASS-SEARCH-SINGULAR-HIT-REFUSED`, verbatim input digest SHA-256 `d1d7873c5169827f749f9d688dd06296a273a3791cf4c73058787baae6ae8994`. D-7158, the handover repository's `router/docs/decisions-log.md:14` at `125fda33346495bf475fffdbcfb23eaf5be9b849`. Partial range fix `4aa90c7cf8777961e31bc8c5417cd75eeb5d7b7e` is in the bound base and expressly excludes hook behavior. No keeper dependency is listed. The reviewed `plangraph:COMMIT-MSG-HOOK-GIT-PARITY` works from `6e0289ba17daa2ada6e862f35601ab6964e62cab`; its lane is reference only for this item. If both land, serialize their shared hook and parser edits and rerun both suites.
 - base commit. `787fb9945c0306bc2d16f9a4adcd18b0de541172`.
 - card SHA-256. `f118e399372f16abc78d64ffcd189dae6be324fed6833b453e27bd3ce5fd1f22`.
-- tree SHA-256. `dffcee6d2bed01b02acb97a7b9b82bbc21e8a8808dac79449ae3452ffb9e67e9`.
+- tree SHA-256. `939e769236fdf1b2e95741f1485b1e792522340d6cda718c686e33c34ad93e63`.
 - evidence_after_deploy. After normal hook release, use `commit-msg --install CHECKOUT`, make an ordinary commit on a disposable branch for each valid form and attempt one malformed commit. Capture the installed binary digest, checked release head, actual Git exit status, accepted commit bodies and `pg-policy --class-search --range BASE` result for the same commits. Confirm the malformed commit leaves the branch tip unchanged. Exercise every selected hook release host with zero skips.
 
 ## Objective

@@ -3,7 +3,7 @@
 - plan_source. Controller item `plangraph:LE-FILE-SIZE-PREFLIGHT-PRECEDES-COMPILER-ADMISSION`, C71, batches B6 and B40.
 - base commit. b8ad837be3d79e4bb41a7edc2548ef80a4538d60
 - card SHA-256. c2f1ba939a6009d5ee30d209a72edf711b0375845c356fba50a73ca467b2d939
-- tree SHA-256. e1d60aaf4b271df851bcf4db69d75962f7d790c788ea9bc4d0ff3ee5550f2293
+- tree SHA-256. 770f75e3a8018fe509945c7e2fd75a17b96ebc994de21f2d11066d739d13af2a
 - evidence_after_deploy. Retain the first authorized build-host preflight receipt with the bound commit and observed outcome.
 
 ## Objective
@@ -24,9 +24,9 @@ Enter at `tools/preflight.py::main`, after argument and repository resolution an
 
 ## Reuse
 
-Review r1 MED-2. Treat the five overlapping preflight scopes as one writer batch under `rust/plangraph-cli/src/feeder/selection.rs::pick_batch`. At the pinned base `tools/preflight.py` is 798 lines. The respective net-growth caps for lock admission, lease admission, exact proof, compile baseline and early size checking are 40, 35, 35, 45 and 20 lines. The sum permits 973 final lines against the 1,000-line default in `tools/check_file_size.py::main`. Before compiler admission, measure the combined committed file and each helper with `FILESIZE_REQUIRE_BASE=<base> python3 tools/check_file_size.py --head <candidate>` using the resolved commit IDs. Keep the helper bodies in the listed write paths. Land the shared reservation first within the batch so lock admission and baseline replay can reuse it. If the work must run in separate batches, finish the exact-proof reservation slice before either caller and keep the same combined caps. If the measured change cannot meet a cap, split and review the proposed extraction before continuing implementation.
+Review r1 MED-2. Treat the five overlapping preflight scopes as one writer batch under `rust/plangraph-cli/src/feeder/selection.rs::pick_batch`. At the pinned base `tools/preflight.py` is 798 lines. The integrated file ceiling is 973 final lines. Before compiler admission, measure the combined committed file and each helper with `FILESIZE_REQUIRE_BASE=<base> python3 tools/check_file_size.py --head <candidate>` using the resolved commit IDs. Keep the helper bodies in the listed write paths. Land the shared reservation first within the batch so lock admission and baseline replay can reuse it. If the work must run in separate batches, finish the exact-proof reservation slice before either caller. If the final files would exceed their size limits, split and review the proposed extraction before continuing implementation.
 
-Call `tools/check_file_size.py::main` through its existing command with the committed-tree option. Keep its existing exemptions, config and ratchet. Consume the checker result in the existing summary of `tools/preflight.py::_main`; remove the duplicate late invocation. Keep this move and its result plumbing in `tools/preflight.py` within the 20-net-line cap.
+Call `tools/check_file_size.py::main` through its existing command with the committed-tree option. Keep its existing exemptions, config and ratchet. Consume the checker result in the existing summary of `tools/preflight.py::_main`; remove the duplicate late invocation. Keep this move and its result plumbing in `tools/preflight.py`.
 
 ## Tests
 

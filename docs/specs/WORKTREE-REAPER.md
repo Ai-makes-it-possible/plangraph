@@ -3,7 +3,7 @@
 - plan_source — Keeper digest `plangraph:WORKTREE-REAPER`, SHA-256 0ee36e4137fc085f919fa964e1a4a10c28b98a1783705ec13c748c476dee2d70. Context plan at `4f2a8eebf191ad42fb4da0e125c5411fb63487d5`, `docs/plan/context/PLAN.md:345`, `:424`, `:484`. Decision ledger at `125fda33346495bf475fffdbcfb23eaf5be9b849`, `router/docs/decisions-log.md:551`, `:566`, `:1599`, `:1808`.
 - base commit — `5303b2902ab8c834b39aaccd3ba7e3485e4bd309`.
 - card SHA-256 — `79d0f7e539494e4ef4435066357591fb4777b6a9df6873159d0506a2dc11b4cd`.
-- tree SHA-256 — `eb1d357c51e2ced9e7ca6f6c4e2bd2ad08b1c6dfc3f7847cfc68c9006a3c50ff`.
+- tree SHA-256 — `368f93c15a644c26b3412dfc7d7ccbdc719098a7f57399ff74893998766a7b1a`.
 - evidence_after_deploy — After separate routing approval, capture the initial report, the exact quarantine and deletion approvals, both apply reports with journal entries, archive proof, dirty inventory, disk readback and a scheduled report for each exercised host. Use the receipt requirements in Acceptance.
 
 ## Objective

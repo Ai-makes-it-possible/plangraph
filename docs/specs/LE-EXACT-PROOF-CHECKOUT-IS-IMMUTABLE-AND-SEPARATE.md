@@ -3,7 +3,7 @@
 - plan_source. Controller item `plangraph:LE-EXACT-PROOF-CHECKOUT-IS-IMMUTABLE-AND-SEPARATE`, C73, batches B16 and B40.
 - base commit. b8ad837be3d79e4bb41a7edc2548ef80a4538d60
 - card SHA-256. 08110274a564329e6354f3e39bb6e7495b0afa36a5aedf63c93945bf4d46b5ab
-- tree SHA-256. 063cc1ee7d4f2ed4c11df71a602519ffaca087566c4584bcc7d2039e5c56aa8f
+- tree SHA-256. 91bf717bdc0cd2bf6d9c97ee04e6833b2c43993c92a41bb7487fec7cef6dbfec
 - evidence_after_deploy. Retain the first authorized build-host preflight receipt with the bound commit and observed outcome.
 
 ## Objective
@@ -24,9 +24,9 @@ Add the explicit proof route in `tools/preflight.py::main` before the placement 
 
 ## Reuse
 
-Review r1 MED-2. Treat the five overlapping preflight scopes as one writer batch under `rust/plangraph-cli/src/feeder/selection.rs::pick_batch`. At the pinned base `tools/preflight.py` is 798 lines. The respective net-growth caps for lock admission, lease admission, exact proof, compile baseline and early size checking are 40, 35, 35, 45 and 20 lines. The sum permits 973 final lines against the 1,000-line default in `tools/check_file_size.py::main`. Before compiler admission, measure the combined committed file and each helper with `FILESIZE_REQUIRE_BASE=<base> python3 tools/check_file_size.py --head <candidate>` using the resolved commit IDs. Keep the helper bodies in the listed write paths. Land the shared reservation first within the batch so lock admission and baseline replay can reuse it. If the work must run in separate batches, finish the exact-proof reservation slice before either caller and keep the same combined caps. If the measured change cannot meet a cap, split and review the proposed extraction before continuing implementation.
+Review r1 MED-2. Treat the five overlapping preflight scopes as one writer batch under `rust/plangraph-cli/src/feeder/selection.rs::pick_batch`. At the pinned base `tools/preflight.py` is 798 lines. The integrated file ceiling is 973 final lines. Before compiler admission, measure the combined committed file and each helper with `FILESIZE_REQUIRE_BASE=<base> python3 tools/check_file_size.py --head <candidate>` using the resolved commit IDs. Keep the helper bodies in the listed write paths. Land the shared reservation first within the batch so lock admission and baseline replay can reuse it. If the work must run in separate batches, finish the exact-proof reservation slice before either caller. If the final files would exceed their size limits, split and review the proposed extraction before continuing implementation.
 
-Reuse `tools/preflight.py::run_test_process`, `python_interpreter` and the disposable-detached-worktree pattern in `rust/plangraph-cli/src/fast_check_worktree.rs::run`. Put detached creation, verification and cleanup in existing `src/plangraph/spawner/git_guard.py`, beside `run_worktree_lock`. Reuse its platform lock mechanism on the repository common-directory `plangraph-worktree.lock` with the bounded acquisition of `rust/worker-core/src/worktree.rs::mutation_lock`. Keep registration identity as the reservation. The helper verifies and cleans up the original registration, including when the child attempts to redirect its checkout. This helper owns at most 125 net lines (550 final). Share it with lock admission and baseline replay.
+Reuse `tools/preflight.py::run_test_process`, `python_interpreter` and the disposable-detached-worktree pattern in `rust/plangraph-cli/src/fast_check_worktree.rs::run`. Put detached creation, verification and cleanup in existing `src/plangraph/spawner/git_guard.py`, beside `run_worktree_lock`. Reuse its platform lock mechanism on the repository common-directory `plangraph-worktree.lock` with the bounded acquisition of `rust/worker-core/src/worktree.rs::mutation_lock`. Keep registration identity as the reservation. The helper verifies and cleans up the original registration, including when the child attempts to redirect its checkout. Keep the file at or below 550 final lines. Share it with lock admission and baseline replay.
 
 ## Tests
 
