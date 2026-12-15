@@ -112,7 +112,7 @@ fn alpha_intake_publishes_with_a_divergent_local_alpha() {
 /// The main update lands on alpha even when its patch was cherry-picked and extended there.
 #[test]
 fn alpha_main_sync_keeps_the_extended_cherry_pick() {
-    let (origin, main, result) = sync_cherry_pick(None);
+    let (origin, main, result) = sync_cherry_pick(None, false);
     assert_eq!(result.state, "integrated", "{:?}", result.conflicts);
     assert!(super::git::is_ancestor(origin.path(), &main, &result.alpha).unwrap());
     assert_eq!(g(origin.path(), &["show", "alpha:fixture"]), "extended fix");
@@ -122,7 +122,7 @@ fn alpha_main_sync_keeps_the_extended_cherry_pick() {
 /// An unrelated landing does not invalidate proof for the conflicting path.
 #[test]
 fn alpha_main_sync_preserves_an_unrelated_main_landing() {
-    let (origin, main, result) = sync_cherry_pick(Some("independent"));
+    let (origin, main, result) = sync_cherry_pick(Some("independent"), false);
     assert_eq!(result.state, "integrated", "{:?}", result.conflicts);
     assert!(super::git::is_ancestor(origin.path(), &main, &result.alpha).unwrap());
     assert_eq!(g(origin.path(), &["show", "alpha:fixture"]), "extended fix");
@@ -135,15 +135,27 @@ fn alpha_main_sync_preserves_an_unrelated_main_landing() {
 /// A later change to the conflicted path invalidates the cherry-pick proof.
 #[test]
 fn alpha_main_sync_reports_a_later_conflicting_change() {
-    let (origin, main, result) = sync_cherry_pick(Some("fixture"));
+    let (origin, main, result) = sync_cherry_pick(Some("fixture"), false);
     assert_eq!(result.state, "conflict");
     assert_eq!(result.conflicts, ["fixture"]);
     assert!(!super::git::is_ancestor(origin.path(), &main, &result.alpha).unwrap());
     assert_eq!(g(origin.path(), &["rev-parse", "alpha"]), result.before);
 }
 
+/// Catching up main also publishes locally integrated work queued behind remote alpha.
+#[test]
+fn alpha_main_sync_preserves_locally_integrated_heads() {
+    let (origin, main, result) = sync_cherry_pick(None, true);
+    assert_eq!(result.state, "integrated");
+    assert!(super::git::is_ancestor(origin.path(), &main, &result.alpha).unwrap());
+    assert_eq!(g(origin.path(), &["show", "alpha:queued"]), "queued writer");
+}
+
 /// Publish a cherry-pick and an optional subsequent landing, then run catch-up.
-fn sync_cherry_pick(extra: Option<&str>) -> (tempfile::TempDir, String, super::alpha::Intake) {
+fn sync_cherry_pick(
+    extra: Option<&str>,
+    local_writer: bool,
+) -> (tempfile::TempDir, String, super::alpha::Intake) {
     let temp = tempfile::tempdir().unwrap();
     let origin = tempfile::tempdir().unwrap();
     let local = temp.path().join("checkout");
@@ -176,6 +188,13 @@ fn sync_cherry_pick(extra: Option<&str>) -> (tempfile::TempDir, String, super::a
         &["remote", "add", "origin", origin.path().to_str().unwrap()],
     );
     g(repo, &["push", "origin", "main", "alpha"]);
+    if local_writer {
+        g(repo, &["checkout", "-q", "alpha"]);
+        std::fs::write(repo.join("queued"), "queued writer\n").unwrap();
+        g(repo, &["add", "queued"]);
+        g(repo, &["commit", "-qm", "queued writer"]);
+        g(repo, &["checkout", "-q", "main"]);
+    }
     let result = super::alpha::sync_main(repo).unwrap().unwrap();
     if result.state == "integrated" {
         assert!(super::alpha::sync_main(repo).unwrap().is_none());

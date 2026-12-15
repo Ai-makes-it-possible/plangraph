@@ -26,7 +26,9 @@ joined check failures, and writer heads that have waited 15 minutes. The
 
 An apply-mode `land-train tick` fetches main and the published alpha branch before
 consulting main's CI state. It advances alpha to include the observed main
-commit through a regular push. A conflicting path retains alpha's version
+commit under the writer intake lock through a regular push. When local alpha
+already contains published alpha, catch-up carries the locally integrated
+writer heads into that push. A conflicting path retains alpha's version
 when main's full change to that path matches a patch already on alpha. This
 preserves unrelated main landings in the same tick. Intake still unions a
 lone `.docs-map` conflict. For other unproven conflicts, the durable finding

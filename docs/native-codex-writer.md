@@ -96,8 +96,8 @@ in those blocks. The run record names the line and problem before review starts.
 Once the batch is written, the worker runs the repository's seconds-fast gates,
 including formatting and Clippy for the changed crates, file size, code and docs
 policy, item trailers and private scrub.
-Pre-review Cargo lints use the writer's reserved target and the shared Rust
-build settings for incremental compilation, debug information and parallel jobs.
+Pre-review Cargo lints select files from the committed head's diff and run in
+the writer's reserved target with the shared Rust build settings.
 Each planned Cargo format or Clippy command has a 900-second deadline. A timeout
 names the Cargo command and its deadline in the pre-review gate failure.
 A pre-review timeout ends the round as `gate_unavailable` and preserves the
@@ -576,9 +576,9 @@ promotion use the [memory contract](og-memory-contract.md).
 
 ### Review admission deadline
 
-The native writer shares one review deadline across route and seat attempts for
-a head. Set `PLANGRAPH_NATIVE_REVIEW_SECONDS` on the writer host to override the
-default of 1800 seconds. An exhausted deadline or an admission refusal ends the
+The native writer shares one deadline across route and seat attempts, receipt
+locks and remote refreshes. Set `PLANGRAPH_NATIVE_REVIEW_SECONDS` on the writer
+host to override the 1800-second default. A deadline or admission refusal ends the
 writer as `review_unseated`. The record retains the head and the review
 diagnostic. Alpha intake runs separately, and any subsequent review can use
 the recorded head without reserving the original writer place.

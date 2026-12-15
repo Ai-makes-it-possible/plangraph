@@ -226,16 +226,23 @@ impl Host {
         Ok(pin)
     }
 
-    /// Run the format and lint steps from the shared affected plan in the writer's reserved slot.
+    /// Run the committed head's format and lint steps in the writer's reserved slot.
     pub(super) fn pre_review_lints(&self) -> Result<(), String> {
         if !self.cwd.join("rust/Cargo.toml").is_file()
             || !self.cwd.join("tools/ci_select.py").is_file()
         {
             return Ok(());
         }
+        let base = self.base_pin();
+        let range = format!("{base}...HEAD");
+        let paths = pg_spawnd::head_gate::git(
+            &self.cwd,
+            &["diff", "--name-only", "--no-renames", "-z", &range, "--"],
+        )?;
         let plan = super::output(
             self.command("plangraph")
-                .args(["fast-checks", "--plan", "--base", &self.base_pin()])
+                .args(["fast-checks", "--plan", "--base", &base, "--files"])
+                .args(paths.split_terminator('\0'))
                 .current_dir(&self.cwd),
         )?;
         let mut place = None;

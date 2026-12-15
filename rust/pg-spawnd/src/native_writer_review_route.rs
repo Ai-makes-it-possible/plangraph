@@ -8,7 +8,7 @@ use std::{
 };
 
 /// Remaining wall-clock budget from the persisted review phase, including retries.
-pub(super) fn remaining(deadline: f64) -> Result<Duration, String> {
+pub(crate) fn remaining(deadline: f64) -> Result<Duration, String> {
     let seconds = deadline - pg_worker_core::run::finalize::now();
     if seconds <= 0.0 {
         return Err("review_deadline: reviewer family coverage still outstanding".into());
@@ -17,7 +17,7 @@ pub(super) fn remaining(deadline: f64) -> Result<Duration, String> {
 }
 
 /// Bound a review transport call by the same deadline as the phase.
-pub(super) fn capture(command: &mut Command, deadline: f64) -> Result<Output, String> {
+pub(crate) fn capture(command: &mut Command, deadline: f64) -> Result<Output, String> {
     pg_worker_core::host_command::capture(command, remaining(deadline)?).map_err(|error| {
         if error.kind() == std::io::ErrorKind::TimedOut {
             "review_deadline: reviewer family coverage still outstanding".into()
