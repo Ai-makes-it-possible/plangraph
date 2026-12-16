@@ -1,0 +1,1 @@
+- Keep CI Watch delivery pending and exit unsuccessfully while a permanently refused Keeper task is quarantined.
