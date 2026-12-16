@@ -80,3 +80,11 @@ fn spawner_docs_match_admission_and_watchdog_rules() {
     let watchdog = operations.split_once("# Watchdog").unwrap().1;
     assert!(!watchdog.contains("process-tree CPU (post-edit only)"));
 }
+
+#[test]
+fn ci_watch_documents_bootstrap_permissions_and_terminal_parent_refusal() {
+    let guide = read("docs/ci-watch.md");
+    assert!(guide.contains("create the goal when it is missing"));
+    assert!(guide.contains("a terminal parent is refused"));
+    assert!(!guide.contains("never changes that parent"));
+}

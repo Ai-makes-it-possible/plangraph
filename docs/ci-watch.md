@@ -19,8 +19,8 @@ calling keeper. `--keeper` creates priority 10 lanes for main failures under
 `plangraph:MAIN-CI-HEALTH` using the keeper CLI's `PG_URL` and `PG_TOKEN_FILE`.
 The CLI loads `~/.config/plangraph/plangraph.env` (or `PLANGRAPH_ENV_FILE`);
 process environment overrides file values. The token must be allowed to create
-lanes in plangraph and attach them to the active MAIN-CI-HEALTH parent. A missing
-or terminal parent is reported; ci-watch never changes that parent. Keeper
+lanes in plangraph, attach them to `MAIN-CI-HEALTH`, and create the goal when it is missing.
+An existing active goal is reused, and a terminal parent is refused. Keeper
 uses its project default review tier. Keeper outages leave tasks locally
 for the next invocation to retry; delivery errors never stop other local tasks.
 Unavailable logs/jobs produce fallback tasks, and refused reruns escalate to tasks.
