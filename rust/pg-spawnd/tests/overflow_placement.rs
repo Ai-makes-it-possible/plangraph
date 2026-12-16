@@ -168,6 +168,7 @@ exec "$FIXTURE_SPAWND" "$@"
     }
 }
 
+/// Probe CPU load and pressure only when the host reports a positive core count.
 #[cfg(unix)]
 #[test]
 fn host_readiness_keeps_cpu_probe_failures_separate_from_core_count() {
@@ -192,26 +193,34 @@ fn host_readiness_keeps_cpu_probe_failures_separate_from_core_count() {
 for last do :; done
 case "$last" in
     *"pg-spawnd probe --json"*)
+        : > "$FIXTURE_CPU_PROBE_ATTEMPT"
         case "$FIXTURE_CPU_PROBE" in
             success) printf '%s\n' '{"load1":2.5,"psi_cpu_avg10":1.5}' ;;
             empty) printf ' \n' ;;
             missing) printf '%s\n' '{"load1":2.5}' ;;
             failure) exit 3 ;;
         esac ;;
-    *nproc*) echo 10 ;;
+    *nproc*)
+        test "$FIXTURE_CORE_COUNT" != failed || exit 3
+        printf '%s\n' "$FIXTURE_CORE_COUNT" ;;
     *meminfo*) echo 'MemAvailable: 8000000 kB' ;;
     *"df -Pk"*) echo 'fixturefs 20000000 1 10000000 40% /' ;;
 esac
 "#,
     );
-    for (probe, failure) in [
-        ("success", None),
-        ("empty", Some("missing_response")),
-        ("missing", Some("invalid_response")),
-        ("failure", Some("command_failed")),
+    for (core_response, probe, failure) in [
+        ("0", "success", None),
+        ("failed", "failure", None),
+        ("10", "success", None),
+        ("10", "empty", Some("missing_response")),
+        ("10", "missing", Some("invalid_response")),
+        ("10", "failure", Some("command_failed")),
     ] {
+        let attempt = home.join(format!("cpu-{core_response}-{probe}"));
         let output = placement_python(home, &lookup)
             .env("FIXTURE_CPU_PROBE", probe)
+            .env("FIXTURE_CPU_PROBE_ATTEMPT", &attempt)
+            .env("FIXTURE_CORE_COUNT", core_response)
             .args([
                 "-m",
                 "plangraph.spawner.host_ready",
@@ -224,14 +233,27 @@ esac
         let records: Value =
             serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
         let record = &records[0];
-        assert_eq!(record["writer_cores"], 10);
-        assert!(record.get("writer_cores_error").is_none(), "{record}");
-        if let Some(failure) = failure {
+        let cores = core_response.parse::<u32>().ok();
+        assert_eq!(record["writer_cores"], json!(cores), "{record}");
+        assert_eq!(
+            record.get("writer_cores_error").and_then(Value::as_str),
+            cores.is_none().then_some("command_failed"),
+            "{record}"
+        );
+        let should_probe = cores.is_some_and(|count| count > 0);
+        assert_eq!(attempt.is_file(), should_probe, "{record}");
+        let failures = record["failures"].as_array().unwrap();
+        if !should_probe {
+            assert!(record.get("load1").is_none(), "{record}");
+            assert!(record.get("psi_cpu_avg10").is_none(), "{record}");
+            let reported_cpu_failure = failures
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|failure| failure.starts_with("placement-cpu:"));
+            assert!(!reported_cpu_failure, "{record}");
+        } else if let Some(failure) = failure {
             assert!(
-                record["failures"]
-                    .as_array()
-                    .unwrap()
-                    .contains(&json!(format!("placement-cpu: {failure}"))),
+                failures.contains(&json!(format!("placement-cpu: {failure}"))),
                 "{record}"
             );
         } else {

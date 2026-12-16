@@ -187,6 +187,7 @@ fn guard_args_with_project(
             b"--target" | b"-t" | b"--prefix" => pip_targets.extend(value()),
             b"--color"
             | b"--allow-insecure-host"
+            | b"--cert"
             | b"--config-file"
             | b"--prompt"
             | b"--link-mode"

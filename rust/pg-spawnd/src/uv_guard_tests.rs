@@ -41,16 +41,22 @@ fn follow_up_uv_refuses_unresolved_parent_targets() {
 /// Option arguments before the command cannot hide an explicit pip destination.
 #[test]
 fn follow_up_uv_consumes_options_before_the_command() {
-    for (option, value) in [("--log-level", "debug"), ("--refresh-package", "fixture")] {
-        let args = [
-            option,
-            value,
-            "pip",
-            "install",
-            "--target=/mnt/d/uv-guard-fixture/.venv",
-            "example",
-        ]
-        .map(OsString::from);
+    for prefix in [
+        &["--log-level", "debug", "pip"][..],
+        &["--refresh-package", "fixture", "pip"],
+        &["pip", "--cert", "fixture.pem"],
+        &["pip", "--cert=fixture.pem"],
+    ] {
+        let args: Vec<_> = prefix
+            .iter()
+            .copied()
+            .chain([
+                "install",
+                "--target=/mnt/d/uv-guard-fixture/.venv",
+                "example",
+            ])
+            .map(OsString::from)
+            .collect();
         assert_eq!(
             guard_args_with_project(Path::new("/tmp"), None, &args, None, None),
             Err(ENV_REFUSAL),
