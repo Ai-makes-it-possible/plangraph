@@ -633,6 +633,10 @@ Native writer progress admission: [run contract](native-writer-progress-admissio
 
 [Per-item checkpoint and status notes](checkpoints/), e.g. [keeper-refused completion deliveries](checkpoints/LE-KEEPER-REFUSED-CALL-LOOPS.md). Add new notes there, one file per item, rather than appending here. A Codex writer of any role except review gets `--add-dir` for its cwd's git common directory and the cargo pool root (`spawner/git_guard.py::codex_writer_dirs`); the spawn is refused before launch when either is not writable. A native run supervisor holds the shared cargo lease only while it launches the writer. MiMo Pro reviews with OpenCode's read-only tools (read, glob, grep, list; shell only for plain `git diff/show/status/log/rev-parse`, `cargo test` and `pytest`, with deny rules for shell metacharacters, redirects and git output, exec and config options); implement and orchestrate stay inline-only. Tools that run cargo find it in `$CARGO_HOME/bin` or `~/.cargo/bin` when PATH lacks it. A Claude writer (implement or fix) runs with `--permission-mode acceptEdits`, Read, Grep, Glob, Edit, Write and Bash only for `git status/diff/log/show/rev-parse/add/commit`, pytest and `cargo test/check/fmt/clippy`; push, config, reset, rebase, checkout, switch, worktree and hook skips are denied, and it gets no MCP server (`routing_support/claude_seat.py::claude_access_args`). It keeps the run's git identity, so an exit 0 without a commit or tree change ends `writer_no_changes`. Research and orchestrate runs stay in plan mode.
 
+Writer, review, and fast-check placement report CPU headroom for admitted hosts.
+See [Remote placement](operations/spawner-remote-placement.md#cpu-headroom)
+for the host profile threshold and card host field.
+
 ### Cancelled review cleanup
 
 The review owner can finish cleanup after cancellation when its job status or the

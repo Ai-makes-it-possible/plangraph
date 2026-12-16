@@ -291,7 +291,7 @@ def admit(service, options, *, card=None, preview=False):
         config.get('registry') and review_source_cwd(card, role, options.get('cwd')))
     compare_local = (config.get('registry') and not development_last_resort
                      and not (placed or pinned_cwd or local_repository_review)
-                     and (native or role == 'review' and (card or {}).get('diff_ref') is not None))
+                     and overflow.placement_reply("--overflow-compare", dict(role=role, native=native, explicit_cwd=explicit_cwd, review_diff=(card or {}).get("diff_ref") is not None, explicit_host=bool((card or {}).get("host"))), native or role == "review" and (card or {}).get("diff_ref") is not None))
     if review_workspace:
         remote_first = False
         compare_local = not (placed or pinned_cwd)
@@ -449,7 +449,7 @@ def admit(service, options, *, card=None, preview=False):
         while True:
             if queued is not None and _queue_status(service, queued) != 'queued':
                 return service.result(queued['run_id'])
-            decision = overflow.decide(memory, role_mb, floor, rows, public,
+            decision = overflow.decide(memory, role_mb, floor, rows, public, local_host=local, explicit_host=None if placed or pinned_cwd else (card or {}).get('host'),
                                        remote_first=remote_first, local_refusal=health,
                                        host_order=tuple(config.get('hosts', {})), compare_local=compare_local,
                                        local_fallback=local_host.get('placement_fallback', False) or

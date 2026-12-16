@@ -3,6 +3,7 @@
 use super::paths::{io_text, normalize, read_text, resolve, shell_quote, var, Paths};
 use super::{
     cargo_env, external_run, identity,
+    placement::Host,
     policy::Admission,
     remote,
     request::{Request, ResumeIdentity},
@@ -21,7 +22,7 @@ pub(super) fn local(
     request: &Request,
     paths: &Paths,
     admission: &Admission,
-    host: &str,
+    host: &Host,
     resume: Option<&ResumeIdentity>,
     out: &mut dyn Write,
 ) -> io::Result<i32> {

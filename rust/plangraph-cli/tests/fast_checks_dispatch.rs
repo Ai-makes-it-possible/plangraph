@@ -26,14 +26,12 @@ fn host(dir: &Path, id: &str, transport: &str, mem_floor_mb: u64) -> Value {
             "remote": "example", "import_roots": [], "cache_env": {}}}
     })
 }
-
 fn registry(dir: &Path, hosts: Vec<Value>) -> PathBuf {
     let doc = json!({"version": 1, "self": "worker-a", "hosts": hosts});
     let path = dir.join("hosts.json");
     fs::write(&path, doc.to_string()).unwrap();
     path
 }
-
 fn dispatch(dir: &Path, hosts: &Path) -> Command {
     let mut command = Command::new(runtime_paths::plangraph_binary());
     command
@@ -230,13 +228,16 @@ else:
                 self.checks(),
                 expected.iter().map(|&(host, _)| host).collect::<Vec<_>>()
             );
-            let attempts: Vec<_> = expected.iter().enumerate().map(|(index, &(host, verdict))| {
-                json!({"host": host, "attempt": index + 1, "verdict": verdict})
-            }).collect();
-            assert_eq!(self.attempts, attempts);
+            assert_eq!(self.attempts.len(), expected.len());
+            for (index, (row, &(host, verdict))) in self.attempts.iter().zip(expected).enumerate() {
+                assert_eq!(
+                    (&row["host"], &row["attempt"], &row["verdict"]),
+                    (&json!(host), &json!(index + 1), &json!(verdict))
+                );
+                assert!(row["reason"].as_str().unwrap().contains("load_per_core="));
+            }
         }
     }
-
     fn rows(path: &Path) -> Vec<Value> {
         match fs::read_to_string(path) {
             Ok(text) => text
@@ -247,7 +248,6 @@ else:
             Err(error) => panic!("{}: {error}", path.display()),
         }
     }
-
     fn run(case: &str, plan: &[(&str, Value)]) -> Trace {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
@@ -391,7 +391,7 @@ else:
             "busy_refresh",
             &[
                 ("a", json!({"load": 1.0, "exit": 1, "output": BUSY_LINE})),
-                ("b", json!({"load": 2.0, "retry_load": 2.8})),
+                ("b", json!({"load": 2.0, "retry_load": 3.2})),
                 ("c", json!({"load": 3.0, "retry_load": 2.4})),
             ],
         );

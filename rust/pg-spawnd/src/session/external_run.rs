@@ -1,6 +1,6 @@
 //! Fleet session registration and roster evidence for lifecycle recovery.
 
-use super::{arguments::Arguments, policy::Admission, process};
+use super::{arguments::Arguments, placement::Host, policy::Admission, process};
 use crate::external_run::Registered;
 use crate::lane_launch::{admit_launch, check_keeper_lanes, reserve_launch, LaunchRequest};
 use pg_worker_core::{lockfile::LockGuard, turn_budget::safe_name};
@@ -257,7 +257,7 @@ pub(super) fn register(
     args: &Arguments,
     admission: &Admission,
     name: &str,
-    host: &str,
+    host: &Host,
     admitted: &Value,
 ) -> io::Result<Registered> {
     let role = match args.role.rsplit('-').next().unwrap_or_default() {
@@ -266,10 +266,13 @@ pub(super) fn register(
         _ => "orchestrate",
     };
     let mut record = json!({
-        "run_kind":"fleet-session", "fleet_session_name":name, "host":host, "role":role,
+        "run_kind":"fleet-session", "fleet_session_name":name, "host":host.name(), "role":role,
         "harness":"claude", "requested_model":args.model, "effort":args.effort,
         "item_key":admission.fields["card"],
     });
+    if let Some(reason) = host.reason() {
+        record["placement_reason"] = json!(reason);
+    }
     for key in ADMITTED_FIELDS {
         if let Some(value) = admitted.get(key) {
             record[key] = value.clone();

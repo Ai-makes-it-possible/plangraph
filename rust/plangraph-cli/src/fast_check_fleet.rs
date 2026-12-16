@@ -11,6 +11,7 @@ use crate::fast_check_dispatch::{
 };
 use pg_worker_core::host_command;
 use pg_worker_core::host_probe::{self, HostProbe};
+use pg_worker_core::host_profile::HostProfile;
 use pg_worker_core::hosts::{HostEntry, HostRegistry};
 use std::io::Write;
 use std::path::Path;
@@ -128,6 +129,7 @@ impl Fleet for Machines {
             mem_available_mb: probe.mem_available_mb,
             cpus: probe.cpus,
             load1: probe.load1,
+            psi_cpu_avg10: probe.psi_cpu_avg10,
             unavailable,
         })
     }
@@ -187,7 +189,7 @@ pub(super) fn check_capacity(checkout: &Path) -> Result<(), String> {
 }
 
 /// Resolve a registered host's probe and command route with its configured WSL guest PATH.
-fn candidate(host: &HostEntry, local: &str, cwd: String) -> Option<Candidate> {
+fn candidate(host: &HostEntry, local: &str, cwd: String, checkout: &Path) -> Option<Candidate> {
     Some(Candidate {
         name: host.id.clone(),
         route: if host.id == local {
@@ -199,6 +201,7 @@ fn candidate(host: &HostEntry, local: &str, cwd: String) -> Option<Candidate> {
         wsl_path: host.env.get("PATH").cloned(),
         cwd,
         mem_floor_mb: host.caps.mem_floor_mb,
+        cpu_load_threshold: HostProfile::placement_cpu_threshold(checkout, &host.id, None),
     })
 }
 
@@ -208,12 +211,15 @@ fn candidates(
     repo: &str,
     only: &[String],
 ) -> Result<Vec<Candidate>, String> {
-    let me = registry.self_host().id.clone();
+    let me = registry.self_host();
+    let checkout = me
+        .repo("plangraph")
+        .map_or(Path::new("."), |repo| Path::new(&repo.root));
     let found: Vec<Candidate> = registry
         .hosts
         .iter()
         .filter(|h| !h.inventory_only() && (only.is_empty() || only.contains(&h.id)))
-        .filter_map(|h| candidate(h, &me, h.repo(repo)?.root.clone()))
+        .filter_map(|host| candidate(host, &me.id, host.repo(repo)?.root.clone(), checkout))
         .collect();
     if found.is_empty() {
         return Err(format!("no registry host carries repo {repo}"));
@@ -229,7 +235,7 @@ fn log_attempts(path: &Path, done: &crate::fast_check_dispatch::Done) -> Result<
         .map_err(|e| format!("{}: {e}", path.display()))?;
     for (index, attempt) in done.attempts.iter().enumerate() {
         let row = serde_json::json!({
-            "host": attempt.host, "attempt": index + 1, "verdict": attempt.verdict,
+            "host": attempt.host, "attempt": index + 1, "verdict": attempt.verdict, "reason": attempt.reason,
         });
         writeln!(file, "{row}").map_err(|e| e.to_string())?;
     }
@@ -355,7 +361,10 @@ mod tests;
 pub(crate) fn registry_capacity(
     registry: &HostRegistry,
 ) -> Result<Vec<(String, Option<HostProbe>)>, String> {
-    let local = &registry.self_host().id;
+    let local = registry.self_host();
+    let checkout = local
+        .repo("plangraph")
+        .map_or(Path::new("."), |repo| Path::new(&repo.root));
     let hosts: Vec<_> = registry
         .hosts
         .iter()
@@ -369,7 +378,7 @@ pub(crate) fn registry_capacity(
         let reads: Vec<_> = hosts
             .iter()
             .map(|host| {
-                candidate(host, local, String::new())
+                candidate(host, &local.id, String::new(), checkout)
                     .map(|route| scope.spawn(move || probe_capacity(&route, cutoff)))
             })
             .collect();

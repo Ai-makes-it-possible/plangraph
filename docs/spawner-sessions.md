@@ -159,6 +159,12 @@ effort, MCP config, settings path and context caps against its launch record.
 Older records may lack some fields. The resume still requires the launcher
 flags and checks every available recorded setting.
 
+Worker session placement measures CPU load and pressure along with memory and
+available disk. It prefers a host under its `cpu_load_threshold` when there is
+one, with configured host order breaking CPU ties within a placement tier.
+The checkout disk floor is `disk_floor_gb`, in whole GiB, and defaults to 5 GiB.
+An explicit host below the floor returns a disk-specific refusal.
+
 Plain writer briefs include `TEST_AND_BUILD_HOST` when the fleet session
 command starts or resumes a writer. The label comes from the execution host.
 

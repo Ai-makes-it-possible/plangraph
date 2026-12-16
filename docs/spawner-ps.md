@@ -54,3 +54,7 @@ places. The count leaves lifecycle settlement to the record owner or reaper.
 Owner-local cancellation on Linux checks the recorded writer and its
 descendants, including children that started their own process group,
 before reporting `cancelled`.
+
+The Rust MCP service uses the bounded CLI fleet query when the ps inventory
+exists. Its local records remain available if the fleet query fails entirely,
+along with an unknown row for the failed query.

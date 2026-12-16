@@ -177,6 +177,12 @@ pub(crate) fn execute(
         return Ok(());
     }
     if verb.as_deref() == Some("place") {
+        if rest == ["--overflow-json"] {
+            return crate::overflow_placement::execute(std::io::stdin().lock(), out);
+        }
+        if rest == ["--overflow-compare"] {
+            return crate::overflow_placement::compare(std::io::stdin().lock(), out);
+        }
         return crate::place::execute(&rest, out);
     }
     #[cfg(target_os = "linux")]

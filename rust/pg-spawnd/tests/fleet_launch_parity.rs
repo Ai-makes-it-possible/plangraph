@@ -7,6 +7,9 @@ mod keeper_postgres;
 mod test_python;
 
 #[cfg(target_os = "linux")]
+#[path = "fleet_launch/cpu_placement.rs"]
+mod cpu_placement;
+#[cfg(target_os = "linux")]
 #[path = "fleet_launch/dry_run.rs"]
 mod dry_run;
 #[cfg(target_os = "linux")]
@@ -27,6 +30,9 @@ mod refusals;
 #[cfg(target_os = "linux")]
 #[path = "fleet_launch/remote.rs"]
 mod remote;
+#[cfg(target_os = "linux")]
+#[path = "fleet_launch/remote_mirror.rs"]
+mod remote_mirror;
 #[cfg(target_os = "linux")]
 #[path = "fleet_launch/restart.rs"]
 mod restart;
@@ -69,6 +75,7 @@ fn main() {
             println!("fleet_launch_parity: test");
             println!("fleet_launch_shadow: test");
             println!("fleet_launch_worker_liveness: test");
+            println!("fleet_launch_disk_admission: test");
         }
         return;
     }
@@ -77,6 +84,10 @@ fn main() {
     if !flag("--exact") || flag("fleet_launch_worker_liveness") {
         skips_an_unreachable_worker_for_writer_and_reviewer_sessions(&rust);
         println!("fleet_launch_worker_liveness passed");
+    }
+    if !flag("--exact") || flag("fleet_launch_disk_admission") {
+        cpu_placement::check_disk_admission(&rust);
+        println!("fleet_launch_disk_admission passed");
     }
     if !flag("--exact") || flag("fleet_launch_shadow") {
         shadow::check_missing_seed(&rust);
@@ -138,6 +149,7 @@ fn check(launcher: &sandbox::Launcher) {
     records::check(launcher);
     records::check_id_resolution(launcher);
     remote::check(launcher);
+    cpu_placement::check(launcher);
     if matches!(launcher, sandbox::Launcher::Rust(_)) {
         restart::check(launcher);
         refusals::check_cargo_target(launcher);

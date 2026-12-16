@@ -207,7 +207,7 @@ pub(crate) fn dispatch(
             match name {
                 "plangraph_agent_ps" => {
                     crate::records::reap::reap(state)?;
-                    Ok(json!({"runs": crate::records::list_runs(state)}))
+                    Ok(json!({"runs": crate::records_ps::list_fleet_runs(state)}))
                 }
                 "plangraph_agent_result" => crate::records::read_record(state, required("run_id")?),
                 "plangraph_agent_status" if args.contains_key("run_id") => {

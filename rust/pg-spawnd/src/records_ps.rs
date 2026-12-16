@@ -1,5 +1,36 @@
 //! Read the fleet collector and merge its observations for the Rust CLI.
-use std::{io::Write, time::Duration};
+use serde_json::Value;
+use std::{io::Write, path::Path, time::Duration};
+
+/// Read the collector's run rows, retaining any per-host diagnostics.
+fn query(state: &Path, scope: Option<&str>, timeout: Duration) -> Result<Value, String> {
+    let argv = ["ps"].into_iter().chain(scope).map(str::to_owned).collect();
+    let listing = crate::placement::run(state, argv, timeout, false)
+        .map_err(|error| error.into_error_data().message.into_owned())?;
+    serde_json::from_str(&listing).map_err(|_| "invalid run listing".into())
+}
+
+/// Extend the local MCP roster with a bounded fleet query when inventory is configured.
+pub(crate) fn list_fleet_runs(state: &Path) -> Vec<Value> {
+    let mut local = crate::records::list_runs(state);
+    if std::fs::symlink_metadata(crate::doctor_sources::inventory_path())
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    {
+        return local;
+    }
+    match query(state, Some("--all-hosts"), Duration::from_secs(45))
+        .map(|mut listing| listing["runs"].take())
+    {
+        Ok(Value::Array(rows)) => {
+            local.extend(rows);
+            pg_worker_core::run::roster::deduplicate(&mut local);
+        }
+        _ => local.push(serde_json::json!({
+            "host": "remote-query", "status": "unknown", "reason": "host query failed"
+        })),
+    }
+    local
+}
 
 /// List each run once. Keep the collector's SSH bounds and host diagnostics.
 pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String> {
@@ -16,11 +47,7 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
         }
     }
     let state = crate::state::resolve_state(state, |key| std::env::var_os(key))?;
-    let argv = ["ps"].into_iter().chain(scope).map(str::to_owned).collect();
-    let listing = crate::placement::run(&state, argv, Duration::from_secs(60), false)
-        .map_err(|error| error.into_error_data().message.into_owned())?;
-    let mut result: serde_json::Value =
-        serde_json::from_str(&listing).map_err(|_| "invalid run listing")?;
+    let mut result = query(&state, scope, Duration::from_secs(60))?;
     let rows = result["runs"].as_array_mut().ok_or("ps missing runs")?;
     pg_worker_core::run::roster::deduplicate(rows);
     writeln!(out, "{result}").map_err(|error| error.to_string())

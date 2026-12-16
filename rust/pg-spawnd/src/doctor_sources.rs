@@ -200,18 +200,18 @@ fn hosts_text(resolved: Option<std::ffi::OsString>, file: &Path) -> io::Result<S
     }
 }
 
-pub(crate) fn run() -> Vec<Value> {
-    let root = std::env::var_os("XDG_CONFIG_HOME")
+/// The fleet inventory consumed by the existing cross-host ps transport.
+pub(crate) fn inventory_path() -> std::path::PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
         .filter(|s| !s.is_empty())
         .map(Into::into)
-        .unwrap_or_else(|| {
-            Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".config")
-        });
+        .unwrap_or_else(|| Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".config"))
+        .join("plangraph/ps-hosts.json")
+}
+
+pub(crate) fn run() -> Vec<Value> {
     source_checks(
-        hosts_text(
-            std::env::var_os(RESOLVED_HOSTS_ENV),
-            &root.join("plangraph/ps-hosts.json"),
-        ),
+        hosts_text(std::env::var_os(RESOLVED_HOSTS_ENV), &inventory_path()),
         &ssh,
     )
 }
