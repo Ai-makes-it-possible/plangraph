@@ -155,6 +155,7 @@ repositories as private unless their canonical checkout paths occur in
 Prompt admission checks explicit file paths and the changed paths of registered
 diffs before reading their contents. Keep research datasets outside the writer
 checkout and its Git history.
+Checkout admission refuses malformed lab settings before invoking the adapter.
 
 Lab writer hosts need Linux Landlock, a systemd user manager, `jail_bin` pointing
 to the worker's absolute `pg-jail` executable, and `heldout_gate` pointing to

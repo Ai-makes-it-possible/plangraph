@@ -138,6 +138,8 @@ Repository-required reviews that use the existing checkout apply orchestration f
 health thresholds. In-worker native reviews with a disposable checkout can run locally
 without host registration if worker placement is allowed and the host meets disk and RAM limits.
 Native writer capacity and its queue are described in [placement rules](placement-rules.md).
+An explicit checkout launch validates the requested leg before forwarding it.
+A null checkout field uses normal spawn admission.
 
 Named hosts, the host launch policy, explicit overflow and the remote launch
 (receipts, commit transfer) are in
