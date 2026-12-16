@@ -14,8 +14,9 @@ use std::collections::BTreeMap;
 /// The workflow whose jobs are the CI evidence; its text is part of this binary.
 pub const WORKFLOW_PATH: &str = ".github/workflows/tests.yml";
 const WORKFLOW: &str = include_str!("../../../../.github/workflows/tests.yml");
-/// The event of the run whose jobs count: the full run of the pull request.
+/// Historical full pull-request runs remain readable through their tree witnesses.
 pub const EVENT: &str = "pull_request";
+pub(super) const DISPATCH_EVENT: &str = "workflow_dispatch";
 /// Paths only an operator-granted `Gate-Edit` may change (a prefix, or a file name at any depth for `*/`).
 pub const OPERATOR_CLASS: [&str; 7] = [
     "tools/ci_commit_gate.py",
@@ -333,7 +334,9 @@ fn ci(e: &Evidence, pins: &Pins, out: &mut Vec<Refusal>) {
             "the run is for another repository, head or tree",
         ));
     }
-    if c.workflow != WORKFLOW_PATH || c.event != EVENT || c.workflow_sha256 != pins.workflow_sha256
+    if c.workflow != WORKFLOW_PATH
+        || !matches!(c.event.as_str(), EVENT | DISPATCH_EVENT)
+        || c.workflow_sha256 != pins.workflow_sha256
     {
         out.push(no(
             "workflow_unpinned",
@@ -358,15 +361,20 @@ fn ci(e: &Evidence, pins: &Pins, out: &mut Vec<Refusal>) {
             ),
         ));
     }
-    let Some(expected) = pins.matrix.tiers.get(&c.tier).filter(|_| c.tier != "fast") else {
+    full_jobs(&pins.matrix, &c.tier, &c.jobs, out);
+}
+
+/// Require every job of the pinned full tier to have a green result in the selected attempt.
+pub(super) fn full_jobs(matrix: &Matrix, tier: &str, jobs: &[GoJob], out: &mut Vec<Refusal>) {
+    let Some(expected) = matrix.tiers.get(tier).filter(|_| tier != "fast") else {
         out.push(no(
             "tier_unknown",
-            format!("tier {:?} has no pinned full matrix", c.tier),
+            format!("tier {tier:?} has no pinned full matrix"),
         ));
         return;
     };
     let mut seen: BTreeMap<&str, bool> = BTreeMap::new();
-    for j in &c.jobs {
+    for j in jobs {
         *seen.entry(j.name.as_str()).or_insert(true) &= j.conclusion.as_deref() == Some("success");
     }
     for name in expected.keys() {

@@ -1,4 +1,4 @@
-use super::sessions::{context, expected, session_context, silent, Session, Usage};
+use super::sessions::{evaluate_sessions, expected, session_context, silent, Session, Usage};
 use crate::oversight::finding::Severity;
 use crate::oversight::{config, probe_fake::FakeProbe};
 
@@ -104,7 +104,7 @@ fn missing_expected_role_fires() {
 /// Unknown activity on one session leaves the rest of the census usable.
 #[test]
 fn unknown_session_state_keeps_silent_peer_signals() {
-    let rows = [
+    let rows = vec![
         Session {
             open: None,
             ..session()
@@ -119,12 +119,33 @@ fn unknown_session_state_keeps_silent_peer_signals() {
         },
         session(),
     ];
-    let hits = rows
-        .iter()
-        .map(|row| silent(row, 1901, 900, 3600))
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
-    assert_eq!(hits.into_iter().flatten().count(), 1);
+    let mut check = config::Check::test("session.silent", 60);
+    check.limit = 900;
+    check.urgent = 3600;
+    let observation = fixture_observation(&check, 1901, rows);
+    assert_eq!(observation.signals.len(), 1);
+    assert!(!observation.complete);
+    assert!(observation.blind.unwrap().starts_with('3'));
+}
+
+/// Evaluate a fixture census under a controlled check and clock.
+fn fixture_observation(check: &config::Check, now: i64, rows: Vec<Session>) -> super::Observation {
+    evaluate_sessions(
+        &super::Context {
+            check,
+            config: &config::Config::parse(config::BUILTIN).unwrap(),
+            probe: &FakeProbe::default(),
+            env: &Default::default(),
+            roles: &Default::default(),
+            home: std::path::Path::new("/fixture"),
+            host: "fixture",
+            prior: serde_json::Value::Null,
+            now,
+            heartbeat_age: None,
+        },
+        rows,
+    )
+    .unwrap()
 }
 
 /// A missing usage sample does not hide the usage or alert of a measured peer.
@@ -133,20 +154,9 @@ fn unmeasured_session_keeps_context_peer_signals() {
     let mut check = config::Check::test("session.ctx", 60);
     check.limit = 85;
     check.urgent = 95;
-    let ctx = super::Context {
-        check: &check,
-        config: &config::Config::parse(config::BUILTIN).unwrap(),
-        probe: &FakeProbe::default(),
-        env: &Default::default(),
-        home: std::path::Path::new("/fixture"),
-        host: "fixture",
-        roles: &Default::default(),
-        prior: serde_json::Value::Null,
-        now: 2000,
-        heartbeat_age: None,
-    };
-    let (signals, history) = context(
-        &ctx,
+    let observation = fixture_observation(
+        &check,
+        2000,
         vec![
             session(),
             Session {
@@ -159,8 +169,9 @@ fn unmeasured_session_keeps_context_peer_signals() {
                 ..session()
             },
         ],
-    )
-    .unwrap();
-    assert_eq!(signals[0].subject, "measured");
-    assert_eq!(history["measured"][0]["used"], 960);
+    );
+    assert_eq!(observation.signals[0].subject, "measured");
+    assert_eq!(observation.data["measured"][0]["used"], 960);
+    assert!(!observation.complete);
+    assert!(observation.blind.is_some());
 }

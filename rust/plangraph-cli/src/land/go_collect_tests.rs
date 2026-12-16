@@ -145,6 +145,23 @@ fn collects_verifiable_evidence_and_deduplicates_deliveries() {
     assert_eq!(fixture(&mut gh).unwrap(), original);
 }
 
+/// A successful exact-head full dispatch proves the checked-out tree without commit statuses.
+#[test]
+fn collects_exact_full_dispatch_without_statuses() {
+    let mut gh = Forge::new();
+    gh.run["event"] = json!("workflow_dispatch");
+    gh.run["status"] = json!("completed");
+    gh.run["conclusion"] = json!("success");
+    gh.statuses.clear();
+    let evidence = fixture(&mut gh).unwrap();
+    assert_eq!(evidence.ci.event, "workflow_dispatch");
+    assert_eq!(evidence.ci.tree, evidence.tree);
+    assert!(codes(&evidence).is_empty(), "{:?}", codes(&evidence));
+    gh.run["conclusion"] = json!("failure");
+    let evidence = fixture(&mut gh).unwrap();
+    assert!(codes(&evidence).contains(&"ci_unbound"));
+}
+
 #[test]
 fn refuses_head_drift_and_conflicting_job_identities() {
     let mut gh = Forge::new();

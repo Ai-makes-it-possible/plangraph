@@ -27,15 +27,26 @@ pub(super) struct Usage {
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let id = ctx.check.id.as_str();
     let sessions = read_sessions(ctx, id == "session.ctx")?;
-    let (signals, data) = match id {
+    evaluate_sessions(ctx, sessions)
+}
+
+/// Evaluate the census and report unreadable sessions without clearing existing findings.
+pub(super) fn evaluate_sessions(
+    ctx: &Context<'_>,
+    sessions: Vec<Session>,
+) -> Result<Observation, String> {
+    let (signals, data, unreadable) = match ctx.check.id.as_str() {
         "session.silent" => {
             let mut signals = Vec::new();
+            let mut unreadable = 0;
             for session in &sessions {
-                if let Some(signal) = silent(session, ctx.now, ctx.check.limit, ctx.check.urgent)? {
-                    signals.push(signal);
+                match silent(session, ctx.now, ctx.check.limit, ctx.check.urgent) {
+                    Ok(Some(signal)) => signals.push(signal),
+                    Ok(None) => (),
+                    Err(_) => unreadable += 1,
                 }
             }
-            (signals, Value::Null)
+            (signals, Value::Null, unreadable)
         }
         "session.expected" => (
             expected(
@@ -45,15 +56,16 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
                 ctx.check.limit,
             ),
             Value::Null,
+            0,
         ),
         "session.ctx" => context(ctx, sessions)?,
         _ => return Err("unknown session check".into()),
     };
     Ok(Observation {
-        blind: None,
+        blind: (unreadable > 0).then(|| format!("{unreadable} session readings are unavailable")),
         signals,
         data,
-        complete: true,
+        complete: unreadable == 0,
     })
 }
 
@@ -76,13 +88,13 @@ pub(super) fn silent(
     urgent: i64,
 ) -> Result<Option<Signal>, String> {
     let Some(open) = session.open else {
-        return Ok(None);
+        return Err("session task state unavailable".into());
     };
     if !open {
         return Ok(None);
     }
     let Some(at) = session.activity else {
-        return Ok(None);
+        return Err("session activity unavailable".into());
     };
     let age = now.saturating_sub(at);
     if age < limit {
@@ -92,7 +104,7 @@ pub(super) fn silent(
         Some(true) if age < urgent => Severity::Info,
         Some(true) => Severity::Warn,
         Some(false) => Severity::Urgent,
-        None => return Ok(None),
+        None => return Err("session children unavailable".into()),
     };
     let mut signal = Signal::new(&session.id, severity, "an open session task has gone quiet");
     signal.key = Some(format!("session.silent:{}", session.id));
@@ -130,10 +142,10 @@ pub(super) fn expected(
 }
 
 /// Evaluate measured sessions and retain recent samples when a reading is temporarily unavailable.
-pub(super) fn context(
+fn context(
     ctx: &Context<'_>,
     sessions: Vec<Session>,
-) -> Result<(Vec<Signal>, Value), String> {
+) -> Result<(Vec<Signal>, Value, usize), String> {
     let mut history: BTreeMap<String, Vec<Usage>> = if ctx.prior.is_null() {
         BTreeMap::new()
     } else {
@@ -141,9 +153,11 @@ pub(super) fn context(
     };
     let mut signals = Vec::new();
     let mut next = BTreeMap::new();
+    let mut unreadable = 0;
     for session in sessions {
         let mut samples = history.remove(&session.id).unwrap_or_default();
-        let Some(usage) = session.usage else {
+        let Some(usage) = session.usage.filter(|usage| usage.window > 0) else {
+            unreadable += 1;
             samples.retain(|sample| (0..=1800).contains(&ctx.now.saturating_sub(sample.at)));
             if !samples.is_empty() {
                 next.insert(session.id, samples);
@@ -166,7 +180,7 @@ pub(super) fn context(
         }
         next.insert(session.id, samples);
     }
-    Ok((signals, json!(next)))
+    Ok((signals, json!(next), unreadable))
 }
 
 /// Check capacity and estimate how soon context will run out.

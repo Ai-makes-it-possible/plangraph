@@ -130,7 +130,9 @@ commits and print their verdict without a landing approval or a remote fetch.
 Adding `--item` or `--approval` requests a landing review and its freshness check.
 Use `plangraph review --run RUN_ID` on the writer host to take the base and head
 from the saved implementation run. Local seats use a clean checkout of that head,
-with a detached checkout when tracked files are dirty or the head differs.
+with a detached checkout under the Git common directory when tracked files are
+dirty or the head differs. Both the seat's working directory and the pinned diff
+reference point to that checkout.
 For other repositories, the CLI locates the Python helpers through the local
 Plangraph checkout in the host registry or through the installed Python package.
 

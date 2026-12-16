@@ -187,10 +187,11 @@ checks the delta seat with the same verifier as `land-train admit`. Without a re
 the missing admission so failed or pending CI can still be inspected.
 
 The collector reads the selected Actions attempt, paginates its jobs and deduplicates deliveries by
-job ID. Conflicting outcomes or source identities stop collection. The CI tree comes from a
-successful exact-attempt status by the trusted CI publisher. Failed and pending job conclusions stay
-in the file, including when there is no matching tree status. A final read checks the PR head,
-base, main tip and the run's latest attempt before atomically publishing the evidence file. Reusing
+job ID. Conflicting outcomes or source identities stop collection. A successful full dispatch
+checks out the exact branch head and supplies its tree. A historical full PR run still needs a
+successful exact-attempt status by the trusted CI publisher. The file retains failed and pending
+job conclusions. A final read checks the PR head, base, main tip and the run's latest attempt
+before atomically publishing the evidence file. Reusing
 the output path for the same attempt replaces the observation in place. Use a different output
 path for each attempt retained for comparison.
 
@@ -244,14 +245,16 @@ a stuck-work alert for a failed child or empty review.
 
 `plangraph land-train drive` records admission for a candidate selected to
 land after verifying its frozen selection, replaying its Git history, and
-checking the exact part reviews and full CI. The candidate PR supplies CI
-before promotion to `beta` or `beta-2`.
+checking the exact part reviews and full CI. Dispatch the Tests workflow on the
+candidate's `land/train-*` branch before promotion to `beta` or `beta-2`.
 
 The pre-push hook requires the recorded candidate SHA and part SHAs for both
-beta refs. It rechecks published main, the current part PR heads, and the
-latest successful attempt with trusted `ci-full` evidence for the candidate
-tree. A changed candidate needs new admission. A moved, closed, or already
-landed part prevents promotion.
+beta refs. It rechecks published main, the current part PR heads, and every
+required job in the latest successful full dispatch attempt for the candidate
+head. Historical full PR runs can use their trusted `ci-full` tree witnesses.
+The hook checks prior CI on the candidate branch and source receipts for newly
+introduced jobs. A changed candidate needs new admission. A moved, closed, or
+already landed part prevents promotion.
 
 ### New workflow jobs
 

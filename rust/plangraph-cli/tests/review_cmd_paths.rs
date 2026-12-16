@@ -2,7 +2,7 @@
 
 mod review_support;
 use review_support::*;
-use std::{fs, process::Command};
+use std::{fs, path::Path, process::Command};
 
 /// Refuse a beta candidate that has no review approval.
 #[test]
@@ -129,7 +129,24 @@ fn advisory_multi_commit_range_uses_a_clean_checkout_at_head() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     let requests = fs::read_to_string(log).unwrap();
-    assert!(requests.contains(&base), "{requests}");
+    let git_common = git(
+        &work,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    );
+    let checkout_root = Path::new(&git_common).join("plangraph-state/fast-checks");
+    let mut seats = 0;
+    for line in requests.lines() {
+        let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        if row["verb"] == "spawn" {
+            let checkout = Path::new(row["cwd"].as_str().unwrap());
+            assert_eq!(checkout.parent(), Some(checkout_root.as_path()));
+            assert_eq!(row["diff_ref"]["repo"].as_str(), checkout.to_str());
+            assert_eq!(row["diff_ref"]["base"], base);
+            assert_eq!(row["diff_ref"]["head"], head);
+            seats += 1;
+        }
+    }
+    assert!(seats > 0, "{requests}");
     assert_eq!(
         fs::read_to_string(work.join("fixture-seed.txt")).unwrap(),
         "dirty\n"

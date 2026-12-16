@@ -112,6 +112,8 @@ affected preflight. Other refs refuse the flag. On a train push, a missing
 resolver commit and the invalid trailer.
 The commit gate reports offline open-PR snapshot refusals together with trailer
 violations. The live hook records a refusal when its open-PR gate returns nonzero.
+Train validation reads the destination branch from the push alongside the ordered
+heads supplied through `PLANGRAPH_TRAIN_MANIFEST`.
 Private scrub words come from `PLANGRAPH_SCRUB_WORDS` or `~/.config/plangraph/scrub-words.txt`;
 when neither is present, public rules still run but scrub reports SKIP with a reason.
 `PREFLIGHT_TOOLS_DIR` overrides tool paths in direct preflight runs.

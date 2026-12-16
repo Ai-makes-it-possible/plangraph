@@ -163,7 +163,8 @@ assert ci.gate(needs) == ['rust-windows: skipped'], ci.gate(needs)
         assert!(gate.contains(input), "ci-gate missing {input}");
     }
     full_tier::assert_selector_consumers(&workflow);
-    assert!(gate.contains("- name: Post ci-full evidence"));
+    assert!(!gate.contains("- name: Post ci-full evidence"));
+    assert!(!gate.contains("- name: Record the full PR gate result"));
     assert!(gate.contains(
         "success() && github.event_name == 'pull_request' && needs.select.outputs.full == 'true'"
     ));
@@ -340,10 +341,12 @@ g = f.__globals__
 clean = SimpleNamespace(returncode=0, stdout='', stderr='')
 whitespace_clean = SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
 g['git'] = lambda *a: whitespace_clean
-with patch.dict(g, git_out=lambda *a: 'b' * 40), patch.object(g['subprocess'], 'run', side_effect=[clean, clean]) as run:
-    f('a' * 40)
-    assert run.call_args.args[0][:2] == ['plangraph', 'pre-push-open-pr']
-    assert run.call_args.kwargs == {'check': True}
+for code in [0, 1, 2]:
+    result = SimpleNamespace(returncode=code)
+    with patch.dict(g, git_out=lambda *a: 'b' * 40), patch.object(g['shutil'], 'which', return_value='/fixture/bin/plangraph'), patch.object(g['subprocess'], 'run', side_effect=[clean, result]) as run:
+        assert f('a' * 40, 'refs/heads/fixture', 'c' * 40) == code
+        assert run.call_args.args[0] == ['/fixture/bin/plangraph', 'pre-push-open-pr', 'refs/heads/fixture', 'c' * 40, 'b' * 40, 'a' * 40]
+        assert run.call_args.kwargs == {'timeout': 120}
 with patch.dict(g, git_out=lambda *a: 'b' * 40), patch.object(g['subprocess'], 'run', return_value=SimpleNamespace(returncode=1, stdout='bad trailers', stderr='')) as run:
     assert f('a' * 40) != 0
     assert run.call_count == 1

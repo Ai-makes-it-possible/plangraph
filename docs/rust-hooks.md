@@ -354,8 +354,9 @@ The commit gate includes snapshot refusals in the same report as trailer violati
 The exact targets `refs/heads/beta` and `refs/heads/beta-2` require the
 [land driver's candidate admission](landing-train.md#beta-push-admission).
 A first push of a manifest-backed `land/train-*` candidate uses the existing
-manifest check to stage the candidate for CI. The heads file must belong to the
-train's shared Git directory and bind the local branch at the pushed head.
+manifest check to stage the candidate for CI. The hook passes the destination
+branch and pushed SHA independently of the heads file. Direct callers can
+pass `--branch` with any heads file or use the generated shared Git manifest.
 
 Open PR and beta updates with a failed Tests attempt require the same head's
 [replay receipt](landing-train.md#replay-earlier-ci-failures). The refusal names

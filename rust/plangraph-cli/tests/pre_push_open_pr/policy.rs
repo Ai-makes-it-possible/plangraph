@@ -184,7 +184,7 @@ fn pre_push_beta_consumes_the_exact_admitted_candidate() {
         "repository": repository, "path": ".github/workflows/tests.yml", "event": "pull_request",
         "pull_requests": [{"number": 3}],
     }).to_string()).unwrap();
-    let gh = "#!/bin/sh\ncase \"$*\" in\n      *pulls/1) exec cat prs.json ;;\n      *pulls/2) exec cat part-two ;;\n      *pulls/3) exec cat train ;;\n      *git/ref/heads/main) exec cat main-sha ;;\n      *actions/runs/4) exec cat run ;;\n      *statuses*) exec cat statuses ;;\n      *) exit 1 ;;\nesac\n";
+    let gh = "#!/bin/sh\ncase \"$*\" in\n      *pulls/1) exec cat prs.json ;;\n      *pulls/2) exec cat part-two ;;\n      *pulls/3) exec cat train ;;\n      *git/ref/heads/main) exec cat main-sha ;;\n      *actions/workflows/tests.yml/runs?*) printf '%s\\n' '{\"workflow_runs\":[]}' ;;\n      *actions/runs/4) exec cat run ;;\n      *statuses*) exec cat statuses ;;\n      *) exit 1 ;;\nesac\n";
     for reference in ["beta", "beta-2"] {
         for (part, status, expected) in [
             (&fixture.part, "success", true),

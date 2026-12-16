@@ -250,7 +250,21 @@ pub(super) fn check_push(repo: &Path, tip: &str, manifest: &Path) -> Result<Vec<
     {
         return Err("train push heads file does not bind the exact local branch and head".into());
     }
-    let proofs = check_push_chain(repo, tip, &manifest)?;
+    check_push_to(repo, tip, &manifest, branch)
+}
+
+/// Bind prior CI to the actual destination supplied by Git's hook, irrespective of the heads file name.
+pub(super) fn check_push_to(
+    repo: &Path,
+    tip: &str,
+    manifest: &Path,
+    branch: &str,
+) -> Result<Vec<String>, String> {
+    if !super::push::is_train_branch(branch) {
+        return Err("train push requires a land/train-* destination branch".into());
+    }
+    git::out(repo, &["check-ref-format", &format!("refs/heads/{branch}")])?;
+    let proofs = check_push_chain(repo, tip, manifest)?;
     super::prior_ci::require(repo, branch, tip)?;
     Ok(proofs)
 }
@@ -310,6 +324,8 @@ fn train_push_accepts_a_clean_remerge_of_main_after_another_train_lands() {
         .unwrap_err()
         .contains("must name"));
     let branch = "land/train-fixture";
+    assert!(check_push_to(repo, &tip, &order, branch).is_ok());
+    assert!(check_push_to(repo, &tip, &order, "lane/fixture").is_err());
     super::push::write_manifest(repo, branch, &manifest).unwrap();
     g(repo, &["update-ref", "refs/heads/land/train-fixture", &tip]);
     let canonical = super::push::manifest_path(repo, branch).unwrap();

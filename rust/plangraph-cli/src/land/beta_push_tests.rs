@@ -27,9 +27,56 @@ fn beta_hook_uses_candidate_branch_for_prior_ci() {
                 assert_eq!(head, candidate);
                 Ok(())
             },
+            |_| Ok(Vec::new()),
         );
         assert_eq!(output, 0);
     }
+}
+
+/// Frozen admission still requires the source job proofs when prior CI uses the train branch.
+#[test]
+fn beta_hook_refuses_an_admitted_candidate_without_source_job_proofs() {
+    let fixture = Fx::new();
+    let repo = fixture.path();
+    let base = fixture.base();
+    std::fs::create_dir_all(repo.join(".github/workflows")).unwrap();
+    let workflow = ".github/workflows/added.yml";
+    let part = fixture.commit(
+        &base,
+        workflow,
+        "jobs:\n  source-job:\n    runs-on: ubuntu-latest\n",
+    );
+    let head = crate::land::build::build(&fixture.input(
+        vec![crate::land::build_tests::part(1, &part, None)],
+        "",
+        None,
+    ))
+    .unwrap()
+    .manifest
+    .unwrap()
+    .train_sha;
+    let args = ["refs/heads/beta", &base, &base, &head].map(str::to_owned);
+    let proof_requested = std::cell::Cell::new(false);
+    let status = gate_with(
+        &args,
+        |_, _| Ok(Some("land/train-fixture".into())),
+        |_, _| Ok(()),
+        |seen| {
+            crate::land::new_ci_jobs::check_with(
+                repo,
+                &base,
+                seen,
+                &[&part],
+                |path, job, _, source| {
+                    assert_eq!((path, job, source), (workflow, "source-job", part.as_str()));
+                    proof_requested.set(true);
+                    Err("green_job_instances_missing".into())
+                },
+            )
+        },
+    );
+    assert!(proof_requested.get());
+    assert_eq!(status, 1);
 }
 
 struct ForgeFixture {
@@ -39,15 +86,41 @@ struct ForgeFixture {
     part: String,
     success: bool,
     attempt: u64,
+    dispatch: bool,
+    missing_job: bool,
 }
 
 impl Github for ForgeFixture {
     fn pages(&mut self, endpoint: &str, _: Option<&str>) -> Result<Vec<Value>, String> {
         if endpoint.starts_with("commits/") {
+            if self.dispatch {
+                return Err("commit statuses unavailable for dispatch".into());
+            }
             return Ok(vec![json!({
                 "context": "ci-full", "creator": {"id": main_gh::ci_publisher()},
                 "state": "success", "description": format!("run 4 attempt 1 tree {}", self.tree),
             })]);
+        }
+        if endpoint.starts_with("actions/workflows/tests.yml/runs?") {
+            return if self.dispatch {
+                Ok(vec![self.value("actions/runs/4")?])
+            } else {
+                Ok(Vec::new())
+            };
+        }
+        if endpoint.starts_with("actions/runs/4/attempts/") {
+            let matrix = main_gh::matrix_from_toml(main_gh::MATRIX)?;
+            return Ok(matrix.tiers["hosted"]
+                .keys()
+                .skip(usize::from(self.missing_job))
+                .enumerate()
+                .map(|(index, name)| {
+                    json!({
+                        "id":index + 1, "run_id":4, "run_attempt":self.attempt,
+                        "head_sha":self.admission.head, "name":name, "conclusion":"success"
+                    })
+                })
+                .collect());
         }
         Err(format!("unexpected endpoint {endpoint}"))
     }
@@ -76,7 +149,7 @@ impl Github for ForgeFixture {
                 "base": {"ref": "main", "sha": self.main, "repo": same}})),
             "actions/runs/4" => Ok(json!({"id": 4, "repository": same,
                 "head_repository": same, "head_sha": at.head, "head_branch": at.branch,
-                "path": ".github/workflows/tests.yml", "event": "pull_request",
+                "path": ".github/workflows/tests.yml", "event": if self.dispatch {"workflow_dispatch"} else {"pull_request"},
                 "status": "completed", "conclusion": if self.success { "success" } else { "failure" },
                 "run_attempt": self.attempt, "pull_requests": [{"number": 2}]})),
             _ => Err(format!("unexpected endpoint {endpoint}")),
@@ -115,6 +188,8 @@ fn pre_push_beta_requires_frozen_parts_and_exact_green_ci() {
         part: part.clone(),
         success: true,
         attempt: 1,
+        dispatch: false,
+        missing_job: false,
     };
     assert!(verify(
         repo,
@@ -169,6 +244,26 @@ fn pre_push_beta_requires_frozen_parts_and_exact_green_ci() {
     )
     .is_err());
     forge.attempt = 1;
+    forge.dispatch = true;
+    assert!(verify(
+        repo,
+        &admission,
+        &head,
+        &base,
+        "fixture/example",
+        &mut forge
+    )
+    .is_ok());
+    forge.missing_job = true;
+    assert!(verify(
+        repo,
+        &admission,
+        &head,
+        &base,
+        "fixture/example",
+        &mut forge
+    )
+    .is_err());
     // If the part lands elsewhere while this candidate is queued, it cannot be admitted again.
     forge.main = part.clone();
     let stale = Admission {

@@ -44,13 +44,8 @@ fn check_chain_requires_a_green_job_on_the_introducing_branch() {
     git(repo, &["checkout", "-q", "main"]);
     git(repo, &["merge", "--no-ff", "-qm", "train", &part]);
     let head = git(repo, &["rev-parse", "HEAD"]);
-    let heads = ".git/plangraph/train-manifests/land/train-fixture.heads";
-    fs::create_dir_all(repo.join(heads).parent().unwrap()).unwrap();
+    let heads = "ordered-part-heads.txt";
     fs::write(repo.join(heads), &part).unwrap();
-    git(
-        repo,
-        &["update-ref", "refs/heads/land/train-fixture", &head],
-    );
     let bin = repo.join("bin");
     fs::create_dir(&bin).unwrap();
     write_ready_script(
@@ -106,6 +101,8 @@ esac
                 &head,
                 "--heads",
                 heads,
+                "--branch",
+                "land/train-fixture",
             ])
             .output()
             .unwrap()

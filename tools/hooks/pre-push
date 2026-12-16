@@ -241,24 +241,6 @@ def lane_or_train_ref(remote_ref):
             and not remote_ref.startswith("refs/heads/phase/"))
 
 
-def train_gate(local_sha, manifest):
-    """Delegate the first-parent proof to the same validator as land-train verify."""
-    if not manifest:
-        return "train manifest missing (set PLANGRAPH_TRAIN_MANIFEST)"
-    try:
-        result = subprocess.run(
-            ["plangraph", "land-train", "check-chain", "--repo", ".",
-             "--head", local_sha, "--heads", manifest],
-            capture_output=True, text=True, timeout=30,
-        )
-    except FileNotFoundError:
-        return "plangraph binary not found on PATH (required for land-train check-chain)"
-    except OSError as exc:
-        return f"cannot run plangraph land-train check-chain: {exc}"
-    return None if result.returncode == 0 else result.stderr.strip() or "train chain validation failed"
-
-
-
 def commit_gate(head, remote_ref="", remote_sha="", *, open_prs=True):
     """Check pushed whitespace, commit trailers and enabled open-PR parent checks."""
     base = git_out("rev-parse", "--verify", "refs/remotes/origin/main^{commit}")
@@ -545,7 +527,7 @@ def push_main():
             continue
         train = is_train_ref(remote_ref)
         if train:
-            problem = train_gate(local_sha, os.environ.get("PLANGRAPH_TRAIN_MANIFEST"))
+            problem = (result.stderr.strip() or "train chain validation failed") if (result := subprocess.run([shutil.which("plangraph") or sys.exit("pre-push: plangraph binary not found on PATH (required for land-train check-chain): push refused"), "land-train", "check-chain", "--repo", ".", "--head", local_sha, "--heads", os.environ.get("PLANGRAPH_TRAIN_MANIFEST", ""), "--branch", remote_ref.removeprefix("refs/heads/")], capture_output=True, text=True, timeout=30)).returncode else None
             if problem:
                 print(f"pre-push: {problem}: push refused", file=sys.stderr)
                 return 1
