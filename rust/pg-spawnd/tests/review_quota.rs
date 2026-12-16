@@ -12,6 +12,9 @@ mod placement;
 use placement::{payload, Fixture};
 use serde_json::json;
 
+#[path = "review_quota/muse_receipts.rs"]
+mod muse_receipts;
+
 #[test]
 fn muse_refusal_moves_the_review_to_the_next_leg() {
     for (diagnostic, refusal) in [

@@ -388,7 +388,9 @@ The Meta-family leg is configured in
 seat through the worker's review supervisor. The Muse and Meta family names
 both exclude this seat from reviewing their own work.
 The `pg-spawnd review-route` command reads a JSON review card and its writer
-exclusions from standard input and returns the worker's route.
+exclusions from standard input and returns the worker's route. When the
+supervisor is absent, `plangraph review` uses the legacy transport. A refused
+route from a connected supervisor remains a refusal.
 
 Muse reads the prepared brief through `--prompt-file`, runs at the checkout,
 and uses a temporary directory outside that checkout. Reviews run in a
@@ -398,6 +400,14 @@ authentication, quota, process, or timeout refusal. Use the spawner's
 `plangraph_agent_probe` tool with `leg: ["muse-ember-1.1"]` to probe the
 configured model on the worker. Split-review approvals continue to require
 the serving gateway witness for every scope.
+
+When a primary seat is saturated, the Muse pair tries routed substitutes in
+the order defined by the shared required review slots. A request with
+fallthrough disabled refuses admission if its primary seat is saturated.
+The group receipt keeps the IDs of every started run,
+including runs from a split seat. Split receipts require joined evidence for
+approval. Muse review prompts request ACCEPT or REQUEST_CHANGES, and the
+native verdict reader also recognizes PASS and FAIL from Muse receipts.
 
 A split review receipt counts when independent reviewers accept every manifest
 scope in both required slots. When SubQ is unavailable on the route, its

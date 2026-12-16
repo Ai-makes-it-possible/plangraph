@@ -548,6 +548,12 @@ mod tests {
         );
         let (code, lines) = sync(&Options::default(), &env);
         assert_eq!(code, 0, "{lines:?}");
-        assert!(lines.iter().all(|l| l.starts_with("LINKED ")), "{lines:?}");
+        let (muse, links) = lines.split_first().expect("Muse availability line");
+        assert_eq!(
+            muse,
+            "WARN muse: missing from PATH and the user installation directory"
+        );
+        assert_eq!(links.len(), FLEET_TOOLS.len(), "{lines:?}");
+        assert!(links.iter().all(|l| l.starts_with("LINKED ")), "{lines:?}");
     }
 }

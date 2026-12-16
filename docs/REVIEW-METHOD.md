@@ -113,6 +113,12 @@ from the writer's saved record.
 | Malformed input | `review_scope` provided when `role != "review"` | `SpawnRefused` (exit code 2 at spawn admission) | `review_scope only valid for role=review` |
 | Malformed input | Unknown field name in settings override | `SettingsError` / `ValueError` | `<name>: unknown review_method setting` |
 
+## Native Muse verdicts
+
+Muse seats request ACCEPT or REQUEST_CHANGES. The native verdict reader also
+accepts PASS and FAIL from Muse receipts and applies the same head and file
+evidence checks.
+
 ## Review in parts
 
 A native batch review must cite a path in its reviewed diff. Paths without an

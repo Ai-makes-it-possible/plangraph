@@ -45,13 +45,28 @@ fn dispatch(args: serde_json::Map<String, Value>, tool: &str) -> Result<Value, S
 #[cfg(any(unix, windows))]
 async fn request(args: serde_json::Map<String, Value>, tool: &str) -> Result<Value, String> {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let preview = tool == "plangraph_agent_route";
     #[cfg(unix)]
     let stream = {
+        if preview && std::env::var_os("XDG_RUNTIME_DIR").is_none_or(|value| value.is_empty()) {
+            return Ok(json!({"supervisor_unavailable":true}));
+        }
         let path = crate::transport_unix::resolve_socket_path(None)?;
-        crate::transport_unix::connect(&path).await?
+        if preview {
+            crate::transport_unix::connect_optional(&path).await?
+        } else {
+            Some(crate::transport_unix::connect(&path).await?)
+        }
     };
     #[cfg(windows)]
-    let stream = crate::transport_windows::connect().await?;
+    let stream = if preview {
+        crate::transport_windows::connect_optional().await?
+    } else {
+        Some(crate::transport_windows::connect().await?)
+    };
+    let Some(stream) = stream else {
+        return Ok(json!({"supervisor_unavailable":true}));
+    };
     let mut stream = BufReader::new(stream);
     let initialize = json!({"jsonrpc":"2.0","id":1,"method":"initialize",
             "params":{"protocolVersion":"2025-03-26","capabilities":{},

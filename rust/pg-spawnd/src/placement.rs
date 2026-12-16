@@ -4,6 +4,11 @@ use crate::{
 };
 use serde_json::{Map, Value};
 use std::{path::Path, time::Duration};
+#[path = "muse_placement.rs"]
+mod muse_placement;
+pub(crate) use muse_placement::probe;
+use muse_placement::project_muse_plan;
+
 pub(crate) type Args = Map<String, Value>;
 /// Budget for the spawn adapter to return a placement receipt before any caller wait.
 pub(crate) const SPAWN_ADMISSION_TIMEOUT_SECS: f64 = 380.0;
@@ -213,7 +218,7 @@ fn route_plan(state: &Path, args: &Args) -> Result<String, ToolError> {
     );
     let prepared = run(state, argv, Duration::from_secs(30), false)?;
     let text = if native_muse || crate::muse::pinned(args) {
-        let mut plan: Value =
+        let plan: Value =
             serde_json::from_str(&prepared).map_err(|_| parameter("invalid route plan"))?;
         let request = Value::Object(args.clone());
         let request = if installed {
@@ -221,26 +226,20 @@ fn route_plan(state: &Path, args: &Args) -> Result<String, ToolError> {
         } else {
             request
         };
-        crate::muse::extend_route(&mut plan, request.as_object().unwrap(), installed);
-        if crate::muse::pinned(args) && !crate::muse::is_muse(&plan["first_leg"]) {
-            return Err(parameter("pinned Muse leg is unavailable"));
-        }
-        if native_pair
-            && !plan["review_seats"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(crate::muse::is_muse)
-        {
-            // Reapply the legacy pair policy when native Muse was ineligible.
-            let mut legacy = route_args(args)?;
-            if mode == pg_worker_core::work_mode::WorkMode::Auto {
-                legacy.push("--writer-snapshot".into());
-            }
-            run(state, legacy, Duration::from_secs(30), false)?
-        } else {
-            plan.to_string()
-        }
+        project_muse_plan(
+            plan,
+            request.as_object().unwrap(),
+            installed,
+            native_pair,
+            || {
+                // Reapply the legacy pair policy when native Muse was ineligible.
+                let mut legacy = route_args(args)?;
+                if mode == pg_worker_core::work_mode::WorkMode::Auto {
+                    legacy.push("--writer-snapshot".into());
+                }
+                run(state, legacy, Duration::from_secs(30), false)
+            },
+        )?
     } else {
         prepared
     };
@@ -300,61 +299,7 @@ fn resolve_work_mode(
     plan["work_mode_reason"] = Value::String(result.work_mode_reason);
     Ok(plan.to_string())
 }
-pub(crate) fn probe(state: &Path, args: &Args) -> Result<String, ToolError> {
-    crate::leg_ref::check_review_role(args)?;
-    let mut argv = vec!["probe".into()];
-    let mut legacy = args.clone();
-    let explicit = legacy
-        .get_mut("leg")
-        .and_then(Value::as_array_mut)
-        .map(|ids| {
-            let before = ids.len();
-            ids.retain(|id| id != &crate::muse::leg()["id"]);
-            (ids.len() < before, ids.is_empty())
-        });
-    strings(&legacy, "leg", "--leg", &mut argv)?;
-    boolean(args, "all_writers", "--all-writers", &mut argv)?;
-    let mut timeout = 30.0;
-    if let Some(value) = args.get("timeout") {
-        let n = value
-            .as_f64()
-            .filter(|n| *n > 0.0)
-            .ok_or_else(|| parameter("timeout must be a number > 0"))?;
-        timeout = (n + 15.0).clamp(30.0, 600.0);
-        argv.extend(["--timeout".into(), value.to_string()]);
-    }
-    argv.push("--json".into());
-    let requested = explicit.is_some_and(|(native, _)| native)
-        || args.get("all_writers") == Some(&Value::Bool(true))
-        || (args
-            .get("leg")
-            .and_then(Value::as_array)
-            .is_none_or(Vec::is_empty)
-            && crate::muse::executable().is_some());
-    let mut result: Value =
-        if explicit == Some((true, true)) && args.get("all_writers") != Some(&Value::Bool(true)) {
-            serde_json::json!({"ok":true,"probes":[]})
-        } else {
-            serde_json::from_str(&run(state, argv, Duration::from_secs_f64(timeout), true)?)
-                .map_err(|_| parameter("invalid probe response"))?
-        };
-    if requested {
-        let probe = crate::muse::probe(Duration::from_secs_f64(
-            args.get("timeout")
-                .and_then(Value::as_f64)
-                .unwrap_or(15.0)
-                .min(585.0),
-        ));
-        result["ok"] = Value::Bool(result["ok"] == true && probe["ok"] == true);
-        result["probes"]
-            .as_array_mut()
-            .ok_or_else(|| parameter("invalid probe rows"))?
-            .push(probe);
-    }
-    Ok(result.to_string())
-}
-
-/// Validate and check the native card's whole scope before entering RAM/SSH placement.
+/// Validate the native card's whole scope before using the shared RAM/SSH admission.
 pub(crate) fn native_spawn(state: &Path, args: &Args) -> Result<Value, ToolError> {
     crate::card_sandbox::check(args)?;
     crate::spawn::validate(args)?;

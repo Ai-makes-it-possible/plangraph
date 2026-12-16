@@ -1,6 +1,39 @@
 use super::*;
 use crate::native_writer::record_review;
 
+/// Keep the joined receipt requirement when a late review reloads its saved seat group.
+#[test]
+fn native_writer_reload_preserves_join_requirement_and_refuses_standalone_verdict() {
+    let state = tempfile::tempdir().unwrap();
+    let head = "a".repeat(40);
+    let run_id = pg_worker_core::run::record::new_run_id();
+    let record = crate::runs::create(
+        state.path(),
+        &run_id,
+        "fixture",
+        json!({"role":"review","head_sha":head,"exit_code":0}),
+        pg_worker_core::run::record::Status::Completed,
+    )
+    .map_err(|error| error.into_error_data().message)
+    .unwrap();
+    let group_id = format!("seats-{}", "b".repeat(32));
+    crate::review_split::save_seat_group(
+        state.path(),
+        &json!({"seat_group":group_id,"seats":[record.to_value()],"joined_review_required":true}),
+    )
+    .map_err(|error| error.into_error_data().message)
+    .unwrap();
+
+    let saved = json!({"seat_group":group_id,"seats":[{"run_id":run_id}]});
+    let deadline = pg_worker_core::run::finalize::now() + 60.0;
+    let reloaded = reload(state.path(), &saved, &head, None, deadline).unwrap();
+    assert_eq!(reloaded["joined_review_required"], true);
+    assert_eq!(
+        verdict(state.path(), &reloaded, &head, &[], &[], None).unwrap_err(),
+        "review seat group did not return complete coverage"
+    );
+}
+
 /// Exercise the completed group receipt and the persisted review summary.
 #[test]
 fn native_writer_review_seat_witnesses_are_checked_against_all_writers() {

@@ -54,12 +54,13 @@ pub fn dispatch_review_parts(
     request("review-parts", &args)
 }
 
-/// Preview the route on the supervisor that will execute the checkout tools.
-pub fn supervisor_review_route(card: &Value, writers: &[String]) -> Result<Value, String> {
-    request(
+/// Preview the supervisor route, or return no preview when no supervisor is listening.
+pub fn supervisor_review_route(card: &Value, writers: &[String]) -> Result<Option<Value>, String> {
+    let response = request(
         "review-route",
         &json!({"role":"review","card":card,"writer_families":writers}),
-    )
+    )?;
+    Ok((response["supervisor_unavailable"] != true).then_some(response))
 }
 
 /// Submit ordinary seats over the same transport as split seats.

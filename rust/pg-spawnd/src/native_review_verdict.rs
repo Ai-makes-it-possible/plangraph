@@ -18,6 +18,16 @@ pub(crate) fn seat_refusal(reason: &str) -> bool {
 /// must be canonical. ACCEPT requires changed-file evidence and a change request requires an
 /// unquoted finding. A `HEAD: <sha>` that names another head invalidates either verdict.
 pub(crate) fn review_verdict(text: &str, head: &str, paths: &[String]) -> Value {
+    review_verdict_for_harness(text, head, paths, false)
+}
+
+/// Apply the same evidence rules to the historical PASS and FAIL aliases for Muse receipts.
+pub(crate) fn review_verdict_for_harness(
+    text: &str,
+    head: &str,
+    paths: &[String],
+    muse: bool,
+) -> Value {
     let weak = |reason: &str| {
         let mut result = json!({"verdict":"no_verdict","status":"no_verdict","reason":reason,"head":head,"text":text});
         if let Some(finding) = unquoted_lines(text).find(|line| crate::pre_review::is_finding(line))
@@ -44,6 +54,8 @@ pub(crate) fn review_verdict(text: &str, head: &str, paths: &[String]) -> Value 
     let verdict = match line.trim() {
         "VERDICT: ACCEPT" => "ACCEPT",
         "VERDICT: REQUEST_CHANGES" | "VERDICT: REJECT" => "REQUEST_CHANGES",
+        "VERDICT: PASS" if muse => "ACCEPT",
+        "VERDICT: FAIL" if muse => "REQUEST_CHANGES",
         _ => return weak("non-canonical verdict line"),
     };
     if unquoted_lines(text).any(crate::pre_review::finding_lacks_entry_point) {
@@ -71,4 +83,39 @@ pub(crate) fn weak_diagnostic(result: &Value) -> String {
             .find_map(|seat| seat["first_finding"].as_str())
     });
     finding.map_or_else(|| reason.to_owned(), |line| format!("{reason}: {line}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Muse aliases are accepted only for its receipts and still require verdict evidence.
+    #[test]
+    fn muse_verdict_aliases_are_accepted_only_for_muse_receipts() {
+        let state = tempfile::tempdir().unwrap();
+        let head = "b".repeat(40);
+        let paths = ["caller.rs".to_owned()];
+        let finding = "MED caller.rs:2 - stale result - ENTRY POINT src/entry.rs:9\n";
+        for (harness, answer, evidence, expected) in [
+            ("muse", "PASS", "", "ACCEPT"),
+            ("muse", "FAIL", finding, "REQUEST_CHANGES"),
+            ("muse", "ACCEPT", "", "ACCEPT"),
+            ("muse", "REQUEST_CHANGES", finding, "REQUEST_CHANGES"),
+            ("opencode", "PASS", "", "no_verdict"),
+            ("muse", "FAIL", "", "no_verdict"),
+        ] {
+            let record = json!({"head_sha":head,"host":"fixture","overflow_remote":true,
+                "chosen_leg":{"harness":harness,"tool_mode":"tools"},
+                "stdout_tail":format!("HEAD: {head}\nFILES READ: caller.rs\n{evidence}VERDICT: {answer}")});
+            let result = crate::native_writer_host::review_record_verdict(
+                state.path(),
+                &record,
+                &head,
+                &paths,
+                None,
+            )
+            .unwrap();
+            assert_eq!(result["verdict"], expected, "{result}");
+        }
+    }
 }

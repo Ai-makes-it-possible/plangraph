@@ -87,6 +87,15 @@ pub(super) fn spawn_one_seat(
             alternate,
         )?
     };
+    if native
+        && !args.dry_run
+        && (raw["incomplete"] == true || raw["joined_review_required"] == true)
+    {
+        return Err(format!(
+            "native review seat group {} requires complete joined evidence",
+            raw["seat_group"].as_str().unwrap_or("unknown")
+        ));
+    }
     let records = extract_records(&raw)?;
     evaluate_seats(
         records,

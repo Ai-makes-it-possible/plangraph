@@ -98,6 +98,11 @@ pub(crate) fn reload(
     let mut group = group.clone();
     group["seats"] = json!(read_records(state, &new_ids)?);
     group["pending_replacement"] = receipt["pending_replacement"].clone();
+    for key in ["incomplete", "unstarted_groups", "joined_review_required"] {
+        if let Some(value) = receipt.get(key) {
+            group[key] = value.clone();
+        }
+    }
     if replacement {
         group["replaced_run"] = receipt["replaced_run"].clone();
     }
@@ -185,6 +190,7 @@ pub(crate) fn verdict(
             })
         });
     if group["incomplete"] == true
+        || group["joined_review_required"] == true
         || group["unstarted_groups"].as_u64().unwrap_or_default() > 0
         || group["pending_replacement"] == true
         || (replacement && seats.len() != 2)
