@@ -57,33 +57,10 @@ impl Host {
             .into_iter()
             .filter_map(|key| card[key].as_str().map(|path| (key, path)));
         for (key, path) in declarations(&self.brief).chain(explicit) {
-            self.validate_output_path(key, path, &roots)?;
+            validate_output_path(&self.cwd, key, path, &roots)?;
         }
         let output = self.output_directory();
-        self.validate_output_path("OUTPUT_DIR", &output.to_string_lossy(), &roots)
-    }
-
-    /// Keep paths inside a named root and reject redirects through existing symlinks.
-    fn validate_output_path(&self, key: &str, path: &str, roots: &[PathBuf]) -> Result<(), String> {
-        let refusal = || format!("output_outside_run: {key} {path}");
-        if path.starts_with(['~', '$', '%']) || (!cfg!(windows) && path.contains('\\')) {
-            return Err(refusal());
-        }
-        let path = Path::new(path);
-        if path.components().any(|part| {
-            matches!(part, Component::ParentDir)
-                || matches!(part, Component::Normal(name) if [".git", ".codex", ".agents", ".aws"].iter().any(|blocked| name == *blocked))
-        }) {
-            return Err(refusal());
-        }
-        let resolved = physical(&self.cwd.join(path)).map_err(|_| refusal())?;
-        if !roots
-            .iter()
-            .any(|root| resolved != *root && resolved.starts_with(root))
-        {
-            return Err(refusal());
-        }
-        Ok(())
+        validate_output_path(&self.cwd, "OUTPUT_DIR", &output.to_string_lossy(), &roots)
     }
 
     /// Resolve the declared output directory, defaulting to the private run directory.
@@ -91,6 +68,79 @@ impl Host {
         declarations(&self.brief)
             .find_map(|(key, path)| (key == "OUTPUT_DIR").then(|| self.cwd.join(path)))
             .unwrap_or_else(|| self.record_path.with_file_name("output"))
+    }
+}
+
+/// Keep declared paths inside the granted roots, including after resolving existing links.
+fn validate_output_path(
+    cwd: &Path,
+    key: &str,
+    path: &str,
+    roots: &[PathBuf],
+) -> Result<(), String> {
+    let refusal = || format!("output_outside_run: {key} {path}");
+    if path.starts_with(['~', '$', '%']) || (!cfg!(windows) && path.contains('\\')) {
+        return Err(refusal());
+    }
+    let path = Path::new(path);
+    if path.components().any(|part| {
+        matches!(part, Component::ParentDir)
+            || matches!(part, Component::Normal(name) if [".git", ".codex", ".agents", ".aws"].iter().any(|blocked| name == *blocked))
+    }) {
+        return Err(refusal());
+    }
+    let resolved = physical(&cwd.join(path)).map_err(|_| refusal())?;
+    if !roots
+        .iter()
+        .any(|root| resolved != *root && resolved.starts_with(root))
+    {
+        return Err(refusal());
+    }
+    Ok(())
+}
+
+/// Validate ordinary planner declarations against the actor's checkout before launch.
+pub(crate) fn planner_output(brief: &str, cwd: &Path) -> Result<Option<PathBuf>, String> {
+    let mut declarations = declarations(brief).peekable();
+    if declarations.peek().is_none() {
+        return Ok(None);
+    }
+    let root = physical(cwd).map_err(|error| format!("output_outside_run: {error}"))?;
+    let mut output = None;
+    for (key, value) in declarations {
+        validate_output_path(cwd, key, value, std::slice::from_ref(&root))?;
+        if key == "OUTPUT_DIR" {
+            output = Some(cwd.join(value));
+        }
+    }
+    Ok(output)
+}
+
+/// Copy a declared planner output while the checkout and its run receipt still exist.
+pub(crate) fn finish_planner_output(record: &mut pg_worker_core::run::record::RunRecord) {
+    let Some(output) = record.get("output_dir").and_then(Value::as_str) else {
+        return;
+    };
+    let Some(cwd) = record.get("cwd").and_then(Value::as_str) else {
+        return;
+    };
+    let Some(run) = record.path().parent() else {
+        return;
+    };
+    let output = Path::new(output);
+    let cwd = Path::new(cwd);
+    let result = (|| {
+        if record.get("survivors").is_some() {
+            return Err("output may still be in use by surviving processes".into());
+        }
+        let root = physical(cwd).map_err(|error| error.to_string())?;
+        validate_output_path(cwd, "OUTPUT_DIR", &output.to_string_lossy(), &[root])?;
+        export(output, run).map_err(|error| error.to_string())
+    })();
+    match result {
+        Ok(Some(path)) => record.set("output_export", serde_json::json!(path)),
+        Ok(None) => {}
+        Err(error) => record.set("output_export_error", serde_json::json!(error)),
     }
 }
 

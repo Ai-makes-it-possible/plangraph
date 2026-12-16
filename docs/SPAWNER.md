@@ -72,6 +72,9 @@ cannot fill both slots.
 
 A native writer places its fast checks on the least-loaded eligible fleet host (see [native writer run contract](native-codex-writer.md#fast-check-placement)); `plangraph-spawn resume RUN_ID --prompt-file PATH` resumes a fix round on the owning host ([resume](native-codex-writer.md#resume-a-fix-round)).
 Local native checks use the writer's prepared environment and a 20-minute deadline. On Linux the check leader stays reserved until its group has been signalled, so cleanup targets the right run.
+Planner and researcher briefs can declare `OUTPUT_DIR` within the launch
+checkout. The spawner refuses outside-root declarations before starting the
+harness and copies declared output into the owning run's `output_export`.
 The placement probe receives the writer's Cargo target reservation. The check runner configures Cargo on the host that executes the check.
 The writer also passes its previous named fast-check failures to that host so the tests can replay before the affected suite.
 

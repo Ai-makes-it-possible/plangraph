@@ -3,7 +3,7 @@ use crate::native_writer::{self, DiskSample, Driver};
 #[path = "native_writer_lab.rs"]
 mod lab;
 #[path = "native_writer_outputs.rs"]
-mod outputs;
+pub(crate) mod outputs;
 #[path = "native_writer_recovery.rs"]
 pub(crate) mod recovery;
 use pg_worker_core::cargo_build_target::{Placement, PIN_ENV};

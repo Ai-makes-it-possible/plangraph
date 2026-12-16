@@ -205,6 +205,8 @@ launch. Every native turn receives `PLANGRAPH_OUTPUT_DIR`, which defaults to
 the run's `output` directory. The terminal record names the retained copy in
 `output_export` when files were written. A failed export records the error
 and keeps the source files.
+Ordinary planner runs use the same declaration syntax with their checkout as
+the output root.
 The card's `review_dir` selects a target-host directory; the default is
 `<worktree>/reviews`. The run record stores `writer_status_path` and
 `writer_slices_path`. A card can set either path explicitly using an absolute

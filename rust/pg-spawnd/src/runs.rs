@@ -158,6 +158,15 @@ impl Runs {
                 .and_then(|card| crate::lab::repo(card, &repos));
             crate::lab::guard_leg(&lab, repo, leg)?;
         }
+        let planner_output = if role == "orchestrate" || role == "research" {
+            crate::native_writer_host::outputs::planner_output(
+                args["prompt"].as_str().unwrap_or_default(),
+                &launch.cwd,
+            )
+            .map_err(crate::placement::parameter)?
+        } else {
+            None
+        };
         // The id is claimed before the prompt, the captured config or any record is written
         // into its directory: a refused id leaves every existing run of that id untouched.
         if !dry {
@@ -176,6 +185,17 @@ impl Runs {
         let mut base = json!({"card_hash":crate::pyjson::card_hash(&args["card"]),"role":role,
             "plan":plan,"chosen_leg":null,"request_side_model":null,"witness_kind":null,
             "writer_family":leg["family"],"cwd":launch.cwd.to_string_lossy(),"job_id":job_id});
+        if let Some(path) = planner_output {
+            if !dry {
+                std::fs::create_dir_all(&path)
+                    .map_err(|error| internal(&format!("output_directory: {error}")))?;
+                launch.env.insert(
+                    "PLANGRAPH_OUTPUT_DIR".into(),
+                    path.to_string_lossy().into_owned(),
+                );
+            }
+            base["output_dir"] = json!(path);
+        }
         if let Some(project) = crate::memory_legs::applies_configured(args, leg) {
             base[crate::memory_legs::RECORD_PROJECT] = json!(project);
         }
@@ -562,6 +582,9 @@ pub(crate) fn finish_with_allowlist(
     }
     let diagnostic = crate::gitconfig_guard::guard_diagnostic(record, status, leg, attempt_id);
     let status = crate::gitconfig_guard::enforce(record, status, diagnostic);
+    if status != Status::DryRun {
+        crate::native_writer_host::outputs::finish_planner_output(record);
+    }
     crate::round_progress::finish_round(record, status);
     let mut attempts = match record.get("attempts") {
         None if attempt_id == 1 => vec![json!({"legacy_normalized":true})],
@@ -663,6 +686,9 @@ pub(crate) fn finish_with_allowlist(
         }
     }
 }
+#[cfg(all(test, unix))]
+#[path = "runs_output_tests.rs"]
+mod output_tests;
 #[cfg(all(test, unix))]
 #[path = "runs_progress_tests.rs"]
 mod progress_tests;
