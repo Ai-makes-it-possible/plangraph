@@ -1,5 +1,9 @@
 //! Select Cargo test commands for part entry.
-use std::{collections::BTreeSet, path::Path, process::Command};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    process::Command,
+};
 
 /// Select explicit Cargo test commands for workspace and standalone crate changes.
 pub(super) fn rust_plan(root: &Path, paths: &[String]) -> Result<Vec<Vec<String>>, String> {
@@ -29,9 +33,9 @@ pub(super) fn rust_plan(root: &Path, paths: &[String]) -> Result<Vec<Vec<String>
     let mut workspace = vec!["cargo".into(), "test".into(), "--no-fail-fast".into()];
     let mut standalone = Vec::new();
     for package in packages {
-        if package.manifest.starts_with("rust/worker/")
-            || package.manifest.starts_with("rust/spikes/")
-        {
+        if package.standalone {
+            let worker = package.manifest == "rust/worker/Cargo.toml";
+            let spike = package.manifest == "rust/spikes/temporal-spike/Cargo.toml";
             let manifest = root.join(package.manifest).to_string_lossy().into_owned();
             let mut args = vec![
                 "cargo".into(),
@@ -40,9 +44,9 @@ pub(super) fn rust_plan(root: &Path, paths: &[String]) -> Result<Vec<Vec<String>
                 "--manifest-path".into(),
                 manifest,
             ];
-            if package.name == "pg-worker" {
+            if worker {
                 args.extend(["--lib".into(), "--bins".into()]);
-            } else {
+            } else if spike {
                 args.extend(["--test".into(), "replay".into()]);
             }
             standalone.push(args);
@@ -88,33 +92,40 @@ fn referenced_tests(root: &Path, paths: &[String]) -> Result<Vec<Vec<String>>, S
     if !output.status.success() {
         return Err("cannot find test files naming the supplied paths".into());
     }
-    let mut commands = BTreeSet::new();
-    for file in String::from_utf8_lossy(&output.stdout).split_terminator('\0') {
+    let mut owners = BTreeMap::<_, Vec<_>>::new();
+    let files = String::from_utf8_lossy(&output.stdout);
+    for file in files.split_terminator('\0') {
         let (owner, test) = file.split_once("/tests/").ok_or("invalid Rust test path")?;
-        let manifest = root.join(owner).join("Cargo.toml");
-        let content = std::fs::read_to_string(&manifest).map_err(|e| e.to_string())?;
-        let cargo: toml::Value = content
-            .parse()
-            .map_err(|e: toml::de::Error| e.to_string())?;
-        let name = cargo["package"]["name"]
-            .as_str()
-            .ok_or("test package name missing")?;
+        owners
+            .entry(format!("{owner}/Cargo.toml"))
+            .or_default()
+            .push(test);
+    }
+    let packages = crate::fast_check_packages::packages(root, &[], true, false)?;
+    let mut commands = BTreeSet::new();
+    for (manifest, tests) in owners {
+        let package = packages
+            .iter()
+            .find(|package| package.manifest == manifest)
+            .ok_or_else(|| format!("cannot find the Cargo package owning {manifest}"))?;
         let mut args = vec!["cargo".into(), "test".into(), "--no-fail-fast".into()];
-        if owner.starts_with("rust/worker/")
-            || owner == "rust/worker"
-            || owner.starts_with("rust/spikes/")
-        {
+        if package.standalone {
             args.extend([
                 "--manifest-path".into(),
-                manifest.to_string_lossy().into_owned(),
+                root.join(manifest).to_string_lossy().into_owned(),
             ]);
         } else {
-            args.extend(["-p".into(), name.to_owned()]);
+            args.extend(["-p".into(), package.name.clone()]);
         }
-        if !test.contains('/') {
-            args.extend(["--test".into(), test.trim_end_matches(".rs").to_owned()]);
+        if tests.iter().any(|test| test.contains('/')) {
+            commands.insert(args);
+        } else {
+            for test in tests {
+                let mut target = args.clone();
+                target.extend(["--test".into(), test.trim_end_matches(".rs").to_owned()]);
+                commands.insert(target);
+            }
         }
-        commands.insert(args);
     }
     Ok(commands.into_iter().collect())
 }
@@ -161,6 +172,42 @@ mod tests {
         assert_eq!(
             shared[0],
             ["cargo", "test", "--no-fail-fast", "-p", "pg-spawnd"]
+        );
+    }
+
+    /// A nested standalone crate owns its files even under a workspace member.
+    #[test]
+    fn ci_select_entry_cargo_nested_standalone() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let write = |path: &str, content| {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, content).unwrap();
+        };
+        write("rust/Cargo.toml", "[workspace]\nmembers = ['parent']");
+        write("rust/parent/Cargo.toml", "[package]\nname = 'parent'");
+        let manifest = "rust/parent/supervisor/Cargo.toml";
+        write(manifest, "[workspace]\n[package]\nname = 'supervisor'");
+        write("rust/worker/Cargo.toml", "[package]\nname = 'pg-worker'");
+        write(
+            "rust/spikes/temporal-spike/Cargo.toml",
+            "[package]\nname = 'temporal-spike'",
+        );
+        let commands = rust_plan(root, &["rust/parent/supervisor/src/lib.rs".into()]).unwrap();
+        assert_eq!(
+            commands,
+            [[
+                "cargo",
+                "test",
+                "--no-fail-fast",
+                "--manifest-path",
+                root.join(manifest).to_str().unwrap()
+            ]]
+        );
+        assert_eq!(
+            rust_plan(root, &["rust/.config/nextest.toml".into()]).unwrap_err(),
+            "cannot remove the shared nextest deadline config"
         );
     }
 }

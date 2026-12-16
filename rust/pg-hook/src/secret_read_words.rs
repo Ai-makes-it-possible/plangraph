@@ -130,13 +130,18 @@ fn skip_heredocs(
 /// Split a command into simple commands of words. Operators and substitutions start a new
 /// command; a bare `<` is kept as its own word so the redirect target can be checked.
 pub(super) fn simple_commands(text: &str) -> Vec<Vec<String>> {
+    struct Substitution {
+        end: char,
+        outer_double: bool,
+        expanded_word: bool,
+    }
     let mut commands: Vec<Vec<String>> = vec![Vec::new()];
     let (mut word, mut in_word) = (String::new(), false);
     let (mut single, mut double, mut escaped) = (false, false, false);
     let chars: Vec<char> = text.chars().collect();
     let mut index = 0;
     let mut pending = VecDeque::new();
-    let mut substitutions = Vec::new();
+    let mut substitutions: Vec<Substitution> = Vec::new();
     let mut cases = case::Cases::default();
     let mut plain_word = true;
     macro_rules! flush {
@@ -184,14 +189,19 @@ pub(super) fn simple_commands(text: &str) -> Vec<Vec<String>> {
         } else if matches!(c, '(' | ')') && !double && cases.in_pattern(substitutions.len()) {
             boundary!();
             cases.paren(substitutions.len(), c == '(');
-        } else if substitutions.last().is_some_and(|&(end, _)| end == c) && (c == '`' || !double) {
+        } else if substitutions.last().is_some_and(|frame| frame.end == c) && (c == '`' || !double)
+        {
             boundary!();
             commands.last_mut().unwrap().push(")".into());
             commands.push(Vec::new());
-            (_, double) = substitutions.pop().unwrap();
+            let frame = substitutions.pop().unwrap();
+            double = frame.outer_double;
             cases.leave(substitutions.len());
             in_word |= double;
-            plain_word &= !double;
+            if frame.expanded_word {
+                cases.expanded_word();
+                plain_word = false;
+            }
         } else if c == '`' || (c == '$' && next == Some('(')) {
             boundary!();
             cases.substitution(substitutions.len());
@@ -201,7 +211,11 @@ pub(super) fn simple_commands(text: &str) -> Vec<Vec<String>> {
             } else {
                 '`'
             };
-            substitutions.push((end, std::mem::take(&mut double)));
+            substitutions.push(Substitution {
+                end,
+                outer_double: std::mem::take(&mut double),
+                expanded_word: true,
+            });
             commands.last_mut().unwrap().push("(".into());
             commands.push(Vec::new());
         } else if double {
@@ -237,7 +251,11 @@ pub(super) fn simple_commands(text: &str) -> Vec<Vec<String>> {
             }
             if matches!(c, '(' | ')') {
                 if c == '(' && !substitutions.is_empty() {
-                    substitutions.push((')', false));
+                    substitutions.push(Substitution {
+                        end: ')',
+                        outer_double: false,
+                        expanded_word: false,
+                    });
                 }
                 commands.last_mut().unwrap().push(c.to_string());
                 boundary!();
@@ -355,6 +373,25 @@ mod tests {
                     .iter()
                     .any(|words| words == &["printf", "%s", "fixture"]),
                 "{commands:?}"
+            );
+            assert_eq!(commands.last().unwrap(), &["printf", "done"]);
+        }
+    }
+
+    /// Timed case headers and expanded words preserve subsequent arm boundaries.
+    #[test]
+    fn timed_and_expanded_case_arm_words() {
+        for script in [
+            r#"echo "$(time -p case x in x) printf '%s' fixture ;; esac)"; printf done"#,
+            r#"echo "$(case z in x) $(printf '')esac ;; z) printf '%s' fixture ;; esac)"; printf done"#,
+            r#"echo "$(case z in x) $(printf '') esac ;; z) printf '%s' fixture ;; esac)"; printf done"#,
+        ] {
+            let commands = simple_commands(script);
+            assert!(
+                commands
+                    .iter()
+                    .any(|words| words == &["printf", "%s", "fixture"]),
+                "{script}: {commands:?}"
             );
             assert_eq!(commands.last().unwrap(), &["printf", "done"]);
         }

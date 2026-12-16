@@ -1,6 +1,94 @@
 use serde_json::{json, Value};
 
-use super::{verify, Coordinates, WORKFLOW};
+use super::{scope, verify, Coordinates, MATRIX, WORKFLOW};
+
+/// Check exact PR parent order, merge tree, workflow blobs and base CI policy with real Git.
+#[test]
+fn ci_select_dispatch_scope_binds_the_git_objects() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let git = |args: &[&str]| {
+        let output = pg_worker_core::git_test_support::command(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    let write = |path: &str, data| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, data).unwrap();
+    };
+    let tree = || {
+        git(&["add", "."]);
+        git(&["write-tree"])
+    };
+    let commit = |tree: &str, parents: &[&str]| {
+        let mut argv = vec!["commit-tree", tree, "-m", "fixture"];
+        argv.extend(parents.iter().flat_map(|parent| ["-p", *parent]));
+        git(&argv)
+    };
+    git(&["init", "-q"]);
+    write(WORKFLOW, "original workflow\n");
+    write(MATRIX, "[hosted]\nrust = 'rust'\n");
+    let base_tree = tree();
+    let base = commit(&base_tree, &[]);
+    write("src.txt", "part\n");
+    let part_tree = tree();
+    let head = commit(&part_tree, &[&base]);
+    write(WORKFLOW, "different workflow\n");
+    let other_workflow = commit(&tree(), &[&head]);
+    write(WORKFLOW, "original workflow\n");
+    write(MATRIX, "[hosted]\nother = 'other'\n");
+    let changed_policy = commit(&tree(), &[&head]);
+    let unrelated = commit(&part_tree, &[]);
+    let check = |tree: &str, parents: &[&str], head: &str, workflow_sha: &str| {
+        let merge = commit(tree, parents);
+        git(&["checkout", "-q", "--detach", "-f", &merge]);
+        scope(
+            root,
+            &Coordinates {
+                repo: "example/project",
+                repo_id: 2,
+                actor_id: 3,
+                run_id: 4,
+                base: &base,
+                head,
+                merge: &merge,
+                workflow_sha,
+            },
+        )
+    };
+    let (matrix, blob) = check(&part_tree, &[&base, &head], &head, &base).unwrap();
+    assert_eq!(matrix["hosted"]["rust"].as_str(), Some("rust"));
+    assert_eq!(blob, git(&["rev-parse", &format!("{base}:{WORKFLOW}")]));
+    assert!(check(&part_tree, &[&head, &base], &head, &base)
+        .unwrap_err()
+        .contains("given base and head"));
+    assert!(check(&base_tree, &[&base, &head], &head, &base)
+        .unwrap_err()
+        .contains("merge tree differs"));
+    assert!(check(&part_tree, &[&base, &head], &head, &other_workflow)
+        .unwrap_err()
+        .contains("workflow blobs differ"));
+    assert!(check(&part_tree, &[&base, &unrelated], &unrelated, &base)
+        .unwrap_err()
+        .contains("ancestry or CI policy"));
+    let policy_tree = git(&["rev-parse", &format!("{changed_policy}^{{tree}}")]);
+    assert!(check(
+        &policy_tree,
+        &[&base, &changed_policy],
+        &changed_policy,
+        &base
+    )
+    .unwrap_err()
+    .contains("ancestry or CI policy"));
+}
 
 /// Verify the exact completed attempt instead of accepting nearby or partial evidence.
 #[test]

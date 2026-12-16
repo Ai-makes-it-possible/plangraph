@@ -2,6 +2,29 @@ use serde_json::json;
 
 use super::{attempt_problems, part_cost, readiness, replay_problems, stable, write_cost};
 
+/// Reject absent or malformed PR numbers before recording costs.
+#[test]
+fn ci_select_part_cost_requires_pr() {
+    let temp = tempfile::tempdir().unwrap();
+    let jobs = temp.path().join("jobs.json");
+    let report = json!([{"name":"pytest","created_at":"2026-11-21T10:00:00Z","started_at":"2026-11-21T10:00:30Z","completed_at":"2026-11-21T10:01:00Z"}]);
+    std::fs::write(&jobs, report.to_string()).unwrap();
+    let mut args: Vec<_> = [
+        "--jobs-json",
+        jobs.to_str().unwrap(),
+        "--head",
+        "head",
+        "--telemetry-dir",
+        temp.path().to_str().unwrap(),
+    ]
+    .map(str::to_owned)
+    .into();
+    assert_eq!(super::record_cost(&args).unwrap_err(), "missing --pr");
+    args.extend(["--pr".into(), "invalid".into()]);
+    assert_eq!(super::record_cost(&args).unwrap_err(), "invalid --pr");
+    assert!(!temp.path().join("part-cost.jsonl").exists());
+}
+
 /// Report only unacknowledged failures before the latest completed attempt.
 #[test]
 fn ci_select_attempt_readiness() {

@@ -7,7 +7,9 @@ pub(super) const WORKER_INPUTS: &[&str] = &[
 ];
 
 const RUST_INPUTS: &[&str] = &[
-    "pyproject.toml",      // pg-mainff verifies the keeper console-entry inventory.
+    "AGENTS.md", // The handoff-form tests compare the skill inventory and integration branches.
+    "skills/fleet-handoff/SKILL.md", // The handoff-form tests compare the documented headings.
+    "pyproject.toml", // pg-mainff verifies the keeper console-entry inventory.
     "requirements-ci.txt", // plangraph-cli cli tests read the pinned CI requirements.
     "src/plangraph/catalog_data.py",
     "src/plangraph/review/prompt.py", // Rust checks the review output contract against Python.
@@ -84,6 +86,7 @@ const RUST_INPUTS: &[&str] = &[
     "tools/seat_record.py",         // Native review seat binding fixture.
     "tools/merge_batch_build.py",   // Landing journal and merge-policy fixtures.
     "tools/pgtest.py", // Process and database helpers loaded by the preflight fixtures.
+    "tools/affected_tests.py", // Part-entry planning and execution use the affected test tool.
     "skills/router-core/SKILL.md",
     "changelog.d/FLEET-WINDOW-CATALOG.md",
     "changelog.d/PLACEMENT-RULES-AUDIT.md",

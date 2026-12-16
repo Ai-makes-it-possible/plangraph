@@ -242,6 +242,7 @@ fn write_cost(path: &Path, record: &Value) -> Result<(), String> {
 /// Calculate and append the job cost of a part or candidate.
 pub(super) fn record_cost(argv: &[String]) -> Result<(), String> {
     let args = Args::parse(argv, &[], &["jobs-json", "pr", "head", "telemetry-dir"])?;
+    let pr = args.required("pr")?.parse().map_err(|_| "invalid --pr")?;
     let raw = fs::read(args.required("jobs-json")?).map_err(|e| e.to_string())?;
     let jobs: Value = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
     let rows = if jobs.is_object() {
@@ -249,7 +250,7 @@ pub(super) fn record_cost(argv: &[String]) -> Result<(), String> {
     } else {
         &jobs
     };
-    let record = part_cost(list(rows), args.id("pr")?, args.required("head")?)?;
+    let record = part_cost(list(rows), pr, args.required("head")?)?;
     let directory = args
         .optional("telemetry-dir")
         .map(PathBuf::from)

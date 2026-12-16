@@ -282,7 +282,9 @@ The guard checks direct reads and shell file operands against
 `secret_paths.json`. It follows literal directory changes, checks operands
 around descriptor redirects, and checks command substitutions inside
 double-quoted words and expandable here-documents. The command tokenizer
-keeps case-pattern parentheses separate from substitution delimiters.
+keeps case-pattern parentheses separate from substitution delimiters. Timed case
+commands keep their headers intact, and a word expanded by substitution counts
+as part of the containing command when recognizing reserved words.
 The fleet-bus inventory and sourcing files outside the credential paths are
 allowed. Refusals name the affected path. Use `ls` to
 list names and `test -s`, `stat`, or `wc -c` to inspect file metadata.

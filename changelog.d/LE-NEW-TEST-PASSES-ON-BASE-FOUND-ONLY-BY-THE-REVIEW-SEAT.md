@@ -1,0 +1,1 @@
+- Fix CI entry test selection for standalone crates and checkout inputs, require a PR number in cost records, restore missing entry and replay coverage, and keep timed shell case arms within their substitutions.

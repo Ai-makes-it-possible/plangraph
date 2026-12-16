@@ -177,7 +177,7 @@ replayed again before it enters a train. Generate separate receipts on the hosts
 the environments selected by the part's changes.
 
 ```sh
-python3 tools/ci_select.py entry-set --base BASE_SHA --head PART_SHA --replay --environment default
+plangraph ci entry-set --base BASE_SHA --head PART_SHA --replay --environment default
 ```
 
 The replay uses a detached checkout of `PART_SHA`. It runs changed Python test files and Rust test functions whose
@@ -194,8 +194,14 @@ and separate stdout and stderr files. Their paths in the receipt are relative to
 An empty applicable inventory
 needs no replay. The ordinary `entry-set --run` and hosted CI checks remain required where already selected.
 
-This is the documented Python entry point. Train 68 used manual readiness. Active-train adoption and a live
-receipt with the ordinary required CI result are still pending.
+`plangraph ci entry-set --run` selects Cargo packages by their owning manifest,
+including standalone crates nested under workspace members. A Python tool change
+can also select the Rust integration tests that reference it.
+
+Python CI callers use a configured CLI when one is supplied. Otherwise Cargo
+validates the CLI for the current checkout before serving policy requests. The
+landing-mode fixture uses `plangraph ci executable` to pass the exact executable
+to its isolated subprocesses.
 
 ## Python dependencies
 

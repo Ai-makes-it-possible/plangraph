@@ -38,8 +38,14 @@ fn sources(directory: &Path, files: &mut Vec<PathBuf>) {
 fn repo_inputs(root: &Path) -> BTreeMap<String, String> {
     let include = Regex::new(r"include_(str|bytes)!\s*\(\s*$").unwrap();
     let join = Regex::new(r"\.join\(\s*$").unwrap();
+    let root_read = Regex::new(r"\b(?:read|read_to_string|open)\(\s*$").unwrap();
     let manifest_ref = Regex::new(r#"env!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)"#).unwrap();
-    let tokens = Regex::new(r#"(?s)//[^\n]*|/\*.*?\*/|r(#{0,16})"|"(?:\\.|[^"\\])*""#).unwrap();
+    let tokens = Regex::new(concat!(
+        r#"(?s)//[^\n]*|/\*.*?\*/|"#,
+        r#"b?'(?:\\(?:u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|[^\n])|[^'\\\n])'|"#,
+        r#"r(#{0,16})"|"(?:\\.|[^"\\])*""#,
+    ))
+    .unwrap();
     let mut files = Vec::new();
     sources(&root.join("rust"), &mut files);
     files.sort();
@@ -84,6 +90,10 @@ fn repo_inputs(root: &Path) -> BTreeMap<String, String> {
             if include.is_match(context) || (context.trim().is_empty() && include.is_match(before))
             {
                 bases.push(directory);
+            }
+            // Test helpers such as read(relative) resolve named files against the checkout.
+            if root_read.is_match(context) {
+                bases.push(root);
             }
             if uses_manifest {
                 if let Some(relative) = value.strip_prefix("{}/") {
@@ -134,6 +144,8 @@ fn ci_select_rust_repository_inputs_are_selected() {
         "tools/probe_admission_policy_guard.py",
         "deploy/omniroute/lib/invoke-go-gate.ps1",
         "deploy/omniroute/clients/models.md",
+        "AGENTS.md",
+        "skills/fleet-handoff/SKILL.md",
     ] {
         assert!(
             inputs.contains_key(witness),
@@ -166,8 +178,14 @@ fn ci_select_selection_golden() {
         serde_json::from_reader(archive.by_name("selection.json").unwrap()).unwrap();
     assert_eq!(fixture.paths.len(), 5671);
     for (path, mut expected) in fixture.paths {
-        if path == "deploy/omniroute/clients/models.md" {
-            // This documentation file intentionally gains Rust coverage.
+        if matches!(
+            path.as_str(),
+            "deploy/omniroute/clients/models.md"
+                | "AGENTS.md"
+                | "skills/fleet-handoff/SKILL.md"
+                | "tools/affected_tests.py"
+        ) {
+            // Checkout-relative test assets gain Rust coverage.
             expected[2] = true;
         }
         assert_eq!(select(std::slice::from_ref(&path)), expected, "{path}");
@@ -193,6 +211,8 @@ fn ci_select_scans_unlisted_inputs() {
         r#"std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/unlisted.json"))"#,
         r#"std::fs::read("../../docs/unlisted.json")"#,
         r#"std::fs::read(format!("{}/../../docs/unlisted.json", env!("CARGO_MANIFEST_DIR")))"#,
+        r#"{ let _ = '"'; let _ = b'"'; read("docs/unlisted.json") }"#,
+        r#"{ let _ = b'"'; include_str!("../../../docs/unlisted.json") }"#,
         r#"include_str!(concat!(env! ( "CARGO_MANIFEST_DIR" ), "/../../docs/unlisted.json"))"#,
         r#"std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().join("docs/unlisted.json"))"#,
     ];

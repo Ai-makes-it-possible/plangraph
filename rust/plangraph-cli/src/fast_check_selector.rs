@@ -70,9 +70,7 @@ fn affected_cargo_steps(root: &Path, paths: &[String], packages: &[Package]) -> 
     let mut steps = Vec::new();
     for package in packages {
         let owner = package.manifest.trim_end_matches("/Cargo.toml");
-        let manifest = if owner.starts_with("rust/worker") && package.name == "pg-worker"
-            || owner.starts_with("rust/spikes/")
-        {
+        let manifest = if package.standalone {
             package.manifest.as_str()
         } else {
             "rust/Cargo.toml"
@@ -299,6 +297,7 @@ pub(super) fn plan(
                 manifest: "rust/worker/Cargo.toml".into(),
                 name: "pg-worker".into(),
                 lint: false,
+                standalone: true,
             });
         }
         if train {
@@ -310,9 +309,8 @@ pub(super) fn plan(
         let bounded_tests = (!train)
             .then(|| affected_cargo_steps(root, paths, &selected))
             .transpose()?;
-        let (main, own): (Vec<Package>, Vec<Package>) = selected.into_iter().partition(|p| {
-            !p.manifest.starts_with("rust/worker/") && !p.manifest.starts_with("rust/spikes/")
-        });
+        let (main, own): (Vec<Package>, Vec<Package>) =
+            selected.into_iter().partition(|p| !p.standalone);
         if main.iter().any(|p| p.lint)
             || bounded_tests
                 .as_ref()

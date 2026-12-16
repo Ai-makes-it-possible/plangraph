@@ -5,6 +5,12 @@ use std::process::{Command, Output};
 use pg_worker_core::git_test_support::command as git_command;
 use serde_json::Value;
 
+#[path = "ci_select_entry/execute.rs"]
+mod execute;
+#[path = "ci_select_entry/inventory.rs"]
+mod inventory;
+#[path = "ci_select_entry/replay.rs"]
+mod replay;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
@@ -66,6 +72,16 @@ fn ci_select_entry_pins_the_part_and_keeps_rust_targets() {
     );
     write(root, "tools/preflight.py", "# initial\n");
     write(root, "tests/test_preflight.py", "# fixture\n");
+    write(
+        root,
+        "rust/extra/Cargo.toml",
+        "[workspace]\n[package]\nname = 'extra'\n",
+    );
+    write(
+        root,
+        "rust/extra/tests/support/shared.rs",
+        "const MODULE: &str = \"preflight\";\n",
+    );
     git(root, &["add", "."]);
     git(root, &["commit", "-qm", "baseline"]);
     write(root, "tools/preflight.py", "# changed\n");
@@ -84,15 +100,24 @@ fn ci_select_entry_pins_the_part_and_keeps_rust_targets() {
     assert_eq!(plan["rust_packages"], serde_json::json!(["fixture"]));
     assert_eq!(
         plan["rust_tests"],
-        serde_json::json!([[
-            "cargo",
-            "test",
-            "--no-fail-fast",
-            "-p",
-            "fixture",
-            "--test",
-            "tool"
-        ]])
+        serde_json::json!([
+            [
+                "cargo",
+                "test",
+                "--no-fail-fast",
+                "--manifest-path",
+                root.join("rust/extra/Cargo.toml").canonicalize().unwrap()
+            ],
+            [
+                "cargo",
+                "test",
+                "--no-fail-fast",
+                "-p",
+                "fixture",
+                "--test",
+                "tool"
+            ],
+        ])
     );
 
     let refused = entry(root, &["--run", "--class", "pytest-postgres"]);

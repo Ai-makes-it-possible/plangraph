@@ -233,3 +233,4 @@ rust/plangraph-cli/src/review_gate*.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/ci_select/** -> docs/ci-gate.md
 rust/plangraph-cli/src/land/join_entry.rs -> docs/ci-gate.md
 rust/plangraph-cli/tests/ci_select_entry.rs -> docs/ci-gate.md
+rust/plangraph-cli/tests/ci_select_entry/** -> docs/ci-gate.md

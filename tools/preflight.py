@@ -40,10 +40,6 @@ def ci_command():
     if helper := os.environ.get("PLANGRAPH_TEST_FLEET_SPAWND"):
         if (binary := Path(helper).with_name(executable)).is_file():
             return [str(binary), "ci"]
-    container = Path(os.environ.get("CARGO_TARGET_DIR") or root / "rust/target")
-    for profile in ("debug", "release"):
-        if (binary := container / profile / executable).is_file():
-            return [str(binary.resolve()), "ci"]
     return ["cargo", "run", "--quiet", "--locked", "--manifest-path", str(root / "rust/Cargo.toml"),
             "-p", "plangraph-cli", "--bin", "plangraph", "--", "ci"]
 

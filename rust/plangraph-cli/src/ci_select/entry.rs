@@ -325,3 +325,7 @@ pub(super) fn run(argv: &[String]) -> Result<bool, String> {
     }
     Ok(failed)
 }
+
+#[cfg(test)]
+#[path = "entry_tests.rs"]
+mod tests;

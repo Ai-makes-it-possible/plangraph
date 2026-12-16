@@ -230,4 +230,14 @@ mod tests {
             .tests
             .contains("tests/test_workflow_download_retry.py"));
     }
+
+    /// Every fixed pytest path must exist in the checkout the join check runs on.
+    #[test]
+    fn preflight_inventory_contains_existing_test_files() {
+        let config: Config = toml::from_str(DOWNSTREAM_TESTS).unwrap();
+        let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for path in config.tests {
+            assert!(checkout.join(&path).is_file(), "missing joined test {path}");
+        }
+    }
 }

@@ -4,6 +4,7 @@
 pub(super) struct Cases {
     stack: Vec<(usize, Phase)>,
     command_started: bool,
+    time_prefix: bool,
 }
 
 enum Phase {
@@ -27,8 +28,13 @@ impl Cases {
     /// Advance a case header on a word at its own command nesting level.
     pub(super) fn word(&mut self, depth: usize, text: &str, plain: bool) {
         let command_start = !self.command_started;
+        let time_option = self.time_prefix && plain && matches!(text, "-p" | "--");
+        self.time_prefix =
+            (command_start && plain && text == "time") || (time_option && text == "-p");
         self.command_started |= !plain
-            || !(super::super::RESERVED.contains(&text) || matches!(text, "time" | "coproc"));
+            || !(time_option
+                || super::super::RESERVED.contains(&text)
+                || matches!(text, "time" | "coproc"));
         match self.at(depth) {
             Some(phase @ Phase::Subject) => *phase = Phase::In,
             Some(phase @ Phase::In) if plain && text == "in" => *phase = Phase::pattern(),
@@ -59,6 +65,12 @@ impl Cases {
     /// Reset reserved-word recognition at the start of a command.
     pub(super) fn boundary(&mut self) {
         self.command_started = false;
+        self.time_prefix = false;
+    }
+
+    /// Resume the containing command after reading an expanded shell word.
+    pub(super) fn expanded_word(&mut self) {
+        self.command_started = true;
     }
 
     /// Report whether a parenthesis belongs to a case pattern at this level.

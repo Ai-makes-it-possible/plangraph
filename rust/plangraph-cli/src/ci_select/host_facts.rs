@@ -2,12 +2,7 @@
 use super::facts::list;
 use regex::Regex;
 use serde_json::{json, Value};
-use std::{
-    collections::BTreeSet,
-    fs,
-    path::{Path, PathBuf},
-    sync::LazyLock,
-};
+use std::{collections::BTreeSet, fs, path::Path, sync::LazyLock};
 
 static RUNNING: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^\s*Running (\S+(?: \S+)?) \(").unwrap());
@@ -40,22 +35,6 @@ pub(super) fn load() -> (f64, usize) {
     }
 }
 
-/// Inventory crate manifests for the test-binary deadline without visiting build output.
-fn manifests(root: &Path, owners: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(root) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if let Ok(kind) = entry.file_type() {
-            if kind.is_dir() && entry.file_name() != "target" {
-                manifests(&entry.path(), owners);
-            } else if kind.is_file() && entry.file_name() == "Cargo.toml" {
-                owners.push(entry.path());
-            }
-        }
-    }
-}
-
 /// Estimate test binaries in each selected package before the Cargo run.
 pub(super) fn binaries(commands: &Value, root: &Path) -> usize {
     let rust = if root.file_name().is_some_and(|part| part == "rust") {
@@ -64,7 +43,7 @@ pub(super) fn binaries(commands: &Value, root: &Path) -> usize {
         root.join("rust")
     };
     let mut paths = Vec::new();
-    manifests(&rust, &mut paths);
+    crate::fast_check_packages::manifests(&rust, &mut paths);
     let owners: Vec<_> = paths
         .into_iter()
         .filter_map(|file| {
