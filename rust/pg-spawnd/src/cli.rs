@@ -202,7 +202,7 @@ pub(crate) fn execute(
     }
     if matches!(
         verb.as_deref(),
-        Some("runs" | "record-publish" | "record-recover")
+        Some("runs" | "record-publish" | "record-recover" | "reconcile-supervisors")
     ) {
         return crate::lifecycle_cli::execute(verb.as_deref().unwrap(), &rest, out);
     }

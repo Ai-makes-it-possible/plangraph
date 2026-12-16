@@ -103,7 +103,9 @@ fn replay_with(
     }
     Ok(())
 }
+/// Recover detached supervisors before optional daemon-owned adoption and reclaim.
 pub(crate) fn configured(root: &Path) -> Result<Guard, String> {
+    crate::records::reconcile_supervisors(root);
     let mut guard = Guard {
         stop: Arc::new(AtomicBool::new(false)),
         thread: None,

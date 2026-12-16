@@ -114,8 +114,14 @@ def _expire_queue(record, now):
         return record
     if record.get('supervisor_stderr_path'):
         # A live or unobservable supervisor owns the queue; expiry needs proof of death.
-        from .exit_outcome import orphaned
-        if orphaned(dict(record, status='running'), now) is None:
+        from .remote_ps import lifecycle_command
+        from contextlib import suppress
+        gone = False
+        with suppress(OSError, RuntimeError, subprocess.SubprocessError, TypeError, ValueError):
+            gone = os.name != 'nt' and json.loads(lifecycle_command(
+                Path(record['supervisor_stderr_path']).parent, 'reconcile-supervisors', '--probe',
+                input=json.dumps(record).encode(), timeout=1, capture_output=True).stdout) is True
+        if not gone:
             return record
     return dict(record, status='failed', reason='queue_timeout', error='queue_timeout',
                 ended=now, exit_code=1)
@@ -152,6 +158,11 @@ def _read_runs(state, *, dry_run=False, sweep=False):
     from .item_key import valid_item
     from .notify import inbox_lock
     from .private_io import atomic_write_private, read_text_retry
+    if not dry_run and os.name == 'posix' and (Path(state) / 'runs').is_dir():
+        from .remote_ps import lifecycle_command
+        from contextlib import suppress
+        with suppress(OSError, RuntimeError, subprocess.SubprocessError):
+            lifecycle_command(state, 'reconcile-supervisors')
     runs, bad = [], []
     for path in sorted((Path(state) / 'runs').glob('run-*/record.json')):
         try:

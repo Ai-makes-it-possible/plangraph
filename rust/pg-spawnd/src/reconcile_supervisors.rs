@@ -1,0 +1,222 @@
+//! Settle detached supervisor records on the host that owns their PIDs.
+
+use serde_json::Value;
+use std::path::Path;
+
+/// Return the supervisor PID only when the host can prove that identity has exited.
+#[cfg(unix)]
+pub(super) fn gone(record: &Value) -> Option<u32> {
+    use std::io::Read;
+
+    if record["overflow_remote"] == true || record["origin_receipt"] == true {
+        return None;
+    }
+    let pid = if record["supervisor_pid"].is_null() {
+        // Older supervisors wrote the PID beside their stderr log.
+        let log = record["supervisor_stderr_path"].as_str()?;
+        let mut text = String::new();
+        pg_spawnd::record_file::open_record(Path::new(&format!("{log}.pid")))
+            .ok()?
+            .take(32)
+            .read_to_string(&mut text)
+            .ok()?;
+        text.trim().parse().ok()?
+    } else {
+        u32::try_from(record["supervisor_pid"].as_u64()?).ok()?
+    };
+    if pid == 0 || pid > i32::MAX as u32 {
+        return None;
+    }
+    process_gone(pid, record["supervisor_pid_start"].as_u64()).then_some(pid)
+}
+
+/// Process identity comes from procfs, including the original start tick when recorded.
+#[cfg(target_os = "linux")]
+fn process_gone(pid: u32, expected_start: Option<u64>) -> bool {
+    use pg_worker_core::run::group_unix::parse_stat;
+    use std::io::ErrorKind;
+
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => parse_stat(&stat).is_some_and(|(state, _, start)| {
+            matches!(state, 'Z' | 'X') || expected_start.is_some_and(|expected| start != expected)
+        }),
+        // Procfs can hide a live process belonging to another user.
+        Err(error) if error.kind() == ErrorKind::NotFound => pid_missing(pid),
+        Err(_) => false,
+    }
+}
+
+/// Preserve the legacy existence probe on Unix hosts without Linux procfs.
+#[cfg(all(unix, not(target_os = "linux")))]
+fn process_gone(pid: u32, _: Option<u64>) -> bool {
+    pid_missing(pid)
+}
+
+/// Distinguish an absent PID from one we lack permission to observe.
+#[cfg(unix)]
+fn pid_missing(pid: u32) -> bool {
+    // SAFETY: a positive, validated PID and signal zero only query process existence.
+    (unsafe { libc::kill(pid as i32, 0) == -1 })
+        && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+/// Windows supervisor records have no POSIX liveness proof.
+#[cfg(not(unix))]
+pub(super) fn gone(_: &Value) -> Option<u32> {
+    None
+}
+
+/// Reconcile a local snapshot, returning the current record if another publisher won the race.
+pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
+    use pg_worker_core::run::{finalize::now, lifecycle::publish_recovered, record::valid_run_id};
+    use serde_json::json;
+
+    let Some(dir) = path.parent() else {
+        return record;
+    };
+    let Some(id) = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|id| valid_run_id(id))
+    else {
+        return record;
+    };
+    let dead_supervisor = |row: &Value| {
+        (row["run_id"] == id && row["status"] == "running" && row["ended"].is_null())
+            .then(|| gone(row))
+            .flatten()
+    };
+    if dead_supervisor(&record).is_none() {
+        return record;
+    }
+    // Match the detached supervisor's save lock and recheck before publishing to the lifecycle journal.
+    let Ok(_lock) = crate::reconcile_store::lock(dir, &dir.join("record.json.lock")) else {
+        return super::read_record_file(path).unwrap_or(record);
+    };
+    let Ok(current) = super::read_record_file(path) else {
+        return record;
+    };
+    let Some(pid) = dead_supervisor(&current) else {
+        return current;
+    };
+    let mut finished = current.clone();
+    finished["ended"] = json!(now().max(current["started"].as_f64().unwrap_or_default()));
+    finished["status"] = json!(if current["exit_code"].as_i64() == Some(0) {
+        "completed"
+    } else {
+        "failed"
+    });
+    if current["exit_code"].is_null() {
+        finished["exit_code"] = json!(1);
+        finished["reason"] = json!("orphaned");
+        finished["error"] = json!(format!("orphaned: supervisor pid {pid} is gone"));
+    }
+    if let Err(error) = publish_recovered(state, path, &current, &finished) {
+        eprintln!("supervisor reconciliation for {id}: {error}");
+    }
+    super::read_record_file(path).unwrap_or(current)
+}
+
+#[cfg(all(test, any(target_os = "linux", windows)))]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A reaped supervisor must free the writer place and disappear from live ps output.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn dead_supervisor_frees_placement_and_ends_on_ps() {
+        let state = tempfile::tempdir().unwrap();
+        let mut supervisor = std::process::Command::new("true").spawn().unwrap();
+        let pid = supervisor.id();
+        supervisor.wait().unwrap();
+        assert!(!Path::new("/proc").join(pid.to_string()).exists());
+
+        for (id, first_read) in [("run-a", "capacity"), ("run-b", "ps")] {
+            let dir = state.path().join("runs").join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("record.json");
+            let record = json!({"run_id":id,"status":"running","supervisor_pid":pid,
+                "run_kind":"native-codex","role":"implement","started":1.0});
+            std::fs::write(&path, record.to_string()).unwrap();
+
+            if first_read == "capacity" {
+                let request = json!({"state":state.path(),"places":1});
+                let mut output = Vec::new();
+                crate::native_writer_policy::execute(
+                    &[first_read.into()],
+                    request.to_string().as_bytes(),
+                    &mut output,
+                )
+                .unwrap();
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&output).unwrap(),
+                    json!([0, 1])
+                );
+            } else {
+                let request = rmcp::model::CallToolRequestParams::new("plangraph_agent_ps");
+                let result =
+                    crate::tools::dispatch(&request, state.path(), "fixture", None).unwrap();
+                let payload: Value =
+                    serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
+                assert!(payload["runs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|row| row["status"] == "failed"));
+            }
+            let saved = pg_spawnd::record_file::read_json(&path).unwrap();
+            assert_eq!(saved["status"], "failed");
+            assert_eq!(saved["reason"], "orphaned");
+            assert!(saved["ended"].as_f64().unwrap() >= 1.0);
+        }
+    }
+
+    /// Legacy sidecars supply identity only when the record has no PID of its own.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn supervisor_pid_evidence_is_local_and_prefers_the_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let stderr = dir.path().join("supervisor.stderr.log");
+        let sidecar = stderr.with_extension("log.pid");
+        let mut record = json!({"supervisor_stderr_path":stderr});
+        assert_eq!(gone(&record), None);
+        std::fs::write(&sidecar, "invalid").unwrap();
+        assert_eq!(gone(&record), None);
+
+        let pid = std::process::id();
+        let start =
+            pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid).unwrap();
+        record["supervisor_pid_start"] = json!(start);
+        std::fs::write(&sidecar, pid.to_string()).unwrap();
+        assert_eq!(gone(&record), None);
+        record["supervisor_pid_start"] = json!(start + 1);
+        assert_eq!(gone(&record), Some(pid));
+        record["overflow_remote"] = json!(true);
+        assert_eq!(gone(&record), None);
+        record["overflow_remote"] = json!(false);
+        record["origin_receipt"] = json!(true);
+        assert_eq!(gone(&record), None);
+        record["origin_receipt"] = json!(false);
+
+        let mut expired = std::process::Command::new("true").spawn().unwrap();
+        let expired_pid = expired.id();
+        expired.wait().unwrap();
+        std::fs::write(&sidecar, expired_pid.to_string()).unwrap();
+        record["supervisor_pid"] = json!(pid);
+        record["supervisor_pid_start"] = json!(start);
+        assert_eq!(gone(&record), None);
+        record["supervisor_pid"] = json!(0);
+        assert_eq!(gone(&record), None);
+        record["supervisor_pid"] = Value::Null;
+        assert_eq!(gone(&record), Some(expired_pid));
+    }
+
+    /// Windows leaves a record with only POSIX supervisor evidence untouched.
+    #[cfg(windows)]
+    #[test]
+    fn supervisor_evidence_on_windows_remains_unknown() {
+        let row = json!({"supervisor_pid":std::process::id(),"supervisor_pid_start":0});
+        assert_eq!(gone(&row), None);
+    }
+}
