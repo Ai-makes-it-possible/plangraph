@@ -294,3 +294,5 @@ The changelog job fetches `origin/main` on manual dispatch and lets the checker
 resolve the merge base. The Rust fixture exercises a multi-commit lane after
 main advances, with and without a changelog fragment in its first commit.
 The same test target checks the required jobs and the file-size ratchet.
+
+The ready test fixture generates its handoff with the checkout-built Rust CLI. Pytest can pass that executable as `PLANGRAPH_CI_BIN` or build it from the checkout with Cargo.
