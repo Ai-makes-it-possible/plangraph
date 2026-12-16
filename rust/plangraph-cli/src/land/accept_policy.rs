@@ -74,12 +74,11 @@ impl SingleSeats {
     ) -> Result<(Self, Option<&'static str>), String> {
         match std::fs::read(path) {
             Ok(bytes) => Self::parse(&bytes, state, now),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::fallback()),
             Err(error) => Err(format!("accept: review policy {}: {error}", path.display())),
         }
     }
 
-    /// Preserve the legacy exact Hydrogen leg when the policy or entry is missing.
+    /// Preserve the legacy exact Hydrogen leg when the policy has no single-seat entry.
     fn fallback() -> (Self, Option<&'static str>) {
         (
             Self::exact(DEFAULT_SINGLE_SEAT, "fallback"),
@@ -244,15 +243,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let policy = directory.path().join("route.json");
         let now = "2026-12-14T00:00:00Z".parse().unwrap();
-        let (fallback, logged) = SingleSeats::load(&policy, None, now).unwrap();
-        assert_eq!(
-            logged,
-            Some("accept: missing train_part_single_seat policy; using legacy Hydrogen rule")
-        );
-        assert_eq!(
-            fallback.admitting(DEFAULT_SINGLE_SEAT, "run-1", "head"),
-            Some("fallback:agy-gemini-4-hydrogen-high")
-        );
+        assert!(SingleSeats::load(&policy, None, now).is_err());
         for leg in ["other-review", "fixture-review"] {
             std::fs::write(
                 &policy,
