@@ -88,6 +88,9 @@ in those blocks. The run record names the line and problem before review starts.
 Once the batch is written, the worker runs the repository's seconds-fast gates,
 including formatting and Clippy for the changed crates, file size, code and docs
 policy, item trailers and private scrub.
+The per-commit gates start at the push branch's current tip on origin. A branch
+absent on origin uses the admitted run base. The language policy and review
+keep their admitted comparison base for evaluating the complete change.
 Pre-review Cargo lints use the writer's reserved target and the shared Rust
 build settings for incremental compilation, debug information and parallel jobs.
 The lint plan uses the committed base-to-head paths so local writer reports

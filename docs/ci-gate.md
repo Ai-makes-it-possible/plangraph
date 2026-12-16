@@ -135,9 +135,10 @@ The Rust language gate uses the first available base in this order.
 3. `CLASS_SEARCH_BASE`, the range pin supplied by the native writer and fast checks.
 4. `origin/main`.
 
-The gate reads operator grants from the merge base of the selected range. This
-keeps the native writer's language and Class-Search checks on the same admitted
-range even when the train has moved ahead of public main.
+The gate reads operator grants from the merge base of the selected language
+range. Native writers pin that range to the admitted base. For an existing
+push branch, Class-Search checks the commits above that branch's current
+origin tip.
 
 The changed-line check takes effect once the comparison base contains the
 policy (D-7209). It checks the net diff so a later commit can remove a refused
