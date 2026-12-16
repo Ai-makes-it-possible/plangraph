@@ -495,6 +495,7 @@ fn execute(args: &[String]) -> Result<()> {
     let admission = cargo
         .as_ref()
         .map_or(Duration::ZERO, |_| lease_started.elapsed());
+    let mut pytest_policy_cli = None;
     for (prior, step) in previous
         .into_iter()
         .chain(steps.into_iter().map(|step| (None, step)))
@@ -524,6 +525,13 @@ fn execute(args: &[String]) -> Result<()> {
         }
         if prior.is_some() && step.label == "affected-tests" {
             command.env("PYTHONPATH", root.join("src"));
+        }
+        if step.label == "affected-tests" {
+            if let Some(binary) = &pytest_policy_cli {
+                command
+                    .env("PG_KEEPER_POLICY_BIN", binary)
+                    .env("PLANGRAPH_BIN", binary);
+            }
         }
         if step.label.starts_with("pg-worker/") && step.label.ends_with("/test") {
             command
@@ -580,6 +588,14 @@ fn execute(args: &[String]) -> Result<()> {
             }
         }
         .map_err(|error| error.to_string())?;
+        if status.success() && step.label == "pytest-policy-cli" {
+            pytest_policy_cli = cargo.as_ref().map(|(_, _, _, target, _, _)| {
+                target
+                    .path
+                    .join("debug")
+                    .join(format!("plangraph{}", std::env::consts::EXE_SUFFIX))
+            });
+        }
         let mut success = status.success();
         if prior.is_none()
             && retry_unchanged

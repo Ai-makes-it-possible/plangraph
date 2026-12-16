@@ -364,6 +364,26 @@ pub(super) fn plan(
         }
         steps.extend(bounded_tests.into_iter().flatten());
     }
+    if (train && enabled("full") || !affected_tests.is_empty())
+        && root
+            .join("rust/plangraph-cli/src/keeper_policy.rs")
+            .is_file()
+    {
+        steps.push(step(
+            "pytest-policy-cli",
+            &[
+                "cargo",
+                "build",
+                "--locked",
+                "--manifest-path",
+                "rust/Cargo.toml",
+                "-p",
+                "plangraph-cli",
+                "--bin",
+                "plangraph",
+            ],
+        ));
+    }
     if train && enabled("full") {
         steps.push(step(
             "affected-tests",

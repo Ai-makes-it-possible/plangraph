@@ -3,12 +3,42 @@ mod keeper_postgres;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
-use pg_worker_core::git_test_support;
+use pg_worker_core::{git_test_support, hash::hash_bytes};
 use serde_json::{json, Value};
 use std::{fs, io::Write, path::Path, process::Stdio};
 
 const HOST: &str = "fixture-host";
 const ITEM: &str = "demo:H-1";
+
+#[test]
+fn clean_machine_paths_capture_the_check_result() {
+    let readme = include_str!("../../../README.md");
+    let workflow = include_str!("../../../.github/workflows/tests.yml");
+    let clean_job = workflow
+        .split_once("  readme-clean:")
+        .unwrap()
+        .1
+        .split_once("\n  pytest:")
+        .unwrap()
+        .0;
+    assert!(clean_job.contains("[safe]") && clean_job.contains("directory = /src/.git"));
+    assert!(
+        clean_job.contains("GIT_CONFIG_GLOBAL=\"$CLONE_CONFIG\" git clone --no-local /src /work")
+    );
+    assert!(clean_job.contains(".github/actions/fleet-helper"));
+    assert!(clean_job.contains("/fleet-tools:ro"));
+    let init = readme.find("git init --quiet .keeper-demo/repo").unwrap();
+    let check = readme.find("pg-spawnd check --repo").unwrap();
+    let publish = readme.find("$CHECK_RECORD/record.json").unwrap();
+    let attach = readme.find("evidence demo:LOCAL-1").unwrap();
+    assert!(init < check && check < publish && publish < attach);
+    assert!(readme[attach..].contains(
+        "--kind local --commit \"$CHECK_HEAD\" --host \"$CHECK_HOST\" --run \"$CHECK_RUN\""
+    ));
+    assert!(clean_job.contains("pg-spawnd check --repo"));
+    assert!(clean_job.contains("--host \"$CHECK_HOST\" --run \"$CHECK_RUN\""));
+    assert!(!readme[attach..].contains("--exit-code"));
+}
 
 /// Run Git commands against the temporary fixture repository.
 fn git(root: &Path, args: &[&str]) -> String {
@@ -30,7 +60,7 @@ fn record(mirror: &Path, run: &str, commit: &str, item: &str, code: i32) {
         json!({
             "role": "check", "run_kind": "check", "run_id": run, "host": HOST,
             "item_key": item, "head_sha": commit, "exit_code": code, "status": "completed",
-            "check_preflight": "ok", "check_output_hash": "a".repeat(64),
+            "check_preflight": "ok", "check_output_hash": hash_bytes(b"check output"),
             "checks": [{"rc": code, "label": "check-1"}]
         })
         .to_string(),

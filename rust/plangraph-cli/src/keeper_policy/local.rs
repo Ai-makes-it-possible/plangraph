@@ -61,7 +61,8 @@ fn check(input: &Value, reference: &Value) -> Result<(), &'static str> {
         || record["exit_code"].as_i64() != Some(0)
         || !record["check_output_hash"]
             .as_str()
-            .is_some_and(|hash| hex(hash, &[64]))
+            // CheckRole writes a 64-bit FNV fingerprint before the mirror redacts the tail.
+            .is_some_and(|hash| hex(hash, &[16]))
         || !record["checks"].as_array().is_some_and(|checks| {
             !checks.is_empty() && checks.iter().all(|check| check["rc"].as_i64() == Some(0))
         })

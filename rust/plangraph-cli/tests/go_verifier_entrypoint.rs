@@ -4,6 +4,14 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[test]
+fn fleet_helper_configures_the_built_keeper_policy_binary() {
+    let action = include_str!("../../../.github/actions/fleet-helper/action.yml");
+    assert!(action.contains("test -x \"$dir/plangraph\""));
+    assert!(action.contains("PG_KEEPER_POLICY_BIN=$dir/plangraph"));
+    assert!(action.contains("PLANGRAPH_BIN=$dir/plangraph"));
+}
+
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
