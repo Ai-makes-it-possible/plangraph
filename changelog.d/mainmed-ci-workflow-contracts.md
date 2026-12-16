@@ -1,0 +1,1 @@
+- Restore CI workflow contracts for shared Rust installers, always-run checks, package selection and required job names and pytest inputs.

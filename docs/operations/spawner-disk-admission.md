@@ -147,8 +147,9 @@ affect the free-disk reading only.
 Cargo seed copies hold leases on unique scratch directories. The pool sweep
 reclaims an abandoned copy after one hour of inactivity.
 
-Set `PG_FAST_CHECK_SLOT_WAIT_S` to opt into waiting for a warm slot. It accepts a
-whole number from 0 to 7200 seconds inclusive. A value of 0 tries once.
+Setting `PG_FAST_CHECK_SLOT_WAIT_S` replaces the temporary-target fallback with
+a wait for a warm slot. It accepts whole seconds from 0 to 7200 inclusive.
+A value of 0 tries once and exits 75 if the slot is unavailable.
 Contention and timeout logs show each recorded holder's run ID, PID and lease
 age, or report an unreadable lease. The check also reports elapsed slot wait
 time. On timeout it exits 75 before running checks and publishes no receipt.

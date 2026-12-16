@@ -1,0 +1,188 @@
+#[path = "../../test_support/python.rs"]
+mod test_python;
+
+use serde_json::{json, Value};
+
+fn planner(script: &str) -> Value {
+    let output = test_python::command()
+        .env_remove("PLANGRAPH_ROUTE_POLICY")
+        .args(["-c", script])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn claude_effort_roles_and_explicit_only_options_follow_the_declared_policy() {
+    let output = planner(
+        r#"
+import json
+from plangraph.planner.legs import explicit_only_skips, spawnable_legs
+prefixes = ('agy-claude-sonnet-5-5-', 'agy-claude-opus-5-5-')
+print(json.dumps({
+    'roles': {l.id: l.roles for l in spawnable_legs() if l.id.startswith(prefixes)},
+    'explicit': {role: sorted(s['leg'] for s in explicit_only_skips(role) if s['leg'].startswith(prefixes))
+                 for role in ('implement', 'review')},
+}))
+"#,
+    );
+    let mut expected_roles = serde_json::Map::new();
+    let mut explicit = Vec::new();
+    for model in ["opus", "sonnet"] {
+        for effort in ["high", "low", "medium"] {
+            let id = format!("agy-claude-{model}-5-5-{effort}");
+            let roles = if effort == "high" {
+                json!(["implement", "review", "orchestrate", "research"])
+            } else {
+                explicit.push(id.clone());
+                json!(["review", "implement"])
+            };
+            expected_roles.insert(id, roles);
+        }
+    }
+    assert_eq!(output["roles"], Value::Object(expected_roles));
+    assert_eq!(
+        output["explicit"],
+        json!({"implement":explicit,"review":explicit})
+    );
+}
+
+#[test]
+fn quota_admits_claude_spares_without_replacing_required_review_seats() {
+    let output = planner(
+        r#"
+import json
+from plangraph.planner.route_policy import RoutePolicy
+from plangraph.planner.routing import plan_spawn
+
+sol = {'omniroute/cx-gpt-6.2-sol-medium', 'cx-gpt-6.2-sol-medium', 'gpt-6.2-sol-medium'}
+hydrogen = {'agy:gemini-4-hydrogen'}
+slots = {'opencode-go/muse-ember-1.1-free', 'meta/muse-ember-1.1', 'opencode-go/subq-savant-1.4-free', 'opencode-go/deepseek-v4.1-flash'}
+
+def route(limited, pair=False):
+    plan = plan_spawn(dict(estimate_tokens=1000, required_review_pair=pair), role='review',
+                      writer_families=('gpt',), policy=RoutePolicy(),
+                      installed=lambda _: True, catalog_rows=(),
+                      leg_reader=lambda key, **_: dict(state='limited' if key in limited else 'ok', evidence=None))
+    return dict(claude=[l.id for l in plan.legs if l.claude_family],
+                seats=[l.id for l in plan.review_seats], error=plan.error)
+
+print(json.dumps({
+    'hydrogen': route(hydrogen),
+    'both': route(sol | hydrogen),
+    'pair': route(sol | hydrogen, True),
+    'required_out': route(slots, True)
+}))
+"#,
+    );
+    let seats = json!(["opencode-go-muse-ember", "opencode-go-subq-savant"]);
+    for stage in ["hydrogen", "both", "pair"] {
+        assert_eq!(output[stage]["seats"], seats, "{stage}");
+        assert!(output[stage]["error"].is_null(), "{stage}");
+    }
+    assert_eq!(output["hydrogen"]["claude"], json!([]));
+    assert_eq!(output["pair"]["claude"], json!([]));
+    assert_eq!(
+        output["both"]["claude"],
+        json!([
+            "agy-claude-sonnet-5-5-high",
+            "agy-claude-opus-5-5-high",
+            "claude-sonnet-5-5-high"
+        ])
+    );
+    assert_eq!(output["required_out"]["seats"], json!([]));
+    assert_eq!(
+        output["required_out"]["error"],
+        "two distinct review families unavailable"
+    );
+}
+
+#[test]
+fn probe_inventory_time_counts_against_the_original_deadline() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = test_python::command()
+        .current_dir(dir.path())
+        .args([
+            "-c",
+            r#"
+import asyncio, json
+from pathlib import Path
+from types import SimpleNamespace
+from plangraph.routing_support.leg_state import LegStateStore
+from plangraph.spawner import leg_probe, probe_cleanup
+from plangraph.spawner.host_ready_source import CARGO_BUILD
+
+clock = 100.0
+def inventory(_):
+    global clock
+    clock += 18.0
+    return {}
+
+leg_probe._run_logs = inventory
+leg_probe.time = probe_cleanup.time = SimpleNamespace(monotonic=lambda: clock, time=lambda: 1000.0)
+leg_probe.resolve_harness_client = lambda _: ('/fixture/agy', 'fixture')
+leg_probe.caller_heads = lambda: {}
+CARGO_BUILD.set({'primary': str(Path.cwd() / 'target')})
+dispatched = []
+runner = SimpleNamespace()
+async def spawn(**kwargs):
+    # Mirror the runner's final deadline fence before starting a process.
+    probe_cleanup.gate_dispatch(enter=True)
+    dispatched.append(kwargs['model_or_combo'])
+    return SimpleNamespace(status='completed', exit_code=0, stdout='OK')
+runner.spawn = spawn
+store = LegStateStore(Path('legs.sqlite'))
+leg = SimpleNamespace(harness='agy', model='fixture-model')
+result = asyncio.run(leg_probe.probe(runner, leg, timeout_s=17, store=store, role='review'))
+print(json.dumps({'result': result, 'state': store.leg_status('agy/fixture-model'), 'dispatched': dispatched}))
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let view: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(view["result"]["reason"], "probe_pre_dispatch_timeout");
+    assert_eq!(view["result"]["seconds"], 18.0);
+    assert_eq!(view["result"]["infra"], true);
+    assert_eq!(view["state"]["state"], "ok");
+    assert_eq!(view["dispatched"], json!([]));
+}
+
+#[test]
+fn python_cards_and_rust_run_records_hold_the_same_number_of_keys() {
+    let python_limit = planner(
+        "import json; from plangraph.card_paths import MAX_BATCH_KEYS; print(json.dumps(MAX_BATCH_KEYS))",
+    );
+    assert_eq!(python_limit, pg_worker_core::run::record::MAX_ITEM_KEYS);
+}
+
+#[test]
+fn subq_is_last_on_small_cards_and_serves_above_the_ordinary_context_window() {
+    let output = planner(
+        r#"
+import json
+from dataclasses import replace
+from plangraph.planner.legs import DEFAULT_LEGS
+from plangraph.planner.routing import route_card
+
+legs = tuple(replace(l, disabled=None) for l in DEFAULT_LEGS if 'review' in l.roles or l.id == 'deepseek')
+print(json.dumps([[l.id for l in route_card(dict(estimate_tokens=size), legs=legs, role='review').legs]
+                  for size in (1000, 1100000)]))
+"#,
+    );
+    let small = output[0].as_array().unwrap();
+    assert_eq!(
+        &small[small.len() - 3..],
+        ["claude-haiku-5.5", "deepseek", "opencode-go-subq-savant"].map(Value::from)
+    );
+    assert_eq!(output[1], json!(["opencode-go-subq-savant"]));
+}

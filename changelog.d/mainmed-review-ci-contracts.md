@@ -1,0 +1,1 @@
+- Consolidate CI workflow contracts, check bounded shell commands and the checkout toolchain pin, and skip journal fixtures before opening an unconfigured PostgreSQL connection.

@@ -30,3 +30,12 @@ fn read_only_opencode_roles_deny_unscoped_tools() {
         }
     }
 }
+
+#[test]
+fn shared_shell_permissions_do_not_allow_rebase() {
+    let config = include_str!("../../../deploy/omniroute/clients/opencode.jsonc");
+    assert!(!config
+        .lines()
+        .any(|line| line.contains("\"resource\": \"git rebase")
+            && line.contains("\"effect\": \"allow\"")));
+}

@@ -169,3 +169,5 @@ from focused Rust source files. Workflow state, question/gate/park helpers and
 regressions use the same module namespaces; scheduled history semantics are unchanged.
 
 Invalid scheduled attempt identity suppresses later timer and terminal state facts until a valid attempt is scheduled, so those events cannot install a guessed execution owner. Identity shape alarms apply only to Card workflows.
+
+When the alarms relation is unreadable, `GET /v1/alarms` returns HTTP 200 with an empty list and an `alarms unreadable` diagnostic. The diagnostic names the error class without exposing a database path.

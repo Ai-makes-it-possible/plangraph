@@ -141,13 +141,11 @@ degrades along its own chain, cheapest leg first, exactly:
   exhausted balances automatically, so deliberate burn chains are redundant.
   Delete the live combos after applying.
 
-**LiteLLM-skip rule:** everything except `l2-worker`/`l3-driver` skips the
-`:4000` proxy mirror and the global-litellm tiers entirely — pinned
-single-model routes need no static fallback, and the proxy adds nothing for
-gemini-free heads, zen-free legs, or the cheaperinference reseller pool.
-`tools/sync-router-tiers.py` ignores them by design (it mirrors
-`l2-worker`/`l3-driver` only), so `--check` stays green without any
-exclusion list.
+**LiteLLM coverage:** Managed proxy groups require at least one transportable registry leg.
+The OpenCode fallback picker uses the registered LiteLLM surfaces. Its paid
+entries select hand-curated direct deployments explicitly.
+The deployments sharing `l1-orchestrator-paid` use the configured
+`simple-shuffle` strategy.
 
 Every other model in a tier already has its paid twin further down the same
 combo (see the mermaid below), so a single-model route for it is the tier
@@ -298,8 +296,6 @@ registry's `effort_ladder` (A6a). Ladders are **non-contiguous** — never assum
 | Model | Direct ref | Proven efforts | Marginal cost | Privacy |
 |---|---|---|---|---|
 | `muse-spark-1.3-contributor` | `openrouter/meta/muse-spark-1.3-contributor` | minimal, low, medium, high, xhigh, max (advertised; `max` = heaviest) | $0.10/$0.20 per 1M | **Trains** (contributor contract) |
-| `gemini-3.8-flash` | cheap | 1M | gemini `gemini-3.8-flash` → vertex `gemini-3.8-flash` → ~~deepinfra `google/gemini-3.5-flash`~~ (unavailable) |
-| `deepseek-v4.1-flash` | cheap | 1M | deepseek `deepseek-flash` → ~~opencode-zen `deepseek-v4.1-flash`~~ (unavailable) |
 | Claude family | CLI subscription only | n/a (no API legs anywhere — audit-enforced) | $0 marginal (seat-metered) | subscription terms, never API-logged |
 
 Claude models deliberately have no direct/API row: the subscription session
@@ -603,7 +599,7 @@ job. **Where they disagree, `combos.json` is right.**
 | Surface | Owns | Must not do |
 |---|---|---|
 | `deploy/omniroute/combos.json` | **The truth for tier leg order.** Every `tierN` / `tierN-clean` combo, in `priority` order, free legs before the paid overflow order. This is what `apply.*` pushes to `:<port>` and what the agents actually call. | List providers without keys (apply skips them with a warning) or a model ID the live catalog does not know. |
-| `configuration/litellm/config.yaml` | **A static mirror of `l2-worker` and `l3-driver`** (plus `l1-orchestrator` spark), used only when the user deliberately types `litellm/tierN`. LiteLLM resolves its own `model_list` order, so the mirror is a fallback, never a second source of truth. | Introduce a leg that is not in `combos.json` for the same tier, or promise a window/limit `opencode.jsonc` does not declare. |
+| `deploy/omniroute/clients/litellm/config.yaml` | Managed groups mirror registry routes whose legs LiteLLM can address. The paid LiteLLM groups are curated separately for direct manual escalation. | Keep managed groups aligned with the registry and expose only client aliases with a configured deployment. |
 | `catalog/ide-models.json` | **The client-facing model list**: which gateway model ids every surface offers (opencode, OpenHands), their display names and token windows. The 1M tier is `1000000` everywhere. | Decide which model answers, or carry leg order. |
 | `opencode.jsonc` | The agent→tier pinning with spawn fences. Its `providers.omniroute/litellm.models` are a **generated copy** of the catalog between `// AUTOOS-MANAGED` markers. | Hand-edit inside the markers, or decide which model answers. |
 
@@ -639,7 +635,7 @@ contract it must satisfy):
 ## Change the defaults
 
 Tier ids, display names and windows in `catalog/ide-models.json`, combos in
-the OmniRoute dashboard, static chains in `configuration/litellm/config.yaml`.
+the OmniRoute dashboard, static chains in `deploy/omniroute/clients/litellm/config.yaml`.
 Per-user overrides go in `~/.config/opencode/opencode.jsonc` (global merges
 under project).
 
@@ -653,8 +649,7 @@ then run `python3 tools/sync-ide-models.py`: it regenerates the
 writers read the catalog at install time. The OpenHands spec keeps its own
 profile **order** — the app holds at most 10 profiles, pushed in that order.
 
-Edit tier order in `deploy/omniroute/combos.json` — that file is the
-single source of truth. `configuration/litellm/config.yaml` mirrors it inside
+Edit tier order in `catalog/ai-registry.json`. `deploy/omniroute/clients/litellm/config.yaml` mirrors it inside
 its `# AUTOOS-MANAGED-START/END` blocks; run
 `python3 tools/sync-router-tiers.py` to re-mirror, or `--check` to see drift
 (exit 1). Hand-editing inside those markers is overwritten. Never hand-order

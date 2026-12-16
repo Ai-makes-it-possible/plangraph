@@ -13,12 +13,7 @@ use spawnd_env::spawnd_binary as context_spawnd;
 
 /// Run the guard with the test-built transcript reader and an isolated search path.
 fn post_tool_hook(state: &Path, rows: &str) -> String {
-    post_tool_hook_using(
-        state,
-        rows,
-        &context_spawnd(),
-        false,
-    )
+    post_tool_hook_using(state, rows, &context_spawnd(), false)
 }
 
 fn post_tool_hook_using(state: &Path, rows: &str, reader: &Path, strict: bool) -> String {

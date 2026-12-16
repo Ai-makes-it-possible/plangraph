@@ -147,6 +147,9 @@ pub(crate) fn execute(
     }
     let verb = first;
     let rest: Vec<String> = args.collect();
+    if verb.as_deref() == Some("ci-slowest-snapshot") {
+        return publish_slowest_snapshot(&rest, std::io::stdin().lock());
+    }
     if verb.as_deref() == Some("head-gate") {
         let code = pg_spawnd::head_gate::execute(&rest, out)?;
         out.flush().map_err(|e| e.to_string())?;
@@ -345,6 +348,25 @@ pub(crate) fn execute(
         Some("shim") => parse_shim(rest),
         _ => Err(USAGE.into()),
     }
+}
+
+/// Publish optional pytest diagnostics using the shared private atomic writer.
+fn publish_slowest_snapshot(args: &[String], input: impl std::io::Read) -> Result<(), String> {
+    use std::io::Read as _;
+    let [path] = args else {
+        return Err("usage: pg-spawnd ci-slowest-snapshot FILE < snapshot.txt".into());
+    };
+    const MAX_BYTES: u64 = 1024 * 1024;
+    let mut bytes = Vec::new();
+    input
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err("slowest snapshot exceeds one MiB".into());
+    }
+    pg_worker_core::run::record_io::atomic_write_private(std::path::Path::new(path), &bytes)
+        .map_err(|error| format!("publish slowest snapshot: {error}"))
 }
 
 pub(crate) fn run(

@@ -6,24 +6,6 @@ import pytest
 import test_worker_claim as claims
 
 
-@pytest.mark.parametrize("postgres", [False, True])
-def test_parity_compares_and_visits_backend(monkeypatch, tmp_path, postgres):
-    if postgres:
-        monkeypatch.setenv("PG_DSN", "test-only-not-a-connection")
-    else:
-        monkeypatch.delenv("PG_DSN", raising=False)
-    calls = []
-
-    def claim(path, repo, backend, metadata):
-        calls.append(backend)
-        return "unexpected-postgres-result"
-
-    monkeypatch.setattr(claims, "_metadata_claim", claim)
-    with pytest.raises(AssertionError):
-        claims.test_claim_metadata_sqlite_postgres_parity(tmp_path, None, "typo")
-    assert calls == ["postgres"]
-
-
 @pytest.mark.parametrize("backend,placeholder", [("sqlite", "?"), ("postgres", "%s")])
 def test_metadata_queries_bind_backend_placeholder(monkeypatch, tmp_path, backend, placeholder):
     class Probe:

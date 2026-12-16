@@ -112,24 +112,21 @@ fn unreadable_projection_tables_return_service_unavailable() {
             .spawn()
             .unwrap(),
     );
-    let url = format!(
-        "http://127.0.0.1:{}/v1/projector_watermark",
-        bound_port(&mut keeper, &ready)
-    );
+    let base = format!("http://127.0.0.1:{}", bound_port(&mut keeper, &ready));
     let agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .proxy(None)
         .timeout_global(Some(Duration::from_secs(5)))
         .build()
         .new_agent();
-    let get = || {
+    let get = |route| {
         agent
-            .get(&url)
+            .get(format!("{base}/v1/{route}"))
             .header("Authorization", format!("Bearer {token}"))
             .call()
             .unwrap()
     };
-    assert_eq!(get().status().as_u16(), 200);
+    assert_eq!(get("projector_watermark").status().as_u16(), 200);
     for table in ["projector_watermark", "projector_alarms"] {
         let name = &schema.name;
         schema
@@ -138,13 +135,23 @@ fn unreadable_projection_tables_return_service_unavailable() {
                 "ALTER TABLE {name}.{table} RENAME TO unavailable_table"
             ))
             .unwrap();
-        let mut response = get();
+        let mut response = get("projector_watermark");
         let body = response.body_mut().read_json::<Value>().unwrap();
         assert_eq!(response.status().as_u16(), 503, "{table}: {body}");
         assert_eq!(
             body,
             json!({"error": "unavailable", "msg": "projector watermark unavailable"})
         );
+        if table == "projector_alarms" {
+            let mut alarms = get("alarms");
+            assert_eq!(alarms.status().as_u16(), 200);
+            let body: Value = alarms.body_mut().read_json().unwrap();
+            assert_eq!(body["alarms"], json!([]));
+            let error = body["error"].as_str().unwrap();
+            let kind = error.strip_prefix("alarms unreadable: ").unwrap();
+            assert!(!kind.is_empty() && kind.bytes().all(|byte| byte.is_ascii_alphabetic()));
+            assert_eq!(body.as_object().unwrap().len(), 2);
+        }
         schema
             .db
             .batch_execute(&format!(
@@ -152,7 +159,7 @@ fn unreadable_projection_tables_return_service_unavailable() {
             ))
             .unwrap();
     }
-    assert_eq!(get().status().as_u16(), 200);
+    assert_eq!(get("projector_watermark").status().as_u16(), 200);
 }
 
 /// Use a unique valid SQL identifier for each fixture schema.

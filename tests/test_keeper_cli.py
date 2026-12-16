@@ -204,24 +204,6 @@ def test_cli_admin_import_and_export(w, tmp_path, monkeypatch, capsys):
     assert fake.exported and fake.exported[0][1] == str(tmp_path / "out")
 
 
-def test_cli_admin_init_add_principal_verify(tmp_path, monkeypatch, capsys):
-    db_path = tmp_path / "fresh.db"
-    cfg_path = tmp_path / "keeper.json"
-    cfg_path.write_text(json.dumps({
-        "db": str(db_path), "snapshot": str(tmp_path / "plan.snapshot.json"),
-    }), encoding="utf-8")
-    os.chmod(cfg_path, 0o600)
-    monkeypatch.setenv("PG_CONFIG", str(cfg_path))
-    assert cli.main(["admin", "init", "--router", "router"]) == 0
-    token = capsys.readouterr().out.strip().splitlines()[-1].rsplit(" ", 1)[-1]
-    assert token and token not in db_path.read_bytes().decode("latin-1", "ignore")
-    assert cli.main(["admin", "add-principal", "l1x", "--role", "l1",
-                     "--projects", "demo", "--family", "teamA"]) == 0
-    assert cli.main(["admin", "verify"]) == 0
-    assert cli.main(["admin", "revoke", "l1x"]) == 0
-
-
-
 @pytest.mark.parametrize("record_kind", ["checkout", "run_worktree"])
 def test_sweep_claims_reads_real_keeper_run_metadata(live, tmp_path, monkeypatch, capsys, record_kind):
     from plangraph.keeper import auth

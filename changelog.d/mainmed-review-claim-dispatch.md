@@ -1,0 +1,1 @@
+- Remove the obsolete mock dispatcher for the retired SQLite/PostgreSQL claim parity test. The live claim contract is covered by the Rust PostgreSQL integration test.

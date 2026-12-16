@@ -1,37 +1,12 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  // Repo default: OmniRoute on :<port> (docs/models.md). l1-orchestrator/2/3 and their
-  // -clean variants are combos created by deploy/omniroute/apply.*
-  // (priority chains: free legs first, allowed paid legs after). The paid
-  // overflow legs already cover every provider with money on it: cerebras
-  // + sambanova ($10 credit each) as gpt-oss/qwen overflow in l2-worker/l3-driver,
-  // cheap-inference ($15 partner pool) between free and paid, deepseek
-  // ($13 bulk) as the flash legs. Meta reaches
-  // this config through the gateway route spark-1.3-contributor (REVROUTE:
-  // policy.reviewers names it); the direct opencode `meta` provider exists only
-  // in a user config, and only while META_API_KEY is in the environment — an
-  // {env:META_API_KEY} placeholder no shell can fill fails the whole file.
-  // No funded provider is missing a leg —
-  // verify with `omniroute simulate --combo tierN --explain`.
-  // DSMAX (operator 2026-09-27T15:05:54Z) took OpenRouter/DeepSeek off entirely
-  // (no credit); T1FREE (L0 2026-09-27T16:00:38Z, every tier keeps a free leg)
-  // re-added gemini/gemini-3.8-flash as the free fallback leg of
-  // l1-orchestrator and l1-orchestrator-free-only, so t1 is servable again
-  // and back as the default. l1-orchestrator-clean and the standalone
-  // spark-1.3-contributor combo stay omitted (contributor-only, paid,
-  // trains); a sensitive 1M card still fails closed. Role labels (display
-  // only — the l1-orchestrator/2/3 ids are a contract and never change):
-  // l1-orchestrator = orchestrator, l2-worker = smart-reasoning-128k,
-  // l3-driver = cheap-driver-128k. Verify each eligible leg's training policy
-  // before routing sensitive data. auto/* stays as a zero-setup bootstrap.
-  // Effort: `variants` arrays below are rendered from each route's first-leg
-  // effort_ladder in catalog/ai-registry.json by tools/sync-ide-models.py
-  // (opencode v2.0.16 array form; see docs/models.md "Effort levels").
-  // Limits below must match the combo curations: l1-orchestrator serves
-  // 1M-declared cards through its gemini fallback while the contributor legs
-  // are off. Override per user in
-  // ~/.config/opencode/opencode.jsonc. Client key via env
-  // AUTOOS_OMNIROUTE_KEY (or configuration/api-keys.yml).
+  // The generated table in models.md lists eligible legs and context windows
+  // for the routes applied by deploy/omniroute/apply.*.
+  // The declared contributor in l1-orchestrator-clean trains on prompts
+  // and is currently gated unavailable.
+  // Verify each eligible leg's training policy before routing sensitive data.
+  // tools/sync-ide-models.py renders limits and effort variants from the registry.
+  // Client key via AUTOOS_OMNIROUTE_KEY or configuration/api-keys.yml.
   "model": "omniroute/l1-orchestrator",
   // Serena memory tools are always off: project memory belongs to
   // omnigraph+graphify, never serena memory. MCP tools register as
@@ -64,7 +39,7 @@
     { "action": "shell", "resource": "git rm *", "effect": "allow" },
     { "action": "shell", "resource": "git commit *", "effect": "allow" },
     { "action": "shell", "resource": "git stash *", "effect": "allow" },
-    { "action": "shell", "resource": "git rebase *", "effect": "allow" },
+    { "action": "shell", "resource": "git rebase*", "effect": "deny" },
     { "action": "shell", "resource": "git push *", "effect": "allow" },
     { "action": "shell", "resource": "git merge *", "effect": "allow" },
     { "action": "shell", "resource": "git fetch origin", "effect": "allow" },
@@ -107,20 +82,10 @@
     "l2-worker": {
       "description": "Smart worker: owns one track, reconciles reviews. May launch t3-reviewer only.",
       "mode": "subagent",
-      // DENYLEGS-CTX (2026-10-08, spec combo-v2 §8 "spawner TIERS ctx follows
-      // (L2 >= 600k)"): this seat is what a `--tier 2` run actually starts, so it
-      // has to serve >= 600k. It no longer names the `l2-worker` route: that route
-      // renders combo-contract rule (d)'s 128k clamp (pinned — and its servable legs
-      // cap at 262144 anyway, so raising the declaration would be a lie the gateway
-      // would bounce). It names `l2-orchestrator`, the L2 orchestration route the
-      // contract does not clamp: legs bazaarlink deepseek + vertex gemini, both
-      // 1M-advertised, clamp 1048576. `--clean` follows the same route to its
-      // -clean twin (vertex only, 1M). Pinned by TierSeatContextTests.
-      // Scope of the fix, said plainly: a CARD-driven run takes its model from the
-      // resolver's combo (`resolve_model(..., override or "omniroute/" + combo)`), so an
-      // implement card still lands on `l2-worker`'s clamped route; moving the L2 *band*
-      // of the routing table needs an `l2-orchestrator-free-only` route that does not
-      // exist, and is the AO-LENS-REVIEW wiring. This line is the seat, not the table.
+      // The --tier 2 seat needs at least 600k. l2-orchestrator currently has
+      // one eligible BazaarLink DeepSeek leg, advertised at 1,048,576 tokens.
+      // The generated route table in models.md tracks eligibility and context.
+      // Card-driven implementation still uses the resolver's l2-worker route.
       "model": "omniroute/l2-orchestrator",
       "permissions": [
         { "action": "subagent", "resource": "*", "effect": "deny" },

@@ -33,30 +33,6 @@ def test_build_claim_preserves_gate_inputs():
     assert got["risk_tagged"] is True
 
 
-@pytest.mark.parametrize("metadata", [False, True, "typo", "", "change", None, 1, [], {}])
-def test_claim_metadata_sqlite_postgres_parity(tmp_path, repo, metadata):
-    claim = _metadata_claim(tmp_path, repo, "postgres", metadata)
-    if metadata is not False and metadata is not True and metadata not in ("", "change"):
-        assert claim == "validation"
-    else:
-        assert claim == {
-            "card": "demo:C", "repo": str(repo[0]), "base_sha": repo[1],
-            "check_cmd": "false", "allow": [], "prompt": "fix",
-            "check_kind": "regression" if metadata is True else "change",
-            "forbid": ["fixtures/input.json"] if metadata is True else [],
-            "check_reads": ["fixtures/input.json"] if metadata is True else [],
-            "smoke_checks": ["true"] if metadata is True else [],
-            "exports": ["api"] if metadata is True else [],
-            "heldout_cmd": "heldout" if metadata is True else "",
-            "risk_tagged": metadata is True,
-        }
-
-
-@pytest.mark.parametrize("metadata", [False, True, "typo", "", "change", None, 1, [], {}])
-def test_claim_metadata_sqlite(tmp_path, repo, metadata):
-    _metadata_claim(tmp_path, repo, "postgres", metadata)
-
-
 _CLAIM_STATE_QUERY = "SELECT state, claimed_by FROM items WHERE key = ?"
 
 

@@ -160,8 +160,8 @@ the timestamp and exits 2.
 
 `.claude/settings.json` registers `message-route` on `PreToolUse` for `SendMessage`
 through the guarded form `sh -c 'test -x "$1" || exit 1; exec "$1" <mode>'
-_ "$HOME/.local/share/plangraph/hooks/pg-hook"`, so a host without the installed
-`pg-hook` sends as before (exit 1 is not a block). The registration covers sessions whose
+_ "$HOME/.local/share/plangraph/hooks/pg-hook"`. The `onFailure: block` setting
+blocks the message if the executable is missing or the hook fails. The registration covers sessions whose
 working directory is in this repository; a session elsewhere (plan-order, plan-roadmap) needs
 the same entries in the fleet launch settings of the data repository
 (slice `plangraph:LE-SENDMESSAGE-HOOKS-REGISTERED-ON-FLEET-HOSTS`). `rust/pg-hook/tests/settings_registration.rs` runs the registered commands. The
@@ -306,3 +306,5 @@ The changelog job fetches `origin/main` on manual dispatch and lets the checker
 resolve the merge base. The Rust fixture exercises a multi-commit lane after
 main advances, with and without a changelog fragment in its first commit.
 The same test target checks the required jobs and the file-size ratchet.
+
+The ready test fixture generates its handoff with the checkout-built Rust CLI. Pytest can pass that executable as `PLANGRAPH_CI_BIN` or build it from the checkout with Cargo.

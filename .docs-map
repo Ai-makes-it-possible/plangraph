@@ -249,3 +249,17 @@ rust/plangraph-cli/tests/keeper_host_sync_evidence.rs -> docs/keeper-operations.
 rust/plangraph-cli/tests/keeper_local_evidence.rs -> docs/keeper-operations.md
 rust/plangraph-cli/src/routing_policy.rs -> docs/routing.md
 rust/plangraph-cli/tests/routing_policy.rs -> docs/routing.md
+rust/plangraph-cli/tests/maintained_docs.rs -> docs/ci-gate.md
+rust/worker-core/tests/keeper_placement_report.rs -> docs/placement-rules.md
+rust/plangraph-cli/src/omniroute_go.rs -> deploy/omniroute/README.md
+rust/plangraph-cli/tests/ci_workflow_rules/toolchain.rs -> docs/ci-gate.md
+rust/plangraph-cli/tests/omniroute_litellm.rs -> deploy/omniroute/clients/models.md
+rust/plangraph-cli/tests/keeper_events/contract.rs -> docs/KEEPER.md
+rust/plangraph-cli/tests/keeper_storage_schema/locking.rs -> docs/keeper-postgres.md
+rust/pg-spawnd/tests/review_route_policy.rs -> docs/spawner-leg-state.md
+rust/pg-spawnd/tests/check_role_routing.rs -> docs/operations/spawner-check-role.md
+rust/pg-spawnd/tests/slowest_snapshot.rs -> docs/TESTING.md
+rust/plangraph-cli/tests/keeper_events/close_local.rs -> docs/KEEPER.md
+rust/plangraph-cli/tests/handoff_ready_fixture.rs -> docs/rust-hooks.md
+rust/plangraph-cli/tests/keeper_events/postgres_regressions.rs -> docs/keeper-postgres.md
+rust/plangraph-cli/src/keeper_events/brief_stats.rs -> docs/KEEPER.md

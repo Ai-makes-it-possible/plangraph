@@ -290,6 +290,13 @@ pub(super) fn run(argv: &[String]) -> i32 {
         "executable" => std::env::current_exe()
             .map(|path| println!("{}", path.display()))
             .map_err(|error| format!("cannot locate the running CI executable: {error}")),
+        "check-pg-fixture" if args.is_empty() => {
+            return if env::var_os("PG_DSN").is_some_and(|dsn| !dsn.is_empty()) {
+                0
+            } else {
+                77
+            };
+        }
         "entry-set" => match entry::run(args) {
             Ok(failed) => return i32::from(failed),
             Err(error) => Err(error),
