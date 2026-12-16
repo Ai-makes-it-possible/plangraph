@@ -26,6 +26,26 @@ fn plan(files: &[MeasuredPatch], policy: Value) -> ReviewPlan {
     .unwrap()
 }
 
+/// The whole-file grouping planner refuses raw binary evidence for inline seats.
+#[test]
+fn review_regression_groups_refuse_raw_binary_for_inline_seats() {
+    let (repo, git) = git_fixture();
+    git(&["commit", "--allow-empty", "-qm", "base"]);
+    std::fs::write(repo.path().join("blob.bin"), b"\0binary").unwrap();
+    git(&["add", "blob.bin"]);
+    git(&["commit", "-qm", "binary"]);
+    let patch = git(&["diff", "--binary", "HEAD^", "HEAD", "--", "blob.bin"]);
+    let files = vec![("blob.bin".into(), patch.into_bytes())];
+    let tools = json!({"tool_mode":"tools"});
+    assert_eq!(
+        plan_groups_from_measured(files.clone(), &tools, "", false).unwrap(),
+        vec![vec!["blob.bin"]]
+    );
+    let inline = json!({"tool_mode":"inline-only"});
+    let error = plan_groups_from_measured(files, &inline, "", true).unwrap_err();
+    assert!(error.contains("binary patch"), "{error}");
+}
+
 /// Create a repository for pinned patch measurements.
 fn git_fixture() -> (tempfile::TempDir, impl Fn(&[&str]) -> String) {
     let repo = tempfile::tempdir().unwrap();
