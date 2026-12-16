@@ -141,6 +141,11 @@ pub(crate) fn dispatch(
         .map(str::to_owned)
         .collect();
     let head = &scopes.plan.manifest.head;
+    if groups.iter().all(|group| group["verdict"] == "NOREVIEW") {
+        result["verdict"] = json!("NOREVIEW");
+        core::save_review_history(state, &result, head).map_err(parameter)?;
+        return Ok(result);
+    }
     let verdict = core::validate_review_join(&result, head, &writers).map_err(parameter)?;
     result["verdict"] = json!(verdict.as_str());
     core::save_review_history(state, &result, head).map_err(parameter)?;

@@ -16,6 +16,8 @@ use std::process::Command;
 
 #[path = "review_seat_completion.rs"]
 mod completion;
+#[path = "review_fallback.rs"]
+mod fallback;
 #[path = "review_gate.rs"]
 mod gate;
 #[path = "review_outcome.rs"]
@@ -61,6 +63,8 @@ pub struct SeatOutcome {
     pub test_gaming: TestGaming,
     pub paths_summary: String,
     pub passed: bool,
+    transport_interrupted: bool,
+    transport_retries: usize,
 }
 
 pub fn usage() -> &'static str {
@@ -616,7 +620,7 @@ fn review_group(
             let work_dir = work;
             let fams = families;
             let expected_head = resolved.head_sha.as_str();
-            handles.push(scope.spawn(move || {
+            handles.push(scope.spawn(move || -> Result<Vec<SeatOutcome>, String> {
                 let spawn = |card: &Value, alternate: Option<&str>| {
                     spawn_one_seat(
                         repo_root,
@@ -637,58 +641,31 @@ fn review_group(
                 if args.dry_run {
                     return Ok(seats);
                 }
-                let mut used: std::collections::HashSet<_> =
-                    seats.iter().map(|seat| seat.leg.clone()).collect();
-                let mut reserved_families: std::collections::HashSet<_> =
-                    seats.iter().map(|seat| seat.family.clone()).collect();
-                for seat in &mut seats {
-                    if seat.verdict.is_some() || seat.status == "cancelled" {
-                        continue;
-                    }
-                    let Some(previous) = route_legs
-                        .iter()
-                        .position(|leg| leg["id"] == seat.leg)
-                        .or_else(|| {
-                            route_legs
-                                .iter()
-                                .position(|leg| leg["id"].as_str() == first_leg_id)
-                        })
-                    else {
-                        continue;
-                    };
-                    let Some((leg, id)) = route_legs[previous + 1..]
-                        .iter()
-                        .filter_map(|leg| Some((leg, leg["id"].as_str()?)))
-                        .find(|(leg, id)| {
-                            let family = leg["family"].as_str().unwrap_or("unknown");
-                            !used.contains(*id)
-                                && (family == seat.family || !reserved_families.contains(family))
-                        })
-                    else {
-                        continue;
-                    };
-                    used.insert(id.to_owned());
-                    print_seat(seat);
-                    let mut replacement_card = card.clone();
-                    if uses_inline_diff(leg) {
-                        if let Some(fields) = replacement_card.as_object_mut() {
-                            fields.remove("review_workspace");
-                            fields.remove("repository_review_required");
+                fallback::recover(
+                    &mut seats,
+                    route_legs,
+                    first_leg_id,
+                    |leg, id| {
+                        let mut replacement_card = card.clone();
+                        if uses_inline_diff(leg) {
+                            if let Some(fields) = replacement_card.as_object_mut() {
+                                fields.remove("review_workspace");
+                                fields.remove("repository_review_required");
+                            }
+                        } else {
+                            place_on_worker_host(&mut replacement_card);
                         }
-                    } else {
-                        place_on_worker_host(&mut replacement_card);
-                    }
-                    let mut replacement = spawn(&replacement_card, Some(id))?;
-                    if replacement.len() != 1 {
-                        return Err(format!(
-                            "replacement leg {id} returned {} seats",
-                            replacement.len()
-                        ));
-                    }
-                    reserved_families.remove(&seat.family);
-                    *seat = replacement.remove(0);
-                    reserved_families.insert(seat.family.clone());
-                }
+                        let mut replacement = spawn(&replacement_card, Some(id))?;
+                        if replacement.len() != 1 {
+                            return Err(format!(
+                                "replacement leg {id} returned {} seats",
+                                replacement.len()
+                            ));
+                        }
+                        Ok(replacement.remove(0))
+                    },
+                    std::thread::sleep,
+                )?;
                 Ok(seats)
             }));
         }
@@ -860,8 +837,16 @@ pub(crate) fn execute_with_reservation(
         );
         Ok(0)
     } else {
+        let verdict = if outcomes.iter().any(|seat| {
+            seat.verdict
+                .is_some_and(|verdict| verdict != SeatVerdict::Pending)
+        }) {
+            "REQUEST_CHANGES"
+        } else {
+            "NOREVIEW"
+        };
         println!(
-            "REVIEW head={} seats={} verdict=REQUEST_CHANGES approval=none",
+            "REVIEW head={} seats={} verdict={verdict} approval=none",
             resolved.head_sha,
             outcomes.len()
         );

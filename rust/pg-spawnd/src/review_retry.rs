@@ -60,15 +60,22 @@ pub(crate) fn hook_with_group(
             &allow_shas,
             args.get("card").unwrap_or(&Value::Null),
         );
-        let missing_smart_verdict = followup.is_some()
+        let transport = quota.is_none()
+            && record.get("role") == Some(&json!("review"))
+            && record.get("review_result") != Some(&json!("verdict"))
+            && ["stdout_tail", "stderr_tail", "reason"]
+                .into_iter()
+                .filter_map(|field| record.get(field).and_then(Value::as_str))
+                .any(pg_worker_core::review_run::transport_interrupted);
+        let missing_review = !crate::cli_review::binding_completed(record)
             && ((status == Status::Completed
                 && record.get("review_result") != Some(&json!("verdict")))
                 || ordinary_no_verdict_exit(record, status));
-        if missing_smart_verdict {
+        if missing_review {
             record.set("review_status", json!("no_verdict"));
             record.set(
                 "reason",
-                json!("no_verdict: smart review did not return a verdict"),
+                json!("no_verdict: review did not return a verdict"),
             );
             record.set("exit_code", json!(6));
             record.set("chosen_leg", Value::Null);
@@ -86,15 +93,26 @@ pub(crate) fn hook_with_group(
         }
         let start_failed =
             attempt > 1 && followup.is_some() && harness_start_failed(record, status);
-        let may_retry =
-            (quota.is_some() || weak || missing_smart_verdict || exhausted || start_failed)
-                && !crate::cli_review::binding_completed(record)
-                && status != Status::Cancelled
-                && record.status().is_some_and(|status| !status.is_terminal())
-                && !record.path().with_file_name("cancelled").exists()
-                && record.get("survivors").is_none()
-                && args.get("no_fallthrough") != Some(&json!(true))
-                && status != Status::DryRun;
+        let can_start = !crate::cli_review::binding_completed(record)
+            && status != Status::Cancelled
+            && record.status().is_some_and(|status| !status.is_terminal())
+            && !record.path().with_file_name("cancelled").exists()
+            && record.get("survivors").is_none()
+            && status != Status::DryRun;
+        if can_start && transport {
+            if let Some(spec) = retry_transport(record, &args, &leg, attempt, &group, &mut followup)
+            {
+                return Some(spec);
+            }
+        }
+        let may_retry = can_start
+            && args.get("no_fallthrough") != Some(&json!(true))
+            && (quota.is_some()
+                || weak
+                || missing_review
+                || exhausted
+                || start_failed
+                || transport);
         if may_retry {
             if let Some(next) = next(record, args.clone(), &leg, attempt, group, &mut followup) {
                 return Some(next);
@@ -111,7 +129,7 @@ pub(crate) fn hook_with_group(
                 }
             }
         }
-        if (weak || missing_smart_verdict) && !record.path().with_file_name("cancelled").exists() {
+        if (weak || missing_review) && !record.path().with_file_name("cancelled").exists() {
             let _ = record.transition(Status::Failed, pg_worker_core::run::finalize::now());
         }
         None
@@ -195,6 +213,48 @@ fn weak_acceptance(record: &RunRecord) -> bool {
     })
 }
 
+/// Reuse the active seat reservation for a bounded same-leg transport retry.
+fn retry_transport(
+    record: &mut RunRecord,
+    args: &Args,
+    leg: &Value,
+    attempt: u32,
+    group: &Option<(usize, usize, Vec<String>)>,
+    followup: &mut Option<crate::seat_fallback::Followup>,
+) -> Option<RunSpec> {
+    let retries = record
+        .get("attempts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| row["leg"]["id"] == leg["id"] && row["status"] != "skipped")
+        .count()
+        .saturating_sub(1);
+    std::thread::sleep(pg_worker_core::review_run::transport_backoff(retries)?);
+    let prepared = prepare(
+        record,
+        args,
+        leg,
+        group.as_ref().map(|(i, t, p)| (*i, *t, p.as_slice())),
+    )
+    .ok()?;
+    if record.path().with_file_name("cancelled").exists() {
+        return None;
+    }
+    advance(
+        record,
+        args.clone(),
+        leg,
+        attempt,
+        leg.clone(),
+        prepared,
+        group.clone(),
+        None,
+        followup,
+    )
+    .ok()
+}
+
 fn next(
     record: &mut RunRecord,
     args: Args,
@@ -213,7 +273,8 @@ fn next(
         .filter(|row| row["bounded_review_stop"] == true)
         .filter_map(|row| row["leg"]["family"].as_str())
         .collect();
-    for leg in &legs.unwrap()[index + 1..] {
+    let legs = legs.unwrap();
+    for leg in pg_worker_core::review_run::fallback_legs(legs, index) {
         if leg["family"]
             .as_str()
             .is_some_and(|family| spent.contains(family))
@@ -452,9 +513,12 @@ fn advance(
     for event in launch.events.unwrap_or_default() {
         let _ = record.push_event(Value::Object(event));
     }
-    let _ = record.push_event(
-        json!({"event":"review_quota_fallthrough","from":previous["id"],"to":leg["id"]}),
-    );
+    let event = if previous["id"] == leg["id"] {
+        "review_transport_retry"
+    } else {
+        "review_quota_fallthrough"
+    };
+    let _ = record.push_event(json!({"event":event,"from":previous["id"],"to":leg["id"]}));
     record.set("exit_code", Value::Null);
     if record.save().is_err() {
         // The retry never acquired the run. Keep the prior receipt and diff binding for the pair.

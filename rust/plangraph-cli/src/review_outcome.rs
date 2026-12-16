@@ -13,7 +13,7 @@ use std::{
 
 /// Print the authoritative status, placement and failure cause for an individual seat.
 pub(super) fn print_seat(seat: &SeatOutcome) {
-    let verdict = seat.verdict.map(SeatVerdict::as_str).unwrap_or("MISSING");
+    let verdict = seat.verdict.map(SeatVerdict::as_str).unwrap_or("NOREVIEW");
     println!(
         "SEAT {}/{} run={} status={} leg={} family={} verdict={} test_gaming={} harness={} files_read={:?} host={:?} reason={:?} paths={}",
         seat.index, seat.total, seat.run_id, seat.status, seat.leg, seat.family, verdict,
@@ -133,6 +133,22 @@ pub(super) fn evaluate_seat_record(
     let passed = record["review_group"]["manifest_digest"].is_null()
         && verdict == Some(SeatVerdict::Pass)
         && test_gaming == TestGaming::No;
+    let stderr = record["stderr_tail"].as_str().unwrap_or("");
+    let transport_interrupted = verdict.is_none()
+        && pg_worker_core::run::review_quota::reason(&text, stderr).is_none()
+        && !reason
+            .as_deref()
+            .is_some_and(|reason| reason.starts_with("review_quota:"))
+        && [text.as_str(), stderr, reason.as_deref().unwrap_or("")]
+            .into_iter()
+            .any(pg_worker_core::review_run::transport_interrupted);
+    let transport_retries = record["attempts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|attempt| attempt["leg"]["id"] == leg && attempt["status"] != "skipped")
+        .count()
+        .saturating_sub(1);
     let paths_summary = if paths.is_empty() {
         "all".to_owned()
     } else if paths.len() <= 3 {
@@ -157,5 +173,7 @@ pub(super) fn evaluate_seat_record(
         test_gaming,
         paths_summary,
         passed,
+        transport_interrupted,
+        transport_retries,
     }
 }

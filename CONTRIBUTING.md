@@ -828,6 +828,10 @@ Run it alone with `cargo run --manifest-path rust/Cargo.toml -p pg-policy --
 --test-sources .`; `python3 tools/check_new_code_lang.py` runs it in fast checks
 and CI. No allowlist is provided.
 
+The native writer supplies a pinned base for the language and Class-Search
+checks. When it has no prebuilt `PG_POLICY_BIN`, the gate builds `pg-policy`
+from the checkout and runs those checks with that base.
+
 The fleet Stop hook reads the commit SHA from plan-order's `DONE JOB-fix SHA`
 report and verifies it against the checkout HEAD before calling the prebuilt
 `pg-policy` from `PG_POLICY_BIN` or PATH. Launchers can also select a fix by

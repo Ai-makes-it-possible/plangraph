@@ -8,6 +8,45 @@ use std::path::Path;
 
 const MAX_REVIEW_LOG_BYTES: u64 = 8 * 1024 * 1024;
 
+/// Identify transport interruptions for an attempt that produced no verdict.
+pub fn transport_interrupted(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    [
+        "econnreset",
+        "econnrefused",
+        "etimedout",
+        "connection reset by peer",
+        "broken pipe",
+    ]
+    .iter()
+    .any(|marker| text.contains(marker))
+}
+
+/// Allow three retries with increasing delays before moving to a different leg.
+pub fn transport_backoff(retries: usize) -> Option<std::time::Duration> {
+    [1, 2, 4]
+        .get(retries)
+        .copied()
+        .map(std::time::Duration::from_secs)
+}
+
+fn mimo_pro(leg: &Value) -> bool {
+    leg["model"]
+        .as_str()
+        .or_else(|| leg["id"].as_str())
+        .is_some_and(|model| model.ends_with("mimo-v2.6-pro"))
+}
+
+/// Keep the remaining route order, deferring admitted MiMo Pro legs until the end.
+pub fn fallback_legs(legs: &[Value], current: usize) -> impl Iterator<Item = &Value> {
+    std::iter::once(0)
+        .chain((1..legs.len()).filter(move |&index| !mimo_pro(&legs[index])))
+        .chain((1..legs.len()).filter(move |&index| mimo_pro(&legs[index])))
+        .skip_while(move |&index| index != current)
+        .skip(1)
+        .map(move |index| &legs[index])
+}
+
 pub fn read_live_log(path: &Path) -> io::Result<Option<String>> {
     if !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file()) {
         return Ok(None);

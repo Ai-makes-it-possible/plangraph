@@ -24,8 +24,8 @@ pub(super) fn missing_scope(text: &str) -> bool {
 
 fn usable_verdict(state: &Path, record: &Value) -> bool {
     match seat_verdict(state, record) {
-        SeatVerdict::Pass => true,
-        SeatVerdict::RequestChanges => {
+        Some(SeatVerdict::Pass) => true,
+        Some(SeatVerdict::RequestChanges) => {
             let tail = record["stdout_tail"].as_str().unwrap_or("");
             !missing_scope(tail)
                 && !crate::review_artifacts::review_text(state, record)
@@ -73,8 +73,9 @@ pub(super) fn needs_attempt(
     count < limit && active_since.is_none_or(|since| now.saturating_sub(since) >= HEDGE_SECONDS)
 }
 
-/// Follow the admitted route after a silent stop, keeping the most recent leg on other retries.
+/// Move to the next admitted leg when the prior seat yielded no review.
 pub(super) fn next_leg<'a>(
+    state: &Path,
     route: &'a Value,
     initial: &'a Value,
     latest: Option<&Value>,
@@ -92,25 +93,22 @@ pub(super) fn next_leg<'a>(
         .iter()
         .find(|leg| leg["id"] == *previous)
         .unwrap_or(initial);
-    let timed_out = latest.is_some_and(|record| {
-        crate::runs::terminal(record)
-            && record["reason"] == pg_worker_core::run::review_silence::FIRST_OUTPUT_TIMEOUT
+    let no_review = latest.is_some_and(|record| {
+        crate::runs::terminal(record) && seat_verdict(state, record).is_none()
     });
-    if !timed_out {
+    if !no_review {
         return Some(current);
     }
     if !allow_fallthrough {
         return None;
     }
     let part = &scopes.plan.manifest.parts[index];
-    legs.iter()
-        .skip_while(|leg| leg["id"] != current["id"])
-        .skip(1)
-        .find(|leg| {
-            let limits = ReviewLimits::from_policy(&scopes.policy, leg);
-            (scopes.inline || !crate::prompt::is_inline_only(leg))
-                && scopes.plan.patches[index].len() <= limits.max_patch_bytes
-                && part.changed_lines <= limits.max_changed_lines
-                && part.file_count <= limits.max_files
-        })
+    let previous = legs.iter().position(|leg| leg["id"] == current["id"])?;
+    pg_worker_core::review_run::fallback_legs(legs, previous).find(|leg| {
+        let limits = ReviewLimits::from_policy(&scopes.policy, leg);
+        (scopes.inline || !crate::prompt::is_inline_only(leg))
+            && scopes.plan.patches[index].len() <= limits.max_patch_bytes
+            && part.changed_lines <= limits.max_changed_lines
+            && part.file_count <= limits.max_files
+    })
 }
