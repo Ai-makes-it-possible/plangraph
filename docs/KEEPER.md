@@ -3,6 +3,9 @@
 Store snapshot filters (S1): `open=1` / `closed=1`, UTC `since`, item `fields` (always `key`), and `blocks`; nonblank filters add selection/returned counts in `filter`. Activity uses only `since`; aliases and progress stay full; decision text follows selected evidence before field projection. No filters preserves legacy bytes; HTTP wiring is S2. Signed snapshots, serve and pull stay full.
 Builds on docs/SPEC.md (item shape, views) and docs/PROPOSAL.md §3. The keeper uses Python 3.12, psycopg for PostgreSQL, and PyYAML for the importer. Keeper configuration accepts PostgreSQL as the only backend. Package `src/plangraph/keeper/`. Every file ≤ 400 lines, tests first (pytest), no network in tests (fakes), no secrets in code/logs/tests. M2a = per-principal tokens; M2b (later) adds run-bound tokens, signed snapshot, outbox, anchor — leave clean seams, do not build them. System-only `project_state` atomically projects execution ownership and lifecycle state; see [exec ownership](adr-exec-ownership.md) for supersession and stale-run retries.
 
+The Rust integration fixtures for batch definition and events use the
+shared disposable PostgreSQL cluster described in [the test guide](TESTING.md).
+
 ## Modules
 | file | content |
 |---|---|

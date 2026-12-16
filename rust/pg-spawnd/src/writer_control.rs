@@ -89,62 +89,6 @@ pub(crate) fn require_clear_recovery(record: &Value) -> Result<(), String> {
     }
 }
 
-/// Identify the dedicated CLI bootstrap until its native child publishes its own PID.
-#[cfg(target_os = "linux")]
-pub(crate) fn bootstrap_identity() -> Option<(u32, u64)> {
-    let proc = Path::new("/proc");
-    // SAFETY: getppid only reads the calling process's parent identifier.
-    let pid = u32::try_from(unsafe { libc::getppid() })
-        .ok()
-        .filter(|&pid| pid > 1)?;
-    let dir = proc.join(pid.to_string());
-    let stat = fs::read_to_string(dir.join("stat")).ok()?;
-    let (_, group, started) = pg_worker_core::run::group_unix::parse_stat(&stat)?;
-    if group != pid {
-        return None;
-    }
-    let command = fs::read(dir.join("cmdline")).ok()?;
-    let mut args = command.split(|byte| *byte == 0).skip(1);
-    let bootstrap = args.next() == Some(b"-c")
-        && args.next().is_some_and(|arg| {
-            let marker = b"supervisor.main([\"--supervise\"])";
-            arg.windows(marker.len()).any(|word| word == marker)
-        });
-    (bootstrap && pg_worker_core::run::group_unix::proc_start_time(proc, pid) == Some(started))
-        .then_some((pid, started))
-}
-
-/// Publish the owner identity before launch setup. A cancelled admission never starts.
-pub(crate) fn claim_launch(record: &Path, current: &Value) -> Result<bool, String> {
-    use pg_spawnd::record_file::{read_json, ReadError};
-    use pg_worker_core::run::{lifecycle, record::run_dir};
-    let state = record.ancestors().nth(3).ok_or("missing run state")?;
-    let id = current["run_id"].as_str().ok_or("missing run id")?;
-    let expected = run_dir(state, id)
-        .map_err(|error| error.to_string())?
-        .join("record.json");
-    if record != expected {
-        return Err("native launch record path differs from its run id".into());
-    }
-    let _guard = lockfile::lock_with_retry(
-        &record.with_extension("json.lock"),
-        std::time::Duration::from_secs(5),
-        &mut rand::rng(),
-    )
-    .map_err(|error| error.to_string())?;
-    match read_json(record) {
-        Ok(saved) if saved["run_id"] != id => {
-            Err("native launch record belongs to another run".into())
-        }
-        Ok(saved) if saved["status"] == "cancelled" => Ok(false),
-        Ok(_) | Err(ReadError::Missing) => {
-            lifecycle::publish(state, record, current).map_err(|error| error.to_string())?;
-            Ok(true)
-        }
-        Err(ReadError::Invalid) => Err("native launch record is unreadable".into()),
-    }
-}
-
 /// Read the cooperative stop marker without keeping the writer mutation lock while waiting.
 pub(crate) fn check_stop(record: &Path) -> Result<(), String> {
     if marker(record)?.exists() {
@@ -262,15 +206,25 @@ fn proof(record: &Path, run: &Value, landed: &str) -> Result<Value, String> {
     )
 }
 
-/// Reuse only a stop receipt for the merge being reconciled.
+/// Confirm containment in this landing and wait for the owner to reach a stop boundary.
 fn stop(record: &Path, landed: &str) -> Result<Value, String> {
-    let _guard = lock(record)?.ok_or("writer has an active worktree operation")?;
-    let path = marker(record)?;
-    if path.is_file() {
-        let saved = read(&path)?;
-        if saved["status"] == "stopped" && saved["landed"] == landed {
-            return Ok(saved);
+    let mut receipt = {
+        let _guard = lock(record)?.ok_or("writer has an active worktree operation")?;
+        let path = marker(record)?;
+        let saved = path.is_file().then(|| read(&path)).transpose()?;
+        match saved {
+            Some(saved) if saved["status"] == "stopped" && saved["landed"] == landed => saved,
+            _ => {
+                let receipt = proof(record, &read(record)?, landed)?;
+                atomic_write_private(&path, receipt.to_string().as_bytes())
+                    .map_err(|_| "cannot preserve writer stop receipt")?;
+                receipt
+            }
         }
+    };
+    let quiescent = supervisor_lock(record)?;
+    if quiescent.is_none() || surviving_writer_processes(&read(record)?) {
+        receipt["status"] = json!("stopping");
     }
     Ok(receipt)
 }
@@ -297,6 +251,9 @@ pub(crate) fn stop_cli(args: Vec<String>) -> Result<(), String> {
 pub(crate) fn take_resume(record: &Path) -> Result<Value, String> {
     let _guard = lock(record)?.ok_or("writer still has an active worktree operation")?;
     let run = read(record)?;
+    if surviving_writer_processes(&run) {
+        return Err("writer supervisor has not finished stopping".into());
+    }
     let path = marker(record)?;
     if run["landing_resume"] == true && !path.exists() {
         return Ok(run);
@@ -327,6 +284,20 @@ pub(crate) fn take_resume(record: &Path) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A terminal record with a surviving process keeps its landing receipt pending.
+    #[test]
+    fn writer_stop_keeps_a_recorded_survivor_pending() {
+        let directory = tempfile::tempdir().unwrap();
+        let record = directory.path().join("record.json");
+        let landed = "a".repeat(40);
+        let receipt = json!({"status":"stopped","landed":landed});
+        fs::write(&record, json!({"survivors":[42]}).to_string()).unwrap();
+        fs::write(marker(&record).unwrap(), receipt.to_string()).unwrap();
+        assert_eq!(stop(&record, &landed).unwrap()["status"], "stopping");
+        fs::write(&record, "{}").unwrap();
+        assert_eq!(stop(&record, &landed).unwrap(), receipt);
+    }
 
     /// A stop receipt issued for one merge cannot release cleanup for another merge.
     #[test]

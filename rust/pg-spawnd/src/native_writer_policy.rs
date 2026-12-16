@@ -283,15 +283,3 @@ fn orchestration_only_host_cannot_place_native_writers() {
     assert_eq!(decision(&request, "limit").unwrap(), 0);
     assert_eq!(decision(&request, "capacity").unwrap()[1], 0);
 }
-
-/// Controller flags take priority over both general and repository-specific place limits.
-#[cfg(test)]
-#[test]
-fn orchestration_only_host_cannot_place_native_writers() {
-    let request = json!({
-        "profile":{"orchestration_only":true,"project_writer_places":{"demo":4}},
-        "card":{"item_keys":["demo:ITEM"]}, "places":8
-    });
-    assert_eq!(decision(&request, "limit").unwrap(), 0);
-    assert_eq!(decision(&request, "capacity").unwrap()[1], 0);
-}

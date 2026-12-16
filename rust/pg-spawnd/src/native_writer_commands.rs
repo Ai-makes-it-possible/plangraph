@@ -117,6 +117,7 @@ impl Host {
         })
     }
 
+    /// Resolve and validate the saved writer launch configuration.
     pub(super) fn configure(&mut self, request: &Value) -> Result<(), String> {
         crate::card_sandbox::refuse(&request["card"])?;
         super::check_push_ref(&request["card"])?;
@@ -131,6 +132,7 @@ impl Host {
         if request["card"]["lane_admitted"] == true {
             crate::launch_admission::show_assigned(&mut self.brief, &request["card"]["item_keys"]);
         }
+        self.validate_outputs(&request["card"])?;
         if let Some(files) = request["card"]["files"].as_array() {
             let paths = files.iter().filter_map(Value::as_str).collect::<Vec<_>>();
             let required =

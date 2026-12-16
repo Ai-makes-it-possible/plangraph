@@ -73,10 +73,17 @@ submissions from the same state serialize overlapping scopes through the
 launch acknowledgement. An orchestration-only host has zero writer places,
 including when its profile sets a per-project limit.
 
+The native supervisor holds a lock for the canonical checkout through the
+pipeline. A second run on the same checkout receives `writer_clone_busy`
+even when its run record has a different ID. A cooperative stop reports
+`stopping` while the supervisor or a recorded survivor is still live.
+
 On Linux, the native supervisor publishes its PID and start token before
 checking the workspace. A launch already marked cancelled stays cancelled.
 The CLI's dedicated bootstrap supplies its identity until the native supervisor
 starts. Cancellation uses the owning host's record and process-tree verification.
+Use `plangraph_agent_cancel` with the exact `run_id` to stop an individual writer.
+The returned run record distinguishes `stopping` from `stopped` or `cancelled`.
 
 A lock per ledger covers admission through run-record creation. Overlapping
 admission refuses with `round_admission_busy`, and an unfinished writer on the

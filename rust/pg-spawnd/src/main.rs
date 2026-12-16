@@ -42,6 +42,10 @@ mod launch_admission;
 mod leg_ref;
 mod lifecycle_cli;
 mod manage_key_alert;
+#[cfg(target_os = "linux")]
+mod mcp_helpers;
+#[cfg(target_os = "linux")]
+mod mcp_owned;
 mod mcp_receipts;
 mod memory_legs;
 #[cfg(all(test, unix))]
@@ -132,6 +136,16 @@ use pg_worker_core::host_probe::probe;
 
 /// Dispatch local commands before starting the spawner transport.
 fn main() {
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("mcp-owned")) {
+        match mcp_owned::run(&std::env::args().skip(2).collect::<Vec<_>>()) {
+            Ok(code) => std::process::exit(code),
+            Err(error) => {
+                eprintln!("pg-spawnd mcp-owned: {error}");
+                std::process::exit(2);
+            }
+        }
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("genconfig")) {
         std::process::exit(pg_worker_core::host_projection_cli::run(
             std::env::args_os().skip(2),

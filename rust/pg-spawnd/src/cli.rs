@@ -6,10 +6,10 @@ use std::io::Write;
 
 #[cfg(target_os = "linux")]
 pub(crate) const USAGE: &str =
-    "Usage: pg-spawnd <probe|place|ps|serve|shim|steps|check|batch-steps|head-gate|host|health|agents-view|ledger-report|writer|seat|review-parts|check-manage-key|check-install|resume|resume-local|writer-stop|writer-resume|steer-local|session|hand-run|settings-web> [args]";
+    "Usage: pg-spawnd <probe|place|ps|serve|shim|steps|check|batch-steps|head-gate|host|health|agents-view|ledger-report|writer|seat|review-parts|check-manage-key|check-install|resume|resume-local|writer-stop|writer-resume|writer-recover|steer-local|session|hand-run|settings-web> [args]";
 #[cfg(not(target_os = "linux"))]
 pub(crate) const USAGE: &str =
-    "Usage: pg-spawnd <probe|place|ps|serve|shim|steps|check|head-gate|host|health|agents-view|ledger-report|writer|seat|review-parts|check-manage-key|check-install|worker-liveness|worker-maintenance|resume|writer-stop|writer-resume|steer-local|settings-web> [args]";
+    "Usage: pg-spawnd <probe|place|ps|serve|shim|steps|check|head-gate|host|health|agents-view|ledger-report|writer|seat|review-parts|check-manage-key|check-install|worker-liveness|worker-maintenance|resume|writer-stop|writer-resume|writer-recover|steer-local|settings-web> [args]";
 
 /// `--help`/`-h` print usage and exit 0 only as the CLI's first argument or a
 /// verb's first argument; anywhere else they are unknown flags and fail. As a
@@ -123,6 +123,9 @@ pub(crate) fn execute(
     if first.as_deref() == Some("--child-writer-paths") {
         return crate::native_writer_sandbox::probe_write_paths(args.as_slice());
     }
+    if first.as_deref() == Some("--child-check-writes") {
+        return crate::native_writer_host::preflight::child_check_writes(args.as_slice());
+    }
     if first.as_deref() == Some("native-tools") {
         let check_sandbox = match args.as_slice() {
             [] => false,
@@ -150,6 +153,10 @@ pub(crate) fn execute(
     }
     let verb = first;
     let rest: Vec<String> = args.collect();
+    #[cfg(target_os = "linux")]
+    if verb.as_deref() == Some("mcp-helper-sweep") {
+        return crate::mcp_helpers::execute(&rest, out);
+    }
     if verb.as_deref() == Some("ps") {
         return crate::records_ps::execute(&rest, out);
     }

@@ -137,7 +137,10 @@ finally:
     with psycopg.connect(os.environ['PG_DSN'], autocommit=True) as cleanup:
         cleanup.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
 "#;
-    let output = keeper_postgres::command()
+    let Some(mut python) = keeper_postgres::command() else {
+        return;
+    };
+    let output = python
         .arg(fixture)
         .arg(temp.path().join("keeper.db"))
         .arg(serde_json::to_string(&rows).unwrap())

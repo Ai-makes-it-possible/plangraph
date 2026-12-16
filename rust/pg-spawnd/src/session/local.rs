@@ -13,7 +13,7 @@ use std::{
     borrow::Cow,
     io::{self, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 /// Admit and launch a Claude session on this host.
@@ -186,6 +186,8 @@ pub(super) fn local(
     }
     let mcp_arg = mcp.to_string_lossy();
     let settings_arg = settings.path.to_string_lossy();
+    #[cfg(target_os = "linux")]
+    let mcp_index = argv.len() + 2;
     argv.extend([
         "--strict-mcp-config",
         "--mcp-config",
@@ -282,12 +284,39 @@ pub(super) fn local(
     let mut lifecycle =
         external_run::register(&spawner_state, args, admission, &name, host, &admitted)?;
     drop(reservation);
+    #[cfg(target_os = "linux")]
+    let owned_mcp = match super::mcp_config::prepare(&mcp, lifecycle.path()) {
+        Ok(config) => config,
+        Err(error) => {
+            lifecycle.finish("failed", 2, Some("mcp_scope_config"))?;
+            log("failed", Some(&name));
+            eprintln!("fleet-launch: cannot prepare owned MCP configuration: {error}");
+            return Ok(2);
+        }
+    };
+    #[cfg(target_os = "linux")]
+    let scoped_arg = owned_mcp.as_ref().map(|path| path.to_string_lossy());
+    #[cfg(target_os = "linux")]
+    if let Some(arg) = &scoped_arg {
+        argv[mcp_index] = arg;
+    }
     let launched_ms = storage::epoch_millis();
     if let Some(pin) = &pin {
         pin.revalidate()?;
     }
-    let output = Command::new(argv[0])
-        .args(&argv[1..])
+    #[cfg(target_os = "linux")]
+    let mut command = {
+        let managed =
+            pg_worker_core::run::group_unix::scope_available(super::process::SHARED_SLICE);
+        super::process::background_command(argv[0], &argv[1..], managed)
+    };
+    #[cfg(not(target_os = "linux"))]
+    let mut command = {
+        let mut command = std::process::Command::new(argv[0]);
+        command.args(&argv[1..]);
+        command
+    };
+    let output = command
         .stdin(Stdio::inherit())
         .current_dir(&args.cwd)
         .envs(target_env)

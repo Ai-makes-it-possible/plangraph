@@ -40,7 +40,8 @@ Before a new Codex session, the target checks the client version and the
 unattended approval policy, then checks that a shell can run and Git can read
 the worktree HEAD inside the writer sandbox. Each probe has a 30-second bound.
 Native writer preflight also creates disposable files in both Git directories,
-the leased Cargo target and the sandbox's temporary directory. A failed write
+the Git object store, the leased Cargo target, the sandbox's temporary directory
+and any run-local uv directories. A failed write
 names the directory role in a `preflight_write` refusal before a model turn starts.
 The native supervisor checks the selected client's Codex home for interactive
 approval settings before it starts preflight.
@@ -181,7 +182,11 @@ REQUEST_CHANGES resumes the same session with a pointer to a private receipt in 
 It preserves the original brief byte for byte before the follow-up instructions and review text.
 An Items, Item map or Work items section at either of the first two heading levels needs an assigned key
 outside fenced code blocks and block quotes, unless `Scope: review-only` appears before the section.
-Later rounds review the delta from the previous head when it is an ancestor. If that delta would
+Later rounds review the delta from the previous head when it is an ancestor.
+A review with no new commits fails with `NO-NEW-COMMITS` before route selection.
+The fix receipt stays in progress while the writer has turns left to commit its fixes
+and fails with `NO-PROGRESS` if that budget ends without a new commit.
+If the delta would
 omit a previously accepted head recorded after final gates, the worker uses the
 full destination-based range unless the destination already contains that head.
 On a moved base, the worker compares the prior reviewed patch series with the
@@ -230,6 +235,24 @@ An empty route records `review_status: deferred_to_batch_seat` and the per-leg
 `review_causes`. With passing checks on the exact head, the worker records a
 `writer_checks_only` acceptance and uses the normal lane push gates. Once a
 seat is admitted, normal verdict retries apply.
+
+A writer turn that leaves staged or unstaged tracked edits fails with
+`uncommitted_edits` before review or slice registration. The failed run
+retains its checkout and records a private binary patch, index patch and diffstat.
+Run `pg-spawnd writer-recover RECORD` on the owning host to commit the saved edits
+with the run's plan items and writer trailer. The command verifies the saved
+head and both patches before invoking Git. After clearing edits you intend to
+discard, record the discard with `pg-spawnd writer-recover RECORD --discarded`.
+Reap, disk hygiene, launch replay and resume preserve pending recovery.
+A crashed turn retains its exit code and records the original error alongside
+the recovery receipt.
+
+Native briefs can declare `STATUS_FILE`, `SLICES_FILE` and `OUTPUT_DIR`.
+The worker validates those paths against the run's writable roots before launch.
+Every turn receives `PLANGRAPH_OUTPUT_DIR`, which defaults to the run's `output`
+directory. The terminal record names the retained copy in `output_export` when
+files were written. A failed export records the error and keeps the source files.
+
 The card's `review_dir` selects a target-host directory; the default is
 `<worktree>/reviews`. The run record stores `writer_status_path` and
 `writer_slices_path`. A card can set either path explicitly using an absolute
@@ -288,11 +311,24 @@ startup marks the host unready.
 Fast-check pytest steps pass the checkout's Rust toolchain pin to Cargo
 subprocesses, including those started in temporary repositories.
 
+Local native fast checks have a 20-minute wall-clock budget. On Linux the
+supervisor stops the process group before returning the check result.
+On Windows a failure to prepare run-local uv cache or managed-Python directories
+reports `preflight_uv` before prompt submission.
+On Linux a native turn that still has live process group members after
+termination fails with `kill_incomplete` and records their PIDs.
+
 Run the live write-boundary and Git fixtures on a candidate host:
 
 ```sh
 cargo test -p pg-spawnd --manifest-path rust/Cargo.toml --bin pg-spawnd native_writer_sandbox::tests -- --ignored
 ```
+
+On Windows, run the ignored `native_writer_preflight` integration target for
+the Git and Cargo write probe. The ignored
+`windows_codex_sandbox_reads_writer_uv_paths` and
+`windows_codex_sandbox_commits_in_writer_clone` tests in the `pg-spawnd`
+binary target exercise uv paths and a commit in a writer clone.
 
 Run records retain host, pushed base ref and resolved SHA, worktree, session ID,
 final head, resume count, fast-check result, every review round, the last review

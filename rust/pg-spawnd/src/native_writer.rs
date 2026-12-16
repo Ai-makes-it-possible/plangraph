@@ -38,9 +38,13 @@ pub(super) mod stage;
 mod timing;
 #[path = "native_writer_wait.rs"]
 pub(crate) mod wait;
+#[cfg(test)]
+pub(super) use timing::complete_fix_round;
 use timing::resume_review_fix;
+#[cfg(target_os = "linux")]
+pub(super) use timing::settle_fix_progress;
 pub(crate) use timing::writer_slice_keys;
-pub(super) use timing::{begin_fix_round, complete_fix_round, verify_round_head};
+pub(super) use timing::{begin_fix_round, verify_round_head};
 #[cfg(target_os = "linux")]
 pub(crate) use timing::{execute_turn as batch_turn, fix_prompt};
 /// Drive the whole batch through review, affected checks and publication in one session.
@@ -349,6 +353,23 @@ fn finish(
         record["error"] = json!(reason);
         reason = Some(timeout.into());
     } else if let Ok(head) = driver.head() {
+        match preserve_dirty_terminal(driver, &mut record, &head) {
+            Ok(true) => {
+                if let Some(previous) = reason.replace("uncommitted_edits".into()) {
+                    if previous != "uncommitted_edits" {
+                        record["terminal_error"] = json!(previous);
+                    }
+                }
+                if exit == 0 {
+                    exit = 7;
+                }
+            }
+            Err(failure) if exit == 0 => {
+                exit = 7;
+                reason = Some(failure);
+            }
+            _ => {}
+        }
         if exit == 0 && record["final_head"] != head {
             exit = 7;
             reason = Some("HEAD changed after review".into());
@@ -362,7 +383,9 @@ fn finish(
                 reason.as_deref().unwrap_or_default()
             );
         }
-        collect_terminal_head(driver, &mut record, &head);
+        if reason.as_deref() != Some("uncommitted_edits") {
+            collect_terminal_head(driver, &mut record, &head);
+        }
     }
     record["exit_code"] = json!(exit);
     record["status"] = json!(if reason.as_deref() == Some(STOPPED) {
@@ -568,6 +591,8 @@ fn lifecycle(
                     {
                         return Err((6, format!("{error}; {refusal}")));
                     }
+                } else if let Err((_, refusal)) = timing::require_committed_worktree(driver) {
+                    return Err((6, format!("{error}; {refusal}")));
                 }
                 record["last_writer_failure"] = json!(error);
                 driver.save(record).map_err(|e| (9, e))?;
@@ -807,6 +832,7 @@ fn review_round(
             }
             Ok(review) => last = crate::native_review_verdict::weak_diagnostic(&review),
             Err(error) if error == STOPPED => return Err((10, error)),
+            Err(error) if error.starts_with("NO-NEW-COMMITS:") => return Err((7, error)),
             Err(error) => last = error,
         }
         if crate::native_review_verdict::seat_refusal(&last) {

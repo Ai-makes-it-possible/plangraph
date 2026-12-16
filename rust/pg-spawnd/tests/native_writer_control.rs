@@ -57,8 +57,15 @@ fn native_cancel_waits_for_the_recorded_process_tree() {
     };
 
     let state = TempDir::new();
+    let mut other_run = ChildGuard {
+        child: Command::new("sleep")
+            .arg("600")
+            .process_group(0)
+            .spawn()
+            .unwrap(),
+    };
     let child = Command::new("sh")
-        .args(["-c", "sleep 600 & printf '%s\\n' \"$!\"; wait"])
+        .args(["-c", "setsid sleep 600 & printf '%s\\n' \"$!\"; wait"])
         .process_group(0)
         .stdout(Stdio::piped())
         .spawn()
@@ -72,6 +79,7 @@ fn native_cancel_waits_for_the_recorded_process_tree() {
     let pid = writer.child.id();
     let proc = Path::new("/proc");
     let proc_start = pg_worker_core::run::group_unix::proc_start_time;
+    let descendant_start = proc_start(proc, descendant).unwrap();
     let id = "run-canceltree";
     let record = json!({"run_id":id,"run_kind":"native-codex",
         "role":"implement","status":"running","pid":pid,"pid_start":proc_start(proc, pid),
@@ -97,14 +105,19 @@ fn native_cancel_waits_for_the_recorded_process_tree() {
                 .map(|(_, tail)| tail.trim_start().starts_with('Z'))
         })
         .unwrap_or(true);
-    if !writer_gone || !descendant_gone {
+    if !writer_gone {
         // SAFETY: the fixture exclusively owns this process group.
         unsafe { libc::killpg(pid as i32, libc::SIGKILL) };
+    }
+    if !descendant_gone && proc_start(proc, descendant) == Some(descendant_start) {
+        // SAFETY: the start token still identifies the fixture's escaped child.
+        unsafe { libc::kill(descendant as i32, libc::SIGKILL) };
     }
     let stopped: Value = serde_json::from_slice(&output.stdout)
         .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&output.stderr)));
     assert_eq!(stopped["status"], "cancelled", "{stopped}");
     assert!(writer_gone && descendant_gone, "{stopped}");
+    assert!(other_run.child.try_wait().unwrap().is_none());
 }
 
 /// Refuse a second submission before invoking the placement adapter.

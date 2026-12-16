@@ -106,6 +106,7 @@ mod shared_target;
 pub mod sweep_facts;
 mod sweep_runs;
 pub use sweep_runs::finished as run_finished;
+pub use sweep_runs::pending_recovery as pending_writer_recovery;
 #[cfg(windows)]
 mod disk_runtime_windows;
 pub mod unit_refs;
@@ -136,6 +137,8 @@ pub mod shadow_follow;
 pub mod shadow_seed;
 pub mod slots;
 pub mod stall;
+pub mod test_postgres;
+pub mod test_process;
 pub mod turn_budget;
 pub mod watch;
 pub mod windows_ci_commands;

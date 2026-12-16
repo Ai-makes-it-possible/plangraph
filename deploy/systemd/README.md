@@ -242,6 +242,27 @@ Declare every command hook's destination in the manifest for all roles.
 Use a literal executable path or the `sh -c '…; exec "$1" MODE' _ "$HOME/…"`
 form in the settings so host sync can resolve the path without executing the hook.
 
+On Linux, host sync also invokes `pg-spawnd mcp-helper-sweep`. It publishes
+`mcp-helper-health.json` in the spawner state directory. Native writer readiness
+includes this observation. The sweep counts matching helpers and their RSS.
+It signals a helper when its inherited owner record proves the run ended and
+its original leader has exited.
+
+Fleet launches copy the selected MCP configuration into the private run
+directory when it contains a stdio server. Each stdio server runs in its own
+scope or process group. Closing the transport, exiting the server or ending
+the Fleet run stops the group. The wrapper records its PID and start time so
+the host sweep can verify ownership while the shared Fleet daemon is running.
+Untagged helpers count toward the alarm. Configure exact command tokens with
+`PG_MCP_HELPER_PATTERNS`, a comma-separated list. `PG_MCP_HELPER_LIMIT` and
+`PG_MCP_HELPER_RSS_LIMIT_MIB` default to 128 processes and 8192 MiB total RSS.
+
+The same timer sweeps test workers and test Keeper daemons separately.
+`PG_TEST_PROCESS_PATTERNS` overrides its comma-separated command tokens.
+`test-process-health.json` records the PID, age and working directory of each
+process it signals. The sweep reads standalone affected-test runner receipts
+and verifies the runner's PID and start time before signalling children when
+the runner died before recording its exit.
 
 After fast-forwarding the main checkout, run `host-sync --install-release REPO`
 with the host's shared `CARGO_TARGET_DIR` in the environment. If activation

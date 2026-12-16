@@ -302,6 +302,7 @@ rust/plangraph-cli/src/review_pack.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/test_vacuity.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/tests/connected_review.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/review.rs -> docs/REVIEW-METHOD.md
+rust/plangraph-cli/src/review_args.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/review_git.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/base_fresh.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/tests/review_cmd_paths.rs -> docs/REVIEW-METHOD.md
@@ -425,3 +426,19 @@ rust/pg-spawnd/src/native_writer_cargo_tests.rs -> docs/host-tools.md
 rust/plangraph-cli/tests/host_sync_env/profile.rs -> docs/host-tools.md
 rust/plangraph-cli/src/port_commands.rs -> docs/ci-gate.md
 rust/worker-core/tests/work_disks/** -> docs/host-tools.md
+rust/plangraph-cli/src/affected_test_run.rs -> docs/TESTING.md
+rust/plangraph-cli/src/affected_test_run/** -> docs/TESTING.md
+rust/worker-core/src/test_postgres.rs -> docs/TESTING.md
+rust/worker-core/src/test_process.rs -> docs/TESTING.md
+rust/pg-spawnd/src/native_writer_review_progress_tests.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/native_writer_recovery.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/native_writer_host_ledger.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/native_writer_recovery_tests.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/native_writer_outputs.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/native_writer_preflight*.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/tests/native_writer_preflight.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/mcp_helpers*.rs -> deploy/systemd/README.md
+rust/pg-spawnd/src/mcp_owned.rs -> deploy/systemd/README.md
+rust/pg-spawnd/src/session/mcp_config.rs -> deploy/systemd/README.md
+rust/pg-spawnd/src/runs_output_tests.rs -> docs/SPAWNER.md
+rust/pg-spawnd/src/writer_control_pipeline.rs -> docs/native-writer-progress-admission.md

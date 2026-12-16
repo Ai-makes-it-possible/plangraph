@@ -265,7 +265,7 @@ another live claim outside the batch is released by its own epoch and skipped as
 (both may yield; the next tick retries). A failed launch releases only its own batch's claims.
 The card of a batch lists every key as `item_keys` and the union of the files. Its
 `PLANGRAPH-BATCH-INPUT-V1` brief gives the batch-writer one `Plan-Item` trailer per key.
-Each live launch reserves its own status file in the review directory. The batch brief's
+Each live launch reserves a dedicated review directory containing `status.txt`. The batch brief's
 `STATUS_FILE` and the recorded `writer_status_path` name that same file, so review briefs read
 only the DONE lines of their own run.
 

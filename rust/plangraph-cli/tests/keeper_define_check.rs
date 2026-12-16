@@ -182,7 +182,9 @@ fn preview_batch(
 /// Exercise both clients against the Keeper's real validators and disposable storage.
 #[test]
 fn define_check_reports_batch_errors_without_creating_items_or_events() {
-    let mut command = keeper_postgres::command();
+    let Some(mut command) = keeper_postgres::command() else {
+        return;
+    };
     assert!(test_python::use_cargo_binary(&mut command, "plangraph"));
     let output = command
         .args([CASE, env!("CARGO_BIN_EXE_plangraph")])

@@ -334,7 +334,8 @@ preserves cancellation recorded before the supervisor starts.
 Settlement reuses a cooperative writer-stop receipt for the merge SHA named
 in the receipt. When resuming against a different merge, the owner-local
 agent checks containment and the writer's current head before recording a
-new receipt.
+new receipt. A writer with an active supervisor or surviving processes
+reports `stopping` until the owner reaches a quiescent boundary.
 
 ## A red train
 

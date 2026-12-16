@@ -1,22 +1,13 @@
 //! Isolated PostgreSQL fixture and coverage receipt for selected Keeper tests.
-use super::{executable, process, Runner, Streams, POSTGRES_ENV};
+use super::{process, Runner, Streams};
+pub(super) use pg_worker_core::test_postgres::sanitize;
+use pg_worker_core::test_postgres::{authorized_dsn, tools, Fixture, PSYCOPG_PROBE};
 use std::{
-    env, fs, io,
-    path::{Path, PathBuf},
+    io,
+    path::Path,
     process::Command,
     time::{Duration, Instant},
 };
-
-pub(super) fn sanitize(command: &mut Command) {
-    for (key, _) in env::vars_os() {
-        let key = key.to_string_lossy();
-        if POSTGRES_ENV.contains(&key.as_ref())
-            || (key.starts_with("PG") && !key.starts_with("PG_"))
-        {
-            command.env_remove(key.as_ref());
-        }
-    }
-}
 
 pub(super) fn execute(runner: &mut Runner<'_>, files: &[String]) -> Option<i32> {
     let head = clean_head(&runner.request.root);
@@ -49,9 +40,7 @@ pub(super) fn execute(runner: &mut Runner<'_>, files: &[String]) -> Option<i32> 
 }
 
 fn database(runner: &mut Runner<'_>, files: &[String]) -> io::Result<Option<i32>> {
-    let authorized = env::var("PLANGRAPH_TEST_PG_DSN")
-        .ok()
-        .filter(|value| !value.is_empty());
+    let authorized = authorized_dsn();
     let tools = if authorized.is_none() && cfg!(unix) {
         tools(&runner.path)
     } else {
@@ -68,10 +57,7 @@ fn database(runner: &mut Runner<'_>, files: &[String]) -> io::Result<Option<i32>
     }
     let mut probe = runner.python();
     sanitize(&mut probe);
-    probe.args([
-        "-c",
-        "import psycopg; from psycopg.conninfo import conninfo_to_dict",
-    ]);
+    probe.args(["-c", PSYCOPG_PROBE]);
     if !runner.capture(&probe)?.status.success() {
         let status = if authorized.is_some() {
             "FAIL"
@@ -85,11 +71,11 @@ fn database(runner: &mut Runner<'_>, files: &[String]) -> io::Result<Option<i32>
         return Ok(authorized.map(|_| 1));
     }
     let fixture = tools
-        .map(|directory| Fixture::start(runner, &directory))
+        .map(|directory| Fixture::start(&directory, runner.deadline, |tool| runner.command(tool)))
         .transpose()?;
     let dsn = authorized
         .as_deref()
-        .or_else(|| fixture.as_ref().map(|db| db.dsn.as_str()))
+        .or_else(|| fixture.as_ref().map(Fixture::dsn))
         .expect("authorized database or disposable fixture");
     let mut reference = runner.python();
     sanitize(&mut reference);
@@ -153,120 +139,4 @@ fn clean_head(root: &Path) -> String {
         }
     }
     "workspace".into()
-}
-
-fn tools(path: &std::ffi::OsStr) -> Option<PathBuf> {
-    let mut candidates: Vec<_> = env::var_os("PG_BIN")
-        .into_iter()
-        .map(PathBuf::from)
-        .chain(env::split_paths(path))
-        .collect();
-    for base in [
-        "/usr/lib/postgresql",
-        "/usr/local/pgsql",
-        "/opt/homebrew/opt/postgresql@16",
-    ] {
-        candidates.push(Path::new(base).join("bin"));
-        let mut installed: Vec<_> = fs::read_dir(base)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|entry| entry.path().join("bin"))
-            .collect();
-        installed.sort_unstable_by(|a, b| b.cmp(a));
-        candidates.extend(installed);
-    }
-    candidates.into_iter().find(|directory| {
-        ["initdb", "postgres", "pg_isready", "createdb"]
-            .iter()
-            .all(|tool| executable(&directory.join(tool)))
-    })
-}
-
-struct Fixture {
-    child: process::Child,
-    _root: tempfile::TempDir,
-    dsn: String,
-}
-
-impl Fixture {
-    fn start(runner: &Runner<'_>, tools: &Path) -> io::Result<Self> {
-        let root = tempfile::Builder::new().prefix("pgkeeper-").tempdir()?;
-        let data = root.path().join("data");
-        let tool = |name| {
-            let mut command = runner.command(tools.join(name));
-            sanitize(&mut command);
-            command
-        };
-        let complete = |command: &Command| {
-            let output = process::execute(
-                command,
-                runner
-                    .deadline
-                    .min(Instant::now() + Duration::from_secs(60)),
-                Streams::Capture,
-            )?;
-            if !output.status.success() {
-                return Err(io::Error::other("PostgreSQL fixture tool failed"));
-            }
-            Ok(())
-        };
-        complete(
-            tool("initdb")
-                .arg("-D")
-                .arg(&data)
-                .args(["-U", "postgres", "--auth=trust"]),
-        )?;
-        let mut child = process::start(
-            tool("postgres")
-                .arg("-D")
-                .arg(&data)
-                .args(["-c", "listen_addresses=", "-k"])
-                .arg(root.path()),
-            Streams::Capture,
-        )?;
-        let ready_by = runner
-            .deadline
-            .min(Instant::now() + Duration::from_secs(60));
-        loop {
-            process::checkpoint(ready_by)?;
-            if child.exited()? {
-                return Err(io::Error::other("PostgreSQL fixture exited before startup"));
-            }
-            let result = process::execute(
-                tool("pg_isready")
-                    .arg("-h")
-                    .arg(root.path())
-                    .args(["-U", "postgres"]),
-                ready_by.min(Instant::now() + Duration::from_secs(5)),
-                Streams::Capture,
-            )?;
-            if result.status.success() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        complete(
-            tool("createdb")
-                .arg("-h")
-                .arg(root.path())
-                .args(["-U", "postgres", "keeper"]),
-        )?;
-        let host: String = root
-            .path()
-            .as_os_str()
-            .as_encoded_bytes()
-            .iter()
-            .map(|byte| format!("%{byte:02X}"))
-            .collect();
-        Ok(Self {
-            child,
-            _root: root,
-            dsn: format!("postgresql://postgres@/keeper?host={host}"),
-        })
-    }
-
-    fn finish(mut self) -> io::Result<()> {
-        self.child.stop().map(|_| ())
-    }
 }

@@ -7,6 +7,8 @@ mod identity;
 #[cfg(test)]
 mod lane_tests;
 mod local;
+#[cfg(target_os = "linux")]
+mod mcp_config;
 mod paths;
 mod placement;
 mod policy;

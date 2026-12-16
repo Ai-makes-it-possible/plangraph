@@ -252,27 +252,31 @@ impl<T: Transport> Launch for Adapters<'_, T> {
         let end = deadlines().map(|d| release_until(d.hard, Instant::now(), pending));
         release_before(&self.keeper, key, epoch, end)
     }
-    /// Create the status file with `create_new`, so no two launches (of any feeder host on this
-    /// filesystem) ever hold the same file; a taken name gets a numeric suffix.
+    /// Reserve a review directory and its status file exclusively for one launch.
     fn allocate_status(&mut self, wanted: &str) -> Result<String, String> {
         let path = Path::new(wanted);
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir).map_err(|_| "cannot create review directory")?;
-        }
-        let stem = wanted.strip_suffix(".txt").unwrap_or(wanted);
+        let directory = path.parent().ok_or("status directory missing")?;
+        let parent = directory.parent().ok_or("review directory missing")?;
+        let name = path.file_name().ok_or("status filename missing")?;
+        fs::create_dir_all(parent).map_err(|_| "cannot create review directory")?;
         for n in 0..64 {
-            let candidate = if n == 0 {
-                wanted.to_owned()
+            let attempt = if n == 0 {
+                directory.to_path_buf()
             } else {
-                format!("{stem}-{n}.txt")
+                PathBuf::from(format!("{}-{n}", directory.display()))
             };
+            match fs::create_dir(&attempt) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(_) => return Err("cannot create review directory".into()),
+            }
+            let candidate = attempt.join(name);
             match OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&candidate)
             {
-                Ok(_) => return Ok(candidate),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Ok(_) => return Ok(candidate.to_string_lossy().into_owned()),
                 Err(_) => return Err("cannot create status file".into()),
             }
         }
@@ -519,7 +523,7 @@ mod tests {
     #[test]
     fn status_files_are_reserved_exclusively() {
         let dir = tempfile::tempdir().unwrap();
-        let wanted = dir.path().join("reviews/status-a-1-e1.txt");
+        let wanted = dir.path().join("reviews/status-a-1-e1/status.txt");
         let wanted = wanted.to_str().unwrap();
         let mut a = Adapters {
             keeper: Fake(RefCell::new(vec![])),
@@ -531,7 +535,7 @@ mod tests {
         let first = a.allocate_status(wanted).unwrap();
         let second = a.allocate_status(wanted).unwrap();
         assert_eq!(first, wanted);
-        assert_eq!(second, wanted.replace("-e1.txt", "-e1-1.txt"));
+        assert_eq!(second, wanted.replace("-e1/status.txt", "-e1-1/status.txt"));
         assert!(Path::new(&first).is_file() && Path::new(&second).is_file());
     }
     #[test]

@@ -78,6 +78,12 @@ fn changed_review_fixes_cannot_relaunch_or_publish_after_a_crash() {
         assert_eq!(record["exit_code"], 6, "{record}");
         assert_eq!(record["writer_fix_round"]["status"], "running");
         assert_eq!(record["final_head"], crash_head);
+        if dirty {
+            assert_eq!(record["reason"], "uncommitted_edits");
+            assert!(record["terminal_error"]
+                .as_str()
+                .is_some_and(|error| error.contains("codex killed: SIGKILL")));
+        }
         assert_eq!(driver.calls, [None, Some("same-session".into())]);
         assert_eq!(driver.reviews.len(), 1);
         assert!(driver.pushed.is_empty() && driver.alpha_heads.is_empty());

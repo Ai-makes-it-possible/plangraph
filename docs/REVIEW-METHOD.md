@@ -101,6 +101,8 @@ scope. Stamped scopes are evaluated against current project/phase policy.
 For a follow-up, pass the prior verdict's commit as `--previous-head` to
 `plangraph review`. The command resolves the two revisions and refuses an
 empty commit range with `NO-NEW-COMMITS` before fetching or starting seats.
+The progress check also applies when `--run` supplies the current review head
+from the writer's saved record.
 
 | Category | Condition | Reported as | Reason / code |
 |---|---|---|---|

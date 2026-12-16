@@ -668,6 +668,11 @@ print(json.dumps({'run_id': 'run-rv1', 'status': 'completed', 'host': 'fixture-w
     fs::remove_file(state.join("inline-seat")).unwrap();
     fs::write(state.join("no-review-seat"), "").unwrap();
     let previous = json!({"head":head, "text":"VERDICT: REQUEST_CHANGES"});
+    assert!(host
+        .review(&head, Some(&previous))
+        .unwrap_err()
+        .starts_with("NO-NEW-COMMITS:"));
+    let previous = json!({"head":base, "text":"VERDICT: REQUEST_CHANGES"});
     let deferred = host.review(&head, Some(&previous)).unwrap();
     assert_eq!(deferred["status"], "deferred_to_batch_seat");
     assert_eq!(deferred["causes"][0]["reason"], "limited");

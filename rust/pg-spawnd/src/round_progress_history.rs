@@ -78,8 +78,15 @@ pub(super) fn numbered_rounds(
                         turn[field] = value.clone();
                     }
                 }
-                if index + 1 == native.len() {
-                    for field in ["status", "ended", "survivors"] {
+                if index + 1 == native.len() || turn["status"].is_null() {
+                    for field in [
+                        "status",
+                        "ended",
+                        "survivors",
+                        "reason",
+                        "recovered_head",
+                        "recovery_discarded",
+                    ] {
                         if let Some(value) = run.get(field).filter(|_| turn.get(field).is_none()) {
                             turn[field] = value.clone();
                         }

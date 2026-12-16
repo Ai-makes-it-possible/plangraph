@@ -121,8 +121,8 @@ fn execute_one_turn(
             record["writer_slice_keys"] = json!(owned);
         }
         driver.save(record).map_err(|e| (6, e))?;
-        require_committed_worktree(driver)?;
         if result.is_ok() {
+            require_committed_worktree(driver)?;
             let receipt = match driver.define_writer_slices(record, &head) {
                 Ok(Some(report)) => {
                     let mut owned = writer_slice_keys(record);
@@ -336,17 +336,54 @@ pub(super) fn resume_review_fix(
     release_fix_round(driver, record, session)
 }
 
-/// Release the fix receipt after a successful turn leaves a clean output head.
+/// Keep the receipt in flight while the session still has turns to commit the fix.
 pub(super) fn release_fix_round(
     driver: &mut impl Driver,
     record: &mut Value,
     session: &str,
 ) -> Result<(), (i32, String)> {
-    let head = driver.head().map_err(|e| (7, e))?;
-    verify_round_head(driver, record, session, &head)?;
     record["writer_fix_round"]["session_id"] = json!(session);
-    complete_fix_round(record, &head).map_err(|reason| (7, reason))?;
-    driver.save(record).map_err(|e| (6, e))
+    for attempt in 0..=super::NO_COMMIT_RESUMES {
+        let head = driver.head().map_err(|e| (7, e))?;
+        verify_round_head(driver, record, session, &head)?;
+        if settle_fix_progress(driver, record, &head, attempt == super::NO_COMMIT_RESUMES)? {
+            return Ok(());
+        }
+        super::resume(
+            driver,
+            record,
+            session,
+            &format!("No commit yet (HEAD is {head}). Apply the open review findings and commit the fix."),
+        )?;
+    }
+    unreachable!("the last fix turn must complete or report no progress")
+}
+
+/// Settle a clean fix head, leaving the receipt pending when the writer has turns left.
+pub(crate) fn settle_fix_progress(
+    driver: &mut impl Driver,
+    record: &mut Value,
+    head: &str,
+    exhausted: bool,
+) -> Result<bool, (i32, String)> {
+    let reviewed = record["writer_fix_round"]["reviewed_head"]
+        .as_str()
+        .ok_or((7, "fix receipt missing reviewed head".into()))?;
+    if driver
+        .has_commits_beyond(reviewed, head)
+        .map_err(|e| (7, e))?
+    {
+        complete_fix_round(record, head).map_err(|e| (7, e))?;
+        driver.save(record).map_err(|e| (6, e))?;
+        return Ok(true);
+    }
+    if !exhausted {
+        return Ok(false);
+    }
+    let error = format!("NO-PROGRESS: {head} has no new commits since {reviewed}");
+    record["writer_fix_round"]["status"] = json!("failed");
+    driver.save(record).map_err(|e| (6, e))?;
+    Err((7, error))
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@ use std::fs;
 use std::os::unix::process::ExitStatusExt;
 use std::process::{ExitStatus, Output};
 
+/// A denied Git or Cargo path stops the turn before launching the model.
 #[test]
 fn native_preflight_refuses_unwritable_git_or_cargo_before_the_model() {
     let tmp = tempfile::tempdir().unwrap();
@@ -11,6 +12,11 @@ fn native_preflight_refuses_unwritable_git_or_cargo_before_the_model() {
     let run = host.record_path.parent().unwrap();
     fs::create_dir_all(run).unwrap();
     let fake = tmp.path().join("codex");
+    fs::write(
+        tmp.path().join("config.toml"),
+        "approval_policy = \"never\"\n",
+    )
+    .unwrap();
     let mut writer = host.writer_command(&fake, None, run).unwrap();
     writer.env("CODEX_HOME", tmp.path());
     for denied in ["git", "cargo"] {

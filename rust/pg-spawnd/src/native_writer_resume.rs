@@ -106,6 +106,7 @@ fn reopen(
     {
         return Err("resume must run on the native writer's owning host".into());
     }
+    crate::writer_control::require_clear_recovery(&record)?;
     if resume.check(id, &record)?.is_some() {
         acknowledge(output, &record);
         return Ok(record);

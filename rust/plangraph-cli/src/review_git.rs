@@ -96,7 +96,13 @@ pub(super) fn with_review_range(
 ) -> Result<i32, String> {
     let advisory = args.advisory();
     let freshness = (!advisory).then_some(!args.no_fetch);
-    let mut range = resolve_range(&args.repo, &args.base, &args.head, freshness)?;
+    let mut range = resolve_range(
+        &args.repo,
+        &args.base,
+        &args.head,
+        args.previous_head.as_deref(),
+        freshness,
+    )?;
     range.local_seats = advisory || args.writer_checkout;
     if !range.local_seats || checkout_is_current(&range)? {
         return review(&range);
@@ -139,6 +145,7 @@ fn resolve_range(
     repo: &Path,
     base: &str,
     head: &str,
+    previous_head: Option<&str>,
     freshness: Option<bool>,
 ) -> Result<ResolvedRange, String> {
     let top = git_text(repo, &["rev-parse", "--show-toplevel"])?;

@@ -271,7 +271,7 @@ impl StepActions for Actions {
                 native_writer::collect_terminal_head(&mut self.host, &mut self.record, &head);
             }
         }
-        self.record["exit_code"] = json!(if dirty { 7 } else { code });
+        self.record["exit_code"] = json!(if dirty && code == 0 { 7 } else { code });
         self.record["status"] = json!(if code == 0 && !dirty {
             "completed"
         } else {
@@ -446,8 +446,8 @@ impl StepActions for Actions {
         self.host.bind_writer_artifact_paths(&mut self.record);
         native_writer::begin_fix_round(&mut self.record, session, head);
         let (_, fixed) = self.turn(Some(session), &prompt)?;
-        native_writer::complete_fix_round(&mut self.record, &fixed)?;
-        self.host.save(&self.record)?;
+        native_writer::settle_fix_progress(&mut self.host, &mut self.record, &fixed, true)
+            .map_err(|(_, reason)| reason)?;
         Ok(Fix { head: fixed })
     }
 

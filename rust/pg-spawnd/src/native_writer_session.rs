@@ -1,18 +1,13 @@
 //! Codex turn transport and private follow-up briefs on the writer host.
 use super::preflight::{preflight, probe_writes};
 use super::Host;
-
-#[path = "native_writer_session_preflight.rs"]
-mod preflight;
 use pg_worker_core::host_readiness::{bwrap_start_failure, sandbox_unavailable};
 use serde_json::Value;
-#[cfg(test)]
-use std::process::Command;
 use std::{
     fs,
     io::{BufRead, BufReader, Seek, SeekFrom, Write},
     path::Path,
-    process::Stdio,
+    process::{Command, Stdio},
     time::Duration,
 };
 
@@ -139,7 +134,16 @@ pub(super) fn execute_with_disk_guard(
     if super::commands::read_record(&host.record_path)
         .is_ok_and(|record| record["resolved_tools"]["codex"].is_string())
     {
-        preflight::preflight(host, &codex, &command)?;
+        if session.is_none() {
+            preflight(host, &codex, &command)?;
+        } else {
+            probe_writes(
+                host,
+                &codex,
+                &command,
+                &mut pg_worker_core::host_command::capture,
+            )?;
+        }
     }
     command
         .stdout(log.try_clone().map_err(|e| e.to_string())?)
@@ -279,9 +283,22 @@ pub(super) fn execute_with_disk_guard(
     result
 }
 
+/// Keep the Linux leader reserved until its process group has been stopped.
+fn turn_exited(child: &mut std::process::Child) -> Result<bool, String> {
+    #[cfg(target_os = "linux")]
+    {
+        pg_worker_core::run::group_unix::leader_exited(child)
+            .map_err(|error| format!("observe native turn leader: {error}"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    child
+        .try_wait()
+        .map(|status| status.is_some())
+        .map_err(|error| error.to_string())
+}
+
 #[cfg(all(test, unix))]
 mod tests {
-    use super::preflight::preflight;
     use super::*;
     use crate::native_writer_host::sandbox_tests::fixture_host;
     use serde_json::json;
@@ -353,8 +370,9 @@ mod tests {
             assert_eq!(
                 receipt,
                 format!(
-                    "{original}\n\n# Follow-up\n\nfix\nReview directory: {}\n",
-                    host.reviews.display()
+                    "{original}\n\n# Follow-up\n\nfix\nReview directory: {}\nOutput directory: {}\n",
+                    host.reviews.display(),
+                    host.output_directory().display()
                 )
             );
         }

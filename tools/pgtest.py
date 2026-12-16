@@ -170,40 +170,6 @@ def test_environment(root, env, *, timeout=30):
             and not key.upper().startswith("GIT_CONFIG")}
 
 
-@contextmanager
-def affected_pytest():
-    """Allocate a scratch root and a distinct basetemp for each pytest process."""
-    temporary = tempfile.TemporaryDirectory(prefix="pg-affected-")
-    with temporary as scratch:
-        with open(Path(scratch) / ".lease", "xb") as lease:
-            inherited = {}
-            if os.name == "posix":
-                import fcntl
-                fcntl.flock(lease, fcntl.LOCK_EX)
-                # A surviving pytest controller still protects its scratch if the selector dies.
-                inherited["pass_fds"] = (lease.fileno(),)
-            lease.write(b"plangraph-affected-pytest-v1\n")
-            lease.flush()
-            attempts = count()
-
-            def run(command, **kwargs):
-                basetemp = str(Path(scratch) / f"pytest-{next(attempts)}")
-                return subprocess.run([*command[:3], "--basetemp", basetemp, *command[3:]],
-                                      **inherited, **kwargs)
-
-            try:
-                yield scratch, run
-            finally:
-                # Keep the lease held until the scratch files have been removed.
-                if inherited:
-                    temporary.cleanup()
-
-
-POSTGRES_BIN_GLOBS = ("/usr/lib/postgresql/*/bin", "/usr/local/pgsql/bin", "/opt/homebrew/opt/postgresql@16/bin")
-POSTGRES_TEST_DSN = "PLANGRAPH_TEST_PG_DSN"
-KEEPER_POSTGRES_ENV = (POSTGRES_TEST_DSN, "PG_DSN", "PG_KEEPER_BACKEND")
-
-
 def postgres_test_source(path, source=""):
     """Classify the same contract and keeper paths in local and CI entry sets."""
     return json.loads(subprocess.run(["plangraph", "postgres-test-source", os.fspath(path)], input=source, encoding="utf-8", capture_output=True, check=True, timeout=10).stdout)

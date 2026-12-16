@@ -28,7 +28,10 @@ fn keeper_placement_report_offline_contract() {
 fn keeper_placement_report_postgres_contract() {
     let fixture = tempfile::tempdir().unwrap();
     let schema = fixture.path().file_name().unwrap().to_str().unwrap();
-    let output = keeper_postgres::command()
+    let Some(mut python) = keeper_postgres::command() else {
+        return;
+    };
+    let output = python
         .arg(CASES)
         .arg(root())
         .arg(env!("CARGO_BIN_EXE_pg-placement-rules"))

@@ -371,14 +371,16 @@ print(json.dumps([outcome, calls]))
 }
 
 fn keeper_fixture(fixture: &str) {
-    run_keeper_fixture(&mut keeper_postgres::command(), fixture);
+    let Some(mut command) = keeper_postgres::command() else {
+        return;
+    };
+    run_keeper_fixture(&mut command, fixture);
 }
 
 /// Run a keeper fixture with the caller's command environment and report whether it ran.
 fn run_keeper_fixture(command: &mut std::process::Command, fixture: &str) -> bool {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = command
-        .env("PYTHONPATH", repo.join("src"))
         .current_dir(repo.join("tools"))
         .arg(fixture)
         .output()
@@ -521,7 +523,9 @@ fn landing_commands_publish_current_reviews_and_abandon_unmerged_train() {
         [ \"$4\" = repos/example/repo/issues/17/labels ] && [ \"$5 $6\" = '-f labels[]=ci-full' ] || exit 97\n\
         printf '%s\\n' '[{\"name\":\"ci-full\"}]'\n",
     );
-    let mut command = keeper_postgres::command();
+    let Some(mut command) = keeper_postgres::command() else {
+        return;
+    };
     let (_, inherited_path) = command.get_envs().find(|(key, _)| *key == "PATH").unwrap();
     let cli = Path::new(env!("CARGO_BIN_EXE_plangraph"));
     let path = std::env::join_paths(

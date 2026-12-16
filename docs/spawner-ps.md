@@ -50,3 +50,7 @@ scope recovery or a remote host. Settlement publishes `stalled` with reason
 with reason `pid_gone`.
 Local native writer admission uses the same process evidence to count free
 places. The count leaves lifecycle settlement to the record owner or reaper.
+
+Owner-local cancellation on Linux checks the recorded writer and its
+descendants, including children that started their own process group,
+before reporting `cancelled`.

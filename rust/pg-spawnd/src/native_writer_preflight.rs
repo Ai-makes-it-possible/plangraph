@@ -1,5 +1,6 @@
 //! Token-free validation of the admitted native Codex sandbox.
 use super::{Host, Path};
+use crate::native_writer_sandbox::{sandbox_options, write_probe_targets};
 use std::{process::Command, time::Duration};
 
 /// Test the resolved Codex executable and its sandbox in the actual writer checkout.
@@ -14,6 +15,32 @@ fn preflight_with(
     writer: &Command,
     mut capture: impl FnMut(&mut Command, Duration) -> std::io::Result<std::process::Output>,
 ) -> Result<(), String> {
+    probe_writes(host, codex, writer, &mut capture)?;
+    let mut command = pg_worker_core::writer_families::python_command(host.python_src.as_deref());
+    command
+        .current_dir(&host.cwd)
+        .env("PATH", &host.tool_path)
+        .args(["-c", "import sys; from plangraph.spawner.launch_spec import native_codex_preflight; sys.exit(native_codex_preflight(sys.argv[1:]))"])
+        .arg(codex)
+        .arg(&host.state);
+    for option in sandbox_options(writer) {
+        command.arg("-c").arg(option);
+    }
+    let output = capture(&mut command, Duration::from_secs(1500))
+        .map_err(|error| format!("preflight_shell: {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    Err(stderr
+        .lines()
+        .find(|line| line.starts_with("preflight_"))
+        .unwrap_or("preflight_shell: native preflight process failed")
+        .to_owned())
+}
+
+/// Honor the selected Codex home's unattended policy on fresh and resumed turns.
+fn check_approval(writer: &Command) -> Result<(), String> {
     let setting = |name: &str| {
         writer
             .get_envs()
@@ -37,31 +64,7 @@ fn preflight_with(
             "preflight_approval: the unattended writer requires approval_policy=never".into(),
         );
     }
-    probe_writes(host, codex, writer, &mut capture)?;
-    let mut command = pg_worker_core::writer_families::python_command(host.python_src.as_deref());
-    command
-        .current_dir(&host.cwd)
-        .env("PATH", &host.tool_path)
-        .args(["-c", "import sys; from plangraph.spawner.launch_spec import native_codex_preflight; sys.exit(native_codex_preflight(sys.argv[1:]))"])
-        .arg(codex)
-        .arg(&host.state);
-    for option in writer
-        .get_args()
-        .filter(|arg| arg.to_string_lossy().starts_with("sandbox_"))
-    {
-        command.arg("-c").arg(option);
-    }
-    let output = capture(&mut command, Duration::from_secs(1500))
-        .map_err(|error| format!("preflight_shell: {error}"))?;
-    if output.status.success() {
-        return Ok(());
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    Err(stderr
-        .lines()
-        .find(|line| line.starts_with("preflight_"))
-        .unwrap_or("preflight_shell: native preflight process failed")
-        .to_owned())
+    Ok(())
 }
 
 /// Probe actual Git and Cargo directories under the same workspace-write policy.
@@ -71,6 +74,10 @@ pub(super) fn probe_writes(
     writer: &Command,
     capture: &mut impl FnMut(&mut Command, Duration) -> std::io::Result<std::process::Output>,
 ) -> Result<(), String> {
+    check_approval(writer)?;
+    if host.lab.enabled {
+        return Ok(());
+    }
     let git_dirs = crate::native_writer_sandbox::git_dirs(&host.cwd, Some(&host.tool_path))
         .map_err(|error| format!("preflight_write: git: {error}"))?;
     let mut probe = host.command(codex);
@@ -83,10 +90,7 @@ pub(super) fn probe_writes(
         )
         .current_dir(&host.cwd)
         .arg("sandbox");
-    for flag in writer
-        .get_args()
-        .filter(|arg| arg.to_string_lossy().starts_with("sandbox_"))
-    {
+    for flag in sandbox_options(writer) {
         probe.arg("-c").arg(flag);
     }
     let executable =
@@ -102,6 +106,7 @@ pub(super) fn probe_writes(
     {
         probe.arg("git").arg(path);
     }
+    probe.arg("temp").arg(std::env::temp_dir());
     let mut cargo = false;
     for (name, value) in writer.get_envs() {
         let Some(path) = value else {
@@ -132,21 +137,19 @@ pub(super) fn probe_writes(
 
 /// Exercise create/remove in each named directory from inside the Codex sandbox.
 pub(crate) fn child_check_writes(args: &[String]) -> Result<(), String> {
-    if args.is_empty() || args.len() % 2 != 0 {
+    let (pairs, remainder) = args.as_chunks::<2>();
+    if pairs.is_empty() || !remainder.is_empty() {
         return Err("preflight_write: invalid probe targets".into());
     }
-    for pair in args.chunks_exact(2) {
-        let [kind, path] = pair else { unreachable!() };
-        if !matches!(kind.as_str(), "git" | "cargo" | "uv") || !Path::new(path).is_absolute() {
+    let targets = pairs
+        .iter()
+        .map(|[kind, path]| (kind.as_str(), Path::new(path)));
+    for (kind, path) in targets.clone() {
+        if !matches!(kind, "git" | "cargo" | "uv" | "temp") || !path.is_absolute() {
             return Err("preflight_write: invalid probe target".into());
         }
-        tempfile::Builder::new()
-            .prefix(".pg-write-probe-")
-            .tempfile_in(path)
-            .and_then(tempfile::NamedTempFile::close)
-            .map_err(|error| format!("preflight_write: {kind}: {error}"))?;
     }
-    Ok(())
+    write_probe_targets(targets)
 }
 
 #[cfg(all(test, unix))]

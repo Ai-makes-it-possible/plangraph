@@ -4,8 +4,8 @@ mod outcome;
 mod owner;
 mod postgres;
 mod process;
-
-use process::Streams;
+use pg_worker_core::test_postgres::POSTGRES_ENV;
+use process::{executable, Streams};
 use serde::Deserialize;
 use std::{
     env, fs,
@@ -114,8 +114,6 @@ struct Runner<'a> {
     fleet: Option<PathBuf>,
     owner_path: Option<PathBuf>,
 }
-
-const POSTGRES_ENV: [&str; 3] = ["PLANGRAPH_TEST_PG_DSN", "PG_DSN", "PG_KEEPER_BACKEND"];
 
 fn execute(
     request: &Request,
@@ -510,17 +508,6 @@ fn selects_placement(path: &Path) -> bool {
         }
     }
     false
-}
-
-fn executable(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        path.metadata()
-            .is_ok_and(|data| data.is_file() && data.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    path.is_file()
 }
 
 fn scratch_lease(root: &Path) -> io::Result<Option<fs::File>> {

@@ -55,6 +55,10 @@ The pre-push hook runs no tests. Lane pushes run the public scrub, commit gate, 
 After `plangraph fast-checks --owned-worktree` reports green for the exact head, run the brief's `PUSH:` command once.
 Owned checks verify the reserved checkout's Git identity, detached HEAD and clean tree before and after execution. An existing checkout at a Cargo slot's source path must have been registered by fast checks before it can be refreshed.
 When Cargo preparation or the affected tests time out at or above the CPU load limit, owned checks exit 76 with `host_busy`. The native writer uses that exit to retry the same head on another eligible host.
+
+Standalone `tools/affected_tests.py --run` passes its selection to the Rust
+`plangraph affected-test-run` command. The runner owns the scratch lease and
+test-process lifetime.
 Fast checks report Cargo lease, cache, compile and harness observations as `FAST-CHECK-PHASE` rows. Compiler preparation runs under the selected lease. A preparation timeout exits busy before a test starts.
 On a compiler error during preparation, `FAST-CHECK-COMPILE` reports zero test starts and the result of one matching compilation on the bound base. The owned check saves this record alongside the head's receipt.
 For steps that need pytest, fast checks probe the current checkout's virtualenv, the primary checkout's virtualenv, `PLANGRAPH_PYTHON`, and the first Python on PATH in that order. The probe runs `python -I -m pytest --version` with checkout configuration, third-party plugins, and conftest files disabled. The log names the selected interpreter.
