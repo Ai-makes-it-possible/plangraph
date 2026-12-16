@@ -79,7 +79,9 @@ set -eu
 case "$*" in
   *required_status_checks*) printf '{"checks":[{"context":"ci","app_id":42}]}\n' ;;
   *check-runs*) cat "$HOME/checks" ;;
-  *'pulls?state=all&base=main'*) cat "$HOME/reverts" ;;
+  *'pulls?state=all&base=main'*'&page=11') cat "$HOME/reverts" ;;
+  *'pulls?state=all&base=main'*)
+    if [ -f "$HOME/newer-reverts" ]; then cat "$HOME/newer-reverts"; else cat "$HOME/reverts"; fi ;;
   *pulls\?*) printf '[{"number":19}]\n' ;;
   *pulls/19) if [ -e "$HOME/remove-gh" ]; then mv "$HOME/../tools/gh" "$HOME/../tools/gh.saved"; fi; cat "$HOME/pulls" ;;
   'api graphql'*)
@@ -233,7 +235,7 @@ fn failed_health_restores_checkout_binary_and_unit_and_requests_one_revert() {
     );
 }
 
-/// A later cycle adopts a remotely created revert or retries an unfulfilled request.
+/// Reconciliation continues past ten full pages before adopting or retrying the revert.
 #[test]
 fn pending_revert_is_reconciled_before_retry() {
     for existing in [true, false] {
@@ -278,6 +280,8 @@ fn pending_revert_is_reconciled_before_retry() {
             json!([])
         };
         fs::write(fixture.home.join("reverts"), reverts.to_string()).unwrap();
+        let newer = vec![json!({"created_at": "2026-02-01T00:00:00Z"}); 100];
+        fs::write(fixture.home.join("newer-reverts"), json!(newer).to_string()).unwrap();
         let again = fixture.run();
         assert!(
             String::from_utf8_lossy(&again.stderr).contains("marked this release bad"),

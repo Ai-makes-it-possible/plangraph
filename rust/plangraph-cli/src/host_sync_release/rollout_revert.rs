@@ -116,7 +116,8 @@ fn find_revert(gh: &mut Gh, body: &str, merged_at: &Value) -> Result<Option<u64>
     };
     let merged_at = timestamp(merged_at).ok_or("cannot date the original merge")?;
     const PAGE_SIZE: usize = 100;
-    for page in 1..=10 {
+    let mut page = 1;
+    loop {
         let endpoint = format!("pulls?state=all&base=main&sort=created&direction=desc&per_page={PAGE_SIZE}&page={page}");
         let result = gh.value(&endpoint)?;
         let pulls = result
@@ -141,8 +142,8 @@ fn find_revert(gh: &mut Gh, body: &str, merged_at: &Value) -> Result<Option<u64>
         if last_created < merged_at {
             return Ok(None);
         }
+        page += 1;
     }
-    Err("revert reconciliation did not reach the original merge".into())
 }
 
 /// Persist the confirmed PR number under the fleet lock.
