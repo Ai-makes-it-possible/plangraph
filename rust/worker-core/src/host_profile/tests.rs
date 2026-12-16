@@ -369,3 +369,12 @@ min_free_gb = 50
         Some("Example.Project")
     );
 }
+
+#[test]
+fn round_two_omitted_drive_floor_is_distinct_from_zero() {
+    let profile = HostProfile::parse(
+        "host='fixture'\n[[drives]]\npath='/fixture/a'\norder=1\nroles=['build']\n[[drives]]\npath='/fixture/b'\norder=2\nroles=['build']\nmin_free_gb=0",
+    ).unwrap();
+    assert!(profile.drives[0].min_free_gb > 0);
+    assert_eq!(profile.drives[1].min_free_gb, 0);
+}
