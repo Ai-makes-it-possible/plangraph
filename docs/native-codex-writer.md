@@ -432,6 +432,8 @@ when that script is tracked in the checked revision.
 When the checkout supplies the policy crate, the head gate builds and stages
 its Cargo-reported executable under the gate's Cargo lease before running the
 language and Class-Search checks.
+The policy build probes the compiler afresh and permits sccache with incremental
+Cargo builds. An explicit sccache incremental setting takes precedence.
 
 Fast checks run affected Python files and named Rust integration targets or unit
 modules. Shared configuration can request broader coverage. The selector records

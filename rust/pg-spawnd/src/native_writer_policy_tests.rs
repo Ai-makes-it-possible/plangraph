@@ -51,7 +51,7 @@ if args[:1] == ['--class-search']:
     fs::create_dir(bin).unwrap();
     pg_worker_core::executable_test_support::write_executable(
         bin.join("cargo"),
-        "#!/bin/sh\ntest \"$1\" = build || exit 1\nexec cat tools/policy-artifact.json\n",
+        "#!/bin/sh\ntest \"$1\" = build || exit 1\nif [ \"$CARGO_INCREMENTAL\" = 1 ] && [ \"$SCCACHE_ALLOW_INCREMENTAL\" != 1 ]; then\n    echo 'sccache: incremental compilation is prohibited' >&2\n    exit 1\nfi\nif [ \"$CARGO_CACHE_RUSTC_INFO\" != 0 ]; then\n    echo 'cached compiler probe still refuses incremental compilation' >&2\n    exit 1\nfi\nexec cat tools/policy-artifact.json\n",
     );
 }
 
@@ -66,6 +66,9 @@ fn native_class_search_uses_the_pinned_range_under_the_policy_lease() {
         let result = child
             .env_remove("CLASS_SEARCH_BASE")
             .env_remove("PG_POLICY_BIN")
+            .env_remove("SCCACHE_ALLOW_INCREMENTAL")
+            .env("CARGO_INCREMENTAL", "1")
+            .env("CARGO_CACHE_RUSTC_INFO", "1")
             .args(["--exact", name.name().unwrap(), "--nocapture"])
             .env(FIXTURE, root.path())
             .env(

@@ -6,6 +6,7 @@ pub(super) const MANIFEST: &str = "rust/pg-policy/Cargo.toml";
 
 /// Build and stage the Cargo-reported executable before invoking the policy wrapper.
 pub(super) fn build(cargo: &mut Command, cwd: &Path) -> Result<tempfile::TempPath, String> {
+    pg_worker_core::rust_build::configure_policy_probe(cargo);
     let output = pg_worker_core::host_command::capture(
         cargo.current_dir(cwd).args([
             "build",
