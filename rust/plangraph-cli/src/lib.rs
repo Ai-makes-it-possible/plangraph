@@ -46,6 +46,7 @@ pub mod review_pack;
 pub mod route_shadow;
 pub mod router_batch;
 mod router_ruling;
+pub mod routing_policy;
 pub mod runner;
 pub mod setup;
 pub mod site;

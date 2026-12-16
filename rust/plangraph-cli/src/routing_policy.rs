@@ -1,0 +1,92 @@
+//! Native argument and required-seat policy for the legacy planner transport.
+
+use serde::Deserialize;
+use serde_json::json;
+use std::io;
+
+#[derive(Deserialize)]
+struct Agy {
+    role: String,
+    tool_mode: String,
+    model: Option<String>,
+    plan: bool,
+    review_settings: String,
+}
+
+impl Agy {
+    /// Build the headless argument list from the admitted role and model profile.
+    fn argv(self) -> Vec<String> {
+        let mut argv = vec!["agy".into()];
+        if self.role == "review" {
+            if self.plan {
+                argv.extend(["--mode".into(), "plan".into()]);
+            }
+            argv.extend(["--settings".into(), self.review_settings]);
+        } else if self.tool_mode == "tools"
+            && matches!(self.role.as_str(), "implement" | "research" | "orchestrate")
+        {
+            argv.extend([
+                "--mode".into(),
+                "accept-edits".into(),
+                "--sandbox".into(),
+                "--settings".into(),
+                json!({"toolPermission": "proceed-in-sandbox"}).to_string(),
+            ]);
+        }
+        if let Some(model) = self.model.filter(|model| !model.is_empty()) {
+            argv.extend(["--model".into(), model]);
+        }
+        argv.extend(
+            [
+                "-p",
+                "",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+            ]
+            .map(str::to_owned),
+        );
+        argv
+    }
+}
+
+/// Select the first admitted leg in each required slot from their flattened ordering.
+fn selected_seats(slots: Vec<usize>) -> Vec<usize> {
+    let mut selected = Vec::new();
+    let mut start = 0usize;
+    for count in slots {
+        if count != 0 {
+            selected.push(start);
+            start = start.saturating_add(count);
+        }
+    }
+    selected
+}
+
+/// Read admitted routing facts from stdin and return the selected JSON argv or seat indexes.
+pub fn run(args: &[String]) -> i32 {
+    let input = io::stdin().lock();
+    let result = match args.first().map(String::as_str).filter(|_| args.len() == 1) {
+        Some("agy-argv") => {
+            serde_json::from_reader::<_, Agy>(input).map(|profile| json!(profile.argv()))
+        }
+        Some("required-seats") => {
+            serde_json::from_reader(input).map(|slots| json!(selected_seats(slots)))
+        }
+        _ => {
+            eprintln!("usage: plangraph routing-policy agy-argv|required-seats");
+            return 2;
+        }
+    };
+    match result {
+        Ok(answer) => {
+            println!("{answer}");
+            0
+        }
+        Err(error) => {
+            eprintln!("routing-policy: invalid input ({error})");
+            2
+        }
+    }
+}

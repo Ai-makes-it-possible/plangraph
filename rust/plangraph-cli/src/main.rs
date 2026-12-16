@@ -129,6 +129,12 @@ fn run() -> i32 {
     {
         return plangraph_cli::keeper_policy::run(&args[1..]);
     }
+    if args
+        .first()
+        .is_some_and(|command| command == "routing-policy")
+    {
+        return plangraph_cli::routing_policy::run(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("lane-cleanup") {
         return plangraph_cli::land::lane_cleanup::run(&args[1..]);
     }

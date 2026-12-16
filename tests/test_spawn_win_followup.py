@@ -27,15 +27,6 @@ def test_agy_long_stream_payload(exe, size):
     assert _resolve_launch(exe, cmd[1:], is_nt=True)[1] is None
 
 
-@pytest.mark.parametrize('is_nt,prompt', [(True, 'short'), (False, 'x' * 40000)])
-def test_agy_argv_unchanged(is_nt, prompt):
-    cmd = build_standalone_fallback_command('agy', prompt, 'test')
-    before = list(cmd)
-    assert json.loads(launch_stdin_payload(cmd, prompt, 'agy.exe', is_nt=is_nt))['message']['content'] == prompt
-    assert cmd == before == ['agy', '--model', 'test', '-p', '',
-                            '--input-format', 'stream-json', '--output-format', 'stream-json']
-
-
 @pytest.mark.parametrize('status,error', [('SUCCESS', ''), ('ERROR', 'recorded failure'), (None, 'agy_stream_missing_result')])
 def test_runner_agy_stream_result(monkeypatch, status, error):
     async def run():

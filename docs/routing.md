@@ -290,6 +290,8 @@ alternates first. The protected credential, train, and separate GPT-head policie
 For an exact GPT-head diff, Hydrogen-high and MiMo Pro (bounded repository tools)
 precede eligible Claude fallbacks.
 A review route that cannot seat its families refuses before any run is queued, base admission or context pack, with `two distinct review families unavailable: seated <families>; missing <family> (<leg>: <skip reason>), ...` (`planner.seats.plan_refusal_reason`).
+For a required review pair, an admitted substitute fills its slot whenever the
+primary leg is absent from the route. The primary still leads its slot when admitted.
 Both Sonnet seats bind their review to the checked head and require test evidence
 for a passing verdict. Antigravity Sonnet runs in plan mode in a disposable
 checkout and records the served model as Anthropic.

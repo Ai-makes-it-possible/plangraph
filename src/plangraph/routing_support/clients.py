@@ -442,18 +442,7 @@ def build_standalone_fallback_command(
     check_retired(model)
     cname = client_name.lower()
     if cname == "agy":
-        plan = role == "review" and (model or "").lower().removeprefix("agy/").startswith(AGY_PLAN_REVIEW_MODELS)
-        cmd = ["agy"]
-        if plan:
-            cmd.extend(["--mode", "plan", "--settings", AGY_REVIEW_SETTINGS])
-        elif role == "review":
-            # Headless agy denies a tool without an allow rule and answers nothing, so every
-            # standalone review leg carries the read allow list, not only the plan-mode ones.
-            cmd.extend(["--settings", AGY_REVIEW_SETTINGS])
-        if model:
-            cmd.extend(["--model", model])
-        cmd.extend(["-p", "", "--input-format", "stream-json", "--output-format", "stream-json"])
-        return cmd
+        return json.loads(__import__("subprocess").run([os.environ.get("PLANGRAPH_BIN") or "plangraph", "routing-policy", "agy-argv"], input=json.dumps(dict(role=role, tool_mode=tool_mode, model=model, plan=(model or "").lower().removeprefix("agy/").startswith(AGY_PLAN_REVIEW_MODELS), review_settings=AGY_REVIEW_SETTINGS)), encoding="utf-8", capture_output=True, check=True, timeout=5).stdout)
     if cname in ("qoder", "qodercli"):
         cmd = ["qodercli", "-p", "", "--input-format", "text"]
         if model:
