@@ -236,7 +236,8 @@ a stuck-work alert for a failed child or empty review.
 4. It writes one deploy evidence row per key and `--deploy` (l1 role). It then runs
    `plangraph merge-close --project <project>` once with the system Keeper credentials.
    The pass reports closed and outstanding items using the standing merge-close decision.
-   A failed evidence write is reported and the other writes go on.
+   A failed evidence write is reported and the other writes go on. The close
+   pass waits until every train key has its deployment evidence.
 
 Run it again after any failure: it resumes and never writes a second row or decision id. A GO row
 for the same PR and head already on the data main is reused (its cell is checked again); a pushed

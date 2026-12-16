@@ -5,6 +5,20 @@ const BRANCH: &str = "land/d7171-go-1347";
 const KEY_A: &str = "plangraph:CI-WAIT-RETURNS-WHEN-CI-ENDS";
 const KEY_B: &str = "plangraph:B";
 
+/// A project-wide close waits until each train key has its deploy receipt.
+#[test]
+fn review_followup_failed_deploy_evidence_stops_merge_close() {
+    let fx = fixture();
+    let mut host = Fake::new();
+    host.deploy_refused = Some(KEY_A);
+    let error = finish(&args(&fx, true), &mut host).unwrap_err();
+    assert!(error.contains(&format!(
+        "FAIL {KEY_A}: deploy evidence: deploy receipt rejected"
+    )));
+    assert!(host.called(&["evidence", KEY_B]));
+    assert!(!host.called(&["merge-close"]));
+}
+
 /// Commit a change to `path` on the data repository's main and push it.
 fn land_on_main(fx: &Fixture, path: &str, change: impl Fn(&str) -> String) {
     let file = fx.data.join(path);
