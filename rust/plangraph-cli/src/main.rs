@@ -4,6 +4,7 @@ use plangraph_cli::{base_fresh, env, feeder, setup};
 use std::path::PathBuf;
 
 mod keeper_restart;
+mod pytest_postgres;
 mod standalone_agy;
 
 fn main() {
@@ -19,6 +20,18 @@ fn run() -> i32 {
     if let [command, head] = args.as_slice() {
         if command == "overflow-placed-base" {
             return overflow_placed_base(head);
+        }
+        if command == "postgres-test-source" {
+            return match pytest_postgres::run(head) {
+                Ok(selects) => {
+                    println!("{selects}");
+                    0
+                }
+                Err(error) => {
+                    eprintln!("postgres-test-source: {error}");
+                    2
+                }
+            };
         }
     }
     if args.first().map(String::as_str) == Some("standalone-agy-command") {

@@ -166,6 +166,8 @@ rust/plangraph-cli/src/land/join_regressions.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/join-regressions.toml -> docs/landing-train.md
 rust/worker-core/src/windows_ci_commands.rs -> docs/landing-train.md
 rust/plangraph-cli/tests/windows_replay_bridge.rs -> docs/landing-train.md
+rust/plangraph-cli/src/pytest_postgres.rs -> docs/TESTING.md
+rust/plangraph-cli/tests/postgres_test_classification.rs -> docs/TESTING.md
 rust/worker-core/tests/keeper_placement_report.rs -> docs/placement-rules.md
 rust/plangraph-cli/src/standalone_agy.rs -> docs/lean-review-harness.md
 rust/plangraph-cli/tests/agy_standalone.rs -> docs/lean-review-harness.md
