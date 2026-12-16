@@ -838,10 +838,11 @@ pub(crate) fn execute_with_reservation(
         );
         Ok(0)
     } else {
-        let verdict = if outcomes.iter().any(|seat| {
-            seat.verdict
-                .is_some_and(|verdict| verdict != SeatVerdict::Pending)
-        }) {
+        let verdict = if has_pending
+            || outcomes.iter().any(|seat| {
+                seat.verdict
+                    .is_some_and(|verdict| verdict != SeatVerdict::Pending)
+            }) {
             "REQUEST_CHANGES"
         } else {
             "NOREVIEW"

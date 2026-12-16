@@ -6,6 +6,7 @@ fn merged_close_with_local_witnesses_only_spawns_the_go_parser() {
     let temp = tempfile::tempdir().unwrap();
     let output = keeper_postgres::command()
         .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
         .arg(r#"
 import contextlib, json, os, socket, subprocess, sys
 from pathlib import Path
@@ -31,14 +32,12 @@ def guarded(argv, *args, **kwargs):
     allowed.append(argv[1])
     return popen(argv, *args, **kwargs)
 
-which = __import__('shutil').which
 with MonkeyPatch.context() as monkeypatch:
     with contextlib.contextmanager(unseated_w.__wrapped__)(root, monkeypatch) as world:
         w.__wrapped__(world)
         schema = sql.Identifier(world.conn.schema)
         try:
-            with patch.object(subprocess, 'Popen', guarded), patch.object(socket.socket, 'connect', forbidden), \
-                 patch('shutil.which', lambda name, *a, **kw: parser if name == 'plangraph' else which(name, *a, **kw)):
+            with patch.object(subprocess, 'Popen', guarded), patch.object(socket.socket, 'connect', forbidden):
                 closed = _close(world)['state']
                 world.decision_path.write_text('| D-5505 | demo | GO #1; GO-HEAD ' + 'f' * 40 + ' |\n')
                 try:

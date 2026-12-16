@@ -53,6 +53,7 @@ impl Fixture {
 
         let bin = root.path().join("bin");
         fs::create_dir(&bin).unwrap();
+        std::os::unix::fs::symlink(binary::spawnd(), bin.join("pg-spawnd")).unwrap();
         write_executable(bin.join("codex"), codex_fixture::CODEX);
         write_executable(
             bin.join("df"),

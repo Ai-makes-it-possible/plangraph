@@ -159,7 +159,7 @@ For schema-raising batches, `merge_batch land --go-row FILE` uses `plangraph go-
 read the GO for the exact PR and head. The Rust batch landing fixture puts the Cargo-built CLI
 on `PATH` so it exercises this parser with an isolated home and forge.
 
-The Rust GO-row fixtures use the `plangraph` executable beside their Cargo test binaries.
+The Rust GO-row fixtures set `PG_KEEPER_POLICY_BIN` to the `plangraph` executable from their Cargo build or test archive.
 For a local package-only test run, build it first with
 `cargo build -p plangraph-cli --bin plangraph` from `rust/`.
 

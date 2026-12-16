@@ -5,8 +5,10 @@ mod test_python;
 fn replay(case: &str) {
     let state = tempfile::tempdir().unwrap();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let policy = test_python::cargo_binary("plangraph").expect("build the routing policy CLI");
     let output = test_python::command()
         .current_dir(&root)
+        .env("PLANGRAPH_BIN", policy)
         .env("XDG_CONFIG_HOME", state.path().join("config"))
         .env("XDG_STATE_HOME", state.path())
         .env("PLANGRAPH_OMNIROUTE_LEG_STATE", "1")

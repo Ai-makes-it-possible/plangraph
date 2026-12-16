@@ -90,6 +90,7 @@ fn item_review_plans_pass_go_or_refuse_for_all_writer_combinations() {
     .unwrap();
     let planner = test_python::command()
         .current_dir(repo_root())
+        .env("PLANGRAPH_BIN", plangraph_bin())
         .env_remove("PLANGRAPH_ROUTE_POLICY")
         .env("PLANGRAPH_OMNIROUTE_LEG_STATE", "0")
         .env("META_API_KEY", "fixture-key")

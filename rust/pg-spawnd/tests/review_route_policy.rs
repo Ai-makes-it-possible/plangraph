@@ -4,7 +4,9 @@ mod test_python;
 use serde_json::{json, Value};
 
 fn planner(script: &str) -> Value {
+    let policy = test_python::cargo_binary("plangraph").expect("build the routing policy CLI");
     let output = test_python::command()
+        .env("PLANGRAPH_BIN", policy)
         .env_remove("PLANGRAPH_ROUTE_POLICY")
         .args(["-c", script])
         .output()
