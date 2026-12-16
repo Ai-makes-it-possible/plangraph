@@ -88,6 +88,7 @@ fn writer_and_fast_checks_use_admitted_build_target() {
             assert!(!vars.contains_key(std::ffi::OsStr::new(key)));
         }
         let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy()).collect();
+        assert!(args.iter().any(|arg| arg == "model_reasoning_effort=high"));
         let roots = args
             .iter()
             .find_map(|arg| arg.strip_prefix("sandbox_workspace_write.writable_roots="))

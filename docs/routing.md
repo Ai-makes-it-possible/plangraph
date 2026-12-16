@@ -298,8 +298,8 @@ checkout and records the served model as Anthropic.
 `FILES READ` as no seat.
 GPT implement and review routes default to medium effort (D-6397). On gateway legs, elevated
 effort requires matching `card.effort` and an operator `card.effort_decision`
-of the form `D-<number>`. Native Codex package sessions pass
-`model_reasoning_effort=medium` by default. Other families keep their own effort.
+of the form `D-<number>`. Native Codex writer sessions pass
+`model_reasoning_effort=high` by default (D-7223).
 For an audited repository review, pin the explicit native Codex leg with
 `spawn --role review --leg gpt-6.2-astra-high --no-fallthrough --override-reason <reason>`.
 It launches `gpt-6.2-astra` with `model_reasoning_effort=high` and requires native Codex.

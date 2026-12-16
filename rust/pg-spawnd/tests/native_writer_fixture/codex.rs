@@ -50,7 +50,6 @@ if 'kill marker' in prompt or 'fail marker' in prompt or 'missing marker' in pro
         assert pathlib.Path('partial.txt').read_text() == 'preserved writer work'
 
 assert any(marker in prompt for marker in ('brief marker', 'requests changes', 'external fix')), prompt
-assert 'model_reasoning_effort=medium' in sys.argv
 assert sys.argv[sys.argv.index('-m') + 1] == 'gpt-6.2-sol'
 if 'hold marker' in prompt:
     import os, time

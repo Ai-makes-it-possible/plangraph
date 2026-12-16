@@ -15,11 +15,10 @@ use std::{
     process::{Command, ExitStatus},
 };
 
-/// Lead writer leg cx-gpt-6.2-sol-medium (operator D-6397).
+/// Native Codex writer model (operator D-7223).
 const WRITER_MODEL: &str = "gpt-6.2-sol";
-const WRITER_EFFORT: &str = "medium";
-/// Writer effort: medium unless the card names `effort` high or xhigh together with
-/// an `effort_decision` D-id that authorises it.
+const WRITER_EFFORT: &str = "high";
+/// Use high effort unless the card carries an operator decision for a different effort.
 pub(crate) fn writer_effort(card: &Value) -> Result<String, String> {
     let Some(effort) = card.get("effort").filter(|v| !v.is_null()) else {
         return Ok(WRITER_EFFORT.into());
@@ -51,8 +50,8 @@ fn check_push_ref(card: &Value) -> Result<(), String> {
 /// The launch options of a native writer card that no host state decides: the supervisor refuses
 /// them after the run is registered, so a dispatch checks them before it admits or registers.
 pub(crate) fn check_launch_card(card: &Value) -> Result<(), String> {
-    merge::request(card)?;
     check_push_ref(card)?;
+    merge::request(card)?;
     writer_effort(card)?;
     review_route::review_override(card)?;
     Ok(())
@@ -79,8 +78,8 @@ struct Host {
     cwd: PathBuf,
     reviews: PathBuf,
     record_path: PathBuf,
-    merge_other: Option<String>,
     base_ref: String,
+    merge_other: Option<String>,
     tool_path: String,
     /// Tests only: runs in place of `plangraph fast-checks --owned-worktree` (a build without
     /// `cfg(test)` has no way to replace the required command).
