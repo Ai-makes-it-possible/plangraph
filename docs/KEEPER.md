@@ -899,3 +899,10 @@ seat of a two-seat round appears as a seat outcome. The head appears when its
 round closes or a prepared train verifies a passing seat for every item on the
 part head. A response that reaches its receipt limit reports incomplete coverage.
 `schema_pg.registry_version` parses `MIGRATIONS` via AST (rejecting mutable lists and rebinds including `match` captures), and `pg go-row check` refuses a schema-raising train without `; MIGRATION <version>`.
+
+### Keeper GO parser transport
+
+Keeper invokes the Rust GO parser using an installation path. Set
+`PLANGRAPH_KEEPER_PARSER` to an absolute executable path when the parser is
+installed outside the user's local binary directory. An unavailable parser,
+timeout or unreadable reply fails closed.
