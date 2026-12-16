@@ -10,6 +10,7 @@ thread_local! {
     static TURN: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
     static REVIEW: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
     static DISK: RefCell<Option<DiskSamples>> = const { RefCell::new(None) };
+    static DISK_LOCK_RECORD: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
 }
 
 pub(super) fn install(turn: Option<Vec<String>>, review: Option<Vec<String>>) {
@@ -26,8 +27,21 @@ pub(super) fn disk_samples(samples: impl IntoIterator<Item = (bool, u64)>) {
     DISK.with(|slot| *slot.borrow_mut() = Some(samples.into_iter().collect()));
 }
 
+/// Require the worktree admission lock when the fixture reaches its second disk check.
+pub(super) fn check_disk_lock(record: Option<std::path::PathBuf>) {
+    DISK_LOCK_RECORD.with(|slot| *slot.borrow_mut() = record);
+}
+
 /// Take one disk sample and assert which side of worktree creation consumed it.
 pub(super) fn disk_sample(created: bool) -> Option<u64> {
+    if created {
+        DISK_LOCK_RECORD.with(|slot| {
+            if let Some(record) = slot.borrow().as_ref() {
+                assert!(matches!(crate::writer_control::mutation_guard(record),
+                    Err(error) if error == "writer control is checking the worktree"));
+            }
+        });
+    }
     DISK.with(|slot| {
         slot.borrow_mut().as_mut().map(|samples| {
             samples.pop_front().map_or(50, |(expected, gib)| {

@@ -5,7 +5,7 @@ use crate::native_writer_remote_resume as remote_resume;
 #[path = "native_writer_fresh_resume.rs"]
 mod fresh_resume;
 use pg_worker_core::run::record::run_dir;
-#[cfg(unix)]
+#[cfg(any(unix, test))]
 use serde_json::json;
 use serde_json::Value;
 #[cfg(unix)]

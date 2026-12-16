@@ -203,15 +203,16 @@ fn summarize(mut row: Value, previous: &Value, stall: u64) -> Value {
     let idle = (now - last_progress) / 1000;
     row["last_progress_ms"] = json!(last_progress);
     row["idle_seconds"] = json!(idle);
+    let needs_input = row["status"] == "needs_input";
     row["verdict"] = json!(
-        if row["status"] == "needs_input" || row["agent"] == "blocked" {
-            "blocked-prompt"
-        } else if row["status"] == "stalled" || row["status"] == "stalled_no_leg" {
+        if row["status"] == "stalled" || row["status"] == "stalled_no_leg" {
             "stalled"
-        } else if crate::runs::terminal(&row) || row["ended"].is_number() {
+        } else if row["ended"].is_number() || (!needs_input && crate::runs::terminal(&row)) {
             "idle-finished"
         } else if row["process"] == "gone" {
             "dead"
+        } else if needs_input || row["agent"] == "blocked" {
+            "blocked-prompt"
         } else if idle >= stall && row["status"] == "running" {
             "stalled"
         } else {

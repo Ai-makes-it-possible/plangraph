@@ -1,4 +1,5 @@
 //! Protect Windows virtual environments from Linux uv processes in WSL.
+use sha2::{Digest, Sha256};
 use std::{
     ffi::OsString,
     fs, io,
@@ -29,13 +30,17 @@ fn resolved(path: &Path) -> Option<PathBuf> {
     if !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
         return None;
     }
+    resolve_prefix(path)
+}
+
+/// Resolve existing parents without normalizing across an unresolved directory.
+fn resolve_prefix(path: &Path) -> Option<PathBuf> {
     let prefix = path.ancestors().find(|p| fs::symlink_metadata(p).is_ok())?;
-    Some(
-        prefix
-            .canonicalize()
-            .ok()?
-            .join(path.strip_prefix(prefix).ok()?),
-    )
+    let suffix = path.strip_prefix(prefix).ok()?;
+    if suffix.components().any(|part| part == Component::ParentDir) {
+        return None;
+    }
+    Some(prefix.canonicalize().ok()?.join(suffix))
 }
 
 /// Find the containing checkout for a launch from a subdirectory.
@@ -52,8 +57,8 @@ pub fn project_environment(cwd: &Path, home: &Path) -> Result<Option<PathBuf>, &
     if !windows_mount(&cwd) {
         return Ok(None);
     }
-    let repo = checkout(&cwd).file_name().ok_or(ENV_REFUSAL)?;
-    let env = home.join(".cache/uv-envs").join(repo);
+    let identity = Sha256::digest(checkout(&cwd).as_os_str().as_encoded_bytes());
+    let env = home.join(".cache/uv-envs").join(format!("{identity:x}"));
     let env = resolved(&env)
         .filter(|path| !windows_mount(path))
         .ok_or(ENV_REFUSAL)?;
@@ -95,7 +100,53 @@ pub fn guard(cwd: &Path, env: Option<&Path>) -> Result<(), &'static str> {
     check_windows_checkout(checkout(&cwd), env)
 }
 
-/// Validate the launch directory and any project or directory explicitly selected by uv.
+/// Split a uv option from an attached value without losing non-Unicode paths.
+fn option(arg: &std::ffi::OsStr) -> (&[u8], Option<&Path>) {
+    let bytes = arg.as_encoded_bytes();
+    let split = if bytes.starts_with(b"--") {
+        bytes
+            .iter()
+            .position(|&byte| byte == b'=')
+            .map(|index| (index, index + 1))
+    } else if bytes.len() > 2
+        && [b"-C", b"-p", b"-t", b"-i"]
+            .iter()
+            .any(|prefix| bytes.starts_with(*prefix))
+    {
+        Some((2, if bytes[2] == b'=' { 3 } else { 2 }))
+    } else {
+        None
+    };
+    split.map_or((bytes, None), |(key_end, path_start)| {
+        // SAFETY: The suffix starts after an ASCII option or delimiter.
+        let path = unsafe { std::ffi::OsStr::from_encoded_bytes_unchecked(&bytes[path_start..]) };
+        (&bytes[..key_end], Some(Path::new(path)))
+    })
+}
+
+/// Refuse a direct environment write to a drive mount, including a Linux-side alias.
+fn guard_target(directory: &Path, target: &Path) -> Result<(), &'static str> {
+    if !cfg!(target_os = "linux") {
+        return Ok(());
+    }
+    let target = directory.join(target);
+    let canonical = resolve_prefix(&target);
+    if windows_mount(&target)
+        || canonical.as_deref().is_some_and(windows_mount)
+        || (canonical.is_none() && target.components().any(|part| part == Component::ParentDir))
+    {
+        return Err(ENV_REFUSAL);
+    }
+    Ok(())
+}
+
+/// A Python interpreter version or name is a selector. Validate explicit paths.
+fn interpreter_path(python: &Path) -> bool {
+    let bytes = python.as_os_str().as_encoded_bytes();
+    python.is_absolute() || bytes.contains(&b'/') || bytes.contains(&b'\\')
+}
+
+/// Validate the launch, selected project and explicit environment write targets.
 fn guard_args_with_project(
     cwd: &Path,
     env: Option<&Path>,
@@ -105,27 +156,70 @@ fn guard_args_with_project(
 ) -> Result<(), &'static str> {
     let mut directory = default_directory;
     let mut project = default_project;
+    let mut command: Option<&[u8]> = None;
+    let mut subcommand: Option<&[u8]> = None;
+    let mut venv_path = None;
+    let mut pip_targets = Vec::new();
     let mut args = args.iter();
+    let mut options = true;
     while let Some(arg) = args.next() {
-        if arg == "--" {
-            break;
+        if options && arg == "--" {
+            options = false;
+            continue;
         }
-        if arg == "--directory" {
-            directory = args.next().map(Path::new);
-        } else if arg == "--project" {
-            project = args.next().map(Path::new);
-        } else if let Some(arg) = arg.to_str() {
-            if let Some(path) = arg.strip_prefix("--directory=") {
-                directory = Some(Path::new(path));
-            } else if let Some(path) = arg.strip_prefix("--project=") {
-                project = Some(Path::new(path));
+        if !options || !arg.as_encoded_bytes().starts_with(b"-") {
+            match command {
+                None => command = Some(arg.as_encoded_bytes()),
+                Some(b"venv") if venv_path.is_none() => venv_path = Some(Path::new(arg)),
+                Some(b"pip") if subcommand.is_none() => subcommand = Some(arg.as_encoded_bytes()),
+                _ => {}
             }
+            continue;
+        }
+        let (flag, attached) = option(arg);
+        let mut value = || attached.or_else(|| args.next().map(Path::new));
+        match flag {
+            b"--directory" | b"-C" => directory = value(),
+            b"--project" => project = value(),
+            b"--python" | b"-p" => {
+                pip_targets.extend(value().filter(|path| interpreter_path(path)))
+            }
+            b"--target" | b"-t" | b"--prefix" => pip_targets.extend(value()),
+            b"--color"
+            | b"--allow-insecure-host"
+            | b"--config-file"
+            | b"--prompt"
+            | b"--link-mode"
+            | b"--index"
+            | b"--default-index"
+            | b"--index-url"
+            | b"-i"
+            | b"--extra-index-url"
+            | b"--find-links"
+            | b"-f"
+            | b"--index-strategy"
+            | b"--keyring-provider"
+            | b"--exclude-newer"
+            | b"--exclude-newer-package"
+            | b"--log-level"
+            | b"--refresh-package"
+            | b"--cache-dir" => {
+                value();
+            }
+            _ => {}
         }
     }
     let directory = directory.map_or_else(|| cwd.to_path_buf(), |dir| cwd.join(dir));
     guard(&directory, env)?;
     if let Some(project) = project {
         guard(&directory.join(project), env)?;
+    }
+    if let Some(path) = venv_path {
+        guard_target(&directory, path)?;
+    } else if matches!(subcommand, Some(b"install" | b"sync" | b"uninstall")) {
+        for path in pip_targets {
+            guard_target(&directory, path)?;
+        }
     }
     Ok(())
 }

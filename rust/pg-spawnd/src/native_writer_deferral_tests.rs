@@ -1,5 +1,59 @@
 use super::*;
 
+/// A deferred head keeps its route when applying a steer that leaves HEAD unchanged.
+#[test]
+fn native_deferred_route_survives_a_steer_at_the_same_head() {
+    let mut driver = Fake {
+        defer_review_on: Some(1),
+        steer_after_review: true,
+        head_script: vec!["base", "final-head", "final-head"],
+        ..fake()
+    };
+    let record = run(&mut driver, json!({}), "brief");
+    assert_eq!(record["status"], "review_unseated", "{record}");
+    assert_eq!(record["writer_checks_only"]["head"], "final-head");
+    assert_eq!(driver.reviews.len(), 1);
+    assert_eq!(driver.pushed, ["final-head"]);
+}
+
+/// A check-fix descendant of a deferred head must seek its own review route.
+#[test]
+fn alpha_regression_deferred_check_repairs_cannot_reuse_a_stale_acceptance() {
+    let mut driver = Fake {
+        defer_review_on: Some(1),
+        fast_failures: 1,
+        check_fix_lines: 10,
+        ..fake()
+    };
+    let record = run(
+        &mut driver,
+        json!({"review":{"head":"previous-head","verdict":"ACCEPT"}}),
+        "brief",
+    );
+    assert_eq!(driver.reviews.len(), 2);
+    assert_eq!(record["writer_checks_only"]["head"], "final-head-2");
+    assert_eq!(record["exit_code"], REVIEW_UNSEATED_EXIT);
+}
+
+/// In-flight seat results and a cooperative stop take priority over retry expiry.
+#[test]
+fn alpha_regression_review_deadline_preserves_a_finished_wait_result() {
+    for refusal in [None, Some(STOPPED)] {
+        let mut driver = Fake {
+            review_delay: std::time::Duration::from_millis(500),
+            review_refusal: refusal,
+            ..fake()
+        };
+        let deadline = pg_worker_core::run::finalize::now() + 0.3;
+        let result = review_round(&mut driver, &mut json!({}), "head", None, deadline);
+        if refusal.is_some() {
+            assert_eq!(result.unwrap_err(), (10, STOPPED.to_owned()));
+        } else {
+            assert_eq!(result.unwrap()["verdict"], "ACCEPT");
+        }
+    }
+}
+
 /// Batch completion refuses interactive commands before review or affected checks.
 #[test]
 fn batch_report_command_blocks_require_unattended_arguments() {

@@ -1,0 +1,4 @@
+- Bind deferred writer publication, review retries, and full host-suite receipts to their admitted evidence.
+- Restore writer launch, review routing, and Windows uv environment guards from the alpha review.
+- Preserve disposable work-copy history and disk accounting across interrupted operations.
+- Check review findings and legacy seat receipts before publication, validate uv targets and refresh process evidence before removing disposable clones.

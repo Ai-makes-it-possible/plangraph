@@ -608,6 +608,7 @@ fn advance(
         "review_binding_error",
         "review_status",
         "served_model_mismatch",
+        "reviewer",
     ] {
         record.set(key, Value::Null);
     }

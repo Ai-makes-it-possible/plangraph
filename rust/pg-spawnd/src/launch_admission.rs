@@ -144,6 +144,14 @@ pub(crate) fn claim_review_dir(
 mod tests {
     use super::*;
 
+    /// A plain Plan item declaration cannot hide another unadmitted item label.
+    #[test]
+    fn alpha_regression_mixed_item_labels_are_checked() {
+        let prompt = "Plan item: demo:ADMITTED\nItem: demo:UNASSIGNED\n";
+        let refusal = check_items(prompt, &["demo:ADMITTED".into()]).unwrap_err();
+        assert!(refusal.message.contains("demo:UNASSIGNED"));
+    }
+
     /// Directory ownership releases on exit and excludes another supervisor in the same state.
     #[test]
     fn review_directory_lock_excludes_other_supervisors_until_released() {

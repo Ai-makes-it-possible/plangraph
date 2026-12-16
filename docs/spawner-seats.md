@@ -173,6 +173,11 @@ for both commands.
 
 The producer checks and atomically stores the original report bytes under the
 Git common directory at `plangraph-state/fast-checks/<head>.full.json`.
+It saves the admitted host, run, job, repository and delivered digest beside
+the site registry in `full-host-suite-deliveries/`. Keep that registry and its
+delivery directory outside the candidate checkout and its Git directory.
+The automated landing and oversight checks revalidate the report against
+this delivery and the current registry.
 The report has `kind: "full"`, `version: 1`, `source: "registered_host"`,
 `head`, `tree`, `host`, `run_id`, `job_id`, `exit`, `finished_at`,
 optional `expires_at`, `required_suites`, and `suites`. Times are Unix seconds.
@@ -199,3 +204,5 @@ reviews without a verdict. It counts each durable local run ID once and resets t
 review. The three outcomes must occur within 24 hours of one another, and
 suppression lasts 24 hours from the latest silent outcome.
 An omitted leg has a `no_verdict_leg` entry in `skipped`, with its expiry.
+If every leg in the plan is silent, routing keeps the ordered plan available
+as a fallback.

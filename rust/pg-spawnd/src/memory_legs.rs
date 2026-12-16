@@ -214,6 +214,7 @@ pub(crate) fn after_run(record: &mut RunRecord, runner: &dyn Runner) {
 
 /// Submit a completed turn's public envelopes from its worktree.
 pub(crate) fn submission(project: &str, cwd: &Path, runner: &dyn Runner) -> Option<Value> {
+    let project = public_scope(project);
     let file = cwd.join(SUBMIT_FILE);
     if !file.is_file() {
         return None;

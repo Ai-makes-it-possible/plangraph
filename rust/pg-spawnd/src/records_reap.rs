@@ -41,8 +41,13 @@ pub(crate) fn reap(state: &Path) -> Result<(), ToolError> {
 /// Only local PID evidence can settle a record without a scope or external owner.
 #[cfg(target_os = "linux")]
 pub(crate) fn dead(record: &Value, dir: &Path) -> bool {
-    if record["status"] != "running"
-        || !record["ended"].is_null()
+    record["status"] == "running" && local_owner_gone(record, dir)
+}
+
+/// Prove a local owner disappeared using its recorded process identity.
+#[cfg(target_os = "linux")]
+pub(crate) fn local_owner_gone(record: &Value, dir: &Path) -> bool {
+    if !record["ended"].is_null()
         || record["run_id"].as_str() != dir.file_name().and_then(|name| name.to_str())
         || !dir
             .symlink_metadata()

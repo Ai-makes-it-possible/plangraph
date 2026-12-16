@@ -86,3 +86,19 @@ mod tests {
         assert!(inventory.unwrap().is_empty());
     }
 }
+
+/// An alias for the managed root is allowed while a project-level symlink is refused.
+#[cfg(all(test, unix))]
+#[test]
+fn alpha_regression_prepares_checkout_under_a_symlinked_host_root() {
+    use crate::work_disks::{prepare_project_root, CheckoutKind};
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().join("root");
+    let alias = fixture.path().join("alias");
+    std::fs::create_dir(&root).unwrap();
+    std::os::unix::fs::symlink(&root, &alias).unwrap();
+    let created = prepare_project_root(&alias, "demo", CheckoutKind::Runs).unwrap();
+    assert_eq!(created, root.join("demo/runs"));
+    std::os::unix::fs::symlink(&root, root.join("escape")).unwrap();
+    assert!(prepare_project_root(&alias, "escape", CheckoutKind::Runs).is_err());
+}

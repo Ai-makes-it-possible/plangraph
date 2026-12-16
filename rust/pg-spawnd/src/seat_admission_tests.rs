@@ -1,4 +1,13 @@
 use super::*;
+
+/// Both missing and explicitly null admission policy can receive usage evidence.
+#[test]
+fn alpha_regression_seat_usage_accepts_absent_policy() {
+    for mut plan in [json!({}), json!({"seat_admission": null})] {
+        report_usage(&mut plan, &[]);
+        assert_eq!(plan["seat_admission"]["in_use_by_provider"], json!({}));
+    }
+}
 use serde_json::json;
 use std::cell::RefCell;
 
@@ -199,7 +208,7 @@ fn the_agy_cli_selector_keeps_secondary_agy_legs_out_of_the_queue_fallback() {
         "seat_admission": {"legs": {HYDROGEN: 1}, "queue_wait_seconds": 0.0}});
     let selected = crate::cli_review::select(&args, routed.to_string()).okay();
     let selected: Value = serde_json::from_str(&selected).unwrap();
-    assert_eq!(selected["legs"].as_array().unwrap().len(), 3);
+    assert_eq!(selected["legs"].as_array().unwrap().len(), 2);
     match admit(state.path(), selected, &mut quiet()) {
         Err(ToolError::Refused { message, .. }) => {
             assert!(message.starts_with("seat_queue_timeout:"), "{message}")

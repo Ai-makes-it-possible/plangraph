@@ -161,8 +161,13 @@ pub(super) fn run(home: &Path, flags: &BTreeMap<String, String>) -> Result<Vec<S
 
 /// Execute the first transition and leave CI and the landing GO to their exact-head consumers.
 #[cfg(test)]
-fn drive(repo: &Path, request: &Request, main: &Answer) -> Result<Value, String> {
-    drive_with_pace(repo, request, main, None)
+fn drive(repo: &Path, request: &Request, main: &Answer, registry: &Path) -> Result<Value, String> {
+    drive_with_verifier(repo, request, main, None, |repo, head, now| {
+        pg_worker_core::fast_check_stamp::full::verify_recorded_with_registry(
+            repo, head, now, registry,
+        )
+        .map(drop)
+    })
 }
 
 /// Advance the first verified transition and persist the review wait of each exact train head.
@@ -170,7 +175,20 @@ fn drive_with_pace(
     repo: &Path,
     request: &Request,
     main: &Answer,
+    pace: Option<(&Path, &mut Pace)>,
+) -> Result<Value, String> {
+    drive_with_verifier(repo, request, main, pace, |repo, head, now| {
+        pg_worker_core::fast_check_stamp::full::verify_recorded(repo, head, now).map(drop)
+    })
+}
+
+/// Plan a train transition with the coordinator's full-suite evidence check.
+fn drive_with_verifier(
+    repo: &Path,
+    request: &Request,
+    main: &Answer,
     mut pace: Option<(&Path, &mut Pace)>,
+    verify_full: impl Fn(&Path, &str, i64) -> Result<(), String>,
 ) -> Result<Value, String> {
     super::train::require_open_main(&main.state).map_err(str::to_owned)?;
     let fetched = git::out(repo, &["rev-parse", "--verify", super::chain::MAIN_REF])?;
@@ -244,9 +262,9 @@ fn drive_with_pace(
         Step::Land { train } => {
             let ready = &ready[&train];
             let head = &ready.manifest.train_sha;
-            pg_worker_core::fast_check_stamp::full::verify_recorded(repo, head, main.at).map_err(
-                |error| format!("drive: full host-suite stamp refused for {head}: {error}"),
-            )?;
+            verify_full(repo, head, main.at).map_err(|error| {
+                format!("drive: full host-suite stamp refused for {head}: {error}")
+            })?;
             if pace.is_some() {
                 let accept = accept::AcceptGate::configured(
                     request.accept_dir.clone(),

@@ -3,6 +3,22 @@ use std::fs;
 
 const NOW: f64 = 100_000.0;
 
+/// When every leg is silent, preserve the ordered route as a fallback.
+#[test]
+fn alpha_regression_silence_keeps_a_fallback_route() {
+    let mut plan = json!({"legs":[{"id":"a"},{"id":"b"}],"first_leg":{"id":"a"}});
+    let original = plan.clone();
+    let records: Vec<_> = ["a", "b"]
+        .into_iter()
+        .flat_map(|leg| {
+            (0..3).map(move |n| silent(&format!("run-{leg}{n}"), f64::from(n + 1), leg))
+        })
+        .collect();
+    super::suppress_silent(&mut plan, &records, NOW);
+    assert_eq!(plan["first_leg"], original["first_leg"]);
+    assert_eq!(plan["legs"], original["legs"]);
+}
+
 /// A terminal review record, in either the legacy or native format.
 fn silent(id: &str, ago: f64, leg: &str) -> Value {
     json!({"role":"review", "run_id":id, "status":"failed",

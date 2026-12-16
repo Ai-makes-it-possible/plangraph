@@ -205,6 +205,22 @@ fn completed_run_submits_its_envelope_file_through_the_cli() {
     );
 }
 
+/// Submission uses the same public scope as the foreign project's recall envelope.
+#[test]
+fn alpha_regression_memory_submission_uses_public_scope() {
+    let temp = tempfile::tempdir().unwrap();
+    let fake = Fake::new(Ok((0, "{}", "")));
+    let file = temp.path().join(SUBMIT_FILE);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, "{}\n").unwrap();
+    let mut completed = record(temp.path(), "run-memoryd", Some("fixture-project"));
+    after_run(&mut completed, &fake);
+    assert_eq!(
+        &fake.calls.borrow()[0][..3],
+        ["submit", "--project", "global"]
+    );
+}
+
 #[test]
 fn foreign_card_uses_only_the_global_public_scope() {
     let mut request = args("implement");

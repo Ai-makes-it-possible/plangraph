@@ -3,6 +3,48 @@ use pg_worker_core::run::record::Status;
 
 const PR: &str = "https://forge/p/1";
 
+/// A delivered replan starts the file comparison at the next review round.
+#[test]
+fn alpha_regression_acknowledged_replan_resets_high_file_churn() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    let args = card("p:A", json!({"pr":PR, "round_cause":REVIEW}));
+    for (index, blockers) in [8, 4, 2].into_iter().enumerate() {
+        let fields = json!({"writer_round":index+1,"batch_key":"p:BATCH","round_pr":PR,
+            "round_cause":REVIEW,"native_round":true,"round_blockers":blockers,
+            "round_high_files":["src/fixture.rs"]});
+        save_run(
+            state,
+            &format!("run-churn{index}"),
+            "p:A",
+            &fields,
+            Status::Completed,
+        );
+    }
+    let stopped = admit(state, &args).err().unwrap();
+    assert!(stopped
+        .into_error_data()
+        .message
+        .starts_with(HIGH_FILE_CHURN));
+    crate::round_replan::enqueue_stall(state, "p:BATCH", "p:A", PR, 1, "no_progress")
+        .ok()
+        .unwrap();
+    let job = std::fs::read_dir(state.join("replans"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .unwrap();
+    let mut saved = read_json(&job).ok().unwrap();
+    saved["plan"] = json!({"slices":[]});
+    saved["report"] = json!("sent");
+    std::fs::write(job, saved.to_string()).unwrap();
+    let admitted = admit(state, &args)
+        .map_err(|error| error.into_error_data().message)
+        .unwrap();
+    assert_eq!(admitted.fields["round_progress_since"], 3);
+}
+
 fn card(item: &str, fields: Value) -> Args {
     let mut fields = fields.as_object().unwrap().clone();
     fields.insert("item_key".into(), json!(item));

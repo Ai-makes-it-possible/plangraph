@@ -22,6 +22,7 @@ struct Fake {
     review_busy: usize,
     parked: Vec<Value>,
     pre_review_failure: Option<&'static str>,
+    park_checks_until: usize,
 }
 fn fake(checks: Vec<&'static str>) -> Fake {
     Fake {
@@ -42,11 +43,13 @@ fn fake(checks: Vec<&'static str>) -> Fake {
         review_busy: 0,
         parked: Vec::new(),
         pre_review_failure: None,
+        park_checks_until: 0,
     }
 }
 impl Driver for Fake {
     fn supports_capacity_wait(&self) -> bool {
         self.shared_build.is_some()
+            || self.checked.len() <= self.park_checks_until && self.park_checks_until > 0
     }
 
     fn end_cargo_target(&mut self, reclaim: bool) {
@@ -278,6 +281,18 @@ fn infra_cause_names_only_infrastructure_refusals() {
 // The host's exit-code marker takes precedence over text in a holder label.
 const BUSY: &str = "fast_checks_busy: slot held by FAILED-fixture";
 
+/// The busy budget still applies when the host stops supporting capacity waits.
+#[test]
+fn alpha_regression_busy_budget_survives_parking() {
+    let mut driver = Fake {
+        park_checks_until: FAST_CHECK_BUSY_TRIES as usize,
+        ..fake(vec![BUSY; FAST_CHECK_BUSY_TRIES as usize + 1])
+    };
+    let record = run(&mut driver, json!({}), "brief");
+    assert_eq!(record["exit_code"], 7, "{record}");
+    assert_eq!(driver.checked.len(), FAST_CHECK_BUSY_TRIES as usize + 1);
+}
+
 #[test]
 fn busy_fast_checks_rerun_without_a_writer_turn() {
     let mut driver = fake(vec![BUSY]);
@@ -377,51 +392,4 @@ fn host_busy_retries_the_same_head_on_one_other_eligible_host() {
     assert_eq!(driver.selected_hosts, ["idle"]);
 }
 
-/// Three writers share one build slot and one review seat beyond the old retry budgets.
-#[test]
-fn capacity_queue_preserves_all_three_writer_heads() {
-    use std::sync::{atomic::AtomicUsize, Arc, Barrier};
-    let build = Arc::new(AtomicUsize::new(0));
-    let review = Arc::new(AtomicUsize::new(0));
-    let start = Arc::new(Barrier::new(3));
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..3)
-            .map(|id| {
-                let mut driver = fake(vec![BUSY, SLOT, BUSY, SLOT, BUSY, SLOT]);
-                driver.shared_build = Some((Arc::clone(&build), id));
-                driver.shared_review = Some((Arc::clone(&review), id));
-                driver.review_busy = 4;
-                let start = Arc::clone(&start);
-                scope.spawn(move || {
-                    start.wait();
-                    let record = run(
-                        &mut driver,
-                        json!({"run_id": format!("run-{id}"),
-                    "run_kind":"native-codex", "role":"implement"}),
-                        "brief",
-                    );
-                    assert_eq!(record["status"], "completed", "{record}");
-                    assert_eq!(driver.turns, 1);
-                    assert_eq!(driver.stamped, ["head-1"]);
-                    assert!(driver
-                        .parked
-                        .iter()
-                        .any(|row| row["capacity_wait"]["phase"] == "review"));
-                    assert!(driver
-                        .parked
-                        .iter()
-                        .any(|row| row["capacity_wait"]["phase"] == "fast-checks"));
-                    assert!(driver
-                        .parked
-                        .iter()
-                        .all(|row| !crate::native_writer_policy::live_writer(row)));
-                    assert!(driver.parked.iter().all(|row| row["status"] == "running"));
-                    assert!(record["capacity_wait"].is_null());
-                })
-            })
-            .collect();
-        for handle in handles {
-            handle.join().unwrap();
-        }
-    });
-}
+include!("native_writer_capacity_tests.rs");

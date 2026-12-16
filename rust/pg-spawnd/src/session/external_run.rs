@@ -108,10 +108,10 @@ fn render_plain(text: &str, cwd: &Path, writer: bool) -> io::Result<String> {
 }
 
 /// Re-render an existing writer brief during a respawn without a new lane admission.
-pub(super) fn read_writer_prompt(path: &Path, role: &str) -> io::Result<String> {
+pub(super) fn read_writer_prompt(path: &Path, role: &str, cwd: &Path) -> io::Result<String> {
     let text = super::paths::read_text(path)?;
-    match crate::batch_writer_brief::render(&text).map_err(io::Error::other)? {
-        Cow::Borrowed(_) if is_writer(role) => render_plain(&text, &std::env::current_dir()?, true),
+    match crate::batch_writer_brief::render_in(&text, cwd).map_err(io::Error::other)? {
+        Cow::Borrowed(_) if is_writer(role) => render_plain(&text, cwd, true),
         Cow::Borrowed(_) => Ok(text),
         Cow::Owned(brief) => Ok(super::compose_batch(&brief)),
     }

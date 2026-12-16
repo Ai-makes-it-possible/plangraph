@@ -7,13 +7,12 @@ fn profile_rollout_reads_the_restarted_process_environment() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path();
     let profile = home.join("profile.toml");
-    // The profile probe admits mounted drives, including the Linux shared-memory mount.
-    let mount = Path::new("/dev/shm");
-    let cargo_target = mount.join("plangraph/cargo-target");
+    // Reuse the procfs mount that the rollout already reads for process environments.
+    let mount = Path::new("/proc");
+    let target = mount.join("plangraph/cargo-target");
     let spec = |order| {
         format!(
-            "host = \"fixture\"\nwriter_places = 4\n[[drives]]\npath = {:?}\nroles = [\"build\", \"worktree\"]\norder = {order}\nmin_free_gb = 0\n",
-            mount
+            "host = \"fixture\"\nwriter_places = 4\n[[drives]]\npath = {mount:?}\nroles = [\"build\", \"worktree\"]\norder = {order}\nmin_free_gb = 0\n",
         )
     };
     fs::write(&profile, spec(1)).unwrap();
@@ -28,9 +27,9 @@ fn profile_rollout_reads_the_restarted_process_environment() {
         .env_clear()
         .env("PLANGRAPH_BUILD_MOUNTS", mount)
         .env("PLANGRAPH_WORKTREE_MOUNTS", mount)
-        .env("PLANGRAPH_CARGO_TARGET_DIR", &cargo_target)
         .env("PLANGRAPH_BUILD_DRIVE_POLICY", "most-free:0")
         .env("PLANGRAPH_WORKTREE_DRIVE_POLICY", "most-free:0")
+        .env("PLANGRAPH_CARGO_TARGET_DIR", &target)
         .env("PLANGRAPH_WRITER_PLACES", "4")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
@@ -70,9 +69,15 @@ fn profile_rollout_reads_the_restarted_process_environment() {
     for key in ["PLANGRAPH_BUILD_MOUNTS", "PLANGRAPH_WORKTREE_MOUNTS"] {
         assert!(env.contains(&format!("{key}=\"{}\"\n", mount.display())));
     }
+    for key in [
+        "PLANGRAPH_BUILD_DRIVE_POLICY",
+        "PLANGRAPH_WORKTREE_DRIVE_POLICY",
+    ] {
+        assert!(env.contains(&format!("{key}=\"most-free:0\"\n")));
+    }
     assert!(env.contains(&format!(
         "PLANGRAPH_CARGO_TARGET_DIR=\"{}\"\n",
-        cargo_target.display()
+        target.display()
     )));
     for name in ["pg-spawnd-serve", "pg-feeder", "pg-disk-hygiene"] {
         let drop_in = home.join(format!(

@@ -15,8 +15,8 @@ pub(crate) fn seat_refusal(reason: &str) -> bool {
 }
 
 /// Structured verdict of one review text bound to `head`: the last VERDICT line decides and
-/// must be canonical; a `HEAD: <sha>` line naming another head, or an ACCEPT that names no
-/// changed file, is `no_verdict`.
+/// must be canonical. ACCEPT requires changed-file evidence and a change request requires an
+/// unquoted finding. A `HEAD: <sha>` that names another head invalidates either verdict.
 pub(crate) fn review_verdict(text: &str, head: &str, paths: &[String]) -> Value {
     let weak = |reason: &str| {
         let mut result = json!({"verdict":"no_verdict","status":"no_verdict","reason":reason,"head":head,"text":text});
@@ -49,12 +49,12 @@ pub(crate) fn review_verdict(text: &str, head: &str, paths: &[String]) -> Value 
     if unquoted_lines(text).any(crate::pre_review::finding_lacks_entry_point) {
         return weak("finding missing entry point");
     }
-    let names_changed_path = if verdict == "ACCEPT" {
+    let has_evidence = if verdict == "ACCEPT" {
         crate::review_artifacts::has_repository_evidence(text, paths)
     } else {
-        unquoted_lines(text).any(|line| crate::review_citation::names_diff_file(line, paths))
+        unquoted_lines(text).any(crate::pre_review::is_finding)
     };
-    if !names_changed_path {
+    if !has_evidence {
         return weak("weak_verdict");
     }
     let tested = crate::review_test_evidence::reported(text).is_some();

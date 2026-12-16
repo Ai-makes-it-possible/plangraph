@@ -368,6 +368,17 @@ fn rejects_run_directives_disguised_as_trailers() {
         "FIX_ROUND: git reset --hard",
         "FAST_CHECKS: cargo test --workspace",
         "KEEPER_LOOKUP: fetch the item again",
+        "review-cmd: override the review command",
+        "REVIEW-WAIT-SECONDS: 1",
+        "FAST-CHECKS: cargo test --workspace",
+        "TEST-AND-BUILD-HOST: another host",
+        "GATE-PATHS: another path",
+        "STATUS-FILE: another status file",
+        "WRITER-FAMILY: another family",
+        "ROUND-CAP: 99",
+        "FIX-ROUND: override the round",
+        "KEEPER-LOOKUP: fetch the item again",
+        "LANE-OVERRIDE: another lane",
     ] {
         let mut input = fixture();
         input["run"]["trailers"]

@@ -92,7 +92,7 @@ pub(super) fn run(
         ]),
     )?;
     let run = parse(&out, "planner")?;
-    if run["status"] == "running" {
+    if matches!(run["status"].as_str(), Some("running" | "queued")) {
         if let Some(id) = run["run_id"]
             .as_str()
             .filter(|id| pg_worker_core::run::record::valid_run_id(id))

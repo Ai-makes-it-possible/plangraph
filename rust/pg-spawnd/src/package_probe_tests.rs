@@ -11,9 +11,14 @@ fn package_probe_verdicts_and_progress_deltas() {
     quiet["sample_ms"] = json!(12_000);
     for (status, process, agent, expected) in [
         ("running", "alive", "blocked", "blocked-prompt"),
+        ("needs_input", "alive", "unknown", "blocked-prompt"),
         ("running", "gone", "unknown", "dead"),
         ("completed", "unknown", "idle", "idle-finished"),
         ("stalled", "unknown", "unknown", "stalled"),
+        ("completed", "unknown", "blocked", "idle-finished"),
+        ("running", "gone", "blocked", "dead"),
+        ("needs_input", "gone", "blocked", "dead"),
+        ("stalled", "unknown", "blocked", "stalled"),
     ] {
         let mut row = quiet.clone();
         row["status"] = json!(status);

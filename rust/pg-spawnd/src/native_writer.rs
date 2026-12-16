@@ -5,7 +5,6 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 #[path = "native_writer_checks.rs"]
 mod checks;
-use checks::fast_checks_through_infra;
 #[path = "native_writer_flow.rs"]
 mod flow;
 pub(crate) use flow::review_budget_seconds;
@@ -792,12 +791,6 @@ fn review_round(
             }
             Ok(())
         });
-        if pg_worker_core::run::finalize::now() >= deadline {
-            return Err((
-                REVIEW_UNSEATED_EXIT,
-                "review_deadline: reviewer family coverage still outstanding".into(),
-            ));
-        }
         match result {
             Ok(review) if review["head"] == head && review["status"] == REVIEW_DEFERRED => {
                 return Ok(review)
@@ -837,6 +830,9 @@ fn review_round(
         }
         if crate::native_review_verdict::seat_refusal(&last) {
             return Err((REVIEW_UNSEATED_EXIT, last));
+        }
+        if pg_worker_core::run::finalize::now() >= deadline {
+            return Err((REVIEW_UNSEATED_EXIT, format!("review_deadline: {last}")));
         }
     }
     Err((

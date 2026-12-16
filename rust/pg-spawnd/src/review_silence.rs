@@ -89,6 +89,13 @@ pub(crate) fn suppress(plan: &mut Value, records: &[Value], now: f64) {
     let Some(legs) = plan.get_mut("legs").and_then(Value::as_array_mut) else {
         return;
     };
+    if legs.iter().all(|leg| {
+        leg["id"]
+            .as_str()
+            .is_some_and(|id| suppressed.contains_key(id))
+    }) {
+        return;
+    }
     let mut skipped = Vec::new();
     legs.retain(|leg| {
         let Some(id) = leg["id"].as_str() else {
@@ -104,8 +111,7 @@ pub(crate) fn suppress(plan: &mut Value, records: &[Value], now: f64) {
     if skipped.is_empty() {
         return;
     }
-    let first = legs.first().cloned().unwrap_or(Value::Null);
-    plan["first_leg"] = first;
+    plan["first_leg"] = legs[0].clone();
     if !plan["skipped"].is_array() {
         plan["skipped"] = json!([]);
     }

@@ -72,13 +72,24 @@ pub fn read_file(path: &Path) -> Result<Value, ProjectionError> {
 }
 
 /// Select paths only from repositories the registry declares public.
-fn public_paths(repos: &Value, public: &BTreeSet<&str>) -> Map<String, Value> {
+fn public_paths(
+    repos: &Value,
+    public: &BTreeSet<&str>,
+    windows: bool,
+    host: &str,
+) -> Result<Map<String, Value>, ProjectionError> {
     repos
         .as_object()
         .into_iter()
         .flatten()
         .filter(|(id, _)| public.contains(id.as_str()))
-        .map(|(id, repo)| (id.clone(), repo["root"].clone()))
+        .map(|(id, repo)| {
+            let raw = &repo["root"];
+            raw.as_str()
+                .filter(|root| checkout_root(root, windows))
+                .ok_or_else(|| rejected(format!("{host}.repos.{id}.root"), raw))?;
+            Ok((id.clone(), raw.clone()))
+        })
         .collect()
 }
 
@@ -141,8 +152,16 @@ fn hop(host: &Value, windows: bool, path: &str) -> Result<Map<String, Value>, Pr
             return Err(rejected(format!("{path}.wsl_distro"), raw));
         }
         hop.insert("wsl_distro".into(), raw.clone());
-        if let Some(path) = host["env"].get("PATH") {
-            hop.insert("env".into(), json!({"PATH": path}));
+        if let Some(raw) = host["env"].get("PATH") {
+            let key = format!("{path}.env.PATH");
+            let value = string_field(raw, &key)?;
+            if value
+                .bytes()
+                .any(|byte| !byte.is_ascii_alphanumeric() && !b" _./:+-".contains(&byte))
+            {
+                return Err(rejected(key, raw));
+            }
+            hop.insert("env".into(), json!({"PATH": value}));
         }
     }
     Ok(hop)
@@ -187,15 +206,16 @@ fn ssh_routes(
         return Ok((Value::Object(ps), None));
     }
 
-    let floor = host["caps"]
-        .get("mem_floor_mb")
-        .ok_or_else(|| rejected(format!("{path}.caps.mem_floor_mb"), &Value::Null))?;
+    let raw_floor = &host["caps"]["mem_floor_mb"];
+    let floor = raw_floor
+        .as_u64()
+        .ok_or_else(|| rejected(format!("{path}.caps.mem_floor_mb"), raw_floor))?;
     let mut overflow = hop;
     overflow.extend([
         ("ssh".into(), json!(target)),
         ("repo".into(), json!(root)),
         ("spawner_src".into(), json!(src)),
-        ("floor_mb".into(), floor.clone()),
+        ("floor_mb".into(), json!(floor)),
     ]);
     if let Some(roles) = host.get("roles") {
         let state = host
@@ -210,7 +230,10 @@ fn ssh_routes(
                     .cloned()
                     .unwrap_or(json!(false)),
             ),
-            ("repos".into(), Value::Object(public_paths(repos, public))),
+            (
+                "repos".into(),
+                Value::Object(public_paths(repos, public, windows, &path)?),
+            ),
             (
                 "session_unit".into(),
                 host["env"]["PG_SESSION_UNIT"].clone(),
@@ -265,7 +288,12 @@ pub fn generate(registry: &Value) -> Result<Value, ProjectionError> {
                     .filter_map(Value::as_str)
                     .any(|alias| alias.to_lowercase() == local.to_lowercase())
         }) {
-            paths.extend(public_paths(&host["repos"], &public));
+            paths.extend(public_paths(
+                &host["repos"],
+                &public,
+                host["os"] == "windows",
+                &format!("hosts[{index}]"),
+            )?);
         }
         if host["transport"] == "local" || host["repos"]["plangraph"].is_null() {
             continue;

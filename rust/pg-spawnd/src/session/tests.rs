@@ -386,7 +386,7 @@ fn a_plain_writer_brief_names_its_test_and_build_host() {
         external_run::fresh_prompt(&prompt, fixture.path(), "review", None, None).unwrap();
     assert_eq!(review, "Plain writer brief");
     assert_eq!(
-        external_run::read_writer_prompt(&prompt, "review").unwrap(),
+        external_run::read_writer_prompt(&prompt, "review", fixture.path()).unwrap(),
         review
     );
 }

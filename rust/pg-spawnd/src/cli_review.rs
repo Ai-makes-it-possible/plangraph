@@ -25,7 +25,7 @@ pub(crate) fn eligible(leg: &Value) -> bool {
             (leg["harness"].as_str(), leg["model"].as_str()),
             (
                 Some("agy"),
-                Some("gemini-4-hydrogen-high" | "gemini-4-neon-medium" | "gemini-4-neon-high")
+                Some("gemini-4-hydrogen-high" | "gemini-4-neon-high")
             ) | (Some("agy" | "claude"), Some(SONNET_HIGH_MODEL))
         )
 }

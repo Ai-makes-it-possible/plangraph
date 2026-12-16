@@ -2,6 +2,53 @@ use super::{arguments::Arguments, external_run, tests::launch_git};
 use serde_json::{json, Value};
 use std::path::Path;
 
+/// Respawn renders a versioned brief against the destination's gate list.
+#[test]
+fn alpha_regression_respawn_renders_from_the_launch_checkout() {
+    let fixture = tempfile::tempdir().unwrap();
+    let cwd = fixture.path();
+    std::fs::create_dir(cwd.join("tools")).unwrap();
+    std::fs::write(
+        cwd.join("tools/ci_commit_gate.py"),
+        "GATE_PATHS = ('fixture-only/gate',)\n",
+    )
+    .unwrap();
+    let prompt = cwd.join("brief");
+    let card = cwd.join("writer.card.md");
+    std::fs::write(
+        &prompt,
+        include_str!("../../tests/fixtures/batch-writer-input.txt"),
+    )
+    .unwrap();
+    std::fs::write(&card, "# Fixture card\n").unwrap();
+    std::fs::write(cwd.join("writer.md"), "Fixture handoff\n").unwrap();
+    let args = Arguments::parse(
+        [
+            "writer",
+            cwd.to_str().unwrap(),
+            "fixture-model",
+            "high",
+            prompt.to_str().unwrap(),
+            "--respawn",
+            "--card",
+            card.to_str().unwrap(),
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    )
+    .unwrap();
+    let paths = super::Paths {
+        state: cwd.join("state"),
+        home: cwd.into(),
+        ops: cwd.join("ops"),
+    };
+    let request = super::Request::new(args, &paths).unwrap();
+    let restart = super::restart::prepare(&request, &paths, None)
+        .unwrap()
+        .unwrap();
+    assert!(restart.prompt.contains("fixture-only/gate"));
+}
+
 /// Publish a holding run with the same lifecycle code used by a Claude launch.
 fn register_fixture(state: &Path, admitted: &Value) -> crate::external_run::Registered {
     let mut record = admitted.clone();

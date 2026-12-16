@@ -364,7 +364,8 @@ pub fn required_work_root() -> io::Result<PathBuf> {
 
 /// Create the project and kind directories under a verified host root.
 pub fn prepare_project_root(root: &Path, project: &str, kind: CheckoutKind) -> io::Result<PathBuf> {
-    let path = project_root(root, project, kind)?;
+    let root = crate::workspace_launch::git_worktree_path(&root.canonicalize()?);
+    let path = project_root(&root, project, kind)?;
     for dir in [
         path.parent().expect("project root has parent"),
         path.as_path(),
@@ -374,7 +375,9 @@ pub fn prepare_project_root(root: &Path, project: &str, kind: CheckoutKind) -> i
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
         }
-        if !dir.symlink_metadata()?.is_dir() || dir.canonicalize()? != dir {
+        if !dir.symlink_metadata()?.is_dir()
+            || crate::workspace_launch::git_worktree_path(&dir.canonicalize()?) != dir
+        {
             return Err(io::Error::other(format!(
                 "checkout directory escapes host root: {}",
                 dir.display()

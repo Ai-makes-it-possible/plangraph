@@ -84,7 +84,9 @@ fn postgres_tracks_creation_use_removal_and_vanishing_across_connections() {
     assert_eq!(row.host, host);
     assert_eq!(row.item_keys, ["sample:ITEM"]);
     assert!(creator
-        .reap_ended(host, &path, |_| panic!("live row must never be reaped"))
+        .reap_ended(host, &path, |_| -> std::io::Result<()> {
+            panic!("live row must never be reaped")
+        })
         .is_err());
     crate::git::git(
         &path,
