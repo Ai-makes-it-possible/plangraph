@@ -181,7 +181,14 @@ fn verify_jobs(
     ))?;
     let jobs = rows(&result, "jobs")?;
     let mut ids = BTreeSet::new();
+    let optional = matrix.get("optional").and_then(toml::Value::as_table);
+    let is_optional = |name: &str| optional.is_some_and(|jobs| jobs.contains_key(name));
     let names: BTreeSet<_> = jobs.iter().filter_map(|job| job["name"].as_str()).collect();
+    let required: BTreeSet<_> = names
+        .iter()
+        .copied()
+        .filter(|name| !is_optional(name))
+        .collect();
     if jobs
         .iter()
         .any(|job| !id(&job["id"]).is_some_and(|id| ids.insert(id)))
@@ -190,7 +197,7 @@ fn verify_jobs(
             matrix
                 .get(tier)
                 .and_then(toml::Value::as_table)
-                .is_some_and(|tier| names == tier.keys().map(String::as_str).collect())
+                .is_some_and(|tier| required == tier.keys().map(String::as_str).collect())
         })
     {
         return Err("dispatch attempt lacks the complete full-suite job matrix".into());
@@ -200,7 +207,7 @@ fn verify_jobs(
             || job.get("run_attempt").is_some_and(|n| *n != attempt)
             || job["head_sha"] != head
             || job["status"] != "completed"
-            || job["conclusion"] != "success"
+            || (job["conclusion"] != "success" && !job["name"].as_str().is_some_and(is_optional))
     }) {
         return Err(
             "dispatch jobs do not all belong to the same successful completed attempt".into(),

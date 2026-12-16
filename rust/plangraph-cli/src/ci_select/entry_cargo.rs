@@ -16,7 +16,16 @@ pub(super) fn rust_plan(root: &Path, paths: &[String]) -> Result<Vec<Vec<String>
     {
         return Err("cannot remove the shared nextest deadline config".into());
     }
-    let packages = crate::fast_check_packages::packages(root, &rust_paths, false, false)?;
+    let workspace_root = root.join("rust");
+    let shared = rust_paths.iter().any(|path| {
+        !root
+            .join(path)
+            .ancestors()
+            .skip(1)
+            .take_while(|directory| *directory != workspace_root)
+            .any(|directory| directory.join("Cargo.toml").is_file())
+    });
+    let packages = crate::fast_check_packages::packages(root, &rust_paths, shared, false)?;
     let mut workspace = vec!["cargo".into(), "test".into(), "--no-fail-fast".into()];
     let mut standalone = Vec::new();
     for package in packages {
@@ -148,5 +157,10 @@ mod tests {
         );
         assert!(commands[1].ends_with(&["--lib".into(), "--bins".into()]));
         assert!(commands[2].ends_with(&["--test".into(), "replay".into()]));
+        let shared = rust_plan(root, &["rust/.config/unowned.toml".into()]).unwrap();
+        assert_eq!(
+            shared[0],
+            ["cargo", "test", "--no-fail-fast", "-p", "pg-spawnd"]
+        );
     }
 }

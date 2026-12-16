@@ -135,6 +135,12 @@ fn workflow_selects_with_rust_and_gates_from_base() {
         .unwrap();
     assert!(select.contains("ci select --event"));
     assert!(select.contains("ci reuse-full"));
+    for job in ["rust-windows", "rust-windows-core"] {
+        assert!(wf["jobs"][job]["if"]
+            .as_str()
+            .unwrap()
+            .contains("outputs.windows-required == 'true'"));
+    }
     let gate = super::steps(&wf["jobs"]["ci-gate"]);
     for job in ["select", "ci-gate"] {
         assert!(super::steps(&wf["jobs"][job]).iter().any(|step| {

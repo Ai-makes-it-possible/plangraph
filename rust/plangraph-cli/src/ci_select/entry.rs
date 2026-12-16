@@ -306,8 +306,8 @@ pub(super) fn run(argv: &[String]) -> Result<bool, String> {
                 command.current_dir(root.join("rust"));
             } else {
                 command
-                    .current_dir(&root)
-                    .env("PYTHONPATH", pythonpath(&root)?);
+                    .current_dir(root)
+                    .env("PYTHONPATH", pythonpath(root)?);
             }
             if !command
                 .args(&argv[1..])

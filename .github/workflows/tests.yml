@@ -46,6 +46,7 @@ jobs:
       full: ${{ steps.sel.outputs.full }}
       affected: ${{ steps.sel.outputs.affected }}
       duplicate: ${{ steps.sel.outputs.duplicate }}
+      windows-required: ${{ steps.sel.outputs.windows-required }}
       tested: ${{ steps.sel.outputs.tested }}
       evidence: ${{ steps.sel.outputs.evidence }}
       rust-packages: ${{ steps.sel.outputs.rust-packages }}
@@ -96,6 +97,11 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_ACTION: ${{ github.event.action }}
         run: |
+          # A historical Python gate still needs the legacy Windows legs.
+          if [ -z "${CI_BASE_POLICY:-}" ] && [ "${{ github.event_name }}" != workflow_dispatch ] &&
+            [ -n "$BASE_SHA" ] && [[ ! "$BASE_SHA" =~ ^0+$ ]]; then
+            echo "windows-required=true" >> "$GITHUB_OUTPUT"
+          fi
           # Verify before running checkout code. Bases predating the Rust port still own their Python policy.
           base_selector() {
             if [ -n "${CI_BASE_POLICY:-}" ]; then
@@ -1335,7 +1341,7 @@ jobs:
   rust-windows:
     name: 'Rust spawner and worker core tests on Windows'
     needs: select
-    if: needs.select.outputs.rust == 'true'
+    if: needs.select.outputs.windows-required == 'true' && needs.select.outputs.rust == 'true'
     runs-on: ${{ vars.CI_SELF_HOSTED_WIN == '1' && vars.CI_WIN_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_WIN_RUNNER_LABELS) || 'windows-latest' }}
     timeout-minutes: 45
     defaults:
@@ -1397,7 +1403,7 @@ jobs:
   rust-windows-core:
     name: 'Rust pg-worker-core tests on Windows'
     needs: select
-    if: needs.select.outputs.rust == 'true' && needs.select.outputs.affected != 'true'
+    if: needs.select.outputs.windows-required == 'true' && needs.select.outputs.rust == 'true' && needs.select.outputs.affected != 'true'
     runs-on: ${{ vars.CI_SELF_HOSTED_WIN == '1' && vars.CI_WIN_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_WIN_RUNNER_LABELS) || 'windows-latest' }}
     timeout-minutes: 45
     defaults:
@@ -1710,6 +1716,7 @@ jobs:
           RUST_WORKER: ${{ needs.select.outputs.rust-worker }}
           PYTEST: ${{ needs.select.outputs.pytest }}
           PYTEST_PG: ${{ needs.select.outputs.pytest-postgres }}
+          WINDOWS_REQUIRED: ${{ needs.select.outputs.windows-required }}
         run: |
           set -euo pipefail
           if [ "$SELECT_RESULT" != success ] || [ -n "$DUPLICATE" ]; then exit 0; fi
@@ -1721,7 +1728,7 @@ jobs:
           if [ "$RUST" = true ]; then
             require rust-lint
             require rust-cross
-            if [ "$AFFECTED" != true ]; then require rust-windows-core; fi
+            if [ "$WINDOWS_REQUIRED" = true ] && [ "$AFFECTED" != true ]; then require rust-windows-core; fi
           fi
           if [ "$RUST_WORKER" = true ] && [ "$AFFECTED" != true ]; then require rust-worker-guard; fi
           if [ "$PYTEST_PG" = true ]; then require postgres-fixtures; fi

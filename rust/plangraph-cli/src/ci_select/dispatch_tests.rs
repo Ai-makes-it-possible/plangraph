@@ -17,7 +17,7 @@ fn ci_select_dispatch_proof_binds_to_the_exact_green_attempt() {
         merge: "",
         workflow_sha: "",
     };
-    let matrix = "[hosted]\nlinux = 'rust'\nci-gate = 'ci-gate'\n[self]\nlinux = 'rust'\nci-gate = 'ci-gate'"
+    let matrix = "[hosted]\nlinux = 'rust'\nci-gate = 'ci-gate'\n[self]\nlinux = 'rust'\nci-gate = 'ci-gate'\n[optional]\nwindows = 'rust-windows'"
         .parse().unwrap();
     let run = json!({
         "id": 31, "run_number": 9, "run_attempt": 2, "check_suite_id": 29, "workflow_id": 4,
@@ -71,6 +71,15 @@ fn ci_select_dispatch_proof_binds_to_the_exact_green_attempt() {
     };
     assert_eq!(
         prove("", Value::Null).unwrap(),
+        format!("31 attempt 2 workflow {blob}")
+    );
+    let mut with_optional = jobs.clone();
+    with_optional.push(json!({
+        "id": 43, "name": "windows", "run_id": 31, "head_sha": head,
+        "status": "completed", "conclusion": "skipped",
+    }));
+    assert_eq!(
+        prove("jobs", json!({"total_count": 3, "jobs": with_optional})).unwrap(),
         format!("31 attempt 2 workflow {blob}")
     );
     assert!(prove(

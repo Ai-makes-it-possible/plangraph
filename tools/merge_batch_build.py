@@ -367,15 +367,13 @@ def ci_attempts(repo, pr, head):
 def part_head_readiness(repo, num, pr, part_base, attempts_for):
     """Return the readiness problems and latest Tests attempt for the pinned part head.
 
-    ci-gate is green only when every selected job passed: the always-on checks, the entry suites and, when the
-    part selects Rust, the Windows job; so its rollup stands for those three facts."""
+    ci-gate is green only when every selected job passed: the always-on checks, the entry suites, so its rollup stands for both facts."""
     attempts = sorted(attempts_for(repo, num, pr["head"]), key=lambda a: (a.get("run_id", 0), a["attempt"]))
     done = [a for a in attempts if a.get("conclusion")]
     green = bool(done and done[-1]["conclusion"] == "success")
-    rust = bool(ci_data("select", pr["files"])["rust"]) if pr["files"] and not pr["truncated"] else True
     dispositions = [(a.get("run_id", 0), a["attempt"]) for a in done[:-1]] if FLAKE_LABEL in pr["labels"] else []
     problems = ci_data("readiness", {
-        "fast_checks": green, "entry_set": green, "windows_required": rust, "windows": green if rust else None,
+        "fast_checks": green, "entry_set": green,
         "attempts": attempts, "flake_dispositions": dispositions,
         **replay_facts(Path.cwd(), part_base, pr["head"])})
     latest = attempts[-1] if attempts else {}

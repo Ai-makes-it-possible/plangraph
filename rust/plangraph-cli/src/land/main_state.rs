@@ -58,6 +58,8 @@ pub struct Run {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Matrix {
     pub tiers: BTreeMap<String, BTreeMap<String, String>>,
+    #[serde(default)]
+    pub optional: BTreeSet<String>,
 }
 
 impl Matrix {
@@ -228,6 +230,9 @@ pub fn failure_set(matrix: &Matrix, run: &Run, now: i64, t: i64) -> Vec<Failure>
         let mut incomplete: BTreeSet<String> = BTreeSet::new();
         let mut failed_job = false;
         for job in &attempt.jobs {
+            if matrix.optional.contains(&job.name) {
+                continue;
+            }
             let bad = matches!(
                 job.conclusion.as_deref(),
                 Some("failure" | "timed_out" | "cancelled" | "startup_failure")

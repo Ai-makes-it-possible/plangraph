@@ -226,3 +226,108 @@ fn ci_select_pushed_merge_checks_the_first_parent_diff() {
         );
     }
 }
+
+/// Infer suites from the complete rename-split PR diff.
+#[test]
+fn ci_select_pr_rename_to_docs_keeps_the_old_code_suite() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    git(root, &["init", "-q"]);
+    write(root, "src/module.py", "# fixture\n");
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "code"]);
+    std::fs::create_dir(root.join("docs")).unwrap();
+    git(root, &["mv", "src/module.py", "docs/module.md"]);
+    git(root, &["commit", "-qm", "rename"]);
+    let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .current_dir(root)
+        .env_remove("GITHUB_OUTPUT")
+        .args([
+            "ci",
+            "select",
+            "--event",
+            "pull_request",
+            "--base",
+            "HEAD^",
+            "--head",
+            "HEAD",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("pytest=true\n"));
+}
+
+/// An octopus merge skips heavy jobs only when all of its changes are text.
+#[test]
+fn ci_select_pushed_octopus_merge_checks_every_leg() {
+    for second in ["docs/second.md", "src/second.py"] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        git(root, &["init", "-qb", "main"]);
+        write(root, "README.md", "base\n");
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "base"]);
+        for (branch, file) in [("docs-part", "docs/first.md"), ("second-part", second)] {
+            git(root, &["checkout", "-qb", branch, "main"]);
+            write(root, file, "fixture\n");
+            git(root, &["add", "."]);
+            git(root, &["commit", "-qm", "part"]);
+        }
+        git(root, &["checkout", "-q", "main"]);
+        git(
+            root,
+            &["merge", "--no-ff", "--no-edit", "docs-part", "second-part"],
+        );
+        let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .current_dir(root)
+            .env("GITHUB_SHA", "HEAD")
+            .env_remove("GITHUB_OUTPUT")
+            .args([
+                "ci", "select", "--event", "push", "--base", "HEAD^1", "--head", "HEAD",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).contains("evidence=text-only merge"),
+            second.ends_with(".md")
+        );
+    }
+}
+
+/// A path Git can represent but UTF-8 cannot must never establish a text-only run.
+#[cfg(unix)]
+#[test]
+fn ci_select_invalid_utf8_is_not_text_only_evidence() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    git(root, &["init", "-qb", "main"]);
+    write(root, "README.md", "base\n");
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "base"]);
+    git(root, &["checkout", "-qb", "part"]);
+    std::fs::write(
+        root.join(OsString::from_vec(b"note-\xff.md".to_vec())),
+        b"fixture",
+    )
+    .unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "part"]);
+    git(root, &["checkout", "-q", "main"]);
+    git(root, &["merge", "--no-ff", "--no-edit", "part"]);
+    let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .current_dir(root)
+        .env("GITHUB_SHA", "HEAD")
+        .env_remove("GITHUB_OUTPUT")
+        .args([
+            "ci", "select", "--event", "push", "--base", "HEAD^1", "--head", "HEAD",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("evidence=text-only merge"));
+}
