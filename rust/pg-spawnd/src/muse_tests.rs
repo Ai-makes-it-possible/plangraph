@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "muse_reservation_tests.rs"]
+mod reservation;
+
 fn seat(id: &str, family: &str) -> Value {
     json!({"id":id,"harness":"opencode","model":id,"family":family})
 }
@@ -268,7 +271,9 @@ fn muse_dispatch_advances_each_saturated_slot_to_its_substitute() {
         .flatten()
         .unwrap();
     let plan = json!({"review_seats":[leg(),subq],
-        "legs":[leg(),seat(OPENCODE_MUSE,"muse"),subq,seat(DEEPSEEK,"deepseek")],
+        "legs":[leg(),seat("unlisted-meta","meta"),
+                seat("opencode-meta-muse-ember","muse"),seat(OPENCODE_MUSE,"muse"),
+                subq,seat("unlisted-subq","subq"),seat(DEEPSEEK,"deepseek")],
         "seat_admission":limits});
     let group = route::dispatch_seats_with(state.path(), &Default::default(), &plan, |_, plan| {
         Ok(json!({"run_id":plan["first_leg"]["id"],"status":"completed"}))

@@ -4,6 +4,7 @@ use crate::{
     errors::ToolError,
     placement::{parameter, Args},
 };
+use pg_worker_core::review_split::REQUIRED_LEGS;
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -114,33 +115,33 @@ pub(crate) fn extend_route(plan: &mut Value, args: &Args, installed: bool) {
     }
 }
 
-/// Preserve the required Muse and SubQ coverage, with the existing DeepSeek quota substitute.
+/// Preserve the required Muse and SubQ coverage, with routed quota substitutes.
 fn require_pair(plan: &mut Value, args: &Args) {
     let legs = plan["legs"].as_array().unwrap();
     let muse = legs.iter().find(|candidate| is_muse(candidate)).unwrap();
+    let [subq, substitutes @ ..] = REQUIRED_LEGS[1].0 else {
+        unreachable!("the required SubQ slot has a primary leg");
+    };
     let subq_blocked = plan["skipped"]
         .as_array()
         .into_iter()
         .flatten()
         .any(|skip| {
-            skip["leg"] == "opencode-go-subq-savant"
+            skip["leg"] == *subq
                 && skip["reason"].as_str().is_some_and(|reason| {
                     ["limit", "quota", "cap", "timeout", "timed out"]
                         .iter()
                         .any(|marker| reason.contains(marker))
                 })
         });
-    let second = legs
-        .iter()
-        .find(|leg| leg["id"] == "opencode-go-subq-savant")
-        .or_else(|| {
-            subq_blocked
-                .then(|| {
-                    legs.iter()
-                        .find(|leg| leg["id"] == "opencode-go-deepseek-v4-flash")
-                })
-                .flatten()
-        });
+    let routed_leg = |id| legs.iter().find(|leg| leg["id"] == id);
+    let second = routed_leg(*subq).or_else(|| {
+        if subq_blocked {
+            substitutes.iter().find_map(|&id| routed_leg(id))
+        } else {
+            None
+        }
+    });
     let seats: Vec<_> = std::iter::once(muse).chain(second).cloned().collect();
     let coverage: Vec<_> = seats
         .iter()
@@ -181,7 +182,7 @@ fn replace_seat(plan: &mut Value, before: impl Fn(&Value) -> bool) {
         }
     }
     if let Some(bounds) = plan["seat_admission"]["legs"].as_object_mut() {
-        if let Some(limit) = bounds.get("opencode-go-muse-ember").cloned() {
+        if let Some(limit) = bounds.get(REQUIRED_LEGS[0].0[0]).cloned() {
             bounds.insert(LEG["id"].as_str().unwrap().into(), limit);
         }
     }
@@ -261,16 +262,21 @@ fn admit_slot(
     routed: &[Value],
     dry: bool,
 ) -> Result<(Value, Option<crate::seat_admission::Reservation>), ToolError> {
-    let substitutes = LEG["before"].as_array().expect("registered Muse fallbacks");
     let mut candidates = vec![seat];
     if args.get("no_fallthrough") != Some(&json!(true)) {
-        candidates.extend(routed.iter().filter(|candidate| {
-            candidate["id"] != seat["id"]
-                && (candidate["family"] == seat["family"]
-                    || (is_muse(seat) && substitutes.contains(&candidate["id"]))
-                    || (seat["id"] == "opencode-go-subq-savant"
-                        && candidate["id"] == "opencode-go-deepseek-v4-flash"))
-        }));
+        let substitutes = if is_muse(seat) {
+            REQUIRED_LEGS[0].0
+        } else {
+            seat["id"]
+                .as_str()
+                .and_then(|id| REQUIRED_LEGS.iter().find(|(ids, _)| ids.contains(&id)))
+                .map_or(&[][..], |(ids, _)| *ids)
+        };
+        for &id in substitutes {
+            if seat["id"] != id {
+                candidates.extend(routed.iter().find(|candidate| candidate["id"] == id));
+            }
+        }
     }
     let mut refusal = None;
     for (index, candidate) in candidates.iter().enumerate() {

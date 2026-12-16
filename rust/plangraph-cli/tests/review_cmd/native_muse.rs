@@ -1,9 +1,16 @@
 use super::*;
 use serde_json::json;
 
-/// Exercise the native transport and the legacy route when its supervisor is absent.
-#[test]
-fn review_uses_muse_seats_or_falls_back_when_the_supervisor_is_unavailable() {
+struct ReviewFixture {
+    _tmp: TempDir,
+    command: Command,
+    log: PathBuf,
+    approval: PathBuf,
+    head: String,
+}
+
+/// Configure the frontend with both native and legacy transports in an isolated checkout.
+fn review_fixture() -> ReviewFixture {
     let (tmp, work, _, base) = init_repo_with_origin();
     fs::write(work.join("caller.rs"), "pub fn caller() {}\n").unwrap();
     git(&work, &["add", "caller.rs"]);
@@ -32,7 +39,11 @@ esac
 if [ "$1" = -m ] && [ "$2" = plangraph.spawner.cli ]; then
     case " $* " in
       *' route '*) printf 'legacy:route\n' >> "$MUSE_FIXTURE_LOG"; printf '%s\n' "$MUSE_FIXTURE_LEGACY_ROUTE";;
-      *' spawn '*) printf 'legacy:spawn\n' >> "$MUSE_FIXTURE_LOG"; printf '%s\n' "$MUSE_FIXTURE_LEGACY_SEATS";;
+      *' spawn '*)
+        case " $* " in
+          *' --leg '*) printf 'legacy:replace\n' >> "$MUSE_FIXTURE_LOG"; printf '%s\n' "$MUSE_FIXTURE_REPLACEMENT";;
+          *) printf 'legacy:spawn\n' >> "$MUSE_FIXTURE_LOG"; printf '%s\n' "$MUSE_FIXTURE_LEGACY_SEATS";;
+        esac;;
       *) exit 2;;
     esac
 else
@@ -40,62 +51,111 @@ else
 fi
 "#,
     );
-    let make_route = |leg: &Value, second: &Value| json!({"first_leg":leg,"legs":[leg,second],"review_seats":[leg,second]});
-    let make_seats = |first: &Value, second: &Value| {
-        json!({"seats":[
-            {"run_id":"run-first","status":"dry_run","chosen_leg":first},
-            {"run_id":"run-second","status":"dry_run","chosen_leg":second}
-        ]})
-    };
-    let muse = json!({"id":"muse-ember-1.1","harness":"muse","family":"meta","tool_mode":"tools"});
-    let opencode =
-        json!({"id":"opencode-muse","harness":"opencode","family":"muse","tool_mode":"tools"});
-    let second = json!({"id":"subq","harness":"opencode","family":"subq","tool_mode":"tools"});
     let path = std::env::var_os("PATH").unwrap_or_default();
     let path =
         std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path))).unwrap();
-    for (route, expected) in [
+    let log = tmp.path().join("transport.log");
+    let approval = tmp.path().join("approval.txt");
+    let state = tmp.path().join("state");
+    let mut command = Command::new(plangraph_bin());
+    command
+        .args([
+            "review",
+            "--repo",
+            work.to_str().unwrap(),
+            "--base",
+            &base,
+            "--head",
+            &head,
+            "--approval",
+            approval.to_str().unwrap(),
+            "--state",
+            state.to_str().unwrap(),
+            "--seats",
+            "--no-fetch",
+        ])
+        .env_remove("PLANGRAPH_SPAWNER_CMD")
+        .env("PATH", &path)
+        .env("PG_SPAWND_PYTHON", &python)
+        .env("MUSE_FIXTURE_PYTHON", test_python::command().get_program())
+        .env("MUSE_FIXTURE_LOG", &log)
+        .env("PYTHONPATH", repo_root().join("src"))
+        .env("XDG_STATE_HOME", tmp.path().join("site-state"));
+    ReviewFixture {
+        _tmp: tmp,
+        command,
+        log,
+        approval,
+        head,
+    }
+}
+
+fn muse_leg() -> Value {
+    json!({"id":"muse-ember-1.1","harness":"muse","family":"meta","tool_mode":"tools"})
+}
+
+fn opencode_leg() -> Value {
+    json!({"id":"opencode-muse","harness":"opencode","family":"muse","tool_mode":"tools"})
+}
+
+fn second_leg() -> Value {
+    json!({"id":"subq","harness":"opencode","family":"subq","tool_mode":"tools"})
+}
+
+fn route(leg: &Value, second: &Value) -> Value {
+    json!({"first_leg":leg,"legs":[leg,second],"review_seats":[leg,second]})
+}
+
+fn dry_seats(first: &Value, second: &Value) -> Value {
+    json!({"seats":[
+        {"run_id":"run-first","status":"dry_run","chosen_leg":first},
+        {"run_id":"run-second","status":"dry_run","chosen_leg":second}
+    ]})
+}
+
+fn passing_seat(id: &str, leg: &Value, head: &str) -> Value {
+    json!({"run_id":id,"status":"completed","exit_code":0,"chosen_leg":leg,
+        "stdout_tail":format!("HEAD: {head}\nFILES READ: caller.rs\nTEST_GAMING: no\nVERDICT: PASS\n")})
+}
+
+/// Exercise the native transport and the legacy route when its supervisor is absent.
+#[test]
+fn review_uses_muse_seats_or_falls_back_when_the_supervisor_is_unavailable() {
+    let mut fixture = review_fixture();
+    fixture.command.arg("--dry-run");
+    let muse = muse_leg();
+    let opencode = opencode_leg();
+    let second = second_leg();
+    for (preview, legacy_first, expected) in [
         (
-            make_route(&muse, &second),
+            route(&muse, &second),
+            &opencode,
             "supervisor:review-route\nsupervisor:review-parts\n",
         ),
         (
             json!({"supervisor_unavailable":true}),
+            &opencode,
+            "supervisor:review-route\nlegacy:route\nlegacy:spawn\n",
+        ),
+        (
+            json!({"supervisor_unavailable":true}),
+            &muse,
             "supervisor:review-route\nlegacy:route\nlegacy:spawn\n",
         ),
     ] {
-        let log = tmp.path().join("transport.log");
-        fs::write(&log, "").unwrap();
-        let result = Command::new(plangraph_bin())
-            .args([
-                "review",
-                "--repo",
-                work.to_str().unwrap(),
-                "--base",
-                &base,
-                "--head",
-                &head,
-                "--dry-run",
-                "--seats",
-                "--no-fetch",
-            ])
-            .env_remove("PLANGRAPH_SPAWNER_CMD")
-            .env("PATH", &path)
-            .env("PG_SPAWND_PYTHON", &python)
-            .env("MUSE_FIXTURE_PYTHON", test_python::command().get_program())
-            .env("MUSE_FIXTURE_LOG", &log)
-            .env("MUSE_FIXTURE_ROUTE", route.to_string())
-            .env("MUSE_FIXTURE_SEATS", make_seats(&muse, &second).to_string())
+        fs::write(&fixture.log, "").unwrap();
+        let result = fixture
+            .command
+            .env("MUSE_FIXTURE_ROUTE", preview.to_string())
+            .env("MUSE_FIXTURE_SEATS", dry_seats(&muse, &second).to_string())
             .env(
                 "MUSE_FIXTURE_LEGACY_ROUTE",
-                make_route(&opencode, &second).to_string(),
+                route(legacy_first, &second).to_string(),
             )
             .env(
                 "MUSE_FIXTURE_LEGACY_SEATS",
-                make_seats(&opencode, &second).to_string(),
+                dry_seats(legacy_first, &second).to_string(),
             )
-            .env("PYTHONPATH", repo_root().join("src"))
-            .env("XDG_STATE_HOME", tmp.path().join("site-state"))
             .output()
             .unwrap();
         assert!(
@@ -103,6 +163,85 @@ fi
             "{}",
             String::from_utf8_lossy(&result.stderr)
         );
-        assert_eq!(fs::read_to_string(&log).unwrap(), expected);
+        assert_eq!(fs::read_to_string(&fixture.log).unwrap(), expected);
+    }
+}
+
+/// A legacy route can select Muse as a replacement without changing transport.
+#[test]
+fn review_keeps_a_legacy_muse_replacement_on_the_legacy_transport() {
+    let mut fixture = review_fixture();
+    let (first, muse, second) = (opencode_leg(), muse_leg(), second_leg());
+    let mut legacy_route = route(&first, &second);
+    legacy_route["legs"] = json!([first, muse, second]);
+    let original = json!({"seats":[
+        {"run_id":"run-first","status":"failed","exit_code":1,"chosen_leg":first},
+        passing_seat("run-second", &second, &fixture.head)
+    ]});
+    let replacement = passing_seat("run-replacement", &muse, &fixture.head);
+    let result = fixture
+        .command
+        .env("MUSE_FIXTURE_ROUTE", r#"{"supervisor_unavailable":true}"#)
+        .env("MUSE_FIXTURE_LEGACY_ROUTE", legacy_route.to_string())
+        .env("MUSE_FIXTURE_LEGACY_SEATS", original.to_string())
+        .env("MUSE_FIXTURE_REPLACEMENT", replacement.to_string())
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(fixture.approval.is_file());
+    assert_eq!(
+        fs::read_to_string(&fixture.log).unwrap(),
+        "supervisor:review-route\nlegacy:route\nlegacy:spawn\nlegacy:replace\n"
+    );
+}
+
+/// Passing individual verdicts cannot approve a group that requires complete joined evidence.
+#[test]
+fn review_refuses_incomplete_or_unjoined_native_seats_before_evaluation() {
+    let mut fixture = review_fixture();
+    let (muse, second) = (muse_leg(), second_leg());
+    fixture
+        .command
+        .env("MUSE_FIXTURE_ROUTE", route(&muse, &second).to_string());
+    let complete = json!({"seat_group":"seats-fixture","seats":[
+        passing_seat("run-first", &muse, &fixture.head),
+        passing_seat("run-second", &second, &fixture.head)
+    ]});
+    let control = fixture
+        .command
+        .env("MUSE_FIXTURE_SEATS", complete.to_string())
+        .output()
+        .unwrap();
+    assert!(
+        control.status.success(),
+        "{}",
+        String::from_utf8_lossy(&control.stderr)
+    );
+    fs::remove_file(&fixture.approval).expect("unflagged receipt should have approved the head");
+
+    for field in ["incomplete", "joined_review_required"] {
+        let mut flagged = complete.clone();
+        flagged[field] = json!(true);
+        let result = fixture
+            .command
+            .env("MUSE_FIXTURE_SEATS", flagged.to_string())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(2), "{field}: {stderr}");
+        assert!(
+            stderr.contains(
+                "native review seat group seats-fixture requires complete joined evidence"
+            ),
+            "{field}: {stderr}"
+        );
+        assert!(
+            !fixture.approval.exists(),
+            "{field} receipt approved the head"
+        );
     }
 }

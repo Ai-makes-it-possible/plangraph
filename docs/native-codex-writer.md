@@ -109,6 +109,8 @@ the witnessed served family or the observed model belongs to a writer family, th
 worker reports which evidence caused the refusal. When the served family differs
 from the assignment and is outside the writer-family set, the verdict and round
 history record both families in the seat's `family_note`.
+Reloaded group receipts retain any requirement for joined evidence. Such a
+group needs the joined verdict before the worker can return an approval.
 
 The review worker owns the checkout and its Cargo target under one disposable run directory.
 For a local Codex review, the process monitor reaps the child group before

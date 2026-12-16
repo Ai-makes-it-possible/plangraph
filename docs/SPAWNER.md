@@ -349,8 +349,10 @@ authentication, quota, process, or timeout refusal. Use the spawner's
 configured model on the worker. Split-review approvals continue to require
 the serving gateway witness for every scope.
 
-The Muse pair checks for a free slot on its routed substitutes when a primary
-seat is saturated. Its group receipt keeps the IDs of every started run,
+When a primary seat is saturated, the Muse pair tries routed substitutes in
+the order defined by the shared required review slots. A request with
+fallthrough disabled refuses admission if its primary seat is saturated.
+The group receipt keeps the IDs of every started run,
 including runs from a split seat. Split receipts require joined evidence for
 approval. Muse review prompts request ACCEPT or REQUEST_CHANGES, and the
 native verdict reader also recognizes PASS and FAIL from Muse receipts.
