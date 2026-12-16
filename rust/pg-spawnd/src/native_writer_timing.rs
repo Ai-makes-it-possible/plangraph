@@ -143,10 +143,36 @@ pub(super) fn resume_review_fix(
     verify_round_head(driver, record, session, reviewed)?;
     begin_fix_round(record, session, reviewed);
     super::resume(driver, record, session, prompt)?;
-    let head = driver.head().map_err(|e| (7, e))?;
-    verify_round_head(driver, record, session, &head)?;
-    complete_fix_round(record, &head);
-    driver.save(record).map_err(|e| (6, e))
+    finish_fix_round(driver, record, session, reviewed)
+}
+
+/// Keep the receipt in flight while the same fix round still has turns to make a commit.
+pub(super) fn finish_fix_round(
+    driver: &mut impl Driver,
+    record: &mut Value,
+    session: &str,
+    reviewed: &str,
+) -> Result<(), (i32, String)> {
+    for attempt in 0..=super::NO_COMMIT_RESUMES {
+        let head = driver.head().map_err(|e| (7, e))?;
+        verify_round_head(driver, record, session, &head)?;
+        if driver
+            .has_commits_beyond(reviewed, &head)
+            .map_err(|e| (7, e))?
+        {
+            complete_fix_round(record, &head);
+            return driver.save(record).map_err(|e| (6, e));
+        }
+        if attempt == super::NO_COMMIT_RESUMES {
+            record["writer_fix_round"]["status"] = json!("failed");
+            return Err((
+                7,
+                format!("NO-PROGRESS: {head} has no new commits since {reviewed}"),
+            ));
+        }
+        super::resume(driver, record, session, &format!("No commit yet (HEAD is {head}). Apply the open review findings and commit the fix."))?;
+    }
+    unreachable!()
 }
 
 #[cfg(test)]

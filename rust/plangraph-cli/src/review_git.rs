@@ -43,7 +43,7 @@ fn git_text(repo: &Path, args: &[&str]) -> Result<String, String> {
 
 fn resolve_commit(repo: &Path, rev: &str) -> Result<String, String> {
     let spec = format!("{rev}^{{commit}}");
-    git_text(repo, &["rev-parse", "--verify", &spec])
+    git_text(repo, &["rev-parse", "--verify", "--end-of-options", &spec])
 }
 
 /// Resolve repo paths, verify D-5661 freshness against `origin`, and ensure a non-empty diff.
@@ -51,6 +51,7 @@ pub fn resolve_and_check_fresh(
     repo: &Path,
     base: &str,
     head: &str,
+    previous_head: Option<&str>,
     fetch_origin: bool,
 ) -> Result<ResolvedRange, String> {
     let top = git_text(repo, &["rev-parse", "--show-toplevel"])?;
@@ -68,6 +69,15 @@ pub fn resolve_and_check_fresh(
     .unwrap_or_else(|_| repo_root.join(".git"));
 
     let head_sha = resolve_commit(repo, head)?;
+    if let Some(previous) = previous_head {
+        let previous = resolve_commit(repo, previous)?;
+        let range = format!("{previous}..{head_sha}");
+        if git_text(repo, &["rev-list", "--max-count=1", &range, "--"])?.is_empty() {
+            return Err(format!(
+                "NO-NEW-COMMITS: {head_sha} has no new commits since {previous}"
+            ));
+        }
+    }
     let base_sha = resolve_commit(repo, base)?;
 
     // The one D-5661 gate (plangraph.spawner.base_fresh) decides; it refuses when no origin ref resolves.

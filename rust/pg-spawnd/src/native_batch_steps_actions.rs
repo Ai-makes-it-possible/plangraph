@@ -371,11 +371,15 @@ impl StepActions for Actions {
         let prompt = format!("Open findings for {head}; fix them in this writer session:\n{text}");
         native_writer::begin_fix_round(&mut self.record, session, head);
         let (_, fixed) = self.turn(Some(session), &prompt)?;
+        if !self.host.has_commits_beyond(head, &fixed)? {
+            self.record["writer_fix_round"]["status"] = json!("failed");
+            self.host.save(&self.record)?;
+            return Err(format!(
+                "NO-PROGRESS: {fixed} has no new commits since {head}"
+            ));
+        }
         native_writer::complete_fix_round(&mut self.record, &fixed);
         self.host.save(&self.record)?;
-        if fixed == head {
-            return Err("fix left the batch head unchanged".into());
-        }
         Ok(Fix { head: fixed })
     }
 

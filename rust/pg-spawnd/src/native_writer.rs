@@ -292,6 +292,19 @@ pub(crate) fn run_recheck(driver: &mut impl Driver, mut record: Value) -> Value 
             Err((7, "review fix turn has not completed".into())),
         );
     }
+    if record["review"]["verdict"] == "REQUEST_CHANGES"
+        && record["review"]["head"].is_string()
+        && record["review"]["head"] == record["final_head"]
+    {
+        return finish(
+            driver,
+            record,
+            Err((
+                7,
+                "NO-NEW-COMMITS: the last reviewed head still requires changes".into(),
+            )),
+        );
+    }
     let fields = record.as_object_mut().unwrap();
     for name in [
         "review",
@@ -698,6 +711,7 @@ fn review_round(
                     .unwrap_or("weak_verdict")
                     .to_owned()
             }
+            Err(error) if error.starts_with("NO-NEW-COMMITS:") => return Err((7, error)),
             Err(error) => last = error,
         }
     }

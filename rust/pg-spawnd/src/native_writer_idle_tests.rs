@@ -2,6 +2,24 @@
 use super::*;
 
 #[test]
+fn a_fix_round_that_exhausts_its_turns_without_a_commit_fails() {
+    let mut driver = Fake {
+        head_script: vec!["base", "final-head"],
+        verdicts: vec![("REQUEST_CHANGES", 1)],
+        ..fake()
+    };
+    let record = run(&mut driver, json!({}), "brief");
+    assert_eq!(record["exit_code"], 7, "{record}");
+    assert!(record["reason"]
+        .as_str()
+        .unwrap()
+        .starts_with("NO-PROGRESS"));
+    assert_eq!(record["writer_fix_round"]["status"], "failed");
+    assert_eq!(driver.reviews.len(), 1);
+    assert!(driver.pushed.is_empty());
+}
+
+#[test]
 fn native_turn_fails_before_review_when_tracked_edits_remain() {
     for uncommitted_turns in [0, 1] {
         let mut driver = Fake {

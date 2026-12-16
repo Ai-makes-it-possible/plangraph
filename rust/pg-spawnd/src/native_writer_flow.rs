@@ -218,11 +218,12 @@ pub(super) fn writer_attempt(
         let session = timing::execute_turn(driver, record, None, prompt)?;
         if record["writer_fix_round"]["status"] == "running" {
             // A replacement session must finish a clean turn before releasing the interrupted fix.
-            let head = driver.head().map_err(|e| (7, e))?;
-            verify_round_head(driver, record, &session, &head)?;
+            let reviewed = record["writer_fix_round"]["reviewed_head"]
+                .as_str()
+                .ok_or((7, "interrupted fix round has no reviewed head".into()))?
+                .to_owned();
             record["writer_fix_round"]["session_id"] = json!(session);
-            timing::complete_fix_round(record, &head);
-            driver.save(record).map_err(|e| (6, e))?;
+            timing::finish_fix_round(driver, record, &session, &reviewed)?;
         }
         session
     };

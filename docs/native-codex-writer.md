@@ -141,7 +141,11 @@ ends BLOCKED with exit 4. The review text is kept in `review_dir` as
 REQUEST_CHANGES resumes the same session with a pointer to a private brief
 in the run directory. The file preserves the original brief byte for byte
 before the follow-up instructions and review text. Later rounds review
-the delta from the previous head when it is an ancestor. If that delta would
+the delta from the previous head when it is an ancestor. A review request
+with no new commits since the last reviewed head fails with `NO-NEW-COMMITS`
+before route selection. The fix receipt remains in progress while the writer
+has turns left to commit its fixes and fails with `NO-PROGRESS` if that budget
+ends without a new commit. If the review delta would
 omit a previously accepted head recorded after final gates, the worker uses the
 full destination-based range unless the destination already contains that head. After a rebase they
 review the full diff and carry forward the previous findings. The HIGH+MED count of each round goes to

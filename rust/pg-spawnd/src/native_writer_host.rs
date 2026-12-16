@@ -931,6 +931,10 @@ mod tests;
 #[path = "native_writer_host_sandbox_tests.rs"]
 mod sandbox_tests;
 
+#[cfg(all(test, unix))]
+#[path = "native_writer_review_progress_tests.rs"]
+mod review_progress_tests;
+
 #[path = "native_writer_slices.rs"]
 mod slices;
 

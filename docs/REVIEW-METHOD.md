@@ -98,6 +98,10 @@ scope. Stamped scopes are evaluated against current project/phase policy.
 
 ## Policy refusals vs. malformed input
 
+For a follow-up, pass the prior verdict's commit as `--previous-head` to
+`plangraph review`. The command resolves the two revisions and refuses an
+empty commit range with `NO-NEW-COMMITS` before fetching or starting seats.
+
 | Category | Condition | Reported as | Reason / code |
 |---|---|---|---|
 | Policy refusal | Batch policy in effect and `review_scope="per-fixer"` | `SpawnRefused` (exit code 2) | `review_method_batch_per_fixer` |

@@ -29,6 +29,8 @@ pub struct ReviewArgs {
     pub repo: PathBuf,
     pub head: String,
     pub base: String,
+    /// The last verdict's head when requesting another round.
+    pub previous_head: Option<String>,
     /// The primary item: the first `--item`, kept as the card's compatibility `item`.
     pub item: Option<String>,
     /// Every `--item` of a landed part, validated and deduplicated in input order.
@@ -64,7 +66,7 @@ pub struct SeatOutcome {
 }
 
 pub fn usage() -> &'static str {
-    "usage: plangraph review --repo <path> --head <sha> [--base origin/main] [--item <key>]... [--exclude-family FAMILY]... [--focus <file>] [--approval <path>] [--state <path>] [--wait <secs>] [--no-fetch] [--dry-run] [--seats]\n       plangraph review --report [--state <path>] [--head <sha>]"
+    "usage: plangraph review --repo <path> --head <sha> [--base origin/main] [--previous-head <sha>] [--item <key>]... [--exclude-family FAMILY]... [--focus <file>] [--approval <path>] [--state <path>] [--wait <secs>] [--no-fetch] [--dry-run] [--seats]\n       plangraph review --report [--state <path>] [--head <sha>]"
 }
 
 /// Parse review options. Item-bound reviews must produce the required GO seats.
@@ -75,6 +77,7 @@ pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
     let mut repo: Option<PathBuf> = None;
     let mut head: Option<String> = None;
     let mut base = "origin/main".to_owned();
+    let mut previous_head = None;
     let mut items: Vec<String> = Vec::new();
     let mut excluded_families = Vec::new();
     let mut focus: Option<PathBuf> = None;
@@ -98,6 +101,7 @@ pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
             "--repo" => repo = Some(PathBuf::from(next_val(&mut i, flag)?)),
             "--head" => head = Some(next_val(&mut i, flag)?),
             "--base" => base = next_val(&mut i, flag)?,
+            "--previous-head" => previous_head = Some(next_val(&mut i, flag)?),
             "--item" => items.push(next_val(&mut i, flag)?),
             "--exclude-family" => {
                 let family = next_val(&mut i, flag)?;
@@ -136,6 +140,7 @@ pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
         repo,
         head,
         base,
+        previous_head,
         item: items.first().cloned(),
         items,
         excluded_families,
@@ -708,7 +713,13 @@ fn review_group(
 }
 
 pub fn execute(args: &ReviewArgs) -> Result<i32, String> {
-    let resolved = resolve_and_check_fresh(&args.repo, &args.base, &args.head, !args.no_fetch)?;
+    let resolved = resolve_and_check_fresh(
+        &args.repo,
+        &args.base,
+        &args.head,
+        args.previous_head.as_deref(),
+        !args.no_fetch,
+    )?;
     let groups = writer_groups(&resolved.repo_root, &resolved.base_sha, &resolved.head_sha)?;
     let families: Vec<String> = groups
         .iter()
