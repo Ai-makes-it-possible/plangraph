@@ -81,7 +81,9 @@ returns a fixed refusal reason and keeps subprocess diagnostics private.
 During rollout an unavailable comparison command
 preserves the native-writer and review-diff comparison policy. Readiness
 reports CPU transport and response failures under `placement-cpu`, separately
-from the processor count.
+from the processor count. The CPU probe requires a positive processor count
+to normalize load. An empty successful probe reply records
+`placement-cpu: missing_response`.
 
 ## Start a writer or review seats
 
