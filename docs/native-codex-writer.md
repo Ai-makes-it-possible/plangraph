@@ -84,6 +84,8 @@ including formatting and Clippy for the changed crates, file size, code and docs
 policy, item trailers and private scrub.
 Pre-review Cargo lints use the writer's reserved target and the shared Rust
 build settings for incremental compilation, debug information and parallel jobs.
+The lint plan uses the committed review range so writer reports in the worktree
+do not expand the selected crates.
 The writer records the exact candidate head and review basis before launching a review.
 The basis records the destination base, the upstream fork, the observed main and
 the selected diff base. The review worker checks the upstream fork against its own

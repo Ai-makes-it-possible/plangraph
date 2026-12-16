@@ -143,11 +143,7 @@ impl Host {
         {
             return Ok(());
         }
-        let plan = super::output(
-            self.command("plangraph")
-                .args(["fast-checks", "--plan", "--base", &self.base_pin()])
-                .current_dir(&self.cwd),
-        )?;
+        let plan = super::output(&mut self.pre_review_plan_command()?)?;
         for command in plan.lines().filter_map(|line| {
             let (label, args) = line.split_once(": cargo ")?;
             let verb = label.rsplit_once('/')?.1;
@@ -169,6 +165,18 @@ impl Host {
             }
         }
         Ok(())
+    }
+
+    /// Plan pre-review lints from the committed diff so run artifacts cannot widen it.
+    fn pre_review_plan_command(&self) -> Result<Command, String> {
+        let base = self.base_pin();
+        let paths = self.committed_path_output(&base, "HEAD")?;
+        let mut command = self.command("plangraph");
+        command
+            .args(["fast-checks", "--plan", "--base", &base, "--files"])
+            .args(paths.split_terminator('\0'))
+            .current_dir(&self.cwd);
+        Ok(command)
     }
 
     /// Construct the owned fast-check command with the writer's admitted build mount.
@@ -233,6 +241,37 @@ mod tests {
     fn pinned(host: &Host, pin: &Placement) {
         fs::create_dir_all(host.record_path.parent().unwrap()).unwrap();
         fs::write(&host.record_path, json!({"cargo_build":pin}).to_string()).unwrap();
+    }
+
+    /// Drive the lint plan from a commit even when the worktree holds a writer report.
+    #[test]
+    fn pre_review_plan_uses_only_committed_paths() {
+        let run = tempfile::tempdir().unwrap();
+        let (host, _, checkout) = fixture_host(&run);
+        let git = |args: &[&str]| {
+            let mut command = pg_worker_core::git_test_support::command(&checkout);
+            super::super::output(command.args(args)).unwrap();
+        };
+        git(&["update-ref", &host.base_pin(), "HEAD"]);
+        fs::write(checkout.join(" review.rs"), "fn main() {}\n").unwrap();
+        git(&["add", " review.rs"]);
+        git(&["commit", "-qm", "review"]);
+        fs::create_dir(checkout.join("reviews")).unwrap();
+        fs::write(checkout.join("reviews/status.txt"), "DONE\n").unwrap();
+        let command = host.pre_review_plan_command().unwrap();
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(
+            args,
+            [
+                "fast-checks",
+                "--plan",
+                "--base",
+                &host.base_pin(),
+                "--files",
+                " review.rs"
+            ]
+            .map(std::ffi::OsStr::new)
+        );
     }
 
     #[test]

@@ -98,7 +98,14 @@ struct Host {
     /// families it is reviewed against.
     python_src: Option<PathBuf>,
 }
+/// Read command output for callers that consume trimmed text.
 fn output(command: &mut Command) -> Result<String, String> {
+    let result = successful_output(command)?;
+    Ok(String::from_utf8_lossy(&result.stdout).trim().into())
+}
+
+/// Collect successful command output and report both streams on failure.
+fn successful_output(command: &mut Command) -> Result<std::process::Output, String> {
     let result = command.output().map_err(|e| e.to_string())?;
     if !result.status.success() {
         // A tool may report on stdout only; the failure carries both streams in full.
@@ -109,7 +116,7 @@ fn output(command: &mut Command) -> Result<String, String> {
             String::from_utf8_lossy(&result.stderr).trim()
         ));
     }
-    Ok(String::from_utf8_lossy(&result.stdout).trim().into())
+    Ok(result)
 }
 fn shared_check_error(status: &ExitStatus, output: &str) -> Option<String> {
     if status.code() == Some(pg_worker_core::fast_check_stamp::BUSY_EXIT) {
@@ -332,15 +339,22 @@ impl Host {
         }
         Ok(row)
     }
-    /// Scan the actual head diff for cross-language test references.
-    fn tests_for_head(&self, base: &str, head: &str) -> Result<Vec<String>, String> {
-        let diff = self.git(&[
+    /// List exact paths in the committed range, with renames as deletions and additions.
+    fn committed_path_output(&self, base: &str, head: &str) -> Result<String, String> {
+        let output = successful_output(self.command("git").arg("-C").arg(&self.cwd).args([
             "diff",
             "--name-only",
             "--no-renames",
             "-z",
             &format!("{base}...{head}"),
-        ])?;
+            "--",
+        ]))?;
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    /// Scan the actual head diff for cross-language test references.
+    fn tests_for_head(&self, base: &str, head: &str) -> Result<Vec<String>, String> {
+        let diff = self.committed_path_output(base, head)?;
         let paths = diff
             .split('\0')
             .filter(|path| !path.is_empty())
