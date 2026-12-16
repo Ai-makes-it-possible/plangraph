@@ -100,6 +100,7 @@ rust/pg-repo-sync/tests/preserve.rs -> docs/host-tools.md
 rust/pg-repo-sync/tests/support/sync.rs -> docs/host-tools.md
 rust/pg-spawnd/src/native_writer_check_host.rs -> docs/SPAWNER.md
 rust/plangraph-cli/src/fast_check_affected.rs -> docs/native-codex-writer.md
+rust/plangraph-cli/tests/support/fast_check_pytest.rs -> docs/native-codex-writer.md
 rust/plangraph-cli/src/fast_check_red.rs -> docs/native-codex-writer.md
 rust/plangraph-cli/src/fast_check_retry.rs -> docs/native-codex-writer.md
 rust/plangraph-cli/src/router_ruling.rs -> docs/routing.md
@@ -222,3 +223,4 @@ rust/plangraph-cli/tests/baseline_test_replay.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/ci_workflow_rules/pytest_selection.rs -> docs/TESTING.md
 rust/pg-spawnd/src/review_check_receipt*.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/native_writer_review_group_tests.rs -> docs/native-codex-writer.md
+rust/plangraph-cli/src/review_gate*.rs -> docs/REVIEW-METHOD.md
