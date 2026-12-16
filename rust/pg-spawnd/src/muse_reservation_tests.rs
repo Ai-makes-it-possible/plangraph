@@ -19,8 +19,7 @@ fn muse_no_fallthrough_refuses_a_saturated_primary_before_launching_either_seat(
         route::dispatch_seats_with(state.path(), args.as_object().unwrap(), &plan, |_, _| {
             panic!("a pinned pair with an unavailable slot must not launch")
         })
-        .err()
-        .expect("saturated SubQ slot must refuse the pair");
+        .expect_err("saturated SubQ slot must refuse the pair");
     assert!(crate::seat_admission::is_queue_refusal(&refusal));
     assert!(refusal.into_error_data().message.contains(SUBQ));
 }
