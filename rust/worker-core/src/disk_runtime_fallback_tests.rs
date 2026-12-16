@@ -29,6 +29,35 @@ fn process(proc: &Path, pid: u32, uid: u32, comm: &str, cwd: &Path, denied: bool
     }
 }
 
+/// An exited build can retain its PID and stat entry while losing its references.
+#[test]
+fn exited_process_with_unreaped_pid_does_not_poison_inventory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proc = tmp.path().join("proc");
+    let busy = tmp.path().join("busy");
+    fs::create_dir(&busy).unwrap();
+    process(&proc, 100, 1000, "cargo", &busy, false);
+    let exited = proc.join("101");
+    fs::create_dir(&exited).unwrap();
+    fs::write(
+        exited.join("stat"),
+        format!("101 (finished build) Z{} 10\n", " 0".repeat(18)),
+    )
+    .unwrap();
+
+    let read = || scan_hygiene_processes(&proc, Instant::now() + Duration::from_secs(30));
+    let rows = read().unwrap();
+    assert!(rows.blocks(&busy));
+    assert!(!rows.blocks(&tmp.path().join("idle")));
+
+    fs::write(
+        exited.join("stat"),
+        format!("101 (live build) S{} 10\n", " 0".repeat(18)),
+    )
+    .unwrap();
+    assert!(read().is_err());
+}
+
 #[test]
 fn reader_fault_retains_readable_foreign_paths_and_names_the_fault() {
     // SAFETY: geteuid has no preconditions.

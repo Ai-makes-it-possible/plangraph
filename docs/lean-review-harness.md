@@ -44,6 +44,10 @@ config mapping, then plangraph/omniroute-base-url in XDG_CONFIG_HOME (else
 HOME/.config). This file fallback supports plain-shell spawn CLI runs without
 launcher exports. File read failures mean unconfigured; no URL or key is logged.
 
+For gateway-backed seats, the host can fill `AUTOOS_OMNIROUTE_KEY` from
+`~/.config/plangraph/omniroute-client.key`. The rendering layer references the
+environment name in the child config. See [OpenCode gateway credentials](opencode-gateway.md#client-and-management-credentials).
+
 The witness endpoint now uses the same effective child-base resolver, including
 an existing `OPENCODE_CONFIG_CONTENT` omniroute settings baseURL. File-derived
 endpoints use the shared URL validator (no userinfo, query or fragment; HTTPS
@@ -133,4 +137,7 @@ Standalone agy uses the client's normal permissions. Models with an explicit
 review profile still use plan mode and its configured tool permissions. Every other
 standalone review leg passes the same session-only read allow list (`--settings`)
 without plan mode, because headless agy denies a tool without an allow rule and answers
-nothing. Standalone writer legs carry no allow list.
+nothing. The Rust standalone command gives research legs the read and command rules.
+Writer legs also get direct file editing rules.
+The hermetic remote prompt test adds the Cargo-built helper to the worker's
+isolated PATH and verifies prompt bytes through the real dry-run CLI.

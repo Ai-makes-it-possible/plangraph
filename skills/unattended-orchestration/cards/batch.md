@@ -17,9 +17,10 @@ R-batch-03: Run fast checks on the exact head before review; require its fast-ch
 R-batch-04: Start an other-family review with repository access on the exact head, fix confirmed HIGH/MED findings and repeat while progress permits.
   Native admission: `rust/pg-spawnd/src/round_progress.rs` records confirmed HIGH+MED per writer round.
   Stop rule (one owner): 3 rounds in a row that bring the count no lower than the best so far refuse the next writer with `no_progress`;
-  from round 3 on a count still above half of the round-1 count refuses with `slow_progress`; round 9 always refuses with `round_cap`.
+  from round 3 on a count still above half of the round-1 count refuses with `slow_progress`.
+  Cap the lane at 8 rounds. Round 9 always refuses with `round_cap`.
   See `docs/SPAWNER.md` for verdict-file binding and the single narrow fix exception.
-  At the cap, close the PR unmerged and have the strongest available planner define slices <=800 changed lines (excluding Cargo.lock and generated files) with all open findings verbatim.
+  At the round cap, close the PR unmerged and have the strongest available planner group work into slices by failure area. Exclude Cargo.lock and generated files and include all open findings verbatim.
   Exception: one or two confirmed MED findings with clear fixes permit one narrow fix round. A HIGH, three or more MED, or a second miss closes and replans.
   (why: an in-session fix loop avoids relaunch cost; source: routing DECISIONS 3.35, D-5909, D-5927, D-5964)
 R-batch-05: Reviews run first on Muse Ember, then SubQ Savant; OpenCode DeepSeek (deepseek-v4.1-flash) substitutes only when SubQ is capped or times out, without waiting.
@@ -41,13 +42,14 @@ R-batch-07: Admit runs only with at least 5 GB free on `/` on every host; stop r
 R-batch-08: Place writers through spawner host admission and overflow using free RAM and disk, trying dell first; never use a host-local launcher.
   (why: a local launch left a free host idle; source: routing DECISIONS 7.1, plangraph:LE-PLAN-ORDER-WRITERS-BYPASS-HOST-PLACEMENT)
 R-batch-09: Combine heads with accepted keeper-bound spawner reviews and green fast gates using `tools/merge_batch.py build` and `push`.
+  Follow the [trial merge rule](../../phase-batch-orchestration/SKILL.md#checkpoint) before landing.
   Record every part's run id with `review --run-id` before `go-req` and `land`.
   Run one full CI at the batch head and one review of the merge delta (remerge-diff) before `land`.
   Single-PR exceptions require the exact token in the GO row: `EXCEPTION:main-red-fix` (main red, merger's own fix),
   `EXCEPTION:only-one-ready-pr` (one PR ready and no other), or `EXCEPTION:operator-order` (operator order for that PR).
   (why: one CI and one GO replace per-PR gates; source: routing DECISIONS 3.39 D-5938, tools/merge_batch.py)
-R-batch-10: Send one GO request per batch naming its PR, full head sha, each part's keeper-bound review run and CI result. Include the rule 3.17 block.
-  Its exact format is `PLAN <keeper key> conforms=yes|no deviations=<text|none>`; `conforms=no` requires stated deviations.
+R-batch-10: Generate the batch's GO request with `tools/merge_batch.py go-req --name NAME` and send its output verbatim.
+  The command reads the pinned PR head, each part's keeper-bound review, the CI result and the saved deviations used to render the rule 3.17 PLAN block.
   Follow the plain branch and authorized hand-cut procedures in docs/landing-train.md when cutting sources.
   Gate/workflow edits (GATE_PATHS in tools/ci_commit_gate.py) require a router Gate-Edit D-id. (why: routing compares one patch per GO; source: plangraph:BATCH-PORT-GO-REQ, docs/ci-gate.md)
 R-batch-11: Record every incident or workaround in the same beat: every session, router included, sends plan-order one line `LESSON <what> <evidence>`.
@@ -59,7 +61,7 @@ R-batch-12: After merge, close merged items with GO and review evidence; sweep t
 
 R-batch-16: Facts first: the brief carries the measured cause, the done criteria and the files; an unknown cause gets a short research run before the writer, never inside it.
   (why: writers that researched causes themselves spent most of their tokens on it; source: 2026-12-05 Opus package runs, measured briefs)
-R-batch-17: One independent review per PR head; the owner fixes every finding in one round; the re-review reads only the fix commits; a rebase with an unchanged patch keeps its review.
+R-batch-17: Follow the [batch seat and delta rules](../../review/SKILL.md#later-rounds). Fix every finding in one round; a rebase with an unchanged patch keeps its review.
   (why: 509 of 1419 reviews were repeats of failed or stale ones; source: plangraph PR #1349, D-7171, plangraph:EVIDENCE-SURVIVES-CLEAN-REBASE)
 R-batch-18: The writer finishes the package, has its head reviewed through REVIEW_CMD, fixes the findings, then runs the affected tests and lints on a connected host and reports;
   the report quotes the summary lines. The full suite runs once per train.
@@ -68,10 +70,15 @@ R-batch-19: Route writers and seats by measured success (share of runs ending wi
   (why: 70% of runs were pinned; pinned writers died silently on a 429; source: plangraph PR #1359, route-shadow report)
 R-batch-20: A broken tool is the first priority: it gets an owner in the same pass and the briefs carry the workaround; every run's end reaches the session that spawned it.
   (why: a broken wait and an unread inbox cost 9 hours; source: plangraph PRs #1355, spawner parent-inbox)
+  Use `plangraph_package_probe` for registered package progress and
+  `plangraph_package_wait` for bounded waits on package run IDs.
 R-batch-21: Land on a fixed rhythm: one train when 3 to 5 heads are accepted, or every hour with at least one; waiting trains merge into one.
   The product builds it (`tools/merge_batch.py`, `plangraph wait ci`) and `plangraph land-train finish --apply` closes it in one step.
   Claim a package once at its start; no keeper ceremony in between.
   (why: trains assembled by hand waited hours on finished CI; source: plangraph PR #1355, LANDING-RHYTHM item)
+
+R-batch-22: Use one clone per batch and remove it before reporting. (why: abandoned clones fill the host disk; source: D-7024)
+R-batch-23: Check the whole class before briefing a task that names a single case. (why: sibling cases need the same fix; source: D-7024)
 
 ## Port to code
 

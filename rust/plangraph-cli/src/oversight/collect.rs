@@ -1,0 +1,279 @@
+use super::config::valid_id;
+use super::finding::{one_line, Finding, Severity, Signal};
+use super::inbox::{read_json, write_json, Reading, Store};
+use pg_worker_core::host_command::{output, output_before, ssh};
+use pg_worker_core::hosts::HostRegistry;
+use std::path::Path;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+const REMOTE_TIMEOUT: Duration = Duration::from_secs(8);
+
+pub(super) struct Target {
+    pub id: String,
+    pub route: Option<String>,
+}
+
+pub(super) struct RemoteInbox {
+    pub line: String,
+    pub findings: Vec<Finding>,
+}
+
+/// Resolve the remote inbox targets from the host registry.
+pub(super) fn targets(home: &Path) -> Result<Vec<Target>, String> {
+    let inventory = HostRegistry::load(&home.join(".config/plangraph/hosts.json"))
+        .map_err(|e| format!("cannot read host inventory: {e}"))?;
+    Ok(inventory
+        .hosts
+        .iter()
+        .filter(|host| host.id != inventory.self_host && !host.inventory_only())
+        .map(|host| Target {
+            id: host.id.clone(),
+            route: host.ssh_route(),
+        })
+        .collect())
+}
+
+/// Refresh cached remote findings and observe stale runners.
+pub(super) fn collect(
+    store: &Store,
+    role: &str,
+    now: i64,
+    targets: &[Target],
+    mut fetch: impl FnMut(&Target, &str) -> Result<String, String>,
+) -> Result<Vec<RemoteInbox>, String> {
+    if !valid_id(role) {
+        return Err("invalid inbox role".into());
+    }
+    let mut reports = Vec::new();
+    let mut conditions = Vec::new();
+    for target in targets {
+        if !valid_id(&target.id) {
+            return Err("invalid inventory host label".into());
+        }
+        let cached = store
+            .root
+            .join("collect")
+            .join(role)
+            .join(format!("{}.json", target.id));
+        let result = fetch(target, role).and_then(|text| parse_remote(&text, &target.id, role));
+        let (report, reason) = match result {
+            Ok(report) => {
+                write_json(&cached, &report.findings)?;
+                let reason = report
+                    .line
+                    .starts_with("RUNNER STALE")
+                    .then_some("remote heartbeat is stale".into());
+                (report, reason)
+            }
+            Err(error) => {
+                // A failed collection preserves the last verified remote listing.
+                let findings = read_json(&cached)?.unwrap_or_default();
+                let report = RemoteInbox {
+                    line: format!("RUNNER STALE {} unknown", target.id),
+                    findings,
+                };
+                (report, Some(error))
+            }
+        };
+        conditions.push((target.id.as_str(), reason));
+        reports.push(report);
+    }
+    if !conditions.is_empty() {
+        store.edit(|inbox| {
+            for (host, reason) in conditions {
+                observe_stale(inbox, host, now, reason.as_deref());
+            }
+            Ok(())
+        })?;
+    }
+    Ok(reports)
+}
+
+/// Apply the reachable or stale condition for a remote runner.
+fn observe_stale(inbox: &mut super::inbox::Inbox, host: &str, now: i64, reason: Option<&str>) {
+    let signal = reason.map(|reason| {
+        let mut signal = Signal::new(
+            "",
+            Severity::Urgent,
+            &format!("cannot verify runner heartbeat on {host}"),
+        );
+        signal.evidence =
+            serde_json::json!({"reason": one_line(&pg_worker_core::redact::redact(reason), 150)});
+        signal
+    });
+    inbox.observe(
+        &Reading {
+            host,
+            check: "oversight.stale",
+            probe: None,
+            dedup: "oversight.stale:<host>",
+            to: &["overseer".into()],
+            now,
+            period: 60,
+            clear_after: 3,
+        },
+        signal.into_iter().collect(),
+    );
+}
+
+pub(super) fn cached_target<'a>(
+    store: &Store,
+    role: &str,
+    id: &str,
+    targets: &'a [Target],
+) -> Result<Option<&'a Target>, String> {
+    if !valid_id(id) || !valid_id(role) {
+        return Err("invalid inbox role or finding identifier".into());
+    }
+    let mut matched = None;
+    for target in targets {
+        if !valid_id(&target.id) {
+            return Err("invalid inventory host label".into());
+        }
+        let path = store
+            .root
+            .join("collect")
+            .join(role)
+            .join(format!("{}.json", target.id));
+        let cached: Option<Vec<Finding>> = read_json(&path)?;
+        if cached.is_some_and(|rows| rows.iter().any(|row| row.id == id)) {
+            if matched.is_some() {
+                return Err("finding ID appears in more than one remote inbox".into());
+            }
+            matched = Some(target);
+        }
+    }
+    Ok(matched)
+}
+
+/// Send an acknowledgement to the host that owns the finding.
+pub(super) fn remote_ack(
+    target: &Target,
+    role: &str,
+    id: &str,
+    flags: &std::collections::BTreeMap<&str, &str>,
+) -> Result<(), String> {
+    if !valid_id(id) || !valid_id(role) {
+        return Err("invalid inbox role or finding identifier".into());
+    }
+    let route = target
+        .route
+        .as_deref()
+        .ok_or("inventory host has no SSH route")?;
+    let mut command = ssh(route).map_err(|e| e.to_string())?;
+    command.args([
+        "~/.local/bin/plangraph",
+        "oversight",
+        "ack",
+        id,
+        "--role",
+        role,
+    ]);
+    for flag in ["--item", "--lesson", "--fix"] {
+        if let Some(value) = flags.get(flag) {
+            if value.is_empty()
+                || !value
+                    .bytes()
+                    .all(|ch| ch.is_ascii_alphanumeric() || b"-_.:".contains(&ch))
+            {
+                return Err("invalid acknowledgement key or SHA".into());
+            }
+            command.args([flag, value]);
+        }
+    }
+    output(&mut command, REMOTE_TIMEOUT)
+        .map(|_| ())
+        .map_err(|e| format!("remote acknowledgement failed: {e}"))
+}
+
+/// Verify a remote runner summary and its role-scoped findings.
+fn parse_remote(text: &str, host: &str, role: &str) -> Result<RemoteInbox, String> {
+    let (line, body) = text
+        .split_once('\n')
+        .ok_or("remote inbox lacks a runner line")?;
+    let fields = line.split_whitespace().collect::<Vec<_>>();
+    let ["RUNNER", state @ ("OK" | "STALE"), _, age] = fields.as_slice() else {
+        return Err("remote inbox has an invalid runner line".into());
+    };
+    if *age != "unknown"
+        && age
+            .strip_suffix('s')
+            .and_then(|age| age.parse::<i64>().ok())
+            .is_none()
+    {
+        return Err("remote runner age is invalid".into());
+    }
+    let findings: Vec<Finding> =
+        serde_json::from_str(body).map_err(|_| "invalid remote inbox rows")?;
+    if findings
+        .iter()
+        .any(|row| row.schema != 1 || !valid_id(&row.id) || !row.to.iter().any(|to| to == role))
+    {
+        return Err("remote inbox row has an invalid schema, identifier or role".into());
+    }
+    Ok(RemoteInbox {
+        line: format!("RUNNER {state} {host} {age}"),
+        findings,
+    })
+}
+
+/// Read a remote role inbox over the registered SSH route.
+pub(super) fn remote(target: &Target, role: &str) -> Result<String, String> {
+    let route = target
+        .route
+        .as_deref()
+        .ok_or("inventory host has no SSH route")?;
+    let mut command = ssh(route).map_err(|e| e.to_string())?;
+    command.args([
+        "~/.local/bin/plangraph",
+        "oversight",
+        "inbox",
+        "--role",
+        role,
+        "--json",
+    ]);
+    let bytes = output(&mut command, REMOTE_TIMEOUT)
+        .map_err(|e| format!("remote inbox unavailable: {e}"))?;
+    String::from_utf8(bytes).map_err(|_| "remote inbox is not UTF-8".into())
+}
+
+/// Attempt delivery once per urgent transition and keep failures visible.
+pub(super) fn notify_transitions(
+    findings: &[Finding],
+    mut send: impl FnMut(&str, &str) -> Result<(), String>,
+) -> Vec<(String, String)> {
+    let mut failures = Vec::new();
+    for finding in findings {
+        let message = one_line(
+            &format!(
+                "URGENT {} {} {}",
+                finding.id, finding.check, finding.summary
+            ),
+            300,
+        );
+        for role in &finding.to {
+            if let Err(error) = send(role, &message) {
+                failures.push((
+                    finding.id.clone(),
+                    one_line(&pg_worker_core::redact::redact(&error), 150),
+                ));
+            }
+        }
+    }
+    failures
+}
+
+/// Publish an urgent finding through the local fleet bus client.
+pub(super) fn push(
+    home: &Path,
+    role: &str,
+    message: &str,
+    deadline: Instant,
+) -> Result<(), String> {
+    let mut command = Command::new(home.join(".local/bin/fleet-msg"));
+    command.args(["send", role, message]);
+    output_before(&mut command, REMOTE_TIMEOUT, Some(deadline))
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}

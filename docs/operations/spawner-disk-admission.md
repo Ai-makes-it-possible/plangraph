@@ -9,8 +9,10 @@ canonical Linux mount point on a different device from its parent. Spaces in
 names are preserved. The launcher skips missing, read-only and unsafe mounts.
 It never creates the mount directory.
 
-Admission chooses the verified filesystem with the most free bytes. The first
-listed mount wins a tie. An eligible filesystem must have at least 5 GiB free
+Admission defaults to the verified filesystem with the most free bytes. The
+first listed mount wins a tie. A profile with `ordered` selects the first
+eligible mount, and `pinned` considers the first mount alone.
+An eligible filesystem must have at least 5 GiB free
 and meet `PLANGRAPH_DISK_MIN_FREE_PERCENT`, which defaults to 10 and accepts
 percentages from 1 through 99. A nonempty list with no eligible mounts refuses
 with `disk_low` and lists the bytes or rejection reason for each configured
@@ -34,10 +36,10 @@ reclaimed or removed during decommissioning.
 
 ### Per-worker rollout
 
-Install matching worker tools before setting the mount list. Add the assignment
-to the per-worker `plangraph.env` read by receiving readiness, the feeder and
-disk hygiene. Give the long-lived worker the same setting through its existing
-environment file or user-unit drop-in. In that effective environment, run
+Install matching worker tools before applying a host profile. Host-sync renders
+the per-worker mount lists in `plangraph.env` and the environment file referenced
+by the worker, feeder and disk hygiene drop-ins. It checks the profile-owned
+values of the running services. In that effective environment, run
 `pg-spawnd host build-target` before exporting its `primary` as `CARGO_TARGET_DIR`
 for `host-sync --install-release`.
 
@@ -71,6 +73,9 @@ persistent breach records a `disk-hygiene.json` floor alarm (`alarm: true`).
 A refusal reports `disk_low` and measured GB and uses RAM's overflow
 or queue mechanism. Remote readiness uses `disk_floor_gb` (default 5) and
 optional `work_drives`; the receiving spawner also checks live disk before launching.
+Batch worktree creation keeps its writer-control lock through the second disk
+check and the saved admission record. The fast-check retry budget still applies
+after a capacity wait becomes unavailable.
 
 Writers, fixers, and reviews without a worker lease receive the admitted Cargo
 placement in `CARGO_TARGET_DIR`.
@@ -135,6 +140,15 @@ prevent reclaim. Hygiene also removes detached `*-fast` worktrees after
 two hours without writes, including on disks above the cleanup threshold.
 It checks process references again before removing a tree and requires its
 commit to remain reachable from a Git ref.
+
+### Native writer disk-floor watchdog
+
+The supervisor rechecks a low reading on the named path before stopping the writer.
+After a recovered reading it samples the writer's filesystems again and confirms
+any new low reading on its named path. A confirmation above 20 GB counts toward
+the host's one-hour watchdog window, at most once per floor check. On the third
+such observation, the supervisor emits `DISK-LOW-CONTRADICTION` with the run ID,
+limiting path and both byte counts.
 
 ### Fast-checks Cargo pool admission
 
@@ -259,3 +273,23 @@ A leased Cargo command samples the pool's busy slots at launch. Each gets the
 effective CPU count divided by the busy slots, with a floor of two for both
 `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS`. Explicit environment values win.
 On Linux the build runs at niceness 10 or lower scheduling priority.
+
+Fast-check dispatch ranks eligible hosts with the same CPU headroom readings as
+writer and review placement. The host profile sets `cpu_load_threshold`,
+which defaults to 0.8 load per available processor. Each dispatch attempt's
+log row includes the CPU load and pressure that led to its placement.
+
+## Native writer capacity waits
+
+Native writer turns and local Cargo checks share the existing host build slots.
+Slot count follows the configured CPU, RAM and measured work-drive capacity.
+The run keeps its private Cargo target between turns and releases its build
+slot when the active command finishes.
+
+When a slot, target lease, review seat or exact-head CI result is pending, the
+supervisor keeps the current head and waits. The run record's `capacity_wait`
+contains the phase, reason, start time and retry number. The feeder and local
+admission omit these runs from writer-place occupancy while retaining their
+item claims. The owner remains running and cancellable during the wait. A
+successful admission records the finished wait. A cooperative
+writer stop interrupts the next retry boundary.

@@ -1,0 +1,67 @@
+//! Windows maintenance of registered disposable work copies.
+use std::{io, path::PathBuf};
+
+/// Read the Windows maintenance options.
+fn options(args: &[String]) -> io::Result<(bool, Option<PathBuf>)> {
+    let (mut apply, mut dry_run, mut state) = (false, false, None);
+    let mut args = args.iter();
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--apply" => apply = true,
+            "--dry-run" => dry_run = true,
+            "--state" => {
+                let path = args
+                    .next()
+                    .filter(|path| !path.is_empty() && !path.starts_with("--"))
+                    .ok_or_else(|| io::Error::other("missing --state path"))?;
+                state = Some(PathBuf::from(path));
+            }
+            _ => return Err(io::Error::other("unknown option")),
+        }
+    }
+    if apply && dry_run {
+        return Err(io::Error::other("conflicting --apply --dry-run"));
+    }
+    Ok((apply, state))
+}
+
+/// Run the Windows journaled work-copy reaper.
+#[cfg(windows)]
+pub(super) fn run() -> io::Result<()> {
+    use pg_worker_core::{cleanup_policy, disk_hygiene::HygieneReport, disk_runtime, work_copies};
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
+    let started = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?;
+    let (apply, state) = options(&std::env::args().skip(1).collect::<Vec<_>>())?;
+    let state = state.map_or_else(cleanup_policy::site_state, Ok)?;
+    let mut report = HygieneReport::new(started, !apply);
+    match work_copies::reap_disposable(Some(&state), deadline, apply, |_| Ok(true), |_, _| {}) {
+        Ok(summary) => report.summary = summary,
+        Err(error) => {
+            report.summary.alarm = true;
+            report.summary.error = Some(error.to_string());
+        }
+    }
+    let bytes = disk_runtime::write_hygiene_report(&state, &report.report_json()?)?;
+    println!("{}", String::from_utf8_lossy(&bytes));
+    report
+        .summary
+        .error
+        .map_or(Ok(()), |error| Err(io::Error::other(error)))
+}
+
+/// Explicit state is retained and unknown or contradictory options refuse maintenance.
+#[test]
+fn alpha_regression_windows_hygiene_validates_the_requested_state() {
+    let parse =
+        |args: &[&str]| options(&args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>());
+    assert_eq!(
+        parse(&["--apply", "--state", "fixture-state"]).unwrap(),
+        (true, Some("fixture-state".into()))
+    );
+    for args in [&["--unknown"][..], &["--state"], &["--apply", "--dry-run"]] {
+        assert!(parse(args).is_err(), "{args:?}");
+    }
+}

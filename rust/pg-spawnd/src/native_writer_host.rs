@@ -1,42 +1,31 @@
 //! Target-host execution for the placed native-Codex run kind.
 use crate::native_writer::{self, DiskSample, Driver};
+#[path = "native_writer_host_disk.rs"]
+mod disk;
+#[path = "native_writer_effort.rs"]
+mod effort;
 #[path = "native_writer_lab.rs"]
 mod lab;
+#[path = "native_writer_host_ledger.rs"]
+mod ledger;
+#[path = "native_writer_outputs.rs"]
+pub(crate) mod outputs;
+#[path = "native_writer_recovery.rs"]
+pub(crate) mod recovery;
+pub(crate) use effort::writer_effort;
 use pg_worker_core::cargo_build_target::{Placement, PIN_ENV};
 use pg_worker_core::run::lifecycle;
 use serde_json::{json, Value};
 use std::path::Path;
 use std::{
     fs,
-    io::{Read, Seek, SeekFrom},
     path::PathBuf,
     process::{Command, ExitStatus},
 };
 
-/// Lead writer leg cx-gpt-6.2-sol-medium (operator D-6397).
+/// Lead native Codex writer model and its default effort.
 const WRITER_MODEL: &str = "gpt-6.2-sol";
 const WRITER_EFFORT: &str = "medium";
-/// Writer effort: medium unless the card names `effort` high or xhigh together with
-/// an `effort_decision` D-id that authorises it.
-pub(crate) fn writer_effort(card: &Value) -> Result<String, String> {
-    let Some(effort) = card.get("effort").filter(|v| !v.is_null()) else {
-        return Ok(WRITER_EFFORT.into());
-    };
-    let effort = effort
-        .as_str()
-        .filter(|e| ["medium", "high", "xhigh"].contains(e))
-        .ok_or("effort_invalid: card.effort must be medium, high or xhigh")?;
-    let decided = card["effort_decision"].as_str().is_some_and(|d| {
-        d.strip_prefix("D-")
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-    });
-    if effort != WRITER_EFFORT && !decided {
-        return Err(format!(
-            "effort_needs_decision: card.effort {effort} requires card.effort_decision D-<n>"
-        ));
-    }
-    Ok(effort.into())
-}
 /// A push target must be a branch ref.
 fn check_push_ref(card: &Value) -> Result<(), String> {
     match card["push_ref"].as_str() {
@@ -67,7 +56,7 @@ fn model_args(effort: &str) -> [String; 6] {
 }
 
 struct Host {
-    cargo_slot: std::cell::OnceCell<pg_worker_core::cargo_pool::SlotLease>,
+    cargo_slot: std::cell::OnceCell<cargo::WriterTarget>,
     #[cfg(test)]
     fixture_build: std::cell::OnceCell<tempfile::TempDir>,
     repo: PathBuf,
@@ -112,18 +101,37 @@ fn output(command: &mut Command) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&result.stdout).trim().into())
 }
 fn shared_check_error(status: &ExitStatus, output: &str) -> Option<String> {
-    if status.code() == Some(pg_worker_core::fast_check_stamp::BUSY_EXIT) {
-        Some(format!("{}: {output}", native_writer::FAST_CHECKS_BUSY))
-    } else if status.success() {
-        None
-    } else {
-        Some(format!(
-            "plangraph fast-checks failed ({status}):\n{output}"
-        ))
+    match status.code() {
+        Some(0) => None,
+        code => Some(
+            check_busy_error(code, output)
+                .unwrap_or_else(|| format!("plangraph fast-checks failed ({status}):\n{output}")),
+        ),
     }
 }
 
+/// Interpret the exit contract consistently for local checks and host-run.
+fn check_busy_error(code: Option<i32>, output: &str) -> Option<String> {
+    use pg_worker_core::fast_check_stamp::{BUSY_EXIT, HOST_BUSY_EXIT};
+    let reason = match code? {
+        BUSY_EXIT => native_writer::FAST_CHECKS_BUSY,
+        HOST_BUSY_EXIT => native_writer::HOST_BUSY,
+        _ => return None,
+    };
+    Some(format!("{reason}: {output}"))
+}
+
 impl Host {
+    /// Select the same public project scope as non-native writer launches.
+    fn memory_scope(&self) -> &str {
+        crate::memory_legs::public_scope(
+            self.repo
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default(),
+        )
+    }
+
     fn cargo_build(&self) -> Result<Placement, String> {
         if let Ok(record) = fs::read(&self.record_path) {
             let record: Value =
@@ -166,9 +174,21 @@ impl Host {
             pg_worker_core::disk_runtime::pre_push_cargo(&self.cwd, &pin)
                 .map_err(|error| format!("cargo push preflight: {error}"))?;
         }
+        let record = if self.record_path.is_file() {
+            commands::read_record(&self.record_path)?
+        } else {
+            Value::Null
+        };
+        let launch_base = record["admitted_base_sha"]
+            .as_str()
+            .or(record["base_sha"].as_str());
         pg_worker_core::fast_check_stamp::push_with_receipt(&self.cwd, head, target, |args| {
             let mut command = self.command("git");
             self.apply_cargo_target(&mut command)?;
+            command.env_remove("PLANGRAPH_WRITER_LAUNCH_BASE");
+            if let Some(base) = launch_base {
+                command.env("PLANGRAPH_WRITER_LAUNCH_BASE", base);
+            }
             output(
                 command
                     .arg("-C")
@@ -201,17 +221,28 @@ impl Host {
     }
     /// The Codex command line and environment of one writer turn: `workspace-write` with network
     /// access and the named writable roots, and only the allowlisted environment.
+    /// Build a confined Codex launch with the current checkout and its writable caches.
     fn writer_command(
         &self,
         codex: impl AsRef<std::ffi::OsStr>,
         session: Option<&str>,
         directory: &Path,
     ) -> Result<Command, String> {
+        self.writer_command_for_platform(codex, session, directory, cfg!(windows))
+    }
+
+    fn writer_command_for_platform(
+        &self,
+        codex: impl AsRef<std::ffi::OsStr>,
+        session: Option<&str>,
+        directory: &Path,
+        windows: bool,
+    ) -> Result<Command, String> {
         let pin = self.cargo_build()?;
         let cargo_target = self.prepare_turn_target(&pin)?;
         let git_dirs = crate::native_writer_sandbox::git_dirs(&self.cwd, Some(&self.tool_path))
             .map_err(|e| e.to_string())?;
-        let roots = crate::native_writer_sandbox::writable_roots(
+        let mut roots = crate::native_writer_sandbox::writable_roots(
             cargo_target,
             &self.reviews,
             directory,
@@ -220,21 +251,41 @@ impl Host {
         let mut command = self.command(codex);
         crate::native_writer_sandbox::apply_env(&mut command, std::env::vars_os(), &self.tool_path);
         command.env(
+            pg_worker_core::run::record::HELPER_OWNER_ENV,
+            &self.record_path,
+        );
+        if windows {
+            crate::native_writer_sandbox::windows_uv(&mut command, directory)?;
+        }
+        let output_directory = self.output_directory();
+        fs::create_dir_all(&output_directory)
+            .map_err(|error| format!("output_directory: {error}"))?;
+        command.env("PLANGRAPH_OUTPUT_DIR", output_directory);
+        command.env(
             "PG_WRITER_PLAN_ITEMS",
             serde_json::to_string(&context::item_keys(&self.brief)).map_err(|e| e.to_string())?,
         );
+        if !self.lab.enabled {
+            let home = std::env::home_dir().unwrap_or_default();
+            if let Some(path) = pg_spawnd::uv_guard::project_environment(&self.cwd, &home)? {
+                fs::create_dir_all(&path)
+                    .map_err(|error| format!("uv project environment: {error}"))?;
+                command.env(pg_spawnd::uv_guard::PROJECT_ENV, &path);
+                roots.push(path);
+            }
+        }
+        session::language_env(&mut command, directory, &self.base_pin());
         if let Some(words) = review::scrub_words() {
             command.env("PLANGRAPH_SCRUB_WORDS", words);
         }
 
         // Exec-level flags apply to fresh and resumed turns, including saved sessions
         // whose sandbox permissions were built from an earlier invocation.
-        command
-            .arg("exec")
-            .arg("--cd")
-            .arg(&self.cwd)
-            .arg("--add-dir")
-            .arg(&git_dirs[1]);
+        command.arg("exec").arg("--cd").arg(&self.cwd);
+        command.arg("--add-dir").arg(&git_dirs[0]);
+        if git_dirs[1] != git_dirs[0] {
+            command.arg("--add-dir").arg(&git_dirs[1]);
+        }
         if let Some(id) = session {
             command.args(["resume", id]);
         }
@@ -263,97 +314,15 @@ impl Host {
         }
         Ok(command)
     }
-    fn ledger_row(&self, record: &Value) -> Result<Value, String> {
-        let directory = self
-            .record_path
-            .parent()
-            .ok_or("record directory missing")?;
-        let mut log = String::new();
-        match fs::File::open(directory.join("native.log")) {
-            Ok(mut file) => {
-                let offset = record["resume_from"]["log_offset"].as_u64().unwrap_or(0);
-                file.seek(SeekFrom::Start(offset))
-                    .map_err(|e| e.to_string())?;
-                file.read_to_string(&mut log).map_err(|e| e.to_string())?;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.to_string()),
-        }
-        let item = record["item_key"].as_str();
-        let mut lines = Value::Null;
-        let mut done = item.map(|_| 0);
-        if let (Some(base), Some(head)) = (
-            record["resume_from"]["head"]
-                .as_str()
-                .or_else(|| record["base_sha"].as_str()),
-            record["final_head"].as_str(),
-        ) {
-            let numstat = |from| self.git(&["diff", "--numstat", from, head, "--"]);
-            let stat = match self.clean_ledger_main(record, base, head) {
-                Some(main) => numstat(main).or_else(|_| numstat(base)),
-                None => numstat(base),
-            }?;
-            let mut total = 0u64;
-            for line in stat.lines() {
-                for count in line.split('\t').take(2) {
-                    if count != "-" {
-                        total = total
-                            .checked_add(count.parse::<u64>().map_err(|e| e.to_string())?)
-                            .ok_or("changed lines overflow")?;
-                    }
-                }
-            }
-            lines = json!(total);
-            if record["exit_code"] == 0 {
-                let trailers = self.git(&[
-                    "log",
-                    "--format=%(trailers:key=Plan-Item,valueonly)",
-                    &format!("{base}..{head}"),
-                    "--",
-                ])?;
-                done = item.map(|key| u64::from(trailers.lines().any(|line| line.trim() == key)));
-            }
-        }
-        let wall = record["ended"]
-            .as_f64()
-            .zip(record["started"].as_f64())
-            .filter(|(end, start)| end >= start)
-            .map(|(end, start)| (end - start) / 60.0);
-        let accepted = record["review"]["verdict"] == "ACCEPT";
-        let mut row = json!({"schema_version":1,"kind":"writer","run_id":record["run_id"],
-            "host":record["host"],"model":WRITER_MODEL,"effort":self.effort,
-            "started":record["started"],"ended":record["ended"],"exit_code":record["exit_code"],
-            "item_key":record["item_key"],"items_given":item.map(|_| 1),"items_done":done,
-            "changed_lines":lines,"wall_minutes":wall,"tokens":crate::writer_ledger::tokens(&log)?,
-            "review_rounds":record["review_rounds"],
-            "high_held":accepted.then_some(0),"med_held":accepted.then_some(0)});
-        if let Some(number) = record["resume_number"].as_u64() {
-            row["resume_number"] = json!(number);
-        }
-        Ok(row)
-    }
-    /// List the paths in the committed head delta, including both sides of renames.
-    fn committed_paths(&self, base: &str, head: &str) -> Result<Vec<String>, String> {
-        let diff = Self::listing_in(self.command("git").current_dir(&self.cwd).args([
-            "diff",
-            "--name-only",
-            "--no-renames",
-            "-z",
-            &format!("{base}...{head}"),
-            "--",
-        ]))?;
-        Ok(diff
-            .split('\0')
-            .filter(|path| !path.is_empty())
-            .map(str::to_owned)
-            .collect())
-    }
-
     /// Scan the actual head diff for cross-language test references.
     fn tests_for_head(&self, base: &str, head: &str) -> Result<Vec<String>, String> {
         let paths = self.committed_paths(base, head)?;
         let paths: Vec<_> = paths.iter().map(String::as_str).collect();
-        pg_spawnd::batch_writer_brief::named_tests(&self.repo, &self.cwd, &paths)
+        let mut tests = pg_spawnd::batch_writer_brief::named_tests(&self.repo, &self.cwd, &paths)?;
+        if crate::review_test_evidence::keeper_change(paths.iter().copied()) {
+            tests.push(crate::review_test_evidence::KEEPER_CONTRACT.into());
+        }
+        Ok(tests)
     }
 
     /// Refuse omitted tests on branches whose writer brief declares its inventory.
@@ -372,9 +341,8 @@ impl Host {
         format!("refs/plangraph/native/{}/base", self.run_id)
     }
     /// Sample the worktree or its nearest existing ancestor before checkout creation.
-    fn worktree_free(&self) -> Result<DiskSample, String> {
-        for path in self
-            .cwd
+    fn disk_sample(source: &Path) -> Result<DiskSample, String> {
+        for path in source
             .ancestors()
             .filter(|path| !path.as_os_str().is_empty())
         {
@@ -389,23 +357,29 @@ impl Host {
                 Err(error) => return Err(format!("disk probe at {}: {error}", path.display())),
             }
         }
-        Err(format!(
-            "worktree filesystem unavailable at {}",
-            self.cwd.display()
-        ))
+        Err(format!("filesystem unavailable at {}", source.display()))
     }
+    /// Sample the worktree or its nearest existing parent before creation.
+    fn worktree_free(&self) -> Result<DiskSample, String> {
+        Self::disk_sample(&self.cwd)
+    }
+
     /// Sample both admitted filesystems and retain the path of the smaller reading.
     fn free(&self) -> Result<DiskSample, String> {
         let pin = self.cargo_build()?;
         let checkout = self.worktree_free()?;
-        if let Some(path) = pin.mount {
-            let bytes = pg_worker_core::disk_runtime::disk_usage(&path)
-                .map_err(|error| format!("disk probe at {}: {error}", path.display()))?;
-            if bytes < checkout.bytes {
-                return Ok(DiskSample { path, bytes });
-            }
-        }
-        Ok(checkout)
+        let build_path = self
+            .cargo_slot
+            .get()
+            .map(|slot| slot.target.path.as_path())
+            .or(pin.mount.as_deref())
+            .unwrap_or(&pin.primary);
+        let build = Self::disk_sample(build_path)?;
+        Ok(if checkout.bytes <= build.bytes {
+            checkout
+        } else {
+            build
+        })
     }
     /// Run the local check path used by the writer and local fixtures.
     fn fast_checks_with_scrub(
@@ -445,12 +419,13 @@ impl Host {
             Some(host) => self.remote_fast_checks(host, head, previous.as_deref())?,
             None => {
                 let mut command = self.fast_checks_command()?;
+                let _place = self.claim_build_place(&self.cargo_build()?)?;
                 if let Some(previous) = previous {
                     command.env("PG_FAST_CHECK_PREVIOUS_RED", previous);
                 } else {
                     command.env_remove("PG_FAST_CHECK_PREVIOUS_RED");
                 }
-                command.current_dir(&self.cwd).output()?
+                check_host::run_local_check(command.current_dir(&self.cwd), std::time::Duration::from_secs(1200))?
             }
         };
         let [stdout, stderr] = [&shared.stdout, &shared.stderr].map(|bytes| String::from_utf8_lossy(bytes));
@@ -458,12 +433,14 @@ impl Host {
             shared.status, if stdout.ends_with('\n') { "" } else { "\n" });
         log.push_str(&block);
         pg_worker_core::run::record_io::atomic_write_private(&stamp.with_extension("log"), log.as_bytes())?;
-        if remote.is_some() && !shared.status.success()
-            && stdout.lines().filter_map(|line| line.strip_prefix("== rc=")).next_back()
-                .and_then(|code| code.parse::<i32>().ok())
-                == Some(pg_worker_core::fast_check_stamp::BUSY_EXIT)
-        {
-            return Err(format!("{}: {block}", native_writer::FAST_CHECKS_BUSY).into());
+        if remote.is_some() && !shared.status.success() {
+            let exit = stdout.lines()
+                .filter_map(|line| line.strip_prefix("== rc="))
+                .next_back()
+                .and_then(|code| code.parse().ok());
+            if let Some(error) = check_busy_error(exit, &block) {
+                return Err(error.into());
+            }
         }
         if let Some(error) = shared_check_error(&shared.status, &block) {
             return Err(error.into());
@@ -492,118 +469,64 @@ fn receipt_text(text: &str) -> &str {
     let actual = rows.try_fold(0, |n, row| row.strip_prefix("skip ")?.split_once(" reason=").map(|_| n + 1));
     if actual.is_some() && actual == count { receipt } else { text }
 }
-impl Host {
-    fn prepare_at(&self, expected: Option<&str>) -> Result<String, String> {
-        if !self.base_ref.starts_with("refs/heads/") && !self.base_ref.starts_with("refs/tags/") {
-            return Err("base_ref must name a refs/heads/ or refs/tags/ ref".into());
-        }
-        output(
-            self.command("git")
-                .arg("-C")
-                .arg(&self.repo)
-                .args(["check-ref-format", &self.base_ref]),
-        )?;
-        // Pin the base in a per-run namespace: parallel fetches cannot change this base.
-        let pin = self.base_pin();
-        self.pin_base(&pin)?;
-        let base = output(
-            self.command("git")
-                .arg("-C")
-                .arg(&self.repo)
-                .args(["rev-parse", &format!("{pin}^{{commit}}")]),
-        )?;
-        if expected.is_some_and(|expected| expected != base) {
-            return Err("native worktree base differs from the admitted batch base".into());
-        }
-        self.admit_review_main(&base)?;
-        fs::create_dir_all(self.cwd.parent().ok_or("worktree parent missing")?)
-            .map_err(|e| e.to_string())?;
-        {
-            let _creation =
-                pg_worker_core::worktree::mutation_lock(&self.repo).map_err(|e| e.to_string())?;
-            output(
-                self.command("git")
-                    .arg("-C")
-                    .arg(&self.repo)
-                    .args(["worktree", "add", "--detach"])
-                    .arg(&self.cwd)
-                    .arg(&base),
-            )?;
-        }
-        fs::create_dir_all(&self.reviews).map_err(|e| e.to_string())?;
-        Ok(base)
-    }
+
+/// Validate the exact-head receipt while allowing the native report's appended skip inventory.
+fn stamp_is_green(path: &Path, head: &str) -> bool {
+    fs::read_to_string(path).is_ok_and(|text| {
+        pg_worker_core::fast_check_stamp::text_is_green(receipt_text(&text), head)
+    })
 }
 
 /// Thread-local stand-ins for one test that drives the real `Actions` against a fake writer
 /// turn and review seat. Nothing is installed by default, so other tests use the real path.
 #[cfg(test)]
-pub(super) mod test_seam {
-    use std::cell::RefCell;
-
-    thread_local! {
-        static TURN: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
-        static REVIEW: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
-    }
-
-    pub(super) fn install(turn: Option<Vec<String>>, review: Option<Vec<String>>) {
-        TURN.with(|slot| *slot.borrow_mut() = turn);
-        REVIEW.with(|slot| *slot.borrow_mut() = review);
-    }
-
-    pub(super) fn turn() -> Option<Vec<String>> {
-        TURN.with(|slot| slot.borrow().clone())
-    }
-
-    pub(super) fn review() -> Option<Vec<String>> {
-        REVIEW.with(|slot| slot.borrow().clone())
-    }
-}
-
-#[cfg(test)]
-fn run_turn_stand_in(
-    host: &Host,
-    argv: &[String],
-    session: Option<&str>,
-) -> Result<String, String> {
-    let mut command = host.command(&argv[0]);
-    command
-        .args(&argv[1..])
-        .current_dir(&host.cwd)
-        .env("PLANGRAPH_STAND_IN_SESSION", session.unwrap_or(""));
-    let output = command.output().map_err(|error| error.to_string())?;
-    if !output.status.success() {
-        return Err(format!("turn stand-in failed ({})", output.status));
-    }
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .rev()
-        .find_map(|line| line.trim().strip_prefix("SESSION: ").map(str::to_owned))
-        .ok_or_else(|| "turn stand-in printed no SESSION line".into())
-}
-
-#[cfg(test)]
-fn run_review_stand_in(host: &Host, argv: &[String], head: &str) -> Result<Value, String> {
-    let mut command = host.command(&argv[0]);
-    command
-        .args(&argv[1..])
-        .current_dir(&host.cwd)
-        .env("PLANGRAPH_STAND_IN_REVIEW_HEAD", head);
-    let output = command.output().map_err(|error| error.to_string())?;
-    if !output.status.success() {
-        return Err(format!("review stand-in failed ({})", output.status));
-    }
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .rev()
-        .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
-        .ok_or_else(|| "review stand-in printed no JSON".into())
-}
+#[path = "native_writer_host_seams.rs"]
+pub(super) mod test_seam;
 
 impl Driver for Host {
+    /// Query the shared ledger on the host that owns this writer.
+    fn round_state(&self) -> Option<&Path> {
+        Some(&self.state)
+    }
+
+    /// Keep the actual number of failed receipt steps, with one for a failed early gate.
+    fn failed_check_count(&self, head: &str) -> u64 {
+        pg_worker_core::worktree::fast_check_stamp(&self.cwd, head)
+            .ok()
+            .and_then(|path| fs::read_to_string(path).ok())
+            .filter(|receipt| receipt.lines().next() == Some(&format!("head {head}")))
+            .map_or(1, |receipt| {
+                receipt
+                    .lines()
+                    .filter(|line| line.starts_with("check "))
+                    .filter_map(|line| {
+                        line.split_whitespace()
+                            .nth(2)?
+                            .strip_prefix("rc=")?
+                            .parse::<i32>()
+                            .ok()
+                    })
+                    .filter(|&rc| rc != 0)
+                    .count()
+                    .max(1) as u64
+            })
+    }
+
     /// Report the limiting filesystem and its available bytes.
     fn disk_free(&mut self) -> Result<DiskSample, String> {
+        #[cfg(test)]
+        if let Some(gib) = test_seam::disk_sample(self.cwd.is_dir()) {
+            return Ok(DiskSample::fixture(gib));
+        }
         self.free()
+    }
+    /// Confirm low readings before an admission refusal.
+    fn check_disk_floor(&mut self, floor_gib: u64) -> Result<(), String> {
+        #[cfg(test)]
+        if test_seam::disk_samples_remaining().is_some() {
+            return self.disk_free()?.require(floor_gib);
+        }
+        self.confirm_disk_floor(floor_gib, || self.free())
     }
     fn prepare(&mut self) -> Result<String, String> {
         self.prepare_at(None)
@@ -636,6 +559,22 @@ impl Driver for Host {
     fn end_cargo_target(&mut self, completed: bool) {
         Host::end_cargo_target(self, completed);
     }
+    /// Keep the supervisor and exact-head checkpoint when another run owns the resource.
+    fn supports_capacity_wait(&self) -> bool {
+        true
+    }
+
+    /// Bound each capacity poll and honor the owner-local cooperative stop.
+    fn capacity_wait(&mut self, attempt: u32) -> Result<(), String> {
+        crate::writer_control::check_stop(&self.record_path)?;
+        #[cfg(test)]
+        if test_seam::disk_samples_remaining().is_some() {
+            return Ok(());
+        }
+        self.infra_wait(attempt.min(2));
+        crate::writer_control::check_stop(&self.record_path)
+    }
+
     fn prepare_turn(&mut self, record: &mut Value) -> Result<(), String> {
         #[cfg(test)]
         if test_seam::turn().is_some() {
@@ -644,25 +583,52 @@ impl Driver for Host {
         if record["nav_index"].is_null() {
             native_writer::nav::admit(self, record, 5).map_err(|(_, error)| error)?;
         }
-        if self.cargo_slot.get().is_some() {
-            return Ok(());
-        }
         let pin = self.cargo_build()?;
         record["cargo_slot_wait"] = json!({"started": chrono::Utc::now().to_rfc3339()});
         self.save(record)?;
-        let outcome = self.cargo_slot(&pin).map(|_| ());
+        let outcome = native_writer::wait::retry(
+            self,
+            record,
+            "cargo",
+            native_writer::wait::check_capacity,
+            |host| {
+                host.cargo_slot(&pin)?;
+                let place = host.claim_build_place(&pin)?;
+                host.cargo_slot
+                    .get()
+                    .ok_or("native Cargo target was released")?
+                    .place
+                    .replace(Some(place));
+                Ok(())
+            },
+        );
         record["cargo_slot_wait"]["ended"] = json!(chrono::Utc::now().to_rfc3339());
         self.save(record)?;
         outcome
     }
+    /// Run one writer turn with its Git configuration pinned.
     fn execute(&mut self, session_id: Option<&str>, prompt: &str) -> Result<String, String> {
-        #[cfg(test)]
-        {
+        let _place = self.cargo_slot.get().and_then(|slot| slot.place.take());
+        crate::gitconfig_guard::turn::guard(&self.cwd, || {
+            #[cfg(test)]
             if let Some(argv) = test_seam::turn() {
-                return run_turn_stand_in(self, &argv, session_id);
+                return test_seam::run_turn_stand_in(self, &argv, session_id);
             }
+            session::execute(self, session_id, prompt)
+        })
+    }
+    fn memory_brief(&self) -> Option<String> {
+        crate::memory_legs::configured()
+            .then(|| crate::memory_legs::block(self.memory_scope(), &crate::memory_legs::Cli))
+    }
+    fn submit_memory(&self) -> Option<Value> {
+        if !crate::memory_legs::configured() {
+            return None;
         }
-        session::execute(self, session_id, prompt)
+        crate::memory_legs::submission(self.memory_scope(), &self.cwd, &crate::memory_legs::Cli)
+    }
+    fn language_refusal(&self) -> Result<Option<String>, String> {
+        session::language_refusal(self)
     }
     fn skill(&mut self, name: &str) -> Result<String, String> {
         let shown = self
@@ -689,19 +655,20 @@ impl Driver for Host {
         self.git(&["status", "--porcelain", "--untracked-files=no"])
             .map(|status| !status.is_empty())
     }
+    /// Preserve the final edits in the private run directory.
+    fn capture_uncommitted(&self, head: &str) -> Result<Value, String> {
+        recovery::capture(&self.cwd, &self.tool_path, &self.record_path, head)
+    }
     /// Pin the commit even if the intake command is unavailable.
     fn collect_alpha(&mut self, head: &str) -> Result<Option<Value>, String> {
-        let reference = format!("refs/plangraph/alpha-outbox/{head}");
-        self.git(&["update-ref", &reference, head])?;
-        let row = output(
-            self.command("plangraph")
-                .args(["land-train", "alpha", "--repo"])
-                .arg(&self.repo)
-                .args(["--head", head, "--publish", "yes"]),
-        )?;
+        let row = output(&mut review_route::alpha_command(self, head)?)?;
         serde_json::from_str(&row)
             .map(Some)
             .map_err(|error| error.to_string())
+    }
+    /// Detach intake so its Git and check operations run after writer-place release.
+    fn defer_alpha(&mut self, head: &str) -> Result<Option<Value>, String> {
+        review_route::detach_alpha(self, head).map(Some)
     }
     fn has_commits_beyond(&mut self, base: &str, head: &str) -> Result<bool, String> {
         self.git(&[
@@ -741,6 +708,11 @@ impl Driver for Host {
         Some(self.check_placement(record))
     }
 
+    fn replace_fast_check_host(&mut self, record: &Value, busy_host: &str) -> Option<Value> {
+        self.choose_check_host(record["host"].as_str()?, Some(busy_host))
+            .ok()
+    }
+
     fn fast_checks_at(&mut self, head: &str, placement: &Value) -> Result<(), String> {
         if placement["remote"].is_null() {
             return self.fast_checks(head);
@@ -753,17 +725,14 @@ impl Driver for Host {
         let Ok(_guard) = crate::writer_control::mutation_guard(&self.record_path) else {
             return false;
         };
-        self.stamp(head).is_ok_and(|stamp| {
-            fs::read_to_string(stamp).is_ok_and(|text| {
-                pg_worker_core::fast_check_stamp::text_is_green(receipt_text(&text), head)
-            })
-        })
+        self.stamp(head)
+            .is_ok_and(|stamp| stamp_is_green(&stamp, head))
     }
     fn review(&mut self, head: &str, previous: Option<&Value>) -> Result<Value, String> {
         #[cfg(test)]
         {
             if let Some(argv) = test_seam::review() {
-                return run_review_stand_in(self, &argv, head);
+                return test_seam::run_review_stand_in(self, &argv, head);
             }
         }
         self.review_run(head, previous)
@@ -803,6 +772,7 @@ impl Driver for Host {
             pg_spawnd::step_runner_shell::draft_pr(
                 branch,
                 Some(base),
+                None,
                 &format!("Lab writer {}", self.run_id),
                 "Held-out checks passed. Human review and merge required.",
                 |args| {
@@ -846,20 +816,60 @@ impl Driver for Host {
         self.register_writer_slices(record, head)
     }
     fn save(&mut self, record: &Value) -> Result<(), String> {
+        self.save_with_observer(record, |host, ended| {
+            if !host.cwd.join(".git").is_file() {
+                return Ok(());
+            }
+            use pg_worker_core::work_copies::{observe, CopyState};
+            let state = if ended {
+                CopyState::Ended
+            } else {
+                CopyState::Live
+            };
+            observe(&host.cwd, state).map_err(|error| error.to_string())
+        })
+    }
+}
+
+impl Host {
+    /// Publish a writer record and project it into work-copy and ledger state.
+    fn save_with_observer(
+        &mut self,
+        record: &Value,
+        observe: impl FnOnce(&Self, bool) -> Result<(), String>,
+    ) -> Result<(), String> {
         let mut record = record.clone();
+        record
+            .as_object_mut()
+            .ok_or("invalid writer record")?
+            .remove("work_copy_observation_error");
         if let Some(directory) = self.record_path.parent() {
             crate::native_steer::project_admissions(directory, &mut record)?;
+            let output = self.output_directory();
+            record["output_dir"] = json!(output);
+            if record["ended"].is_number() {
+                let exported = self.validate_outputs(&json!({})).and_then(|()| {
+                    outputs::export(&output, directory).map_err(|error| error.to_string())
+                });
+                match exported {
+                    Ok(Some(destination)) => record["output_export"] = json!(destination),
+                    Ok(None) => {}
+                    Err(error) => record["output_export_error"] = json!(error),
+                }
+            }
         }
         record["cwd"] = json!(self.cwd);
         record["review_dir"] = json!(self.reviews);
         self.bind_writer_artifact_paths(&mut record);
         if let Some(lease) = self.cargo_slot.get() {
-            record["cargo_slot"] = json!({"index": lease.slot_index, "target": lease.path});
+            record["cargo_slot"] =
+                json!({"index": lease.target.slot_index, "target": lease.target.path});
         }
         if record["plan"]["effort"].is_object() {
             record["attempt_capture"] = json!(1);
         }
         lifecycle::publish(&self.state, &self.record_path, &record).map_err(|e| e.to_string())?;
+        let work_copy = observe(self, record["ended"].is_number());
         let ledger = if record["ended"].is_number() {
             self.ledger_row(&record).and_then(|row| {
                 crate::writer_ledger::append(
@@ -874,6 +884,11 @@ impl Driver for Host {
         };
         if let Err(error) = &ledger {
             record["ledger_error"] = json!(error);
+        }
+        if let Err(error) = &work_copy {
+            record["work_copy_observation_error"] = json!(pg_worker_core::redact::redact(error));
+        }
+        if ledger.is_err() || work_copy.is_err() {
             lifecycle::publish(&self.state, &self.record_path, &record)
                 .map_err(|e| e.to_string())?;
         }
@@ -900,9 +915,10 @@ mod batch_steps_actions;
 mod cargo;
 #[path = "native_writer_context.rs"]
 mod context;
-#[cfg(test)]
 #[path = "native_writer_drops.rs"]
 mod drops;
+#[path = "native_writer_preflight.rs"]
+pub(crate) mod preflight;
 #[path = "native_writer_review.rs"]
 mod review;
 #[path = "native_writer_review_group.rs"]
@@ -910,7 +926,7 @@ pub(crate) mod review_group;
 #[path = "native_writer_review_part_join.rs"]
 mod review_part_join;
 #[path = "native_writer_review_route.rs"]
-mod review_route;
+pub(crate) mod review_route;
 #[path = "native_writer_session.rs"]
 mod session;
 #[cfg(test)]
@@ -932,9 +948,24 @@ mod tests;
 #[path = "native_writer_host_sandbox_tests.rs"]
 mod sandbox_tests;
 
+#[cfg(test)]
+#[path = "native_writer_gitconfig_tests.rs"]
+mod gitconfig_tests;
+
+#[cfg(test)]
+#[path = "native_writer_recovery_tests.rs"]
+mod recovery_tests;
+
+#[cfg(all(test, unix))]
+#[path = "native_writer_review_progress_tests.rs"]
+mod review_progress_tests;
+
 #[path = "native_writer_slices.rs"]
 mod slices;
 
 #[path = "native_writer_check_host.rs"]
 mod check_host;
+
+#[path = "native_writer_worktree.rs"]
+pub(crate) mod worktree;
 use check_host::transported_receipt;

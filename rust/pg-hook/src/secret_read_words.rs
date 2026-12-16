@@ -126,7 +126,7 @@ fn skip_heredocs(
 
 /// Split a command into simple commands of words. Operators and substitutions start a new
 /// command; a bare `<` is kept as its own word so the redirect target can be checked.
-pub(super) fn simple_commands(text: &str) -> Vec<Vec<String>> {
+pub fn simple_commands(text: &str) -> Vec<Vec<String>> {
     let mut commands: Vec<Vec<String>> = vec![Vec::new()];
     let (mut word, mut in_word) = (String::new(), false);
     let (mut single, mut double, mut escaped) = (false, false, false);
@@ -272,6 +272,6 @@ pub(super) fn is_assignment(word: &str) -> bool {
     })
 }
 
-pub(super) fn base(word: &str) -> &str {
+pub fn base(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }

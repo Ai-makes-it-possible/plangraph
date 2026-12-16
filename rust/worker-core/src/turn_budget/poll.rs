@@ -1,14 +1,9 @@
 //! Narrow shell recognition, not a security parser or command sandbox.
 use sha2::{Digest, Sha256};
+#[path = "poll/process_wait.rs"]
+mod process_wait;
 mod wrappers;
-
-pub fn refusal() -> String {
-    "TURN-BUDGET polling refused; use `python -m plangraph.spawner.cli wait <run_id> --timeout 3600` with Bash run_in_background=true (one command that exits), then wait for its completion notification.".into()
-}
-
-pub fn read_refusal() -> String {
-    format!("TURN-BUDGET unchanged local read refused; run a successful non-read command (for example, the build or edit that can change the result), then retry once; for remote completion, {}", refusal())
-}
+pub use process_wait::process_wait_refusal;
 
 #[derive(Debug)]
 pub(super) struct Shell {
@@ -222,6 +217,7 @@ pub fn sleep_poll(command: &str) -> bool {
     sleep_poll_depth(command, 0, false)
 }
 
+/// Recognize polling across nested shell bodies and expansions.
 fn sleep_poll_depth(command: &str, depth: usize, inside_loop: bool) -> bool {
     if depth > 3 {
         return false;
@@ -241,14 +237,7 @@ fn sleep_poll_depth(command: &str, depth: usize, inside_loop: bool) -> bool {
     let commands: Vec<_> = shell
         .commands
         .iter()
-        .map(|c| {
-            let assignments = c.iter().take_while(|s| wrappers::assignment(s)).count();
-            wrappers::peel(if assignments < c.len() {
-                &c[assignments..]
-            } else {
-                c
-            })
-        })
+        .map(|command| wrappers::command_words(command))
         .collect();
     let has_sleep = commands.iter().any(|c| c[0] == "sleep");
     let loop_commands: Vec<_> = commands

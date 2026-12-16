@@ -1,0 +1,1 @@
+Writers start from the newest code their head merges into (the tip of alpha by default, another branch when the work depends on it), so heads merge without a rebase; AGENTS.md, the attended skill and its operating model state the same rule.

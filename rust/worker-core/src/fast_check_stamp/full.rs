@@ -2,7 +2,7 @@
 use super::{full_oid, object_id};
 use crate::git::git_bytes;
 use crate::{hosts::HostRegistry, worktree};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
@@ -100,6 +100,42 @@ pub struct Expected<'a> {
     pub now: i64,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Delivery {
+    repo_id: String,
+    host: String,
+    run_id: String,
+    job_id: String,
+    sha256: String,
+}
+
+/// Resolve a coordinator binding outside both the checkout and its shared Git directory.
+fn delivery_path(repo: &Path, head: &str, registry: &Path) -> Result<PathBuf, String> {
+    let canonical = |path: &Path| path.canonicalize().map_err(|error| error.to_string());
+    let registry = canonical(registry)?;
+    let parent = registry
+        .parent()
+        .ok_or("full host-suite registry directory missing")?;
+    let state = worktree::repository_state_dir(repo).map_err(|error| error.to_string())?;
+    let common = canonical(
+        state
+            .parent()
+            .ok_or("full host-suite Git directory missing")?,
+    )?;
+    if parent.starts_with(canonical(repo)?) || parent.starts_with(&common) {
+        return Err("full host-suite registry must be outside the candidate repository".into());
+    }
+    let directory = parent.join("full-host-suite-deliveries");
+    match fs::symlink_metadata(&directory) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return Err("full host-suite delivery directory is not a regular directory".into()),
+    }
+    let namespace = Sha256::digest(common.as_os_str().as_encoded_bytes());
+    Ok(directory.join(format!("{namespace:x}-{head}.json")))
+}
+
 fn stamp_path(repo: &Path, head: &str) -> Result<PathBuf, String> {
     worktree::fast_check_stamp(repo, head)
         .map(|path| path.with_extension("full.json"))
@@ -172,6 +208,47 @@ fn check_suites(stamp: &FullStamp, expected: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+/// Check the suite policy and Git binding common to publication and local consumers.
+fn check_report(repo: &Path, head: &str, now: i64, stamp: &FullStamp) -> Result<(), String> {
+    if stamp.version != VERSION {
+        return Err(format!(
+            "unsupported full host-suite version {}",
+            stamp.version
+        ));
+    }
+    if !full_oid(head)
+        || stamp.head != head
+        || object_id(repo, &format!("{head}^{{commit}}"))? != head
+        || object_id(repo, &format!("{head}^{{tree}}"))? != stamp.tree
+    {
+        return Err(format!(
+            "full host-suite receipt head/tree differs from {head}"
+        ));
+    }
+    if stamp.host.trim().is_empty()
+        || stamp.run_id.trim().is_empty()
+        || stamp.job_id.trim().is_empty()
+    {
+        return Err("full host-suite receipt has an empty host/run/job".into());
+    }
+    if stamp.finished_at <= 0 || stamp.finished_at > now {
+        return Err("invalid finished_at for full host-suite receipt".into());
+    }
+    if stamp.expires_at.is_some_and(|expires| expires <= now) {
+        return Err("full host-suite receipt is past expires_at".into());
+    }
+    if stamp.exit != 0 {
+        return Err(format!(
+            "full host-suite run failed with exit {}",
+            stamp.exit
+        ));
+    }
+    let required = policy_suites(repo, head)?;
+    let required: Vec<&str> = required.iter().map(String::as_str).collect();
+    check_suites(stamp, &required)
+}
+
+/// Authenticate the runner's bytes at receipt delivery and verify their report.
 fn validate(
     repo: &Path,
     registry: &HostRegistry,
@@ -182,27 +259,9 @@ fn validate(
         return Err("full host-suite receipt SHA256 mismatch".into());
     }
     let stamp: FullStamp = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-    if stamp.version != VERSION {
-        return Err(format!(
-            "unsupported full host-suite version {}",
-            stamp.version
-        ));
-    }
-    if !full_oid(expected.head)
-        || stamp.head != expected.head
-        || object_id(repo, &format!("{}^{{commit}}", expected.head))? != expected.head
-        || object_id(repo, &format!("{}^{{tree}}", expected.head))? != stamp.tree
-    {
-        return Err(format!(
-            "full host-suite receipt head/tree differs from {}",
-            expected.head
-        ));
-    }
     if stamp.host != expected.host
         || stamp.run_id != expected.run_id
         || stamp.job_id != expected.job_id
-        || stamp.run_id.trim().is_empty()
-        || stamp.job_id.trim().is_empty()
     {
         return Err("full host-suite receipt host/run/job differs from admission".into());
     }
@@ -214,37 +273,58 @@ fn validate(
             expected.host, expected.repo_id
         ));
     }
-    if stamp.finished_at <= 0 || stamp.finished_at > expected.now {
-        return Err("invalid finished_at for full host-suite receipt".into());
-    }
-    if stamp
-        .expires_at
-        .is_some_and(|expires| expires <= expected.now)
-    {
-        return Err("full host-suite receipt is past expires_at".into());
-    }
-    if stamp.exit != 0 {
-        return Err(format!(
-            "full host-suite run failed with exit {}",
-            stamp.exit
-        ));
-    }
-    let required = policy_suites(repo, expected.head)?;
-    let required: Vec<&str> = required.iter().map(String::as_str).collect();
-    check_suites(&stamp, &required)?;
+    check_report(repo, expected.head, expected.now, &stamp)?;
     Ok(stamp)
 }
 
-/// Validate a trusted runner report and atomically publish its original bytes.
+/// Verify a local stamp against the binding kept by the configured coordinator.
+pub fn verify_recorded(repo: &Path, head: &str, now: i64) -> Result<FullStamp, String> {
+    let registry = std::env::var_os(REGISTRY_ENV)
+        .ok_or_else(|| format!("{REGISTRY_ENV} must name the host registry"))?;
+    verify_recorded_with_registry(repo, head, now, Path::new(&registry))
+}
+
+/// Verify the exact delivered bytes and the current registry authorization.
+pub fn verify_recorded_with_registry(
+    repo: &Path,
+    head: &str,
+    now: i64,
+    registry_path: &Path,
+) -> Result<FullStamp, String> {
+    if !full_oid(head) {
+        return Err("full host-suite lookup requires a full head object ID".into());
+    }
+    let binding: Delivery =
+        serde_json::from_slice(&read(&delivery_path(repo, head, registry_path)?)?)
+            .map_err(|error| error.to_string())?;
+    let registry = HostRegistry::load(registry_path).map_err(|error| error.to_string())?;
+    verify(
+        repo,
+        &registry,
+        &Expected {
+            repo_id: &binding.repo_id,
+            head,
+            host: &binding.host,
+            run_id: &binding.run_id,
+            job_id: &binding.job_id,
+            sha256: &binding.sha256,
+            now,
+        },
+    )
+}
+
+/// Publish the validated report and retain the coordinator's independent delivery binding.
 pub fn publish(
     repo: &Path,
-    registry: &HostRegistry,
+    registry_path: &Path,
     expected: &Expected<'_>,
     report_path: &Path,
 ) -> Result<PathBuf, String> {
     let path = stamp_path(repo, expected.head)?;
+    let authority = delivery_path(repo, expected.head, registry_path)?;
+    let registry = HostRegistry::load(registry_path).map_err(|error| error.to_string())?;
     let bytes = read(report_path)?;
-    validate(repo, registry, expected, &bytes)?;
+    validate(repo, &registry, expected, &bytes)?;
     let _lock = worktree::mutation_lock(repo).map_err(|error| error.to_string())?;
     let state = path
         .parent()
@@ -256,6 +336,16 @@ pub fn publish(
         .sync_all()
         .map_err(|error| error.to_string())?;
     file.persist(&path).map_err(|error| error.to_string())?;
+    let binding = Delivery {
+        repo_id: expected.repo_id.into(),
+        host: expected.host.into(),
+        run_id: expected.run_id.into(),
+        job_id: expected.job_id.into(),
+        sha256: expected.sha256.into(),
+    };
+    let binding = serde_json::to_vec(&binding).map_err(|error| error.to_string())?;
+    crate::run::record_io::atomic_write_private(&authority, &binding)
+        .map_err(|error| error.to_string())?;
     Ok(path)
 }
 
@@ -268,3 +358,7 @@ pub fn verify(
     let path = stamp_path(repo, expected.head)?;
     validate(repo, registry, expected, &read(&path)?)
 }
+
+#[cfg(test)]
+#[path = "full_tests.rs"]
+mod tests;

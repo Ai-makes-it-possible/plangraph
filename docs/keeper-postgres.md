@@ -2,6 +2,8 @@
 
 The keeper uses PostgreSQL. The contract, storage, and migration tests exercise
 that backend, with its own PostgreSQL service in CI.
+The Rust storage-schema fixture can also use the test runner's disposable
+PostgreSQL cluster for a local run.
 
 ## Selecting the backend
 
@@ -11,6 +13,30 @@ that backend, with its own PostgreSQL service in CI.
 * Set the namespace with `pg_schema` or `PG_SCHEMA`. Otherwise the schema name
   derives from the configured `db` path. That path anchors local files such as
   the keeper liveness marker and gives test keepers distinct schemas.
+
+## Rehearse a history rewrite
+
+Set `PG_DSN` for a local Keeper database connection and pass the existing schema
+and Keeper project explicitly. This command previews a filter-repo map.
+
+```sh
+plangraph keeper commit-remap load --schema keeper --project demo --map .git/filter-repo/commit-map
+```
+
+The JSON report includes the SHA-256 of the original map bytes, the number of
+recorded commit evidence rows that resolve, and the distinct unmapped or removed
+SHAs. Add `--apply` to record every pair and the source digest in that Keeper
+schema. The import is transactional and can be repeated with the same map.
+Evidence rows keep their original references.
+
+`plangraph keeper commit-remap resolve --schema keeper --project demo SHA`
+reads back an alias. Use `after-main --schema keeper --project demo --repo DIR SHA MAIN_SHA`
+in place of `resolve` to verify ancestry against a pinned main commit.
+Train GO collection, finish, and the Keeper schema reader can use the map for
+historical lookups when configured with `PG_DSN` and `PG_SCHEMA`. Live GO
+validation and `finish --apply` require a literal head that Keeper can verify.
+Keep production history intact until the Keeper server's evidence and closure
+verifiers also resolve those aliases.
 
 ## Seam
 
@@ -207,6 +233,16 @@ window applies to event counts. Readiness and fanout use the full graph.
 Both ready lists sort by inherited priority, then by direct unblock count,
 estimate and item key. The tie and lower-priority dependency gauges use the
 stored priority.
+
+The same report includes `weekly_seats_missing` for the last complete
+Monday-to-Monday UTC week, independent of `--since`. It counts
+`review_passed` events and how many carry the `seats_missing` flag. A
+reopened item that passes review again contributes another close event.
+The share is null for an empty week, unreadable close flags in that week,
+or review closes with unreadable timestamps. The report counts those
+timestamps separately because the closes could belong to the reporting
+week. The metric measures flags recorded in the same event snapshot as the
+baseline counts.
 
 The PostgreSQL fixture runs with
 `cargo test -p pg-telemetry --test postgres -- --ignored` from `rust`.

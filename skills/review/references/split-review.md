@@ -1,8 +1,8 @@
 # Reviewing one part of a split head
 
-A head over about 400 changed lines or 12 files is reviewed in parts, side by side, one seat per part and
-model family. One seat over a whole train took 65 to 90 minutes; a part takes 10 to 15, and a part found a HIGH
-in a guard that two whole-head reviews had passed.
+`plangraph review` uses the spawner's review policy to divide a head among seats,
+with one seat per part and model family. In a previous train review, a part
+found a HIGH in a guard that two whole-head reviews had passed.
 
 ## Your part
 

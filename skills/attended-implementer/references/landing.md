@@ -64,9 +64,9 @@ Read before a landing, a close, or a keeper verb.
 
 ## Commits and gates
 
-- Trailer `Writer: claude-<model> <session id> (<note>)`; `Hand-Edit: <reason>` only for at most
-  50 changed lines; `Gate-Edit:` and `Test-Removal:` need a D-id. One `changelog.d/` fragment per
-  change.
+- Use the trailer `Writer: claude-<model> <session id> (<note>)` or the
+  `Hand-Edit: <reason>` exception from the skill. Supply a D-id for `Gate-Edit:` and
+  `Test-Removal:` and one `changelog.d/` fragment per change.
 - Before a push: `tools/ci_commit_gate.py check --base origin/main --head HEAD`,
   `tools/check_file_size.py` (its line cap: pay added lines by removing lines),
   `tools/split/scrub_check.py --base origin/main --head HEAD .`, `tools/check_changelog_docs.py`.

@@ -64,6 +64,7 @@ pub(super) fn green() -> Evidence {
             pr: 9,
             head: HEAD.into(),
             migration: None,
+            computed: None,
         }],
         delta: Some(DeltaAcceptance {
             run_id: format!("run-{}", "ab".repeat(16)),
@@ -182,6 +183,21 @@ fn approval_and_delta_acceptance_are_bound_to_the_exact_head() {
     let mut e = green();
     e.delta.as_mut().unwrap().head = "c".repeat(40);
     assert_eq!(codes(&e), ["delta_unbound"]);
+}
+
+/// Candidate verification computes eligibility before an ordinary GO row exists.
+#[test]
+fn computed_go_candidates_still_need_migration_authorization() {
+    let mut e = green();
+    e.approvals.clear();
+    assert!(super::go_verify::verify_candidate(&e, &pins()).is_empty());
+    assert_eq!(codes(&e), ["approval_missing"]);
+    e.keeper_schema.head += 1;
+    let refusals = super::go_verify::verify_candidate(&e, &pins());
+    assert_eq!(
+        refusals.iter().map(|row| row.code).collect::<Vec<_>>(),
+        ["migration_missing"]
+    );
 }
 
 #[test]
@@ -403,12 +419,13 @@ fn verified_remerge_exports_go_evidence_for_its_exact_train() {
     assert!(codes(&e).is_empty());
 }
 
-/// The job `new-code-lang` also runs the commit-trailer and migration checks beside the suites (tests.yml), so
-/// the pinned matrix must refuse a run in which it failed or is missing, in every full tier.
+/// Both policy jobs must pass in every full tier, even when the aggregate gate reports success.
 #[test]
 fn a_failed_or_missing_job_that_hosts_the_early_policy_checks_is_refused_by_name() {
-    let name = "New code is Rust";
-    for tier in ["self", "hosted"] {
+    for (name, tier) in ["New code is Rust", "early-policy"]
+        .into_iter()
+        .flat_map(|name| ["self", "hosted"].map(|tier| (name, tier)))
+    {
         let mut e = green();
         e.ci.tier = tier.into();
         e.ci.jobs = jobs(&pins(), tier, 2);

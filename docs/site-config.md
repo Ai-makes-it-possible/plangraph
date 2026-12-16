@@ -78,6 +78,12 @@ allow = ["uv", "uvx", "gitleaks", "shellcheck", "protoc"]   # third-party tools 
 | `plangraph resume-digest --role ROLE [--card F] [--tree D]... [--since T] [--job D]` | `paths.keeper_snapshot`, `resume.*` | Keeper, Git and open oversight findings |
 | `plangraph doctor site [--limit N]` | `paths.checkout`, `site_check.*` | nothing: the gate that keeps site directories script-free |
 
+`host-profile drift` compares the profile with drive availability, the generated
+worker environment files and active services. Linux build and worktree drive
+checks use the same mount probe as host readiness. A drive with `[drives.wsl]`
+must be mounted at its configured guest path. Drift names its scheduled
+logon task so the mount source can be checked.
+
 Each invocation owns a distinct remote worktree, bundle and temporary Git ref.
 Use `--run-key KEY` to label the worktree. Use `--full-output` to retain the complete command output, including
 fast-check diagnostics and receipt export.
@@ -106,12 +112,17 @@ environment file with `$HOME` substituted, and `drift` lists drives that are mis
 `keeper --as` runs the keeper client of `paths.checkout` in that checkout with `PG_URL`,
 `PG_TOKEN_FILE` and `PYTHONPATH` from the profile; a relative `--file` argument is made
 absolute from the caller's directory first. Exit 124 on timeout.
+A `define --check` invocation uses the running Plangraph binary and applies the
+role's Keeper URL, token-file path and timeout.
 
 `resume-digest --role` prints the snapshot age (`STALE` past `stale_minutes`), items the
 role holds with lease state (`EXPIRED`), `LAPSED` claims the card lists that the keeper
 does not, the project's ready list, open operator tasks for `routing`, and per tree the
 branch, ahead/behind `--base`, dirty count and commits since `--since`. `--job` adds the
 watcher outcomes of `plangraph resume-digest JOB`.
+Each Git tree also shows dated Python line counts for the committed tip and the
+previous UTC day's closing revision when available. These counts cover tracked
+`.py` files and exclude working-tree edits and untracked files.
 
 `doctor site` walks every `site_check.dirs` entry to its depth, skips directories that hold
 a `.git` entry (checkout copies), and reports each executable or script that is not
@@ -163,3 +174,23 @@ jail against the checked head. `writer_home` identifies a dedicated Codex
 directory with the approved provider's credentials and settings. Configure the
 same profile on the dispatch and target hosts. The target refuses a lab request
 when its local profile is disabled.
+
+For WSL Windows checkouts, a lab writer's uv project environment is inside its
+confined Linux home.
+
+When the destination host profile has worktree drives, `host-run` uses
+`plangraph work-root` on that host. The disposable checkout lives in the
+project's `runs` directory. Host-run uses the shared linked checkout lifecycle
+for creation and cleanup and reports a cleanup error in the command result.
+It records checkout removal in the source repository's Git administration directory.
+When the destination has a configured work-copy registry, both operations
+update its checkout row. The `work_dir` setting applies to hosts without a
+worktree drive profile.
+
+Host profiles use the same repository IDs as `hosts.json` for checkout keys,
+including dotted IDs. Profile environment generation and local readiness
+measure available space from the same configured drive paths.
+
+For round-robin build selection, `host-run` reserves its cursor under the
+shared drive lock and reports failures to persist it. The cursor is reserved only for
+round-robin selection.

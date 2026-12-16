@@ -57,6 +57,7 @@ DEPLOY_UNIT_SUFFIXES: tuple[str, ...] = (
 # Keep these before the docs-only shortcut; tests/test_ci_select_rust_inputs.py
 # scans Rust sources and rejects repository reads missing from this list.
 RUST_INPUTS: tuple[str, ...] = (
+    "tools/affected_tests.py",  # Rust tests exercise the selector's execution bridge.
     "pyproject.toml",  # pg-mainff verifies the keeper console-entry inventory.
     "requirements-ci.txt",  # plangraph-cli cli tests read the pinned CI requirements.
     "src/plangraph/catalog_data.py",

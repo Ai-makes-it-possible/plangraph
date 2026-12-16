@@ -16,7 +16,7 @@ shared target still exceeds its cap.
 
 Rust packages outside the `rust/` workspace (including `rust/worker`) run through
 their owning `Cargo.toml` with `--manifest-path`, including excluded packages
-without a `[workspace]` table. Worker tests use `--lib --bins` to stay offline.
+without a `[workspace]` table. Worker tests use `--lib --bins` to stay offline. See the [Temporal pilot command setup](docs/setup.md#temporal-pilot-preparation).
 
 Small checks have a 60-second timeout; cargo clippy/test have 600 seconds each and
 file-only affected preflight has 420 seconds (`TEST_TIMEOUT`) for selection and pytest together. Preflight sizes pytest-xdist from the host using half the cores, at most one worker per 2 GiB of available memory, and between 2 and 16 workers. If available memory cannot be read, preflight uses the core count alone. `PREFLIGHT_TEST_WORKERS` overrides the count. A timeout reports the step, deadline, and selected test count. A scrub FAIL skips the test step (summary line `SKIP tests`). The hook has no additional overall preflight bound.
@@ -46,12 +46,19 @@ isolated test database, with an explicit host and database. The selected Python
 interpreter imports `psycopg` and runs `SELECT 1` before pytest. Missing optional
 prerequisites and batches with no executed tests report `keeper-postgres: SKIPPED`.
 `KEEPER_POSTGRES` records the outcome with the exact clean checkout SHA or `workspace`.
+The landing and affected-test runners use the `plangraph postgres-test-source`
+classifier. Its import heuristic leaves SQLite-only tests in the general suite.
 
 Keeper tests insert many rows with `World.execute_many`; `tests/test_keeper_tests_lint.py` refuses `w.conn.executemany`.
 
 The pre-push hook runs no tests. Lane pushes run the public scrub, commit gate, and fast-checks stamp gate.
 After `plangraph fast-checks --owned-worktree` reports green for the exact head, run the brief's `PUSH:` command once.
 Owned checks verify the reserved checkout's Git identity, detached HEAD and clean tree before and after execution. An existing checkout at a Cargo slot's source path must have been registered by fast checks before it can be refreshed.
+When Cargo preparation or the affected tests time out at or above the CPU load limit, owned checks exit 76 with `host_busy`. The native writer uses that exit to retry the same head on another eligible host.
+
+Standalone `tools/affected_tests.py --run` passes its selection to the Rust
+`plangraph affected-test-run` command. The runner owns the scratch lease and
+test-process lifetime.
 Fast checks report Cargo lease, cache, compile and harness observations as `FAST-CHECK-PHASE` rows. Compiler preparation runs under the selected lease. A preparation timeout exits busy before a test starts.
 On a compiler error during preparation, `FAST-CHECK-COMPILE` reports zero test starts and the result of one matching compilation on the bound base. The owned check saves this record alongside the head's receipt.
 For steps that need pytest, fast checks probe the current checkout's virtualenv, the primary checkout's virtualenv, `PLANGRAPH_PYTHON`, and the first Python on PATH in that order. The probe runs `python -I -m pytest --version` with checkout configuration, third-party plugins, and conftest files disabled. The log names the selected interpreter.
@@ -66,7 +73,7 @@ A train push runs `preflight --lane` (scrub, commit policy, file size and docume
 
 Before assembling a train, `merge_batch build` reads the native spawner records on the writer host (`PLANGRAPH_SPAWN_STATE/runs`, or the normal spawner state directory). Each part needs recorded review ACCEPT by a family outside the writers and a passed fast-checks stamp, both for the exact PR head. The builder stores the writer run ID with the part. The train's CI covers the combined candidate. The [CI selection and full-run reuse](#ci-selection-and-full-run-reuse) rules govern GitHub workflow selection. `merge_batch push --ci-run` (and `tools/ci_select.py part-cost`) appends timing for available part Tests runs and the candidate run to `part-cost.jsonl`. `pg-policy --part-entry BASE HEAD PARENT|- [OTHER...]` refuses imported history, undeclared dependencies and shared commits, and build evaluates it against all open pull request heads. A history-predicate refusal stops the build unless `--force-set`. Missing writer evidence, failed replay requirements, and bare Plan-Item keys without a qualified twin drop the affected part and its descendants even with `--force-set`. Build reports each drop, records the reason in train state, and continues with the eligible parts. `.gitattributes`, at any depth, is a gate path that needs a `Gate-Edit` trailer. So is `rust/plangraph-cli/src/land/go_verify.rs`, the verifier of a computed GO; the `ci-gate` job runs `land-train go-verify --evidence` once an evidence file exists, and `tools/gate_wiring_check.py` refuses removing or loosening that step even with a `Gate-Edit`.
 
-`tools/merge_batch.py push` runs the Windows tests of the batch head before it pushes: when CI would run the Windows job (a full run or any affected selection that includes Rust, including some Python-only changes) and `PLANGRAPH_WINDOWS_HOST` names the native Windows ssh host (ws-build), it sends the head as a git bundle, clones it into a disposable directory with its own capped cargo target, runs the `cargo test` commands of the `rust-windows` job of `tests.yml` (parsed from the workflow with PyYAML from `requirements-ci.txt`) with `--no-fail-fast`, and removes the checkout. A red run refuses the push and names the failing test ids; a green one stores `windows ok head=... host=... commands=N seconds=S`, which `go-req` prints (nothing is added when none ran for that head). When `PG_LAND_DEPLOY_HOSTS` names the host registry, `go-req` also runs `plangraph land-train deploy-plan --probe hosts`, prints its `deploy: family@host, ...` field and names each refused target; with `PG_LAND_KEEPER_L1` set the refused targets are filed as blocker items through the keeper `define` command.
+`tools/merge_batch.py push` runs the Windows tests of the batch head before it pushes: when CI would run the Windows job (a full run or any affected selection that includes Rust, including some Python-only changes) and `PLANGRAPH_WINDOWS_HOST` names the native Windows ssh host (ws-build), it sends the head as a git bundle, clones it into a disposable directory with its own capped cargo target, runs the `cargo test` commands from the Windows jobs of `tests.yml` (validated by `plangraph windows-ci-commands`) with `--no-fail-fast`, and removes the checkout. A red run refuses the push and names the failing test ids; a green one stores `windows ok head=... host=... commands=N seconds=S`, which `go-req` prints (nothing is added when none ran for that head). When `PG_LAND_DEPLOY_HOSTS` names the host registry, `go-req` also runs `plangraph land-train deploy-plan --probe hosts`, prints its `deploy: family@host, ...` field and names each refused target; with `PG_LAND_KEEPER_L1` set the refused targets are filed as blocker items through the keeper `define` command.
 
 `merge_batch build` requires a successful full Tests run on the exact head of each part that changes shared test
 execution, setup, fixtures, or workflows, including the Rust toolchain pin and shared deadline and process-group code.
@@ -107,6 +114,10 @@ still runs the fast push gates. Phase pushes ignore that legacy flag and run
 affected preflight. Other refs refuse the flag. On a train push, a missing
 `plangraph` binary is reported by name. An attribution failure identifies the
 resolver commit and the invalid trailer.
+The commit gate reports offline open-PR snapshot refusals together with trailer
+violations. The live hook records a refusal when its open-PR gate returns nonzero.
+Train validation reads the destination branch from the push alongside the ordered
+heads supplied through `PLANGRAPH_TRAIN_MANIFEST`.
 Private scrub words come from `PLANGRAPH_SCRUB_WORDS` or `~/.config/plangraph/scrub-words.txt`;
 when neither is present, public rules still run but scrub reports SKIP with a reason.
 `PREFLIGHT_TOOLS_DIR` overrides tool paths in direct preflight runs.
@@ -185,6 +196,8 @@ are recorded by exact pytest node ID and reason in
 Use `apply_batch --dry-run` with a Keeper connection to validate edits that
 submit `done_criteria`. The [atomic preview](docs/KEEPER.md) reports the op
 indexes and missing amendment fields without applying the batch.
+The compatibility script accepts unique dry-run option abbreviations and uses the
+same native preview path in queue mode.
 
 When the `select` job runs for a same-repository pull request targeting the default
 branch, it can reuse full coverage from the latest `workflow_dispatch` run of the
@@ -260,6 +273,9 @@ python -m pip install -r requirements-ci.txt  # dev deps, including pytest-xdist
 python tools/affected_tests.py --base origin/main --run -n auto  # writers / PR / L2
 python tools/affected_tests.py --full --run -n auto              # full suite with the CI timeout harness
 ```
+
+The selector delegates execution to Rust. Use `PG_AFFECTED_RUNNER` for a
+prebuilt `plangraph` binary from the same checkout.
 
 `cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test benchmark_rows`
 checks the catalog schema and strict route admission. Both the schema and the
@@ -784,9 +800,11 @@ base-revision OPERATOR authority; D-5840 and D-5830 do not count. See
 
 The pre-push hook runs `git diff --check origin/main...head` on the committed
 tree and checks commit trailers on `origin/main..head` before scrub and
-preflight. It queries open PR heads and checks foreign merges when gh/network
-access is available; offline pushes still run the local trailer gate and
-explicitly report the skipped open-PR check. Whitespace diagnostics show the
+preflight. The Rust open-PR gate skips the exact `alpha` destination. Writer
+pushes check merged parents against the recorded launch base and published
+`main` even when GitHub is unavailable. Pushes to `beta` and `beta-2` require
+the land driver's admission for the exact tested candidate. Other destinations
+report when the open-PR snapshot is unavailable. Whitespace diagnostics show the
 path, line and Git rule. Refused pushes outside a native writer run leave a private event for
 `plangraph oversight run --check friction.untracked`.
 For a landing train re-push, keep the folded parts' head SHAs in the train PR's

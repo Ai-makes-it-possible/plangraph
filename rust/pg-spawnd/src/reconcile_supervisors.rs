@@ -82,9 +82,17 @@ pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
         return record;
     };
     let dead_supervisor = |row: &Value| {
-        (row["run_id"] == id && row["status"] == "running" && row["ended"].is_null())
-            .then(|| gone(row))
-            .flatten()
+        if row["run_id"] != id || row["status"] != "running" || !row["ended"].is_null() {
+            return None;
+        }
+        #[cfg(target_os = "linux")]
+        if !row["pid"].is_null()
+            && row["exit_code"].is_null()
+            && !super::reap::local_owner_gone(row, dir)
+        {
+            return None;
+        }
+        gone(row)
     };
     if dead_supervisor(&record).is_none() {
         return record;
@@ -99,18 +107,25 @@ pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
     let Some(pid) = dead_supervisor(&current) else {
         return current;
     };
-    let mut finished = current.clone();
-    finished["ended"] = json!(now().max(current["started"].as_f64().unwrap_or_default()));
-    finished["status"] = json!(if current["exit_code"].as_i64() == Some(0) {
-        "completed"
-    } else {
-        "failed"
-    });
-    if current["exit_code"].is_null() {
-        finished["exit_code"] = json!(1);
-        finished["reason"] = json!("orphaned");
-        finished["error"] = json!(format!("orphaned: supervisor pid {pid} is gone"));
-    }
+    let finished =
+        if !current["pid"].is_null() && current["exit_code"].is_null() && cfg!(target_os = "linux")
+        {
+            super::reap::stalled(&current)
+        } else {
+            let mut finished = current.clone();
+            finished["ended"] = json!(now().max(current["started"].as_f64().unwrap_or_default()));
+            finished["status"] = json!(if current["exit_code"].as_i64() == Some(0) {
+                "completed"
+            } else {
+                "failed"
+            });
+            if current["exit_code"].is_null() {
+                finished["exit_code"] = json!(1);
+                finished["reason"] = json!("orphaned");
+                finished["error"] = json!(format!("orphaned: supervisor pid {pid} is gone"));
+            }
+            finished
+        };
     if let Err(error) = publish_recovered(state, path, &current, &finished) {
         eprintln!("supervisor reconciliation for {id}: {error}");
     }

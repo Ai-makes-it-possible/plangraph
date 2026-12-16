@@ -1,0 +1,4 @@
+- Keep legacy train outcome verification tied to the original landing and exercise overlapping main moves and retry-group reverts in the model.
+- Require an explicit train single-seat policy and pin Windows watchdog actions to the paths resolved at installation.
+- Align Keeper rewrite, dry-run and CI guidance with the current gates and clean up stale configuration and duplicated batch procedures.
+- Cache failed best-effort parses for each Keeper decisions document version and preserve literal GO heads for live approval and closure during history rewrite rehearsals.

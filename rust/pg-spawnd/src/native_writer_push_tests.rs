@@ -1,5 +1,81 @@
 use super::*;
 
+/// A saved seat acceptance can supersede an unbound legacy deferred marker.
+#[test]
+fn follow_up_push_retry_recovers_a_legacy_seated_head() {
+    let mut driver = Fake {
+        push_failures: 1,
+        push_error: Some("cargo push preflight: fixture lease held"),
+        ..fake()
+    };
+    let mut blocked = run(&mut driver, json!({}), "brief");
+    blocked["review_status"] = json!(REVIEW_DEFERRED);
+    assert_eq!(blocked["push_pending"], "final-head");
+    assert_eq!(
+        blocked["reviews"][0]["head_acceptance"]["head"],
+        "final-head"
+    );
+
+    let mut unproven = blocked.clone();
+    unproven["reviews"][0]["head_acceptance"] = Value::Null;
+    let refused = run_resume(&mut driver, unproven, "same-session", "retry");
+    assert_eq!(refused["status"], "failed");
+
+    let mut bound = blocked.clone();
+    bound["review_deferred_head"] = json!("final-head");
+    let refused = run_resume(&mut driver, bound, "same-session", "retry");
+    assert_eq!(refused["status"], "failed");
+    assert_eq!(driver.pushed, ["final-head"]);
+
+    let resumed = run_resume(&mut driver, blocked, "same-session", "retry");
+    assert_eq!(resumed["status"], "completed", "{resumed}");
+    assert!(resumed["review_status"].is_null());
+    assert_eq!(resumed["pushed"], "refs/heads/lane/fixture");
+    assert_eq!(driver.calls, [None]);
+    assert_eq!(driver.reviews.len(), 1);
+}
+
+/// Retrying publication keeps the checks-only result and its exact head.
+#[test]
+fn alpha_regression_push_retry_does_not_promote_a_deferred_head() {
+    let mut driver = Fake {
+        defer_review_on: Some(1),
+        push_failures: 1,
+        push_error: Some("cargo push preflight: fixture lease held"),
+        ..fake()
+    };
+    let blocked = run(&mut driver, json!({}), "brief");
+    assert_eq!(blocked["push_pending"], "final-head");
+    let resumed = run_resume(&mut driver, blocked, "same-session", "retry");
+    assert_eq!(resumed["status"], "review_unseated");
+    assert_eq!(resumed["writer_checks_only"]["head"], "final-head");
+    assert_eq!(resumed["pushed"], "refs/heads/lane/fixture");
+    assert_eq!(driver.reviews.len(), 1);
+}
+
+/// A seat verdict becomes head acceptance only when fast checks stamp that head.
+#[test]
+fn native_head_acceptance_requires_its_own_passing_stamp() {
+    let mut unstamped = Fake {
+        stamps: false,
+        stamped: vec!["another-head".into()],
+        ..fake()
+    };
+    let record = run(&mut unstamped, json!({}), "brief");
+    assert_eq!(record["reviews"][0]["verdict"], "needs-check");
+    assert!(record["reviews"][0]["head_acceptance"].is_null());
+    assert!(unstamped.pushed.is_empty());
+
+    let record = run(&mut fake(), json!({}), "brief");
+    let review = &record["reviews"][0];
+    assert_eq!(review["verdict"], "ACCEPT");
+    assert_eq!(
+        review["head_acceptance"]["fast_checks"],
+        record["fast_checks"]
+    );
+    assert_eq!(review["head_acceptance"]["head"], record["final_head"]);
+}
+
 /// Acceptance releases the writer slot and keeps the exact session and checkout for a fix.
 #[test]
 fn accepted_batch_releases_capacity_and_preserves_its_resume_identity() {

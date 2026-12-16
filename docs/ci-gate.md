@@ -10,15 +10,13 @@ even when it also updates the title or description. Exact-head CI readers use th
 run's metadata marker and its attempt's job names to exclude metadata checks from
 test proof and rerun accounting. An unconfirmed run cannot supply green CI evidence.
 
-An ordinary draft `lane/*` run starts only the literal `ci-gate` job. Its
-`Draft lane without test proof` step runs without checkout, commit-policy
-execution, selected suites, or a `ci-full` status. The run is titled
-`Draft lane check <run-id>`. The CI wait, failure watcher, and legacy lander
-exclude it only with the exact Actions attempt's successful witness and skipped
-suites. A missing or contradictory witness withholds CI evidence. A draft lane
-title or description edit still uses `ci-pr-description`, and a base edit takes
-the ordinary suites and gate path. A manually imported timing report is outside
-this admission check.
+A draft `lane/*` pull request targeting another branch can skip the suites. Its
+`Draft lane without test proof` step reports under `ci-pr-description` with no
+checkout, commit-policy execution, or `ci-full` status. The workflow uses the
+existing `PR metadata check <run-id>` marker so CI readers exclude either no-test
+path using the exact attempt's check names. Main-bound drafts and base edits
+enter normal CI. Marking a draft ready triggers normal CI on its current head.
+A title or description edit still runs the base-pinned policy check.
 
 The three Temporal CLI consumers share a SHA-pinned cache action keyed by OS, architecture and CLI version; cache misses retain the archive SHA-256 check and retry downloads across a six-minute window.
 
@@ -27,11 +25,18 @@ Cargo tracks changes in local dependencies, including retirement rules in
 worker-core. The command runs the test-source guard, language and retirement
 policy, and Class-Search validation for the supplied range.
 
-The `select` job (`tools/ci_select.py`) maps changed paths to the suites `pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike` and `browser`; `scrub`, `file-size`, `new-code-lang` and `changelog-docs` run on every change. `rust` also starts the native Windows job. Unknown paths, or a change under `.github/`, `requirements-ci.txt`, or `tools/ci_select.py`, run every suite; a docs-only change runs only those four fast jobs and `ci-gate`, except a Rust input under `docs/` (`RUST_INPUTS`, for example `docs/flow-watchdog.md`), which also selects `rust`. A change only under `.github/workflows/` selects `pytest` and `rust`. A draft `lane/*` pull request, and a title or body edit, skip `select` through the `if:` at `tests.yml:36`.
+For affected CI, the `select` job (`tools/ci_select.py`) maps changed paths to the suites `pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike` and `browser`; `scrub`, `file-size`, `new-code-lang` and `changelog-docs` run on every selected change. `rust` also starts the native Windows job. Unknown paths, or a change under `.github/`, `requirements-ci.txt`, or `tools/ci_select.py`, run every suite; a docs-only change runs only those four fast jobs, `early-policy`, and `ci-gate`, except a Rust input under `docs/` (`RUST_INPUTS`, for example `docs/flow-watchdog.md`), which also selects `rust`. A change only under `.github/workflows/` selects `pytest` and `rust`. The selector's condition controls whether a draft shortcut or a title or body edit skips those jobs.
 
-For a same-repository pull request targeting the default branch, `select` first tries to reuse a verified `workflow_dispatch` full run on the exact head and workflow blob (D-7162; it records the run, attempt and blob for `ci-gate`). When that proof is missing or stale, the pull request runs the full suite itself. A manual dispatch is that full run. Outside this reuse scope the full suite runs exactly once, on the merge candidate into `main` (`full_run_required`): a `land/train-*` head or a pull request labelled `ci-full` at merge time (not a `land-part` part), both targeting `main`. Every other event runs the affected selection of its own diff: `batch/*` heads, parts, lanes, the merge queue, and the push to `main`, which selects from `github.event.before` to `github.sha`. The Python jobs then run `tools/affected_tests.py --base <select base>`; the Rust Linux job runs clippy and `cargo test` only for the select output `rust-packages` (changed crates plus the crates that depend on them, from `tools/preflight.py` `rust_commands`), and the Windows job only the listed crates among `pg-spawnd` and `pg-worker-core`. An empty list, on a full run or when a Rust input outside `rust/` changed, tests the whole workspace. `land` accepts a green `workflow_dispatch` full run on the exact head in place of the pull request run's jobs, and records the dispatch's rerun attempts like a pull request run's.
+Pull requests use the affected tier, including train branches and PRs labelled `ci-full`. That tier runs `tools/affected_tests.py --base <select base>` and the selected Rust packages and dependents. PRs to `main` also check the migration declaration when the Keeper schema rises. A green `ci-gate` on the PR satisfies its required check for admission to the merge queue.
 
-Skill text (`skills/**/*.md` and `skills/<name>/evals/evals.json`) selects only `pytest`, whose affected run picks the skill tests; the skills that Rust embeds keep their Rust jobs, and a skill eval file beside any non-text path runs the full suite. A push to `main` of a merge commit whose first-parent diff (renames split into delete and add) is only skill text and Markdown that no Rust, worker, unit or CI check reads runs the fast jobs only and reports `tested=true` with evidence `text-only merge`; any other path runs the affected selection (D-7122).
+The GitHub merge queue runs the full suite against the merge group candidate and requires its own green `ci-gate` before landing. A manual `workflow_dispatch` also runs the full suite. Pushes to `main` run the fast gates, including the commit-trailer check against the pushed-over base.
+
+The public scrub uses the PR or merge-group base, or the pushed-over commit on main.
+When dispatch supplies no base, it uses the default branch or the candidate's first
+parent for a dispatch on the default branch. The required `ci-gate` check reports the
+hosted result for each event.
+
+In the affected tier, skill text (`skills/**/*.md` and `skills/<name>/evals/evals.json`) selects only `pytest`, whose affected run picks the skill tests. Skills that Rust embeds keep their Rust jobs, and a skill eval file beside any non-text path runs the full suite.
 
 On self-hosted Linux runners (`CI_SELF_HOSTED=1` with `CI_LINUX_RUNNER_LABELS`, same condition as `runs-on`), the `rust`, `rust-worker` and `rust-spike` jobs set `CARGO_BUILD_JOBS` to the runner CPU count, build into a `CARGO_TARGET_DIR` and skip the `actions/cache` restore and save. Only a `push` to the default branch uses the persistent dir `$HOME/cargo-target/<repository>/<job>/<hash of the job's Cargo.lock and Cargo.toml files>` (keyed by the slot's OS user, since runners are single-use and the runner name changes every job); every other run, including same-repo pull requests, builds into an empty per-run dir under `RUNNER_TEMP`, so a pull request cannot plant artifacts that later main builds execute. The job's `CARGO_BUILD_JOBS` and `CARGO_TARGET_DIR` come only from `$GITHUB_ENV` steps (self-hosted or hosted), never from job-level `env`. The fork exclusion in the gate is expression-only and a fork pull request runs the workflow from its own merge commit, so it relies on the repository setting "Require approval for all outside collaborators' workflow runs" being on. `RUST_TEST_THREADS` is set to 8 there to avoid launch-test flakes on many-CPU runners. Directories of older hashes are deleted first, then the job's directory is deleted when it exceeds `vars.CI_CARGO_TARGET_CAP_GB` (default 40 GB; a non-numeric value counts as 40). `PG_JAIL_BIN` and the admission-guard target follow `CARGO_TARGET_DIR`. Hosted runners keep `CARGO_BUILD_JOBS=4` and the cache unchanged.
 
@@ -40,6 +45,18 @@ The `ci-gate` job fails if any selected suite failed, was skipped, or was cancel
 A non-doc change satisfies the changelog check with a new or edited direct-child `changelog.d/<ITEM-KEY>.md` fragment that adds an entry line against the merge-base (excluding README.md). Ordinary PRs must not edit `CHANGELOG.md`, even for docs-only changes or with a skip trailer. `tools/changelog_fold.py` folds fragments in a release commit recognized by a nonempty `Release: <version or description>` trailer in its final trailer paragraph. CI and the Rust writer gate check each commit, including merge-resolution edits.
 
 Branch protection on `main` requires only the `ci-gate` check — no review requirement, admins not enforced. Rollback: delete the protection.
+
+## Early policy job
+
+`early-policy` needs only `select` and runs beside the suites. It reads the
+commit-trailer checker from the base revision on pull requests and pushes.
+On a pull request to `main` that runs suite selection it also checks for the required `MIGRATION` line
+using the default-branch Cargo dependency cache. `ci-gate` requires the
+job to succeed, and `land-train go-verify` requires it in the full-run evidence.
+The workflow tests pin the migration check to main-bound pull requests, verify
+its merge-base and head inputs, and require failures to stop the policy job.
+Title and description edits still run the base-pinned checker in the
+`ci-pr-description` check because those edits skip suite selection.
 
 A `Commit trailers` step (`tools/ci_commit_gate.py`) checks each PR commit for a non-Claude `Writer:` trailer — the Writer may name a Claude model only as `claude-<model> <run|session|uuid id> [(note)]` (shape-only check; `claude-<model>` and the run-hex id are lowercase only, a uuid may be any case; the optional note is one parenthesised span that may not contain `)` (so no nested parens), a newline, or a second `Writer:` marker in any case) — and a `Test-Removal:` trailer when tests are removed. Exempt shas are listed in `tools/ci_commit_exempt.txt`.
 
@@ -79,6 +96,85 @@ Duplicate and wasted work:
 
 Selection check (`python3 tools/ci_select.py select --files ...`): `docs/` and `*.md` select nothing, except the Rust inputs in `RUST_INPUTS` (`docs/flow-watchdog.md` selects `rust`); `skills/*/SKILL.md` selects `pytest`, plus `rust` for a skill that Rust embeds (`skills/batch-writer/SKILL.md`); `skills/*/evals/evals.json` alone selects `pytest`, and every suite with `full=true` beside a non-text path (D-7122); `tools/ci_select.py` selects every suite; `rust/plangraph-cli/**` selects `pytest`, `pytest-postgres` and `rust` (and Windows); `src/plangraph/**` or `tests/**` selects `pytest` and `pytest-postgres`.
 
+### Closing note for CI-CANCELLED-RUNS-BY-CAUSE
+
+GitHub Actions returned 42 cancelled `land/*` runs across 13 branches for the
+query starting at 2026-11-21 19:00 UTC. All 42 were pull request runs. The
+evidence points to 31 replacements after a newer push, nine replacements on
+the same head, one cancellation by a user, and one likely job timeout. The
+counts in this note use a different time window from the CI cost report above.
+
+Run the following query with `OWNER/REPO` set to the repository. Each row in the
+table represents a matching run and its latest attempt. The head column shows
+the first 12 characters of the commit. Use
+`gh run view RUN_ID --repo OWNER/REPO --json headSha,headBranch` to retrieve
+the full commit and branch.
+
+```sh
+gh api --paginate -X GET repos/OWNER/REPO/actions/runs \
+  -f status=cancelled -f created='>=2026-11-21T19:00:00Z' -F per_page=100 \
+  --jq '.workflow_runs[] | select(.head_branch | startswith("land/"))'
+```
+
+The comparison used 130 `land/*` runs through 2026-11-26 00:00 UTC, 42
+repository activity records, and annotations for 308 cancelled or timed-out
+jobs. The 18 earlier attempts visible in the comparison window ended in
+failure. For a newer push, the branch activity connects the cancelled head to
+the replacement run's head. Some annotations identify only the concurrency
+group, so the replacement is inferred by comparing the related runs. The
+cancellation column uses the relevant job's completion time when available
+and the run's last update for queued runs with no jobs. A logged cancellation
+step provides a more precise time when available. All times are UTC.
+
+The confirmed user cancellation and the same-head replacements are evidence for
+the follow-up item `plangraph:CI-NON-PUSH-CANCELLATIONS`. The timeout on run
+45385108859 remains an inference from the job timing and historical workflow.
+
+| Run | Event | Attempt | Head commit | Branch | Created | Cancellation observation | Cause | Evidence |
+| --- | --- | ---: | --- | --- | --- | --- | --- | --- |
+| 44953045584 | pull_request | 1 | `8ea416048e73` | `land/train-20261121-8b` | 2026-11-21T21:43:52Z | 2026-11-21T21:53:33Z (job 136995047128) | Newer push | Push activity 51314574778 at 2026-11-21T21:52:12Z matches 44953856110. Concurrency annotation in job 136995047128. Attribution inferred. |
+| 44953854663 | pull_request | 1 | `8ea416048e73` | `land/train-20261121-8b` | 2026-11-21T21:53:20Z | 2026-11-21T21:53:23Z (run update) | Newer push | Push activity 51314574778 at 2026-11-21T21:52:12Z matches 44953856110. Queued run had no jobs. Attribution inferred. |
+| 44953856110 | pull_request | 1 | `afcfd60d347f` | `land/train-20261121-8b` | 2026-11-21T21:53:21Z | 2026-11-21T22:02:54Z (job 136997802259) | Newer push | Push activity 51315328815 at 2026-11-21T22:02:06Z matches 44954649960. Concurrency annotation in job 136997802259. Attribution inferred. |
+| 44954648287 | pull_request | 1 | `afcfd60d347f` | `land/train-20261121-8b` | 2026-11-21T22:02:43Z | 2026-11-21T22:02:45Z (run update) | Newer push | Push activity 51315328815 at 2026-11-21T22:02:06Z matches 44954649960. Queued run had no jobs. Attribution inferred. |
+| 44973875711 | pull_request | 1 | `b627322e2a2a` | `land/train-20261121-9` | 2026-11-22T01:58:09Z | 2026-11-22T01:58:10Z (job 137059321544) | Newer push | Push activity 51331894376 at 2026-11-22T01:56:59Z matches 44973876528. Concurrency annotation in job 137059321544. Attribution inferred. |
+| 44982808388 | pull_request | 1 | `06ce16c763d7` | `land/train-20261121-9` | 2026-11-22T03:56:00Z | 2026-11-22T03:56:00Z (job 137086809028) | Newer push | Push activity 51339653664 at 2026-11-22T03:55:35Z matches 44982808928. Concurrency annotation in job 137086809028. Attribution inferred. |
+| 44982808928 | pull_request | 1 | `16d5f979dabc` | `land/train-20261121-9` | 2026-11-22T03:56:00Z | 2026-11-22T04:01:00Z (job 137086997687) | New same-head PR run | 44983151396 started on the same head. Concurrency annotation in job 137086997687. Attribution inferred. |
+| 44985858180 | pull_request | 1 | `16d5f979dabc` | `land/train-20261121-9` | 2026-11-22T04:37:15Z | 2026-11-22T04:37:16Z (job 137096134041) | Newer push | Push activity 51342248884 at 2026-11-22T04:35:59Z matches 44985858931. Concurrency annotation in job 137096134041. Attribution inferred. |
+| 44985858931 | pull_request | 1 | `d70cb1c78f1d` | `land/train-20261121-9` | 2026-11-22T04:37:15Z | 2026-11-22T04:57:46Z (job 137096377836) | Newer push | Push activity 51343597542 at 2026-11-22T04:57:30Z matches 44987287430. Concurrency annotation in job 137096377836. Attribution inferred. |
+| 44987286714 | pull_request | 1 | `d70cb1c78f1d` | `land/train-20261121-9` | 2026-11-22T04:57:34Z | 2026-11-22T04:57:35Z (run update) | Newer push | Push activity 51343597542 at 2026-11-22T04:57:30Z matches 44987287430. Queued run had no jobs. Attribution inferred. |
+| 44991308840 | pull_request | 1 | `11e2a509dddf` | `land/train-20261121-9` | 2026-11-22T05:53:15Z | 2026-11-22T05:53:16Z (job 137112747030) | Newer push | Push activity 51347145716 at 2026-11-22T05:53:11Z matches 44991310118. Concurrency annotation in job 137112747030. Attribution inferred. |
+| 44991310118 | pull_request | 1 | `557756419129` | `land/train-20261121-9` | 2026-11-22T05:53:16Z | 2026-11-22T05:55:09Z (job 137112958202) | New same-head PR run | 44991432390 started on the same head. Concurrency annotation in job 137112958202. Attribution inferred. |
+| 44993595592 | pull_request | 1 | `557756419129` | `land/train-20261121-9` | 2026-11-22T06:24:44Z | 2026-11-22T06:24:46Z (job 137119779284) | Newer push | Push activity 51349194792 at 2026-11-22T06:24:41Z matches 44993596373. Concurrency annotation in job 137119779284. Attribution inferred. |
+| 44993596373 | pull_request | 1 | `78a4e3e7d7ed` | `land/train-20261121-9` | 2026-11-22T06:24:45Z | 2026-11-22T06:24:58Z (run update) | New same-head PR run | 44993609936 started on the same head. Queued run had no jobs. Attribution inferred. |
+| 44999332806 | pull_request | 1 | `78a4e3e7d7ed` | `land/train-20261121-9` | 2026-11-22T07:40:57Z | 2026-11-22T07:40:59Z (job 137137183165) | Newer push | Push activity 51354162647 at 2026-11-22T07:40:54Z matches 44999334184. Concurrency annotation in job 137137183165. Attribution inferred. |
+| 45001451789 | pull_request | 1 | `1a004a13308e` | `land/train-20261121-9` | 2026-11-22T08:09:08Z | 2026-11-22T08:09:10Z (job 137143678356) | Newer push | Push activity 51356063713 at 2026-11-22T08:09:04Z matches 45001452641. Concurrency annotation in job 137143678356. Attribution inferred. |
+| 45012565732 | pull_request | 1 | `e7831129acbc` | `land/train-20261122-10` | 2026-11-22T10:27:59Z | 2026-11-22T10:28:01Z (job 137177885131) | Newer push | Push activity 51365937651 at 2026-11-22T10:27:56Z matches 45012567367. Concurrency annotation in job 137177885131. Attribution inferred. |
+| 45014554437 | pull_request | 1 | `542a07d68f8b` | `land/train-20261122-10` | 2026-11-22T10:52:46Z | 2026-11-22T10:52:47Z (job 137183959216) | Newer push | Push activity 51367752239 at 2026-11-22T10:52:43Z matches 45014555195. Concurrency annotation in job 137183959216. Attribution inferred. |
+| 45017811956 | pull_request | 1 | `6bc1d67b0e91` | `land/train-20261122-10` | 2026-11-22T11:32:16Z | 2026-11-22T11:32:17Z (job 137193817329) | Newer push | Push activity 51370722000 at 2026-11-22T11:32:12Z matches 45017812797. Concurrency annotation in job 137193817329. Attribution inferred. |
+| 45017812797 | pull_request | 1 | `8957f3162d5f` | `land/train-20261122-10` | 2026-11-22T11:32:17Z | 2026-11-22T11:34:00Z (job 137194076832) | New same-head PR run | 45017948062 started on the same head. Concurrency annotation in job 137194076832. Attribution inferred. |
+| 45017948062 | pull_request | 1 | `8957f3162d5f` | `land/train-20261122-10` | 2026-11-22T11:33:57Z | 2026-11-22T11:54:50Z (run update) | Newer push | Push activity 51372371431 at 2026-11-22T11:53:59Z matches 45019561304. Queued run had no jobs. Attribution inferred. |
+| 45019559552 | pull_request | 1 | `8957f3162d5f` | `land/train-20261122-10` | 2026-11-22T11:54:03Z | 2026-11-22T11:54:05Z (run update) | Newer push | Push activity 51372371431 at 2026-11-22T11:53:59Z matches 45019561304. Queued run had no jobs. Attribution inferred. |
+| 45035566659 | pull_request | 1 | `fa6ff049c255` | `land/train-20261122-11` | 2026-11-22T14:56:57Z | 2026-11-22T14:56:59Z (job 137248438076) | Newer push | Push activity 51387365805 at 2026-11-22T14:56:54Z matches 45035567759. Concurrency annotation in job 137248438076. Attribution inferred. |
+| 45037550746 | pull_request | 1 | `26de3856192a` | `land/train-20261122-11` | 2026-11-22T15:18:18Z | 2026-11-22T15:18:19Z (job 137254552471) | Newer push | Push activity 51389217475 at 2026-11-22T15:18:14Z matches 45037552042. Concurrency annotation in job 137254552471. Attribution inferred. |
+| 45040594797 | pull_request | 1 | `7e3cf0432e55` | `land/train-20261122-11` | 2026-11-22T15:51:27Z | 2026-11-22T15:51:28Z (job 137263935823) | Newer push | Push activity 51392044009 at 2026-11-22T15:51:22Z matches 45040596549. Concurrency annotation in job 137263935823. Attribution inferred. |
+| 45040596549 | pull_request | 1 | `ce2928e8d204` | `land/train-20261122-11` | 2026-11-22T15:51:28Z | 2026-11-22T15:54:04Z (job 137264202635) | New same-head PR run | 45040822086 started on the same head. Concurrency annotation in job 137264202635. Attribution inferred. |
+| 45052513651 | pull_request | 1 | `ce2928e8d204` | `land/train-20261122-11` | 2026-11-22T17:59:47Z | 2026-11-22T17:59:49Z (job 137300568900) | Newer push | Push activity 51403053554 at 2026-11-22T17:59:44Z matches 45052515578. Concurrency annotation in job 137300568900. Attribution inferred. |
+| 45075114420 | pull_request | 1 | `24ee0b974748` | `land/train-20261122-12` | 2026-11-22T21:59:21Z | 2026-11-22T22:12:05Z (job 137370613836) | Newer push | Push activity 51424336230 at 2026-11-22T22:11:49Z matches 45076351583. Concurrency annotation in job 137370613836. Attribution inferred. |
+| 45076350282 | pull_request | 1 | `24ee0b974748` | `land/train-20261122-12` | 2026-11-22T22:11:53Z | 2026-11-22T22:11:55Z (run update) | Newer push | Push activity 51424336230 at 2026-11-22T22:11:49Z matches 45076351583. Queued run had no jobs. Attribution inferred. |
+| 45076351583 | pull_request | 1 | `8e18cac1d212` | `land/train-20261122-12` | 2026-11-22T22:11:54Z | 2026-11-22T22:18:44Z (job 137374654474) | Newer push | Push activity 51424881626 at 2026-11-22T22:18:30Z matches 45076988757. Concurrency annotation in job 137374654474. Attribution inferred. |
+| 45076986516 | pull_request | 1 | `8e18cac1d212` | `land/train-20261122-12` | 2026-11-22T22:18:34Z | 2026-11-22T22:18:37Z (run update) | Newer push | Push activity 51424881626 at 2026-11-22T22:18:30Z matches 45076988757. Queued run had no jobs. Attribution inferred. |
+| 45080471517 | pull_request | 1 | `94689d1c794b` | `land/train-20261122-12` | 2026-11-22T22:56:23Z | 2026-11-22T22:56:25Z (job 137387260474) | Newer push | Push activity 51427866250 at 2026-11-22T22:56:19Z matches 45080473403. Concurrency annotation in job 137387260474. Attribution inferred. |
+| 45080473403 | pull_request | 1 | `970ca0e832c9` | `land/train-20261122-12` | 2026-11-22T22:56:24Z | 2026-11-22T22:56:39Z (run update) | New same-head PR run | 45080492526 started on the same head. Queued run had no jobs. Attribution inferred. |
+| 45080492526 | pull_request | 1 | `970ca0e832c9` | `land/train-20261122-12` | 2026-11-22T22:56:38Z | 2026-11-22T23:07:24Z (job 137387522111) | Newer push | Push activity 51428758217 at 2026-11-22T23:07:15Z matches 45081496720. Concurrency annotation in job 137387522111. Attribution inferred. |
+| 45161902544 | pull_request | 1 | `11db4f328666` | `land/train-20261123-17` | 2026-11-23T11:05:06Z | 2026-11-23T11:13:20Z (job 137649286556) | Newer push | Push activity 51493816891 at 2026-11-23T11:13:04Z matches 45163165185. Concurrency annotation in job 137649286556. Attribution inferred. |
+| 45224575341 | pull_request | 1 | `fb58d3de8885` | `land/train-20261123-20b` | 2026-11-23T17:09:45Z | 2026-11-23T17:09:56Z (job 137867517826) | New same-head PR run | 45224606941 started on the same head. Concurrency annotation in job 137867517826. Attribution inferred. |
+| 45374976754 | pull_request | 1 | `508e7350b41e` | `land/train-20261124-36` | 2026-11-24T10:27:32Z | 2026-11-24T10:37:36Z (job 138378756110) | User cancellation | GitHub identifies a cancelling user in job 138378756110. |
+| 45385108859 | pull_request | 1 | `7ae3375a8e4a` | `land/train-20261124-40` | 2026-11-24T11:32:27Z | 2026-11-24T12:18:04Z (cancelled step of job 138414024919) | Job timeout (likely) | The sole cancelled Windows job job 138414024919 began setup at 11:33:05Z. Its active step was cancelled at 12:18:04Z, 44m 59s later. The workflow at this head sets a 45-minute job limit. GitHub logged a generic cancellation and the branch had no replacement run. |
+| 45492431938 | pull_request | 1 | `8bb93f4bc942` | `land/train-20261124-48` | 2026-11-24T21:34:16Z | 2026-11-24T21:34:27Z (job 138793982652) | New same-head PR run | 45492456573 started on the same head. Concurrency annotation in job 138793982652. Attribution inferred. |
+| 45564794074 | pull_request | 2 | `b4d9b0bb7196` | `land/train-20261125-67` | 2026-11-25T07:00:28Z | 2026-11-25T07:22:54Z (job 139045497338) | Newer push | Push activity 51783183426 at 2026-11-25T07:22:45Z matches 45567672699. Concurrency annotation in job 139045497338. Attribution inferred. |
+| 45607390874 | pull_request | 1 | `26e0dd526964` | `land/train-20261125-chatgpt-5` | 2026-11-25T11:45:30Z | 2026-11-25T11:45:38Z (job 139181686345) | New same-head PR run | 45607401404 started on the same head. Concurrency annotation in job 139181686345. Attribution inferred. |
+| 45651729679 | pull_request | 1 | `17aaebbcc6c3` | See run metadata | 2026-11-25T16:11:57Z | 2026-11-25T16:22:41Z (job 139337794780) | Newer push | Push activity 51847870978 at 2026-11-25T16:22:24Z matches 45653142992. Concurrency annotation in job 139337794780. Attribution inferred. |
+
 ## Known limits of the commit gate
 
 - Gate-Edit and Test-Removal ids are checked for shape (D-<digits>) only, not against the decision log.
@@ -89,7 +185,7 @@ Selection check (`python3 tools/ci_select.py select --files ...`): `docs/` and `
 - Copies of gate files under other names are not path-matched (only suffix variants such as .bak are).
 - Test removal is detected by name in files whose path looks like a test (tests/ directories, test_* files, *_test.* and *.test.*/*.spec.* files), unconventional locations and deleted conftest.py fixtures are not detected.
 - The ci-gate step wiring is checked by tools/gate_wiring_check.py, which the merger runs before merging (it compares the ci-gate job and triggers with the base and demands a Gate-Edit trailer, in the trailer block, on every commit that touches the workflow file; it cannot verify the id).
-- Hand-Edit commits are capped at 50 changed lines (interim ceiling, operator 2026-10-25), may not touch the auth/door surface and are listed in the gate log.
+- The commit gate validates Hand-Edit submissions, disallows changes to the auth/door surface and lists hand edits in the gate log.
 - For a Writer-trailer commit the gate checks the trailer text, not that a writer really ran.
 
 `ci_commit_gate.py check --base BASE --head HEAD --item-text PART.txt` warns
@@ -101,6 +197,19 @@ fail the check. The policy runs in Rust (`pg-policy --plan-item-trailers BASE HE
 and requires Cargo. Use a trailer per fixed key, including subitems of a parent;
 legacy `Closes:` tokens and merge-only trailers do not count. Named references
 that the PR does not fix can also warn and should be checked by the reviewer.
+
+### Keeper key membership
+
+`pg-policy --known-plan-item-keys BASE HEAD` refuses a final `Plan-Item` or
+`Plan-Item-Part` trailer whose full key is absent from the inventory. It prints
+the commit SHA, trailer name and unknown key. Locally, point
+`PLANGRAPH_KEEPER_SNAPSHOT` at a trusted keeper JSON snapshot. The local
+new-code policy also runs the membership check when an inventory is configured.
+
+In GitHub Actions, publish the exported full keys as the repository variable
+`PLANGRAPH_KEEPER_KEYS`, one key per line. The Commit trailers step runs the
+Rust membership check across the exact CI range when the export is present.
+Refresh the export as new items are defined.
 
 ## Job display names and redundancy audit
 
@@ -114,6 +223,7 @@ Audit of what a full run executes (no job was merged or re-wired; that needs a r
 | `scrub` | Public scrub: no private names or secrets | scrub tool | none |
 | `file-size` | File size limit (1,000 lines) | `tools/check_file_size.py` | none |
 | `new-code-lang` | New code is Rust | `tools/check_new_code_lang.py` | none |
+| `early-policy` | early-policy | Base-pinned trailer checker and full-PR migration check | none |
 | `changelog-docs` | Changelog fragment and docs | `tools/check_changelog_docs.py`, commit gate | none |
 | `pytest` | Python tests, general (shard N of M) | General Python tests across four full-run shards. Browser and keeper storage tests have separate jobs. | none |
 | `pytest-postgres` | Python tests, Postgres keeper: contract and storage (shard N of M) | Keeper contracts and storage tests, including `test_keeper_pg_*`, `test_projector_ddl` and `test_worker_claim`, on PostgreSQL. | none |
@@ -135,22 +245,33 @@ The Rust language gate uses the first available base in this order.
 3. `CLASS_SEARCH_BASE`, the range pin supplied by the native writer and fast checks.
 4. `origin/main`.
 
-The gate reads operator grants from the merge base of the selected range. This
-keeps the native writer's language and Class-Search checks on the same admitted
-range even when the train has moved ahead of public main.
+The gate reads operator grants from the merge base of the selected language
+range. Native writers pin that range to the admitted base. For an existing
+push branch, Class-Search checks the commits above that branch's current
+origin tip.
 
 The changed-line check takes effect once the comparison base contains the
-policy (D-7209). From that base it inspects each proposed commit, using the
-automatic-merge comparison for two-parent merges. Both checks classify source
-using its suffix or the interpreter in the committed shebang of a text prefix. The added-file check also
-runs on the range that installs the policy. Deletions pass.
+policy (D-7209). It checks the net diff so a later commit can remove a refused
+addition. Both checks classify source using its suffix or the interpreter in
+the committed shebang of a text prefix. The added-file check also runs on the
+range that installs the policy. Deletions pass.
 
-Adding Python lines requires a `Python-Edit: D-id reason` trailer with an
+### Python port call
+
+Each surviving Python addition is attributed to its originating commit.
+The commit requires a `Python-Edit: D-id reason` trailer with an
 operator decision from the base, or a `Python-Edit: port capability` trailer on
-a commit that removes more Python lines than it adds and adds only one literal
-`subprocess.run(["plangraph", "capability", ...])` call. Other blocked source
-extensions require net deletions or a matching
-allowlist entry backed by an operator decision from the base.
+a commit that deletes existing Python and adds exactly one Python line calling
+the declared Plangraph subcommand. The command can receive runtime values,
+including names, attribute reads, f-strings and unpacked argument lists. The
+handoff can pass input on stdin, decode JSON from stdout, or use the result
+in the supported placement and cleanup conditions. The language gate checks
+the command, the allowed value reads and transport options, and the enclosing
+statement. For two-parent merges, the port check measures the resolution
+against Git's automatic merge.
+
+Other blocked source extensions require net deletions or a matching allowlist
+entry backed by an operator decision from the base.
 
 ## Changed-test replay for the Python batch builder
 
@@ -207,3 +328,27 @@ changes that remove or weaken an existing row. Existing matches can be removed
 and the corresponding allowances reduced. The PostgreSQL keeper collection
 hook may name individual tests with reasons. The policy refuses new hooks that
 read test source to decide whether to skip an entire file.
+
+### Python port cleanup
+
+A Rust port declares each legacy module with a `Ported-From: path/to/module.py`
+commit trailer. The range gate checks the final batch tree, so a follow-up commit
+in the same batch may perform the deletion. It checks tests that directly import
+the module, conventionally named pytest files, and any additional file identified
+with `Ported-Test: path/to/test_file.py`. Declare tests that exercise the capability
+indirectly with `Ported-Test`. Port their coverage to Rust before deleting them.
+
+If existing production callers still need the module, list each retained caller
+with `Port-Caller: path/to/caller.py`. The gate checks those paths against the
+imports at the batch tip. Only production callers qualify for this exception.
+The same check infers paths from Python edits in new commits marked
+`Python-Edit: port …` or `Python-Edit: D-7215 …` once their parent contains the
+cleanup policy. The gate rejects a net increase in committed `.py` lines once
+the policy is present at the comparison base.
+
+From the Plangraph checkout, run
+`cargo run --manifest-path rust/Cargo.toml -p pg-policy -- --python-ports`
+to list the known Rust counterparts in `rust/pg-policy/python-port-inventory.tsv`
+and the corresponding Python files still present at HEAD. Where the overlap
+covers one capability in a larger module or test file, finish migrating its
+other callers before deletion.

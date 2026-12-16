@@ -16,7 +16,7 @@ struct FileBackup {
 }
 
 #[derive(Deserialize, Serialize)]
-pub(super) struct Snapshot {
+pub(in crate::host_sync::release) struct Snapshot {
     path: PathBuf,
     repo: PathBuf,
     base: String,
@@ -34,13 +34,34 @@ impl Snapshot {
         base: &str,
         sha: &str,
     ) -> Result<Self, String> {
+        Self::start_release(
+            path,
+            &config.repo,
+            home,
+            config.with_keeper_backup,
+            base,
+            sha,
+            &config.units,
+        )
+    }
+
+    /// Capture the release stamp and any units the activation will change.
+    pub(in crate::host_sync::release) fn start_release(
+        path: &Path,
+        repo: &Path,
+        home: &Path,
+        keeper: bool,
+        base: &str,
+        sha: &str,
+        units: &[String],
+    ) -> Result<Self, String> {
         let mut snapshot = Self {
             path: path.into(),
-            repo: config.repo.canonicalize().map_err(|e| e.to_string())?,
+            repo: repo.canonicalize().map_err(|e| e.to_string())?,
             base: base.into(),
             sha: sha.into(),
             files: Vec::new(),
-            reload: !config.units.is_empty(),
+            reload: !units.is_empty(),
         };
         let dir = snapshot.directory();
         if dir.exists() {
@@ -48,11 +69,11 @@ impl Snapshot {
         }
         fs::create_dir(&dir).map_err(|e| e.to_string())?;
         let state = state_path(home);
-        let stamp = stamp_path(&state, config.with_keeper_backup);
-        let units = unit_dir(home);
+        let stamp = stamp_path(&state, keeper);
+        let installed_units = unit_dir(home);
         let paths = [stamp.clone(), stamp.with_extension("json")]
             .into_iter()
-            .chain(config.units.iter().map(|name| units.join(name)));
+            .chain(units.iter().map(|name| installed_units.join(name)));
         for path in paths {
             snapshot.capture(path)?;
         }
@@ -61,7 +82,7 @@ impl Snapshot {
     }
 
     /// Read the interrupted transaction, binding it to this private journal path.
-    pub(super) fn load(path: &Path) -> Result<Option<Self>, String> {
+    pub(in crate::host_sync::release) fn load(path: &Path) -> Result<Option<Self>, String> {
         atomic::regular(path).map_err(|e| e.to_string())?;
         let file = match File::open(path) {
             Ok(file) => file,
@@ -84,12 +105,30 @@ impl Snapshot {
     }
 
     /// Capture every binary the candidate installer can create or replace.
-    pub(super) fn capture_binaries(&mut self, bin: &Path, names: &[String]) -> Result<(), String> {
+    pub(in crate::host_sync::release) fn capture_binaries(
+        &mut self,
+        bin: &Path,
+        names: &[String],
+    ) -> Result<(), String> {
+        let mut paths = Vec::new();
         for name in names {
             if Path::new(name).file_name() != Some(OsStr::new(name)) {
                 return Err("invalid candidate binary name".into());
             }
-            self.capture(bin.join(name))?;
+            paths.push(bin.join(name));
+        }
+        self.capture_paths(&paths)
+    }
+
+    /// Save the original files before publishing any candidate executable.
+    pub(in crate::host_sync::release) fn capture_paths(
+        &mut self,
+        paths: &[PathBuf],
+    ) -> Result<(), String> {
+        for path in paths {
+            if !self.files.iter().any(|backup| backup.target == *path) {
+                self.capture(path.clone())?;
+            }
         }
         self.save()
     }
@@ -114,7 +153,16 @@ impl Snapshot {
 
     /// Roll the pinned checkout and each captured file back, keeping the journal on any failure.
     pub(super) fn restore(&self, config: &Config, home: &Path) -> Result<(), String> {
-        if config.repo.canonicalize().map_err(|e| e.to_string())? != self.repo {
+        self.restore_release(&config.repo, home)
+    }
+
+    /// Roll back the checkout, published files and projections from one activation attempt.
+    pub(in crate::host_sync::release) fn restore_release(
+        &self,
+        repo: &Path,
+        home: &Path,
+    ) -> Result<(), String> {
+        if repo.canonicalize().map_err(|e| e.to_string())? != self.repo {
             return Err("restore journal belongs to a different checkout".into());
         }
         let current = git(&self.repo, &["rev-parse", "HEAD"]).map_err(|e| e.to_string())?;
@@ -133,12 +181,12 @@ impl Snapshot {
         if self.reload {
             reload(&self.repo)?;
         }
-        super::super::projections::refresh(&self.repo, home).map_err(|e| e.to_string())?;
+        super::super::projections::refresh(home).map_err(|e| e.to_string())?;
         Ok(())
     }
 
     /// Remove the journal before removing the copies it references.
-    pub(super) fn finish(&self) -> Result<(), String> {
+    pub(in crate::host_sync::release) fn finish(&self) -> Result<(), String> {
         remove(&self.path)?;
         match fs::remove_dir_all(self.directory()) {
             Ok(()) => Ok(()),

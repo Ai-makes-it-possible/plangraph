@@ -8,6 +8,23 @@ use std::path::Path;
 
 const MAX_REVIEW_LOG_BYTES: u64 = 8 * 1024 * 1024;
 
+/// The served GPT model for attribution, with the Codex harness as the unknown-model label.
+pub fn gpt_reviewer<'a>(record: &'a Value, leg: &Value) -> Option<&'a str> {
+    let served = record["served_model"].as_str().filter(|model| {
+        let name = model.rsplit('/').next().unwrap_or_default();
+        record["status"] != "dry_run"
+            && (name.starts_with("gpt-") || name.starts_with("cx-gpt-"))
+            && !model.chars().any(char::is_whitespace)
+    });
+    served.or_else(|| {
+        (leg["harness"] == "codex"
+            || [&record["served_family"], &leg["family"]]
+                .iter()
+                .any(|family| matches!(family.as_str(), Some("gpt" | "openai"))))
+        .then_some("codex")
+    })
+}
+
 pub fn read_live_log(path: &Path) -> io::Result<Option<String>> {
     if !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file()) {
         return Ok(None);
@@ -59,8 +76,12 @@ pub fn report(record: &Value, answer: Option<&str>) -> Result<Value, String> {
         .map(crate::redact::redact)
         .collect();
     let leg = review_leg(record);
-    Ok(json!({"run_id":id,"leg":leg["id"],"harness":leg["harness"],
-        "verdict":verdict.map(|verdict| verdict.as_str()),"findings":findings}))
+    let mut report = json!({"run_id":id,"leg":leg["id"],"harness":leg["harness"],
+        "verdict":verdict.map(|verdict| verdict.as_str()),"findings":findings});
+    if let Some(reviewer) = gpt_reviewer(record, leg) {
+        report["reviewer"] = json!(reviewer);
+    }
+    Ok(report)
 }
 
 /// Read the protected final answer of a completed run from its canonical live log.
@@ -76,4 +97,28 @@ pub fn inspect(state: &Path, id: &str) -> Result<Value, String> {
     let raw = read_live_log(&directory.join("live.log")).ok().flatten();
     let answer = raw.as_deref().and_then(|raw| render_review(&record, raw));
     report(&record, answer.as_deref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// GPT reports carry the observed model or the Codex harness fallback.
+    #[test]
+    fn gpt_review_report_names_the_served_model() {
+        let mut record = json!({
+            "run_id":"run-test",
+            "chosen_leg":{"id":"cx-gpt-6.2-sol-high","family":"openai","harness":"codex"},
+            "served_model":"gpt-6.1-sol-medium"
+        });
+        assert_eq!(
+            report(&record, None).unwrap()["reviewer"],
+            "gpt-6.1-sol-medium"
+        );
+        record["served_model"] = json!("unwitnessed");
+        assert_eq!(report(&record, None).unwrap()["reviewer"], "codex");
+        record["served_model"] = json!("gpt-6.1-sol-medium");
+        record["status"] = json!("dry_run");
+        assert_eq!(report(&record, None).unwrap()["reviewer"], "codex");
+    }
 }

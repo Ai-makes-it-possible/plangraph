@@ -1,0 +1,1 @@
+- Refuse frozen Python edits at commit time with Rust port instructions, resume stalled native writers, and accept completed heads once their net changes comply.

@@ -152,6 +152,18 @@ pub fn finish(
         record.set("reason", json!("cancelled"));
         record.set("exit_code", json!(1));
     }
+    #[cfg(windows)]
+    if acl_cleanup_safe(record.get("survivors")) {
+        if let Some(cwd) = record.get("cwd").and_then(serde_json::Value::as_str) {
+            if let Err(error) =
+                crate::work_copies::restore_managed_cache_acl(std::path::Path::new(cwd))
+            {
+                let _ = record.push_event(
+                    json!({"event":"work_copy_acl_reset_failed","reason":error.to_string()}),
+                );
+            }
+        }
+    }
     let _ = record.transition(status, now());
     for attempt in 0..3 {
         if save(record) {
@@ -162,4 +174,19 @@ pub fn finish(
         }
     }
     None
+}
+
+/// Reset managed ACLs only when the record identifies no remaining processes.
+#[cfg(any(test, windows))]
+fn acl_cleanup_safe(survivors: Option<&serde_json::Value>) -> bool {
+    survivors.is_none_or(|value| value.is_null() || value.as_array().is_some_and(Vec::is_empty))
+}
+
+#[cfg(test)]
+#[test]
+fn round_two_acl_cleanup_accepts_empty_survivor_records() {
+    for value in [None, Some(json!(null)), Some(json!([]))] {
+        assert!(acl_cleanup_safe(value.as_ref()));
+    }
+    assert!(!acl_cleanup_safe(Some(&json!([123]))));
 }

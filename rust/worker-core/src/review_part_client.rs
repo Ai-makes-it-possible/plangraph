@@ -51,8 +51,43 @@ pub fn dispatch_review_parts(
         "role":"review", "verbose":true, "card":card, "prompt":prompt,
         "writer_families":writers, "wait_seconds":wait_seconds, "dry_run":dry
     });
+    request("review-parts", &args)
+}
+
+/// Preview the supervisor route, or return no preview when no supervisor is listening.
+pub fn supervisor_review_route(card: &Value, writers: &[String]) -> Result<Option<Value>, String> {
+    let response = request(
+        "review-route",
+        &json!({"role":"review","card":card,"writer_families":writers}),
+    )?;
+    Ok((response["supervisor_unavailable"] != true).then_some(response))
+}
+
+/// Submit ordinary seats over the same transport as split seats.
+pub fn dispatch_review_seats(
+    card: &Value,
+    prompt: &str,
+    writers: &[String],
+    wait_seconds: u64,
+    dry: bool,
+    leg: Option<&str>,
+    seats: bool,
+) -> Result<Value, String> {
+    let mut args = json!({
+        "role":"review", "verbose":true, "card":card, "prompt":prompt,
+        "writer_families":writers, "wait_seconds":wait_seconds, "dry_run":dry, "seats":seats
+    });
+    if let Some(leg) = leg {
+        args["leg"] = json!(leg);
+        args["no_fallthrough"] = json!(true);
+    }
+    request("review-parts", &args)
+}
+
+/// Use the installed client to preserve the local supervisor's ownership of seats.
+fn request(command: &str, args: &Value) -> Result<Value, String> {
     let mut child = Command::new("pg-spawnd")
-        .arg("review-parts")
+        .arg(command)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

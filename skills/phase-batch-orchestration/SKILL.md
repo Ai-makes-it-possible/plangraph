@@ -40,8 +40,8 @@ checkpoint, `plangraph:PHASE-BATCH-SIZE-EXPERIMENT` (ledger and current defaults
 2. Group items that share a source file into one package; two packages never
    share a file. Until PHASE-BATCH-SIZE-EXPERIMENT sets measured defaults, each
    checkpoint must have **under 100,000 diff bytes and at most 25 changed files**.
-   Either exceeded budget requires splitting; item and changed-line counts do
-   not override this limit. See [checkpoint evidence](../../docs/checkpoints/checkpoint-size.md).
+   Split the checkpoint if it exceeds either budget.
+   See [checkpoint evidence](../../docs/checkpoints/checkpoint-size.md).
 3. `phase/<name>` is cut from `origin/main`; one draft PR to main carries CI.
    Each writer has its own worktree and cluster branch cut from the phase
    branch. Only the orchestrator folds (merge commit with the item's
@@ -121,10 +121,13 @@ that skill, the skill wins.
 2. Review the whole phase diff on that one head; the prompt names each folded
    item and its intent and forbids findings on unchanged code.
 3. One fix brief with every finding; the writer reproduces each with a test and
-   fixes or refutes it. One re-review of the delta in the reviewer's resumed session.
+   fixes or refutes it in the [writer fix round](../batch-writer/SKILL.md#when-all-items-are-committed).
+   Follow [One re-review of the delta](../review/SKILL.md#later-rounds).
    Writer rounds end by the one stop rule of the batch card (R-batch-04, owned by
    `rust/pg-spawnd/src/round_progress.rs`).
-4. One GO request (PR, head, CI run, review ids, umbrella key, folded keys, weak
+4. Trial merge in the batch clone before landing. Run every test file that names
+   a changed module, and run the configuration tests on the trial merge.
+   One GO request (PR, head, CI run, review ids, umbrella key, folded keys, weak
    points); merge at that head; close the folded items and superseded lane PRs.
 5. Every host pulls main, the hooks checkout and the installed binaries, and
    restarts long-running MCP servers. Merged is not live before that.
@@ -143,7 +146,7 @@ If SSH cannot carry a brief, follow [remote handoff](references/dispatch.md#deli
 Host-local Tailscale monitoring and its deployment/peer-block test are described
 in [host-link.md](../../docs/host-link.md).
 
-The orchestrator waits with one background shell command that exits; nothing
-waits inside a subagent. The handoff card carries: phase branch and head, PR,
+Follow the [detached driver and wait rules](../plangraph-spawn/SKILL.md).
+The handoff card carries: phase branch and head, PR,
 folded branches, the running Codex session (host, herdr name, worktree, status
 file), open findings, the next GO request, the ledger path.

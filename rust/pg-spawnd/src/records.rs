@@ -5,6 +5,9 @@ use pg_worker_core::run::record::{run_dir, valid_run_id};
 use serde_json::{json, Value};
 use std::path::Path;
 
+#[path = "records_reap.rs"]
+pub(crate) mod reap;
+
 #[path = "reconcile_supervisors.rs"]
 mod supervisors;
 
@@ -71,6 +74,78 @@ pub(crate) fn annotate_item(base: &mut Value, card: &Value, events: &mut Vec<Val
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::mcp_receipts::mcp_run_text;
+
+    /// ps settles proven dead local records and status reports a dead owner before reaping.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ps_and_status_reconcile_dead_run_records() {
+        use pg_worker_core::run::group_unix::proc_start_time;
+        let state = tempfile::tempdir().unwrap();
+        let pid = std::process::id();
+        let start = proc_start_time(Path::new("/proc"), pid).unwrap();
+        for (id, child_start, supervisor_start) in [
+            ("run-dead", start + 1, start + 1),
+            ("run-livechild", start, start + 1),
+            ("run-livesupervisor", start + 1, start),
+        ] {
+            let dir = run_dir(state.path(), id).unwrap();
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("record.json"),
+                json!({"run_id":id, "status":"running", "started":1, "pid":pid,
+                    "pid_start":child_start, "supervisor_pid":pid,
+                    "supervisor_pid_start":supervisor_start, "note":"preserve this"})
+                .to_string(),
+            )
+            .unwrap();
+        }
+        let completed = run_dir(state.path(), "run-saved").unwrap();
+        std::fs::create_dir_all(&completed).unwrap();
+        std::fs::write(
+            completed.join("record.json"),
+            json!({"run_id":"run-saved", "status":"running", "started":1,
+                "pid":pid, "pid_start":start + 1, "supervisor_pid":pid,
+                "supervisor_pid_start":start + 1, "proc":{}, "exit_code":0,
+                "note":"preserve this"})
+            .to_string(),
+        )
+        .unwrap();
+        let call = |name, arguments| {
+            let request =
+                serde_json::from_value(json!({"name":name,"arguments":arguments})).unwrap();
+            let result = crate::tools::dispatch(&request, state.path(), "fixture", None).unwrap();
+            let reply = serde_json::to_value(result).unwrap();
+            serde_json::from_str::<Value>(reply["content"][0]["text"].as_str().unwrap()).unwrap()
+        };
+        let status = call(
+            "plangraph_agent_status",
+            json!({"run_id":"run-dead","verbose":true}),
+        );
+        assert_eq!(status["status"], "exited");
+        assert_eq!(status["reason"], "pid_gone");
+        let ps = call("plangraph_agent_ps", json!({}));
+        for row in ps["runs"].as_array().unwrap() {
+            let path = run_dir(state.path(), row["run_id"].as_str().unwrap()).unwrap();
+            let saved = read_record_file(&path.join("record.json"))
+                .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+            assert_eq!(saved["note"], "preserve this");
+            if saved["run_id"] == "run-dead" {
+                assert_eq!(row["status"], "stalled");
+                assert_eq!(saved["status"], "stalled");
+                assert_eq!(saved["reason"], "dead_pid");
+                assert!(saved["ended"].as_f64().unwrap() >= 1.0);
+            } else if saved["run_id"] == "run-saved" {
+                assert_eq!(row["status"], "completed");
+                assert_eq!(saved["status"], "completed");
+                assert_eq!(saved["exit_code"], 0);
+                assert!(saved["ended"].as_f64().unwrap() >= 1.0);
+            } else {
+                assert_eq!(saved["status"], "running");
+                assert!(saved["ended"].is_null());
+            }
+        }
+    }
 
     #[test]
     fn mcp_status_list_stays_within_receipt_line_limit() {
@@ -190,7 +265,31 @@ pub(crate) fn read_record(state: &Path, run_id: &Value) -> Result<Value, ToolErr
         .as_str()
         .filter(|id| valid_run_id(id))
         .ok_or_else(|| ToolError::Value("unknown run id".into()))?;
-    let record = read_local_record(state, id)?;
+    refresh_remote(state, read_local_record(state, id)?)
+}
+
+/// Read the local record and its path before reconciliation.
+fn local_record(state: &Path, id: &str) -> Result<(std::path::PathBuf, Value), ToolError> {
+    let path = run_dir(state, id)
+        .map_err(|_| ToolError::Value("unknown run id".into()))?
+        .join("record.json");
+    let record = read_record_file(&path)?;
+    Ok((path, record))
+}
+
+/// Refresh a local record without contacting the owner of a remote receipt.
+pub(crate) fn read_local_record(state: &Path, id: &str) -> Result<Value, ToolError> {
+    let (path, record) = local_record(state, id)?;
+    Ok(supervisors::refresh(state, &path, record))
+}
+
+/// Probe a queued supervisor without changing its status or claiming its queue.
+pub(crate) fn supervisor_gone(record: &Value) -> bool {
+    supervisors::gone(record).is_some()
+}
+
+/// Forward an active receipt to the state directory that owns its run.
+fn refresh_remote(state: &Path, record: Value) -> Result<Value, ToolError> {
     if (record["run_kind"] == "native-codex" || record["placed_checkout"].is_string())
         && record["overflow_remote"] == true
         && (record["status"] == "running" || record["ended"].is_null())
@@ -200,102 +299,7 @@ pub(crate) fn read_record(state: &Path, run_id: &Value) -> Result<Value, ToolErr
     Ok(record)
 }
 
-/// Refresh a local record without contacting the owner of a remote receipt.
-pub(crate) fn read_local_record(state: &Path, id: &str) -> Result<Value, ToolError> {
-    let path = run_dir(state, id)
-        .map_err(|_| ToolError::Value("unknown run id".into()))?
-        .join("record.json");
-    let record = read_record_file(&path)?;
-    Ok(supervisors::refresh(state, &path, record))
-}
-
-/// Probe a queued supervisor without changing its status or claiming its queue.
-pub(crate) fn supervisor_gone(record: &Value) -> bool {
-    supervisors::gone(record).is_some()
-}
-
-/// Render an MCP receipt without including the route plan or model output.
-fn mcp_receipt(record: &Value, state: &Path) -> Value {
-    let mut receipt = serde_json::Map::new();
-    let fields = [
-        ("run_id", &record["run_id"]),
-        ("job_id", &record["job_id"]),
-        ("status", &record["status"]),
-        ("host", &record["host"]),
-        ("leg", &record["chosen_leg"]["id"]),
-        ("head_sha", &record["final_head"]),
-        ("reason", &record["reason"]),
-        ("fetch_cmd", &record["fetch_cmd"]),
-        ("seat_group", &record["seat_group"]),
-    ];
-    for (key, value) in fields.into_iter().chain([
-        ("leg", &record["completion"]["leg"]),
-        ("leg", &record["plan"]["first_leg"]["id"]),
-        ("head_sha", &record["completion"]["head_sha"]),
-        ("head_sha", &record["head_sha"]),
-        ("head_sha", &record["run_worktree"]["base_sha"]),
-        ("head_sha", &record["base_sha"]),
-        ("reason", &record["error"]),
-        ("reason", &record["placement"]["reason"]),
-    ]) {
-        if let Some(value) = value.as_str().filter(|value| !value.is_empty()) {
-            receipt
-                .entry(key)
-                .or_insert_with(|| Value::String(value.chars().take(2048).collect()));
-        }
-    }
-    if let Some(id) = record["run_id"].as_str().filter(|id| valid_run_id(id)) {
-        let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
-        receipt.insert(
-            "wait_cmd".into(),
-            serde_json::json!(format!(
-                "plangraph-spawn --state {} wait {id}",
-                quote(&state.to_string_lossy())
-            )),
-        );
-        receipt.insert(
-            "record_path".into(),
-            serde_json::json!(state.join("runs").join(id).join("record.json")),
-        );
-    }
-    if let Some(seats) = record["seats"]
-        .as_array()
-        .or_else(|| record["writers"].as_array())
-    {
-        let ids: Vec<_> = seats
-            .iter()
-            .filter_map(|row| row["run_id"].as_str())
-            .collect();
-        receipt.insert("run_ids".into(), serde_json::json!(ids));
-    }
-    if let Some(jobs) = record["jobs"].as_array() {
-        receipt.insert(
-            "jobs".into(),
-            serde_json::json!(jobs
-                .iter()
-                .map(|row| mcp_receipt(row, state))
-                .collect::<Vec<_>>()),
-        );
-    }
-    Value::Object(receipt)
-}
-
-/// Encode full records on request, with a 40-line ceiling for compact receipts.
-pub(crate) fn mcp_run_text(payload: Value, state: &Path, verbose: bool) -> String {
-    let record = if verbose {
-        payload
-    } else {
-        mcp_receipt(&payload, state)
-    };
-    let pretty = serde_json::to_string_pretty(&record).expect("JSON value");
-    if !verbose && pretty.lines().count() > 40 {
-        record.to_string()
-    } else {
-        pretty
-    }
-}
-
-/// Find on-disk run records in a stable order.
+/// Enumerate candidate record paths in stable order.
 fn record_paths(state: &Path) -> Vec<std::path::PathBuf> {
     let mut paths: Vec<_> = std::fs::read_dir(state.join("runs"))
         .into_iter()
@@ -317,17 +321,39 @@ pub(crate) fn reconcile_supervisors(state: &Path) {
     }
 }
 
-/// Read local records after settling abandoned supervisors for admission and ps.
+/// Refresh local records and project display-only completion metadata.
 pub(crate) fn list_runs(state: &Path) -> Vec<Value> {
+    list_runs_matching(state, |_| true, |_, _| true)
+}
+
+/// Count live local writers after reconciling detached supervisors.
+pub(crate) fn local_writer_records(state: &Path) -> Vec<Value> {
+    list_runs_matching(
+        state,
+        crate::native_writer_policy::live_writer,
+        |record, dir| crate::native_writer_policy::live_writer(record) && !reap::dead(record, dir),
+    )
+}
+
+/// Filter records around supervisor reconciliation before projecting display metadata.
+fn list_runs_matching(
+    state: &Path,
+    inspect: impl Fn(&Value) -> bool,
+    keep: impl Fn(&Value, &Path) -> bool,
+) -> Vec<Value> {
     let mut runs = Vec::new();
     for path in record_paths(state) {
         let Ok(record) = read_record_file(&path) else {
             continue;
         };
-        if !record.is_object() || !record["run_id"].is_string() {
+        let dir = path.parent().expect("record path has a run directory");
+        if !record.is_object() || !record["run_id"].is_string() || !inspect(&record) {
             continue;
         }
         let mut record = supervisors::refresh(state, &path, record);
+        if !keep(&record, dir) {
+            continue;
+        }
         for (source, dest) in [("parent_session", "parent_session"), ("item", "item_key")] {
             if (dest == "item_key" && record[dest].is_null())
                 || (dest != "item_key" && record.get(dest).is_none())
@@ -339,7 +365,7 @@ pub(crate) fn list_runs(state: &Path) -> Vec<Value> {
                 }
             }
         }
-        if path.parent().unwrap().join("parent.delivered").exists() {
+        if dir.join("parent.delivered").exists() {
             record["_completion_acknowledged"] = true.into();
         }
         runs.push(record);
@@ -351,4 +377,39 @@ pub(crate) fn list_runs(state: &Path) -> Vec<Value> {
             .total_cmp(&a["started"].as_f64().unwrap_or(0.0))
     });
     runs
+}
+
+#[cfg(test)]
+mod receipt_budget_tests {
+    use super::*;
+
+    /// Bound the emitted JSON even when escaping the failure reason expands it.
+    #[test]
+    fn mcp_status_bounds_large_reasons_and_keeps_verbose_plan() {
+        let reason = "review failed: ".to_owned() + &"\\\"é".repeat(2048);
+        let row = json!({
+            "run_id": "run-test", "host": "worker", "status": "failed",
+            "chosen_leg": {"id": "fixture-leg"}, "reason": reason,
+            "plan": {"notes": "plan".repeat(15_000)}
+        });
+        let state = Path::new("state");
+        let reply = crate::mcp_receipts::mcp_run_text(row.clone(), state, false);
+        assert!(
+            reply.len() < 2000,
+            "status receipt measured {} bytes",
+            reply.len()
+        );
+        let compact: Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(compact["run_id"], "run-test");
+        assert_eq!(compact["status"], "failed");
+        assert_eq!(compact["host"], "worker");
+        assert_eq!(compact["leg"], "fixture-leg");
+        assert!(compact["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("review failed: "));
+        assert!(compact["plan"].is_null());
+        let verbose = crate::mcp_receipts::mcp_run_text(row.clone(), state, true);
+        assert_eq!(serde_json::from_str::<Value>(&verbose).unwrap(), row);
+    }
 }

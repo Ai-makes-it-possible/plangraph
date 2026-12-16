@@ -1,0 +1,232 @@
+use super::{verify_disposable, CopyState, WorkCopy};
+use crate::{git::git, testutil, work_disks::CheckoutKind};
+
+#[test]
+fn reap_checks_live_state_and_refuses_an_unpushed_commit() {
+    let (source, original) = testutil::repo();
+    let layout = tempfile::tempdir().unwrap();
+    let tree = layout.path().join("sample/review/checkout");
+    std::fs::create_dir_all(tree.parent().unwrap()).unwrap();
+    git(
+        source.path(),
+        &[
+            "clone",
+            "--quiet",
+            "--shared",
+            "--",
+            source.path().to_str().unwrap(),
+            tree.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    let mut row = WorkCopy {
+        host: "fixture".into(),
+        project: "sample".into(),
+        path: tree,
+        repository: Some(source.path().into()),
+        kind: CheckoutKind::Review,
+        run_id: None,
+        item_keys: Vec::new(),
+        head: Some(original.clone()),
+        creation_head: Some(original),
+        state: CopyState::Live,
+        size_bytes: 0,
+        last_use: 0,
+        present: true,
+    };
+    assert!(verify_disposable(&row, &[layout.path().into()])
+        .unwrap_err()
+        .to_string()
+        .contains("still live"));
+    row.state = CopyState::Ended;
+    verify_disposable(&row, &[layout.path().into()]).unwrap();
+    testutil::write(&row.path, "local.txt", "private change\n");
+    testutil::commit_all(&row.path, "only in this checkout");
+    assert!(verify_disposable(&row, &[layout.path().into()])
+        .unwrap_err()
+        .to_string()
+        .contains("unpushed"));
+    assert!(row.path.join("local.txt").exists());
+
+    git(
+        source.path(),
+        &[
+            "fetch",
+            "--no-tags",
+            "--",
+            row.path.to_str().unwrap(),
+            "HEAD:refs/remotes/origin/lane",
+        ],
+    )
+    .unwrap();
+    verify_disposable(&row, &[layout.path().into()]).unwrap();
+
+    let published = git(&row.path, &["rev-parse", "HEAD"]).unwrap();
+    git(
+        source.path(),
+        &["update-ref", "refs/heads/alpha", &published],
+    )
+    .unwrap();
+    git(
+        source.path(),
+        &["update-ref", "-d", "refs/remotes/origin/lane"],
+    )
+    .unwrap();
+    verify_disposable(&row, &[layout.path().into()]).unwrap();
+
+    testutil::write(&row.path, "draft.txt", "unpublished change\n");
+    let unpublished = testutil::commit_all(&row.path, "unpublished draft");
+    git(&row.path, &["tag", "draft", &unpublished]).unwrap();
+    git(&row.path, &["checkout", "--detach", &published]).unwrap();
+    git(&row.path, &["branch", "-f", "main", &published]).unwrap();
+    assert!(verify_disposable(&row, &[layout.path().into()])
+        .unwrap_err()
+        .to_string()
+        .contains("unpushed"));
+
+    // Removing the tag leaves the abandoned commit only in the clone's reflogs.
+    git(&row.path, &["tag", "-d", "draft"]).unwrap();
+    assert!(verify_disposable(&row, &[layout.path().into()])
+        .unwrap_err()
+        .to_string()
+        .contains("unpushed"));
+    git(
+        source.path(),
+        &[
+            "fetch",
+            "--",
+            row.path.to_str().unwrap(),
+            &format!("{unpublished}:refs/heads/draft"),
+        ],
+    )
+    .unwrap();
+    verify_disposable(&row, &[layout.path().into()]).unwrap();
+}
+
+#[test]
+fn a_placement_skips_hot_drives_in_order_and_refuses_an_all_hot_host() {
+    use crate::{disk_runtime::DiskSpace, work_disks};
+    use std::ffi::OsStr;
+
+    let mounts = std::env::join_paths(["/preferred", "/fallback"]).unwrap();
+    let select = |fallback_free| {
+        work_disks::placement_disk_with_policy(
+            Some(&mounts),
+            None,
+            Some(OsStr::new("ordered:8:8")),
+            |drive| {
+                Ok(DiskSpace {
+                    free: (if drive.ends_with("preferred") {
+                        14
+                    } else {
+                        fallback_free
+                    }) << 30,
+                    total: 100 << 30,
+                })
+            },
+        )
+    };
+    assert!(select(15).unwrap().unwrap().0.starts_with("/fallback"));
+    assert!(select(14).unwrap_err().to_string().contains("high-water"));
+}
+
+/// Source branches and tags retain the extra refs in a clone of an older revision.
+#[test]
+fn beta_regression_pristine_clone_of_older_revision_is_disposable() {
+    let (source, creation_head) = testutil::repo();
+    testutil::write(source.path(), "advanced.txt", "advanced\n");
+    let newer = testutil::commit_all(source.path(), "advance default branch");
+    git(source.path(), &["checkout", "--detach", &newer]).unwrap();
+    testutil::write(source.path(), "released.txt", "released\n");
+    let released = testutil::commit_all(source.path(), "create tag-only history");
+    git(source.path(), &["tag", "release", &released]).unwrap();
+    git(source.path(), &["checkout", "main"]).unwrap();
+    let (_layout, root, row) = terminal_clone(source.path(), &creation_head);
+    verify_disposable(&row, &[root]).unwrap();
+}
+
+/// Keep the temporary layout alive while exercising a terminal clone.
+fn terminal_clone(
+    source: &std::path::Path,
+    creation_head: &str,
+) -> (tempfile::TempDir, std::path::PathBuf, WorkCopy) {
+    let layout = tempfile::tempdir().unwrap();
+    let tree = layout.path().join("sample/review/checkout");
+    std::fs::create_dir_all(tree.parent().unwrap()).unwrap();
+    git(
+        source,
+        &[
+            "clone",
+            "-q",
+            "--shared",
+            "--",
+            source.to_str().unwrap(),
+            tree.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    git(&tree, &["checkout", "--detach", creation_head]).unwrap();
+    let row = WorkCopy {
+        host: "fixture".into(),
+        project: "sample".into(),
+        path: crate::workspace_launch::git_worktree_path(&tree.canonicalize().unwrap()),
+        repository: Some(source.into()),
+        kind: CheckoutKind::Review,
+        run_id: None,
+        item_keys: Vec::new(),
+        head: Some(creation_head.into()),
+        creation_head: Some(creation_head.into()),
+        state: CopyState::Ended,
+        size_bytes: 0,
+        last_use: 0,
+        present: true,
+    };
+    let root = crate::workspace_launch::git_worktree_path(&layout.path().canonicalize().unwrap());
+    (layout, root, row)
+}
+
+/// A clean clone can acquire either working changes or an unpublished commit during inventory.
+#[test]
+fn beta_regression_reaper_rechecks_after_process_inventory() {
+    use std::time::{Duration, Instant};
+    let (source, base) = testutil::repo();
+    for commit in [false, true] {
+        let (layout, root, row) = terminal_clone(source.path(), &base);
+        let result = super::remove_disposable(
+            &row,
+            &[root],
+            Some(layout.path()),
+            Instant::now() + Duration::from_secs(30),
+            |path| {
+                testutil::write(path, "new-work.txt", "new work\n");
+                if commit {
+                    testutil::commit_all(path, "new work during inventory");
+                }
+                Ok(true)
+            },
+        );
+        assert!(result.unwrap_err().to_string().contains(if commit {
+            "unpushed"
+        } else {
+            "working changes"
+        }));
+        assert!(row.path.join("new-work.txt").exists());
+    }
+}
+
+/// A clean clone with a stash or other custom ref still contains local commits.
+#[test]
+fn round_two_ref_only_work_prevents_reaping() {
+    let (source, base) = testutil::repo();
+    for reference in ["refs/stash", "refs/notes/fixture", "refs/custom/fixture"] {
+        let (_layout, root, row) = terminal_clone(source.path(), &base);
+        testutil::write(&row.path, "draft.txt", "fixture draft\n");
+        let draft = testutil::commit_all(&row.path, "draft");
+        git(&row.path, &["update-ref", reference, &draft]).unwrap();
+        git(&row.path, &["checkout", "--detach", &base]).unwrap();
+        assert!(verify_disposable(&row, &[root])
+            .unwrap_err()
+            .to_string()
+            .contains("unpushed"));
+    }
+}

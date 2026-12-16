@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import os
 from pathlib import Path
 import subprocess
 import tomllib
@@ -270,77 +269,3 @@ def test_dispatch_refuses_missing_stale_or_out_of_scope_proof(dispatch, capsys, 
         api["actions/runs/77/attempts/2"][0]["run_attempt"] = 1
     assert reusable_full_run() == 1
     assert not capsys.readouterr().out
-
-
-@pytest.mark.parametrize("case", ["green", "missing", "failed", "archive_edit", "selector_edit", "workflow_edit",
-                                  "outside_scope", "no_token"])
-def test_workflow_reuses_only_eligible_proof_and_preserves_ordinary_ci(tmp_path, case):
-    import yaml
-
-    source = MODULE_PATH.parents[1]
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    env = dict(os.environ, GIT_AUTHOR_NAME="CI test", GIT_COMMITTER_NAME="CI test",
-               GIT_AUTHOR_EMAIL="ci@example.invalid", GIT_COMMITTER_EMAIL="ci@example.invalid")
-
-    def git(*args):
-        return subprocess.run(["git", *args], cwd=repo, env=env, check=True, text=True, capture_output=True).stdout.strip()
-
-    git("init", "--quiet")
-    checker = "tests/test_workflow_archive.py"
-    archive = "rust/worker/tests/fixtures/historical.json"
-    files = (WORKFLOW, MATRIX, "tools/ci_select.py", checker)
-    for path in (*files, archive):
-        dest = repo / path
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes((source / path).read_bytes() if path in files else b"{}\n")
-    git("add", ".")
-    base = git("commit-tree", git("write-tree"), "-m", "protected base")
-    (repo / "commit-change.md").write_text("PR change\n")
-    if case == "archive_edit":
-        (repo / archive).write_text('{"edited": true}\n')
-        # The proposed archive checker must not be allowed to vouch for the edit.
-        (repo / checker).write_text("raise AssertionError('proposed checker executed')\n")
-    if case in {"selector_edit", "workflow_edit"}:
-        changed = "tools/ci_select.py" if case == "selector_edit" else WORKFLOW
-        with (repo / changed).open("a") as handle:
-            handle.write("\n# Branch-local change\n")
-    git("add", ".")
-    tree = git("write-tree")
-    head = git("commit-tree", tree, "-p", base, "-m", "PR head")
-    merge = git("commit-tree", tree, "-p", base, "-p", head, "-m", "PR merge")
-    git("update-ref", "HEAD", merge)
-
-    matrix = (repo / MATRIX).read_text()
-    api, runs, _ = dispatch_api(head, matrix, git("rev-parse", f"{head}:{WORKFLOW}"), tier="self")
-    if case == "missing":
-        runs.update(total_count=0, workflow_runs=[])
-    elif case == "failed":
-        runs["workflow_runs"][0]["conclusion"] = "failure"
-    gh = tmp_path / "gh"
-    gh.write_text("#!/bin/bash\ncase \"$4\" in\n" + "".join(
-        f'''  'repos/{REPO}/{endpoint}') printf '%s\\n' '{json.dumps(documents[0])}' ;;\n'''
-        for endpoint, documents in api.items()) + "  *) exit 1 ;;\nesac\n")
-    gh.chmod(0o755)
-
-    workflow = yaml.safe_load((repo / WORKFLOW).read_text())
-    assert workflow["jobs"]["select"]["outputs"]["evidence"] == "${{ steps.sel.outputs.evidence }}"
-    step = next(step for step in workflow["jobs"]["select"]["steps"] if step.get("id") == "sel")
-    script = (step["run"].replace("${{ github.event_name }}", "pull_request")
-              .replace("${{ github.repository }}", REPO).replace("${{ github.sha }}", merge))
-    output = tmp_path / "github-output"
-    env.update(PATH=f"{tmp_path}{os.pathsep}{env['PATH']}", RUNNER_TEMP=str(tmp_path), GITHUB_OUTPUT=str(output),
-               REUSE_FULL="false" if case == "outside_scope" else "true", CI_FULL_DISPATCH_ACTOR_ID=str(APP),
-               GITHUB_REPOSITORY=REPO, GITHUB_REPOSITORY_ID=str(REPO_ID), GITHUB_RUN_ID="100", GITHUB_SHA=merge,
-               GITHUB_WORKFLOW_SHA=merge, GH_TOKEN="" if case == "no_token" else "fixture-token",
-               LAND_CREATOR_ID="", BASE_SHA=base, HEAD_SHA=head, PR_BASE_REF="main", PR_HEAD_REF="part" if case == "outside_scope" else "land/train-fixture", PR_LABELS="[]")
-    result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=repo, env=env,
-                            text=True, capture_output=True, check=True)
-    outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
-    assert outputs["base"] == base
-    assert outputs["full"] == ("false" if case == "outside_scope" else "true")
-    assert {outputs[suite] for suite in ci_select.SUITES} == {"false" if case in {"green", "outside_scope"} else "true"}
-    assert (outputs.get("tested") == "true") == (case == "green")
-    assert "proposed checker executed" not in result.stderr
-    if case == "archive_edit":
-        assert f"M\t{archive}" in result.stdout

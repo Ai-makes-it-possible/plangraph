@@ -1,5 +1,6 @@
 //! Executable specification of train selection, evidence publication and consumption.
 //! Each call represents one atomic actor step. All identities are local to one model repository.
+pub mod dynamics;
 mod go;
 mod selection;
 mod types;

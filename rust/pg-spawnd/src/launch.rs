@@ -170,6 +170,10 @@ impl LaunchAdapter {
     ) -> Result<LaunchSpec, ToolError> {
         // Resolve the head writers and serialise before any child exists: an error here leaves nothing to reap.
         let mut request = with_head_writers(request, &crate::prompt::repos())?;
+        if crate::muse::is_muse(&request["leg"]) {
+            let executable = crate::muse::executable().ok_or_else(crate::muse::missing)?;
+            return crate::muse::launch(state, &request, executable);
+        }
         let defer_inline = request
             .as_object_mut()
             .and_then(|object| object.remove("defer_inline_diff"));

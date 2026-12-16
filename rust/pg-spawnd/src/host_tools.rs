@@ -23,7 +23,7 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
                 .map_err(|error| error.to_string())?
         }
         ["work-disk"] => {
-            let (root, _) = pg_worker_core::work_disks::worktree_disk()
+            let (root, _) = pg_worker_core::work_disks::spawn_disk()
                 .map_err(|error| error.to_string())?
                 .ok_or("disk_low: no worktree mounts configured")?;
             let path = root.to_str().ok_or("worktree root is not UTF-8")?;
@@ -71,8 +71,14 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
 }
 
 fn startup_writability(state: Option<&str>) -> String {
-    let run_root_ok = crate::state::resolve_state(state, |key| std::env::var_os(key))
-        .is_ok_and(|root| probe_directory(&root).is_ok());
+    let run_root_ok = pg_worker_core::work_disks::worktree_disk().is_ok_and(|disk| {
+        if let Some((root, _)) = disk {
+            probe_directory(&root).is_ok()
+        } else {
+            crate::state::resolve_state(state, |key| std::env::var_os(key))
+                .is_ok_and(|root| probe_directory(&root).is_ok())
+        }
+    });
     let target_dir_ok = cargo_build_target::resolve_child()
         .is_ok_and(|placement| probe_directory(&placement.primary).is_ok());
     serde_json::json!({"run_root_ok": run_root_ok, "target_dir_ok": target_dir_ok}).to_string()

@@ -15,9 +15,16 @@ fn cpu(cpus: usize, load1: Option<f64>, psi: bool) -> capacity::Cpu {
 #[test]
 fn live_slots_follow_free_ram_above_the_floor_not_load() {
     let mut policy = Policy::default();
+    policy.max_writers.insert("dell".into(), 7);
     // 7 GB free - 3 GB floor = 4 GB = one 4 GB writer on top of the 5 running.
     let mut facts = live_facts("dell", 5, 7_000_000_000);
-    let b = capacity::apply(&mut facts, &mut policy, cpu(12, Some(0.5), false)).unwrap();
+    let b = capacity::apply(
+        &mut facts,
+        &mut policy,
+        cpu(12, Some(0.5), false),
+        capacity::Limits::default(),
+    )
+    .unwrap();
     assert_eq!((b.slots_by_ram, b.limit, b.load_paced), (1, Some(6), false));
     assert_eq!(facts.free_ram_bytes, 4_000_000_000);
     assert_eq!(admit(&facts, &policy), Admission::Admit);
@@ -28,7 +35,13 @@ fn live_slots_follow_free_ram_above_the_floor_not_load() {
     );
     // Load 11.5 on 12 cpus changes nothing: only RAM sets the slots.
     let mut facts = live_facts("dell", 5, 7_000_000_000);
-    let b = capacity::apply(&mut facts, &mut policy, cpu(12, Some(11.5), false)).unwrap();
+    let b = capacity::apply(
+        &mut facts,
+        &mut policy,
+        cpu(12, Some(11.5), false),
+        capacity::Limits::default(),
+    )
+    .unwrap();
     assert_eq!(b.limit, Some(6));
     assert_eq!(admit(&facts, &policy), Admission::Admit);
 }
@@ -38,7 +51,13 @@ fn without_a_psi_file_load_falls_back_to_one_new_writer_per_tick_and_says_so() {
     let mut policy = Policy::default();
     policy.max_writers.insert("workstation".into(), 8);
     let mut facts = live_facts("workstation", 0, 86_000_000_000);
-    let b = capacity::apply(&mut facts, &mut policy, cpu(32, Some(100.0), false)).unwrap();
+    let b = capacity::apply(
+        &mut facts,
+        &mut policy,
+        cpu(32, Some(100.0), false),
+        capacity::Limits::default(),
+    )
+    .unwrap();
     assert_eq!(b.slots_by_ram, 20);
     assert_eq!(
         (b.new_writers_allowed, b.load_paced, b.limit),
@@ -51,15 +70,31 @@ fn without_a_psi_file_load_falls_back_to_one_new_writer_per_tick_and_says_so() {
         Admission::Refuse("max_writers".into())
     );
     // With a PSI file the same load does not pace.
+    policy.max_writers.insert("workstation".into(), 8);
     let mut facts = live_facts("workstation", 0, 86_000_000_000);
-    let b = capacity::apply(&mut facts, &mut policy, cpu(32, Some(100.0), true)).unwrap();
-    assert_eq!((b.new_writers_allowed, b.load_paced), (20, false));
+    let b = capacity::apply(
+        &mut facts,
+        &mut policy,
+        cpu(32, Some(100.0), true),
+        capacity::Limits::default(),
+    )
+    .unwrap();
+    assert_eq!((b.new_writers_allowed, b.load_paced), (8, false));
 }
 #[test]
 fn a_host_the_policy_does_not_list_refuses_by_name_even_with_free_ram() {
     let mut policy = Policy::default();
     let mut facts = live_facts("mystery", 0, 86_000_000_000);
-    let b = capacity::apply(&mut facts, &mut policy, cpu(32, Some(1.0), false)).unwrap();
+    let b = capacity::apply(
+        &mut facts,
+        &mut policy,
+        cpu(32, Some(1.0), false),
+        capacity::Limits {
+            writer_ceiling: Some(9),
+            ..capacity::Limits::default()
+        },
+    )
+    .unwrap();
     assert_eq!(
         (b.slots_by_ram, b.new_writers_allowed, b.limit),
         (20, 0, None)
@@ -70,11 +105,18 @@ fn a_host_the_policy_does_not_list_refuses_by_name_even_with_free_ram() {
         Admission::Refuse("unknown_host:mystery".into())
     );
 }
+
 #[test]
 fn no_free_ram_above_the_floor_gives_no_slot_whatever_the_load() {
     let mut policy = Policy::default();
     let mut facts = live_facts("dell", 0, 3_500_000_000);
-    let b = capacity::apply(&mut facts, &mut policy, cpu(32, Some(0.0), false)).unwrap();
+    let b = capacity::apply(
+        &mut facts,
+        &mut policy,
+        cpu(32, Some(0.0), false),
+        capacity::Limits::default(),
+    )
+    .unwrap();
     assert_eq!((b.slots_by_ram, b.limit), (0, Some(0)));
     assert_eq!(
         admit(&facts, &policy),
@@ -117,6 +159,8 @@ mod proc_fixture {
             let options = Options {
                 dry: true,
                 readback: false,
+                record_shadow: false,
+                started: None,
                 live: true,
                 policy: at("policy.toml"),
                 facts: at("facts.json"),
@@ -137,6 +181,7 @@ mod proc_fixture {
                         "created_at":TICK}]),
                     )
                 },
+                landing_backlog: backlog::sample,
             };
             let ready = json!({"items":[{"key":"plangraph:X","title":"x","priority":5,
                 "created_at":"2026-01-01T00:00:00Z","state":"open","files":[]}]});
@@ -181,6 +226,56 @@ mod proc_fixture {
         }
     }
     const SATURATED: &str = "1000000.0 1000000.0 1000000.0 1/2 3\n";
+
+    /// A live feeder can admit past the former CPU limit and explain each binding floor.
+    #[test]
+    fn measured_writer_capacity_uses_the_build_queue_work_disk_and_profile() {
+        let mut live = Live::new("fixture", "[max_writers]\nfixture = 3\n");
+        let profiles = live.options.repo.join("configuration/hosts");
+        fs::create_dir_all(&profiles).unwrap();
+        let profile = profiles.join("fixture.toml");
+        fs::write(
+            &profile,
+            "host = 'fixture'\nmax_writers = 9\npool_slots = 1\n",
+        )
+        .unwrap();
+        let mut runs = vec![
+            Run {
+                host: "fixture".into(),
+                status: "running".into(),
+                started: Some((TICK - 1) as f64),
+                ..Run::default()
+            };
+            8
+        ];
+        let capped = live.decision_with_runs(&runs).unwrap();
+        assert_eq!(capped["reason"], "max_writers", "{capped}");
+        assert_eq!(capped["capacity"]["writer_limit"], 3);
+
+        fs::write(&live.options.policy, "[max_writers]\nfixture = 10\n").unwrap();
+        let admitted = live.decision_with_runs(&runs).unwrap();
+        assert_eq!(admitted["decision"], "would_spawn", "{admitted}");
+        assert_eq!(admitted["capacity"]["writer_limit"], 9);
+        assert_eq!(admitted["capacity"]["build_queue_depth"], 0);
+
+        let waiting: Run = serde_json::from_value(json!({
+            "host":"fixture", "status":"waiting", "writer_place_released":true,
+            "capacity_wait":{"phase":"fast-checks","reason":"fast_checks_busy: fixture slot"},
+        }))
+        .unwrap();
+        runs.push(waiting);
+        let queued = live.decision_with_runs(&runs).unwrap();
+        assert_eq!(
+            queued["reason"], "no_writer_place: build_queue_full",
+            "{queued}"
+        );
+        assert_eq!(queued["capacity"]["build_queue_depth"], 1);
+        runs.pop();
+
+        live.options.disk_usage = |_| Ok(0);
+        let disk = live.decision_with_runs(&runs).unwrap();
+        assert_eq!(disk["reason"], "no_writer_place: work_disk", "{disk}");
+    }
 
     #[test]
     fn readback_discovery_expires_instead_of_using_optional_fallbacks() {
@@ -343,6 +438,7 @@ esac"
     #[test]
     fn kill_switch_unknown_host_and_stale_quota_are_listed_together() {
         let mut live = Live::new("fixture-unknown", "[max_writers]\ndell = 5\n");
+        live.options.dry = false;
         let config = live.dir.path().join(".config/plangraph");
         fs::create_dir_all(&config).unwrap();
         fs::write(config.join("feeder.off"), "").unwrap();
@@ -478,6 +574,7 @@ esac"
     #[test]
     fn an_unreadable_windows_side_admits_nothing_and_says_why() {
         let mut live = Live::new("dell", "[max_writers]\ndell = 5\n");
+        live.options.dry = false;
         live.env
             .insert("WSL_INTEROP".into(), "interop-fixture".into());
         let reason = live.decision().unwrap_err();
@@ -485,6 +582,51 @@ esac"
             reason.starts_with("windows_ram_unreadable: powershell.exe:"),
             "{reason}"
         );
+    }
+
+    /// The tick carries the observed backlog and stops before proposing a batch.
+    #[test]
+    fn landing_backlog_above_policy_refuses_a_shadow_launch() {
+        let mut live = Live::new("dell", "landing_backlog_max = 3\n[max_writers]\ndell = 5\n");
+        live.options.landing_backlog = |_, _, limit| backlog::project(limit.unwrap(), Ok(4));
+        let row = live.decide();
+        assert_eq!(row["decision"], "refused", "{row}");
+        assert_eq!(row["reason"], "landing_backlog:4/3");
+        assert_eq!(row["limits"]["landing_backlog"]["pending"], 4);
+        assert!(row["would_start"].is_null());
+    }
+
+    /// A task-provided sample works without an interop executable and expires on schedule.
+    #[test]
+    fn wsl_uses_the_windows_task_sample_without_powershell() {
+        let mut live = Live::new("dell", "[max_writers]\ndell = 5\n");
+        live.env.insert("WSL_INTEROP".into(), "fixture".into());
+        let sample = live.dir.path().join("windows-ram.json");
+        live.env.insert(
+            "PLANGRAPH_WINDOWS_RAM_SAMPLE".into(),
+            sample.to_string_lossy().into_owned(),
+        );
+        let write_sample = |at| {
+            fs::write(
+                &sample,
+                json!({"at":at,"free_bytes":14_000_000_000u64}).to_string(),
+            )
+            .unwrap();
+        };
+        write_sample(TICK);
+        let row = live.decide();
+        assert_eq!(row["decision"], "would_spawn", "{row}");
+        assert_eq!(row["capacity"]["windows_ram_source"], "windows_task");
+        for at in [TICK - 301, TICK + 1] {
+            write_sample(at);
+            let row = live.decide();
+            assert_eq!(row["decision"], "refused", "{row}");
+            assert!(row["refusals"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|reason| reason.as_str().unwrap().contains("windows_ram_unreadable:")));
+        }
     }
 
     #[test]
@@ -546,8 +688,8 @@ esac"
     }
     #[test]
     fn live_decision_uses_ram_when_load_is_unavailable() {
-        // The configured cap of 0 would refuse the launch; the live RAM budget admits it.
-        let live = Live::new("dell", "[max_writers]\ndell = 0\n");
+        // With a nonbinding policy cap, RAM sets the limit when load is unavailable.
+        let live = Live::new("dell", "[max_writers]\ndell = 5\n");
         for loadavg in [None, Some("garbage")] {
             if let Some(text) = loadavg {
                 fs::write(live.proc("loadavg"), text).unwrap();

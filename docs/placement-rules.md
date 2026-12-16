@@ -38,12 +38,18 @@ Existing profiles can spell it `max_writers`. When both keys are present,
 `writer_places` takes precedence. A registry
 entry can set `writer_places` for a host whose profile leaves the limit unset.
 A worker's default is the lower of one place per eight CPU cores and one place
-per 12 GiB of total memory. An orchestration-only host defaults to zero and is
-considered after workers when it has places. The target host counts its running
-and waiting native writers and publishes a run record under the admission lock.
+per 12 GiB of total memory. Orchestration-only hosts and hosts whose registered
+roles exclude implementation have zero native writer places, even with
+configured general or per-project limits. Under the admission lock,
+the target counts running and waiting native writers, excludes runs with proven
+dead owners through the local process check, and publishes the run record.
 Waiting native writers retain their own lane keys. Unrelated lanes can start
 when the host has another place.
-Checks and fix rounds within that run keep its place.
+Active checks and fix rounds within that run keep its place.
+When a writer waits for check capacity or an in-flight review, its run record
+sets `writer_place_released` and admission excludes it from occupancy. The run
+stays active and retains its lane keys. When the wait clears, the run counts
+toward occupancy again.
 Site profiles can put project IDs and independent limits in
 `[project_writer_places]`. The default table is empty. Runs are matched from
 their checkout name or item-key project, and a listed project's writers use
@@ -352,6 +358,9 @@ behavior and forward audit rollback; C6 owns routes. Mandatory ephemeral PG CI
 must pass before merge; C3 storage alone does not close the item.
 # Host readiness consumer contract
 
+See [placement shadow decisions](operations/spawner-placement-shadow.md) for
+resource replay and how normal route shadowing applies the installed registry.
+
 `python3 -m plangraph.spawner.host_ready` checks each overflow host, including
 its configured spawner source and matching `ps-hosts.json` source. Every overflow
 host requires a matching ps entry; an absent entry (including a missing ps config)
@@ -392,3 +401,10 @@ Live acceptance remains a deployment obligation: demonstrate both hosts green,
 merge/CI success and a non-writer-family review seat. Hermetic tests do not claim
 that evidence. Named defect: configured source checkout deleted while remote ps
 continued using its stale configured path; the source probe now detects this.
+
+### Keeper report fixture
+
+The Rust report fixture runs the keeper projection with the Cargo-built placement
+helper and allocates a fresh PostgreSQL schema for each case. It drops the schema
+after the case finishes. It checks class defaults and host overrides using
+synthetic host IDs. The PostgreSQL CI job supplies the disposable database.

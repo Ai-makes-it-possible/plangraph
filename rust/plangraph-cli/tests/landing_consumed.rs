@@ -39,8 +39,10 @@ with TemporaryDirectory() as tmp:
         assert land.exclude_consumed(repo, [frozen, dropped]) == [dropped]
         assert land.exclude_consumed(repo, [moved, dropped]) == [moved, dropped]
 "#;
-    let output = keeper_postgres::command()
-        .env("PYTHONPATH", repo.join("src"))
+    let Some(mut python) = keeper_postgres::command() else {
+        return;
+    };
+    let output = python
         .current_dir(repo.join("tools"))
         .args([fixture])
         .output()

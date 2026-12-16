@@ -3,6 +3,9 @@
 Store snapshot filters (S1): `open=1` / `closed=1`, UTC `since`, item `fields` (always `key`), and `blocks`; nonblank filters add selection/returned counts in `filter`. Activity uses only `since`; aliases and progress stay full; decision text follows selected evidence before field projection. No filters preserves legacy bytes; HTTP wiring is S2. Signed snapshots, serve and pull stay full.
 Builds on docs/SPEC.md (item shape, views) and docs/PROPOSAL.md §3. The keeper uses Python 3.12, psycopg for PostgreSQL, and PyYAML for the importer. Keeper configuration accepts PostgreSQL as the only backend. Package `src/plangraph/keeper/`. Every file ≤ 400 lines, tests first (pytest), no network in tests (fakes), no secrets in code/logs/tests. M2a = per-principal tokens; M2b (later) adds run-bound tokens, signed snapshot, outbox, anchor — leave clean seams, do not build them. System-only `project_state` atomically projects execution ownership and lifecycle state; see [exec ownership](adr-exec-ownership.md) for supersession and stale-run retries.
 
+The Rust integration fixtures for batch definition and events use the
+shared disposable PostgreSQL cluster described in [the test guide](TESTING.md).
+
 ## Modules
 | file | content |
 |---|---|
@@ -46,6 +49,38 @@ priority, source, note, description, host, corrects, state, epoch, claimed_by, d
 `evidence(id PK, key, epoch, kind, ref json, verified, detail, at)` (a train deploy records `pg evidence KEY --kind deploy --ref <JSON>`) ·
 `audit_log(id PK, ts, actor, role, action, key, ok, code, msg)` — **every** attempt incl. refused ones; never locked ·
 `audit_findings(id PK, ts, key, code, msg)`.
+
+### Audit a Git history rewrite
+
+Both administration spellings use the same project alias graph. See the
+[commit-remap commands](keeper-postgres.md#rehearse-a-history-rewrite)
+for the explicit-schema interface.
+
+On Unix, use the Keeper database's `PG_DSN` and set `PG_SCHEMA` to the
+specific Keeper schema. Preview the filter-repo map with a read-only database
+connection, then omit `--dry-run` to import it with an administrator connection.
+If the DSN requires TLS, the importer's plaintext connector refuses the
+connection before sending a PostgreSQL startup packet.
+
+```sh
+plangraph keeper commit-map load --project example --file .git/filter-repo/commit-map --dry-run
+```
+
+The report includes the SHA-256 digest of the exact file, the number of evidence
+rows whose commit names are represented in the map, and sorted lists of
+unmapped and removed object names. Import retains every pair with the source
+digest and leaves the original evidence intact. Re-importing the same map is
+idempotent. Imports refuse ambiguous or cyclic alias graphs.
+
+`plangraph keeper commit-map ancestor --project NAME --repo DIR --ancestor SHA --descendant SHA`
+resolves both full object names through the imported maps before comparing
+them in Git. Its JSON result records the resolved names and whether the
+ancestor is reachable. The Rust train GO collector, finish command and
+keeper-schema reader also read the project map when given `PG_DSN` and `PG_SCHEMA`.
+The collector preserves the literal GO head even when the map identifies a
+historical match. Live train approval and `finish --apply` require the exact
+head that Keeper can verify. The Keeper server's evidence and closure verifiers
+still require migration before a production rewrite can rely on these maps.
 
 Committed snapshot readers use an independent PostgreSQL read-only transaction
 at repeatable-read isolation. Oversight checks inspect the PostgreSQL catalog for
@@ -153,6 +188,14 @@ A store inside its own open write transaction reads uncommitted rows without the
 `show` does not read the whole plan; its cost was the decision clock, rebuilt from every definition event on each committed-read
 view. The clock is now shared by the store and its read views (keyed by its own event stamp).
 The decisions book is cached per document content in origin mode as well (keyed by a hash of the text read once from the origin).
+The keeper uses `plangraph go-statement --document` to index decisions books and fresh enforcement snapshots.
+Unrelated documents can be parsed concurrently. Cached `ready` reads the decisions book. Claim and reconciliation
+previews use the same index for GO-part delivery. Merged close reads GO rows from its
+decision snapshot, including when it checks the document again under the write lock.
+If the GO parser fails, best-effort reads cache the ordinary decision indexes with an
+empty GO index for that document version. A new version or cache eviction lets them try
+again. Enforcement reads the GO index independently and fails closed on parser failure.
+See [Collect GO evidence](landing-train.md#collect-go-evidence) for the input and output format.
 Each `request_timing` log line ends with `principal=<name>` (whitespace in the name becomes `_`).
 
 ## Verbs (Store) — role rules, state machine, errors
@@ -605,9 +648,15 @@ or approval sections in this format and includes the typed facts in the brief.
 If a plangraph lane's How names external code, it must also name the
 plangraph implementation target.
 
-Use `pg define --check --file FILE` or `plangraph keeper define --check --file FILE`
-to validate a create batch before submission. Keeper reports row errors and
-validates the candidate graph in preview mode. [Keeper API contract](contract/keeper-contract-v1-routes.md#post-v1create_items)
+Use `plangraph keeper define --check --file FILE` to validate a create batch
+before submission. Both `keeper --as ROLE define --check` and `pg define --check`
+use the guarded Rust request. Keeper reports row errors and
+validates the candidate graph in preview mode. The Rust client interprets
+file-level parents, item attachments, and an
+optional `--tier` before sending the batch. An item-level `parent: null`
+leaves its existing `under` field or the envelope parent in force. Keep the CLI and the Keeper service
+on the same release. A service that refuses the preview needs a release sync
+before retrying the check. [Keeper API contract](contract/keeper-contract-v1-routes.md#post-v1create_items)
 
 When running `pg define --file slices.json`, each entry must set `slice_parent`
 to the Keeper key of the item being sliced. Use
@@ -899,3 +948,10 @@ seat of a two-seat round appears as a seat outcome. The head appears when its
 round closes or a prepared train verifies a passing seat for every item on the
 part head. A response that reaches its receipt limit reports incomplete coverage.
 `schema_pg.registry_version` parses `MIGRATIONS` via AST (rejecting mutable lists and rebinds including `match` captures), and `pg go-row check` refuses a schema-raising train without `; MIGRATION <version>`.
+
+### Keeper GO parser transport
+
+Keeper invokes the Rust GO parser using an installation path. Set
+`PLANGRAPH_KEEPER_PARSER` to an absolute executable path when the parser is
+installed outside the user's local binary directory. An unavailable parser,
+timeout or unreadable reply fails closed.

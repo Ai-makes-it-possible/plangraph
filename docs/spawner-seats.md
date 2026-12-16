@@ -79,8 +79,17 @@ fails verification before any checkout operation.
 Run `plangraph review inspect-run STATE RUN_ID` with the spawner state directory
 and a completed review run ID. It reads `runs/RUN_ID/record.json` and its saved
 `live.log`, then prints the chosen leg, harness, verdict, and finding lines as JSON.
+GPT reviews carry a `reviewer` field with the observed model ID or `codex` when
+the serving model is unknown. The route leg ID remains available for replay.
 Run the reader against an archived state directory to inspect a historical seat
 without contacting its provider.
+
+`plangraph review` books terminal seats that return no verdict in
+`no_verdict.jsonl` under the review state directory. Two distinct runs with the
+same normalized cause within 30 minutes form an incident. `alerts.jsonl` holds
+the current incidents, and one booking can announce several new incidents.
+`alert_announcements.jsonl` retains the announced seat pairs when late bookings
+move the incident boundaries or temporarily remove an incident.
 
 The reader handles rendered Claude, AGY, OpenCode, and Codex session output.
 Broken AGY progress frames can be skipped. The final result must still parse.
@@ -164,6 +173,11 @@ for both commands.
 
 The producer checks and atomically stores the original report bytes under the
 Git common directory at `plangraph-state/fast-checks/<head>.full.json`.
+It saves the admitted host, run, job, repository and delivered digest beside
+the site registry in `full-host-suite-deliveries/`. Keep that registry and its
+delivery directory outside the candidate checkout and its Git directory.
+The automated landing and oversight checks revalidate the report against
+this delivery and the current registry.
 The report has `kind: "full"`, `version: 1`, `source: "registered_host"`,
 `head`, `tree`, `host`, `run_id`, `job_id`, `exit`, `finished_at`,
 optional `expires_at`, `required_suites`, and `suites`. Times are Unix seconds.
@@ -177,3 +191,18 @@ registered non-inventory host carrying the admitted repository.
 
 Require this verified host evidence at the integration head before offering it
 for landing. Lane fast-check receipts and hosted CI reports cannot satisfy it.
+`plangraph land-train drive` checks the locally published report before handing a
+green train off for landing. The coordinator records the build host's report for
+each new integration head, including a head produced by a remerge. Oversight reads
+the same published report and raises a finding after the candidate's evidence deadline
+if the report is missing, expired, invalid, or bound to a different tree.
+
+## Consecutive silent reviews
+
+Automatic Rust review routing omits a leg after three consecutive terminal
+reviews without a verdict. It counts each durable local run ID once and resets the streak on a completed
+review. The three outcomes must occur within 24 hours of one another, and
+suppression lasts 24 hours from the latest silent outcome.
+An omitted leg has a `no_verdict_leg` entry in `skipped`, with its expiry.
+If every leg in the plan is silent, routing keeps the ordered plan available
+as a fallback.

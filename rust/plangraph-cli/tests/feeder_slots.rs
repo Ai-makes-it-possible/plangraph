@@ -111,8 +111,81 @@ fn a_tick_without_time_for_another_slot_stops_and_keeps_its_start() {
     host.time_left_after = Some(1);
     let row = drive(&ready(items), &mut host, "dell", 1, false);
     assert_eq!(keys(&row, "started"), ["plangraph:AAA-1"]);
-    assert_eq!(row["stopped"], "tick_deadline");
+    assert_eq!(row["stopped"], "tick_budget");
     assert_eq!(registry.lock().unwrap().epochs.len(), 1);
+}
+
+/// Losing the only connector forces a fresh selection before any launch.
+#[test]
+fn a_dropped_connector_reselects_the_batch_and_never_launches_a_disconnected_pair() {
+    let items = vec![
+        item("ALPHA-1", 9, &["src/a.rs"]),
+        item("BETA-1", 8, &["src/b.rs"]),
+        item("CONNECTOR-1", 7, &["src/a.rs", "src/b.rs", "src/extra.rs"]),
+    ];
+    let registry: Arc<Mutex<Registry>> = Arc::default();
+    let other = "plangraph:OTHER";
+    registry
+        .lock()
+        .unwrap()
+        .claimed
+        .insert(other.into(), vec!["src/extra.rs".into()]);
+    let mut host = Host::new(&registry, &items);
+    let p = policy(3);
+    let mut f = facts("dell");
+    f.free_ram_bytes = p.ram_per_run_bytes;
+    let row = tick(
+        &ready(items),
+        &[],
+        &f,
+        &p,
+        "rules",
+        "/repo",
+        "/reviews",
+        false,
+        &mut host,
+    );
+    assert_eq!(row["decision"], "spawned", "{row}");
+    assert_eq!(row["slots"], 1);
+    let state = registry.lock().unwrap();
+    assert_eq!(state.started, [["plangraph:ALPHA-1"]]);
+    assert_eq!(state.claimed.len(), 2);
+    assert!(state.claimed.contains_key("plangraph:ALPHA-1"));
+    assert!(state.claimed.contains_key(other));
+    assert!(state.released.contains(&"plangraph:CONNECTOR-1".into()));
+}
+
+/// A tick that reaches its cutoff before its first attempt never claims.
+#[test]
+fn no_attempt_begins_after_the_deadline() {
+    let items = vec![item("AAA-1", 9, &["src/a.rs"])];
+    let registry: Arc<Mutex<Registry>> = Arc::default();
+    let mut host = Host::new(&registry, &items);
+    host.time_left_after = Some(0);
+    let row = drive(&ready(items), &mut host, "dell", 1, false);
+    assert_eq!(row["reason"], "tick_budget", "{row}");
+    assert!(registry.lock().unwrap().epochs.is_empty());
+}
+
+/// A release refusal leaves the original claim attached to its Keeper lease.
+#[test]
+fn a_failed_release_leaves_the_claim_to_its_lease_and_says_so() {
+    let items = vec![item("AAA-1", 9, &["src/a.rs"])];
+    let registry: Arc<Mutex<Registry>> = Arc::default();
+    let mut host = Host::new(&registry, &items);
+    host.fail_start = true;
+    host.fail_release = true;
+    let row = drive(&ready(items), &mut host, "dell", 1, false);
+    assert_eq!(row["decision"], "refused");
+    assert_eq!(
+        row["skipped"][0]["reason"],
+        "release failed: release denied; claim left to keeper lease"
+    );
+    assert!(registry
+        .lock()
+        .unwrap()
+        .claimed
+        .contains_key("plangraph:AAA-1"));
 }
 
 #[test]

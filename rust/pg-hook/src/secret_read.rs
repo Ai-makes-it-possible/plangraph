@@ -12,14 +12,15 @@
 //! file itself.
 #[path = "secret_read_paths.rs"]
 mod paths;
-#[path = "secret_read_words.rs"]
-mod words;
 
 use paths::Context;
+use pg_hook::{
+    shell_argv::{shell_scripts, verb_index},
+    shell_words::{base, simple_commands},
+};
 use serde_json::Value;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use words::{base, is_assignment, simple_commands};
 
 /// Verbs that print the content of their file arguments.
 const PRINT_VERBS: &[&str] = &[
@@ -45,11 +46,6 @@ const QUIET_VERBS: &[&str] = &[
     ":",
     "chmod",
     "chown",
-];
-/// Verbs that run their arguments as a command.
-const WRAPPERS: &[&str] = &[
-    "sudo", "env", "command", "builtin", "exec", "time", "nice", "nohup", "timeout", "xargs",
-    "stdbuf", "setsid", "ionice",
 ];
 const MAX_DEPTH: usize = 3;
 /// An option taking a value consumes the rest of its cluster or the next word.
@@ -136,147 +132,6 @@ fn grep_is_quiet(verb: &str, args: &[String]) -> bool {
         }
     }
     quiet
-}
-
-/// Short options of a wrapper that take the next word as their value (`sudo -u root`).
-fn wrapper_short_value(wrapper: &str, flag: char) -> bool {
-    match wrapper {
-        "sudo" => "ughpCDRTUrt".contains(flag),
-        "env" => "uCS".contains(flag),
-        "xargs" => "IJnPLsEdal".contains(flag),
-        "timeout" => "sk".contains(flag),
-        "nice" => flag == 'n',
-        "ionice" => "cnp".contains(flag),
-        "stdbuf" => "ioe".contains(flag),
-        "time" => "fo".contains(flag),
-        "exec" => flag == 'a',
-        _ => false,
-    }
-}
-
-/// Long options of a wrapper that take the next word as their value when written without `=`.
-fn wrapper_long_value(wrapper: &str, name: &str) -> bool {
-    matches!(
-        (wrapper, name),
-        (
-            "sudo",
-            "--user" | "--group" | "--host" | "--prompt" | "--chdir" | "--role" | "--type"
-        ) | ("env", "--unset" | "--chdir" | "--split-string")
-            | (
-                "xargs",
-                "--max-args"
-                    | "--max-procs"
-                    | "--max-lines"
-                    | "--delimiter"
-                    | "--arg-file"
-                    | "--max-chars"
-                    | "--eof"
-            )
-            | ("timeout", "--signal" | "--kill-after")
-            | ("nice", "--adjustment")
-            | ("time", "--format" | "--output")
-    )
-}
-
-/// The index of the word after a wrapper's options, their values, assignments and, for
-/// `timeout`, its duration.
-fn skip_wrapper_options(words: &[String], mut at: usize, wrapper: &str) -> usize {
-    while let Some(word) = words.get(at) {
-        if let Some(long) = word.strip_prefix("--").filter(|l| !l.is_empty()) {
-            at += 1;
-            let name = format!("--{}", long.split('=').next().unwrap_or_default());
-            if !long.contains('=') && wrapper_long_value(wrapper, &name) {
-                at += 1;
-            }
-        } else if word.len() > 1 && word.starts_with('-') {
-            at += 1;
-            // The cluster's last flag takes the next word unless its value is attached.
-            let mut cluster = word[1..].chars();
-            while let Some(flag) = cluster.next() {
-                if wrapper_short_value(wrapper, flag) {
-                    if cluster.as_str().is_empty() {
-                        at += 1;
-                    }
-                    break;
-                }
-            }
-        } else if is_assignment(word)
-            || (wrapper != "timeout" && word.chars().all(|c| c.is_ascii_digit()))
-        {
-            at += 1;
-        } else {
-            break;
-        }
-    }
-    if wrapper == "timeout" && words.get(at).is_some() {
-        at += 1;
-    }
-    at
-}
-
-/// Words that start a command without being it.
-const RESERVED: &[&str] = &["if", "then", "do", "elif", "else", "while", "until", "!"];
-
-/// The index of the verb: past assignments, redirections with their targets, reserved words and
-/// wrappers with their options. A bare digits word is the descriptor of `2>&1`, whose operator
-/// the splitter drops.
-fn verb_index(words: &[String]) -> (usize, bool) {
-    let mut at = 0;
-    let mut local_command = true;
-    while let Some(word) = words.get(at) {
-        if is_assignment(word)
-            || RESERVED.contains(&word.as_str())
-            || word.chars().all(|c| c.is_ascii_digit())
-        {
-            at += 1;
-        } else if word == ">" || word == "<" {
-            at += 2;
-        } else if let Some(wrapper) = Some(base(word)).filter(|w| WRAPPERS.contains(w)) {
-            local_command &= matches!(wrapper, "command" | "builtin");
-            at = skip_wrapper_options(words, at + 1, wrapper);
-        } else {
-            break;
-        }
-    }
-    (at.min(words.len()), local_command)
-}
-
-/// Candidate scripts of a shell's arguments, read as a shell reads them: a `c` anywhere in a
-/// short-option cluster marks command mode, `-o`/`-O` and `--rcfile`/`--init-file` take the next
-/// word, `-` or `--` end the options, and the script is the first operand. The word right after
-/// the cluster with `c` is tried too, as dash-style shells take it (`sh -c -- 'cmd'`).
-fn shell_scripts(args: &[String]) -> Vec<&str> {
-    let (mut out, mut command_mode, mut at) = (Vec::new(), false, 0);
-    while let Some(arg) = args.get(at) {
-        if arg == "-" || arg == "--" {
-            at += 1;
-            break;
-        }
-        if arg.starts_with("--") {
-            at += if matches!(arg.as_str(), "--rcfile" | "--init-file") {
-                2
-            } else {
-                1
-            };
-        } else if arg.starts_with(['-', '+']) {
-            let mut next = at + 1;
-            for flag in arg[1..].chars() {
-                if flag == 'c' {
-                    command_mode = true;
-                    out.extend(args.get(next).map(String::as_str));
-                } else if matches!(flag, 'o' | 'O') {
-                    next += 1;
-                }
-            }
-            at = next;
-        } else {
-            break;
-        }
-    }
-    if command_mode {
-        out.extend(args.get(at).map(String::as_str));
-    }
-    out
 }
 
 fn refusal(verb: &str, file: &Path, ctx: &Context) -> String {

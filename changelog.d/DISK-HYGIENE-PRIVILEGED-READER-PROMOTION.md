@@ -1,0 +1,1 @@
+- Bind privileged process reader promotion to the verified disk hygiene release and check its inventory protocol before replacing the installed reader.

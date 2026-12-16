@@ -1,0 +1,1 @@
+- Let the native Codex writer receive the public-memory brief and record its submission result after a successful turn, using the same commands as other writer legs.

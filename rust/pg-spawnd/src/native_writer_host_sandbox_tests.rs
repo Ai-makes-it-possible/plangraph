@@ -165,11 +165,13 @@ fn writer_command_is_workspace_write_and_never_danger_full_access() {
                     && same_path(Path::new(&pair[1])) == same_path(&worktree)),
             "{line}"
         );
-        assert!(
-            global.windows(2).any(|pair| pair[0] == "--add-dir"
-                && same_path(Path::new(&pair[1])) == same_path(Path::new(&git_dir))),
-            "{line}"
-        );
+        for root in [repo.join(".git"), PathBuf::from(&git_dir)] {
+            assert!(
+                global.windows(2).any(|pair| pair[0] == "--add-dir"
+                    && same_path(Path::new(&pair[1])) == same_path(&root)),
+                "missing explicit Codex grant for {root:?}: {line}"
+            );
+        }
     }
 }
 

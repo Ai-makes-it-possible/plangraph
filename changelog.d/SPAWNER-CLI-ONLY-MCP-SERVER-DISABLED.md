@@ -1,0 +1,1 @@
+- Start project spawner runs through the checkout CLI and remove the spawner MCP registration.

@@ -54,7 +54,7 @@ fn reproduces_sandbox_start_and_git_read_only_failures() {
             assert!(refusal.starts_with("sandbox_unavailable: injected failure"));
             assert!(!runner.calls.contains(&Probe::Commit));
         } else {
-            assert_eq!(report.errors, ["scratch worktree commit failed"]);
+            assert_eq!(report.errors, ["scratch checkout commit failed"]);
             assert!(report.sandbox_status.sandbox_ok);
         }
     }
@@ -246,6 +246,7 @@ fn writer_placement_requires_workspace_write_readiness() {
         sandbox: "workspace-write".into(),
         checked_at: 100,
         errors: vec![],
+        profile_drift: vec![],
         sandbox_status: pg_worker_core::host_readiness::SandboxStatus::from_probe(Ok(())),
     };
     assert_eq!(record.refusal("worker", WRITER_SANDBOX, 100), None);
@@ -276,6 +277,7 @@ set -eu
 [ "$6" = -c ]
 case "$7" in
     sandbox_workspace_write.writable_roots=*'/repository/.git"'*'/repository/.git/worktrees/worktree"'*) ;;
+    sandbox_workspace_write.writable_roots=*'/clone/.git"'*) [ "${PWD##*/}" = clone ] ;;
     *) exit 2 ;;
 esac
 shift 7
@@ -316,6 +318,7 @@ fn failed_bwrap_probe_is_persisted_and_refuses_placement() {
         sandbox: WRITER_SANDBOX.into(),
         checked_at: 100,
         errors: report.errors,
+        profile_drift: vec![],
         sandbox_status: report.sandbox_status,
     }
     .save(tmp.path())
@@ -330,4 +333,105 @@ fn failed_bwrap_probe_is_persisted_and_refuses_placement() {
     let reason = refusal(&candidate, &Policy::default(), 100).unwrap();
     assert!(reason.starts_with("sandbox_unavailable: bwrap: setting up uid map: Permission denied"));
     assert!(reason.contains("AppArmor"));
+}
+
+#[test]
+#[cfg(unix)]
+fn readiness_reports_a_missing_profile_drive() {
+    let fixture = tempfile::tempdir().unwrap();
+    let missing = fixture.path().join("missing-drive");
+    let profile = fixture.path().join("profile.toml");
+    std::fs::write(&profile, format!(
+        "host = \"fixture-worker\"\n[[drives]]\npath = {:?}\nroles = [\"tmp\"]\norder = 1\nmin_free_gb = 1\n",
+        missing.to_str().unwrap(),
+    )).unwrap();
+    let host = "fixture-worker";
+    let registry = fixture.path().join("hosts.json");
+    let state = fixture.path().join("state");
+    let config = serde_json::json!({
+        "version": 1, "self": host,
+        "hosts": [{
+            "id": host, "class": "worker", "aliases": [], "transport": "local",
+            "os": "linux", "state_dir": state, "caps": {"max_runs": 1, "max_writers": 1,
+                "max_seats": 1, "max_sessions": 1, "mem_floor_mb": 1},
+            "warmup": {"warmup_s": 1, "ramp_mb": {}}, "session_mb": 1, "roles": [], "repos": {}
+        }]
+    });
+    std::fs::write(&registry, config.to_string()).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_pg-host-readiness"))
+        .args(["--json", "--profile"])
+        .arg(&profile)
+        .arg("--registry")
+        .arg(registry)
+        .arg("--state")
+        .arg(&state)
+        .arg("--project")
+        .arg(fixture.path())
+        .arg("--codex")
+        .arg(fixture.path().join("fixture-no-codex"))
+        .env("CODEX_HOME", fixture.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        report["profile_drift"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|error| {
+                error.as_str().is_some_and(|error| {
+                    error.contains("drive missing") && error.contains("missing-drive")
+                })
+            }),
+        "{report}"
+    );
+    let persisted: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(
+            state
+                .join("package-readiness")
+                .join(host)
+                .join("workspace-write.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(persisted["profile_drift"], report["profile_drift"]);
+}
+#[path = "host_readiness/packed_clone.rs"]
+mod packed_clone;
+
+/// An unavailable configured worktree mount must be visible in machine-readable readiness.
+#[test]
+fn readiness_reports_worktree_admission_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing-mount");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_pg-host-readiness"))
+        .args(["--json", "--project"])
+        .arg(dir.path())
+        .env("CODEX_HOME", dir.path())
+        .env_remove("PLANGRAPH_BUILD_MOUNTS")
+        .env_remove("PLANGRAPH_BUILD_DRIVE_POLICY")
+        .env("PLANGRAPH_WORKTREE_MOUNTS", &missing)
+        .env_remove("PLANGRAPH_WORKTREE_DRIVE_POLICY")
+        .env_remove("PLANGRAPH_WORKTREE_MOUNT_SELECTION")
+        .env_remove("PLANGRAPH_DISK_MIN_FREE_PERCENT")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["ok"], false);
+    let errors = report["errors"].as_array().unwrap();
+    assert!(
+        errors.iter().any(|error| {
+            error.as_str().is_some_and(|message| {
+                message.contains("disk_low: no work mount") && message.contains("missing-mount")
+            })
+        }),
+        "{report}"
+    );
 }

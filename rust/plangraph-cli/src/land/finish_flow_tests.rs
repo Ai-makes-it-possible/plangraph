@@ -101,6 +101,8 @@ struct Fake {
     close_fails: bool,
     /// Raised keeper Postgres schema version returned by `train_migration_rise`.
     migration: Option<u32>,
+    #[cfg(unix)]
+    rewrite: Vec<(String, String)>,
 }
 
 impl Fake {
@@ -123,6 +125,8 @@ impl Fake {
             done: Vec::new(),
             close_fails: false,
             migration: None,
+            #[cfg(unix)]
+            rewrite: Vec::new(),
         }
     }
     fn called(&self, words: &[&str]) -> bool {
@@ -133,6 +137,13 @@ impl Fake {
 }
 
 impl Host for Fake {
+    /// Simulate the map stored for this project without connecting to Keeper.
+    #[cfg(unix)]
+    fn commit_aliases(&self, project: &str) -> Result<Aliases, String> {
+        assert_eq!(project, "plangraph");
+        Aliases::from_pairs(self.rewrite.iter().map(|(old, new)| (old, new)))
+    }
+
     fn run(&mut self, command: Command) -> Result<String, String> {
         let mut call = vec![command.get_program().to_string_lossy().into_owned()];
         call.extend(command.get_args().map(|a| a.to_string_lossy().into_owned()));

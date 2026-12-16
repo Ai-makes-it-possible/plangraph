@@ -78,6 +78,133 @@ fn scheduled_run_reaper_keeps_protected_projects_and_removes_eligible_siblings()
     }
 }
 
+/// A published lane and an unpublished local branch receive different cleanup decisions.
+#[test]
+fn scheduled_run_reaper_requires_an_origin_ref_and_logs_published_removal() {
+    let (tmp, repo, _) = fixture();
+    let state = tmp.path().join("state");
+    let published = run_checkout(&repo, &state, "run-published");
+    let unpublished = run_checkout(&repo, &state, "run-unpublished");
+    for (tree, reference, message) in [
+        (&published, "refs/remotes/origin/lane/finished", "published"),
+        (&unpublished, "refs/heads/unpublished", "unpublished"),
+    ] {
+        git(tree, &["commit", "--allow-empty", "-qm", message]);
+        git(tree, &["update-ref", reference, "HEAD"]);
+        age_checkout(tree);
+    }
+    git(
+        &repo,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/heads/unpublished",
+        ],
+    );
+    let pins = tmp.path().join("pins.json");
+    fs::write(&pins, "[]").unwrap();
+    let journal = state.join("cleanup.ndjson");
+    for apply in [false, true] {
+        let report = pg_worker_core::disk_hygiene::sweep_finished_runs(
+            &state,
+            &pins,
+            SystemTime::now(),
+            std::time::Instant::now() + Duration::from_secs(20),
+            apply,
+            |_| Ok(Default::default()),
+        )
+        .unwrap();
+        assert_eq!(report.actions.len(), 1, "{report:?}");
+        assert!(report.actions[0].contains("run-published"), "{report:?}");
+        assert!(report
+            .skipped
+            .iter()
+            .any(|line| line.contains("run-unpublished")));
+        assert!(unpublished.is_dir());
+        assert_eq!(published.is_dir(), !apply);
+        assert_eq!(journal.is_file(), apply);
+    }
+    let contents = fs::read_to_string(journal).unwrap();
+    let rows: Vec<serde_json::Value> = contents
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for (row, event) in rows.iter().zip(["removal-started", "removed"]) {
+        assert_eq!(row["event"], event);
+        assert_eq!(row["path"].as_str(), published.to_str());
+        assert_eq!(row["repo"].as_str(), repo.to_str());
+        assert_eq!(row["rule"], "finished-run-worktree");
+        assert!(row.get("time").is_some());
+    }
+}
+
+/// The final probe must keep a checkout whose HEAD changed after publication was checked.
+#[test]
+fn scheduled_run_reaper_keeps_a_head_changed_during_process_inventory() {
+    let (tmp, repo, _) = fixture();
+    let state = tmp.path().join("state");
+    let tree = run_checkout(&repo, &state, "run-changed");
+    let pins = tmp.path().join("pins.json");
+    fs::write(&pins, "[]").unwrap();
+    let report = pg_worker_core::disk_hygiene::sweep_finished_runs(
+        &state,
+        &pins,
+        SystemTime::now(),
+        std::time::Instant::now() + Duration::from_secs(20),
+        true,
+        |_| {
+            git(
+                &tree,
+                &["commit", "--allow-empty", "-qm", "new local commit"],
+            );
+            Ok(Default::default())
+        },
+    )
+    .unwrap();
+    assert!(tree.is_dir(), "{report:?}");
+    assert!(report.actions.is_empty(), "{report:?}");
+    assert!(
+        report
+            .skipped
+            .iter()
+            .any(|line| line.contains("HEAD changed")),
+        "{report:?}"
+    );
+}
+
+/// Keep a checkout if its only publication evidence disappears during the final inventory.
+#[test]
+fn scheduled_run_reaper_keeps_a_head_when_its_origin_ref_disappears() {
+    let (tmp, repo, _) = fixture();
+    let state = tmp.path().join("state");
+    let tree = run_checkout(&repo, &state, "run-ref-removed");
+    let pins = tmp.path().join("pins.json");
+    fs::write(&pins, "[]").unwrap();
+    let report = pg_worker_core::disk_hygiene::sweep_finished_runs(
+        &state,
+        &pins,
+        SystemTime::now(),
+        std::time::Instant::now() + Duration::from_secs(20),
+        true,
+        |_| {
+            git(&repo, &["update-ref", "-d", "refs/remotes/origin/main"]);
+            Ok(Default::default())
+        },
+    )
+    .unwrap();
+    assert!(tree.is_dir(), "{report:?}");
+    assert!(report.actions.is_empty(), "{report:?}");
+    assert!(!state.join("cleanup.ndjson").exists(), "{report:?}");
+    assert!(
+        report
+            .skipped
+            .iter()
+            .any(|line| line.contains("HEAD has no origin tracking ref")),
+        "{report:?}"
+    );
+}
+
 /// Register an aged, clean terminal worktree with a contained detached head.
 fn run_checkout(repo: &Path, state: &Path, id: &str) -> std::path::PathBuf {
     let run = state.join("runs").join(id);
@@ -100,11 +227,94 @@ fn run_checkout(repo: &Path, state: &Path, id: &str) -> std::path::PathBuf {
             .unwrap(),
     )
     .unwrap();
-    for path in [&tree, &tree.join(".git"), &tree.join(".gitignore")] {
+    age_checkout(&tree);
+    tree
+}
+
+/// Backdate the terminal checkout and its contents past the retention window.
+fn age_checkout(tree: &Path) {
+    for path in [tree, &tree.join(".git"), &tree.join(".gitignore")] {
         fs::File::open(path)
             .unwrap()
             .set_modified(SystemTime::now() - Duration::from_secs(4 * 86_400))
             .unwrap();
     }
-    tree
+}
+
+/// A terminal record can own a managed checkout on a different filesystem from the record.
+#[test]
+fn scheduled_run_reaper_removes_a_managed_checkout_and_counts_its_device() {
+    use std::os::unix::fs::MetadataExt;
+
+    let (tmp, repo, _) = fixture();
+    let state = tmp.path().join("state");
+    let old = run_checkout(&repo, &state, "run-managed");
+    let root = tmp.path().join("managed");
+    let tree = root.join("fixture/runs/run-managed");
+    fs::create_dir_all(tree.parent().unwrap()).unwrap();
+    git(
+        &repo,
+        &[
+            "worktree",
+            "move",
+            old.to_str().unwrap(),
+            tree.to_str().unwrap(),
+        ],
+    );
+    age_checkout(&tree);
+    let record = serde_json::json!({"status":"completed","repo":repo,"cwd":tree});
+    fs::write(
+        state.join("runs/run-managed/record.json"),
+        record.to_string(),
+    )
+    .unwrap();
+    let pins = tmp.path().join("pins.json");
+    fs::write(&pins, "[]").unwrap();
+    let device = tree.metadata().unwrap().dev();
+    let (report, freed) = pg_worker_core::disk_hygiene::sweep_finished_runs_in(
+        &state,
+        &pins,
+        SystemTime::now(),
+        std::time::Instant::now() + Duration::from_secs(120),
+        true,
+        |_| Ok(Default::default()),
+        &[root],
+    )
+    .unwrap();
+    assert_eq!(report.actions.len(), 1, "{report:?}");
+    assert!(!tree.exists());
+    assert_eq!(freed[&device], report.freed_bytes);
+    let log = fs::read_to_string(state.join("cleanup.ndjson")).unwrap();
+    assert!(log.contains("finished-run-worktree"));
+}
+
+#[test]
+fn scheduled_run_reaper_preserves_a_checkout_with_corrupt_restore_objects() {
+    let (tmp, repo, _) = fixture();
+    let state = tmp.path().join("state");
+    let tree = run_checkout(&repo, &state, "run-corrupt");
+    let pins = tmp.path().join("pins.json");
+    fs::write(&pins, "[]").unwrap();
+    let oid = pg_worker_core::git::git(&repo, &["rev-parse", "HEAD:.gitignore"]).unwrap();
+    let object = repo.join(".git/objects").join(&oid[..2]).join(&oid[2..]);
+    fs::remove_file(&object).unwrap();
+    fs::write(object, "invalid object bytes").unwrap();
+    let report = pg_worker_core::disk_hygiene::sweep_finished_runs(
+        &state,
+        &pins,
+        SystemTime::now(),
+        std::time::Instant::now() + Duration::from_secs(120),
+        true,
+        |_| Ok(Default::default()),
+    )
+    .unwrap();
+    assert!(tree.is_dir(), "{report:?}");
+    assert!(report.actions.is_empty(), "{report:?}");
+    assert!(
+        report
+            .skipped
+            .iter()
+            .any(|line| line.contains("restore integrity")),
+        "{report:?}"
+    );
 }

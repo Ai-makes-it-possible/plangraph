@@ -1,6 +1,8 @@
 //! The reaper against the real host: a per-session activity file and turn-end marker, a real
 //! process, a real `kill`. Own test binary: it forks.
 
+#![cfg(target_os = "linux")]
+
 #[path = "../../test_support/python.rs"]
 mod test_python;
 

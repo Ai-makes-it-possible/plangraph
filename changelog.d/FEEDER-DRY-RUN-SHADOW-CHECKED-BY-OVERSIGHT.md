@@ -1,0 +1,1 @@
+- Run the shipped feeder unit in shadow mode, compare its decisions with recent writer placements in oversight, and support a Windows task sample for WSL memory admission. Deploy the feeder unit and binary, configure the Windows sampling task on WSL writer hosts, and verify the oversight comparison on each feeder host.

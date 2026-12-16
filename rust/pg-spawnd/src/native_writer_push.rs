@@ -12,12 +12,41 @@ pub(super) fn cargo_refusal(failure: &str) -> bool {
 
 /// Require a genuine ACCEPT for this head or a bounded check-fix descendant.
 fn accepted_review(record: &Value, head: &str) -> bool {
+    if let Some(deferred_head) = super::review_record::deferred_head(record) {
+        return deferred_head == head
+            && record["writer_checks_only"]["head"] == head
+            && record["fast_checks"]["head"] == head
+            && record["fast_checks"]["status"] == "passed";
+    }
     let review = &record["review"];
+    if record["review_status"] == super::REVIEW_DEFERRED {
+        return review["verdict"] == "ACCEPT"
+            && review["head"] == head
+            && legacy_head_acceptance(record, head);
+    }
     review["verdict"] == "ACCEPT"
         && review["head"].is_string()
         && (review["head"] == head
             || (record["accepted_check_fix"]["head"] == head
                 && record["accepted_check_fix"]["reviewed_head"] == review["head"]))
+}
+
+/// A legacy deferred marker without a head can be superseded by a saved seat acceptance.
+fn legacy_head_acceptance(record: &Value, head: &str) -> bool {
+    record["reviews"]
+        .as_array()
+        .and_then(|reviews| reviews.last())
+        .is_some_and(|row| {
+            let acceptance = &row["head_acceptance"];
+            row["head"] == head
+                && row["verdict"] == "ACCEPT"
+                && acceptance["head"] == head
+                && acceptance["fast_checks"]["head"] == head
+                && acceptance["fast_checks"]["status"] == "passed"
+                && acceptance["seat_runs"]
+                    .as_array()
+                    .is_some_and(|seats| !seats.is_empty())
+        })
 }
 
 /// Publish the already accepted head and record the outcome of the push stage.
@@ -26,10 +55,16 @@ pub(super) fn accepted(
     record: &mut Value,
     head: &str,
 ) -> Result<(), String> {
+    super::timing::require_committed_worktree(driver).map_err(|(_, reason)| reason)?;
     if !accepted_review(record, head) || !driver.stamped(head) {
         return Err(format!(
             "push requires ACCEPT and the green stamp for {head}"
         ));
+    }
+    if record["review_status"] == super::REVIEW_DEFERRED
+        && super::review_record::deferred_head(record).is_none()
+    {
+        super::review_record::clear_deferred_route(record);
     }
     let started = stage::now();
     let pushed = driver.push(head);
@@ -72,6 +107,9 @@ pub(super) fn retry(
         if let Err(failure) = accepted(driver, record, &head) {
             push_failure(record, &head, &failure);
             return Err((7, format!("push deferred on {head}: {failure}")));
+        }
+        if record["writer_checks_only"]["head"] == head {
+            return Err(super::review_record::unseated_exit(record));
         }
         Ok(0)
     })())

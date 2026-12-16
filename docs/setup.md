@@ -55,3 +55,28 @@ Run `cargo test -p plangraph-cli` and
 Linux and Windows CI run the portable setup contract. The suite drives setup and
 environment checks through the installed binary's entry point in a temporary home.
 Unix also checks filesystem permissions and symlink refusal.
+
+## Temporal pilot preparation
+
+Build the Linux command with `cargo build --locked -p pg-worker-core --bin pg-pilot-preflight`
+from `rust/` and put the binary on the pilot host's PATH. The
+[pilot runbook](plan/rtp1-live-run.md#pilot-step-a) lists the required settings and commands.
+
+Setup reports `REFUSE setup-repo publishing the allowlist requires hard links` when the filesystem cannot publish the allowlist.
+The destination parent must also support nonblocking directory locks.
+
+
+## Keeper oversight timer
+
+On Linux, `plangraph setup apply --component plangraph-oversight-check` installs
+the user service and timer, enables the timer, and starts the service to verify
+the installed release. Every half hour the user service starts
+`pg-oversight.service` and waits for it to finish. The Keeper check then runs
+from the main checkout with `~/.local/share/plangraph/keeper.json` and publishes
+the digest in `~/.local/share/plangraph/oversight`. The independent
+`pg-oversight.timer` checks whether that timer is enabled and whether the
+service succeeded. The watcher delivers urgent findings to
+`routing` and `attended-impl` through the fleet inbox.
+
+The `pg define --check` compatibility entry uses the absolute native binary
+from `PLANGRAPH_KEEPER_PARSER` or the local installation, with a 30-second deadline.

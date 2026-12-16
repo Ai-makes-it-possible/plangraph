@@ -79,12 +79,26 @@ impl<R: CommandRunner> ShellSteps<R> {
         let prune = argv(&["git", "worktree", "prune"]);
         self.runner.run(&repo, &prune)?;
         let add = argv(&["git", "worktree", "add", "-b", &branch, &dir, base]);
-        if let Err(err) = self.runner.run(&repo, &add) {
+        let create = pg_worker_core::work_copies::create(
+            &repo,
+            &self.config.worktree_dir,
+            pg_worker_core::work_copies::Owner {
+                kind: pg_worker_core::work_disks::CheckoutKind::Runs,
+                run_id: None,
+                item_keys: &[],
+            },
+            || self.runner.run(&repo, &add).map_err(std::io::Error::other),
+        );
+        if let Err(err) = create {
             // Cleanup is best effort; the add error is the one to report.
-            let _ = self.runner.run(
-                &repo,
-                &argv(&["git", "worktree", "remove", "--force", &dir]),
-            );
+            let _ = pg_worker_core::work_copies::remove(&self.config.worktree_dir, || {
+                self.runner
+                    .run(
+                        &repo,
+                        &argv(&["git", "worktree", "remove", "--force", &dir]),
+                    )
+                    .map_err(std::io::Error::other)
+            });
             let _ = self.runner.run(&repo, &prune);
             let at = self.runner.run(
                 &repo,
@@ -95,7 +109,7 @@ impl<R: CommandRunner> ShellSteps<R> {
                     .runner
                     .run(&repo, &argv(&["git", "branch", "-D", &branch]));
             }
-            return Err(err);
+            return Err(err.to_string());
         }
         Ok(Worktree { worktree: dir })
     }
@@ -171,6 +185,7 @@ impl<R: CommandRunner> ShellSteps<R> {
         let pr = draft_pr(
             &branch,
             None,
+            Some("land-part"),
             &self.config.pr_title,
             &self.config.pr_body,
             |args| self.runner.run(&dir, args),
@@ -179,10 +194,11 @@ impl<R: CommandRunner> ShellSteps<R> {
     }
 }
 
-/// Find the existing lane PR or create a draft for human review.
+/// Find the existing lane PR or open a draft with its optional publication label.
 pub fn draft_pr(
     branch: &str,
     base: Option<&str>,
+    label: Option<&str>,
     title: &str,
     body: &str,
     mut run: impl FnMut(&[String]) -> Result<String, String>,
@@ -198,6 +214,9 @@ pub fn draft_pr(
             ]);
             if let Some(base) = base {
                 create.extend(argv(&["--base", base]));
+            }
+            if let Some(label) = label {
+                create.extend(argv(&["--label", label]));
             }
             run(&create)?;
             run(&view)?

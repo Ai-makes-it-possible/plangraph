@@ -339,8 +339,11 @@ fn run_step_with_state(
         );
     }
     if tests && status.success() && !observed.positive {
-        eprintln!("fast-checks: Cargo test step reported no passing tests");
-        return Ok(zero_test_status());
+        eprintln!(
+            "fast-checks: Cargo test reported no passing tests for {:?}",
+            command.get_args()
+        );
+        return Ok(red::zero_test_status());
     }
     Ok(status)
 }
@@ -470,18 +473,6 @@ fn zero_exit_status() -> std::process::ExitStatus {
 fn zero_exit_status() -> std::process::ExitStatus {
     use std::os::windows::process::ExitStatusExt;
     std::process::ExitStatus::from_raw(0)
-}
-
-#[cfg(unix)]
-fn zero_test_status() -> std::process::ExitStatus {
-    use std::os::unix::process::ExitStatusExt;
-    std::process::ExitStatus::from_raw(1 << 8)
-}
-
-#[cfg(windows)]
-fn zero_test_status() -> std::process::ExitStatus {
-    use std::os::windows::process::ExitStatusExt;
-    std::process::ExitStatus::from_raw(1)
 }
 
 /// Stream Cargo diagnostics and collect lock waits and failed target hints.

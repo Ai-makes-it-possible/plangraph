@@ -42,6 +42,7 @@ pub(super) fn monitor(
         spec = next;
     }
 }
+/// Launch and monitor one attempt, returning any replacement selected at exit.
 fn attempt(
     rt: Arc<Runtime>,
     mut spec: RunSpec,
@@ -92,6 +93,16 @@ fn attempt(
         }
         if cancelled() {
             return (1, true, StopOutcome::Empty);
+        }
+        spec.env.retain(|(key, _)| {
+            !key.to_string_lossy()
+                .eq_ignore_ascii_case(super::record::HELPER_OWNER_ENV)
+        });
+        if record.status().is_some_and(|status| !status.is_terminal()) {
+            spec.env.push((
+                super::record::HELPER_OWNER_ENV.into(),
+                record.path().as_os_str().to_owned(),
+            ));
         }
         let launch = LaunchSpec {
             program: &spec.program,
@@ -162,6 +173,8 @@ fn attempt(
         let log = record.path().with_file_name("live.log");
         record.set("live_log", json!(log));
         record.set("last_activity_ts", Value::Null);
+        // Publish the start and process identity before the child can finish on the first poll.
+        let mut heartbeat_saved = record.get("first_heartbeat_at").is_some();
         let _ = record.transition(Status::Running, finalize::now());
         finalize::save(record);
         let review = ReviewInput::from_record(record, spec.stdin.as_ref().map_or(0, Vec::len));
@@ -210,6 +223,12 @@ fn attempt(
                 Ok(Some(s)) => break (Some(s), false),
                 Err(_) => break (None, false),
                 _ => {}
+            }
+            if !heartbeat_saved {
+                if record.get("first_heartbeat_at").is_none() {
+                    record.set("first_heartbeat_at", json!(finalize::now()));
+                }
+                heartbeat_saved = finalize::save(record);
             }
             if let Some(review) = review
                 .as_ref()

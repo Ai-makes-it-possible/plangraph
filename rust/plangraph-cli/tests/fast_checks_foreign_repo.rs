@@ -1,5 +1,12 @@
 #![cfg(unix)]
 
+#[path = "../../test_support/cargo_manifest.rs"]
+mod cargo_manifest;
+#[path = "support/fast_check_remap.rs"]
+mod remap;
+#[path = "support/fast_check_paths.rs"]
+mod runtime_paths;
+
 use pg_worker_core::{
     executable_test_support::write_executable, fast_check_stamp::local_receipt_ref,
     worktree::fast_check_stamp,
@@ -29,7 +36,7 @@ impl Repo {
         repo
     }
 
-    fn command(&self, program: &str) -> Command {
+    fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
         let mut command = Command::new(program);
         command
             .current_dir(&self.root)
@@ -63,7 +70,7 @@ impl Repo {
     fn cli(&self, args: &[&str]) -> Output {
         // The path resolves as a legacy placement but cannot host a pool.
         let blocked = self.home.path().join("no-cargo/target");
-        self.command(env!("CARGO_BIN_EXE_plangraph"))
+        self.command(runtime_paths::plangraph_binary())
             .arg("fast-checks")
             .args(args)
             .env("PLANGRAPH_CARGO_TARGET_DIR", blocked)
@@ -169,11 +176,7 @@ fn an_unresolvable_base_fails_closed_even_with_explicit_plan_files() {
 
 #[test]
 fn the_plangraph_checkout_keeps_the_selector_plan() {
-    let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-        .args(["fast-checks", "--plan", "--files", "README.md"])
-        .output()
-        .unwrap();
+    let output = plangraph_checkout_plan();
     assert_exit(&output, 0);
     let plan = String::from_utf8(output.stdout).unwrap();
     for row in ["pytest=false", "rust=false", "full=false"] {
@@ -183,6 +186,37 @@ fn the_plangraph_checkout_keeps_the_selector_plan() {
         assert!(plan.lines().any(|line| line.starts_with(label)), "{plan}");
     }
     assert!(!plan.contains("selector="), "{plan}");
+}
+
+/// Plan a check for the plangraph checkout using the CLI under test.
+fn plangraph_checkout_plan() -> Output {
+    Command::new(runtime_paths::plangraph_binary())
+        .current_dir(cargo_manifest::manifest_dir().join("../.."))
+        .args(["fast-checks", "--plan", "--files", "README.md"])
+        .output()
+        .unwrap()
+}
+
+/// Both fixture entry points use the archived CLI, and the selector uses the remapped checkout.
+#[test]
+fn foreign_checks_use_remapped_cli_and_checkout() {
+    remap::check("foreign_checks_use_remapped_cli_and_checkout", |root| {
+        let repo = Repo::new();
+        repo.commit("base");
+        for (result, expected) in [
+            (
+                repo.cli(&["--plan", "--base", "HEAD"]),
+                repo.root.canonicalize().unwrap(),
+            ),
+            (plangraph_checkout_plan(), root),
+        ] {
+            assert_exit(&result, 0);
+            assert_eq!(
+                String::from_utf8(result.stdout).unwrap().trim_end(),
+                expected.to_str().unwrap()
+            );
+        }
+    });
 }
 
 #[test]
@@ -298,7 +332,7 @@ fn an_owned_run_finds_the_main_checkout_pytest() {
     let head = repo.commit("selector fixture");
     let virtualenv = repo.root.join(".venv/bin");
     fs::create_dir_all(&virtualenv).unwrap();
-    let mut launch = repo.command(env!("CARGO_BIN_EXE_plangraph"));
+    let mut launch = repo.command(runtime_paths::plangraph_binary());
     let path = std::env::join_paths(
         std::iter::once(bin.clone())
             .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
@@ -362,7 +396,7 @@ fn an_oversize_owned_head_is_refused_before_cargo() {
         std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
     )
     .unwrap();
-    let mut launch = repo.command(env!("CARGO_BIN_EXE_plangraph"));
+    let mut launch = repo.command(runtime_paths::plangraph_binary());
     launch
         .args(["fast-checks", "--owned-worktree", "--base", &base])
         .env("PATH", path)
@@ -413,7 +447,7 @@ fn an_owned_lane_gate_names_each_failure_without_starting_tests() {
     .unwrap();
     let commands_path = repo.home.path().join("commands");
     let output = repo
-        .command(env!("CARGO_BIN_EXE_plangraph"))
+        .command(runtime_paths::plangraph_binary())
         .args(["fast-checks", "--lane", "--owned-worktree", "--base", &head])
         .env("PATH", path)
         .env("COMMANDS", &commands_path)

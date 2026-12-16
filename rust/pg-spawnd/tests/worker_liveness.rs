@@ -65,7 +65,10 @@ fn two_misses_emit_one_alert_and_recovery_keeps_the_affected_runs() {
             .collect::<Vec<_>>()
     };
     tick();
-    assert!(events().is_empty());
+    assert_eq!(store.phase().unwrap(), Phase::Unreachable);
+    assert_eq!(events().len(), 1);
+    assert_eq!(events()[0]["rule"], "worker-host-unreachable");
+    assert_eq!(events()[0]["host"], "worker");
     tick();
     assert_eq!(store.phase().unwrap(), Phase::Unreachable);
     tick();

@@ -128,6 +128,43 @@ are descriptive estimates. Paired replay will compare both policies on the
 same work. The sample flag marks rows below ten attempts by default.
 Use `--sample-floor N` to show a different threshold.
 
+## Benchmark cells and the utility shadow
+
+`plangraph bench-fetch` uses the Artificial Analysis V2 language models API
+with the `x-api-key` header. The key comes from `ARTIFICIALANALYSIS_API_KEY` or the
+mode-0600 file `~/.config/plangraph/artificialanalysis.key`. It tries the Pro
+endpoint, switches to the free endpoint on an initial HTTP 403, and follows
+`pagination.has_more` until the last page. It records the reported tier and
+index version and stores each model's full JSON record, including nulls, in
+`benchmark_source_models`. It also stores queryable index, pricing and
+performance columns. Performance V3 means take precedence over older medians.
+
+`rust/plangraph-cli/benchmark_legs.toml` names one cell per route leg model, harness
+and effort; its source slug is the model id's last segment (lowercase, dots as
+dashes, effort appended) unless an alias `slug` is given. Give efforts separate
+cells when their source aliases differ, as with default and xhigh Muse Spark.
+Each matched cell
+with a score becomes a `catalog_benchmark_measurements` row with origin `aa-index`. The
+score uses the intelligence index, the task cost uses the published
+Intelligence Index cost per task, and `source_record` includes price and output
+speed when available. The report lists matched slugs with null scores in
+`unscored` and their existing route measurements remain available.
+`--cells` prints the cells with
+their slugs. `--source FILE` reads a saved response instead. Finished runs of the last 30
+days (`--days N`; Keeper telemetry, or `--attempts FILE`, or `--no-own`) add an
+`own` row per cell once it has 20 runs: the share of `ok` exits as score. The
+catalog (`--catalog`, else `PLANGRAPH_CATALOG_DB`, else the default path) must
+already hold the route tables. The JSON summary counts models with an
+intelligence score and models with an input or output token price. The command
+exits 1 when a configured slug is missing from the source. Matched rows are
+stored and missing slugs are listed in `unmatched`.
+`rust/plangraph-cli/tests/bench_fetch.rs` fails when a route candidate has no
+cell. Every route through the spawner daemon appends one line to
+`route-utility-shadow.jsonl` in its state directory: the live leg order, the
+same legs by descending `u_core`, the unmeasured legs and whether both pick the
+same first leg. The live order is unchanged. `plangraph route-shadow --log FILE
+[--json]` summarises the file per role.
+
 ## DeepSeek review identity (D-5641, D-5643)
 
 The `omniroute-deepseek-flash` subscription leg requests
@@ -275,7 +312,9 @@ When both are unavailable, Antigravity Sonnet and Opus precede the direct Claude
 subscription. For hard implementation cards, the direct subscription tries
 Sonnet xhigh before Sonnet high. A booked Codex quota remains visible as
 `codex_limited` when a Claude writer enters the plan. Reviews exclude every
-writer family regardless of the serving subscription. The D-6652 / D-7190 review path serves the two
+writer family regardless of the serving subscription. A host with Muse Code
+offers `muse-ember-1.1` in the native spawner ahead of the OpenCode Muse legs for
+review and implementation. The D-6652 / D-7190 review path serves the two
 required OpenCode seats (`opencode-go-muse-ember`, `opencode-go-deepseek-v4-flash`,
 with checkout reads) outside every writer family, with `opencode-meta-muse-ember`
 (`meta/muse-ember-1.1`) ranked directly after as the Meta API fallback (skipped with
@@ -312,9 +351,10 @@ invalid limit refuses that leg. Launch preparation checks the provider file agai
 passes the bound to the daemon for diff assembly and final prompt admission.
 Sol and Astra declare 1,000,000 tokens, including effort variants and native sessions.
 Smaller spawn routes use 55% of declared leg context. Legs without a bound and keeper budgets use the 55% class share.
-After the required OpenCode seats, the standard review order prefers
-`agy-gemini-4-hydrogen-high` and then `gpt-6.2-sol-medium` in Codex. The Mimo and OpenCode legs remain
-available in their configured order, and the Argon review legs stay last. Neon medium is on operator cost hold (D-6957). Repository-required reviews admit OpenCode Go DeepSeek and GLM tools legs, which get checkout reads and scoped test commands.
+The standard native review order prefers Hydrogen high, Muse Ember, then SubQ.
+Protected reviews keep their required seats. Review probes follow the native catalog rank, including eligible catalog seats ahead of late Argon fallbacks.
+Neon medium is on operator cost hold (D-6957). Repository-required reviews admit OpenCode Go DeepSeek and GLM tools legs, which get checkout reads and scoped test commands.
+A retry clears the previous attempt's reviewer attribution before starting the next leg.
 A missing verdict or a diff-only acceptance cannot complete a repository review. The reviewer's family differs from the writer's (a gpt writer skips the gpt leg, a gemini writer skips argon).
 `opencode-flint-40b-free`, `opencode-big-pickle`, and `opencode-go-beam-free` are restricted
 to low-risk job routes (`low_risk_only` otherwise, never HIGH reviews). `opencode/glm-5.3-flash-free`
@@ -431,7 +471,38 @@ A card whose `sandbox` is not absent, `null` or `workspace-write` is refused wit
 
 A worker card claimed against an accepted landing-train part receives the train head in `base_sha`. A retry of the same live lease uses the pinned SHA. Ordinary claims use the phase branch tip when one is available, otherwise the configured base branch tip.
 
-Review seats per leg are bounded by `route_policy.json` `review_seat_admission`; the review route carries it as `seat_admission` and the native spawner queues seats beyond the bound: [seat admission](checkpoints/LE-SEAT-BURST-DRAINS-SMART-REVIEW-LEG.md).
+`route_policy.json` carries `_train_part_single_seat` for the landing gate.
+It names single seats that can admit a part, along with any family, effort,
+decision, or expiry requirements. [Train part single-seat rules](SPAWNER.md#train-part-single-seat-rules)
+
+## Review seat concurrency
+
+The native spawner matches the provider plan in the registry's
+`policy.review_concurrency`. OpenCode Go subscription models share a limit
+even when a promotional model name ends in `-free`. Keyless OpenCode limits
+apply per model so saturation on one model leaves other models eligible.
+The native route reports active review records in
+`seat_admission.in_use_by_provider`.
+
+When a catalog bucket fills, an unpinned review can use another eligible leg
+in the route. `policy.review_fallback_order` in the registry ranks those
+alternatives after recent review health. Unlisted legs retain their relative
+route order. Smart reviews, witness-required reviews, and cards with explicit
+risk tags keep their routed fallback order. Explicit legs, required pairs,
+and split groups retain their planned seats. `route_policy.json` supplies the
+queue timing and limits for legs outside the catalog rules. A contended bucket
+lock uses the remaining admission budget and returns `seat_queue_timeout` when
+it expires. Seats with a zero queue budget get up to 30 seconds to acquire the
+lock for the occupancy scan. [Seat admission](checkpoints/LE-SEAT-BURST-DRAINS-SMART-REVIEW-LEG.md)
+
+## Review quota fallback
+
+When a native review hits a quota, the spawner records the refusal on the
+attempt and prefers the same upstream model at another admitted provider.
+An OpenCode Go monthly cap also makes the admitted free Muse or SubQ variant
+eligible for priority. Further attempts skip the capped Go subscription
+models and use the remaining admitted legs in route order.
+The journal records the start of an attempt even when it exits on the first poll.
 
 ## Planner pack order
 

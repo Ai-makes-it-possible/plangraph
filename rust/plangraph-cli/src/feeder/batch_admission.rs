@@ -2,11 +2,48 @@
 use super::{adapters::Keeper, selection, specs, Env, Task, Transport};
 use pg_worker_core::run::record::{normalize_item_key, valid_item_key};
 use serde_json::Value;
-use std::{collections::BTreeSet, io::Read, path::Path};
+use std::{
+    collections::BTreeSet,
+    io::{Read, Seek, Write},
+    path::Path,
+    process::Command,
+    time::{Duration, Instant},
+};
 
 pub(super) const MIN_ITEMS: usize = 5;
 pub(super) const MAX_ITEMS: usize = 20;
 const USAGE: &str = "usage: plangraph batch admit [--repo PATH] (spawn card on stdin)";
+
+/// Use the spawner's run-scope guard at the CLI batch boundary before choosing a worker.
+fn check_native_duplicate(repo: &Path, card: &Value) -> Result<(), String> {
+    let unreadable = |_| "native batch admission unavailable".to_owned();
+    let mut input = tempfile::tempfile().map_err(unreadable)?;
+    write!(input, "{}", serde_json::json!({"card":card})).map_err(unreadable)?;
+    input.rewind().map_err(unreadable)?;
+    let mut command = Command::new("pg-spawnd");
+    command
+        .current_dir(repo)
+        .args(["native-writer-policy", "duplicate-batch"])
+        .stdin(input);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let output = pg_worker_core::host_command::capture_until(
+        &mut command,
+        Some((deadline, deadline)),
+        &mut false,
+        false,
+        Ok,
+    )
+    .map_err(unreadable)?;
+    let unavailable = "native batch admission unavailable";
+    if !output.status.success() {
+        return Err(unavailable.into());
+    }
+    let receipt: Value = serde_json::from_slice(&output.stdout).map_err(|_| unavailable)?;
+    if receipt["admitted"] != true {
+        return Err(receipt["error"].as_str().unwrap_or(unavailable).into());
+    }
+    Ok(())
+}
 
 /// Validate and count distinct items before consulting Keeper for a short-batch exception.
 fn check(
@@ -94,7 +131,7 @@ fn related_ready(
 
 /// Validate the spawn card from stdin and return a refusal before placement.
 pub fn run(env: &Env, args: &[String]) -> i32 {
-    let result = (|| {
+    let result: Result<(), String> = (|| {
         let repo = match args {
             [] => Path::new("."),
             [flag, path] if flag == "--repo" => Path::new(path),
@@ -113,7 +150,11 @@ pub fn run(env: &Env, args: &[String]) -> i32 {
         check(&card, |keys| {
             related_ready(&Keeper { env }, repo, keys)
                 .map_err(|error| format!("batch_size: cannot verify related ready items: {error}"))
-        })
+        })?;
+        if card["run_kind"] == "native-codex" {
+            check_native_duplicate(repo, &card)?;
+        }
+        Ok(())
     })();
     match result {
         Ok(()) => 0,

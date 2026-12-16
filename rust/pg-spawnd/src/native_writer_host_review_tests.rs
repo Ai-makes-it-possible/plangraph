@@ -65,6 +65,7 @@ pub(super) fn write_writer_artifacts(host: &Host) {
     fs::write(&slices, SLICES_CONTENT).unwrap();
 }
 
+/// Verify the persisted writer attribution and artifact paths before the first turn.
 #[cfg(unix)]
 #[test]
 fn native_request_saves_explicit_writer_artifact_paths() {
@@ -83,9 +84,12 @@ fn native_request_saves_explicit_writer_artifact_paths() {
                 "repo": root,
                 "base_ref":"refs/heads/main",
                 "tool_path": root.join("no-tools"),
+                "parent_session": "fixture-orchestrator",
+                "plan": {},
             },
             "record_path": record_path,
             "card": {
+                "effort": "max",
                 "review_dir": root.join("review"),
                 "writer_status_path": status,
                 "writer_slices_path": slices,
@@ -101,6 +105,9 @@ fn native_request_saves_explicit_writer_artifact_paths() {
         .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
     assert_eq!(record["writer_status_path"], json!(status));
     assert_eq!(record["writer_slices_path"], json!(slices));
+    assert_eq!(record["effort"], "max");
+    assert_eq!(record["plan"]["legs"][0]["effort"], "max");
+    assert_eq!(record["parent_session"], "fixture-orchestrator");
     assert!(!record_path.with_file_name("native.log").exists());
 }
 
@@ -162,6 +169,40 @@ pub(super) fn assert_item_trailers_bound_to_brief(
         .to_string();
     assert!(refused.contains("native-request.json changed") && refused.contains("typed steer"));
     assert!(!host.stamped(&wrong));
+
+    fs::write(&request, "{}").unwrap();
+    writer["lane_admitted"] = json!(true);
+    writer["item_keys"] = json!([
+        "plangraph:ASSIGNED",
+        "plangraph:HOST-TEST-ITEM",
+        "plangraph:CARD",
+        "plangraph:UNASSIGNED"
+    ]);
+    fs::write(&host.record_path, writer.to_string()).unwrap();
+    host.brief
+        .push_str("\n### plangraph:BODY | Item body heading\n");
+    git(&[
+        "commit",
+        "--allow-empty",
+        "-m",
+        "card-only item\n\nPlan-Item: plangraph:CARD",
+    ]);
+    let card = git(&["rev-parse", "HEAD"]);
+    host.fast_checks_with_scrub(&card, None).unwrap();
+    assert!(host.stamped(&card));
+
+    git(&[
+        "commit",
+        "--allow-empty",
+        "-m",
+        "body heading\n\nPlan-Item: plangraph:BODY",
+    ]);
+    let body = git(&["rev-parse", "HEAD"]);
+    let refused = host.fast_checks_with_scrub(&body, None).unwrap_err();
+    assert!(refused
+        .to_string()
+        .contains("Plan-Item outside writer brief: plangraph:BODY"));
+    assert!(!host.stamped(&body));
 }
 
 #[test]
@@ -225,7 +266,11 @@ fn tool_dependent_review_instructions_sit_inside_the_tools_only_block() {
     ] {
         let prompt = host
             .review_prompt(
-                (&base, host.review_delta_base(&base, &head, previous)),
+                (
+                    &base,
+                    host.review_delta_base(&base, &head, previous),
+                    &Value::Null,
+                ),
                 &head,
                 previous,
                 &["openai".to_owned()],
@@ -286,6 +331,34 @@ fn native_sonnet_pass_requires_reported_tests() {
             "overflow_remote": true,
             "chosen_leg": {"harness":"claude","model":"claude-sonnet-5-5-high"},
             "stdout_tail": format!("FILES READ: src/lib.rs\nTESTS: pytest -q tests/test_fixture.py — {summary}\nVERDICT: ACCEPT"),
+        });
+        let verdict = review_record_verdict(state.path(), &record, &head, &paths, None).unwrap();
+        assert_eq!(verdict["verdict"], expected, "{verdict}");
+    }
+}
+
+/// A counted review of a keeper path must report running the contract suite.
+#[test]
+fn keeper_accept_requires_contract_tests_from_any_seat() {
+    let state = tempfile::tempdir().unwrap();
+    let head = "b".repeat(40);
+    let paths = ["src/plangraph/keeper/fixture_api.py".to_owned()];
+    for (tests, expected) in [
+        ("none: sandbox unavailable", "no_verdict"),
+        (
+            "pytest -q tests/test_keeper_pg_unit.py — 1 passed",
+            "no_verdict",
+        ),
+        ("pytest -q tests/contract — 1 passed", "ACCEPT"),
+        (
+            "pytest -q tests/contract/test_batch.py tests/contract/test_reads.py — 2 passed",
+            "ACCEPT",
+        ),
+    ] {
+        let record = json!({
+            "head_sha": head, "host": "fixture", "overflow_remote": true,
+            "chosen_leg": {"harness": "agy", "model": "gemini-4-hydrogen-high"},
+            "stdout_tail": format!("FILES READ: {}\nTESTS: {tests}\nVERDICT: ACCEPT", paths[0]),
         });
         let verdict = review_record_verdict(state.path(), &record, &head, &paths, None).unwrap();
         assert_eq!(verdict["verdict"], expected, "{verdict}");
@@ -536,8 +609,14 @@ fn a_fresh_feeder_launch_renders_the_gate_paths_before_its_worktree_exists() {
     let record_path = dir.path().join("state/runs/run-fresh/record.json");
     let record = json!({"run_id":"run-fresh", "repo":repo, "base_ref":"refs/heads/main",
         "tool_path":"/nonexistent", "cwd":dir.path().join("worktree-not-yet-created")});
-    let request = json!({"record":record, "record_path":record_path, "card":{},
-        "prompt": include_str!("../tests/fixtures/feeder-batch-input.txt")});
+    let review_base = dir.path().join("reviews");
+    let review_dir = review_base.join("status-alpha-1-c71d5edc-e0");
+    let escaped = serde_json::to_string(&review_base).unwrap();
+    let prompt = include_str!("../tests/fixtures/feeder-batch-input.txt")
+        .replace("/reviews", escaped.trim_matches('"'));
+    let request = json!({"record":record, "record_path":record_path,
+        "card":{"review_dir":review_dir,"writer_status_path":review_dir.join("status.txt")},
+        "prompt":prompt});
     let mut host = Host::from_request(&request, &record, record_path).unwrap();
     host.configure(&request).unwrap();
     let line = host
@@ -672,6 +751,10 @@ fn busy_exit_maps_to_fast_checks_busy_and_other_exits_to_failed() {
     assert_eq!(
         error(75).as_deref(),
         Some("fast_checks_busy: fixture stderr")
+    );
+    assert_eq!(
+        error(pg_worker_core::fast_check_stamp::HOST_BUSY_EXIT).as_deref(),
+        Some("host_busy: fixture stderr")
     );
     let failed = error(1).unwrap();
     assert!(

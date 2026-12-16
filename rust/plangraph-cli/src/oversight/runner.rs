@@ -54,6 +54,7 @@ pub(super) struct RunReport {
     pub dropped: usize,
     elapsed_ms: u64,
     errors: BTreeMap<String, String>,
+    pub shadow: Option<Value>,
     #[serde(skip)]
     pub urgent: Vec<Finding>,
 }
@@ -66,7 +67,9 @@ pub(super) fn run_checks(
     timeout: Duration,
 ) -> Result<RunReport, String> {
     private_dirs(&store.root)?;
-    let _runner_lock = atomic::lock(&store.root.join("runner")).map_err(|e| e.to_string())?;
+    // The half-hour service and independent watcher can be started on the same minute.
+    let _runner_lock =
+        atomic::lock_for(&store.root.join("runner"), timeout).map_err(|e| e.to_string())?;
     let now = clock.now();
     let at = timestamp(now);
     let began = Instant::now();
@@ -99,8 +102,11 @@ pub(super) fn run_checks(
         let task = move || {
             let context = Context {
                 check: &owns_check,
+                config: &runtime.config,
                 probe: runtime.probe.as_ref(),
                 home: &runtime.home,
+                host: &runtime.host,
+                roles: &runtime.roles,
                 env: &runtime.env,
                 prior,
                 now,
@@ -127,6 +133,7 @@ pub(super) fn run_checks(
         dropped: 0,
         elapsed_ms: 0,
         errors: BTreeMap::new(),
+        shadow: None,
         urgent: Vec::new(),
     };
     let default_blind = Check::meta_blind();
@@ -144,6 +151,9 @@ pub(super) fn run_checks(
             let mut new_state = None;
             match result {
                 Some(Ok(observation)) => {
+                    if id == checks::feeder_shadow::ID {
+                        report.shadow = Some(observation.data.clone());
+                    }
                     let mut dropped = 0;
                     if observation.complete || !observation.signals.is_empty() {
                         let change = inbox.observe_with_coverage(

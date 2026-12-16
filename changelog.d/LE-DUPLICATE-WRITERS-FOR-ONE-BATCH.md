@@ -1,0 +1,1 @@
+- **LE-DUPLICATE-WRITERS-FOR-ONE-BATCH:** Check native writer batch ownership before placement, exclude orchestration-only hosts from writer capacity, publish process identity during native startup, and merge mirrored records in the Rust fleet listing and feeder.

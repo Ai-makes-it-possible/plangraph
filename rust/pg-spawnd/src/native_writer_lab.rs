@@ -126,6 +126,9 @@ impl Host {
             .env("GIT_AUTHOR_EMAIL", "lab-writer@example.invalid")
             .env("GIT_COMMITTER_NAME", "plangraph lab writer")
             .env("GIT_COMMITTER_EMAIL", "lab-writer@example.invalid");
+        if let Some(path) = pg_spawnd::uv_guard::project_environment(&self.cwd, &home)? {
+            command.env(pg_spawnd::uv_guard::PROJECT_ENV, path);
+        }
         Ok(scope::wrap(
             command,
             &ScopeLimits::default(),

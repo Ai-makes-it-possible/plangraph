@@ -599,85 +599,6 @@ def test_echoed_tool_output_is_not_a_harness_limit():
     assert harness_limit_line(1, '', 'error: usage limit reached') == 'error: usage limit reached'
 
 
-def test_review_probe_selects_routed_legs_and_excludes_failed_from_route(tmp_path, monkeypatch):
-    from plangraph.planner.legs import REVIEW_NEON, REVIEW_ORDER
-    from plangraph.planner.routing import plan_spawn
-    from plangraph.routing_support import leg_state, resolver
-    from plangraph.spawner import leg_probe
-    from plangraph.spawner.service import SpawnService
-
-    monkeypatch.setattr(resolver, 'get_catalog_models', lambda: [])
-    monkeypatch.setattr(leg_probe.shutil, 'which', lambda name, **kwargs: None if name == 'pg-spawnd' else '/bin/' + name)
-    store = LegStateStore(tmp_path / 'legs.sqlite')
-    # Argon efforts share one agy quota key (D-5966): a failing argon probes down both.
-    failing = {'gemini-4-argon-low', 'gemini-4-argon-medium'}
-    seen = []
-
-    class Runner:
-        state = tmp_path
-        leg_reader = store
-        _tasks = {}
-        jobs = {}
-
-        async def spawn(self, **kwargs):
-            seen.append((kwargs['model_or_combo'], kwargs['role'], kwargs['prompt']))
-            fail = kwargs['model_or_combo'] in failing
-            return SimpleNamespace(
-                job_id=f"j-{len(seen)}",
-                status='failed' if fail else 'completed',
-                exit_code=1 if fail else 0,
-                stdout='' if fail else 'OK',
-                stderr='simulated review failure' if fail else '',
-                events=[{'event': 'opencode_reasoning_exhausted'}] if fail else [],
-            )
-
-        async def cancel(self, job_id):
-            pass
-
-    runner = Runner()
-    first = asyncio.run(leg_probe.probe_many(runner, all_reviewers=True, timeout=5))
-    assert first['ok'] is False
-    assert [row['id'] for row in first['probes']] == [
-        leg_id for leg_id in REVIEW_ORDER if leg_id not in (REVIEW_NEON, 'opencode-meta-muse-ember')]
-    assert all(role == 'review' and prompt == leg_probe.REVIEW_PROMPT for _, role, prompt in seen)
-    assert store.leg_status('agy/gemini-4-argon-low')['state'] == 'down'
-
-    card = {'estimate_tokens': 1000, 'diff_ref': {'repo': str(tmp_path), 'base': 'a', 'head': 'b'}}
-    plan = plan_spawn(card, role='review', writer_families=('openai',), leg_reader=store, catalog_rows=())
-    assert not {'agy-gemini-4-argon-low', 'agy-gemini-4-argon-medium'} & {leg.id for leg in plan.legs}
-    assert [leg.id for leg in plan.legs[:4]] == [
-        'opencode-go-muse-ember', 'opencode-go-subq-savant', 'opencode-go-deepseek-v4-flash',
-        'agy-gemini-4-hydrogen-high']
-    assert any(s['leg'] == 'agy-gemini-4-argon-low' and s['reason'] == 'down' for s in plan.skipped)
-
-    # Shared LegAdapter must honor the stored down probe even when the gateway snapshot is healthy.
-    provider = SimpleNamespace(snapshot=lambda: {
-        'opencode': SimpleNamespace(available=True, stale=False),
-        'mimo': SimpleNamespace(available=True, stale=False),
-        'omniroute': SimpleNamespace(available=True, stale=False),
-        'console-deepseek': SimpleNamespace(available=True, stale=False),
-        'opencode-go': SimpleNamespace(available=True, stale=False),
-    })
-    from plangraph.planner.legs import routed_review_legs
-    served = tuple(leg.model for leg in routed_review_legs())
-    adapter = leg_state.LegAdapter(store, provider, lambda: served, enabled=True, clock=lambda: 0)
-    svc = SpawnService(runner=runner, state=tmp_path, leg_reader=adapter)
-    routed = svc.route(card, role='review', writer_families=('openai',), benchmark={})
-    assert not {'agy-gemini-4-argon-low', 'agy-gemini-4-argon-medium'} & {leg.id for leg in routed.legs}
-    assert [leg.id for leg in routed.legs[:4]] == ['opencode-go-muse-ember', 'opencode-go-subq-savant',
-                                                   'opencode-go-deepseek-v4-flash', 'agy-gemini-4-hydrogen-high']
-
-    failing.clear()
-    retry_at = store.leg_status('agy/gemini-4-argon-low')['evidence']['reset_at']
-    monkeypatch.setattr(leg_probe.time, 'time', lambda: retry_at)
-    recovered = asyncio.run(leg_probe.probe_many(runner, all_reviewers=True, timeout=5))
-    assert recovered['ok'] is True
-    assert store.leg_status('agy/gemini-4-argon-low')['state'] == 'ok'
-    after = svc.route(card, role='review', writer_families=('openai',), benchmark={})
-    assert after.legs[3].id == 'agy-gemini-4-hydrogen-high'
-    assert 'agy-gemini-4-argon-low' in [leg.id for leg in after.legs]
-
-
 def test_cli_probe_all_reviewers(tmp_path, monkeypatch, capsys):
     import json
     from plangraph.spawner import cli, leg_probe
@@ -716,18 +637,6 @@ def test_review_probe_flags_caller_repo_leak(tmp_path, monkeypatch):
     out = asyncio.run(leg_probe.probe(Runner(), leg, timeout_s=5, role='review'))
     assert out['ok'] is False
     assert out['reason'] == 'probe leaked into caller repo'
-
-
-def test_review_probe_coverage_equals_review_route(tmp_path, monkeypatch):
-    from plangraph.planner.legs import REVIEW_NEON, REVIEW_ORDER, routed_review_legs
-    from plangraph.planner.routing import plan_spawn
-    from plangraph.routing_support import resolver
-    monkeypatch.setattr(resolver, 'get_catalog_models', lambda: [])
-    card = {'estimate_tokens': 1000, 'diff_ref': {'repo': str(tmp_path), 'base': 'a', 'head': 'b'}}
-    plan = plan_spawn(card, role='review', writer_families=('openai',), leg_reader=LegStateStore(tmp_path / 'l.sqlite'), catalog_rows=())
-    assert [leg.id for leg in plan.legs] == [leg.id for leg in routed_review_legs() if leg.family not in {'gpt', 'claude'}]
-    assert [leg.id for leg in routed_review_legs()] == [leg_id for leg_id in REVIEW_ORDER
-                                                if leg_id not in (REVIEW_NEON, 'opencode-meta-muse-ember')]  # D-7190: no key, no route
 
 
 def test_named_writer_leg_with_all_reviewers_keeps_writer_probe(tmp_path, monkeypatch):

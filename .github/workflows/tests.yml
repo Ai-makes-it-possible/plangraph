@@ -1,29 +1,23 @@
 name: tests
 run-name: >-
-  ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title) && format('PR metadata check {0}', github.run_id) || (github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base) && format('Draft lane check {0}', github.run_id) || github.event.action == 'labeled' && format('Label check {0}', github.run_id) || github.event.action == 'opened' && format('PR open check {0}', github.run_id) || format('Tests: {0}', github.event.pull_request.title || github.ref_name) }}
+  ${{ ((github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && github.event.pull_request.base.ref != 'main' && !github.event.changes.base)) && format('PR metadata check {0}', github.run_id) || github.event.action == 'labeled' && format('Label check {0}', github.run_id) || github.event.action == 'opened' && format('PR open check {0}', github.run_id) || format('Tests: {0}', github.event.pull_request.title || github.ref_name) }}
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited, labeled]
+    types: [opened, synchronize, reopened, edited, labeled, ready_for_review]
   merge_group:
     types: [checks_requested]
   push:
     branches: [main]
   workflow_dispatch:
 
-# The full suite runs exactly once, on the merge candidate into main: a train head (land/train-*) or a pull
-# request labelled ci-full at merge time, or a manual dispatch on a train ref. Every other event runs the affected selection
-# (tools/ci_select.py full_run_required): batch/* heads, parts (label land-part), lanes, the merge queue and the
-# push to main, which selects from the pushed-over sha to the pushed sha. Rust jobs then test only the changed
-# crates and the crates that depend on them (select output rust-packages; empty means the whole workspace).
-# An ordinary draft lane pull request gets a literal ci-gate and its no-test step. Suites stay skipped
-# (part admission is review, fast gates and affected tests on the writer host; D-6773).
-# A base edit evaluates the normal gate and suites against the changed base.
-# Marking a draft ready starts no run: the head already has its required ci-gate from the run its last push
-# started, and a second run would leave the required check pending for an hour (landing a draft part).
+# Merge groups and manual dispatches run the full suite. Pull requests run affected
+# suites and gates. Pushes to main run the fast gates.
+# Draft lanes outside main can skip the suites using the existing non-test check context.
+# A base edit or a ready-for-review event evaluates normal gate and suite admission.
 # Title/body edits keep the base-pinned policy check under its own name and never share a full run's
 # concurrency group. Dispatches also get a unique group. The group is the pull request, not its head: a push
-# cancels the older head's run. Open and label events preserve an active run and reuse its completed result.
+# cancels the older head's run. Open and label events preserve an active run.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title))) && github.run_id || 'pr' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'opened' && !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
@@ -34,7 +28,7 @@ permissions:
 jobs:
   select:
     name: 'Select suites for this change'
-    if: &run-suites ${{ !(github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base) && !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
+    if: &run-suites ${{ !(github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && github.event.pull_request.base.ref != 'main' && !github.event.changes.base) && !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
     runs-on: ubuntu-24.04
     outputs:
       pytest: ${{ steps.sel.outputs.pytest }}
@@ -45,9 +39,6 @@ jobs:
       browser: ${{ steps.sel.outputs.browser }}
       full: ${{ steps.sel.outputs.full }}
       affected: ${{ steps.sel.outputs.affected }}
-      duplicate: ${{ steps.sel.outputs.duplicate }}
-      tested: ${{ steps.sel.outputs.tested }}
-      evidence: ${{ steps.sel.outputs.evidence }}
       rust-packages: ${{ steps.sel.outputs.rust-packages }}
       base: ${{ steps.sel.outputs.base }}
       pytest-durations: ${{ steps.durations.outputs.artifact }}
@@ -58,53 +49,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
-      # A push to main of a commit the land App authorized after its full run passed (landing mode tested-ff)
-      # runs only the fast jobs; the record is the commit's statuses (tools/ci_select.py landing_evidence).
-      # Without the repository variable LAND_CREATOR_ID nothing is trusted and the affected selection runs.
-      # The diff base: the pull request base, the merge queue base, or the sha a push to main moved from.
       - id: sel
         name: Select test suites
         env:
-          GH_TOKEN: ${{ github.token }}
-          LAND_CREATOR_ID: ${{ vars.LAND_CREATOR_ID }}
-          # Numeric GitHub user ID of the repository's trusted dispatch producer.
-          CI_FULL_DISPATCH_ACTOR_ID: ${{ vars.CI_FULL_DISPATCH_ACTOR_ID }}
-          REUSE_FULL: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == github.event.repository.default_branch && github.event.pull_request.head.repo.id == github.event.repository.id }}
+          EVENT: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
-          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
-          PR_HEAD_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
-          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_ACTION: ${{ github.event.action }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          # Verify before running checkout code. The archive policy is PR-only and still needs its base-pinned check.
-          if [ "$REUSE_FULL" = true ] && [ -n "$CI_FULL_DISPATCH_ACTOR_ID" ] &&
-            git show "$BASE_SHA:tools/ci_select.py" > "$RUNNER_TEMP/ci_select_base.py" &&
-            proof=$(python3 -I "$RUNNER_TEMP/ci_select_base.py" reuse-full --repo "$GITHUB_REPOSITORY" \
-              --repo-id "$GITHUB_REPOSITORY_ID" --actor-id "$CI_FULL_DISPATCH_ACTOR_ID" \
-              --run-id "$GITHUB_RUN_ID" --base "$BASE_SHA" --head "$HEAD_SHA" --merge "$GITHUB_SHA" \
-              --workflow-sha "$GITHUB_WORKFLOW_SHA") &&
-            git show "$BASE_SHA:tests/test_workflow_archive.py" > .git/workflow_archive_reuse.py &&
-            python3 -I .git/workflow_archive_reuse.py "$BASE_SHA"; then
-            printf '%s\n' "$proof" >> "$GITHUB_OUTPUT"
-            echo "base=$BASE_SHA" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          extra=()
-          if [ "${{ github.event_name }}" = pull_request ] && { [ "${PR_ACTION:-}" = opened ] || [ "${PR_ACTION:-}" = labeled ]; }; then
-            if gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/statuses?per_page=100" > "$RUNNER_TEMP/statuses.json"; then
-              extra=(--statuses "$RUNNER_TEMP/statuses.json" --pr-number "$PR_NUMBER" --merge "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID")
-            fi
-          elif [ "${{ github.event_name }}" = push ] && [ -n "$LAND_CREATOR_ID" ]; then
-            if gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/statuses?per_page=100" > "$RUNNER_TEMP/statuses.json"; then
-              extra=(--statuses "$RUNNER_TEMP/statuses.json" --tree "$(git rev-parse '${{ github.sha }}^{tree}')" \
-                --land-creator-id "$LAND_CREATOR_ID")
-            fi
-          fi
-          env -u GH_TOKEN python3 tools/ci_select.py select --event "${{ github.event_name }}" \
-            --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS" \
-            --base "$BASE_SHA" --head "$HEAD_SHA" "${extra[@]}"
+          set -euo pipefail
+          case "$EVENT" in
+            merge_group|workflow_dispatch)
+              # With no diff or event arguments the selector enables the complete suite.
+              python3 tools/ci_select.py select
+              BASE_SHA=${BASE_SHA:-origin/main}
+              ;;
+            pull_request)
+              python3 tools/ci_select.py select --affected --base "$BASE_SHA" --head "$HEAD_SHA" --event "$EVENT"
+              ;;
+            push)
+              for suite in full pytest pytest-postgres rust rust-worker rust-spike browser; do
+                echo "$suite=false" >> "$GITHUB_OUTPUT"
+              done
+              ;;
+            *)
+              echo "Unsupported CI event: $EVENT" >&2
+              exit 1
+              ;;
+          esac
           echo "base=$BASE_SHA" >> "$GITHUB_OUTPUT"
       # Resolve the source once so every shard uses the same weights even if another train lands mid-run.
       - name: Select timings from the latest green full run landed on main
@@ -161,28 +132,51 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # D-1751: public-pattern scrub over the whole tree. No --words and no private rules:
-  # the private word list never enters CI; output is path:line:rule only. Runs on every change.
+  # D-4713: use the pre-change scanner and rules for candidate content.
   scrub:
     name: 'Public scrub: no private names or secrets'
     needs: select
-    if: ${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}
+    if: &run-fast-suites ${{ !cancelled() && needs.select.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with: {path: candidate, fetch-depth: 0, persist-credentials: false}
+      - name: Resolve scrub policy revision
+        id: scrub-base
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$BASE" || "$BASE" == 0000000000000000000000000000000000000000 ]]; then
+            BASE=$(git -C candidate rev-parse --verify "refs/remotes/origin/$DEFAULT_BRANCH^{commit}")
+            if [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" || "$BASE" == "$GITHUB_SHA" ]]; then
+              BASE=$(git -C candidate rev-parse --verify 'HEAD^1^{commit}')
+            fi
+          fi
+          [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$BASE" != "$GITHUB_SHA" ]]
+          echo "ref=$BASE" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.scrub-base.outputs.ref }}
+          path: scrub-policy
+          persist-credentials: false
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - name: scrub_check (public patterns)
-        run: python tools/split/scrub_check.py . --rules tools/split/manifest.toml --rules tools/split/scrub_ci.toml
+      - name: Scrub public patterns
+        run: |
+          python -E scrub-policy/tools/split/scrub_check.py candidate \
+            --rules scrub-policy/tools/split/manifest.toml \
+            --rules scrub-policy/tools/split/scrub_ci.toml
 
   # AO-400LOC (D-3198): a file over 400 lines needs a .filesize-baseline entry
   # that only shrinks vs the base: PR origin/main, push the pushed-over sha, else HEAD~1.
   file-size:
     name: 'File size limit (400 lines)'
     needs: select
-    if: ${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}
+    if: *run-fast-suites
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -196,7 +190,7 @@ jobs:
   new-code-lang:
     name: 'New code is Rust'
     needs: select
-    if: ${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}
+    if: *run-fast-suites
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -206,19 +200,38 @@ jobs:
       - env:
           NEWCODE_BASE: ${{ github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || github.event_name == 'pull_request' && 'origin/main' || 'HEAD~1' }}
         run: python3 tools/check_new_code_lang.py
-      # The two checks of ci-gate that used to run after every suite run here, beside them (this job is short, has
-      # the full history and the Rust toolchain). ci-gate needs this job and fails when it fails; its own steps for
-      # the same checks run only when this job did not succeed, so a refusal still names its reason there.
+
+  early-policy:
+    name: early-policy
+    needs: select
+    if: ${{ !cancelled() && needs.select.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: ./.github/actions/setup-rust
+      # Restore before either check can build into rust/target.
+      - uses: actions/cache/restore@v4
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' }}
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          restore-keys: rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       # The trailers check stays pinned to the base copy of the checker: a pull request cannot weaken the gate.
       - name: Commit trailers (base-pinned checker)
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
         env:
+          PLANGRAPH_KEEPER_KEYS: ${{ vars.PLANGRAPH_KEEPER_KEYS }}
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           PUSH_AFTER: ${{ github.sha }}
-        run: |
+        run: &commit-trailers |
           set -euo pipefail
           if [ "$EVENT" = "pull_request" ]; then
             BASE="$PR_BASE"
@@ -233,18 +246,19 @@ jobs:
           fi
           git show "$BASE:tools/ci_commit_gate.py" > "$RUNNER_TEMP/ci_commit_gate_base.py"
           python3 "$RUNNER_TEMP/ci_commit_gate_base.py" check --base "$BASE" --head "$HEAD" --exempt tools/ci_commit_exempt.txt
-      # The migration rule builds with the dependency cache of the default branch (restore only).
-      - uses: actions/cache/restore@v4
-        if: ${{ github.event_name == 'pull_request' && needs.select.outputs.full == 'true' }}
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            rust/target
-          key: rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
-          restore-keys: rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+          if [ -n "${PLANGRAPH_KEEPER_KEYS:-}" ]; then
+            if git cat-file -e "$BASE:rust/pg-policy/src/known_plan_item_keys.rs"; then
+              checker="$(mktemp -d "$RUNNER_TEMP/keeper-key-check.XXXXXX")"
+              git archive "$BASE" | tar -x -C "$checker"
+              (cd "$checker" && CARGO_TARGET_DIR="$checker/rust/target" cargo build --quiet --locked --manifest-path rust/Cargo.toml -p pg-policy)
+              "$checker/rust/target/debug/pg-policy" --known-plan-item-keys "$BASE" "$HEAD"
+            else
+              echo "Base predates the keeper key checker; the base trailer gate still applies."
+            fi
+          fi
+      # A schema rise must name the new version in the standalone MIGRATION line of the PR body.
       - name: Require MIGRATION on a keeper schema rise
-        if: ${{ github.event_name == 'pull_request' && needs.select.outputs.full == 'true' }}
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' }}
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -258,7 +272,7 @@ jobs:
   changelog-docs:
     name: 'Changelog fragment and docs'
     needs: select
-    if: ${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}
+    if: *run-fast-suites
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -280,7 +294,8 @@ jobs:
   readme-clean:
     name: 'Clean container: README 15-minute path'
     continue-on-error: true
-    if: *run-suites
+    needs: select
+    if: ${{ !cancelled() && needs.select.outputs.full == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -706,11 +721,11 @@ jobs:
           command: |
             cd rust
             # These fixtures do not use the jail helper included in the workspace archive.
-            cargo nextest archive --locked --config-file /dev/null -p plangraph-cli -p pg-spawnd \
+            cargo nextest archive --locked --config-file /dev/null -p plangraph-cli -p pg-spawnd -p pg-worker-core \
               --test landing_stages --test landing_consumed --test landing_report --test landing_settlement \
               --test inbox_watermark \
               --test keeper_define_check --test keeper_priority_range --test host_link_bridge --test hand_run \
-              --test inbox_watermark --test keeper_events --test keeper_storage_schema \
+              --test inbox_watermark --test keeper_events --test keeper_storage_schema --test keeper_placement_report \
               --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst"
       - uses: actions/upload-artifact@v4
         with:
@@ -824,7 +839,7 @@ jobs:
             cd rust
             export PATH="$PWD/target/debug:$PATH"
             cargo nextest run --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst" \
-              --extract-to "$PWD" --workspace-remap "$PWD" --no-tests=fail -E 'package(pg-spawnd)'
+              --extract-to "$PWD" --workspace-remap "$PWD" --no-tests=fail -E 'package(pg-spawnd) | binary(keeper_placement_report)'
       # The pg-telemetry keeper queries against this job's Postgres: schema or parity drift fails here.
       - name: pg-telemetry Postgres parity
         if: matrix.shard == 0
@@ -1631,34 +1646,32 @@ jobs:
         run: cargo test --manifest-path rust/spikes/temporal-spike/Cargo.toml --test replay
 
   ci-gate:
-    name: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title) && 'ci-pr-description' || 'ci-gate' }}
+    name: ${{ needs.select.result == 'skipped' && 'ci-pr-description' || 'ci-gate' }}
     runs-on: ubuntu-24.04
-    needs: [select, scrub, file-size, new-code-lang, changelog-docs, helper, pytest, postgres-fixtures, pytest-postgres, rust, rust-lint, rust-cross, rust-test, rust-worker, rust-worker-guard, rust-spike, rust-windows, rust-windows-core, browser]
+    needs: [select, scrub, file-size, new-code-lang, early-policy, changelog-docs, helper, pytest, postgres-fixtures, pytest-postgres, rust, rust-lint, rust-cross, rust-test, rust-worker, rust-worker-guard, rust-spike, rust-windows, rust-windows-core, browser]
     if: ${{ always() }}
     permissions:
       contents: read
-      statuses: write
     steps:
       - name: Draft lane without test proof
-        if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base) && !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
+        if: ${{ needs.select.result == 'skipped' && !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
         run: printf '%s\n' 'Draft lane check. No test proof.'
       - uses: actions/checkout@v4
-        if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base) || (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
+        if: ${{ needs.select.result != 'skipped' || (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
         with: {fetch-depth: 0, persist-credentials: false}
-      - name: Reuse completed full PR gate
-        if: ${{ needs.select.outputs.duplicate != '' }}
-        run: printf '%s\n' 'Full PR checks already ran on this merge commit.'
       - name: Gate
         if: *run-suites
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
-          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
-          PR_HEAD_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
-          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          SELECT_FULL: ${{ needs.select.outputs.full }}
         run: |
-          python3 tools/ci_select.py gate --needs "$NEEDS_JSON" --event "$EVENT" \
-            --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS"
+          set -euo pipefail
+          python3 tools/ci_select.py gate --needs "$NEEDS_JSON" --event "$EVENT"
+          case "$EVENT:$SELECT_FULL" in
+            merge_group:true|workflow_dispatch:true|pull_request:false|push:false) ;;
+            *) echo "Wrong CI tier for $EVENT: full=$SELECT_FULL" >&2; exit 1 ;;
+          esac
       # The jobs ci_select.py gate does not list: each must have succeeded whenever its own `if` holds; a missing or
       # skipped one fails here. deploy/ci-watch/matrix.toml names them for the computed GO as well.
       - name: Gate (jobs added beside the suites)
@@ -1666,7 +1679,6 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           SELECT_RESULT: ${{ needs.select.result }}
-          DUPLICATE: ${{ needs.select.outputs.duplicate }}
           FULL: ${{ needs.select.outputs.full }}
           AFFECTED: ${{ needs.select.outputs.affected }}
           RUST: ${{ needs.select.outputs.rust }}
@@ -1675,7 +1687,7 @@ jobs:
           PYTEST_PG: ${{ needs.select.outputs.pytest-postgres }}
         run: |
           set -euo pipefail
-          if [ "$SELECT_RESULT" != success ] || [ -n "$DUPLICATE" ]; then exit 0; fi
+          if [ "$SELECT_RESULT" != success ]; then exit 0; fi
           status=0
           require() {
             result=$(jq -r --arg job "$1" '.[$job].result // "missing"' <<< "$NEEDS_JSON")
@@ -1690,93 +1702,41 @@ jobs:
           if [ "$PYTEST_PG" = true ]; then require postgres-fixtures; fi
           if [ "$FULL" = true ] && { [ "$PYTEST" = true ] || [ "$PYTEST_PG" = true ]; }; then require helper; fi
           exit "$status"
-      # Use BASE: a PR cannot weaken the gate that judges it; L1 needs green ci-gate at merge.
+      - name: Gate (early policy)
+        if: ${{ always() && needs.select.result != 'skipped' }}
+        env:
+          EARLY: ${{ needs.early-policy.result }}
+        run: |
+          if [ "$EARLY" != success ]; then
+            echo "early-policy: ${EARLY:-missing}" >&2
+            exit 1
+          fi
+      # Metadata-only runs skip the policy job and report this result as ci-pr-description.
       - name: Commit trailers
-        if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'push') && (!(github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base) || (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title))) }}
+        if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'push') && needs.select.result == 'skipped' && (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
         env:
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           PUSH_AFTER: ${{ github.sha }}
-          EARLY: ${{ needs.new-code-lang.result }}
-        run: |
-          set -euo pipefail
-          # The job new-code-lang ran this same check beside the suites; a run where it did not succeed checks here.
-          if [ "$EARLY" = success ]; then
-            echo "checked in the job new-code-lang of this run"
-            exit 0
-          fi
-          if [ "$EVENT" = "pull_request" ]; then
-            BASE="$PR_BASE"
-            HEAD="$PR_HEAD"
-          else
-            BASE="$PUSH_BEFORE"
-            HEAD="$PUSH_AFTER"
-          fi
-          if [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-            echo "new ref: nothing to check"
-            exit 0
-          fi
-          git show "$BASE:tools/ci_commit_gate.py" > "$RUNNER_TEMP/ci_commit_gate_base.py"
-          python3 "$RUNNER_TEMP/ci_commit_gate_base.py" check --base "$BASE" --head "$HEAD" --exempt tools/ci_commit_exempt.txt
+        run: *commit-trailers
       # The trusted verifier of a computed GO (land-train go-verify): it refuses evidence with a skipped or
       # missing job, a moved head, a stale base or an operator-class path without a grant. The collector
       # writes the evidence file of the train pull request to GO_EVIDENCE; without one there is no GO to
       # verify and the step passes. Once the file exists, a refusal fails ci-gate.
       - name: Verify computed GO
         if: ${{ success() && github.event_name == 'pull_request' && needs.select.outputs.full == 'true' }}
-        env:
+        env: &go-evidence-env
           GO_EVIDENCE: ${{ runner.temp }}/go-evidence.json
-        run: |
+        run: &verify-go |
           set -euo pipefail
           if [ ! -f "$GO_EVIDENCE" ]; then
             echo "no go evidence file: nothing to verify"
             exit 0
           fi
           cargo run --locked --quiet --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- land-train go-verify --evidence "$GO_EVIDENCE"
-      # A pull request that raises the keeper schema version must name it: its body holds the standalone line
-      # `MIGRATION <version>` (merge-batch writes it; land copies it into the GO row and refuses a GO without it).
-      # The versions come from the merge base and the head; a rise without the line fails the gate, no rise needs
-      # nothing. The deploy of a rise is `plangraph keeper-restart`, never a plain restart.
-      - name: Require MIGRATION on a keeper schema rise
-        if: ${{ success() && github.event_name == 'pull_request' && needs.select.outputs.full == 'true' }}
-        env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          EARLY: ${{ needs.new-code-lang.result }}
-        run: |
-          set -euo pipefail
-          # The job new-code-lang ran this same rule beside the suites; a run where it did not succeed checks here.
-          if [ "$EARLY" = success ]; then
-            echo "checked in the job new-code-lang of this run"
-            exit 0
-          fi
-          printf '%s\n' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
-          cargo run --locked --quiet --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- land-train require-migration --repo . --base "$(git merge-base "$PR_BASE" "$PR_HEAD")" --head "$PR_HEAD" --body-file "$RUNNER_TEMP/pr-body.md"
-      # Evidence for the landing mode tested-ff: the full run of a train pull request says which tree it
-      # tested. `ci-full` is posted only when that tree is the head commit's tree (tools/ci_select.py ci-full);
-      # it is evidence for the lander, never a required check: the step runs after the required checks and
-      # cannot fail the gate (a read-only token on a fork pull request just posts nothing).
-      - name: Post ci-full evidence
-        if: ${{ success() && github.event_name == 'pull_request' && needs.select.outputs.full == 'true' }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          text=$(python3 tools/ci_select.py ci-full --run-id "${{ github.run_id }}" --attempt "${{ github.run_attempt }}" \
-            --tested-tree "$(git rev-parse 'HEAD^{tree}')" --head-tree "$(git rev-parse "$PR_HEAD^{tree}")") || exit 0
-          gh api "repos/${{ github.repository }}/statuses/$PR_HEAD" -f state=success -f context=ci-full -f description="$text"
-      - name: Record the full PR gate result
-        if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && needs.select.outputs.full == 'true' && needs.select.outputs.tested != 'true' }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          RESULT: ${{ job.status == 'success' && 'success' || 'failure' }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$PR_HEAD" -f state="$RESULT" -f context=train-ci \
-            -f description="$GITHUB_SHA pr $PR_NUMBER run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
+      - name: Verify computed GO on an affected PR
+        if: ${{ success() && github.event_name == 'pull_request' && needs.select.outputs.full == 'false' }}
+        env: *go-evidence-env
+        run: *verify-go

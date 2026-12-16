@@ -70,19 +70,27 @@ Same asserts as locally, plus: no `unknown_shape` alarm, `answer_question` repor
 `sent`, the card outcome is `done` (detail `merged`), and the projector watermark is current.
 
 ## Pilot step A
+The worker refuses empty or whitespace-only claims before starting a harness or
+creating a worktree. Pilot leak checks use the redactor’s GitHub token body floor.
 
-Run `python3 tools/pilot_preflight.py preflight` on the pilot host before starting the pilot.
+
+Run `pg-pilot-preflight preflight` on the pilot host before starting the pilot.
 An unset or empty `PLANGRAPH_TEMPORAL_HTTP` is a refusal: the stub leg must not
 merge until the keeper has this setting. All required worker settings above,
 plus `PG_CARD_ALLOWLIST` (absolute existing UTF-8 file), must be present.
-Use `python3 tools/pilot_preflight.py setup-repo /persistent/pilot-a` to create
+Use `pg-pilot-preflight setup-repo /persistent/pilot-a` to create
 an isolated main-branch repository with only `check.sh`, no remote, and a sibling
 `pilot-a.cards.allow` containing exactly `pilot:PILOT-1` and `pilot:PILOT-2`.
+Setup requires hard links and nonblocking directory locks for allowlist publication.
+A concurrent publisher gets a setup refusal. A retry can replace a generated
+allowlist left behind by an interrupted setup, after checking that the destination
+is still missing or empty.
+Use a destination path without `..` components.
 The allowlist requires 1–20 `pilot:PILOT-<digits>` keys, one per line; blank
 lines and `#` comments are allowed. Preflight and verify enforce the same parser.
 Set `PG_CARD_ALLOWLIST` to that sibling path; never use production cards.
 
-Run `python3 tools/pilot_preflight.py verify --temporal-db /persistent/temporal.db
+Run `pg-pilot-preflight verify --temporal-db /persistent/temporal.db
 --jail-bin /absolute/pg-jail --repo /persistent/pilot-a` (one shell command).
 If `PG_TOKEN_FILE` is set, it must name an absolute regular UTF-8 file with mode
 0600 and a nonempty credential; otherwise `PG_KEEPER_TOKEN` must be nonempty.

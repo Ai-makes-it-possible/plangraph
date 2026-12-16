@@ -1,3 +1,4 @@
+mod agent_writer_route;
 mod lesson_gate;
 mod message_route;
 mod message_time;
@@ -63,6 +64,12 @@ fn finish(
 fn main() {
     std::panic::set_hook(Box::new(|_| {})); // Shadow panics belong in JSONL, not Python stderr.
     let args: Vec<_> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|arg| arg == "agent-writer-route") {
+        std::process::exit(agent_writer_route::hook(
+            std::io::stdin().lock(),
+            &mut std::io::stderr().lock(),
+        ));
+    }
     if args.get(1).is_some_and(|arg| arg == "secret-read") {
         std::process::exit(secret_read::hook(
             std::io::stdin().lock(),

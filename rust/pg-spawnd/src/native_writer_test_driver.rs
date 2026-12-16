@@ -2,9 +2,11 @@
 
 #[derive(Default)]
 struct Fake {
+    round_state: Option<std::path::PathBuf>,
     calls: Vec<Option<String>>,
     heads: usize,
     stale: bool,
+    prepare_error: Option<&'static str>,
     disk: u64,
     disk_after_prepare: Option<u64>,
     gates: bool,
@@ -16,10 +18,12 @@ struct Fake {
     skill: Option<String>,
     /// Verdict and HIGH count of each review run, in order; then ACCEPT.
     verdicts: Vec<(&'static str, usize)>,
+    distinct_review_paths: bool,
     /// Head a review run reports instead of the requested one.
     review_head: Option<&'static str>,
     head_after_review: Option<&'static str>,
     dirty_after_review: bool,
+    dirty_after_turn: bool,
     /// Fast-check runs that fail before the first green one.
     fast_failures: usize,
     check_fix_lines: usize,
@@ -31,12 +35,16 @@ struct Fake {
     head_script: Vec<&'static str>,
     /// Turns after which HEAD is still the base (no commit yet).
     uncommitted_turns: usize,
+    python_refusals: usize,
     /// When false, green fast checks leave no stamp.
     stamps: bool,
     stamped: Vec<String>,
     reviews: Vec<Option<serde_json::Value>>,
     defer_review_on: Option<usize>,
+    steer_after_review: bool,
+    review_delay: std::time::Duration,
     fail_first_review: bool,
+    review_refusal: Option<&'static str>,
     pushed: Vec<String>,
     alpha_heads: Vec<String>,
     push_failures: usize,
@@ -54,9 +62,17 @@ struct Fake {
     last_saved: serde_json::Value,
     turn_indexes: Vec<serde_json::Value>,
     slice_refusal: Option<&'static str>,
+    memory: Option<serde_json::Value>,
+    memory_brief: Option<String>,
 }
 impl Driver for Fake {
+    fn round_state(&self) -> Option<&std::path::Path> {
+        self.round_state.as_deref()
+    }
     fn prepare(&mut self) -> Result<String, String> {
+        if let Some(reason) = self.prepare_error {
+            return Err(reason.into());
+        }
         if self.stale {
             Err("stale base".into())
         } else {
@@ -112,6 +128,12 @@ impl Driver for Fake {
         }
         Ok("same-session".into())
     }
+    fn memory_brief(&self) -> Option<String> {
+        self.memory_brief.clone()
+    }
+    fn submit_memory(&self) -> Option<serde_json::Value> {
+        self.memory.clone()
+    }
     fn head(&mut self) -> Result<String, String> {
         self.heads += 1;
         if let Some(head) = self.head_after_review.filter(|_| !self.reviews.is_empty()) {
@@ -135,11 +157,17 @@ impl Driver for Fake {
             },
         )
     }
+    fn language_refusal(&self) -> Result<Option<String>, String> {
+        Ok((self.calls.len() <= self.python_refusals).then(|| {
+            "FAIL existing.py: Python lines are frozen (D-7207). Port to Rust and delete the Python implementation. A caller line needs Python-Edit: port example.".into()
+        }))
+    }
     fn has_commits_beyond(&mut self, base: &str, head: &str) -> Result<bool, String> {
         Ok(base != head)
     }
     fn tracked_changes(&mut self) -> Result<bool, String> {
-        Ok(self.dirty_after_review && !self.reviews.is_empty())
+        Ok((self.dirty_after_turn && !self.calls.is_empty())
+            || (self.dirty_after_review && !self.reviews.is_empty()))
     }
     fn collect_alpha(&mut self, head: &str) -> Result<Option<Value>, String> {
         self.alpha_heads.push(head.into());
@@ -167,6 +195,12 @@ impl Driver for Fake {
         previous: Option<&serde_json::Value>,
     ) -> Result<serde_json::Value, String> {
         self.reviews.push(previous.cloned());
+        if !self.review_delay.is_zero() {
+            std::thread::sleep(self.review_delay);
+        }
+        if let Some(reason) = self.review_refusal {
+            return Err(reason.into());
+        }
         if self.fail_first_review && self.reviews.len() == 1 {
             return Err("temporary route preview failure".into());
         }
@@ -183,10 +217,12 @@ impl Driver for Fake {
         } else {
             self.verdicts.remove(0)
         };
-        let text = format!(
-            "{}VERDICT: {verdict}\n",
-            "HIGH a.rs:1 - finding\n".repeat(high)
-        );
+        let finding = if self.distinct_review_paths {
+            format!("HIGH fixture{}.rs:1 - finding\n", self.reviews.len())
+        } else {
+            "HIGH a.rs:1 - finding\n".to_owned()
+        };
+        let text = format!("{}VERDICT: {verdict}\n", finding.repeat(high));
         Ok(
             json!({"verdict":verdict, "head":self.review_head.unwrap_or(head),
             "run_id":format!("run-review{}", self.reviews.len()), "text":text}),
@@ -197,6 +233,12 @@ impl Driver for Fake {
     }
 
     fn pending_steer(&self, record: &Value) -> Result<Vec<crate::native_steer::Message>, String> {
+        if self.steer_after_review && self.reviews.len() == 1 && self.calls.len() == 1 {
+            return serde_json::from_value(json!([{
+                "id": 1, "message": "Check the fixture", "queued_at": "fixture"
+            }]))
+            .map_err(|error| error.to_string());
+        }
         if self.scope_addition
             && record["scope_admissions"].is_null()
             && record["pre_review_gate_failure"].is_object()

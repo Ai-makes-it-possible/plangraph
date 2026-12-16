@@ -1,8 +1,8 @@
 //! `plangraph keeper --as ROLE ARGS...`: the keeper client as one principal. URL, token file
 //! and timeout come from `[keeper]` and `[keeper.profiles.ROLE]` of the site config, so a
-//! role is a config profile instead of a wrapper script per role. The Python keeper CLI of
-//! the configured checkout runs in that checkout; a relative `--file` argument is resolved
-//! from the caller's directory first. Exit code is the client's, 124 on timeout.
+//! role is a config profile instead of a wrapper script per role. Definition previews run
+//! through the current binary. Other verbs run in the configured checkout. A relative
+//! `--file` argument is resolved from the caller's directory first. Exit 124 means timeout.
 use super::config::{expand, SiteConfig};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -63,6 +63,48 @@ fn private_file(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Recognize a check after pg's global options, even when its checkout predates previews.
+fn preview_args(mut args: &[String]) -> Option<Vec<String>> {
+    let matches = |option: &str, flag: &str| flag.len() > 2 && option.starts_with(flag);
+    let mut json = false;
+    loop {
+        match args {
+            [flag, rest @ ..] if matches("--json", flag) => {
+                json = true;
+                args = rest;
+            }
+            [flag, _, rest @ ..] if matches("--config", flag) => args = rest,
+            [flag, rest @ ..]
+                if flag
+                    .split_once('=')
+                    .is_some_and(|(option, _)| matches("--config", option)) =>
+            {
+                args = rest;
+            }
+            _ => break,
+        }
+    }
+    let [verb, flags @ ..] = args else {
+        return None;
+    };
+    if verb != "define" || !flags.iter().any(|flag| matches("--check", flag)) {
+        return None;
+    }
+    let mut native = vec!["keeper".into(), verb.clone()];
+    native.extend(flags.iter().map(|flag| {
+        if matches("--check", flag) {
+            "--check".into()
+        } else {
+            flag.clone()
+        }
+    }));
+    if json && !flags.iter().any(|flag| flag == "--json") {
+        native.push("--json".into());
+    }
+    Some(native)
+}
+
+/// Resolve profile authentication and select the client for the requested verb.
 pub fn plan(
     home: &Path,
     cfg: &SiteConfig,
@@ -83,15 +125,22 @@ pub fn plan(
     private_file(&token).map_err(|e| format!("keeper.profiles.{role}.token_file: {e}"))?;
     let checkout = expand(home, &cfg.paths.checkout);
     let src = checkout.join("src");
-    if !src.join("plangraph/keeper/cli.py").is_file() {
-        return Err("paths.checkout has no src/plangraph/keeper/cli.py".into());
-    }
-    let mut full = vec!["-m".to_owned(), "plangraph.keeper.cli".to_owned()];
-    full.extend(absolute_file_args(args, cwd));
+    let args = absolute_file_args(args, cwd);
+    let (program, args, cwd) = if let Some(preview) = preview_args(&args) {
+        let binary = std::env::current_exe().map_err(|error| error.to_string())?;
+        (binary.to_string_lossy().into_owned(), preview, cwd.into())
+    } else {
+        if !src.join("plangraph/keeper/cli.py").is_file() {
+            return Err("paths.checkout has no src/plangraph/keeper/cli.py".into());
+        }
+        let mut full = vec!["-m".to_owned(), "plangraph.keeper.cli".to_owned()];
+        full.extend(args);
+        (cfg.keeper.python.clone(), full, checkout)
+    };
     Ok(Invocation {
-        program: cfg.keeper.python.clone(),
-        args: full,
-        cwd: checkout,
+        program,
+        args,
+        cwd,
         env: vec![
             ("PG_URL".into(), url),
             ("PG_TOKEN_FILE".into(), token.to_string_lossy().into_owned()),

@@ -39,7 +39,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
                     "lessons" => {
                         lesson_links().map(|links| Source::Tracking((BTreeSet::new(), links)))
                     }
-                    "units" => units().map(Source::Incidents),
+                    "units" => units(env).map(Source::Incidents),
                     "CI" => ci(&state, now).map(Source::Incidents),
                     "runs" => runs(&state.join("runs"), now).map(Source::Incidents),
                     _ => push_refusals(&state, now).map(Source::Incidents),
@@ -202,23 +202,13 @@ fn push_refusals(state: &Path, now: i64) -> Result<Vec<Incident>, String> {
 }
 
 /// Read current failed units from the user manager, including an empty healthy response.
-fn units() -> Result<Vec<Incident>, String> {
-    let output = github::command(
-        "systemctl",
-        &["--user", "--failed", "--no-pager", "--no-legend", "--plain"],
-    )?;
-    output
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|row| {
-            let mut fields = row.split_whitespace();
-            let name = fields.next().ok_or("invalid failed unit")?;
-            if fields.nth(1) != Some("failed") {
-                return Err("unexpected failed-unit response".into());
-            }
-            Ok((format!("failed systemd unit {name}"), Vec::new()))
-        })
-        .collect()
+fn units(env: BTreeMap<String, String>) -> Result<Vec<Incident>, String> {
+    let probe = crate::oversight::probe::SystemProbe { env };
+    let names = super::units::failed_in_scope(&probe, crate::deploy_manifest::Scope::User)?;
+    Ok(names
+        .into_iter()
+        .map(|name| (format!("failed systemd unit {name}"), Vec::new()))
+        .collect())
 }
 
 /// Use CI Watch's open-head query and existing fix-task links for failing jobs.

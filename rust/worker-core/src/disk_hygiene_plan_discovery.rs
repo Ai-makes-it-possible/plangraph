@@ -650,8 +650,8 @@ fn capped_artifacts(
     Ok(true)
 }
 
-/// Above the cleanup floor a sweepable candidate goes once idle for [`SWEEP_AFTER`]; under
-/// pressure it keeps its shorter cutoff and goes as rebuildable scratch.
+/// Above the cleanup floor, select the idle cutoff for the kind of scratch.
+/// Under pressure the candidate keeps its shorter rebuildable-scratch cutoff.
 fn sweep_idle(
     found: &mut [Candidate],
     sweep: &[usize],
@@ -665,7 +665,7 @@ fn sweep_idle(
         let device = devices.get(&item.identity.0);
         let calm = device.and_then(|row| Some(row.start_free_bytes? >= row.cleanup_floor_bytes));
         if calm == Some(true) {
-            item.cutoff = now - SWEEP_AFTER;
+            item.cutoff = now - affected_scratch::sweep_after(item.selector_scratch, SWEEP_AFTER);
             item.maintenance = true;
         } else {
             item.maintenance = false;

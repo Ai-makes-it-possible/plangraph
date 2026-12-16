@@ -8,6 +8,11 @@ the incident to `$FLEET_STATE_DIR/guard-outages/GUARD.alert`. A subsequent
 healthy policy result clears that marker. The collector of host logs can also
 read the first notice from the hook's stderr.
 
+The Bash runner refuses a `pgrep -f` or `pgrep --full` command inside a
+shell wait loop, including common wrappers and substitutions. These searches
+can match other writers on the same host. Have the producer write a file
+marker, then run `plangraph wait files --result done.json --deadline 3600`.
+
 Use Claude Code 2.1.295 or newer and set `onFailure` to `block` on the
 effective PreToolUse entries. This covers a runner that Claude Code itself
 cannot start or run within its timeout. Allow the runner to time out first so

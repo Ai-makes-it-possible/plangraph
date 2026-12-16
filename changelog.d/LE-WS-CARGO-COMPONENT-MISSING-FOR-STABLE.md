@@ -1,0 +1,1 @@
+- Check pinned and stable Cargo during worker host readiness, and keep the checkout's Cargo pin in fast-check pytest fixtures.

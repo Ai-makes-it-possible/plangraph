@@ -263,6 +263,10 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
         fs::rename(&compiled, stamp.with_extension("compile.json"))
             .map_err(|error| error.to_string())?;
     }
+    if status.code() == Some(receipt::HOST_BUSY_EXIT) {
+        let _ = fs::remove_file(&results);
+        return Err(format!("{}: no receipt for {head}", receipt::HOST_BUSY));
+    }
     if args.iter().any(|arg| arg == "--lane") && status.code() != Some(receipt::BUSY_EXIT) {
         let (checks, _) = read_checks(&results)?;
         receipt::landing_gate::publish(root, &head, &tree, &checks)?;
@@ -337,12 +341,19 @@ pub(super) fn diff_paths(root: &Path, merge_base: &str) -> Result<Vec<String>> {
             "-z".into(),
         ],
     )?;
+    let local_inputs = untracked.split('\0').filter(|path| !writer_output(path));
     Ok(tracked
         .split('\0')
-        .chain(untracked.split('\0'))
+        .chain(local_inputs)
         .filter(|s| !s.is_empty())
         .map(String::from)
         .collect())
+}
+
+/// Keep the writer's run status and logs out of the untracked input inventory.
+fn writer_output(path: &str) -> bool {
+    path.strip_prefix("reviews/")
+        .is_some_and(|name| name == "status.txt" || (!name.contains('/') && name.ends_with(".log")))
 }
 
 #[cfg(test)]
@@ -353,4 +364,30 @@ fn a_slot_keeps_its_checkout_beside_it_outside_slot_discovery() {
     assert_eq!(src, Path::new("/cache/cargo-target-pool/slot-2.src"));
     // A name with a dot is not a pool slot, so trim and discovery leave the checkout alone.
     assert!(src.file_name().unwrap().to_str().unwrap().contains('.'));
+}
+
+/// Generated writer outputs must not widen the plan for otherwise bounded local edits.
+#[cfg(test)]
+#[test]
+fn local_diff_keeps_source_edits_and_omits_untracked_writer_outputs() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    git(root, &["init", "-q"]).unwrap();
+    fs::create_dir(root.join("reviews")).unwrap();
+    fs::write(root.join("reviews/tracked.log"), "base").unwrap();
+    git(root, &["add", "reviews/tracked.log"]).unwrap();
+    let tree = git(root, &["write-tree"]).unwrap();
+    for path in [
+        "reviews/tracked.log",
+        "reviews/status.txt",
+        "reviews/check.log",
+        "reviews/notes.md",
+        "source.rs",
+    ] {
+        fs::write(root.join(path), "changed").unwrap();
+    }
+    assert_eq!(
+        diff_paths(root, &tree).unwrap(),
+        ["reviews/tracked.log", "reviews/notes.md", "source.rs"]
+    );
 }

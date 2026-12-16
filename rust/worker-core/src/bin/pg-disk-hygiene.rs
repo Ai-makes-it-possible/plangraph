@@ -18,6 +18,17 @@ use std::{
 mod transient_units;
 
 #[cfg(target_os = "linux")]
+#[path = "pg_disk_hygiene/copies.rs"]
+mod copies;
+
+#[cfg(any(windows, test))]
+#[path = "pg_disk_hygiene/windows.rs"]
+mod windows_hygiene;
+
+#[cfg(windows)]
+use windows_hygiene::run;
+
+#[cfg(target_os = "linux")]
 fn execute(
     args: &[String],
     state: &Path,
@@ -129,9 +140,11 @@ fn execute_with(
         report.summary.skipped.push(format!("{name}: {reason}"));
         report.keep_boundary(row.mount.clone(), "root_unavailable");
     }
+    let mut managed = Vec::new();
     for mount in mounts {
         let root = work_disks::worktree_root(&mount);
         if work_disks::mounted_space(&mount).is_ok() {
+            managed.push(root.clone());
             roots.push(root);
         } else {
             report.keep_boundary(root, "root_unavailable");
@@ -332,26 +345,53 @@ fn execute_with(
         }
     }
     if usable.get() && (budget.clock)() < end {
-        let maintenance = disk_hygiene::sweep_finished_runs(
+        let (maintenance, freed) = disk_hygiene::sweep_finished_runs_in(
             state,
             &pins,
             SystemTime::now(),
             end,
             apply,
             inventory,
+            &managed,
         )?;
         if maintenance.freed_bytes != 0 {
-            use std::os::unix::fs::MetadataExt;
-            if let Some(device) = report
-                .devices
-                .get_mut(&state.join("runs").metadata()?.dev())
-            {
-                device.freed_bytes = device.freed_bytes.saturating_add(maintenance.freed_bytes);
+            for (id, bytes) in freed {
+                if let Some(device) = report.devices.get_mut(&id) {
+                    device.freed_bytes = device.freed_bytes.saturating_add(bytes);
+                }
             }
             report.sample_devices(free);
         }
         report.summary.actions.extend(maintenance.actions);
         report.summary.skipped.extend(maintenance.skipped);
+    }
+    if usable.get() && (budget.clock)() < end {
+        use std::os::unix::fs::MetadataExt as _;
+        let mut attributed = 0_u64;
+        let mut removed = false;
+        let copies = pg_worker_core::work_copies::reap_disposable(
+            Some(state),
+            end,
+            apply,
+            copies::guard(end, budget.clock, inventory),
+            |path, bytes| {
+                removed = true;
+                let device = path.parent().and_then(|parent| parent.metadata().ok());
+                if let Some(row) = device.and_then(|meta| report.devices.get_mut(&meta.dev())) {
+                    row.freed_bytes = row.freed_bytes.saturating_add(bytes);
+                    attributed = attributed.saturating_add(bytes);
+                }
+            },
+        )?;
+        report.summary.freed_bytes = report
+            .summary
+            .freed_bytes
+            .saturating_add(copies.freed_bytes.saturating_sub(attributed));
+        if removed {
+            report.sample_devices(free);
+        }
+        report.summary.actions.extend(copies.actions);
+        report.summary.skipped.extend(copies.skipped);
     }
     report.sync_timing(budget);
     let unreadable_own_processes = unreadable_own_processes.get();
@@ -430,7 +470,7 @@ fn run() -> io::Result<()> {
         .map_or(Ok(()), |error| Err(io::Error::other(error)))
 }
 fn main() -> std::process::ExitCode {
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", windows)))]
     fn run() -> std::io::Result<()> {
         Err(std::io::Error::other("disk hygiene requires Linux"))
     }

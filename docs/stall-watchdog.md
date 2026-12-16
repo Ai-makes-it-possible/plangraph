@@ -133,3 +133,25 @@ Repeated ticks preserve the same alert until a new episode or cancellation escal
 Completed runs without an item still deliver to the parent Inbox; their
 `keeper.delivered` marker records `not-applicable: no item` because the item-event
 API has no target. This holds whether keeper transport is configured or absent.
+
+### Orphaned shell keepalives on Windows
+
+The x64 Windows task runs `plangraph orphan-keepalives --apply` after its stall tick.
+Put the installed `plangraph` on `PATH` when installing the task. The installer pins
+that executable and the checkout directory with `plangraph windows-watchdog-render CHECKOUT PYTHON OUTPUT`
+before registering the UTF-16 task XML. The two actions share a
+two-minute execution limit. The command checks for exact `tail -f /dev/null`
+and `sleep infinity` invocations at least 12 hours old whose parent is gone and
+whose CPU time stays flat during the sample. A process with unavailable ownership
+information or a protected checkout is ineligible. The check uses the same process
+handle for sampling and termination.
+
+Run `plangraph orphan-keepalives` for a report-only sample. In the Plangraph state
+directory, `watchdog/orphan-keepalives.json` reports the stale count, working-set
+bytes observed before termination, and each PID, age, command and stop outcome.
+`watchdog/orphan-keepalives.ndjson` records stop requests and their outcomes.
+Use its timestamped `sample` records to check the seven-day observation window.
+Each completed apply-mode check records the stale count and working-set bytes
+observed before any stops, plus the number of successful stop requests.
+Zero-count samples are retained. Report-only checks update the latest JSON
+without adding an observation to the journal.

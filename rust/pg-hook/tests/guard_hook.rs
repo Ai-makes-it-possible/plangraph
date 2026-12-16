@@ -9,14 +9,102 @@ use std::process::{Command, Output, Stdio};
 const FINISH_MS: &str = "20000";
 const TIMEOUT_MS: &str = "250";
 
-fn run(root: &Path, guard: &str, script: &Path, millis: &str) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_guard-hook"))
+/// Run the live adapter against a guard with isolated incident state.
+fn guard_command(root: &Path, guard: &str, script: &Path, millis: &str) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_guard-hook"));
+    command
         .args([guard, millis])
         .arg(script)
-        .env("FLEET_STATE_DIR", root)
+        .env("FLEET_STATE_DIR", root);
+    command
+}
+
+/// Invoke a fixture guard that needs no event input.
+fn run(root: &Path, guard: &str, script: &Path, millis: &str) -> Output {
+    guard_command(root, guard, script, millis)
         .stdin(Stdio::null())
         .output()
         .unwrap()
+}
+
+/// A background CI wait passes through the same fail-closed hook as other Bash commands.
+#[test]
+fn worktree_guard_allows_background_ci_waits() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let script = root.join("tools/hooks/bash_guard.py");
+    let state = tempfile::tempdir().unwrap();
+    for command in [
+        "plangraph wait ci --pr 42 --deadline 120",
+        "gh run watch 42",
+        "plangraph wait ci --pr 42 --deadline 120 &",
+        "gh run watch 42 &",
+    ] {
+        let mut child = guard_command(state.path(), "bash", &script, FINISH_MS)
+            .current_dir(&root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let event = serde_json::json!({
+            "tool_name":"Bash", "cwd":root,
+            "tool_input":{"command":command,"run_in_background":true},
+        });
+        serde_json::to_writer(child.stdin.take().unwrap(), &event).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{command}: {output:?}");
+    }
+}
+
+/// The installed Bash guard rejects writer waits that scan full process command lines.
+#[test]
+fn full_command_line_waits_require_file_markers() {
+    use std::io::Write;
+    let state = tempfile::tempdir().unwrap();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/hooks/bash_guard.py");
+    let run = |command| {
+        let mut child = guard_command(state.path(), "bash", &script, FINISH_MS)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let payload = serde_json::json!({
+            "hook_event_name": "PreToolUse", "tool_name": "Bash",
+            "tool_input": {"command": command}
+        });
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(payload.to_string().as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    for command in [
+        "while pgrep -f '[c]odex exec'; do :; done",
+        "until test -s done.json; do env /usr/bin/pgrep --full 'writer'; echo pending; done",
+        "while true; do echo \"$(timeout 1 pgrep -af 'writer')\"; done",
+        "while true; do sh -c 'pgrep -f writer || echo done'; done",
+    ] {
+        let result = run(command);
+        assert_eq!(result.status.code(), Some(2), "{command}: {result:?}");
+        let message = String::from_utf8_lossy(&result.stderr);
+        assert!(message.contains("file marker"), "{command}: {message}");
+        assert!(
+            message.contains("plangraph wait files"),
+            "{command}: {message}"
+        );
+    }
+    for command in [
+        "plangraph wait files --result done.json --deadline 3600",
+        "until test -s done.json; do inotifywait -q -e close_write,moved_to .; done",
+        "pgrep -f writer",
+        "while true; do echo 'pgrep -f writer'; break; done",
+    ] {
+        let result = run(command);
+        assert!(result.status.success(), "{command}: {result:?}");
+    }
 }
 
 #[test]
@@ -115,4 +203,30 @@ fn assert_incident(guard: &str) {
         assert!(output.stderr.is_empty());
         assert!(!marker.exists());
     }
+}
+
+#[test]
+fn configured_controller_guard_refuses_a_whole_cargo_suite_at_tool_entry() {
+    use std::io::Write;
+
+    let state = tempfile::tempdir().unwrap();
+    let mut guard = Command::new(env!("CARGO_BIN_EXE_guard-hook"))
+        .args(["bash", FINISH_MS])
+        .arg(state.path().join("delegate-must-not-run"))
+        .env("FLEET_STATE_DIR", state.path())
+        .env(pg_hook::controller::TEST_HOST_ENV, "worker-a")
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    guard
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(br#"{"tool_name":"Bash","tool_input":{"command":"cargo test --workspace"}}"#)
+        .unwrap();
+    let result = guard.wait_with_output().unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&result.stderr)
+        .contains("plangraph host-run --host worker-a . cargo test"));
 }

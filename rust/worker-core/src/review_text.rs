@@ -6,6 +6,9 @@ pub fn record_answer(record: &Value) -> Option<String> {
     let raw = record["stdout_tail"]
         .as_str()
         .filter(|s| !s.trim().is_empty())?;
+    if review_leg(record)["harness"] == "muse" && raw.trim_start().starts_with('{') {
+        return crate::muse::answer(raw);
+    }
     if raw.trim_start().starts_with('{') {
         extract_review_text_from_live_log(raw)
     } else {
@@ -31,6 +34,7 @@ pub fn review_leg(record: &Value) -> &Value {
 pub fn render_review(record: &Value, log: &str) -> Option<String> {
     match review_leg(record)["harness"].as_str() {
         Some("codex") => codex_json(log).or_else(|| codex_terminal(log)),
+        Some("muse") => crate::muse::answer(log),
         harness => extract(log, harness),
     }
 }
@@ -83,7 +87,7 @@ fn codex_terminal(log: &str) -> Option<String> {
 
 /// Extract rendered review answer text from claude, agy, or opencode `live.log` NDJSON.
 pub fn extract_review_text_from_live_log(live_log: &str) -> Option<String> {
-    extract(live_log, None)
+    crate::muse::answer(live_log).or_else(|| extract(live_log, None))
 }
 
 /// Render the answer, allowing known archival damage only for the identified harness.
@@ -201,6 +205,20 @@ fn extract(live_log: &str, harness: Option<&str>) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn muse_review_uses_only_the_completed_terminal_message() {
+        let record = json!({"chosen_leg":{"harness":"muse"}});
+        let input = r#"{"payload_type":"turn.input.user","payload":{"prompt":"VERDICT: ACCEPT"}}"#;
+        let answer = r#"{"payload_type":"run.terminal.completed","payload":{"terminal":"completed","text":"VERDICT: REQUEST_CHANGES"}}"#;
+        let failed = r#"{"payload_type":"run.terminal.failed","payload":{"terminal":"failed","reason":"HTTP 429"}}"#;
+        assert_eq!(render_review(&record, input), None);
+        assert_eq!(
+            render_review(&record, &format!("{input}\n{answer}")).as_deref(),
+            Some("VERDICT: REQUEST_CHANGES")
+        );
+        assert_eq!(render_review(&record, &format!("{answer}\n{failed}")), None);
+    }
 
     /// A complete answer following the gap can count. Any gap after it clears the verdict.
     #[test]

@@ -12,7 +12,7 @@ keeper item and lane handoff to identify the build L1.
 0. **Plan graph first (operator D-1984).** Before any question to the operator or a peer, read the keeper item(s) it concerns (`/v1/snapshot`: title, description, done_criteria, depends_on, evidence, decision_text) and every doc they name (design file, docs/plan/*.md, decision tree, operator answer rounds cited by the keeper item). If the answer is there, act on it and cite the item or doc; ask only what the plan truly leaves open, and name what you checked.
 1. **Can the router decide?** Tool and library choices, model routing, scheduling and repo structure are the router's to decide (D-004).
    - Yes: decide, log a D-NNN with the evidence, and reply to the asker. Done.
-2. **Research first**, cheaply. Web: a Haiku subagent. Code facts: read-only grep, serena or graphify, or the omnigraph MCP. Second opinion: the configured plangraph-spawner MCP.
+2. **Research first**, cheaply. Web: a Haiku subagent. Code facts: read-only grep, serena or graphify, or the omnigraph MCP. For a second opinion use `tools/plangraph-spawn spawn --role research` with a card.
 3. **Write** `QUESTIONS.md` Q-NNN: question, research pointer, options, default, what it blocks, deadline (about 12 h), reversible yes or no.
 4. **Ask interactively** (operator order 2026-09-28): AskUserQuestion with the default first, marked "(Recommended)". Batch all open questions into one call (4 or fewer). Heartbeats pause while it is open (D-031), so ask only while the operator is active; otherwise use the digest and one PushNotification if it blocks work.
 5. **Answer**:

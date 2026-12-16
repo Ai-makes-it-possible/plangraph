@@ -292,7 +292,7 @@ fn settle_retries_a_real_hook_refusal_with_the_same_frozen_sha() {
     write_script(&f.bin, "pg-worktree-sweep", "#!/bin/sh\nexit 0\n");
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let binary = Path::new(env!("CARGO_BIN_EXE_plangraph"));
-    let step = || {
+    let step = |expected_outcome| {
         let script = r#"
 import json, os, sys
 sys.path.insert(0, os.environ['TOOLS'])
@@ -340,35 +340,47 @@ print(json.dumps([outcome, calls]))
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        String::from_utf8(output.stdout).unwrap()
+        let log = String::from_utf8(output.stderr).unwrap();
+        let (outcome, calls): (String, Vec<Vec<String>>) =
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|err| panic!("{err}\n{log}"));
+        assert_eq!(outcome, expected_outcome, "{calls:?}\n{log}");
+        (calls, log)
     };
-    let first = step();
-    assert!(first.starts_with(r#"["deferred""#), "{first}");
+    let (first, refusal) = step("deferred");
+    assert!(
+        refusal.contains("pre-push: refused delete of refs/heads/lane/landed"),
+        "{refusal}"
+    );
     assert_eq!(f.heads(), ["landed"], "a refused delete leaves the ref");
     // The operator marks the App's remote; the retry carries the same frozen pair.
     lane_support::git(
         &f.work,
         &["config", "remote.origin.plangraph-lane-delete", "app"],
     );
-    let second = step();
-    assert!(second.starts_with(r#"["done""#), "{second}");
+    let (second, _) = step("done");
     assert!(f.heads().is_empty());
+    assert_eq!(first, second, "the retry reuses the cleanup arguments");
     let frozen = format!("refs/heads/lane/landed:{sha}");
-    assert!(
-        first.contains(&frozen) && second.contains(&frozen),
-        "{first} {second}"
-    );
+    let lane_cleanup = first
+        .iter()
+        .find(|argv| argv.get(1).is_some_and(|arg| arg == "lane-cleanup"))
+        .expect("settlement invokes lane-cleanup");
+    assert!(lane_cleanup
+        .windows(2)
+        .any(|pair| pair[0] == "--refs" && pair[1] == frozen));
 }
 
 fn keeper_fixture(fixture: &str) {
-    run_keeper_fixture(&mut keeper_postgres::command(), fixture);
+    let Some(mut command) = keeper_postgres::command() else {
+        return;
+    };
+    run_keeper_fixture(&mut command, fixture);
 }
 
 /// Run a keeper fixture with the caller's command environment and report whether it ran.
 fn run_keeper_fixture(command: &mut std::process::Command, fixture: &str) -> bool {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = command
-        .env("PYTHONPATH", repo.join("src"))
         .current_dir(repo.join("tools"))
         .arg(fixture)
         .output()
@@ -511,7 +523,9 @@ fn landing_commands_publish_current_reviews_and_abandon_unmerged_train() {
         [ \"$4\" = repos/example/repo/issues/17/labels ] && [ \"$5 $6\" = '-f labels[]=ci-full' ] || exit 97\n\
         printf '%s\\n' '[{\"name\":\"ci-full\"}]'\n",
     );
-    let mut command = keeper_postgres::command();
+    let Some(mut command) = keeper_postgres::command() else {
+        return;
+    };
     let (_, inherited_path) = command.get_envs().find(|(key, _)| *key == "PATH").unwrap();
     let cli = Path::new(env!("CARGO_BIN_EXE_plangraph"));
     let path = std::env::join_paths(

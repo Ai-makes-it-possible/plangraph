@@ -5,6 +5,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+pub(crate) const COMMAND_TIMEOUT: &str = "route adapter timed out";
+
 pub(crate) struct Adapter<'a>(pub &'a Path);
 
 #[cfg(target_os = "linux")]
@@ -149,14 +151,14 @@ pub(crate) fn run_command_input(
             // Detach blocked readers: escaped descendants can keep their pipes open.
             let (is_stdout, bytes) = receive
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .map_err(|_| ToolError::Internal("route adapter timed out".into()))?;
+                .map_err(|_| ToolError::Internal(COMMAND_TIMEOUT.into()))?;
             if is_stdout {
                 stdout = bytes;
             } else {
                 stderr = bytes;
             }
         }
-        let status = status.ok_or_else(|| ToolError::Internal("route adapter timed out".into()))?;
+        let status = status.ok_or_else(|| ToolError::Internal(COMMAND_TIMEOUT.into()))?;
         let line = pg_worker_core::redact::redact(
             String::from_utf8_lossy(&stderr)
                 .lines()

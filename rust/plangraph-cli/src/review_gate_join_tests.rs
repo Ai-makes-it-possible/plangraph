@@ -55,9 +55,11 @@ fn publish_split(repo: &Path, base: &str, head: &str) -> PathBuf {
         .join(format!("approval-{head}.txt"));
     let range = ResolvedRange {
         repo_root: repo.into(),
+        source_root: repo.into(),
         git_common_dir,
         base_sha: base.into(),
         head_sha: head.into(),
+        local_seats: false,
     };
     let args = parse_args(&["--head".into(), head.into()])
         .unwrap()

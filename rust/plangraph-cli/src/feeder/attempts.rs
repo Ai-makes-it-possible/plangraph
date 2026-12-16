@@ -1,6 +1,7 @@
 //! One read of the Keeper's ended attempts for feeder admission.
-use super::{same_host, Policy, Transport};
-use serde_json::Value;
+use super::{same_host, selection::family, Policy, Transport};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default)]
 pub struct Fleet {
@@ -8,6 +9,7 @@ pub struct Fleet {
     pub error: Option<String>,
     pub host_recent: Vec<String>,
     pub host_ok_24h: usize,
+    pub barren_families: BTreeMap<String, usize>,
 }
 
 fn unavailable(error: String) -> Fleet {
@@ -25,6 +27,7 @@ pub(super) fn read(keeper: &dyn Transport, host: &str, policy: &Policy, now: i64
     }
 }
 
+/// Keep local health history and per-family failure counts across writer hosts.
 fn reduce(rows: &Value, host: &str, policy: &Policy, now: i64) -> Fleet {
     let Some(rows) = rows.as_array() else {
         return unavailable("keeper attempts response must be an array".into());
@@ -33,29 +36,69 @@ fn reduce(rows: &Value, host: &str, policy: &Policy, now: i64) -> Fleet {
     let mut recent: Vec<_> = rows
         .iter()
         .filter_map(|row| {
-            if row["role"] != "implement" || !same_host(row["host"].as_str()?, host, policy) {
+            if row["role"] != "implement" {
                 return None;
             }
+            let attempt_host = row["host"].as_str()?;
             let started = stamp(&row["started_at"])?;
             let ended = stamp(&row["ended_at"])?;
             let class = row["exit_class"]
                 .as_str()
                 .filter(|class| !class.is_empty())?;
             (started <= ended && (now.saturating_sub(86_400)..=now).contains(&ended.timestamp()))
-                .then_some((ended, started, class))
+                .then_some((ended, started, class, attempt_host, row["item"].as_str()))
         })
         .collect();
     recent.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    let local = recent.iter().filter(|row| same_host(row.3, host, policy));
+    let mut families: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let window = policy
+        .barren_window_runs
+        .max(policy.barren_family_pause_runs)
+        .min(50);
+    for (_, _, class, _, item) in &recent {
+        let Some(item) = item.filter(|key| key.contains(':')) else {
+            continue;
+        };
+        let (seen, barren) = families.entry(family(item)).or_default();
+        if *seen < window {
+            *seen += 1;
+            *barren += usize::from(*class != "ok");
+        }
+    }
     Fleet {
         known: true,
         error: None,
-        host_ok_24h: recent.iter().filter(|(_, _, class)| *class == "ok").count(),
-        host_recent: recent
-            .into_iter()
+        host_ok_24h: local.clone().filter(|row| row.2 == "ok").count(),
+        host_recent: local
             .take(policy.barren_window_runs.min(50))
-            .map(|(_, _, class)| class.to_owned())
+            .map(|row| row.2.to_owned())
+            .collect(),
+        barren_families: families
+            .into_iter()
+            .filter(|(_, (_, barren))| *barren >= policy.barren_family_pause_runs)
+            .map(|(family, (_, barren))| (family, barren))
             .collect(),
     }
+}
+
+/// Filter paused families before the seed or any batch member can be claimed.
+pub(super) fn skip_barren(ready: &mut Value, fleet: &Fleet) -> Vec<Value> {
+    let mut skipped = Vec::new();
+    if let Some(items) = ready["items"].as_array_mut() {
+        items.retain(|item| {
+            let Some(key) = item["key"].as_str() else {
+                return true;
+            };
+            let name = family(key);
+            let Some(count) = fleet.barren_families.get(&name) else {
+                return true;
+            };
+            skipped.push(json!({"item_key":key,"reason":format!("barren_family:{name}:{count}")}));
+            false
+        });
+    }
+    skipped
 }
 
 #[cfg(test)]
@@ -66,6 +109,40 @@ mod tests {
 
     const HOST: &str = "alder.build.example";
     const ALIAS: &str = "alder-worker";
+
+    /// Three failed attempts across hosts pause just that family before batching.
+    #[test]
+    fn barren_family_is_skipped_across_hosts() {
+        let policy = Policy::default();
+        let start = "2027-01-01T00:00:00Z";
+        let end = "2027-01-01T00:01:00Z";
+        let now = chrono::DateTime::parse_from_rfc3339(end)
+            .unwrap()
+            .timestamp();
+        let row = |host, item, role, exit_class| {
+            json!({"host":host,"item":item,"role":role,"started_at":start,
+                   "ended_at":end,"exit_class":exit_class})
+        };
+        let fleet = reduce(
+            &json!([
+                row("fixture-a", "demo:ALPHA-1", "implement", "timeout"),
+                row("fixture-b", "demo:ALPHA-2", "implement", "worker_crash"),
+                row("fixture-c", "demo:ALPHA-3", "implement", "timeout"),
+                row("fixture-c", "demo:BETA-1", "implement", "timeout"),
+                row("fixture-c", "demo:BETA-2", "review", "timeout"),
+            ]),
+            "fixture-a",
+            &policy,
+            now,
+        );
+        let mut ready = json!({"items":[{"key":"demo:ALPHA-4"},{"key":"demo:BETA-3"}]});
+        assert_eq!(
+            skip_barren(&mut ready, &fleet),
+            [json!({"item_key":"demo:ALPHA-4","reason":"barren_family:DEMO:ALPHA:3"})]
+        );
+        assert_eq!(ready["items"], json!([{"key":"demo:BETA-3"}]));
+        assert_eq!(fleet.host_recent, ["timeout"]);
+    }
 
     #[test]
     fn host_attempts_reduce_to_recent_classes_and_ok_count() {
