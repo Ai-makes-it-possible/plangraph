@@ -114,7 +114,7 @@ impl Host {
         // Retain the supervisor's build and gate settings without forwarding its credentials.
         let build_and_gate: Vec<_> = command
             .get_envs()
-            .filter_map(|(key, value)| {
+            .filter(|(key, _)| {
                 matches!(
                     key.to_str(),
                     Some(
@@ -126,9 +126,8 @@ impl Host {
                             | "CARGO_PROFILE_DEV_DEBUG"
                     )
                 )
-                .then(|| (key.to_owned(), value.map(ToOwned::to_owned)))
             })
-            .filter_map(|(key, value)| Some((key, value?)))
+            .filter_map(|(key, value)| value.map(|value| (key.to_owned(), value.to_owned())))
             .collect();
         command
             .env_clear()
