@@ -1,0 +1,1 @@
+- Register the agy 1.5.31 Hydrogen high and Neon review IDs and constrain the native CLI review selector to those Gemini candidates (D-7215).

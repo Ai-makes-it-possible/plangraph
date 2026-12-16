@@ -619,24 +619,27 @@ print(json.dumps(dict(argv=argv, status=record['status'])))
 
 #[test]
 fn agy_argon_and_neon_review_legs_are_eligible() {
+    let catalog: Value = serde_json::from_str(include_str!("../../../catalog/ai-registry.json"))
+        .expect("routing catalog JSON");
     for model in [
         "gemini-4-hydrogen-high",
-        "gemini-4-argon-low",
-        "gemini-4-argon-medium",
         "gemini-4-neon-medium",
+        "gemini-4-neon-high",
     ] {
+        assert_eq!(catalog["models"][model]["client_bound"], "agy", "{model}");
         assert!(eligible(&json!({"harness":"agy","model":model})), "{model}");
     }
-    assert!(!eligible(
-        &json!({"harness":"agy","model":"gemini-4-argon-high"})
-    ));
+    for effort in ["low", "medium", "high", "xhigh"] {
+        assert!(!eligible(
+            &json!({"harness":"agy","model":format!("gemini-4-argon-{effort}")})
+        ));
+    }
 }
 
 #[test]
 fn agy_cli_selector_refuses_a_stale_neon_route() {
     let args = json!({"leg":"agy-cli"});
-    let neon =
-        json!({"id":"agy-gemini-4-neon-medium", "harness":"agy", "model":"gemini-4-neon-medium"});
+    let neon = json!({"id":"agy-gemini-4-neon-low", "harness":"agy", "model":"gemini-4-neon-low"});
     let route = json!({"first_leg":neon, "legs":[neon]});
     assert!(select(args.as_object().unwrap(), route.to_string()).is_err());
 }

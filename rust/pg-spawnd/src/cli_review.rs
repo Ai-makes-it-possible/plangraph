@@ -11,7 +11,6 @@ use std::{path::Path, time::Duration};
 #[path = "cli_review_binding.rs"]
 mod binding;
 pub(crate) use binding::{completed as binding_completed, Dispatch};
-const NEON_MEDIUM: &str = "gemini-4-neon-medium";
 pub(crate) const SONNET_HIGH_MODEL: &str = "claude-sonnet-5-5-high";
 
 /// Join the review owner after its monitor stops. When cancellation races
@@ -32,12 +31,7 @@ pub(crate) fn eligible(leg: &Value) -> bool {
         (leg["harness"].as_str(), leg["model"].as_str()),
         (
             Some("agy"),
-            Some(
-                "gemini-4-hydrogen-high"
-                    | "gemini-4-argon-low"
-                    | "gemini-4-argon-medium"
-                    | NEON_MEDIUM
-            )
+            Some("gemini-4-hydrogen-high" | "gemini-4-neon-medium" | "gemini-4-neon-high")
         ) | (Some("agy" | "claude"), Some(SONNET_HIGH_MODEL))
     )
 }
@@ -54,8 +48,7 @@ pub(crate) fn select(args: &Args, text: String) -> Result<String, ToolError> {
         .as_array()
         .ok_or_else(|| parameter("invalid review route"))?
         .iter()
-        // D-6957 blocks selection even if a route still carries the held leg.
-        .filter(|l| eligible(l) && l["harness"] == harness && l["model"] != NEON_MEDIUM)
+        .filter(|l| eligible(l) && l["harness"] == harness)
         .cloned()
         .collect();
     plan["first_leg"] = legs.first().cloned().ok_or_else(|| parameter(NO_LEG))?;
