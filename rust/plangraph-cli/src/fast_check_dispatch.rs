@@ -1,17 +1,18 @@
 //! Fast-check placement and the one busy-host retry.
 //!
 //! A host is eligible when its available memory reaches its floor and its one-minute
-//! load per CPU is below `MAX_LOAD_PER_CPU`. The least loaded eligible host runs the
+//! load per CPU is below the host's threshold. The host with CPU headroom runs the
 //! checks. A completed failure carrying the `host_busy` reason line (printed by
 //! `tools/preflight.py` when an affected-test timeout fired on a loaded host) can retry
 //! once on another eligible host. Other failures are final.
+use pg_worker_core::host_probe::CpuHeadroom;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Load per CPU at or above this value marks a host busy. `tools/ci_select.py` holds the
-/// same number as `HOST_BUSY_LOAD_PER_CPU`; a test keeps the two equal.
+/// Legacy preflight timeout threshold, kept in sync with `tools/ci_select.py`.
+#[allow(dead_code)]
 pub const MAX_LOAD_PER_CPU: f64 = 0.7;
 /// The machine-readable reason a busy-host timeout prints as a JSON line.
 pub const HOST_BUSY: &str = "host_busy";
@@ -30,6 +31,7 @@ pub struct Candidate {
     /// Checkout the command runs in.
     pub cwd: String,
     pub mem_floor_mb: u64,
+    pub cpu_load_threshold: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -37,6 +39,7 @@ pub struct Sample {
     pub mem_available_mb: u64,
     pub cpus: usize,
     pub load1: Option<f64>,
+    pub psi_cpu_avg10: Option<f64>,
     pub unavailable: Option<String>,
 }
 
@@ -71,6 +74,7 @@ pub enum Verdict {
 pub struct Attempt {
     pub host: String,
     pub verdict: Verdict,
+    pub reason: String,
 }
 
 #[derive(Debug)]
@@ -89,9 +93,14 @@ pub trait Fleet: Sync {
 }
 
 /// One-minute load divided by the available CPUs; `None` when either is unknown.
-pub fn load_per_cpu(sample: &Sample) -> Option<f64> {
-    let load = sample.load1.filter(|l| l.is_finite() && *l >= 0.0)?;
-    (sample.cpus > 0).then(|| load / sample.cpus as f64)
+#[cfg(test)]
+fn load_per_cpu(sample: &Sample) -> Option<f64> {
+    cpu_headroom(sample).map(|cpu| cpu.load_per_core)
+}
+
+/// Normalize the dispatch probe using the shared placement comparator.
+fn cpu_headroom(sample: &Sample) -> Option<CpuHeadroom> {
+    CpuHeadroom::new(sample.load1, sample.cpus as u64, sample.psi_cpu_avg10)
 }
 
 /// Why a host may not run the checks; `None` means eligible. An unknown load is never eligible.
@@ -105,11 +114,12 @@ fn rejection(host: &Candidate, sample: &Sample) -> Option<String> {
             sample.mem_available_mb, host.mem_floor_mb
         ));
     }
-    match load_per_cpu(sample) {
+    match cpu_headroom(sample) {
         None => Some("load unknown".into()),
-        Some(load) if load >= MAX_LOAD_PER_CPU => {
-            Some(format!("load {load:.2} per cpu >= {MAX_LOAD_PER_CPU}"))
-        }
+        Some(cpu) if cpu.load_per_core >= host.cpu_load_threshold => Some(format!(
+            "load {:.2} per cpu >= {}",
+            cpu.load_per_core, host.cpu_load_threshold
+        )),
         Some(_) => None,
     }
 }
@@ -172,8 +182,8 @@ fn place<'a>(
     fleet: &dyn Fleet,
     hosts: &'a [Candidate],
     excluded: &[String],
-) -> Result<(&'a Candidate, f64), String> {
-    let mut best: Option<(f64, &Candidate)> = None;
+) -> Result<(&'a Candidate, String), String> {
+    let mut best: Option<(CpuHeadroom, u64, &Candidate)> = None;
     let mut reasons = Vec::new();
     let hosts: Vec<_> = hosts
         .iter()
@@ -187,23 +197,23 @@ fn place<'a>(
         };
         if let Some(reason) = rejection(host, &sample) {
             reasons.push(format!("{}: {reason}", host.name));
-        } else {
-            let load = load_per_cpu(&sample).unwrap_or(f64::MAX);
-            if best.is_none_or(|(b, _)| load < b) {
-                best = Some((load, host));
+        } else if let Some(cpu) = cpu_headroom(&sample) {
+            if best.is_none_or(|(previous, _, _)| cpu.compare(previous).is_lt()) {
+                best = Some((cpu, sample.mem_available_mb, host));
             }
         }
     }
-    best.map(|(load, host)| (host, load)).ok_or_else(|| {
-        format!(
-            "no eligible host for fast checks ({})",
-            if reasons.is_empty() {
-                "none left to try".into()
-            } else {
-                reasons.join("; ")
-            }
-        )
-    })
+    best.map(|(cpu, free, host)| (host, cpu.reason(free)))
+        .ok_or_else(|| {
+            format!(
+                "no eligible host for fast checks ({})",
+                if reasons.is_empty() {
+                    "none left to try".into()
+                } else {
+                    reasons.join("; ")
+                }
+            )
+        })
 }
 
 #[derive(Serialize)]
@@ -219,9 +229,9 @@ pub(super) fn place_writer(
     writer: &str,
 ) -> WriterPlacement {
     match place(fleet, hosts, &[]) {
-        Ok((host, load)) => WriterPlacement {
+        Ok((host, reason)) => WriterPlacement {
             host: host.name.clone(),
-            reason: format!("eligible host with least load ({load:.2} per CPU)"),
+            reason,
         },
         Err(reason) => WriterPlacement {
             host: writer.to_owned(),
@@ -236,8 +246,8 @@ pub fn dispatch(fleet: &mut dyn Fleet, hosts: &[Candidate]) -> Result<Done, Stri
     let mut excluded: Vec<String> = Vec::new();
     let mut busy: Option<Outcome> = None;
     loop {
-        let host = match place(fleet, hosts, &excluded) {
-            Ok((host, _)) => host,
+        let (host, reason) = match place(fleet, hosts, &excluded) {
+            Ok(placement) => placement,
             // A retry with no other eligible host ends on the busy result already in hand.
             Err(error) => {
                 let Some(outcome) = busy else {
@@ -256,6 +266,7 @@ pub fn dispatch(fleet: &mut dyn Fleet, hosts: &[Candidate]) -> Result<Done, Stri
         attempts.push(Attempt {
             host: host.name.clone(),
             verdict,
+            reason,
         });
         excluded.push(host.name.clone());
         if verdict == Verdict::HostBusy && attempts.len() < MAX_ATTEMPTS {

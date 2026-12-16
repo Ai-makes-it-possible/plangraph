@@ -7,6 +7,7 @@ fn host(route: Option<&str>, distro: Option<&str>) -> Candidate {
         wsl_distro: distro.map(Into::into),
         cwd: "/srv/it's".into(),
         mem_floor_mb: 0,
+        cpu_load_threshold: pg_worker_core::host_probe::DEFAULT_CPU_LOAD_THRESHOLD,
     }
 }
 fn words(items: &[&str]) -> Vec<String> {
@@ -168,6 +169,7 @@ fn log_attempts_appends_one_row_per_attempt_and_report_reads_the_file_back() {
     let attempt = |host: &str, verdict| Attempt {
         host: host.into(),
         verdict,
+        reason: "cpu_headroom load_per_core=0.10 psi_avg10=1.00 free_mb=4096".into(),
     };
     let busy_then_pass = Done {
         verdict: Verdict::Pass,
@@ -188,6 +190,7 @@ fn log_attempts_appends_one_row_per_attempt_and_report_reads_the_file_back() {
     log_attempts(&log, &failed).unwrap();
     let text = std::fs::read_to_string(&log).unwrap();
     assert_eq!(text.lines().count(), 3, "{text}");
+    assert!(text.lines().all(|line| line.contains("cpu_headroom")));
     assert!(
         text.lines().nth(1).unwrap().contains(r#""attempt":2"#),
         "{text}"

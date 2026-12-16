@@ -259,3 +259,8 @@ A leased Cargo command samples the pool's busy slots at launch. Each gets the
 effective CPU count divided by the busy slots, with a floor of two for both
 `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS`. Explicit environment values win.
 On Linux the build runs at niceness 10 or lower scheduling priority.
+
+Fast-check dispatch ranks eligible hosts with the same CPU headroom readings as
+writer and review placement. The host profile sets `cpu_load_threshold`,
+which defaults to 0.8 load per available processor. Each dispatch attempt's
+log row includes the CPU load and pressure that led to its placement.

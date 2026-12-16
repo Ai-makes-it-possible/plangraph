@@ -11,6 +11,7 @@ use crate::fast_check_dispatch::{
 };
 use pg_worker_core::host_command;
 use pg_worker_core::host_probe::{self, HostProbe};
+use pg_worker_core::host_profile::HostProfile;
 use pg_worker_core::hosts::HostRegistry;
 use std::io::Write;
 use std::path::Path;
@@ -127,6 +128,7 @@ impl Fleet for Machines {
             mem_available_mb: probe.mem_available_mb,
             cpus: probe.cpus,
             load1: probe.load1,
+            psi_cpu_avg10: probe.psi_cpu_avg10,
             unavailable,
         })
     }
@@ -190,13 +192,16 @@ fn candidates(
     repo: &str,
     only: &[String],
 ) -> Result<Vec<Candidate>, String> {
-    let me = registry.self_host().id.clone();
+    let me = registry.self_host();
+    let checkout = me
+        .repo("plangraph")
+        .map_or(Path::new("."), |repo| Path::new(&repo.root));
     let found: Vec<Candidate> = registry
         .hosts
         .iter()
         .filter(|h| !h.inventory_only() && (only.is_empty() || only.contains(&h.id)))
         .filter_map(|h| {
-            let route = if h.id == me {
+            let route = if h.id == me.id {
                 None
             } else {
                 Some(h.ssh_route()?)
@@ -207,6 +212,7 @@ fn candidates(
                 wsl_distro: h.wsl_distro.clone(),
                 cwd: h.repo(repo)?.root.clone(),
                 mem_floor_mb: h.caps.mem_floor_mb,
+                cpu_load_threshold: HostProfile::placement_cpu_threshold(checkout, &h.id, None),
             })
         })
         .collect();
@@ -224,7 +230,7 @@ fn log_attempts(path: &Path, done: &crate::fast_check_dispatch::Done) -> Result<
         .map_err(|e| format!("{}: {e}", path.display()))?;
     for (index, attempt) in done.attempts.iter().enumerate() {
         let row = serde_json::json!({
-            "host": attempt.host, "attempt": index + 1, "verdict": attempt.verdict,
+            "host": attempt.host, "attempt": index + 1, "verdict": attempt.verdict, "reason": attempt.reason,
         });
         writeln!(file, "{row}").map_err(|e| e.to_string())?;
     }
