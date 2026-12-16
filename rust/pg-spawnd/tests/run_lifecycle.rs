@@ -110,6 +110,71 @@ fn page(state: &Path, cursor: &str) -> Value {
 }
 
 #[test]
+fn batch_fix_cross_process_cancellation_remains_terminal_after_the_runner_saves() {
+    let state = tempfile::tempdir().unwrap();
+    let running = json!({"run_id":"run-fixture","role":"review","status":"running","started":1});
+    publish_record(state.path(), &running);
+    let mut cancelled = running.clone();
+    cancelled["status"] = json!("cancelled");
+    cancelled["exit_code"] = json!(1);
+    cancelled["ended"] = json!(2);
+    publish_record(state.path(), &cancelled);
+    let mut late = running;
+    late["status"] = json!("failed");
+    late["exit_code"] = json!(137);
+    late["ended"] = json!(3);
+    publish_record(state.path(), &late);
+    let record: Value = serde_json::from_slice(
+        &std::fs::read(state.path().join("runs/run-fixture/record.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(record, cancelled);
+    let rows = page(state.path(), "0");
+    assert_eq!(rows["rows"].as_array().unwrap().len(), 2);
+    assert_eq!(rows["rows"][1]["status"], "cancelled");
+}
+
+#[test]
+fn batch_fix_cancel_finishes_when_the_review_ownership_probe_is_unavailable() {
+    let state = tempfile::tempdir().unwrap();
+    let output = test_python::command()
+        .args([
+            "-c",
+            r#"
+import asyncio, subprocess, sys
+from unittest.mock import patch
+from plangraph.spawner.service import SpawnService
+
+async def run():
+    service = SpawnService(state=sys.argv[1])
+    for run_id, failure in [('run-missing', RuntimeError('missing binary')),
+                            ('run-timedout', subprocess.TimeoutExpired('fixture', 30))]:
+        record = dict(run_id=run_id, role='review', status='running', review_checkout=True)
+        service._save(record)
+        task = asyncio.create_task(asyncio.Event().wait())
+        service.tasks[run_id] = task
+        with patch('plangraph.fleet_snapshot._projection_binary', side_effect=(
+                failure if run_id == 'run-missing' else None), return_value='fixture'), \
+             patch('subprocess.run', side_effect=failure):
+            cancelled = await service.cancel(run_id)
+        assert task.cancelled()
+        assert service.result(run_id) == cancelled
+        assert (cancelled['status'], cancelled['exit_code']) == ('cancelled', 1)
+
+asyncio.run(run())
+"#,
+        ])
+        .arg(state.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn lifecycle_replays_terminal_publication_after_interruption() {
     let state = tempfile::tempdir().unwrap();
     publish(state.path(), "queued", Value::Null);

@@ -223,6 +223,18 @@ fn publish_snapshot(
     if expected.is_some() && previous.as_ref() != expected {
         return Ok(());
     }
+    // The canceller owns the terminal outcome even if the original runner
+    // publishes an exit based on its older running snapshot.
+    if previous.as_ref().is_some_and(|previous| {
+        previous["status"] == "cancelled"
+            && !previous["ended"].is_null()
+            && previous["run_kind"] != "native-codex"
+            && (record["status"] != previous["status"]
+                || record["exit_code"] != previous["exit_code"]
+                || record["ended"] != previous["ended"])
+    }) {
+        return Ok(());
+    }
     if previous
         .as_ref()
         .is_some_and(|previous| projection(previous) == projection(record))
