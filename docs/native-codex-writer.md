@@ -230,7 +230,9 @@ An empty route records `review_status: deferred_to_batch_seat`, the
 `review_deferred_head`, and the per-leg `review_causes`. With matching route
 evidence and passing checks on the exact head, the worker records a
 `writer_checks_only` acceptance and uses the normal lane push gates. Once a
-seat is admitted, normal verdict retries apply.
+seat is admitted, normal verdict retries apply. On push retry, a legacy marker
+without a deferred head can be cleared when the saved review and acceptance
+receipt both bind the seat's ACCEPT to the exact checked head.
 The card's `review_dir` selects a target-host directory; the default is
 `<worktree>/reviews`. The run record stores `writer_status_path` and
 `writer_slices_path`. A card can set either path explicitly using an absolute

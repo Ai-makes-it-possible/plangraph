@@ -1,6 +1,64 @@
 use super::*;
 use std::fs;
 
+/// A bare interpreter selector can be used with a Linux environment on WSL.
+#[test]
+fn follow_up_uv_allows_bare_python_selectors() {
+    let cache = tempfile::tempdir().unwrap();
+    let cwd = Path::new("/mnt/d/uv-guard-fixture");
+    let target = cache.path().join("environment");
+    for args in [
+        &["pip", "install", "example", "--python", "3.12"][..],
+        &["pip", "install", "example", "-pcpython-3.12"],
+    ] {
+        let args = args.iter().map(OsString::from).collect::<Vec<_>>();
+        assert!(
+            guard_args_with_project(cwd, Some(&target), &args, None, None).is_ok(),
+            "{args:?}"
+        );
+    }
+    let args = ["pip", "install", "example", "--python", "./bin/python"].map(OsString::from);
+    assert_eq!(
+        guard_args_with_project(cwd, Some(&target), &args, None, None),
+        Err(ENV_REFUSAL)
+    );
+}
+
+/// An unresolved parent traversal cannot hide a future environment on a drive mount.
+#[test]
+fn follow_up_uv_refuses_unresolved_parent_targets() {
+    let args = ["venv", "../../mnt/d/uv-guard-fixture/.venv"].map(OsString::from);
+    assert_eq!(
+        guard_args_with_project(Path::new("/tmp/uv-guard-fixture"), None, &args, None, None),
+        Err(ENV_REFUSAL)
+    );
+    let tree = tempfile::tempdir().unwrap();
+    let cwd = tree.path().join("checkout");
+    fs::create_dir(&cwd).unwrap();
+    assert!(guard_target(&cwd, Path::new("../new-environment")).is_ok());
+}
+
+/// Option arguments before the command cannot hide an explicit pip destination.
+#[test]
+fn follow_up_uv_consumes_options_before_the_command() {
+    for (option, value) in [("--log-level", "debug"), ("--refresh-package", "fixture")] {
+        let args = [
+            option,
+            value,
+            "pip",
+            "install",
+            "--target=/mnt/d/uv-guard-fixture/.venv",
+            "example",
+        ]
+        .map(OsString::from);
+        assert_eq!(
+            guard_args_with_project(Path::new("/tmp"), None, &args, None, None),
+            Err(ENV_REFUSAL),
+            "{args:?}"
+        );
+    }
+}
+
 /// A mounted Windows checkout gets a Linux cache path.
 #[test]
 fn uv_wsl_launcher_isolates_the_project_environment() {

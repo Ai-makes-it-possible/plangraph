@@ -30,13 +30,17 @@ fn resolved(path: &Path) -> Option<PathBuf> {
     if !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
         return None;
     }
+    resolve_prefix(path)
+}
+
+/// Resolve existing parents without normalizing across an unresolved directory.
+fn resolve_prefix(path: &Path) -> Option<PathBuf> {
     let prefix = path.ancestors().find(|p| fs::symlink_metadata(p).is_ok())?;
-    Some(
-        prefix
-            .canonicalize()
-            .ok()?
-            .join(path.strip_prefix(prefix).ok()?),
-    )
+    let suffix = path.strip_prefix(prefix).ok()?;
+    if suffix.components().any(|part| part == Component::ParentDir) {
+        return None;
+    }
+    Some(prefix.canonicalize().ok()?.join(suffix))
 }
 
 /// Find the containing checkout for a launch from a subdirectory.
@@ -122,17 +126,24 @@ fn option(arg: &std::ffi::OsStr) -> (&[u8], Option<&Path>) {
 
 /// Refuse a direct environment write to a drive mount, including a Linux-side alias.
 fn guard_target(directory: &Path, target: &Path) -> Result<(), &'static str> {
+    if !cfg!(target_os = "linux") {
+        return Ok(());
+    }
     let target = directory.join(target);
+    let canonical = resolve_prefix(&target);
     if windows_mount(&target)
-        || target
-            .canonicalize()
-            .ok()
-            .or_else(|| resolved(&target))
-            .is_some_and(|target| windows_mount(&target))
+        || canonical.as_deref().is_some_and(windows_mount)
+        || (canonical.is_none() && target.components().any(|part| part == Component::ParentDir))
     {
         return Err(ENV_REFUSAL);
     }
     Ok(())
+}
+
+/// A Python interpreter version or name is a selector. Validate explicit paths.
+fn interpreter_path(python: &Path) -> bool {
+    let bytes = python.as_os_str().as_encoded_bytes();
+    python.is_absolute() || bytes.contains(&b'/') || bytes.contains(&b'\\')
 }
 
 /// Validate the launch, selected project and explicit environment write targets.
@@ -170,9 +181,10 @@ fn guard_args_with_project(
         match flag {
             b"--directory" | b"-C" => directory = value(),
             b"--project" => project = value(),
-            b"--python" | b"-p" | b"--target" | b"-t" | b"--prefix" => {
-                pip_targets.extend(value());
+            b"--python" | b"-p" => {
+                pip_targets.extend(value().filter(|path| interpreter_path(path)))
             }
+            b"--target" | b"-t" | b"--prefix" => pip_targets.extend(value()),
             b"--color"
             | b"--allow-insecure-host"
             | b"--config-file"
@@ -189,6 +201,8 @@ fn guard_args_with_project(
             | b"--keyring-provider"
             | b"--exclude-newer"
             | b"--exclude-newer-package"
+            | b"--log-level"
+            | b"--refresh-package"
             | b"--cache-dir" => {
                 value();
             }

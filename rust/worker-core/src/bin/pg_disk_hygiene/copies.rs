@@ -1,28 +1,46 @@
 //! Process protection for the disposable work-copy reaper.
 use pg_worker_core::disk_hygiene::HygieneInventory;
-use std::{cell::RefCell, io, path::Path, time::Instant};
+use std::{io, path::Path, time::Instant};
 
-/// Check whether process evidence protects a scheduled disposable checkout.
+/// Refresh process evidence for each removal while the hygiene budget permits it.
 pub(super) fn guard<'a>(
     end: Instant,
     clock: &'a dyn Fn() -> Instant,
     inventory: impl Fn(Instant) -> io::Result<HygieneInventory> + 'a,
 ) -> impl Fn(&Path) -> io::Result<bool> + 'a {
-    let snapshot = RefCell::new(None);
     move |path| {
         if clock() >= end {
             return Ok(false);
         }
-        let mut snapshot = snapshot.borrow_mut();
-        let inventory = snapshot
-            .get_or_insert_with(|| inventory(end))
-            .as_ref()
-            .map_err(|error| io::Error::new(error.kind(), error.to_string()))?;
-        Ok(!inventory.blocks(path))
+        let inventory = inventory(end)?;
+        Ok(clock() < end && !inventory.blocks(path))
     }
 }
 
-/// One snapshot protects the whole reap phase while the deadline still bounds each removal.
+/// A process entering a later checkout before its removal keeps that checkout live.
+#[test]
+fn follow_up_work_copy_cleanup_protects_new_process_references() {
+    let now = Instant::now();
+    let end = now + std::time::Duration::from_secs(1);
+    let late = Path::new("/fixture/later");
+    let busy = std::cell::Cell::new(false);
+    let clock = || now;
+    let check = guard(end, &clock, |_| {
+        let cwds = if busy.get() {
+            vec![late.as_os_str().as_encoded_bytes()]
+        } else {
+            vec![]
+        };
+        HygieneInventory::decode(&serde_json::to_vec(&serde_json::json!({
+            "version": 1, "cwds": cwds, "open_paths": [], "cargo_targets": [],
+        }))?)
+    });
+    assert!(check(Path::new("/fixture/first")).unwrap());
+    busy.set(true);
+    assert!(!check(late).unwrap());
+}
+
+/// The reaper checks each candidate and stops collecting evidence at the deadline.
 #[test]
 fn alpha_regression_work_copy_cleanup_reuses_one_snapshot() {
     let now = Instant::now();
@@ -37,8 +55,8 @@ fn alpha_regression_work_copy_cleanup_reuses_one_snapshot() {
     let path = Path::new("fixture-checkout");
     assert!(check(path).unwrap());
     assert!(check(path).unwrap());
-    assert_eq!(reads.get(), 1);
+    assert_eq!(reads.get(), 2);
     clock.set(end);
     assert!(!check(path).unwrap());
-    assert_eq!(reads.get(), 1);
+    assert_eq!(reads.get(), 2);
 }

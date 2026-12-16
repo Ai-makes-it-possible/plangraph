@@ -514,6 +514,8 @@ present copies. It prints changed rows and exits 1 when it finds drift.
 by host and project using the registry samples. Disk hygiene considers terminal
 registered writer checkouts and disposable clones, records what it removes,
 and keeps work copies whose publication, ownership or process checks fail.
+Before each disposable clone removal, it refreshes process evidence within
+the hygiene pass deadline.
 A managed Windows checkout can restore inherited permissions on its pytest cache
 when its worker finishes or its clone is removed.
 

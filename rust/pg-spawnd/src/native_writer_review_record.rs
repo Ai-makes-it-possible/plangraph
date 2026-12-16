@@ -76,7 +76,7 @@ pub(super) fn deferred_head(record: &Value) -> Option<&str> {
 }
 
 /// Remove deferred route evidence once a seat returns a verdict.
-fn clear_deferred_route(record: &mut Value) {
+pub(super) fn clear_deferred_route(record: &mut Value) {
     if record["review_status"] == super::REVIEW_DEFERRED || deferred_head(record).is_some() {
         for field in [
             "review_status",
