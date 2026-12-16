@@ -75,6 +75,9 @@ On Linux, the native supervisor publishes its PID and start token before
 checking the workspace. A launch already marked cancelled stays cancelled.
 The CLI's dedicated bootstrap supplies its identity until the native supervisor
 starts. Cancellation uses the owning host's record and process-tree verification.
+Use `plangraph_agent_cancel` with the exact `run_id` to stop an individual
+native writer. Use the returned run record to distinguish `stopping` from
+`stopped` or `cancelled`.
 
 A lock per ledger covers admission through run-record creation. Overlapping
 admission refuses with `round_admission_busy`, and an unfinished writer on the

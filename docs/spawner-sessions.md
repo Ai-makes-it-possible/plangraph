@@ -124,6 +124,15 @@ unconditionally under rule D-158 (requiring a UUID or hex id for `--resume`/`-r`
 and no `-n`/`--name`, while keeping `claude -p`/`--print`, `claude --resume`,
 `claude agents` and `claude stop` allowed).
 
+## Fleet daemon ownership
+
+On Linux and WSL, `pg-spawnd session` starts the background launcher in a user
+scope under `app.slice` so a shared daemon started by that launcher survives
+the end of an individual writer or reviewer scope. Without a working user
+systemd manager, the launcher starts a separate POSIX session. Fleet session
+control addresses the session ID, and stdio MCP helpers have their own
+per-session process groups.
+
 ## Watchdog writer identity
 
 `pg-spawnd session watchdog-writer-spec WRITER_NAME SESSION_ID CWD` reads the

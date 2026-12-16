@@ -59,7 +59,7 @@ use std::{
     borrow::Cow,
     io::{self, BufWriter, IsTerminal, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
     sync::LazyLock,
 };
 
@@ -403,8 +403,8 @@ fn local(
     if let Some(pin) = &pin {
         pin.revalidate()?;
     }
-    let output = Command::new(argv[0])
-        .args(&argv[1..])
+    let managed = pg_worker_core::run::group_unix::scope_available(process::SHARED_SLICE);
+    let output = process::background_command(argv[0], &argv[1..], managed)
         .stdin(Stdio::inherit())
         .current_dir(&args.cwd)
         .envs(target_env)
