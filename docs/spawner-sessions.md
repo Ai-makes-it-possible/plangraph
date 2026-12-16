@@ -133,6 +133,9 @@ systemd manager, the launcher starts a separate POSIX session. Fleet session
 control addresses the session ID, and stdio MCP helpers have their own
 per-session process groups.
 
+Fleet SSH command capture uses file-backed output so a peer holding an
+output descriptor cannot extend the command's wait.
+
 ## Watchdog writer identity
 
 `pg-spawnd session watchdog-writer-spec WRITER_NAME SESSION_ID CWD` reads the

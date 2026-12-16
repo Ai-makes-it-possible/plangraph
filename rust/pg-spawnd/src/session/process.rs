@@ -34,43 +34,6 @@ pub(super) fn background_command(program: &str, args: &[&str], managed: bool) ->
     command
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fleet_shared_daemon_bootstrap_has_an_independent_session_without_systemd() {
-        let output = background_command("sh", &["-c", "echo $$; ps -o sid= -p $$"], false)
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        let ids: Vec<_> = stdout.split_whitespace().collect();
-        assert_eq!(ids.len(), 2);
-        assert_eq!(ids[0], ids[1]);
-    }
-
-    #[test]
-    fn fleet_shared_daemon_bootstrap_uses_a_sibling_systemd_slice() {
-        let command = background_command("claude", &["--bg", "fixture"], true);
-        assert_eq!(command.get_program(), "systemd-run");
-        assert_eq!(
-            command.get_args().collect::<Vec<_>>(),
-            [
-                "--user",
-                "--scope",
-                "--quiet",
-                "--collect",
-                "--slice=app.slice",
-                "--",
-                "claude",
-                "--bg",
-                "fixture",
-            ]
-        );
-    }
-}
-
 pub(super) fn capture(
     command: &mut Command,
     input: Option<&[u8]>,
@@ -116,4 +79,41 @@ pub(super) fn capture(
         stdout: out,
         stderr: err,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fleet_shared_daemon_bootstrap_has_an_independent_session_without_systemd() {
+        let output = background_command("sh", &["-c", "echo $$; ps -o sid= -p $$"], false)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let ids: Vec<_> = stdout.split_whitespace().collect();
+        assert_eq!(ids.len(), 2);
+        assert_eq!(ids[0], ids[1]);
+    }
+
+    #[test]
+    fn fleet_shared_daemon_bootstrap_uses_a_sibling_systemd_slice() {
+        let command = background_command("claude", &["--bg", "fixture"], true);
+        assert_eq!(command.get_program(), "systemd-run");
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            [
+                "--user",
+                "--scope",
+                "--quiet",
+                "--collect",
+                "--slice=app.slice",
+                "--",
+                "claude",
+                "--bg",
+                "fixture",
+            ]
+        );
+    }
 }
