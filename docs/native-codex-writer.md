@@ -188,6 +188,21 @@ An empty route records `review_status: deferred_to_batch_seat` and the per-leg
 the batch review. A writer turn that leaves staged or unstaged tracked edits
 fails with `uncommitted_edits` before review or slice registration. Once a
 seat is admitted, normal verdict retries apply.
+
+The failed run retains its checkout and records a private binary patch, an
+index patch, and a diffstat. Run `pg-spawnd writer-recover RECORD` on the owning
+host to commit the saved tracked changes with the run's plan items and writer
+trailer. The command verifies the saved head and both patches before invoking
+Git. Record a deliberate discard with `pg-spawnd writer-recover RECORD --discarded`
+after clearing the tracked edits. Reap and disk hygiene retain the checkout
+while the record has a pending recovery.
+
+Native briefs can declare `STATUS_FILE`, `SLICES_FILE`, and `OUTPUT_DIR`.
+The worker validates these paths against the run's writable roots before
+launch. Every native turn receives `PLANGRAPH_OUTPUT_DIR`, which defaults to
+the run's `output` directory. The terminal record names the retained copy in
+`output_export` when files were written. A failed export records the error
+and keeps the source files.
 The card's `review_dir` selects a target-host directory; the default is
 `<worktree>/reviews`. The run record stores `writer_status_path` and
 `writer_slices_path`. A card can set either path explicitly using an absolute
@@ -242,6 +257,14 @@ The probe starts Codex's sandbox and commits in a scratch linked worktree using 
 same sandbox overrides as the writer. On Linux, the writer account's AppArmor policy
 must allow Codex's Bubblewrap helper to create its user namespace. A denied sandbox
 startup marks the host unready.
+
+The Windows command builder gives `uv` run-local cache and managed-Python
+directories. A directory preparation error reports `preflight_uv` before
+prompt submission. On a Windows host with Codex and uv installed, run the
+ignored sandbox check from `rust/` with
+`cargo test -p pg-spawnd --bin pg-spawnd windows_codex_sandbox_reads_writer_uv_paths -- --ignored`.
+The clone commit check uses
+`cargo test -p pg-spawnd --bin pg-spawnd windows_codex_sandbox_commits_in_writer_clone -- --ignored`.
 
 On Linux, the native supervisor verifies its Codex process group is empty
 before releasing a completed or failed turn. A group with live members after

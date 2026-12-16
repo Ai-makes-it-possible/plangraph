@@ -128,6 +128,7 @@ impl Host {
             &self.repo,
         )?
         .into_owned();
+        self.validate_outputs(&request["card"])?;
         if let Some(files) = request["card"]["files"].as_array() {
             let paths = files.iter().filter_map(Value::as_str).collect::<Vec<_>>();
             let required =
@@ -233,6 +234,9 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
         .join("native-request.json");
     let _supervisor = crate::writer_control::supervisor_guard(record)?;
     let prior = read_record(record)?;
+    if pg_worker_core::pending_writer_recovery(&prior) {
+        return Err("pending uncommitted edits: use pg-spawnd writer-recover RECORD".into());
+    }
     let request = crate::native_writer_scope::read_verified_request(&prior, &request_path)?;
     let requested = request["record_path"]
         .as_str()
@@ -268,7 +272,11 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
     pg_spawnd::lane_guard::publish_marker(request, &mut record);
     let mut host = Host::from_request(request, &record, record_path)?;
     if let Err(reason) = host.configure(request) {
-        record["status"] = json!("failed");
+        record["status"] = json!(if reason.starts_with("output_outside_run:") {
+            "refused"
+        } else {
+            "failed"
+        });
         record["exit_code"] = json!(5);
         record["reason"] = json!(reason);
         return host.save(&record);
@@ -302,7 +310,13 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
     }
     host.save(&record)?;
     let brief = host.brief.clone();
-    native_writer::run(&mut host, record, &brief);
+    let finished = native_writer::run(&mut host, record, &brief);
+    if finished["reason"] == "uncommitted_edits" {
+        return Err(finished["status_line"]
+            .as_str()
+            .unwrap_or("uncommitted_edits")
+            .into());
+    }
     Ok(())
 }
 
@@ -397,6 +411,9 @@ fn reopen(state: &Path, id: &str, mode: ResumeMode<'_>) -> Result<Value, String>
             .is_some_and(|rows| !rows.is_empty())
     {
         return Err("native writer has no safely ended run to resume".into());
+    }
+    if pg_worker_core::pending_writer_recovery(&record) {
+        return Err("pending uncommitted edits: use pg-spawnd writer-recover RECORD".into());
     }
     let session = record["session_id"]
         .as_str()

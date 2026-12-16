@@ -262,14 +262,29 @@ impl StepActions for Actions {
         if self.terminal_replay && self.record["exit_code"] == code {
             return Ok(());
         }
-        self.record["exit_code"] = json!(code);
+        let mut dirty = false;
         if let Ok(head) = self.host.head() {
             self.record["final_head"] = json!(head);
-            native_writer::collect_terminal_head(&mut self.host, &mut self.record, &head);
+            dirty =
+                native_writer::preserve_dirty_terminal(&mut self.host, &mut self.record, &head)?;
+            if dirty {
+                self.record["reason"] = json!("uncommitted_edits");
+            } else {
+                native_writer::collect_terminal_head(&mut self.host, &mut self.record, &head);
+            }
         }
-        self.record["status"] = json!(if code == 0 { "completed" } else { "failed" });
+        self.record["exit_code"] = json!(if dirty { 7 } else { code });
+        self.record["status"] = json!(if code == 0 && !dirty {
+            "completed"
+        } else {
+            "failed"
+        });
         self.record["ended"] = json!(pg_worker_core::run::finalize::now());
-        self.host.save(&self.record)
+        self.host.save(&self.record)?;
+        if dirty && code == 0 {
+            return Err("uncommitted_edits".into());
+        }
+        Ok(())
     }
 
     fn claim(&mut self, items: &[String]) -> Result<Claim, String> {

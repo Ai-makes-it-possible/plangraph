@@ -49,6 +49,10 @@ pub(crate) trait Driver {
     fn tracked_changes(&mut self) -> Result<bool, String> {
         Ok(false)
     }
+    /// Capture the worktree's recovery evidence when the run ends dirty.
+    fn capture_uncommitted(&self, _head: &str) -> Result<Value, String> {
+        Ok(Value::Null)
+    }
     fn has_commits_beyond(&mut self, base: &str, head: &str) -> Result<bool, String>;
     /// Preserve a terminal writer head and hand it to alpha intake.
     fn collect_alpha(&mut self, _head: &str) -> Result<Option<Value>, String> {
@@ -331,18 +335,29 @@ fn finish(
     };
     // Even a failed writer may have committed; retain the last observable head.
     if let Ok(head) = driver.head() {
-        if exit == 0 {
-            if let Err((code, failure)) = timing::require_committed_worktree(driver) {
-                exit = code;
+        match preserve_dirty_terminal(driver, &mut record, &head) {
+            Ok(true) => {
+                if let Some(previous) = reason.replace("uncommitted_edits".into()) {
+                    if previous != "uncommitted_edits" {
+                        record["terminal_error"] = json!(previous);
+                    }
+                }
+                exit = 7;
+            }
+            Err(failure) if exit == 0 => {
+                exit = 7;
                 reason = Some(failure);
             }
+            _ => {}
         }
         if exit == 0 && record["final_head"] != head {
             exit = 7;
             reason = Some("HEAD changed after review".into());
         }
         record["final_head"] = json!(head);
-        collect_terminal_head(driver, &mut record, &head);
+        if reason.as_deref() != Some("uncommitted_edits") {
+            collect_terminal_head(driver, &mut record, &head);
+        }
     }
     record["exit_code"] = json!(exit);
     record["status"] = json!(if reason.as_deref() == Some(STOPPED) {
@@ -382,6 +397,35 @@ fn finish(
     }
     driver.end_cargo_target(record["ended"].is_number());
     record
+}
+
+/// Keep recovery evidence on the failed run even when writing the patch itself fails.
+pub(super) fn preserve_dirty_terminal(
+    driver: &mut impl Driver,
+    record: &mut Value,
+    head: &str,
+) -> Result<bool, String> {
+    if !driver.tracked_changes()? {
+        return Ok(false);
+    }
+    let mut completion = "FAILED uncommitted_edits".to_owned();
+    match driver.capture_uncommitted(head) {
+        Ok(receipt) => {
+            if let (Some(path), Some(stat)) =
+                (receipt["patch"].as_str(), receipt["diffstat"].as_str())
+            {
+                completion.push_str(&format!(
+                    " patch {path} ({})",
+                    stat.lines().map(str::trim).collect::<Vec<_>>().join(", ")
+                ));
+            }
+            record["recovery"] = receipt;
+        }
+        Err(error) => record["recovery_error"] = json!(error),
+    }
+    record["error"] = json!(completion);
+    record["status_line"] = record["error"].clone();
+    Ok(true)
 }
 
 /// Send only commits made beyond the original writer base to alpha.
@@ -521,12 +565,19 @@ fn lifecycle(
     unreachable!()
 }
 /// Fields of an ended run that `writer-resume` of a saved request drops before it restarts.
-pub(crate) const SAVED_REOPEN_FIELDS: &[&str] =
-    &["ended", "exit_code", "reason", "result", "status_line"];
+pub(crate) const SAVED_REOPEN_FIELDS: &[&str] = &[
+    "ended",
+    "exit_code",
+    "error",
+    "reason",
+    "result",
+    "status_line",
+];
 /// Fields of an ended run that `pg-spawnd resume` drops before it restarts.
 pub(crate) const RESUME_REOPEN_FIELDS: &[&str] = &[
     "ended",
     "exit_code",
+    "error",
     "reason",
     "result",
     "round_stop",

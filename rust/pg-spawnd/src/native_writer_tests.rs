@@ -46,7 +46,12 @@ fn fix_round_refuses_when_head_moves_during_review() {
         let record = run(&mut driver, json!({"item_key":"demo:FIX"}), "brief");
         assert_eq!(driver.calls, vec![None]);
         assert!(driver.pushed.is_empty());
-        let reason = record["reason"].as_str().unwrap();
+        let reason = if dirty {
+            assert_eq!(record["reason"], "uncommitted_edits");
+            record["terminal_error"].as_str().unwrap()
+        } else {
+            record["reason"].as_str().unwrap()
+        };
         for required in [
             "demo:FIX",
             "same-session",

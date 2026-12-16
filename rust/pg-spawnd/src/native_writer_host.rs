@@ -2,6 +2,10 @@
 use crate::native_writer::{self, DiskSample, Driver};
 #[path = "native_writer_lab.rs"]
 mod lab;
+#[path = "native_writer_outputs.rs"]
+mod outputs;
+#[path = "native_writer_recovery.rs"]
+pub(crate) mod recovery;
 use pg_worker_core::cargo_build_target::{Placement, PIN_ENV};
 use pg_worker_core::run::lifecycle;
 use serde_json::{json, Value};
@@ -207,6 +211,16 @@ impl Host {
         session: Option<&str>,
         directory: &Path,
     ) -> Result<Command, String> {
+        self.writer_command_for_platform(codex, session, directory, cfg!(windows))
+    }
+
+    fn writer_command_for_platform(
+        &self,
+        codex: impl AsRef<std::ffi::OsStr>,
+        session: Option<&str>,
+        directory: &Path,
+        windows: bool,
+    ) -> Result<Command, String> {
         let pin = self.cargo_build()?;
         let cargo_target = self.prepare_turn_target(&pin)?;
         let git_dirs = crate::native_writer_sandbox::git_dirs(&self.cwd, Some(&self.tool_path))
@@ -219,6 +233,13 @@ impl Host {
         );
         let mut command = self.command(codex);
         crate::native_writer_sandbox::apply_env(&mut command, std::env::vars_os(), &self.tool_path);
+        if windows {
+            crate::native_writer_sandbox::windows_uv(&mut command, directory)?;
+        }
+        let output_directory = self.output_directory();
+        fs::create_dir_all(&output_directory)
+            .map_err(|error| format!("output_directory: {error}"))?;
+        command.env("PLANGRAPH_OUTPUT_DIR", output_directory);
         command.env(
             "PG_WRITER_PLAN_ITEMS",
             serde_json::to_string(&context::item_keys(&self.brief)).map_err(|e| e.to_string())?,
@@ -688,6 +709,10 @@ impl Driver for Host {
         self.git(&["status", "--porcelain", "--untracked-files=no"])
             .map(|status| !status.is_empty())
     }
+    /// Preserve the final edits in the private run directory.
+    fn capture_uncommitted(&self, head: &str) -> Result<Value, String> {
+        recovery::capture(&self.cwd, &self.tool_path, &self.record_path, head)
+    }
     /// Pin the commit even if the intake command is unavailable.
     fn collect_alpha(&mut self, head: &str) -> Result<Option<Value>, String> {
         let reference = format!("refs/plangraph/alpha-outbox/{head}");
@@ -848,6 +873,18 @@ impl Driver for Host {
         let mut record = record.clone();
         if let Some(directory) = self.record_path.parent() {
             crate::native_steer::project_admissions(directory, &mut record)?;
+            let output = self.output_directory();
+            record["output_dir"] = json!(output);
+            if record["ended"].is_number() {
+                let exported = self.validate_outputs(&json!({})).and_then(|()| {
+                    outputs::export(&output, directory).map_err(|error| error.to_string())
+                });
+                match exported {
+                    Ok(Some(destination)) => record["output_export"] = json!(destination),
+                    Ok(None) => {}
+                    Err(error) => record["output_export_error"] = json!(error),
+                }
+            }
         }
         record["cwd"] = json!(self.cwd);
         record["review_dir"] = json!(self.reviews);
@@ -930,6 +967,10 @@ mod tests;
 #[cfg(test)]
 #[path = "native_writer_host_sandbox_tests.rs"]
 mod sandbox_tests;
+
+#[cfg(test)]
+#[path = "native_writer_recovery_tests.rs"]
+mod recovery_tests;
 
 #[cfg(all(test, unix))]
 #[path = "native_writer_review_progress_tests.rs"]

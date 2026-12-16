@@ -100,6 +100,7 @@ mod shared_target;
 pub mod sweep_facts;
 mod sweep_runs;
 pub use sweep_runs::finished as run_finished;
+pub use sweep_runs::pending_recovery as pending_writer_recovery;
 pub mod unit_refs;
 pub mod work_disks;
 pub mod worker_host;

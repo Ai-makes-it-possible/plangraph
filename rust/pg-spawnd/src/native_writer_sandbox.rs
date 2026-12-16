@@ -71,7 +71,36 @@ pub(crate) const ENV_ALLOW: &[&str] = &[
 ];
 
 fn allowed(name: &OsStr) -> bool {
-    name.to_str().is_some_and(|n| ENV_ALLOW.contains(&n))
+    name.to_str().is_some_and(|n| {
+        ENV_ALLOW.contains(&n)
+            || (cfg!(windows)
+                && ["SystemRoot", "COMSPEC", "PATHEXT", "USERPROFILE"]
+                    .iter()
+                    .any(|key| key.eq_ignore_ascii_case(n)))
+    })
+}
+
+/// Keep Windows uv cache and managed interpreter writes under the admitted run directory.
+pub(super) fn windows_uv(command: &mut Command, run: &Path) -> Result<(), String> {
+    for (variables, name) in [
+        (&["UV_CACHE_DIR"][..], "uv-cache"),
+        (&["UV_PYTHON_INSTALL_DIR"][..], "uv-python"),
+        (&["TEMP", "TMP"][..], "temp"),
+    ] {
+        let directory = run.join(name);
+        let prepare = || -> std::io::Result<()> {
+            std::fs::create_dir_all(&directory)?;
+            if !std::fs::symlink_metadata(&directory)?.is_dir() {
+                return Err(std::io::Error::other("expected a directory"));
+            }
+            tempfile::NamedTempFile::new_in(&directory)?.close()
+        };
+        prepare().map_err(|error| format!("preflight_uv: {}: {error}", variables[0]))?;
+        for variable in variables {
+            command.env(variable, &directory);
+        }
+    }
+    Ok(())
 }
 
 /// The inherited variables the writer child may keep.

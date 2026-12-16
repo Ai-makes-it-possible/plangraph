@@ -16,7 +16,11 @@ fn follow_up_payload(
     session: Option<&str>,
     prompt: &str,
 ) -> Result<String, String> {
-    let turn = format!("{prompt}\nReview directory: {}\n", host.reviews.display());
+    let turn = format!(
+        "{prompt}\nReview directory: {}\nOutput directory: {}\n",
+        host.reviews.display(),
+        host.output_directory().display()
+    );
     if session.is_none() {
         return Ok(turn);
     }

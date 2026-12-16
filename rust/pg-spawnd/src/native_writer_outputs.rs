@@ -1,0 +1,147 @@
+use super::Host;
+use serde_json::Value;
+use std::{
+    fs, io,
+    path::{Component, Path, PathBuf},
+};
+
+/// Read the explicit output directives in the writer brief.
+fn declarations(brief: &str) -> impl Iterator<Item = (&str, &str)> {
+    let fields = brief
+        .rsplit_once("\n# Run values\n")
+        .map_or(brief, |(_, fields)| {
+            fields.split("\n# ").next().unwrap_or(fields)
+        });
+    fields.lines().filter_map(|line| {
+        let (key, value) = line.trim().split_once(':')?;
+        if !matches!(key, "STATUS_FILE" | "SLICES_FILE" | "OUTPUT_DIR") {
+            return None;
+        }
+        let value = value.trim();
+        let path = match value.chars().next()? {
+            delimiter @ ('"' | '`') => value[1..].split_once(delimiter)?.0,
+            _ => value.split_whitespace().next()?,
+        };
+        Some((key, path))
+    })
+}
+
+/// Resolve an existing path or the nearest existing ancestor of a future output.
+fn physical(path: &Path) -> io::Result<PathBuf> {
+    match path.canonicalize() {
+        Ok(resolved) => Ok(resolved),
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound
+                && matches!(path.symlink_metadata(), Err(missing) if missing.kind() == io::ErrorKind::NotFound) =>
+        {
+            let parent = path.parent().ok_or(error)?;
+            Ok(physical(parent)?.join(
+                path.file_name()
+                    .ok_or_else(|| io::Error::other("missing output filename"))?,
+            ))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+impl Host {
+    /// Refuse output declarations that resolve outside the roots granted to the run.
+    pub(super) fn validate_outputs(&self, card: &Value) -> Result<(), String> {
+        let run = self.record_path.parent().ok_or("run directory missing")?;
+        let roots = [self.cwd.as_path(), self.reviews.as_path(), run]
+            .into_iter()
+            .map(physical)
+            .collect::<io::Result<Vec<_>>>()
+            .map_err(|error| format!("output_outside_run: {error}"))?;
+        let explicit = ["writer_status_path", "writer_slices_path"]
+            .into_iter()
+            .filter_map(|key| card[key].as_str().map(|path| (key, path)));
+        for (key, path) in declarations(&self.brief).chain(explicit) {
+            self.validate_output_path(key, path, &roots)?;
+        }
+        let output = self.output_directory();
+        self.validate_output_path("OUTPUT_DIR", &output.to_string_lossy(), &roots)
+    }
+
+    /// Keep paths inside a named root and reject redirects through existing symlinks.
+    fn validate_output_path(&self, key: &str, path: &str, roots: &[PathBuf]) -> Result<(), String> {
+        let refusal = || format!("output_outside_run: {key} {path}");
+        if path.starts_with(['~', '$', '%']) || (!cfg!(windows) && path.contains('\\')) {
+            return Err(refusal());
+        }
+        let path = Path::new(path);
+        if path.components().any(|part| {
+            matches!(part, Component::ParentDir)
+                || matches!(part, Component::Normal(name) if [".git", ".codex", ".agents", ".aws"].iter().any(|blocked| name == *blocked))
+        }) {
+            return Err(refusal());
+        }
+        let resolved = physical(&self.cwd.join(path)).map_err(|_| refusal())?;
+        if !roots
+            .iter()
+            .any(|root| resolved != *root && resolved.starts_with(root))
+        {
+            return Err(refusal());
+        }
+        Ok(())
+    }
+
+    /// Resolve the declared output directory, defaulting to the private run directory.
+    pub(super) fn output_directory(&self) -> PathBuf {
+        declarations(&self.brief)
+            .find_map(|(key, path)| (key == "OUTPUT_DIR").then(|| self.cwd.join(path)))
+            .unwrap_or_else(|| self.record_path.with_file_name("output"))
+    }
+}
+
+/// Copy files from a finished writer's output directory into its retained run record directory.
+pub(super) fn export(source: &Path, run: &Path) -> io::Result<Option<PathBuf>> {
+    let meta = match source.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if !meta.is_dir() {
+        return Err(io::Error::other("output source is not a directory"));
+    }
+    let source = source.canonicalize()?;
+    let run = run.canonicalize()?;
+    if run.starts_with(&source) {
+        return Err(io::Error::other("output source includes the run directory"));
+    }
+    let staging = tempfile::Builder::new()
+        .prefix(".output-export-")
+        .tempdir_in(&run)?;
+    let mut paths = vec![(source, staging.path().to_path_buf())];
+    let mut files = 0;
+    while let Some((source, target)) = paths.pop() {
+        for entry in fs::read_dir(source)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            let target = target.join(entry.file_name());
+            if kind.is_dir() {
+                fs::create_dir(&target)?;
+                paths.push((entry.path(), target));
+            } else if kind.is_file() {
+                let mut input = pg_spawnd::record_file::open_record(&entry.path())?;
+                let mut output = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(target)?;
+                io::copy(&mut input, &mut output)?;
+                files += 1;
+            } else {
+                return Err(io::Error::other("output contains a link or special file"));
+            }
+        }
+    }
+    if files == 0 {
+        return Ok(None);
+    }
+    let destination = run.join("output-export");
+    if destination.symlink_metadata().is_ok() {
+        return Ok(Some(staging.keep()));
+    }
+    fs::rename(staging.path(), &destination)?;
+    Ok(Some(destination))
+}
