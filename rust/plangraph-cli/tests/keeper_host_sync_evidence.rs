@@ -44,3 +44,37 @@ fn host_sync_proof_requires_every_named_host() {
     assert_eq!(covered["binaries"], json!({"host-one": ["bin:plangraph"]}));
     assert_eq!(proof("No explicit hosts"), covered);
 }
+
+#[test]
+fn pending_deploy_includes_the_named_host_without_a_report() {
+    let output = test_python::command()
+        .args([
+            "-c",
+            r#"
+import json
+from plangraph.keeper.store_close import CloseMixin
+
+class Store(CloseMixin):
+    def _frozen_release_coverage(self, item):
+        return {'host-one': None}
+    def _evidence(self, key):
+        return []
+
+print(json.dumps(Store()._deploy_pending(
+    {'key': 'demo:H-1', 'description': 'Deploy-Hosts: host-one, host-two'},
+    ['rust/example/src/main.rs'], None)))
+"#,
+        ])
+        .env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        json!(["host-one:bin:example", "host-two:bin:example"])
+    );
+}
