@@ -134,3 +134,21 @@ fn context_usage_only_reads_the_bounded_tail() {
     let padding = " ".repeat(256 * 1024);
     assert_eq!(read(&format!("{main}\n{padding}\n{invalid}")), None);
 }
+
+#[cfg(unix)]
+#[test]
+fn context_usage_returns_null_promptly_for_a_fifo() {
+    use std::{ffi::CString, time::Duration};
+
+    let state = tempfile::tempdir().unwrap();
+    let fifo = state.path().join("transcript");
+    let path = CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: the path is NUL-terminated and lives through this call.
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"));
+    command.arg("context-usage").arg(&fifo);
+    let output = pg_worker_core::host_command::output(&mut command, Duration::from_secs(2))
+        .expect("context usage should return before the FIFO has a writer");
+    assert_eq!(output, b"null");
+}

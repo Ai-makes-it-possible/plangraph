@@ -253,6 +253,8 @@ runs in the Unix hook test suite.
 The context guard reads transcript usage through `pg-spawnd context-usage
 TRANSCRIPT`. It reports the latest usable main-session input and cache token
 count from the last 256 KiB as JSON, or `null` when none is available.
+Non-regular transcript paths, including FIFOs, return `null` without waiting
+for a writer.
 Assistant records marked `isSidechain: true` are skipped. Install the matching
 `pg-spawnd` build with the updated hook. A missing reader, timeout or malformed
 reply leaves usage unknown. Strict hook mode still applies to the other checks.
