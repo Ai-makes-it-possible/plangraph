@@ -419,6 +419,8 @@ diffs, including when a writer restarts with open findings.
 runs the same completed-head checks used by native writers. It emits a JSON
 diagnostic and can persist it with `--record FILE`. An optional `--words FILE`
 selects the private scrub vocabulary.
+The gate refuses a script removed from the base or missing from a sparse checkout
+when that script is tracked in the checked revision.
 
 Fast checks run affected Python files and named Rust integration targets or unit
 modules. Shared configuration can request broader coverage. The selector records
