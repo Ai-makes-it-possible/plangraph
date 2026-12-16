@@ -98,14 +98,7 @@ struct Host {
     /// families it is reviewed against.
     python_src: Option<PathBuf>,
 }
-/// Read command output for callers that consume trimmed text.
 fn output(command: &mut Command) -> Result<String, String> {
-    let result = successful_output(command)?;
-    Ok(String::from_utf8_lossy(&result.stdout).trim().into())
-}
-
-/// Collect successful command output and report both streams on failure.
-fn successful_output(command: &mut Command) -> Result<std::process::Output, String> {
     let result = command.output().map_err(|e| e.to_string())?;
     if !result.status.success() {
         // A tool may report on stdout only; the failure carries both streams in full.
@@ -116,7 +109,7 @@ fn successful_output(command: &mut Command) -> Result<std::process::Output, Stri
             String::from_utf8_lossy(&result.stderr).trim()
         ));
     }
-    Ok(result)
+    Ok(String::from_utf8_lossy(&result.stdout).trim().into())
 }
 fn shared_check_error(status: &ExitStatus, output: &str) -> Option<String> {
     if status.code() == Some(pg_worker_core::fast_check_stamp::BUSY_EXIT) {
@@ -339,9 +332,9 @@ impl Host {
         }
         Ok(row)
     }
-    /// List exact paths in the committed range, with renames as deletions and additions.
-    fn committed_path_output(&self, base: &str, head: &str) -> Result<String, String> {
-        let output = successful_output(self.command("git").arg("-C").arg(&self.cwd).args([
+    /// List the paths in the committed head delta, including both sides of renames.
+    fn committed_paths(&self, base: &str, head: &str) -> Result<Vec<String>, String> {
+        let diff = Self::listing_in(self.command("git").current_dir(&self.cwd).args([
             "diff",
             "--name-only",
             "--no-renames",
@@ -349,16 +342,17 @@ impl Host {
             &format!("{base}...{head}"),
             "--",
         ]))?;
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        Ok(diff
+            .split('\0')
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned)
+            .collect())
     }
 
     /// Scan the actual head diff for cross-language test references.
     fn tests_for_head(&self, base: &str, head: &str) -> Result<Vec<String>, String> {
-        let diff = self.committed_path_output(base, head)?;
-        let paths = diff
-            .split('\0')
-            .filter(|path| !path.is_empty())
-            .collect::<Vec<_>>();
+        let paths = self.committed_paths(base, head)?;
+        let paths: Vec<_> = paths.iter().map(String::as_str).collect();
         pg_spawnd::batch_writer_brief::named_tests(&self.repo, &self.cwd, &paths)
     }
 

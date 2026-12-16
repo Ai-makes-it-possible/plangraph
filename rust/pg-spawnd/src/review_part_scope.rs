@@ -94,15 +94,24 @@ fn refuse(message: String) -> ToolError {
     }
 }
 
-/// A patch can start inside a key block. Check both full blobs before inlining any fragment.
+/// Reject binary or omitted evidence and check both blobs for key blocks before inlining.
 fn require_inline_safe(root: &Path, files: &[core::MeasuredPatch]) -> Result<(), ToolError> {
     use pg_worker_core::workspace_resolver::git_output_until;
     use std::time::Instant;
     for file in files {
-        let text = String::from_utf8_lossy(&file.bytes);
-        if text.lines().any(|line| line == "GIT binary patch") {
-            return Err(refuse("binary patch requires repository tools".into()));
+        if file.omitted {
+            return Err(refuse(format!(
+                "{}: omitted patch requires repository tools",
+                file.paths.join(" -> ")
+            )));
         }
+        if core::has_git_binary_patch(&file.bytes) {
+            return Err(refuse(format!(
+                "{}: binary patch requires repository tools",
+                file.paths.join(" -> ")
+            )));
+        }
+        let text = String::from_utf8_lossy(&file.bytes);
         if !text.lines().any(|line| line.starts_with("@@ ")) {
             continue;
         }
@@ -188,7 +197,11 @@ pub(crate) fn plan(
     if launch.split_inline_diff && plan.manifest.parts.is_empty() {
         return Err(refuse("review split has no changed files".into()));
     }
-    if inline && (launch.split_inline_diff || plan.manifest.parts.len() > 1) {
+    if inline
+        && (launch.split_inline_diff
+            || plan.manifest.parts.len() > 1
+            || files.iter().any(|file| file.omitted))
+    {
         require_inline_safe(&range.root, &files)?;
     }
     Ok(
@@ -229,7 +242,7 @@ pub(crate) fn joint_plan(args: &Args, legs: &[Value]) -> Result<ScopePlan, ToolE
         false,
     )
     .map_err(refuse)?;
-    if plan.manifest.parts.len() < 2 {
+    if plan.manifest.parts.len() < 2 && !files.iter().any(|file| file.omitted) {
         return Err(parameter("split review requires multiple scopes"));
     }
     plan.manifest.criteria_digest = args["card"]["review_criteria_digest"]
@@ -249,15 +262,6 @@ pub(crate) fn joint_plan(args: &Args, legs: &[Value]) -> Result<ScopePlan, ToolE
         inline: false,
         reused: vec![],
     })
-}
-
-/// Ask the adapter to defer inlining, leaving patch rendering to the Rust executor.
-pub(crate) fn adapter_card(card: &Value) -> Value {
-    let mut adapted = card.clone();
-    if adapted["diff_ref"]["repo_id"].is_null() {
-        adapted["diff_ref"]["repo_id"] = json!("review-part");
-    }
-    adapted
 }
 
 /// Prepare a patch prompt after workspace isolation, so the reviewer can see the artifact.
@@ -301,7 +305,12 @@ pub(crate) fn attach(
         }
         write_patch(&launch.cwd, &path, part.bytes)?;
     }
-    let mut prefix = format!("{banner}Pinned review head {}. Read your diff with one plain command: cat {path}\nUse one plain command per shell call, without pipes or chained commands.\nPart map:\n", part.manifest.head);
+    let mut prefix = format!("{banner}Pinned review head {}. Read your assigned evidence with one plain command: cat {path}\nUse one plain command per shell call, without pipes or chained commands.\n", part.manifest.head);
+    if scope.name.as_deref() == Some("file-summary") {
+        prefix.push_str(&core::escape_payload(part.bytes));
+        prefix.push_str("Use the pinned checkout to inspect this file if needed.\n");
+    }
+    prefix.push_str("Part map:\n");
     for (index, other) in part.manifest.parts.iter().enumerate() {
         prefix.push_str(&format!(
             "{} {}: {}\n",
@@ -337,4 +346,23 @@ fn write_patch(root: &Path, relative: &str, bytes: &[u8]) -> Result<(), ToolErro
     }
     atomic_write_private(&root.join(relative), bytes)
         .map_err(|_| parameter("could not write review patch"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A raw Git binary patch requires repository tools even without an omission flag.
+    #[test]
+    fn review_regression_split_inline_refuses_unmarked_binary_patch() {
+        let file = core::MeasuredPatch {
+            paths: vec!["blob.bin".into()],
+            bytes: b"diff --git a/blob.bin b/blob.bin\nGIT binary patch\nliteral 1\n".to_vec(),
+            item: None,
+            generated: false,
+            omitted: false,
+        };
+        let error = require_inline_safe(Path::new("."), &[file]).unwrap_err();
+        assert!(error.into_error_data().message.contains("binary patch"));
+    }
 }

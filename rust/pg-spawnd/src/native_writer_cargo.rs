@@ -143,7 +143,14 @@ impl Host {
         {
             return Ok(());
         }
-        let plan = super::output(&mut self.pre_review_plan_command()?)?;
+        let base = self.base_pin();
+        let paths = self.committed_paths(&base, "HEAD")?;
+        let plan = super::output(
+            self.command("plangraph")
+                .args(["fast-checks", "--plan", "--base", &base, "--files"])
+                .args(paths)
+                .current_dir(&self.cwd),
+        )?;
         for command in plan.lines().filter_map(|line| {
             let (label, args) = line.split_once(": cargo ")?;
             let verb = label.rsplit_once('/')?.1;
@@ -165,18 +172,6 @@ impl Host {
             }
         }
         Ok(())
-    }
-
-    /// Plan pre-review lints from the committed diff so run artifacts cannot widen it.
-    fn pre_review_plan_command(&self) -> Result<Command, String> {
-        let base = self.base_pin();
-        let paths = self.committed_path_output(&base, "HEAD")?;
-        let mut command = self.command("plangraph");
-        command
-            .args(["fast-checks", "--plan", "--base", &base, "--files"])
-            .args(paths.split_terminator('\0'))
-            .current_dir(&self.cwd);
-        Ok(command)
     }
 
     /// Construct the owned fast-check command with the writer's admitted build mount.
@@ -243,35 +238,40 @@ mod tests {
         fs::write(&host.record_path, json!({"cargo_build":pin}).to_string()).unwrap();
     }
 
-    /// Drive the lint plan from a commit even when the worktree holds a writer report.
+    /// The writer's report must stay in place without widening the committed lint plan.
     #[test]
-    fn pre_review_plan_uses_only_committed_paths() {
-        let run = tempfile::tempdir().unwrap();
-        let (host, _, checkout) = fixture_host(&run);
+    fn pre_review_lint_plan_uses_committed_paths_with_status_present() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut host, _, cwd) = fixture_host(&dir);
         let git = |args: &[&str]| {
-            let mut command = pg_worker_core::git_test_support::command(&checkout);
-            super::super::output(command.args(args)).unwrap();
+            super::super::output(pg_worker_core::git_test_support::command(&cwd).args(args))
+                .unwrap()
         };
         git(&["update-ref", &host.base_pin(), "HEAD"]);
-        fs::write(checkout.join(" review.rs"), "fn main() {}\n").unwrap();
-        git(&["add", " review.rs"]);
-        git(&["commit", "-qm", "review"]);
-        fs::create_dir(checkout.join("reviews")).unwrap();
-        fs::write(checkout.join("reviews/status.txt"), "DONE\n").unwrap();
-        let command = host.pre_review_plan_command().unwrap();
-        let args: Vec<_> = command.get_args().collect();
-        assert_eq!(
-            args,
-            [
-                "fast-checks",
-                "--plan",
-                "--base",
-                &host.base_pin(),
-                "--files",
-                " review.rs"
-            ]
-            .map(std::ffi::OsStr::new)
+        fs::create_dir_all(cwd.join("rust/pg-spawnd/src")).unwrap();
+        fs::write(cwd.join("rust/pg-spawnd/src/committed change.rs"), "").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "change"]);
+        for path in [
+            "rust/Cargo.toml",
+            "tools/ci_select.py",
+            "reviews/status.txt",
+        ] {
+            fs::create_dir_all(cwd.join(path).parent().unwrap()).unwrap();
+            fs::write(cwd.join(path), "").unwrap();
+        }
+        pg_worker_core::executable_test_support::write_private_executable(
+            dir.path().join("plangraph"),
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > plan-args\n",
         );
+        host.tool_path = format!("{}:{}", dir.path().display(), host.tool_path);
+        host.pre_review_lints().unwrap();
+        let args = fs::read_to_string(cwd.join("plan-args")).unwrap();
+        assert!(
+            args.ends_with("--files\nrust/pg-spawnd/src/committed change.rs\n"),
+            "{args}"
+        );
+        assert!(cwd.join("reviews/status.txt").is_file());
     }
 
     #[test]

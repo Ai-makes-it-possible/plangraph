@@ -84,8 +84,8 @@ including formatting and Clippy for the changed crates, file size, code and docs
 policy, item trailers and private scrub.
 Pre-review Cargo lints use the writer's reserved target and the shared Rust
 build settings for incremental compilation, debug information and parallel jobs.
-The lint plan uses the committed review range so writer reports in the worktree
-do not expand the selected crates.
+The lint plan uses the committed base-to-head paths so local writer reports
+stay outside the crate selection.
 The writer records the exact candidate head and review basis before launching a review.
 The basis records the destination base, the upstream fork, the observed main and
 the selected diff base. The review worker checks the upstream fork against its own
@@ -429,10 +429,6 @@ Fast checks replay each pytest node cited by a `Fails-at-Base` trailer in
 trailers and failures that do not reproduce produce a warning with the claiming
 commit and test. The affected test selection still determines whether the head
 passes.
-
-The Rust fast-check integration fixtures provide their own interpreter for the
-isolated pytest probe. That interpreter delegates the affected fixture scripts
-to Python, so the fixtures can run on hosts without pytest.
 
 The native writer unit tests share a simulated driver fixture. The fixture is
 included in the test module so check plans can keep using the existing test names.
