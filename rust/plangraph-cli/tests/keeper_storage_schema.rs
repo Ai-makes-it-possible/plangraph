@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 #[derive(Debug, Deserialize)]
 struct StorageSchema {
     columns: BTreeMap<String, Vec<String>>,
+    types: BTreeMap<String, Vec<String>>,
     nullable_columns: BTreeMap<String, Vec<String>>,
     indexes: BTreeMap<String, String>,
     triggers: BTreeMap<String, String>,
@@ -32,11 +33,13 @@ with closing(open_db(sys.argv[1], create=True)) as conn:
     try:
         columns = {}
         nullable_columns = {}
-        for table, column, nullable in conn.execute(
-            'SELECT table_name, column_name, is_nullable FROM information_schema.columns '
+        types = {}
+        for table, column, nullable, data_type in conn.execute(
+            'SELECT table_name, column_name, is_nullable, data_type FROM information_schema.columns '
             'WHERE table_schema = current_schema() ORDER BY table_name, ordinal_position'
         ):
             columns.setdefault(table, []).append(column)
+            types.setdefault(table, []).append(data_type)
             if nullable == 'YES':
                 nullable_columns.setdefault(table, []).append(column)
         indexes = dict(tuple(row) for row in conn.execute(
@@ -48,7 +51,7 @@ with closing(open_db(sys.argv[1], create=True)) as conn:
             'WHERE nspname = current_schema() AND NOT tgisinternal'
         ))
         versions = [row[0] for row in conn.execute('SELECT version FROM schema_migrations ORDER BY version')]
-        print(json.dumps(dict(columns=columns, nullable_columns=nullable_columns,
+        print(json.dumps(dict(columns=columns, nullable_columns=nullable_columns, types=types,
                               indexes=indexes, triggers=triggers, versions=versions)))
     finally:
         with psycopg.connect(os.environ['PG_DSN'], autocommit=True) as admin:
@@ -69,6 +72,37 @@ with closing(open_db(sys.argv[1], create=True)) as conn:
         String::from_utf8_lossy(&output.stderr)
     );
     let schema: StorageSchema = serde_json::from_slice(&output.stdout).unwrap();
+    for (table, columns, types, nullable) in [
+        (
+            "placement_rule_revision",
+            &["id", "revision"][..],
+            &["bigint", "bigint"][..],
+            &[][..],
+        ),
+        (
+            "placement_rule_values",
+            &["scope", "host", "key", "value"][..],
+            &["text", "text", "text", "text"][..],
+            &[][..],
+        ),
+        (
+            "placement_rule_audit",
+            &["revision", "actor", "edit", "previous", "ts"][..],
+            &["bigint", "text", "text", "text", "text"][..],
+            &["previous"][..],
+        ),
+    ] {
+        assert_eq!(schema.columns[table], columns);
+        assert_eq!(schema.types[table], types);
+        assert_eq!(
+            schema
+                .nullable_columns
+                .get(table)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+            nullable
+        );
+    }
     assert_eq!(schema.versions, (1..=29).collect::<Vec<_>>());
     assert_eq!(
         schema.columns["metrics"],
@@ -184,3 +218,6 @@ with closing(open_db(sys.argv[1], create=True)) as conn:
         assert!(revoke_guard.contains(&format!("new.{field}")));
     }
 }
+
+#[path = "keeper_storage_schema/locking.rs"]
+mod locking;

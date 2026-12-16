@@ -214,3 +214,5 @@ The default run of the `postgres` target checks that malformed reader connection
 strings receive a generic error. That check needs no database.
 Set `PG_TELEMETRY_TEST_DSN` to a disposable PostgreSQL database for fixture
 setup. The fixture switches to a restricted reader to run the report.
+
+Native PostgreSQL schema tests cover locked-row upserts, runtime DDL denial, advisory lock contention in a disposable schema, and placement ledger column types and nullability.

@@ -1,0 +1,1 @@
+- Test PostgreSQL upserts against locked rows, schema-scoped advisory locks, foreign schemas, and placement ledger storage types.
