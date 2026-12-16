@@ -392,7 +392,8 @@ On the keeper host, `plangraph oversight run --due` evaluates local spawner run
 records, native writer push refusals, failed jobs on open main-bound PR heads,
 and failed user units. Failures are grouped by normalized reason over the
 preceding 24 hours. A currently failed unit stays visible until it recovers.
-An unreadable source produces a blind finding.
+An unreadable source produces a blind finding. Malformed run rows leave the
+valid incidents visible and mark run coverage incomplete.
 
 To link a fix, copy the finding's `evidence.signature` from the JSON inbox into
 the open keeper item's description or note on a line beginning
@@ -452,4 +453,4 @@ a `By` column, and the same `PG_URL` and `PG_TOKEN_FILE` used for keeper reads.
 `PG_ALPHA_REPO` selects the checkout whose committed `configuration/retired.toml`
 and source are inspected. The check reports remaining matches after seven UTC
 days and items with a verified operator decision and no recorded start after
-48 hours.
+48 hours. If either source fails, the other source still contributes its findings.
