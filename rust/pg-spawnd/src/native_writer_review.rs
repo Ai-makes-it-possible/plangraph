@@ -438,7 +438,7 @@ impl Host {
         if self.lab.enabled {
             self.lab_review_card(&mut card, diff_base, head)?;
         }
-        let bind_review_host = |mut command: std::process::Command| {
+        let review_command = |mut command: std::process::Command| {
             if let Some(host) = writer["host"].as_str().filter(|host| !host.is_empty()) {
                 command
                     .env("PLANGRAPH_HOST_NAME", host)
@@ -457,7 +457,7 @@ impl Host {
         };
         if self.review_override.is_none() {
             if let Some(deferred) = self.review_preflight(
-                &mut bind_review_host(self.command(&self.review_cli[0])),
+                &mut review_command(self.command(&self.review_cli[0])),
                 &self.repo,
                 &card,
                 &families,
@@ -512,7 +512,7 @@ impl Host {
             self.command(program)
         })
         .map_err(|error| format!("cannot determine review spawn cgroup: {error}"))?;
-        let mut command = bind_review_host(scoped);
+        let mut command = review_command(scoped);
         command
             .args(&self.review_cli[1..])
             .arg("--state")

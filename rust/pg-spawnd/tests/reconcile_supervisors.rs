@@ -12,18 +12,25 @@ use std::{
 };
 
 /// Run the actual reconciliation CLI against isolated local state.
-fn reconcile(state: &Path, args: &[&str], input: Option<&Value>) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+fn reconcile(state: Option<&Path>, args: &[&str], input: Option<&[u8]>) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"));
+    command
         .arg("reconcile-supervisors")
         .args(args)
-        .env("PLANGRAPH_SPAWN_STATE", state)
+        .env_remove("HOME")
+        .env_remove("XDG_STATE_HOME")
+        .env_remove("PLANGRAPH_SPAWN_STATE");
+    if let Some(state) = state {
+        command.env("PLANGRAPH_SPAWN_STATE", state);
+    }
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     if let Some(input) = input {
-        write!(child.stdin.take().unwrap(), "{input}").unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
     }
     let output = child.wait_with_output().unwrap();
     assert!(
@@ -57,21 +64,46 @@ fn reconciliation_cli_returns_a_boolean_terminal_row_or_null() {
         (&dead, b"true\n".as_slice()),
         (&live, b"false\n".as_slice()),
     ] {
-        assert_eq!(reconcile(state, &["--probe"], Some(row)).stdout, expected);
+        let input = serde_json::to_vec(row).unwrap();
+        assert_eq!(
+            reconcile(Some(state), &["--probe"], Some(&input)).stdout,
+            expected
+        );
     }
     let settled: Value =
-        serde_json::from_slice(&reconcile(state, &["run-dead"], None).stdout).unwrap();
+        serde_json::from_slice(&reconcile(Some(state), &["run-dead"], None).stdout).unwrap();
     assert_eq!(settled["run_id"], "run-dead");
     assert_eq!(settled["status"], "failed");
     assert_eq!(settled["reason"], "orphaned");
-    assert_eq!(reconcile(state, &["run-live"], None).stdout, b"null\n");
+    assert_eq!(
+        reconcile(Some(state), &["run-live"], None).stdout,
+        b"null\n"
+    );
 
     write_record(state, "run-sweep", pid);
-    assert!(reconcile(state, &[], None).stdout.is_empty());
+    assert!(reconcile(Some(state), &[], None).stdout.is_empty());
     let row: Value =
         serde_json::from_slice(&std::fs::read(state.join("runs/run-sweep/record.json")).unwrap())
             .unwrap();
     assert_eq!(row["reason"], "orphaned");
+}
+
+/// Missing or invalid evidence is inconclusive in every compatibility mode.
+#[test]
+fn reconciliation_cli_returns_safe_answers_without_readable_evidence() {
+    let state = tempfile::tempdir().unwrap();
+    let row = state.path().join("runs/run-corrupt/record.json");
+    std::fs::create_dir_all(row.parent().unwrap()).unwrap();
+    std::fs::write(row, b"invalid-json").unwrap();
+    assert_eq!(
+        reconcile(None, &["--probe"], Some(b"invalid-json")).stdout,
+        b"false\n"
+    );
+    for id in ["run-corrupt", "run-missing"] {
+        assert_eq!(reconcile(Some(state.path()), &[id], None).stdout, b"null\n");
+    }
+    assert_eq!(reconcile(None, &["run-missing"], None).stdout, b"null\n");
+    assert!(reconcile(None, &[], None).stdout.is_empty());
 }
 
 /// Exercise the Python compatibility entry points when the native helper is unavailable.
@@ -116,6 +148,8 @@ for failure in failures:
             assert stall_watchdog.read_runs(state) == [running]
         else:
             assert stall_watchdog._expire_queue(queued, 2) == queued
+            wire = probe.call_args.kwargs['input']
+            assert isinstance(wire, bytes) and json.loads(wire) == queued
         probe.assert_called_once()
         assert json.loads(path.read_text()) == running
 

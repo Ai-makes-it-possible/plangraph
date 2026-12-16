@@ -139,7 +139,12 @@ mod tests {
         let ready = temp.path().join("scope.pid");
         let unit = Unit(format!("pg-scope-test-{}.service", std::process::id()));
         let output = Command::new("systemd-run")
-            .args(["--user", "--quiet", "--property=KillMode=control-group"])
+            .args([
+                "--user",
+                "--collect",
+                "--quiet",
+                "--property=KillMode=control-group",
+            ])
             .arg(format!("--unit={}", unit.0))
             .arg(format!("--setenv={READY}={}", ready.display()))
             .arg(std::env::current_exe().unwrap())

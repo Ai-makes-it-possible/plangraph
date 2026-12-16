@@ -120,7 +120,7 @@ def _expire_queue(record, now):
         with suppress(OSError, RuntimeError, subprocess.SubprocessError, TypeError, ValueError):
             gone = os.name != 'nt' and json.loads(lifecycle_command(
                 Path(record['supervisor_stderr_path']).parent, 'reconcile-supervisors', '--probe',
-                input=json.dumps(record), timeout=1, text=True, capture_output=True).stdout) is True
+                input=json.dumps(record).encode(), timeout=1, capture_output=True).stdout) is True
         if not gone:
             return record
     return dict(record, status='failed', reason='queue_timeout', error='queue_timeout',

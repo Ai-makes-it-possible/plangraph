@@ -1,6 +1,14 @@
 use pg_worker_core::run::{lifecycle, record};
 use serde_json::Value;
-use std::io::{Read, Write};
+use std::{
+    io::{Read, Write},
+    path::Path,
+};
+
+const LIFECYCLE_USAGE: &str = concat!(
+    "usage: pg-spawnd runs --changed-since CURSOR | record-publish | record-recover",
+    " | reconcile-supervisors [RUN_ID|--probe]"
+);
 
 /// Decode one bounded record passed from the compatibility CLI.
 fn input_record() -> Result<Value, String> {
@@ -16,24 +24,43 @@ fn input_record() -> Result<Value, String> {
     serde_json::from_slice(&bytes).map_err(|_| "invalid record JSON".into())
 }
 
-/// Run a lifecycle operation against the host's configured state.
-pub(crate) fn execute(verb: &str, args: &[String], out: &mut dyn Write) -> Result<(), String> {
-    if matches!((verb, args), ("reconcile-supervisors", [flag]) if flag == "--probe") {
-        return writeln!(out, "{}", crate::records::supervisor_gone(&input_record()?))
-            .map_err(|error| error.to_string());
-    }
-    let state = crate::state::resolve_state(None, |name| std::env::var_os(name))?;
-    let result = match (verb, args) {
-        ("reconcile-supervisors", []) => {
-            crate::records::reconcile_supervisors(&state);
+/// Reconcile available evidence and report an inconclusive result for unreadable inputs.
+fn reconcile_supervisors(
+    state: Option<&Path>,
+    args: &[String],
+    out: &mut dyn Write,
+) -> Result<(), String> {
+    let result = match args {
+        [] => {
+            if let Some(state) = state {
+                crate::records::reconcile_supervisors(state);
+            }
             Ok(())
         }
-        ("reconcile-supervisors", [id]) => {
-            let row = crate::records::read_local_record(&state, id)
-                .map_err(|error| error.into_error_data().message.into_owned())?;
-            let settled = if crate::runs::terminal(&row) { row } else { Value::Null };
+        [flag] if flag == "--probe" => {
+            let gone = input_record().is_ok_and(|row| crate::records::supervisor_gone(&row));
+            writeln!(out, "{gone}")
+        }
+        [id] if record::valid_run_id(id) => {
+            let settled = state
+                .and_then(|state| crate::records::read_local_record(state, id).ok())
+                .filter(crate::runs::terminal)
+                .unwrap_or(Value::Null);
             writeln!(out, "{settled}")
         }
+        _ => return Err("usage: pg-spawnd reconcile-supervisors [RUN_ID|--probe]".into()),
+    };
+    result.map_err(|error| error.to_string())
+}
+
+/// Run a lifecycle operation against the host's configured state.
+pub(crate) fn execute(verb: &str, args: &[String], out: &mut dyn Write) -> Result<(), String> {
+    let state = crate::state::resolve_state(None, |name| std::env::var_os(name));
+    if verb == "reconcile-supervisors" {
+        return reconcile_supervisors(state.ok().as_deref(), args, out);
+    }
+    let state = state?;
+    let result = match (verb, args) {
         ("record-recover", []) => {
             lifecycle::recover(&state).map_err(|error| error.to_string())?;
             #[cfg(target_os = "linux")]
@@ -51,12 +78,7 @@ pub(crate) fn execute(verb: &str, args: &[String], out: &mut dyn Write) -> Resul
             let path = record::run_dir(&state, id).map_err(|error| error.to_string())?;
             lifecycle::publish(&state, &path.join("record.json"), &value)
         }
-        _ => {
-            return Err(
-                "usage: pg-spawnd runs --changed-since CURSOR | record-publish | record-recover | reconcile-supervisors [RUN_ID|--probe]"
-                    .into(),
-            )
-        }
+        _ => return Err(LIFECYCLE_USAGE.into()),
     };
     result.map_err(|error| error.to_string())
 }
