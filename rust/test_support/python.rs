@@ -1,5 +1,5 @@
 #[path = "cargo_manifest.rs"]
-mod cargo_manifest;
+pub(super) mod cargo_manifest;
 
 use cargo_manifest::manifest_dir;
 use std::{env, path::Path, process::Command};

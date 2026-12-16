@@ -1,5 +1,3 @@
-#[path = "../../test_support/cargo_manifest.rs"]
-mod cargo_manifest;
 #[path = "fast_checks/paths.rs"]
 mod paths;
 #[path = "support/fast_check_paths.rs"]
@@ -18,7 +16,7 @@ use std::{
 
 /// Resolve the checkout relative to the manifest supplied by the test runner.
 fn repo_root() -> PathBuf {
-    cargo_manifest::manifest_dir().join("../..")
+    test_python::cargo_manifest::manifest_dir().join("../..")
 }
 
 fn git(root: &Path, args: &[&str]) -> String {

@@ -76,30 +76,6 @@ fn render_watchdog(template: &str, root: &str, python: &str, plangraph: &str) ->
         .into_owned()
 }
 
-#[cfg(test)]
-mod tests {
-    /// Both watchdog actions bind a command and a working directory at install time.
-    #[test]
-    fn windows_watchdog_actions_have_install_time_paths_and_a_two_minute_budget() {
-        let template = include_str!("../../../deploy/watchdog/watchdog.xml");
-        let rendered = super::render_watchdog(
-            template,
-            r"C:\repo & fixtures",
-            r"C:\Python\python.exe",
-            r"C:\installed tools\plangraph.exe",
-        );
-        assert!(rendered.contains("<ExecutionTimeLimit>PT2M</ExecutionTimeLimit>"));
-        assert!(rendered.contains(r"<Command>C:\Python\python.exe</Command>"));
-        assert!(rendered.contains(concat!(
-            r"<Exec><Command>C:\installed tools\plangraph.exe</Command>",
-            "<Arguments>orphan-keepalives --apply</Arguments>",
-            r"<WorkingDirectory>C:\repo &amp; fixtures</WorkingDirectory></Exec>"
-        )));
-        assert!(!rendered.contains("%USERPROFILE%"));
-        assert!(!rendered.contains('@'));
-    }
-}
-
 /// Return the transferred checkout ref, or the pinned commit if no ref was transferred.
 fn overflow_placed_base(head: &str) -> i32 {
     let placement: serde_json::Value = match serde_json::from_reader(std::io::stdin().lock()) {
@@ -131,4 +107,28 @@ fn overflow_fallback_placement(head: &str, prefix: &str) -> i32 {
         serde_json::json!({"sha": head, "ref": reference, "staged": null})
     );
     0
+}
+
+#[cfg(test)]
+mod tests {
+    /// Both watchdog actions bind a command and a working directory at install time.
+    #[test]
+    fn windows_watchdog_actions_have_install_time_paths_and_a_two_minute_budget() {
+        let template = include_str!("../../../deploy/watchdog/watchdog.xml");
+        let rendered = super::render_watchdog(
+            template,
+            r"C:\repo & fixtures",
+            r"C:\Python\python.exe",
+            r"C:\installed tools\plangraph.exe",
+        );
+        assert!(rendered.contains("<ExecutionTimeLimit>PT2M</ExecutionTimeLimit>"));
+        assert!(rendered.contains(r"<Command>C:\Python\python.exe</Command>"));
+        assert!(rendered.contains(concat!(
+            r"<Exec><Command>C:\installed tools\plangraph.exe</Command>",
+            "<Arguments>orphan-keepalives --apply</Arguments>",
+            r"<WorkingDirectory>C:\repo &amp; fixtures</WorkingDirectory></Exec>"
+        )));
+        assert!(!rendered.contains("%USERPROFILE%"));
+        assert!(!rendered.contains('@'));
+    }
 }

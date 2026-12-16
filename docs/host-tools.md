@@ -630,10 +630,12 @@ repository's managed `review` directory.
 rollout cycle. Use `host-sync --install-host-profile PROFILE` to apply a
 specific file. The generated block in `plangraph.env` and the environment
 file for the three worker unit drop-ins carry the ordered build and worktree
-mount lists, their drive policies, and the configured writer cap. Host-sync
+mount lists, their drive policies, and the configured writer cap. An eligible
+build drive also supplies the default Cargo target path. Host-sync
 preserves other assignments, reloads the user manager, and restarts active
-units whose profile values differ. It checks those values in their main
-processes. Inactive timer services read the file when they next start.
+units whose profile values differ. After restarting a unit, host-sync checks
+the profile values in the new main process's environment. Inactive timer
+services read the file when they next start.
 
 `plangraph host-profile drift PROFILE` checks the installed files, live
 processes, and drive floors. A drive with a `[drives.wsl]` table must be
