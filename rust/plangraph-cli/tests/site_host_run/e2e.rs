@@ -357,14 +357,20 @@ fn the_profile_rule_picks_the_build_drive_by_free_space_on_the_host() {
     let w = profile_world("round-robin");
     let local = w.local();
     for _ in 0..2 {
-        let out = w.run(&[local.to_str().unwrap(), "echo $CARGO_TARGET_DIR"]);
+        let out = w.run(&[
+            local.to_str().unwrap(),
+            "echo $CARGO_TARGET_DIR; echo $PLANGRAPH_CARGO_TARGET_DIR",
+        ]);
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(out.status.success(), "{stdout}");
         assert!(
-            stdout.contains(&format!(
-                "{}/plangraph/cargo-target\n",
-                w.dir.path().join("drive-a").display()
-            )),
+            stdout
+                .matches(&format!(
+                    "{}/plangraph/cargo-target\n",
+                    w.dir.path().join("drive-a").display()
+                ))
+                .count()
+                >= 2,
             "{stdout}"
         );
     }
