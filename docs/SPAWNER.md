@@ -140,6 +140,8 @@ without host registration if worker placement is allowed and the host meets disk
 Native writer capacity and its queue are described in [placement rules](placement-rules.md).
 An explicit checkout launch validates the requested leg before forwarding it.
 A null checkout field uses normal spawn admission.
+Overflow placements carry the transferred checkout ref when one exists. The launch
+envelope carries the pinned checkout commit when no ref was transferred.
 
 Named hosts, the host launch policy, explicit overflow and the remote launch
 (receipts, commit transfer) are in

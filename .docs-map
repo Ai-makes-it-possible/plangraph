@@ -97,6 +97,7 @@ rust/pg-spawnd/src/lab*.rs -> docs/site-config.md
 rust/pg-spawnd/src/native_writer_lab.rs -> docs/site-config.md
 rust/pg-spawnd/src/native_writer_merge.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/placement_validation_tests.rs -> docs/SPAWNER.md
+rust/pg-spawnd/tests/overflow_placed_base.rs -> docs/SPAWNER.md
 rust/worker-core/src/codex_start_window.rs -> docs/native-codex-writer.md
 rust/worker-core/src/lab_profile.rs -> docs/site-config.md
 rust/plangraph-cli/src/keeper_define.rs -> docs/KEEPER.md

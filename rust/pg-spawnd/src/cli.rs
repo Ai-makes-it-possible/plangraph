@@ -233,6 +233,18 @@ pub(crate) fn execute(
     if verb.as_deref() == Some("native-writer-policy") {
         return crate::native_writer_policy::execute(&rest, std::io::stdin(), out);
     }
+    if verb.as_deref() == Some("overflow-placed-base") {
+        let [head] = rest.as_slice() else {
+            return Err("overflow-placed-base requires the pinned checkout head".into());
+        };
+        let reference: Option<String> = serde_json::from_reader(std::io::stdin().lock())
+            .map_err(|_| "invalid overflow base ref")?;
+        let base = reference
+            .as_deref()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(head);
+        return writeln!(out, "{base}").map_err(|error| error.to_string());
+    }
     if verb.as_deref() == Some("codex-approval") {
         let [home] = rest.as_slice() else {
             return Err("codex-approval requires the Codex home".into());
