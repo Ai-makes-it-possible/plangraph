@@ -50,6 +50,9 @@ fn test_ci_uses_affected_on_every_non_full_event_and_has_no_nightly_full_run() {
     let wf = workflow();
     assert!(wf["on"].is_object());
     assert!(wf["on"].get("schedule").is_none());
+    for event in ["push", "merge_group", "workflow_dispatch"] {
+        assert!(wf["on"].get(event).is_some(), "missing {event} trigger");
+    }
     let general = &wf["jobs"]["pytest"];
     let postgres = &wf["jobs"]["pytest-postgres"];
     let postgres_step = steps(postgres)
@@ -157,7 +160,10 @@ fn workflow_selects_with_rust_and_gates_from_base() {
         .unwrap()["run"]
         .as_str()
         .unwrap();
-    assert!(select.contains("ci select --event"));
+    assert!(
+        select.contains(r#"ci select --event "${{ github.event_name }}""#),
+        "selection must receive the event that triggered the workflow"
+    );
     assert!(select.contains("ci reuse-full"));
     for job in ["rust-windows", "rust-windows-core"] {
         assert!(wf["jobs"][job]["if"]
