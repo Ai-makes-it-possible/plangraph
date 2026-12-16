@@ -90,6 +90,8 @@ The lint plan uses the committed base-to-head paths so local writer reports
 stay outside the crate selection.
 Fast-check replay tests run their fixture scripts through a fixture interpreter
 that answers the pytest availability probe itself, so the Rust tests need no pytest.
+Previous-failure replay skips packages removed from the current checkout and
+continues with the remaining selectors.
 The writer records the exact candidate head and review basis before launching a review.
 The basis records the destination base, the upstream fork, the observed main and
 the selected diff base. The review worker checks the upstream fork against its own
