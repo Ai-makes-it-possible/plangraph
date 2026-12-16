@@ -1,5 +1,9 @@
 use serde_json::{json, Value};
 
+#[cfg(unix)]
+#[path = "../../test_support/python.rs"]
+mod test_python;
+
 /// Exercise the same stdin protocol used by the launch adapter.
 fn select_overflow(request: Value) -> Value {
     placement_request("--overflow-json", request)
@@ -36,6 +40,140 @@ fn registered_checkout_compares_unnamed_builds_and_requested_hosts() {
     assert_eq!(compare("implement", true, false), false);
     assert_eq!(compare("implement", true, true), true);
     assert_eq!(compare("research", false, false), false);
+}
+
+#[cfg(unix)]
+#[test]
+fn unavailable_placement_command_returns_a_refusal() {
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path();
+    let lookup = home.join("bin");
+    std::fs::create_dir(&lookup).unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        lookup.join("pg-spawnd"),
+        "#!/bin/sh\ncase \"$1:$2\" in place:--overflow-*) exit \"$FIXTURE_PLACEMENT_EXIT\";; esac\nexec \"$FIXTURE_SPAWND\" \"$@\"\n",
+    );
+    let card = home.join("card.json");
+    let prompt = home.join("prompt");
+    std::fs::write(&card, "{}").unwrap();
+    std::fs::write(&prompt, "fixture prompt").unwrap();
+    for code in ["2", "127"] {
+        let output = placement_python(home, &lookup)
+            .env("FIXTURE_PLACEMENT_EXIT", code)
+            .args(["-m", "plangraph.spawner.overflow", "spawn", "--repo"])
+            .arg(home.join("repo"))
+            .arg("--card")
+            .arg(&card)
+            .arg("--prompt")
+            .arg(&prompt)
+            .arg("--state")
+            .arg(home.join("runs"))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let record: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(record["status"], "refused");
+        assert!(record["overflow_reason"]
+            .as_str()
+            .unwrap()
+            .contains("placement unavailable"));
+    }
+}
+
+/// Run the real Python entry point with a fixture transport isolated from live configuration.
+#[cfg(unix)]
+fn placement_python(home: &std::path::Path, lookup: &std::path::Path) -> std::process::Command {
+    let mut python = test_python::command();
+    python
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env(
+            "PATH",
+            std::env::join_paths([
+                lookup,
+                std::path::Path::new("/usr/bin"),
+                std::path::Path::new("/bin"),
+            ])
+            .unwrap(),
+        )
+        .env("FIXTURE_SPAWND", env!("CARGO_BIN_EXE_pg-spawnd"))
+        .env_remove("PG_JAIL_BIN")
+        .env_remove("PLANGRAPH_BUILD_MOUNTS")
+        .env_remove("PLANGRAPH_WORKTREE_MOUNTS")
+        .env_remove("PLANGRAPH_ADMITTED_CARGO_TARGET")
+        .env("PLANGRAPH_CARGO_TARGET_DIR", home.join("cargo"));
+    python
+}
+
+#[cfg(unix)]
+#[test]
+fn host_readiness_keeps_cpu_probe_failures_separate_from_core_count() {
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path();
+    let lookup = home.join("bin");
+    std::fs::create_dir(&lookup).unwrap();
+    let config = home.join("config/plangraph");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("hosts.json"),
+        json!({"self":"controller","hosts":[{
+            "id":"fixture", "os":"linux", "transport":"ssh",
+            "caps":{"mem_floor_mb":1}, "repos":{"plangraph":{"root":"/fixture/repo"}}
+        }]})
+        .to_string(),
+    )
+    .unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        lookup.join("ssh"),
+        r#"#!/bin/sh
+for last do :; done
+case "$last" in
+    *"pg-spawnd probe --json"*)
+        case "$FIXTURE_CPU_PROBE" in
+            success) printf '%s\n' '{"load1":2.5,"psi_cpu_avg10":1.5}' ;;
+            missing) printf '%s\n' '{"load1":2.5}' ;;
+            failure) exit 3 ;;
+        esac ;;
+    *nproc*) echo 10 ;;
+    *meminfo*) echo 'MemAvailable: 8000000 kB' ;;
+    *"df -Pk"*) echo 'fixturefs 20000000 1 10000000 40% /' ;;
+esac
+"#,
+    );
+    for (probe, failure) in [
+        ("success", None),
+        ("missing", Some("invalid_response")),
+        ("failure", Some("command_failed")),
+    ] {
+        let output = placement_python(home, &lookup)
+            .env("FIXTURE_CPU_PROBE", probe)
+            .args([
+                "-m",
+                "plangraph.spawner.host_ready",
+                "--host",
+                "fixture",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        let records: Value =
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
+        let record = &records[0];
+        assert_eq!(record["writer_cores"], 10);
+        assert!(record.get("writer_cores_error").is_none(), "{record}");
+        if let Some(failure) = failure {
+            assert!(
+                record["failures"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(format!("placement-cpu: {failure}"))),
+                "{record}"
+            );
+        } else {
+            assert_eq!(record["load1"], 2.5);
+            assert_eq!(record["psi_cpu_avg10"], 1.5);
+        }
+    }
 }
 
 #[test]
