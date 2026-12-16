@@ -209,6 +209,8 @@ estimate and item key. The tie and lower-priority dependency gauges use the
 stored priority.
 
 The PostgreSQL fixture runs with
-`cargo test -p pg-telemetry -- --ignored` from `rust`; a plain `cargo test` compiles it and skips it.
+`cargo test -p pg-telemetry --test postgres -- --ignored` from `rust`.
+The default run of the `postgres` target checks that malformed reader connection
+strings receive a generic error. That check needs no database.
 Set `PG_TELEMETRY_TEST_DSN` to a disposable PostgreSQL database for fixture
 setup. The fixture switches to a restricted reader to run the report.

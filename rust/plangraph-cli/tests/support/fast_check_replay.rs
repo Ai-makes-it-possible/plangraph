@@ -1,4 +1,4 @@
-use super::{fast_checks_with_fixture_target, git};
+use super::{fast_checks_with_fixture_target, fixture_pytest::install_pytest_fixture, git};
 use std::{fs, path::Path, process::Output};
 use tempfile::TempDir;
 
@@ -102,9 +102,11 @@ impl Fixture {
     }
 
     pub(super) fn run(&self, base: &str) -> Output {
+        let pytest = install_pytest_fixture(self.cargo_cache.path());
         fast_checks_with_fixture_target(&self.cargo_cache.path().join("target"))
             .current_dir(self.dir.path())
             .args(["fast-checks", "--base", base])
+            .env("PLANGRAPH_PYTHON", pytest)
             .env("PLANGRAPH_STATE_DIR", self.cargo_cache.path().join("state"))
             .env("AUTOOS_CTX_HARD", "1")
             .env("CLAUDE_JOB_DIR", "fixture")
