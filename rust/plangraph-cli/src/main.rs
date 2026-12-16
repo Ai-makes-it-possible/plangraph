@@ -4,12 +4,25 @@ use plangraph_cli::{base_fresh, env, feeder, setup};
 use std::path::PathBuf;
 
 mod keeper_restart;
+mod standalone_agy;
 
 fn main() {
     std::process::exit(run());
 }
 fn run() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("standalone-agy-command") {
+        return match standalone_agy::run(&args[1..]) {
+            Ok(argv) => {
+                println!("{}", serde_json::json!(argv));
+                0
+            }
+            Err(error) => {
+                eprintln!("standalone-agy-command: {error}");
+                2
+            }
+        };
+    }
     if args == ["windows-ci-commands"] {
         return match pg_worker_core::windows_ci_commands::run() {
             Ok(commands) => {

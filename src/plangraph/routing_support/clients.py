@@ -28,10 +28,6 @@ GATEWAY_URL_ENV_VAR = "PLANGRAPH_GATEWAY_URL"
 #: Environment variable naming the provider-level gateway base URL override.
 OMNIROUTE_BASE_URL_ENV_VAR = "OMNIROUTE_BASE_URL"
 
-#: agy review legs that run in plan mode, including Antigravity Sonnet high.
-AGY_PLAN_REVIEW_MODELS: tuple[str, ...] = (
-    "gemini-4-hydrogen-", "gemini-4-neon-", "gemini-4-argon-low", "gemini-4-argon-medium", "claude-sonnet-5-5-high")
-
 #: Session-only agy settings of a plan-mode review. Headless agy cannot prompt, so a tool
 #: without an allow rule is denied and the run ends with an empty answer: a reviewer that
 #: runs the tests or `git diff` needs the command rule. Reviews run in a checkout without
@@ -442,18 +438,7 @@ def build_standalone_fallback_command(
     check_retired(model)
     cname = client_name.lower()
     if cname == "agy":
-        plan = role == "review" and (model or "").lower().removeprefix("agy/").startswith(AGY_PLAN_REVIEW_MODELS)
-        cmd = ["agy"]
-        if plan:
-            cmd.extend(["--mode", "plan", "--settings", AGY_REVIEW_SETTINGS])
-        elif role == "review":
-            # Headless agy denies a tool without an allow rule and answers nothing, so every
-            # standalone review leg carries the read allow list, not only the plan-mode ones.
-            cmd.extend(["--settings", AGY_REVIEW_SETTINGS])
-        if model:
-            cmd.extend(["--model", model])
-        cmd.extend(["-p", "", "--input-format", "stream-json", "--output-format", "stream-json"])
-        return cmd
+        return json.loads(__import__("subprocess").run(["plangraph", "standalone-agy-command", role, model or "", AGY_REVIEW_SETTINGS], capture_output=True, check=True, timeout=10).stdout)
     if cname in ("qoder", "qodercli"):
         cmd = ["qodercli", "-p", "", "--input-format", "text"]
         if model:
