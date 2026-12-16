@@ -342,3 +342,38 @@ fn dead_target_cleanup_journals_actual_removal() {
     assert_eq!(removed["rule"], "dead-run-cargo-target");
     assert!(removed["time"].as_str().is_some());
 }
+
+/// An abandoned target with a durable cancellation can be reclaimed on the first sweep.
+#[test]
+fn a_cancelled_run_target_is_reclaimed_without_the_warm_cache_grace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let primary = tmp.path().join("target");
+    let state = tmp.path().join("state");
+    let cancelled = acquire_run_target(&primary, "run-cancelled", 0).unwrap();
+    let target = cancelled.path.clone();
+    warm(&target);
+    let active = acquire_run_target(&primary, "run-active", 0).unwrap();
+    let record = state.join("runs/run-cancelled");
+    fs::create_dir_all(&record).unwrap();
+    fs::write(
+        record.join("record.json"),
+        r#"{"status":"cancelled","ended":123,"survivors":[]}"#,
+    )
+    .unwrap();
+
+    let mut report = Report::default();
+    sweep_at_for_tests(&primary, Some(&state), true, SystemTime::now(), &mut report).unwrap();
+    assert!(
+        target.exists(),
+        "a lock defeats even a cancellation receipt"
+    );
+    drop(cancelled);
+    let bytes =
+        sweep_at_for_tests(&primary, Some(&state), true, SystemTime::now(), &mut report).unwrap();
+    assert!(bytes > 0);
+    assert!(!target.exists(), "a cancelled run no longer owns its cache");
+    assert!(
+        active.path.exists(),
+        "an unrelated build retains its own cache"
+    );
+}

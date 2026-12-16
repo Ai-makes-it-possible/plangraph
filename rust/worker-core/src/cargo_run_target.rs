@@ -309,6 +309,7 @@ fn sweep_at(
             continue;
         };
         let Some(_lock) = try_exclusive_lease(&dir)? else {
+            report.skipped.push(format!("{} (busy)", dir.display()));
             continue;
         };
         let stamp = fs::metadata(dir.join(STAMP))
@@ -316,7 +317,11 @@ fn sweep_at(
             .and_then(|m| m.modified())
             .unwrap_or(now);
         let age = now.duration_since(stamp).unwrap_or_default();
-        if age < MISSING_GRACE {
+        let cancelled = age < TERMINAL_GRACE && crate::sweep_runs::cancelled_target(state, &name);
+        if age < MISSING_GRACE && !cancelled {
+            report
+                .skipped
+                .push(format!("{} (idle grace)", dir.display()));
             continue;
         }
         let policy = crate::cleanup_policy::Policy::load()?;
@@ -332,7 +337,21 @@ fn sweep_at(
         } else {
             MISSING_GRACE
         };
-        if owner.active || age < grace {
+        if owner.active {
+            report.skipped.push(format!("{} (live run)", dir.display()));
+            continue;
+        }
+        if age < grace && !cancelled {
+            report
+                .skipped
+                .push(format!("{} (idle grace)", dir.display()));
+            continue;
+        }
+        let cargo_locks = cancelled.then(|| hold_cargo_locks(&dir));
+        if matches!(cargo_locks, Some(None)) {
+            report
+                .skipped
+                .push(format!("{} (Cargo lock held)", dir.display()));
             continue;
         }
         let bytes = slot_size(&dir).unwrap_or(0);

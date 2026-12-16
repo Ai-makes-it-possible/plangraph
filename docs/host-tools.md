@@ -474,3 +474,7 @@ boundary stays in place when terminal cleanup cannot prove it belongs to that po
 
 The oversight `alpha.intake` beat also checks fresh fleet readiness. It raises a finding after a
 ready worker with a configured writer cap sits unused for 30 minutes while a peer is at its cap.
+
+Pool enforcement can reclaim a cancelled writer's target on the first sweep after a terminal
+cancellation is recorded. The sweep still checks project protection, run state, and the per-target
+lease and Cargo locks. Builds using other targets do not prevent this cleanup.
