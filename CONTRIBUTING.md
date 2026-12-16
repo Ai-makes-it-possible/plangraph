@@ -434,6 +434,8 @@ Only `--tool-mode tools` advertises follow-up reads; `inline-only` reads the
 spawner-inlined diff without tools, and `prompt-only` uses supplied evidence.
 Gateway prompt-only config is file-backed via a portable launcher, never argv.
 New Python files require a reasoned rule 9.14 entry in `tools/new_code_allowlist.txt`.
+Remove a script's entry when a Rust port deletes the script. The OmniRoute GO
+verification exception retired with `plangraph omniroute-go verify-ref`.
 
 ## File size
 
