@@ -4,6 +4,9 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[path = "../../test_support/python.rs"]
+mod test_python;
+
 /// CI uses the Rust verifier as the sole implementation of landing verification.
 #[test]
 fn landing_verification_has_one_entrypoint() {
@@ -26,6 +29,39 @@ fn landing_verification_has_one_entrypoint() {
 fn go_statement_cli_returns_one_ruling_as_json() {
     for flags in [&[][..], &["--json"][..]] {
         assert_go_statement_json(flags);
+    }
+}
+
+/// Exercise the keeper caller with a trusted binary, a broken one, and a PATH-only binary.
+#[test]
+fn keeper_go_statement_fails_closed_when_the_native_parser_is_unavailable() {
+    let home = tempfile::tempdir().unwrap();
+    let native = std::path::Path::new(env!("CARGO_BIN_EXE_plangraph"));
+    let path = std::env::join_paths(std::iter::once(native.parent().unwrap().to_owned()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    for (binary, expected) in [
+        (native.to_owned(), "\"GO #12\""),
+        (home.path().join("missing"), "null"),
+        (std::env::current_exe().unwrap(), "null"),
+    ] {
+        let answer = test_python::command()
+            .args([
+                "-c",
+                "import json; from plangraph.keeper.store_waiver import _go_statement; print(json.dumps(_go_statement('GO #12')))",
+            ])
+            .env("HOME", home.path())
+            .env("PATH", &path)
+            .env("PG_KEEPER_POLICY_BIN", binary)
+            .output()
+            .unwrap();
+        assert!(
+            answer.status.success(),
+            "{}",
+            String::from_utf8_lossy(&answer.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&answer.stdout).trim(), expected);
     }
 }
 
