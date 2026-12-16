@@ -68,15 +68,15 @@ fn execute(args: &[String]) -> Result<(Value, i32, bool), String> {
         _ => return Err(USAGE.into()),
     };
     let mut flags = BTreeMap::new();
-    let mut pairs = options.chunks_exact(2);
-    for pair in &mut pairs {
+    let (pairs, remainder) = options.as_chunks::<2>();
+    for pair in pairs {
         if !allowed.contains(&pair[0].as_str())
             || flags.insert(pair[0].as_str(), pair[1].as_str()).is_some()
         {
             return Err(format!("unexpected or repeated option {}", pair[0]));
         }
     }
-    if !pairs.remainder().is_empty() {
+    if !remainder.is_empty() {
         return Err(USAGE.into());
     }
     let required = |flag| {
