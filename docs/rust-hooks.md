@@ -159,8 +159,8 @@ the timestamp and exits 2.
 
 `.claude/settings.json` registers `message-route` on `PreToolUse` for `SendMessage`
 through the guarded form `sh -c 'test -x "$1" || exit 1; exec "$1" <mode>'
-_ "$HOME/.local/share/plangraph/hooks/pg-hook"`, so a host without the installed
-`pg-hook` sends as before (exit 1 is not a block). The registration covers sessions whose
+_ "$HOME/.local/share/plangraph/hooks/pg-hook"`. The `onFailure: block` setting
+blocks the message if the executable is missing or the hook fails. The registration covers sessions whose
 working directory is in this repository; a session elsewhere (plan-order, plan-roadmap) needs
 the same entries in the fleet launch settings of the data repository
 (slice `plangraph:LE-SENDMESSAGE-HOOKS-REGISTERED-ON-FLEET-HOSTS`). `rust/pg-hook/tests/settings_registration.rs` runs the registered commands. The
