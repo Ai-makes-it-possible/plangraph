@@ -3,6 +3,11 @@ use pg_worker_core::{lockfile, run::record_io::atomic_write_private};
 use serde_json::{json, Value};
 use std::{fs, path::Path, process::Command};
 
+#[path = "writer_control_pipeline.rs"]
+mod pipeline;
+pub(crate) use pipeline::supervisor_guard;
+use pipeline::{supervisor_lock, surviving_writer_processes};
+
 pub(crate) const STOPPED: &str = "writer stopped after landing";
 
 fn directory(record: &Path) -> Result<&Path, String> {
@@ -19,10 +24,69 @@ fn lock(record: &Path) -> Result<Option<lockfile::LockGuard>, String> {
     lockfile::try_lock(&directory(record)?.join("writer-control.lock")).map_err(|e| e.to_string())
 }
 
-pub(crate) fn supervisor_guard(record: &Path) -> Result<lockfile::LockGuard, String> {
-    lockfile::try_lock(&directory(record)?.join("writer-supervisor.lock"))
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "writer supervisor is still active".into())
+/// Identify the dedicated CLI bootstrap until its native child publishes its own PID.
+#[cfg(target_os = "linux")]
+pub(crate) fn bootstrap_identity() -> Option<(u32, u64)> {
+    let proc = Path::new("/proc");
+    // SAFETY: getppid only reads the calling process's parent identifier.
+    let pid = u32::try_from(unsafe { libc::getppid() })
+        .ok()
+        .filter(|&pid| pid > 1)?;
+    let dir = proc.join(pid.to_string());
+    let stat = fs::read_to_string(dir.join("stat")).ok()?;
+    let (_, group, started) = pg_worker_core::run::group_unix::parse_stat(&stat)?;
+    if group != pid {
+        return None;
+    }
+    let command = fs::read(dir.join("cmdline")).ok()?;
+    let mut args = command.split(|byte| *byte == 0).skip(1);
+    let bootstrap = args.next() == Some(b"-c")
+        && args.next().is_some_and(|arg| {
+            let marker = b"supervisor.main([\"--supervise\"])";
+            arg.windows(marker.len()).any(|word| word == marker)
+        });
+    (bootstrap && pg_worker_core::run::group_unix::proc_start_time(proc, pid) == Some(started))
+        .then_some((pid, started))
+}
+
+/// Publish the owner identity before launch setup. A cancelled admission never starts.
+pub(crate) fn claim_launch(record: &Path, current: &Value) -> Result<bool, String> {
+    use pg_spawnd::record_file::{read_json, ReadError};
+    use pg_worker_core::run::{lifecycle, record::run_dir};
+    let state = record.ancestors().nth(3).ok_or("missing run state")?;
+    let id = current["run_id"].as_str().ok_or("missing run id")?;
+    let expected = run_dir(state, id)
+        .map_err(|error| error.to_string())?
+        .join("record.json");
+    if record != expected {
+        return Err("native launch record path differs from its run id".into());
+    }
+    let _guard = lockfile::lock_with_retry(
+        &record.with_extension("json.lock"),
+        std::time::Duration::from_secs(5),
+        &mut rand::rng(),
+    )
+    .map_err(|error| error.to_string())?;
+    match read_json(record) {
+        Ok(saved) if saved["run_id"] != id => {
+            return Err("native launch record belongs to another run".into());
+        }
+        Ok(saved) if saved["status"] == "cancelled" => return Ok(false),
+        Ok(saved) => require_clear_recovery(&saved)?,
+        Err(ReadError::Missing) => {}
+        Err(ReadError::Invalid) => return Err("native launch record is unreadable".into()),
+    }
+    lifecycle::publish(state, record, current).map_err(|error| error.to_string())?;
+    Ok(true)
+}
+
+/// Keep a stored recovery receipt authoritative until it is resolved.
+pub(crate) fn require_clear_recovery(record: &Value) -> Result<(), String> {
+    if pg_worker_core::pending_writer_recovery(record) {
+        Err("pending uncommitted edits: use pg-spawnd writer-recover RECORD".into())
+    } else {
+        Ok(())
+    }
 }
 
 /// Identify the dedicated CLI bootstrap until its native child publishes its own PID.
@@ -208,10 +272,6 @@ fn stop(record: &Path, landed: &str) -> Result<Value, String> {
             return Ok(saved);
         }
     }
-    let run = read(record)?;
-    let receipt = proof(record, &run, landed)?;
-    atomic_write_private(&path, receipt.to_string().as_bytes())
-        .map_err(|_| "cannot preserve writer stop receipt")?;
     Ok(receipt)
 }
 
@@ -292,6 +352,71 @@ mod tests {
             "writer has no resumable session"
         );
         assert_eq!(read(&path).unwrap(), existing);
+    }
+
+    #[test]
+    fn launch_replay_cannot_overwrite_pending_recovery() {
+        let state = tempfile::tempdir().unwrap();
+        let run = state.path().join("runs/run-pending");
+        fs::create_dir_all(&run).unwrap();
+        let path = run.join("record.json");
+        let failed = json!({
+            "run_id": "run-pending", "run_kind": "native-codex", "status": "failed",
+            "reason": "uncommitted_edits", "recovery": {"patch": "fixture.patch"}
+        });
+        fs::write(&path, failed.to_string()).unwrap();
+        let replay =
+            json!({"run_id": "run-pending", "run_kind": "native-codex", "status": "running"});
+        let error = claim_launch(&path, &replay).unwrap_err();
+        assert!(error.contains("pending uncommitted edits"));
+        assert_eq!(read(&path).unwrap(), failed);
+    }
+
+    #[test]
+    fn cooperative_stop_reports_stopping_until_the_supervisor_releases_the_run() {
+        let temp = tempfile::tempdir().unwrap();
+        let record = temp.path().join("record.json");
+        let landed = "a".repeat(40);
+        fs::write(&record, "{}").unwrap();
+        fs::write(
+            marker(&record).unwrap(),
+            json!({"status":"stopped", "landed":landed}).to_string(),
+        )
+        .unwrap();
+        let active = supervisor_guard(&record).unwrap();
+        assert_eq!(stop(&record, &landed).unwrap()["status"], "stopping");
+        drop(active);
+        assert_eq!(stop(&record, &landed).unwrap()["status"], "stopped");
+    }
+
+    #[test]
+    fn pipeline_lock_applies_across_runs_for_the_same_worktree() {
+        let temp = tempfile::tempdir().unwrap();
+        let cwd = temp.path().join("clone");
+        let other = temp.path().join("other-clone");
+        fs::create_dir(&cwd).unwrap();
+        fs::create_dir(&other).unwrap();
+        let record = |id: &str, cwd: &Path| {
+            let run = temp.path().join("runs").join(id);
+            fs::create_dir_all(&run).unwrap();
+            let path = run.join("record.json");
+            fs::write(
+                &path,
+                json!({"run_id": id, "run_kind": "native-codex", "cwd": cwd}).to_string(),
+            )
+            .unwrap();
+            path
+        };
+        let first = record("run-first", &cwd);
+        let duplicate = record("run-second", &cwd);
+        let independent = record("run-third", &other);
+        let held = supervisor_guard(&first).unwrap();
+        assert!(supervisor_guard(&duplicate)
+            .unwrap_err()
+            .contains("writer_clone_busy"));
+        let _independent = supervisor_guard(&independent).unwrap();
+        drop(held);
+        supervisor_guard(&duplicate).unwrap();
     }
 
     #[test]

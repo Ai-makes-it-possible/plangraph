@@ -273,8 +273,9 @@ directories. The supervisor creates the admitted primary Cargo directory and pre
 the run's private target before the sandbox starts. If primary directory preparation
 fails, the launch refusal includes the path and the filesystem error.
 Fresh launches and resumes set the worktree explicitly with `--cd`
-and pass its own Git directory with the exec-level `--add-dir` flag so the index
-and HEAD can be updated during a commit. The child's environment is an allowlist (`ENV_ALLOW`: home, locale, harness auth,
+and pass both the per-worktree and common Git directories with exec-level
+`--add-dir` flags so commits can update the index, HEAD, and object store.
+The child's environment is an allowlist (`ENV_ALLOW`: home, locale, harness auth,
 git identity, ssh agent, proxy and TLS settings, cargo and rustup homes); every other variable of
 the supervisor, including host secrets, is dropped. A canary run on a worker host comes first
 after a change to either list.

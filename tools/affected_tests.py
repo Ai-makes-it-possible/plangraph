@@ -11,20 +11,11 @@ import subprocess
 import shutil
 import shlex
 import sys
-import time
 import tarfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pgtest import (KEEPER_POSTGRES_ENV, affected_parser, affected_postgres_runner, affected_pytest,
-                    build_fleet_spawnd, cargo_path, flake_labels, flaky_only, keeper_postgres_files, postgres_bin,
-                    recorded_timeouts, report_batches, run_flag_in, run_keeper_postgres, test_environment, with_result_line)
+from pgtest import POSTGRES_REFERENCE_REQUEST, affected_parser, keeper_postgres_files, report_batches, run_flag_in, with_result_line
 
-# Quiet loop: a pass prints little; --loud restores pytest's default report.
-# --durations stays on, listing only tests slower than a second.
-QUIET_FLAGS = ["-q", "--tb=short", "--no-header"]
-QUIET_DURATIONS = ["--durations-min=1.0"]
-# A failed run with at most this many failed ids is rerun to name flakes.
-MAX_RERUN_FAILURES = 50
 # Controller-only outcome recorder (xdist workers carry workerinput and stay silent),
 # written to a temp dir and loaded with -p; .pytest_cache is never read.
 OUTCOME_PLUGIN = """import json, os
@@ -77,29 +68,6 @@ def read_record_file(path):
         return read_record(Path(path).read_text(encoding="utf-8"))
     except (OSError, UnicodeError):
         return {}, False
-
-
-def tree_hash(root):
-    """Hash of tracked changes plus untracked, non-ignored files; None when git cannot say."""
-    import hashlib
-    try:
-        # The HEAD commit is part of the identity: a run that commits a change moves it.
-        digest = hashlib.sha256(subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=root, stderr=subprocess.DEVNULL))
-        digest.update(subprocess.check_output(
-            ["git", "diff", "--binary", "HEAD"], cwd=root, stderr=subprocess.DEVNULL))
-        listed = subprocess.check_output(
-            ["git", "ls-files", "-z", "-o", "--exclude-standard"], cwd=root,
-            stderr=subprocess.DEVNULL)
-        for name in sorted(item for item in listed.split(b"\0") if item):
-            digest.update(name + b"\0")
-            try:
-                digest.update((Path(root) / os.fsdecode(name)).read_bytes())
-            except OSError:
-                digest.update(b"<unreadable>")
-        return digest.hexdigest()
-    except (OSError, subprocess.SubprocessError):
-        return None
 
 
 def revision_asset(root, path, cache=None):
@@ -706,113 +674,17 @@ def _main(root=None):
     if args.run and not plan["tests"]:
         print("no affected tests")
         return report_batches([("pytest", 1)] if args.require_tests else [])
-    if args.run and plan["tests"]:
-        if importlib.util.find_spec("pytest") is None:
-            print(f"FAIL pytest-missing: {sys.executable}; install with {sys.executable} -m pip install -e .[test]", file=sys.stderr)
-            return 1
-        placement = any('placement' in Path(path).name or
-                        (root / path).is_dir() and any((root / path).rglob('*placement*.py'))
-                        for path in plan['tests'])
-        if placement and not shutil.which('cargo', path=cargo_path(os.environ)):
-            print('CARGO FAIL: cargo is required for selected placement tests', file=sys.stderr)
-            return 1
-        try:
-            env = test_environment(root, os.environ)
-        except (OSError, subprocess.SubprocessError):
-            print('FAIL test-env: cannot discover Git repository bindings', file=sys.stderr)
-            return 1
-        env["PATH"] = cargo_path(env)
-        env["PYTHONPATH"] = os.pathsep.join(
-            part for part in (str(root / "src"), env.get("PYTHONPATH")) if part)
-        start = time.monotonic()
-        fleet = (args.local and not args.collect_only
-                 and 'tests/test_fleet_snapshot.py' in plan['tests'])
-        if fleet and not args.fleet_spawnd_prebuilt:
-            failed = build_fleet_spawnd(root, env)
-            if failed:
-                return failed
-        if args.collect_only:
-            env.pop("PYTEST_SHARD", None)
-        parallel = (["-n", args.workers, "--dist", "loadgroup"]
-                    if not args.collect_only and importlib.util.find_spec("xdist") is not None else [])
-        quiet = [] if args.loud else QUIET_FLAGS
-        with affected_pytest() as (scratch, run_pytest):
-            if fleet:
-                staged = str(Path(scratch) / ('pg-spawnd.exe' if os.name == 'nt' else 'pg-spawnd'))
-                verify = subprocess.run([sys.executable, 'tests/_spawnd.py', staged], cwd=root, env=env)
-                if verify.returncode:
-                    return verify.returncode
-                env["PLANGRAPH_TEST_FLEET_SPAWND"] = staged
-            primary_env = {k: v for k, v in env.items() if not args.local or k not in KEEPER_POSTGRES_ENV}
-            if args.collect_only:
-                result = run_pytest([sys.executable, "-m", "pytest", *parallel, "--durations=30",
-                                     "--collect-only",
-                                     *(["--maxfail", str(args.maxfail)] if args.maxfail else []),
-                                     *plan["tests"]], cwd=root, env=primary_env)
-                print(f"affected wall seconds: {time.monotonic() - start:.3f}")
-                return result.returncode
-            Path(scratch, "affected_outcomes.py").write_text(OUTCOME_PLUGIN)
-            runs = []
-
-            def pytest(options, capture=False, test_env=None):
-                """One pytest run: (exit code, {nodeid: outcome}, workers started) from the controller's recorder."""
-                outcomes = Path(scratch) / f"outcomes-{len(runs)}.json"
-                timeouts = Path(scratch) / f"timeouts-{len(runs)}"
-                timeouts.mkdir()
-                runs.append(outcomes)
-                run_env = dict(primary_env if test_env is None else test_env,
-                               AFFECTED_OUTCOMES=str(outcomes), PYTEST_TIMEOUT_DIR=str(timeouts))
-                run_env["PYTHONPATH"] = os.pathsep.join(filter(None, (scratch, run_env.get("PYTHONPATH"))))
-                result = run_pytest(
-                    [sys.executable, "-m", "pytest", "-p", "affected_outcomes", *options],
-                    cwd=root, env=run_env,
-                    **({"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT} if capture else {}))
-                recorded, workers = read_record_file(outcomes)
-                # Timeouts come from the plugin's record, not the report text: a hang the
-                # faulthandler backstop killed reaches the controller only as a crashed worker.
-                timed_out, dumps = recorded_timeouts(timeouts)
-                for dump in dumps:
-                    print(dump, end="")
-                for nodeid in timed_out:
-                    recorded[nodeid] = "timeout"
-                    if not capture:
-                        print(f"TIMED OUT: {nodeid}")
-                return result.returncode, recorded, workers
-
-            keeper_files = keeper_postgres_files(root, plan["tests"]) if args.local else []
-            primary = [path for path in plan["tests"] if path not in keeper_files]
-            hashes = [tree_hash(root)]
-            code, first = 0, {}
-            if primary:
-                code, first, _ = pytest([*parallel, "--durations=30", *quiet, *([] if args.loud else QUIET_DURATIONS),
-                                        *(["--maxfail", str(args.maxfail)] if args.maxfail else []), *primary])
-            print(f"affected wall seconds: {time.monotonic() - start:.3f}")
-            failed = sorted(nodeid for nodeid, outcome in first.items() if outcome == "failed")
-            # A timed-out test is never rerun (each rerun would spend its whole budget again).
-            timed_out = sorted(nodeid for nodeid, outcome in first.items() if outcome == "timeout")
-            # Exit 1 only: a collection or usage error (2, 3, 4) is not a test failure.
-            if code == 1 and not os.environ.get("PG_AFFECTED_SINGLE_ATTEMPT") and 0 < len(failed) <= MAX_RERUN_FAILURES:
-                hashes.append(tree_hash(root))
-                serial = ["-n", "0"] if parallel else []
-                _, low, _ = pytest([*serial, *QUIET_FLAGS, *failed], capture=True)
-                hashes.append(tree_hash(root))
-                _, high, ran_workers = pytest([*parallel, *QUIET_FLAGS, *failed], capture=True)
-                hashes.append(tree_hash(root))
-                labels = flake_labels(failed, low, high, hashes, parallel=ran_workers)
-                for line in labels:
-                    print(line)
-                if flaky_only(failed, timed_out, labels, args.maxfail):
-                    print(f"FLAKY-ONLY: {len(failed)} flaky test(s) do not fail the run")
-                    code = 0
-            batches = [("pytest", code)] if primary else []
-            if keeper_files and not args.skip_postgres:
-                batches.append(("keeper-postgres", run_keeper_postgres(root, keeper_files, env,
-                                runner=affected_postgres_runner(pytest))))
-            if (args.require_tests and not {"passed", "failed"}.intersection(first.values())
-                    and all(result in (0, None) for _, result in batches)
-                    and not any(name == "keeper-postgres" and result == 0 for name, result in batches)):
-                batches.append(("executed-tests", 1))
-            return report_batches(batches)
+    if args.run:
+        workspace = Path(__file__).resolve().parents[1] / "rust"
+        runner = os.environ.get("PG_AFFECTED_RUNNER") or os.environ.get("PLANGRAPH_TEST_CLI")
+        command = [runner] if runner else ["cargo", "run", "--quiet", "--locked", "-p", "plangraph-cli", "--"]
+        request = {**vars(args), "root": str(root), "python": sys.executable, "tests": plan["tests"],
+                   "postgres_tests": keeper_postgres_files(root, plan["tests"]) if args.local else [],
+                   "outcome_plugin": OUTCOME_PLUGIN, "postgres_probe": POSTGRES_REFERENCE_REQUEST,
+                   "xdist": importlib.util.find_spec("xdist") is not None}
+        completed = subprocess.run([*command, "affected-test-run"], input=json.dumps(request), cwd=workspace, text=True)
+        _RUN_MODE[:] = [False]
+        return completed.returncode
     return 0
 
 

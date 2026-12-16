@@ -223,6 +223,16 @@ impl Host {
         session: Option<&str>,
         directory: &Path,
     ) -> Result<Command, String> {
+        self.writer_command_for_platform(codex, session, directory, cfg!(windows))
+    }
+
+    fn writer_command_for_platform(
+        &self,
+        codex: impl AsRef<std::ffi::OsStr>,
+        session: Option<&str>,
+        directory: &Path,
+        windows: bool,
+    ) -> Result<Command, String> {
         let pin = self.cargo_build()?;
         let cargo_target = self.prepare_turn_target(&pin)?;
         let git_dirs = crate::native_writer_sandbox::git_dirs(&self.cwd, Some(&self.tool_path))
@@ -235,6 +245,17 @@ impl Host {
         );
         let mut command = self.command(codex);
         crate::native_writer_sandbox::apply_env(&mut command, std::env::vars_os(), &self.tool_path);
+        command.env(
+            pg_worker_core::run::record::HELPER_OWNER_ENV,
+            &self.record_path,
+        );
+        if windows {
+            crate::native_writer_sandbox::windows_uv(&mut command, directory)?;
+        }
+        let output_directory = self.output_directory();
+        fs::create_dir_all(&output_directory)
+            .map_err(|error| format!("output_directory: {error}"))?;
+        command.env("PLANGRAPH_OUTPUT_DIR", output_directory);
         command.env(
             "PG_WRITER_PLAN_ITEMS",
             serde_json::to_string(&context::item_keys(&self.brief)).map_err(|e| e.to_string())?,
@@ -255,12 +276,11 @@ impl Host {
 
         // Exec-level flags apply to fresh and resumed turns, including saved sessions
         // whose sandbox permissions were built from an earlier invocation.
-        command
-            .arg("exec")
-            .arg("--cd")
-            .arg(&self.cwd)
-            .arg("--add-dir")
-            .arg(&git_dirs[1]);
+        command.arg("exec").arg("--cd").arg(&self.cwd);
+        command.arg("--add-dir").arg(&git_dirs[0]);
+        if git_dirs[1] != git_dirs[0] {
+            command.arg("--add-dir").arg(&git_dirs[1]);
+        }
         if let Some(id) = session {
             command.args(["resume", id]);
         }
@@ -473,7 +493,7 @@ impl Host {
                 } else {
                     command.env_remove("PG_FAST_CHECK_PREVIOUS_RED");
                 }
-                command.current_dir(&self.cwd).output()?
+                check_host::run_local_check(command.current_dir(&self.cwd), std::time::Duration::from_secs(1200))?
             }
         };
         let [stdout, stderr] = [&shared.stdout, &shared.stderr].map(|bytes| String::from_utf8_lossy(bytes));
@@ -703,6 +723,10 @@ impl Driver for Host {
         self.git(&["status", "--porcelain", "--untracked-files=no"])
             .map(|status| !status.is_empty())
     }
+    /// Preserve the final edits in the private run directory.
+    fn capture_uncommitted(&self, head: &str) -> Result<Value, String> {
+        recovery::capture(&self.cwd, &self.tool_path, &self.record_path, head)
+    }
     /// Pin the commit even if the intake command is unavailable.
     fn collect_alpha(&mut self, head: &str) -> Result<Option<Value>, String> {
         let row = output(&mut review_route::alpha_command(self, head)?)?;
@@ -889,6 +913,18 @@ impl Host {
             .remove("work_copy_observation_error");
         if let Some(directory) = self.record_path.parent() {
             crate::native_steer::project_admissions(directory, &mut record)?;
+            let output = self.output_directory();
+            record["output_dir"] = json!(output);
+            if record["ended"].is_number() {
+                let exported = self.validate_outputs(&json!({})).and_then(|()| {
+                    outputs::export(&output, directory).map_err(|error| error.to_string())
+                });
+                match exported {
+                    Ok(Some(destination)) => record["output_export"] = json!(destination),
+                    Ok(None) => {}
+                    Err(error) => record["output_export_error"] = json!(error),
+                }
+            }
         }
         record["cwd"] = json!(self.cwd);
         record["review_dir"] = json!(self.reviews);
@@ -949,6 +985,8 @@ mod cargo;
 mod context;
 #[path = "native_writer_drops.rs"]
 mod drops;
+#[path = "native_writer_preflight.rs"]
+pub(crate) mod preflight;
 #[path = "native_writer_review.rs"]
 mod review;
 #[path = "native_writer_review_group.rs"]

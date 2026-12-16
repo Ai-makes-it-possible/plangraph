@@ -1,7 +1,15 @@
 //! Dispatch the writer's shared checks and transport their exact-head receipt.
 use super::{output, Host, Path, Value, PIN_ENV};
 use serde_json::json;
-use std::process::Output;
+use std::{
+    process::{Command, Output},
+    time::Duration,
+};
+
+/// Run the writer check in a bounded process group while keeping its Cargo environment.
+pub(super) fn run_local_check(command: &mut Command, budget: Duration) -> std::io::Result<Output> {
+    pg_worker_core::host_command::capture_task(command, budget)
+}
 
 impl Host {
     /// Resolve the registered repository before querying the shared placement policy.
@@ -126,6 +134,17 @@ pub(super) fn transported_receipt(stdout: &str, head: &str) -> Result<String, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn local_fast_check_exits_when_the_writer_budget_expires() {
+        let error = run_local_check(
+            Command::new("sh").args(["-c", "sleep 1"]),
+            Duration::from_millis(40),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    }
 
     /// An imported receipt must be green and must cover the head the writer will publish.
     #[test]

@@ -33,6 +33,7 @@ pub(super) fn accepted(
     record: &mut Value,
     head: &str,
 ) -> Result<(), String> {
+    super::timing::require_committed_worktree(driver).map_err(|(_, reason)| reason)?;
     if !accepted_review(record, head) || !driver.stamped(head) {
         return Err(format!(
             "push requires ACCEPT and the green stamp for {head}"

@@ -30,7 +30,14 @@ pub fn finished(row: &Value) -> io::Result<bool> {
         Some(Value::Array(pids)) => !pids.is_empty(),
         Some(_) => return Err(io::Error::other("invalid survivor records")),
     };
-    Ok(terminal(status) && !survivors)
+    Ok(terminal(status) && !survivors && !pending_recovery(row))
+}
+
+/// Retain the run until Git recovery or explicit discard acknowledgment is recorded.
+pub fn pending_recovery(row: &Value) -> bool {
+    row["reason"] == "uncommitted_edits"
+        && row["recovered_head"].is_null()
+        && row["recovery_discarded"] != true
 }
 fn read(path: &Path) -> io::Result<Value> {
     serde_json::from_slice(&fs::read(path)?).map_err(io::Error::other)

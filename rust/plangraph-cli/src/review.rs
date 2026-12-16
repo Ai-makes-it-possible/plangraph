@@ -31,6 +31,8 @@ pub struct ReviewArgs {
     pub repo: PathBuf,
     pub head: String,
     pub base: String,
+    /// The last verdict's head when requesting another round.
+    pub previous_head: Option<String>,
     /// The primary item: the first `--item`, kept as the card's compatibility `item`.
     pub item: Option<String>,
     /// Every `--item` of a landed part, validated and deduplicated in input order.
@@ -166,6 +168,7 @@ pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
         repo,
         head,
         base,
+        previous_head,
         item: items.first().cloned(),
         items,
         excluded_families,

@@ -121,6 +121,7 @@ fn execute_one_turn(
             record["writer_slice_keys"] = json!(owned);
         }
         driver.save(record).map_err(|e| (6, e))?;
+        require_committed_worktree(driver)?;
         if result.is_ok() {
             let receipt = match driver.define_writer_slices(record, &head) {
                 Ok(Some(report)) => {
@@ -146,6 +147,11 @@ fn execute_one_turn(
     result.map_err(|e| {
         let code = if e.starts_with(pg_worker_core::host_readiness::SANDBOX_UNAVAILABLE) {
             2
+        } else if e.starts_with("kill_incomplete:")
+            || e.starts_with("preflight_uv:")
+            || e.starts_with("preflight_write:")
+        {
+            7
         } else if e.starts_with(super::quota::PREFIX) {
             super::quota::EXIT
         } else if e.starts_with(crate::gitconfig_guard::turn::FAILURE) {
@@ -155,6 +161,15 @@ fn execute_one_turn(
         };
         (code, e)
     })
+}
+
+/// Require a clean index and tracked worktree at a writer boundary.
+pub(super) fn require_committed_worktree(driver: &mut impl Driver) -> Result<(), (i32, String)> {
+    match driver.tracked_changes() {
+        Ok(false) => Ok(()),
+        Ok(true) => Err((7, "uncommitted_edits".into())),
+        Err(error) => Err((7, format!("cannot verify tracked edits: {error}"))),
+    }
 }
 
 /// Require the quiescent writer worktree to match the review or publication receipt.

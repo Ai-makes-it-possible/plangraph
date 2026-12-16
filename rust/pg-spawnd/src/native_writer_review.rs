@@ -391,6 +391,13 @@ impl Host {
         head: &str,
         previous: Option<&Value>,
     ) -> Result<Value, String> {
+        if let Some(reviewed) = previous.and_then(|review| review["head"].as_str()) {
+            if !self.has_commits_beyond(reviewed, head)? {
+                return Err(format!(
+                    "NO-NEW-COMMITS: {head} has no new commits since {reviewed}"
+                ));
+            }
+        }
         let base = self.git(&["rev-parse", &format!("{}^{{commit}}", self.base_pin())])?;
         let base = base.as_str();
         let prev =

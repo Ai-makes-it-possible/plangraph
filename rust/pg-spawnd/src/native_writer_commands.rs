@@ -158,7 +158,7 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
             .as_str()
             .ok_or("record_path missing")?,
     );
-    let _owner = crate::writer_control::supervisor_guard(&record_path)?;
+    let mut owner = crate::writer_control::supervisor_guard(&record_path)?;
     #[cfg(target_os = "linux")]
     super::batch_steps::refuse_legacy(&record_path)?;
     let mut record = request["record"].clone();
@@ -203,6 +203,9 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
             .map_err(|error| error.to_string());
         }
     };
+    if let Err(reason) = owner.bind_worktree(&cwd) {
+        return refuse_card(record, &record_path, reason);
+    }
     record["cwd"] = json!(cwd);
     record["cargo_build"] = json!(placement);
     execute_request(&request, record)
@@ -244,6 +247,7 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
         .join("native-request.json");
     let _supervisor = crate::writer_control::supervisor_guard(record)?;
     let prior = read_record(record)?;
+    crate::writer_control::require_clear_recovery(&prior)?;
     let request = crate::native_writer_scope::read_verified_request(&prior, &request_path)?;
     let requested = request["record_path"]
         .as_str()
@@ -305,7 +309,11 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
             Err(reason) => return refuse_card(record, &host.record_path, reason),
         };
     if let Err(reason) = host.configure(request) {
-        record["status"] = json!("failed");
+        record["status"] = json!(if reason.starts_with("output_outside_run:") {
+            "refused"
+        } else {
+            "failed"
+        });
         record["exit_code"] = json!(5);
         record["reason"] = json!(reason);
         return host.save(&record);
@@ -343,7 +351,13 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
     host.save(&record)?;
     drop(admission);
     let brief = host.brief.clone();
-    native_writer::run(&mut host, record, &brief);
+    let finished = native_writer::run(&mut host, record, &brief);
+    if finished["reason"] == "uncommitted_edits" {
+        return Err(finished["status_line"]
+            .as_str()
+            .unwrap_or("uncommitted_edits")
+            .into());
+    }
     Ok(())
 }
 

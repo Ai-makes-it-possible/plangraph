@@ -156,6 +156,15 @@ fn resolve_range(
     .unwrap_or_else(|_| repo_root.join(".git"));
 
     let head_sha = resolve_commit(repo, head)?;
+    if let Some(previous) = previous_head {
+        let previous = resolve_commit(repo, previous)?;
+        let range = format!("{previous}..{head_sha}");
+        if git_text(repo, &["rev-list", "--max-count=1", &range, "--"])?.is_empty() {
+            return Err(format!(
+                "NO-NEW-COMMITS: {head_sha} has no new commits since {previous}"
+            ));
+        }
+    }
     let base_sha = resolve_commit(repo, base)?;
 
     if let Some(fetch_origin) = freshness {

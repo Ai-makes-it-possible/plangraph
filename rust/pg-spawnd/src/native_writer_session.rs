@@ -1,15 +1,18 @@
 //! Codex turn transport and private follow-up briefs on the writer host.
+use super::preflight::{preflight, probe_writes};
 use super::Host;
 
 #[path = "native_writer_session_preflight.rs"]
 mod preflight;
 use pg_worker_core::host_readiness::{bwrap_start_failure, sandbox_unavailable};
 use serde_json::Value;
+#[cfg(test)]
+use std::process::Command;
 use std::{
     fs,
     io::{BufRead, BufReader, Seek, SeekFrom, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
     time::Duration,
 };
 
@@ -71,7 +74,11 @@ fn follow_up_payload(
     session: Option<&str>,
     prompt: &str,
 ) -> Result<String, String> {
-    let turn = format!("{prompt}\nReview directory: {}\n", host.reviews.display());
+    let turn = format!(
+        "{prompt}\nReview directory: {}\nOutput directory: {}\n",
+        host.reviews.display(),
+        host.output_directory().display()
+    );
     if session.is_none() {
         return Ok(turn);
     }
@@ -129,9 +136,8 @@ pub(super) fn execute_with_disk_guard(
     let log_start = log.metadata().map_err(|e| e.to_string())?.len();
     let mut command = host.writer_command(&codex, session, directory)?;
     let pin = host.cargo_build()?;
-    if session.is_none()
-        && super::commands::read_record(&host.record_path)
-            .is_ok_and(|record| record["resolved_tools"]["codex"].is_string())
+    if super::commands::read_record(&host.record_path)
+        .is_ok_and(|record| record["resolved_tools"]["codex"].is_string())
     {
         preflight::preflight(host, &codex, &command)?;
     }
@@ -168,14 +174,45 @@ pub(super) fn execute_with_disk_guard(
     }
     pin.revalidate().map_err(|e| e.to_string())?;
     let mut child = command.spawn().map_err(|e| e.to_string())?;
-    let result = (|| {
-        let status = loop {
-            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-                break status;
+    #[cfg(target_os = "linux")]
+    let group = {
+        use pg_worker_core::run::{group::Identity, group_unix};
+        let roots = group_unix::Roots::default();
+        let pid = child.id();
+        group_unix::UnixGroup {
+            identity: Identity {
+                pid,
+                start_time: group_unix::proc_start_time(&roots.proc, pid),
+                group: None,
+            },
+            roots,
+        }
+    };
+    let waiting = (|| loop {
+        if turn_exited(&mut child)? {
+            return Ok::<_, String>(());
+        }
+        disk_guard()?;
+        std::thread::sleep(Duration::from_secs(1));
+    })();
+    #[cfg(target_os = "linux")]
+    {
+        use pg_worker_core::run::group::{stop_group, StopOutcome};
+        // Background tools can still write the turn log after Codex returns.
+        match stop_group(&group, Duration::ZERO, Duration::from_secs(5)) {
+            StopOutcome::Empty => {}
+            StopOutcome::Survivors(pids) => {
+                return Err(format!("kill_incomplete: native turn survivors {pids:?}"));
             }
-            disk_guard()?;
-            std::thread::sleep(Duration::from_secs(1));
-        };
+        }
+    }
+    let result = (|| {
+        #[cfg(target_os = "linux")]
+        let status = child.wait().map_err(|e| e.to_string());
+        waiting?;
+        #[cfg(not(target_os = "linux"))]
+        let status = child.wait().map_err(|e| e.to_string());
+        let status = status?;
         let mut log = fs::File::open(&log_path).map_err(|e| e.to_string())?;
         log.seek(SeekFrom::Start(log_start))
             .map_err(|e| e.to_string())?;
@@ -230,6 +267,7 @@ pub(super) fn execute_with_disk_guard(
         }
         Ok(actual)
     })();
+    #[cfg(not(target_os = "linux"))]
     if result.is_err() {
         #[cfg(unix)]
         unsafe {
@@ -320,6 +358,46 @@ mod tests {
                 )
             );
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn successful_native_turn_reaps_its_background_test_process() {
+        use pg_worker_core::run::group_unix::parse_stat;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (mut host, _, cwd) = fixture_host(&dir);
+        fs::create_dir(host.record_path.parent().unwrap()).unwrap();
+        pg_worker_core::executable_test_support::write_private_executable(
+            dir.path().join("codex"),
+            r#"#!/bin/sh
+sleep 600 </dev/null >/dev/null 2>&1 &
+echo "$!" > background.pid
+printf '%s\n' '{"type":"thread.started","thread_id":"fixture"}' '{"type":"turn.completed"}'
+"#,
+        );
+        host.tool_path = std::env::join_paths(
+            std::iter::once(dir.path().to_path_buf()).chain(std::env::split_paths(&host.tool_path)),
+        )
+        .unwrap()
+        .into_string()
+        .unwrap();
+        let result = execute_with_disk_guard(&host, None, "fixture", || Ok(()));
+        let pid: i32 = fs::read_to_string(cwd.join("background.pid"))
+            .unwrap_or_else(|error| panic!("fixture did not start: {result:?}: {error}"))
+            .trim()
+            .parse()
+            .unwrap();
+        let live = fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|stat| parse_stat(&stat))
+            .is_some_and(|(state, _, _)| !matches!(state, 'Z' | 'X'));
+        if live {
+            // SAFETY: the fixture started this process and it has a 600-second lifetime.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        assert_eq!(result.as_deref(), Ok("fixture"));
+        assert!(!live, "the writer left its test process running");
     }
 
     #[test]

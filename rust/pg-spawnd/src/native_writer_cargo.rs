@@ -310,6 +310,10 @@ impl Host {
             .arg(self.base_pin())
             .env("PLANGRAPH_STATE_DIR", &self.state)
             .env("PG_FAST_CHECK_RUN_ID", &self.run_id)
+            .env(
+                pg_worker_core::run::record::HELPER_OWNER_ENV,
+                &self.record_path,
+            )
             .env_remove("PG_FAST_CHECK_SLOT_WAIT_S");
         self.apply_cargo_target(&mut command)?;
         Ok(command)

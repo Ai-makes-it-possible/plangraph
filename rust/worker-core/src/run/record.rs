@@ -102,6 +102,8 @@ pub fn releases_ownership(status: &str) -> bool {
 
 /// The most item keys one card or run record holds (a batch or a landed part).
 pub const MAX_ITEM_KEYS: usize = 50;
+/// Inherited only by agent commands whose run record can prove helper ownership.
+pub const HELPER_OWNER_ENV: &str = "PLANGRAPH_MCP_OWNER_RECORD";
 
 /// Whether `value` is an item key as run records and cards accept it: a project of
 /// alphanumerics and `._-`, a colon, and an id of at most 180 characters of alphanumerics and

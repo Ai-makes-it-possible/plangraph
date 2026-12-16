@@ -301,6 +301,9 @@ pub(crate) fn execute(
     if verb.as_deref() == Some("writer-resume") {
         return crate::native_writer_host::resume_saved(rest);
     }
+    if verb.as_deref() == Some("writer-recover") {
+        return crate::native_writer_host::recovery::execute(&rest, out);
+    }
     if verb.as_deref() == Some("resume") {
         return crate::native_writer_host::resume(rest, out);
     }
