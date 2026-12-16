@@ -91,7 +91,7 @@ pub(super) fn measurements<'a>(
 ) -> BTreeMap<&'a str, Measurement> {
     let mut rows = BTreeMap::new();
     for entry in data {
-        let Some(slug) = text(&entry["slug"]) else {
+        let Some(slug) = model_slug(entry) else {
             continue;
         };
         let record = json!({
@@ -152,7 +152,9 @@ pub(super) fn store(
     let fetched_at = now.format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let mut counts = Counts::default();
     for entry in data {
-        let slug = entry["slug"].as_str().unwrap_or_default();
+        let Some(slug) = model_slug(entry) else {
+            continue;
+        };
         let (base, effort) = split_effort(slug);
         let evaluations = &entry["evaluations"];
         let pricing = &entry["pricing"];
@@ -211,6 +213,13 @@ pub(super) fn store(
     Ok(counts)
 }
 
+/// Return the valid, nonblank slug shared by measurement and storage.
+fn model_slug(entry: &Value) -> Option<&str> {
+    entry["slug"]
+        .as_str()
+        .filter(|slug| !slug.trim().is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::split_effort;
@@ -229,4 +238,17 @@ mod tests {
             ("deepseek-v4-1-flash", "max")
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn round_two_source_skips_invalid_model_slugs() {
+    let conn = Connection::open_in_memory().unwrap();
+    let rows = [
+        json!({"id": "no-slug"}),
+        json!({"slug": 1}),
+        json!({"slug": " "}),
+        json!({"slug": "fixture"}),
+    ];
+    assert_eq!(store(&conn, &rows, Utc::now()).unwrap().stored, 1);
 }
