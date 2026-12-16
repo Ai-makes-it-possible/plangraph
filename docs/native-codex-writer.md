@@ -115,6 +115,9 @@ cancellation, the caller waits for the owner to finish cleanup before
 publishing its cancellation receipt. If cancellation races with normal exit
 or timeout, the cancellation marker blocks another leg while the owner
 finishes cleanup.
+
+The spawner checks cleanup ownership through the Rust CLI. If the probe cannot
+confirm an owner, cancellation stops the task and saves the terminal record.
 The writer keeps its inherited target for preflight. The worker releases the
 directory at review teardown. `PLANGRAPH_NATIVE_REVIEW_CLI`, a JSON argv array, replaces
 `python3 -m plangraph.spawner.cli`. The review prompt uses the versioned review
