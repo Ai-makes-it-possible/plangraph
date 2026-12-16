@@ -294,14 +294,26 @@ Review manifests bind a base and head to ordered file and hunk scopes. The
 `review_parts` policy defaults to 400 changed lines, 12 files, 256 KiB of patch
 bytes and three attempts per part. Set `max_patch_bytes` to lower the byte cap.
 `legs.<id>` can override each limit within the leg's request cap. The planner can
-split a text hunk at a line boundary. A single oversized patch line or binary
-entry produces a refusal naming the file. Inline prompts also obey the
-request limit after escaping and adding context.
+split a text hunk at a line boundary. An inline-only seat refuses an oversized
+patch line or binary entry and names the file. Inline prompts obey the request
+limit after applying the card's paths, escaping the patch and adding context.
 
 Split review requests use the running spawner's seat admission. Reviewers read
 their assigned patch from an ignored file in the review checkout. The spawner
 saves attempt identities before launch and keeps a usable verdict for each part.
 The `pg-spawnd review-parts` transport reads a pinned request from standard input.
+Each part uses the manifest's commit SHAs. An integration scope without file
+paths takes its evidence from the integration brief. Dry runs return the planned
+seats and scopes without starting a reviewer. Parameter refusals end the part
+and preserve the reason in its attempt receipt. Custom launch adapters use the
+same evidence deferral as the default adapter. A Git error reading the local
+head's Writer trailer leaves the part eligible for another attempt.
+Concurrent dispatches wait for a contended leg lock within the seat admission
+budget. Routes with seat queueing disabled allow 30 seconds for the lock.
+Binary files and files above the inline byte limit receive their own
+scope with the path and old and new blob sizes, where present. The summary uses
+the same merge base and head trees as the patch. Tool-capable
+reviewers can inspect those files in the pinned checkout.
 The native supervisor stops a review process group after its first-output
 deadline if both output streams stay empty. The deadline defaults to three
 minutes and can be set with the admitted leg's `first_output_seconds` setting.

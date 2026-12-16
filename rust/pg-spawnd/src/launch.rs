@@ -33,6 +33,14 @@ pub(crate) struct LaunchSpec {
 fn internal(message: &str) -> ToolError {
     ToolError::Internal(message.into())
 }
+/// Classify launch refusals that do not make the request parameters invalid.
+fn spawn_refused(message: &str) -> ToolError {
+    ToolError::Refused {
+        kind: RefusalKind::Spawn,
+        message: message.to_owned(),
+        legs: vec![],
+    }
+}
 fn invalid() -> ToolError {
     internal("launch adapter returned an invalid launch spec")
 }
@@ -70,11 +78,9 @@ fn parse(bytes: &[u8]) -> Result<LaunchSpec, ToolError> {
     }
     Ok(spec)
 }
-/// A review of a registered-repository `diff_ref` also excludes the families named by the head's
-/// `Writer` trailers: the Python launch adapter cannot resolve `repo_id`, so the families join
-/// `writer_families` here. A head that cannot be read refuses; refs the later admission rejects pass through.
 pub(crate) type RepoMap = std::collections::BTreeMap<String, pg_worker_core::hosts::RepoEntry>;
 
+/// Supply the head writers for references the Python adapter cannot resolve.
 pub(crate) fn with_head_writers(request: &Value, repos: &RepoMap) -> Result<Value, ToolError> {
     let mut request = request.clone();
     let reference = &request["card"]["diff_ref"];
@@ -83,18 +89,19 @@ pub(crate) fn with_head_writers(request: &Value, repos: &RepoMap) -> Result<Valu
     }
     // The Python adapter cannot resolve a registered ref, so an unresolved one must not launch
     // without the head writer's exclusion. The malformed value is never echoed.
-    let refuse = |message: &str| ToolError::Refused {
-        kind: crate::errors::RefusalKind::Spawn,
-        message: message.to_owned(),
-        legs: vec![],
-    };
     let diff = serde_json::from_value::<pg_worker_core::workspace::DiffRef>(reference.clone())
-        .map_err(|_| refuse("invalid registered-repository diff_ref"))?;
+        .map_err(|_| crate::placement::parameter("invalid registered-repository diff_ref"))?;
     let repo = repos
         .get(&diff.repo_id)
-        .ok_or_else(|| refuse("unknown registered repository in diff_ref"))?;
+        .ok_or_else(|| spawn_refused("unknown registered repository in diff_ref"))?;
     let writers = crate::prompt_git::head_writers(repo, &diff)
-        .map_err(|_| refuse("cannot read the Writer trailer of the registered head"))?;
+        .map_err(|_| spawn_refused("cannot read the Writer trailer of the registered head"))?;
+    add_writers(&mut request, writers);
+    Ok(request)
+}
+
+/// Keep the caller's exclusions alongside the writers determined from the pinned head.
+fn add_writers(request: &mut Value, writers: Vec<String>) {
     let mut families = request["writer_families"]
         .as_array()
         .cloned()
@@ -105,7 +112,31 @@ pub(crate) fn with_head_writers(request: &Value, repos: &RepoMap) -> Result<Valu
         }
     }
     request["writer_families"] = Value::Array(families);
-    Ok(request)
+}
+
+/// Tell launch adapters that Rust owns inline rendering after resolving local head writers.
+fn defer_inline_rendering(request: &mut Value) -> Result<(), ToolError> {
+    let reference = &request["card"]["diff_ref"];
+    if reference.get("repo_id").is_some() {
+        return Ok(());
+    }
+    let repo = reference["repo"]
+        .as_str()
+        .map(Path::new)
+        .filter(|root| root.is_absolute())
+        .ok_or_else(|| crate::placement::parameter("missing local review repository"))?;
+    let head = reference["head"]
+        .as_str()
+        .filter(|head| pg_worker_core::lane_delete::valid_sha(head))
+        .ok_or_else(|| crate::placement::parameter("missing pinned local review head"))?;
+    let writers =
+        crate::prompt_git::local_head_writers(repo, head, Instant::now() + Duration::from_secs(10))
+            .map_err(|_| spawn_refused("cannot read the Writer trailer of the local head"))?;
+    // Registered-shaped cards tell the adapter to defer payload rendering. This
+    // transport marker stays inside its request and never participates in Rust routing.
+    request["card"]["diff_ref"] = serde_json::json!({"repo_id":"review-part"});
+    add_writers(request, writers);
+    Ok(())
 }
 fn drain(mut reader: impl Read, cap: usize) -> Vec<u8> {
     let mut kept = Vec::new();
@@ -122,13 +153,15 @@ impl LaunchAdapter {
     pub(crate) fn from_env() -> Self {
         Self::from_lookup(&|key| std::env::var_os(key))
     }
-    fn from_lookup(lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Self {
+    /// Resolve the adapter commands from the supplied environment lookup.
+    pub(crate) fn from_lookup(lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Self {
         Self(
             lookup("PG_SPAWND_LAUNCH_CMD").filter(|s| !s.is_empty()),
             lookup("PG_SPAWND_PYTHON")
                 .unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into()),
         )
     }
+    /// Ask the configured adapter to render one launch spec without starting its reviewer.
     pub(crate) fn request(
         &self,
         state: &Path,
@@ -136,7 +169,13 @@ impl LaunchAdapter {
         timeout: Duration,
     ) -> Result<LaunchSpec, ToolError> {
         // Resolve the head writers and serialise before any child exists: an error here leaves nothing to reap.
-        let request = with_head_writers(request, &crate::prompt::repos())?;
+        let mut request = with_head_writers(request, &crate::prompt::repos())?;
+        let defer_inline = request
+            .as_object_mut()
+            .and_then(|object| object.remove("defer_inline_diff"));
+        if defer_inline == Some(Value::Bool(true)) {
+            defer_inline_rendering(&mut request)?;
+        }
         let bytes = serde_json::to_vec(&request).map_err(|_| invalid())?;
         let mut cmd = if let Some(program) = &self.0 {
             if !Path::new(program).is_absolute() {
