@@ -43,6 +43,10 @@ For an older base the job extracts its historical Python policy from Git.
 Local preflight and landing callers pass facts to the Rust CI CLI. The part
 entry command uses the test interpreter selected by the caller and reads
 the affected Python inventory through the existing affected-test tool.
+Push preflight reports the commit used for its scrub. When the pushed range merges
+known upstream history, the scrub compares with the merge base of the proposed
+head and `origin/main`. A family that fails to prepare or run reports its command
+context and the scrubbed exception text.
 
 Run `plangraph ci select --files PATH...` from the repository root to inspect the Rust
 selector. Its Rust tests check the input registry against the live tree and compare

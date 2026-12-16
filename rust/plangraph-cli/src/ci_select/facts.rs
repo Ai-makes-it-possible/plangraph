@@ -7,7 +7,7 @@ use std::{env, fs};
 use chrono::DateTime;
 use serde_json::{json, Value};
 
-use super::{args::Args, entry::REPLAY_RUNS, evidence, gate, host_facts, selection};
+use super::{args::Args, entry::REPLAY_RUNS, evidence, gate, host_facts, preflight, selection};
 
 /// Validate five identical successful or skipped observations.
 fn stable(states: &Value) -> bool {
@@ -336,6 +336,12 @@ pub(super) fn data(args: &[String]) -> Result<(), String> {
         )),
         "running-test-binary" => json!(host_facts::running(&input)),
         "nextest-hangs" => json!(host_facts::hangs(&input)),
+        "preflight-failure" => json!(preflight::failure(&input)),
+        "preflight-scrub-base" => {
+            let base = preflight::scrub_base(Path::new(text("root")), text("base"), text("head"))?;
+            eprintln!("preflight scrub base {base}");
+            json!(base)
+        }
         _ => return Err(format!("unknown CI data operation {operation}")),
     };
     println!("{output}");
