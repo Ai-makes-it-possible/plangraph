@@ -258,6 +258,8 @@ when it opens it (`gh pr edit --add-label` fails on repositories with classic pr
 The batch commands use the installed `plangraph` on PATH for Keeper and rollout commands, with
 `PLANGRAPH_BIN` as a fallback. A push can record the branch and PR when the journal CLI is
 unavailable and prints a warning. Keeper-backed settlement still requires the journal.
+The journal launch reports a missing landing CLI before interpreting the Keeper
+reply. Base freshness and migration checks still run in that case.
 
 With keeper landing configured, pass `merge_batch.py build --review-runs FILE` a JSON map of PR
 numbers to item keys and keeper-bound run IDs, such as `{"42":{"demo:A":"run-aaa"}}`. Build checks

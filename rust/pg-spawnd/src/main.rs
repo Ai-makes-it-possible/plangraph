@@ -34,6 +34,7 @@ mod land_go;
 mod land_go_shell;
 #[cfg(test)]
 mod land_go_tests;
+mod landing_journal_cli;
 mod lane_admit;
 mod late_review;
 mod launch;
@@ -125,6 +126,12 @@ mod writer_ledger;
 use pg_worker_core::host_probe::probe;
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("launch-landing-journal"))
+    {
+        std::process::exit(landing_journal_cli::run(
+            std::env::args_os().skip(2).collect(),
+        ));
+    }
     if std::env::args_os().skip(1).eq(["windows-ci-commands"]) {
         match windows_ci_commands::run() {
             Ok(commands) => println!("{commands}"),

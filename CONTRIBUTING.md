@@ -862,6 +862,7 @@ The affected and CI PostgreSQL test lists share the `pg-spawnd` backend check.
 Contract tests and designated Keeper tests retain their declared scope.
 The import-based fallback excludes SQLite-only fixtures.
 OpenHands profile sync uses the matching `pg-spawnd` build for private writes.
+The batch and context hooks use `pg-spawnd` for their optional native inputs.
 A non-Rust lane push can reuse a current cached policy executable even when
 the shared target is at the build cap.
 Each step and the total report wall seconds; exceeding 300 seconds emits a
