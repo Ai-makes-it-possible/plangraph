@@ -83,6 +83,7 @@ fn unavailable_placement_command_returns_a_refusal() {
 /// Run the real Python entry point with a fixture transport isolated from live configuration.
 #[cfg(unix)]
 fn placement_python(home: &std::path::Path, lookup: &std::path::Path) -> std::process::Command {
+    let spawnd = std::path::Path::new(env!("CARGO_BIN_EXE_pg-spawnd"));
     let mut python = test_python::command();
     python
         .env("HOME", home)
@@ -91,12 +92,13 @@ fn placement_python(home: &std::path::Path, lookup: &std::path::Path) -> std::pr
             "PATH",
             std::env::join_paths([
                 lookup,
+                spawnd.parent().unwrap(),
                 std::path::Path::new("/usr/bin"),
                 std::path::Path::new("/bin"),
             ])
             .unwrap(),
         )
-        .env("FIXTURE_SPAWND", env!("CARGO_BIN_EXE_pg-spawnd"))
+        .env("FIXTURE_SPAWND", spawnd)
         .env_remove("PG_JAIL_BIN")
         .env_remove("PLANGRAPH_BUILD_MOUNTS")
         .env_remove("PLANGRAPH_WORKTREE_MOUNTS")
