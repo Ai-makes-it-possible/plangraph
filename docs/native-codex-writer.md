@@ -183,12 +183,12 @@ A refused push records its head and gate output in `push_failures` and gives the
 same session up to two fix turns within the overall review cap. An unchanged
 head ends the run with the original gate output. A successful push records
 `status_line: DONE`.
+Group independence checks the family of each observed model.
 The review seat follows the current spawner route. A card can pin a seat with
 `review_leg` and an audited `review_override_reason` of at least ten characters.
 The review record includes the selected leg and its harness. Before each
 automatic review attempt, the worker checks the host's route for repository-capable seats.
 An empty route records `review_status: deferred_to_batch_seat` and the per-leg
-Group independence checks the family of each observed model.
 `review_causes`, exits successfully after final gates, and leaves the head for
 the batch review. Once a seat is admitted, normal verdict retries apply.
 The card's `review_dir` selects a target-host directory; the default is
@@ -433,12 +433,12 @@ Fast checks run affected Python files and named Rust integration targets or unit
 modules. Shared configuration can request broader coverage. The selector records
 that deferral and keeps the affected plan. Use `plangraph fast-checks --train` on a
 checked-out `batch/*`, `train/*` or `land/train-*` branch for full selection.
+A saved check marked `running` is retried if the writer resumes on that head.
 Hosted checks consume the same affected Rust plan and run the full archives only
 for a merge candidate or a trusted full dispatch. The planner batches test-reference
 lookups so train-sized path lists fit within the Windows process command-line limit.
 
 Fast checks replay each pytest node cited by a `Fails-at-Base` trailer in
-A saved check marked `running` is retried if the writer resumes on that head.
 `origin/main..HEAD` once at the integration base. Invalid pins, malformed
 trailers, and failures that do not reproduce fail verification and identify
 the claiming commit and test. Fast checks still report their selected head

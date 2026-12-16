@@ -421,8 +421,6 @@ fn lab_writer_wraps_the_native_command_in_the_worker_jail() {
         let args = command.get_args().collect::<Vec<_>>();
         assert!(args.contains(&std::ffi::OsStr::new("--proc-self")));
         assert!(args.contains(&std::ffi::OsStr::new("--rw")));
-    }
-    #[cfg(not(target_os = "linux"))]
         for key in ["PG_WRITER_PLAN_ITEMS", "CARGO_INCREMENTAL"] {
             assert!(
                 args.iter()
