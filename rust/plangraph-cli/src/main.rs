@@ -11,6 +11,11 @@ fn main() {
 }
 fn run() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [command, head] = args.as_slice() {
+        if command == "overflow-placed-base" {
+            return overflow_placed_base(head);
+        }
+    }
     if args.first().map(String::as_str) == Some("standalone-agy-command") {
         return match standalone_agy::run(&args[1..]) {
             Ok(argv) => {
@@ -327,4 +332,18 @@ fn run() -> i32 {
         println!("{row}");
     }
     code
+}
+
+/// Return the transferred checkout ref, or the pinned commit if no ref was transferred.
+fn overflow_placed_base(head: &str) -> i32 {
+    let placement: serde_json::Value = match serde_json::from_reader(std::io::stdin().lock()) {
+        Ok(placement) => placement,
+        Err(error) => {
+            eprintln!("overflow-placed-base: {error}");
+            return 2;
+        }
+    };
+    let base = placement["ref"].as_str().filter(|name| !name.is_empty());
+    println!("{}", base.unwrap_or(head));
+    0
 }
