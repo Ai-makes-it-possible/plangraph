@@ -1,4 +1,5 @@
 //! Inventory configured helpers and reap only those attributed to an ended run.
+use crate::mcp_owned::HELPER_SCOPE_ENV;
 use pg_spawnd::record_file;
 use pg_worker_core::run::{
     group_unix::parse_stat,
@@ -78,6 +79,7 @@ struct Helper {
     group: u32,
     rss_kib: u64,
     owner: Option<PathBuf>,
+    scope: Option<String>,
 }
 
 /// Observe only live processes whose argv names a configured helper.
@@ -87,9 +89,17 @@ fn observe(entry: &Path, patterns: &[&str]) -> Option<Helper> {
         return None;
     }
     let args = read_small(&entry.join("cmdline"), 32 * 1024).ok()?;
-    if !args
-        .split(|byte| *byte == 0)
-        .any(|arg| patterns.iter().any(|pattern| matches_pattern(arg, pattern)))
+    let argv = args.split(|byte| *byte == 0);
+    let mut first = argv.clone();
+    let wrapper = first
+        .next()
+        .and_then(|arg| arg.rsplit(|byte| *byte == b'/').next())
+        == Some(b"pg-spawnd")
+        && first.next() == Some(b"mcp-owned");
+    if wrapper
+        || !argv
+            .into_iter()
+            .any(|arg| patterns.iter().any(|pattern| matches_pattern(arg, pattern)))
     {
         return None;
     }
@@ -110,27 +120,29 @@ fn observe(entry: &Path, patterns: &[&str]) -> Option<Helper> {
                 .ok()
         })
         .unwrap_or(0);
-    let owner = read_small(&entry.join("environ"), 128 * 1024)
-        .ok()
-        .and_then(|env| {
-            let prefix = format!("{OWNER_ENV}=");
-            let path = env
-                .split(|byte| *byte == 0)
-                .find_map(|entry| entry.strip_prefix(prefix.as_bytes()))?;
-            let path = std::str::from_utf8(path).ok()?;
-            Path::new(path).is_absolute().then(|| PathBuf::from(path))
-        });
+    let env = read_small(&entry.join("environ"), 128 * 1024).unwrap_or_default();
+    let get = |key| {
+        let key = format!("{key}=");
+        env.split(|byte| *byte == 0)
+            .find_map(|entry| entry.strip_prefix(key.as_bytes()))
+            .and_then(|value| std::str::from_utf8(value).ok())
+    };
+    let owner = get(OWNER_ENV)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute());
+    let scope = get(HELPER_SCOPE_ENV).map(str::to_owned);
     Some(Helper {
         pid,
         start,
         group,
         rss_kib,
         owner,
+        scope,
     })
 }
 
 /// Require a local terminal record and kernel evidence that its recorded leader is gone.
-fn owner_exited(proc: &Path, state: &Path, path: &Path) -> Option<bool> {
+fn owner_exited(proc: &Path, state: &Path, path: &Path, scope: Option<&str>) -> Option<bool> {
     let path = path.canonicalize().ok()?;
     let id = path
         .parent()?
@@ -147,8 +159,25 @@ fn owner_exited(proc: &Path, state: &Path, path: &Path) -> Option<bool> {
     if !row["ended"].is_number() || !releases_ownership(row["status"].as_str()?) {
         return Some(false);
     }
-    let pid = row["pid"].as_u64()?;
-    let start = row["pid_start"].as_u64()?;
+    let (pid, start) = if row["run_kind"] == "fleet-session" {
+        let (pid, start) = scope?.split_once('-')?;
+        let pid: u32 = pid.parse().ok()?;
+        let start: u64 = start.parse().ok()?;
+        let receipt = path
+            .parent()?
+            .join("mcp-scopes")
+            .join(format!("{pid}-{start}.json"));
+        let wrapper = record_file::read_json(&receipt).ok()?;
+        if wrapper["pid"] != pid || wrapper["start"] != start {
+            return None;
+        }
+        (u64::from(pid), start)
+    } else {
+        (row["pid"].as_u64()?, row["pid_start"].as_u64()?)
+    };
+    if pid <= 1 {
+        return None;
+    }
     match fs::read_to_string(proc.join(pid.to_string()).join("stat")) {
         Ok(stat) => parse_stat(&stat)
             .map(|(state, _, current)| current != start || matches!(state, 'Z' | 'X' | 'x')),
@@ -180,7 +209,7 @@ fn sweep_with(
         match helper
             .owner
             .as_ref()
-            .and_then(|owner| owner_exited(proc, &state, owner))
+            .and_then(|owner| owner_exited(proc, &state, owner, helper.scope.as_deref()))
         {
             Some(true) => {
                 let cwd = fs::read_link(entry.path().join("cwd")).ok();

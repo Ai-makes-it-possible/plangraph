@@ -6,6 +6,7 @@ mod external_run;
 mod identity;
 #[cfg(test)]
 mod lane_tests;
+mod mcp_config;
 mod paths;
 mod placement;
 mod policy;
@@ -300,6 +301,7 @@ fn local(
     }
     let mcp_arg = mcp.to_string_lossy();
     let settings_arg = settings.path.to_string_lossy();
+    let mcp_index = argv.len() + 2;
     argv.extend([
         "--strict-mcp-config",
         "--mcp-config",
@@ -382,6 +384,21 @@ fn local(
         return Ok(2);
     }
     let mut lifecycle = external_run::register(args, admission, &name, host, &admitted)?;
+    // The resume contract above binds the source profile. Only its stdio commands
+    // receive an ownership wrapper, in a private copy specific to this launch.
+    let owned_mcp = match mcp_config::prepare(&mcp, lifecycle.path()) {
+        Ok(config) => config,
+        Err(error) => {
+            lifecycle.finish("failed", 2, Some("mcp_scope_config"))?;
+            log("failed", Some(&name));
+            eprintln!("fleet-launch: cannot prepare owned MCP configuration: {error}");
+            return Ok(2);
+        }
+    };
+    let scoped_arg = owned_mcp.as_ref().map(|path| path.to_string_lossy());
+    if let Some(arg) = &scoped_arg {
+        argv[mcp_index] = arg;
+    }
     let launched_ms = storage::epoch_millis();
     if let Some(pin) = &pin {
         pin.revalidate()?;

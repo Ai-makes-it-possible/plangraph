@@ -210,6 +210,12 @@ one current `mcp-helper-health.json` row in the spawner state directory.
 Native writer readiness includes the last observation. The sweep counts
 matching helpers and their RSS. It signals a helper only when its inherited
 owner record proves the run ended and its original leader has exited.
+Fleet launches copy the selected MCP configuration into the private run
+directory when it contains a stdio server. Each stdio server runs in its own
+scope or process group. Closing the transport, exiting the server, or ending
+the Fleet run stops that group. The wrapper records its PID and start time so
+the host sweep can verify ownership even when the shared Fleet daemon is
+still running.
 Untagged helpers count toward the alarm and stay untouched. Configure exact
 helper command tokens with `PG_MCP_HELPER_PATTERNS`, a comma-separated list.
 `PG_MCP_HELPER_LIMIT` and `PG_MCP_HELPER_RSS_LIMIT_MIB` set the alarm thresholds.

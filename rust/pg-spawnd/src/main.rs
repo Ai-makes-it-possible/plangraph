@@ -42,6 +42,8 @@ mod lifecycle_cli;
 mod manage_key_alert;
 #[cfg(target_os = "linux")]
 mod mcp_helpers;
+#[cfg(target_os = "linux")]
+mod mcp_owned;
 mod memory_legs;
 #[cfg(all(test, unix))]
 mod named_host_spawn_tests;
@@ -127,6 +129,16 @@ mod writer_ledger;
 use pg_worker_core::host_probe::probe;
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("mcp-owned")) {
+        match mcp_owned::run(&std::env::args().skip(2).collect::<Vec<_>>()) {
+            Ok(code) => std::process::exit(code),
+            Err(error) => {
+                eprintln!("pg-spawnd mcp-owned: {error}");
+                std::process::exit(2);
+            }
+        }
+    }
     if std::env::args_os().skip(1).eq(["windows-ci-commands"]) {
         match windows_ci_commands::run() {
             Ok(commands) => println!("{commands}"),

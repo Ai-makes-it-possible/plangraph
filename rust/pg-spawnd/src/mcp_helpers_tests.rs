@@ -3,6 +3,56 @@ use serde_json::json;
 use std::fs;
 
 #[test]
+fn fleet_reaper_only_stops_helpers_of_a_gone_wrapper() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let proc = root.join("proc");
+    let run = root.join("runs/run-fleet");
+    let record = run.join("record.json");
+    fs::create_dir_all(run.join("mcp-scopes")).unwrap();
+    fs::create_dir(&proc).unwrap();
+    fs::write(
+        &record,
+        json!({
+            "run_id": "run-fleet", "run_kind": "fleet-session", "status": "completed", "ended": 1
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let stat =
+        |pid: u32, start: u64| format!("{pid} (fixture) S 1 {pid} {}{start} 0\n", "0 ".repeat(16));
+    fs::create_dir(proc.join("700")).unwrap();
+    fs::write(proc.join("700/stat"), stat(700, 12)).unwrap();
+    for (pid, wrapper, start) in [(800, 700, 12), (801, 701, 13)] {
+        let name = format!("{wrapper}-{start}");
+        fs::write(
+            run.join("mcp-scopes").join(format!("{name}.json")),
+            json!({"pid":wrapper,"start":start}).to_string(),
+        )
+        .unwrap();
+        let child = proc.join(pid.to_string());
+        fs::create_dir(&child).unwrap();
+        fs::write(child.join("stat"), stat(pid, 50)).unwrap();
+        fs::write(child.join("cmdline"), b"uvx\0serena\0").unwrap();
+        fs::write(
+            child.join("environ"),
+            format!(
+                "{OWNER_ENV}={}\0PLANGRAPH_MCP_HELPER_SCOPE={name}\0",
+                record.display()
+            ),
+        )
+        .unwrap();
+    }
+    let mut stopped = Vec::new();
+    sweep_with(&proc, root, &["serena"], 10, |pid, _, _| {
+        stopped.push(pid);
+        true
+    })
+    .unwrap();
+    assert_eq!(stopped, [801]);
+}
+
+#[test]
 fn helper_sweep_keeps_live_and_unowned_processes() {
     let fixture = tempfile::tempdir().unwrap();
     let proc = fixture.path().join("proc");
