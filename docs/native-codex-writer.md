@@ -45,6 +45,11 @@ limiting path and `available_bytes`. The start floor is 5 GiB and the live
 turn stop floor is 2 GiB. A turn that has already exited proceeds to result
 collection.
 
+For a relocated Cargo pool or run target, the writer validates the symlink
+destination before acquisition. The lease, build environment and live
+disk sample use the resolved run target. Removal still requires the target
+to be inside its pool boundary.
+
 The Rust worker fetches the pushed base into a per-run ref, refuses ancestry
 behind fetched origin/main, and creates a detached worktree in the
 run state directory under `runs/<run-id>/worktree`, outside the repository. It runs gpt-6.2-sol (lead writer leg, operator D-6397) at medium

@@ -459,6 +459,10 @@ both conditions have held for more than an hour. The period begins at the
 later of exact-head acceptance and the latest required check completion.
 The same observation feeds the `pr.ready` oversight check.
 
+The `alpha.intake` check also uses fresh host readiness and configured writer
+caps. It reports a ready host with unused places after 30 minutes without a
+run while another host is at its writer cap.
+
 Provide `--accept-dir DIR` and optionally `--single-seat LEGS` to compare the
 historical receipt with the current train seat policy. The oversight runner
 takes the corresponding settings from `PG_LAND_ACCEPT_DIR` and

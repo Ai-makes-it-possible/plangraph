@@ -196,6 +196,12 @@ before activation. The rollout test exercises that hold with an executable Keepe
 migration registry. Read each host’s failures with
 `plangraph oversight inbox --role attended-impl`.
 
+Each cycle also applies the matching `configuration/hosts/<host>.toml` to
+the worker service environment. The profile rollout verifies active service
+processes after restarting units with stale values. Profile findings have
+their own oversight entry so a healthy binary activation can proceed while
+an operator investigates a missing drive or an environment mismatch.
+
 
 The tracked `plangraph-host-sync.timer` runs `plangraph host-sync run`. Replace
 the hand-placed service and timer together so all scheduled cycles take the CI
