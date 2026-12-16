@@ -6,6 +6,8 @@ fn controller_declines_whole_suite_commands_with_the_remote_command() {
     for command in [
         "cargo test",
         "cargo test > fixture.log",
+        "cargo test 2>fixture.log",
+        "cargo test 2>&1",
         "pytest > tests/output.py",
         "cd rust && timeout 900 cargo test --workspace",
         "python3 -m pytest -q",
