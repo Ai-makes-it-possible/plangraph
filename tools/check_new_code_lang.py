@@ -15,6 +15,7 @@ def main():
     base = os.environ.get("CLASS_SEARCH_BASE")
     binary = os.environ.get("PG_POLICY_BIN")
     if base and not (binary and Path(binary).is_file()):
+        if not sys.argv[1:] and (manifest.parent / "plangraph-cli/src/ci_select/mod.rs").is_file(): return subprocess.call(["cargo", "run", "--quiet", "--locked", "--manifest-path", str(manifest), "-p", "pg-policy", "--", "--fast-check", "--base", base])
         from preflight import compile_policy, policy_cached_executable, policy_target
         root = manifest.parent.parent
         target = os.environ.get("CARGO_TARGET_DIR")

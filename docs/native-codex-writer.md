@@ -88,6 +88,8 @@ Each Clippy invocation uses the 540-second Rust build limit so it can compile
 dependencies on a cold target. A lint refusal names the step in the affected plan.
 The lint plan uses the committed base-to-head paths so local writer reports
 stay outside the crate selection.
+The native language-gate wrapper runs the checkout's `pg-policy --fast-check`
+for the pinned range, so bootstrapping the policy needs no installed CI CLI.
 Fast-check replay tests run their fixture scripts through a fixture interpreter
 that answers the pytest availability probe itself, so the Rust tests need no pytest.
 Previous-failure replay skips packages removed from the current checkout and
