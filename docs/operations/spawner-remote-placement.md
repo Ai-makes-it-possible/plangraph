@@ -60,9 +60,10 @@ selected host; they are never refused or retried.
 Writer and review placement uses CPU load divided by available processors and
 the CPU pressure `some avg10` reading. Readiness and the memory and disk floors
 determine which hosts can enter placement. The host profile's
-`cpu_load_threshold` defaults to 0.8. A card can request an eligible host with
-`host`. Equally loaded hosts are selected in registry order. Placement records
-include `load_per_core`, `psi_avg10`, and `free_mb`.
+`cpu_load_threshold` overrides the existing host placement setting when
+present. Without either setting, the threshold is 0.8. A card can request an
+eligible host with `host`. Equally loaded hosts are selected in registry order.
+Placement records include `load_per_core`, `psi_avg10`, and `free_mb`.
 
 The Python launch adapter submits readiness and routing constraints as JSON on
 stdin to `pg-spawnd place --overflow-json`. The command responds with a host and

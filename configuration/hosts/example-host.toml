@@ -6,7 +6,6 @@ host = "example-host"
 python_env = "$HOME/code/plangraph/.venv"
 max_writers = 4
 pool_slots = 3
-cpu_load_threshold = 0.8
 
 [traits]
 arch = "x86_64"

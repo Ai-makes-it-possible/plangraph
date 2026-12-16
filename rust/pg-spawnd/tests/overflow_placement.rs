@@ -96,6 +96,33 @@ fn a_public_checkout_overflows_when_local_memory_is_below_its_floor() {
 }
 
 #[test]
+fn example_profile_inherits_the_configured_cpu_threshold() {
+    let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut request = json!({
+        "local_mem_mb": 0, "role_mb": 1024, "floor_mb": 2048,
+        "public": true, "explicit_host": "example-host", "profile_checkout": checkout,
+        "ready_records": {
+            "example-host": {
+                "ssh": true, "ok": true, "fresh": true, "live_runs": 0,
+                "mem_available_mb": 8000, "role_mb": 1024, "floor_mb": 2048,
+                "disk_free_gb": 30, "writer_cores": 10, "load1": 7.0
+            }
+        }
+    });
+    request["ready_records"]["other"] = request["ready_records"]["example-host"].clone();
+    request["ready_records"]["other"]["load1"] = json!(2.0);
+    assert_eq!(select_overflow(request.clone())["host"], "example-host");
+
+    request["ready_records"]["example-host"]["cpu_load_threshold"] = json!(0.65);
+    let decision = select_overflow(request);
+    assert_eq!(decision["host"], "other");
+    assert!(decision["reason"]
+        .as_str()
+        .unwrap()
+        .contains("cpu_busy threshold=0.65"));
+}
+
+#[test]
 fn placement_reads_cpu_from_the_admitted_readiness_snapshot() {
     let readiness = tempfile::tempdir().unwrap();
     let projection = |memory| {
