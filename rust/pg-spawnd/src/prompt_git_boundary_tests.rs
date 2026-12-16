@@ -6,6 +6,46 @@ fn non_joint_inline_refuses_binary_evidence() {
     assert_inline_review_refused(b"\0binary payload", "binary patch");
 }
 
+/// Writer exclusions use the same pinned objects as the patch.
+#[test]
+fn review_regression_pinned_writers_ignore_replacement_commits() {
+    let (root, repo, diff) = fixture();
+    git(
+        &root,
+        &[
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "pinned\n\nWriter: original-model fixture",
+        ],
+    );
+    let pinned = git(&root, &["rev-parse", "HEAD"]);
+    git(
+        &root,
+        &[
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "alternate\n\nWriter: alternate-model fixture",
+        ],
+    );
+    let alternate = git(&root, &["rev-parse", "HEAD"]);
+    git(&root, &["replace", &pinned, &alternate]);
+
+    let writers = head_writers_with(
+        &repo,
+        &DiffRef {
+            head_sha: pinned,
+            ..diff
+        },
+        Duration::from_secs(10),
+        Instant::now,
+        |_, _, _, _| Ok(()),
+    );
+    std::fs::remove_dir_all(root).unwrap();
+    assert_eq!(writers.unwrap(), ["original-model"]);
+}
+
 #[test]
 fn non_joint_inline_refuses_oversized_evidence() {
     assert_inline_review_refused(&b"large payload\n".repeat(1000), "prompt_too_large");

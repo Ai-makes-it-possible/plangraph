@@ -1,6 +1,8 @@
 //! Bounded, registry-rooted diff reads. Never consult adapter cwd.
 use crate::prompt::InlineDiffError;
-use pg_worker_core::{hosts::RepoEntry, workspace::DiffRef, workspace_resolver};
+use pg_worker_core::{
+    hosts::RepoEntry, review_split::has_git_binary_patch, workspace::DiffRef, workspace_resolver,
+};
 use std::{
     io::Read,
     path::Path,
@@ -83,10 +85,7 @@ pub(crate) fn read_inline_diff(
     cap: usize,
 ) -> Result<Vec<u8>, InlineDiffError> {
     let bytes = read_diff(repo, diff, cap)?;
-    if bytes
-        .split(|&byte| byte == b'\n')
-        .any(|line| line == b"GIT binary patch")
-    {
+    if has_git_binary_patch(&bytes) {
         return Err(InlineDiffError::BinaryPatch);
     }
     Ok(bytes)
@@ -296,7 +295,7 @@ pub(crate) fn head_writers_with(
     )
 }
 
-/// Read Writer trailers from an already pinned commit in the supplied checkout.
+/// Read Writer trailers from the same pinned commit object used for the patch.
 pub(crate) fn local_head_writers(
     root: &Path,
     head: &str,
@@ -304,6 +303,7 @@ pub(crate) fn local_head_writers(
 ) -> Result<Vec<String>, InlineDiffError> {
     let mut cmd = workspace_resolver::git_command(root);
     cmd.args([
+        "--no-replace-objects",
         "-c",
         "core.hooksPath=",
         "log",

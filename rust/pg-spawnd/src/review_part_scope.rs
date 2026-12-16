@@ -94,7 +94,7 @@ fn refuse(message: String) -> ToolError {
     }
 }
 
-/// Refuse omitted evidence and check both blobs for key blocks before inlining fragments.
+/// Reject binary or omitted evidence and check both blobs for key blocks before inlining.
 fn require_inline_safe(root: &Path, files: &[core::MeasuredPatch]) -> Result<(), ToolError> {
     use pg_worker_core::workspace_resolver::git_output_until;
     use std::time::Instant;
@@ -102,6 +102,12 @@ fn require_inline_safe(root: &Path, files: &[core::MeasuredPatch]) -> Result<(),
         if file.omitted {
             return Err(refuse(format!(
                 "{}: omitted patch requires repository tools",
+                file.paths.join(" -> ")
+            )));
+        }
+        if core::has_git_binary_patch(&file.bytes) {
+            return Err(refuse(format!(
+                "{}: binary patch requires repository tools",
                 file.paths.join(" -> ")
             )));
         }
@@ -340,4 +346,23 @@ fn write_patch(root: &Path, relative: &str, bytes: &[u8]) -> Result<(), ToolErro
     }
     atomic_write_private(&root.join(relative), bytes)
         .map_err(|_| parameter("could not write review patch"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A raw Git binary patch requires repository tools even without an omission flag.
+    #[test]
+    fn review_regression_split_inline_refuses_unmarked_binary_patch() {
+        let file = core::MeasuredPatch {
+            paths: vec!["blob.bin".into()],
+            bytes: b"diff --git a/blob.bin b/blob.bin\nGIT binary patch\nliteral 1\n".to_vec(),
+            item: None,
+            generated: false,
+            omitted: false,
+        };
+        let error = require_inline_safe(Path::new("."), &[file]).unwrap_err();
+        assert!(error.into_error_data().message.contains("binary patch"));
+    }
 }

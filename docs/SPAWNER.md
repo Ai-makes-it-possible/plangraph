@@ -294,9 +294,11 @@ Review manifests bind a base and head to ordered file and hunk scopes. The
 `review_parts` policy defaults to 400 changed lines, 12 files, 256 KiB of patch
 bytes and three attempts per part. Set `max_patch_bytes` to lower the byte cap.
 `legs.<id>` can override each limit within the leg's request cap. The planner can
-split a text hunk at a line boundary. An inline-only seat refuses an oversized
-patch line or binary entry and names the file. Inline prompts obey the request
-limit after applying the card's paths, escaping the patch and adding context.
+split a text hunk at a line boundary. Inline-only planning and split dispatch
+refuse binary evidence, including raw Git binary patches. An inline-only seat
+also refuses an oversized patch line and names the file. Inline prompts obey
+the request limit after applying the card's paths, escaping the patch and
+adding context.
 
 Split review requests use the running spawner's seat admission. Reviewers read
 their assigned patch from an ignored file in the review checkout. The spawner
@@ -306,8 +308,10 @@ Each part uses the manifest's commit SHAs. An integration scope without file
 paths takes its evidence from the integration brief. Dry runs return the planned
 seats and scopes without starting a reviewer. Parameter refusals end the part
 and preserve the reason in its attempt receipt. Custom launch adapters use the
-same evidence deferral as the default adapter. A Git error reading the local
-head's Writer trailer leaves the part eligible for another attempt.
+same evidence deferral as the default adapter. Writer trailers for reviewer
+family exclusions come from the same pinned commit objects as the patch. Both
+reads ignore local Git replacement refs. A Git error reading the local head's
+Writer trailer leaves the part eligible for another attempt.
 Concurrent dispatches wait for a contended leg lock within the seat admission
 budget. Routes with seat queueing disabled allow 30 seconds for the lock.
 Binary files and files above the inline byte limit receive their own
