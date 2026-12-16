@@ -231,6 +231,7 @@ impl Placement {
             pool.drain(..index);
         }
         let mut fits = Vec::new();
+        let mut disk_refusal = None;
         for mut host in pool {
             if explicit.is_none() && !host.enabled() {
                 continue;
@@ -254,9 +255,20 @@ impl Placement {
                 }
                 continue;
             }
-            let disk_floor = host.0["disk_floor_mb"].as_u64().unwrap_or(5 * 1024);
-            if disk_mb.is_some_and(|free| free < disk_floor) {
-                eprintln!("skip {name}: disk below {disk_floor} MB floor");
+            let disk_floor = host.0["disk_floor_gb"]
+                .as_u64()
+                .map(|gib| gib.saturating_mul(1024))
+                .or_else(|| host.0["disk_floor_mb"].as_u64())
+                .unwrap_or(5 * 1024);
+            if let Some(free) = disk_mb.filter(|&free| free < disk_floor) {
+                let refusal = format!(
+                    "{name} below disk floor: {free} MB available, floor {disk_floor} MB (no queue)"
+                );
+                eprintln!("skip {refusal}");
+                if explicit.is_some() {
+                    return Err(refusal);
+                }
+                disk_refusal = Some(refusal);
                 continue;
             }
             let threshold = HostProfile::placement_cpu_threshold(
@@ -292,7 +304,9 @@ impl Placement {
                 },
             )
             .map(|(host, _, _)| host)
-            .ok_or_else(|| "no host above memory floor (no queue)".to_owned())
+            .ok_or_else(|| {
+                disk_refusal.unwrap_or_else(|| "no host above memory floor (no queue)".into())
+            })
     }
 
     fn named(&self, name: &str) -> Result<Host, String> {

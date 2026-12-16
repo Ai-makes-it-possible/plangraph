@@ -39,7 +39,10 @@ impl Placement {
                 .map(|free| free / (1 << 20));
             (read_text(Path::new("/proc/meminfo")).ok()?, cpu, disk)
         } else {
-            let probe = format!("{CAPACITY} && df -Pk -- {}", shell_quote(cwd.to_str()?));
+            let probe = format!(
+                "{CAPACITY} && LC_ALL=C df -Pk -- {}",
+                shell_quote(cwd.to_str()?)
+            );
             let mut command = if host.0["shell"] == "bash" {
                 host.bash(&probe).ok()?
             } else {
@@ -57,11 +60,13 @@ impl Placement {
                     let load = fields.next()?.parse().ok();
                     CpuHeadroom::new(load, cores, host_probe::parse_pressure(&info, "avg10"))
                 });
-            let disk = info.lines().last().and_then(|line| {
-                let mut fields = line.split_whitespace();
-                fields.next_back().filter(|mount| mount.starts_with('/'))?;
-                fields.nth(3)?.parse::<u64>().ok().map(|kb| kb / 1024)
-            });
+            let disk = info
+                .lines()
+                .skip_while(|line| !line.starts_with("Filesystem"))
+                .nth(1)
+                .and_then(|line| line.split_whitespace().nth(3))
+                .and_then(|free| free.parse::<u64>().ok())
+                .map(|kb| kb / 1024);
             (info, cpu, disk)
         };
         let memory = meminfo(&info)?;
