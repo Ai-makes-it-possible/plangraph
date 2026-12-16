@@ -53,7 +53,12 @@ Pass `build --accept-dir DIR` the launcher's review answers. The build requires 
 one answer across the directory, including answers on older heads. Unreadable answers refuse the
 check. The default single-seat leg is Hydrogen. Use `--single-seat LEGS` with an approved list of
 exact leg IDs to override it. The two required OpenCode legs can qualify together on distinct runs
-at the same head. The build prints one line per part with its review run and answer filename.
+at the same head. Redispatching an already passing slot preserves the pair. A valid joined review
+counts in both train selection and verification. The build prints one line per part with its
+review run and answer filename.
+The train orders a replayed part after its registered parent when both are selected.
+Joined checks fetch only a valid alpha or train branch ref, and push checks inspect
+the pinned candidate tree for the lane gate policy.
 
 To combine waiting trains, pass `build --combine MANIFESTS.json` with a JSON array of their manifests
 and `--parts` with the current READY selection. The selection must match the union of source parts,
