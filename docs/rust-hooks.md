@@ -233,6 +233,10 @@ message with the shared trailer, test-removal, documentation, and private-word
 checks, and checks formatting on the staged Rust tree. Setup refreshes its
 previous hook and keeps custom pre-commit hooks. The commit-message gate also
 checks staged whitespace.
+It checks the staged candidate with the shared language policy and the
+worker's pinned base. A Python freeze refusal names the affected file, gives
+the Rust port instructions, and records the diagnostic for the worker to
+resume the same session.
 
 ## Pre-push tree isolation
 

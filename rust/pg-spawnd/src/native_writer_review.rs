@@ -193,8 +193,9 @@ impl Host {
             keys: &keys,
             words,
         };
-        pg_spawnd::head_gate::run_with(
+        pg_spawnd::head_gate::run_for_push_with(
             &gate,
+            self.push_ref.as_deref(),
             |program| self.command(program),
             |command| {
                 #[cfg(target_os = "linux")]

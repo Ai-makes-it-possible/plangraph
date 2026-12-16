@@ -7,10 +7,12 @@ const MERGE_MODE: &str = "MERGE WRITER";
 /// Instructions for writer turns managed by the native driver.
 pub const NATIVE_RULES: &str = concat!(
     "Native writer rules: new code is Rust with Rust tests. ",
-    "Keep Python frozen and follow the repository's Rust port policy. No new shell or Node source files or additions to tools/new_code_allowlist.txt without an operator D-id. ",
+    "For a Python fix, port the capability and its tests to Rust, switch callers and delete the old implementation and tests. ",
+    "New shell or Node source files and additions to tools/new_code_allowlist.txt require an operator D-id.\n",
     "Do not push. Commit your work and end your turn: the driver reviews the finished batch with other-family reviewers, resumes this session for findings, and runs the affected checks after acceptance.\n",
     "Use the inherited shared CARGO_TARGET_DIR for every Cargo command, including reviews and preflight. Never override it with a private /tmp or worktree target, --target-dir, or Cargo configuration.",
 );
+const PORT_RULE: &str = "port the capability and its tests to Rust";
 
 /// Render the configured header for an agent and role.
 pub fn header(agent: &str, role: &str) -> String {
@@ -58,20 +60,31 @@ pub fn compose(agent: &str, brief: &str, skill: Option<&str>) -> String {
     let body = brief
         .strip_prefix(head.as_str())
         .map_or(brief, |rest| rest.trim_start_matches('\n'));
-    let rules_block = if agent == "codex" {
-        format!("{NATIVE_RULES}\n\n")
-    } else {
-        String::new()
+    let skill_text = skill.unwrap_or_default();
+    let rules_block = |body: &str| {
+        if agent != "codex" {
+            return String::new();
+        }
+        let rules = if skill_text.contains(PORT_RULE) || body.contains(PORT_RULE) {
+            NATIVE_RULES.split_once('\n').unwrap().1
+        } else {
+            NATIVE_RULES
+        };
+        format!("{rules}\n\n")
     };
     if body.starts_with(crate::batch_writer_brief::RENDERED_HEADER) {
         if let Some((items, run)) = body.rsplit_once("\n# Run values\n") {
-            let workflow = format!("{}\n{rules_block}", skill.unwrap_or_default());
+            let workflow = format!("{skill_text}\n{}", rules_block(items));
             let workflow = workflow.trim();
-            if workflow.is_empty() || items.trim_end().ends_with(workflow) {
-                return format!("{head}\n\n{body}");
+            let full_workflow = format!("{skill_text}\n{NATIVE_RULES}");
+            if workflow.is_empty()
+                || items.trim_end().ends_with(workflow)
+                || (agent == "codex" && items.trim_end().ends_with(full_workflow.trim()))
+            {
+                return format!("{mode}{head}\n\n{body}");
             }
             return format!(
-                "{head}\n\n{}\n\n{workflow}\n\n# Run values\n{run}",
+                "{mode}{head}\n\n{}\n\n{workflow}\n\n# Run values\n{run}",
                 items.trim_end()
             );
         }
@@ -84,6 +97,13 @@ pub fn compose(agent: &str, brief: &str, skill: Option<&str>) -> String {
         ),
         None => (String::new(), body),
     };
+    let body = if agent == "codex" {
+        body.strip_prefix(NATIVE_RULES)
+            .map_or(body, |rest| rest.trim_start_matches('\n'))
+    } else {
+        body
+    };
+    let rules_block = rules_block(body);
     let body = body.strip_prefix(&rules_block).unwrap_or(body);
     format!("{mode}{head}\n\n{skill_block}{rules_block}{body}")
 }
@@ -119,6 +139,26 @@ mod tests {
 
         let quoted = format!("# Items\n\n{brief}");
         assert!(compose("codex", &quoted, Some(skill)).starts_with(&header("codex", "implement")));
+    }
+
+    #[test]
+    fn writer_briefs_carry_the_port_rule_and_allow_unpushed_batch_repairs() {
+        let batch = include_str!("../../../skills/batch-writer/SKILL.md");
+        let piecewise = include_str!("../../../src/plangraph/review/writer_brief.md");
+        let feeder = include_str!("../../../deploy/feeder/house-rules.md");
+        let planner =
+            include_str!("../../../skills/plangraph-planning/references/task-contract.md");
+        for brief in [batch, piecewise, feeder, planner] {
+            assert_eq!(brief.matches(PORT_RULE).count(), 1);
+            assert_eq!(compose("codex", brief, None).matches(PORT_RULE).count(), 1);
+        }
+        assert!(batch.contains("rewrite your own unpushed batch commits"));
+        assert_eq!(
+            compose("codex", batch, Some(batch))
+                .matches(PORT_RULE)
+                .count(),
+            1
+        );
     }
 
     #[test]

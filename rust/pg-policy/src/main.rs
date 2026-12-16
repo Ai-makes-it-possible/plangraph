@@ -1,151 +1,56 @@
 //! New-code language policy. All authority is read from committed revisions.
 mod keeper_collection;
 mod known_plan_item_keys;
-mod line_policy;
 mod part_entry;
 mod plan_items;
-mod python_ports;
 mod test_sources;
 
+use pg_policy::git;
 use regex::Regex;
-use std::{env, path::Path, process::Command};
+use std::{env, path::Path};
 
-const BLOCKED: &[&str] = &[
-    ".bash", ".cjs", ".cts", ".js", ".jsx", ".mjs", ".mts", ".py", ".sh", ".ts", ".tsx",
-];
-
-fn git(args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
-        .args(args)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
+/// Check language policy over the caller's range using the base's operator index.
+fn run(args: &[String]) -> Result<Vec<String>, String> {
+    if args.first().is_some_and(|arg| arg == "--test-sources") {
+        let root = args.get(1).map_or(".", String::as_str);
+        return test_sources::check(Path::new(root));
     }
-    String::from_utf8(out.stdout).map_err(|e| e.to_string())
-}
-
-fn blob(revision: &str, path: &str) -> Result<String, String> {
-    git(&["show", &format!("{revision}:{path}")])
-}
-
-/// Anchor Git path queries at the repository root, even when Cargo starts in rust/.
-fn enter_repository_root() -> Result<(), String> {
-    let root = git(&["rev-parse", "--show-toplevel"])?;
-    env::set_current_dir(root.trim()).map_err(|error| error.to_string())
-}
-
-fn matches(path: &str, pattern: &str) -> bool {
-    fn segment(text: &str, glob: &str) -> bool {
-        let mut expression = String::from("^");
-        let mut chars = glob.chars().peekable();
-        while let Some(c) = chars.next() {
-            match c {
-                '*' => expression.push_str(".*"),
-                '?' => expression.push('.'),
-                '[' => {
-                    let mut class = String::new();
-                    if chars.peek() == Some(&'!') {
-                        chars.next();
-                        class.push('^');
-                    }
-                    let mut closed = false;
-                    for next in chars.by_ref() {
-                        if next == ']' {
-                            closed = true;
-                            break;
-                        }
-                        class.push(next);
-                    }
-                    if !closed {
-                        return false;
-                    }
-                    expression.push('[');
-                    expression.push_str(&class);
-                    expression.push(']');
-                }
-                _ => expression.push_str(&regex::escape(&c.to_string())),
+    // Native writers provide the admitted base through the wrapper's Class-Search pin.
+    // An explicit language-policy base still controls CI and direct invocations.
+    let mut base = env::var("NEWCODE_BASE")
+        .or_else(|_| env::var("CLASS_SEARCH_BASE"))
+        .unwrap_or_else(|_| "origin/main".into());
+    let mut head = String::from("HEAD");
+    let mut args = args.iter().cloned();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--base" => base = args.next().ok_or("--base needs a revision")?,
+            "--head" => head = args.next().ok_or("--head needs a revision")?,
+            "-h" | "--help" => {
+                println!("check-new-code-lang [--base REV] [--head REV]");
+                return Ok(vec![]);
             }
-        }
-        expression.push('$');
-        Regex::new(&expression).is_ok_and(|r| r.is_match(text))
-    }
-    fn walk(parts: &[&str], globs: &[&str]) -> bool {
-        match globs.split_first() {
-            None => parts.is_empty(),
-            Some((&"**", rest)) => {
-                walk(parts, rest) || (!parts.is_empty() && walk(&parts[1..], globs))
-            }
-            Some((glob, rest)) => {
-                !parts.is_empty() && segment(parts[0], glob) && walk(&parts[1..], rest)
-            }
+            _ => return Err(format!("unknown argument {arg}")),
         }
     }
-    walk(
-        &path.split('/').collect::<Vec<_>>(),
-        &pattern.split('/').collect::<Vec<_>>(),
-    )
-}
-
-enum BlockedLanguage {
-    Python,
-    Other,
-}
-
-/// Return whether the committed path contains a blocked source language.
-fn blocked(path: &str, revision: &str) -> bool {
-    blocked_language(path, revision).is_some()
-}
-
-/// Classify source by its suffix or the interpreter line of its text prefix.
-fn blocked_language(path: &str, revision: &str) -> Option<BlockedLanguage> {
-    if let Some(suffix) = Path::new(path).extension().and_then(|ext| ext.to_str()) {
-        if BLOCKED
-            .iter()
-            .any(|blocked| suffix.eq_ignore_ascii_case(&blocked[1..]))
-        {
-            return Some(if suffix.eq_ignore_ascii_case("py") {
-                BlockedLanguage::Python
-            } else {
-                BlockedLanguage::Other
-            });
-        }
+    pg_policy::enter_repository_root()?;
+    let base = git(&["rev-parse", "--verify", &format!("{base}^{{commit}}")])?;
+    let head = git(&["rev-parse", "--verify", &format!("{head}^{{commit}}")])?;
+    let (base, head) = (base.trim(), head.trim());
+    if base == head {
+        return Err("base is HEAD itself".into());
     }
-    // Bound the read and terminate git rather than materializing large blobs.
-    use std::io::Read;
-    use std::process::Stdio;
-    let Ok(mut child) = Command::new("git")
-        .args(["show", &format!("{revision}:{path}")])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return None;
-    };
-    let mut prefix = Vec::new();
-    let read = child
-        .stdout
-        .take()
-        .unwrap()
-        .take(256)
-        .read_to_end(&mut prefix);
-    let _ = child.kill();
-    let _ = child.wait();
-    if read.is_err() || prefix.contains(&0) {
-        return None;
-    }
-    let text = std::str::from_utf8(&prefix).ok()?;
-    let shebang = text.lines().next()?.strip_prefix("#!")?;
-    let interpreter = Regex::new(r"(?:^|[/\s])(python(?:\d+(?:\.\d+)*)?|sh|bash|node)(?:\s|$)")
-        .unwrap()
-        .captures(shebang)?
-        .get(1)?
-        .as_str();
-    Some(if interpreter.starts_with("python") {
-        BlockedLanguage::Python
-    } else {
-        BlockedLanguage::Other
-    })
+    let old = git(&["merge-base", base, head])?;
+    let old = old.trim();
+    let mut errors = pg_policy::check(old, head)?;
+    errors.extend(pg_worker_core::retired::regressions(
+        Path::new("."),
+        old,
+        head,
+    )?);
+    errors.extend(keeper_collection::regressions(Path::new("."), old, head)?);
+    errors.extend(known_plan_item_keys::check_configured(base, head)?);
+    Ok(errors)
 }
 
 fn class_search(args: &[String]) -> Result<Vec<String>, String> {
@@ -274,7 +179,7 @@ fn fast_check(args: &[String]) -> Result<Vec<String>, String> {
     if !diagnostics.is_empty() {
         return Ok(diagnostics);
     }
-    let diagnostics = line_policy::run(args)?;
+    let diagnostics = run(args)?;
     if !diagnostics.is_empty() {
         return Ok(diagnostics);
     }
@@ -284,7 +189,7 @@ fn fast_check(args: &[String]) -> Result<Vec<String>, String> {
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     if args.as_slice() == ["--python-ports"] {
-        if let Err(error) = python_ports::report() {
+        if let Err(error) = pg_policy::report_python_ports() {
             eprintln!("python-ports: {error}");
             std::process::exit(1);
         }
@@ -307,7 +212,7 @@ fn main() {
     } else if args.first().is_some_and(|arg| arg == "--fast-check") {
         fast_check(&args[1..])
     } else {
-        line_policy::run(&args)
+        run(&args)
     };
     let advisory = args
         .first()
@@ -328,7 +233,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use pg_policy::matches;
     #[test]
     fn glob_segments_and_recursive_patterns() {
         assert!(matches("tests/a/test_x.py", "tests/**/test_*.py"));

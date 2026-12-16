@@ -93,6 +93,12 @@ lock defers removal to the idle-target sweep. The worker drives the batch writer
 and leaves items open continues in the same session with the remaining keys, with
 up to six continuation turns. A turn with no commit beyond the base runs no gate.
 After two no-commit resumes the run ends exit 7 `no_commit`.
+The commit hook checks staged source against the run's language policy base and
+gives the writer a Rust port instruction on a Python freeze refusal. If the turn
+ends with an unresolved refusal, the worker records the diagnostic and resumes
+the same session with the port brief up to twice. An older head refused at the
+pre-review gate gets the same recovery. The completed-head language check uses
+the net diff so a committed repair can clear an earlier edit.
 
 Put commands intended for the orchestrator in fenced shell blocks in the status
 file. Supply concrete arguments or a named configuration file. The native worker
@@ -102,6 +108,9 @@ in those blocks. The run record names the line and problem before review starts.
 Once the batch is written, the worker runs the repository's seconds-fast gates,
 including formatting and Clippy for the changed crates, file size, code and docs
 policy, item trailers and private scrub.
+The per-commit gates start at the push branch's current tip on origin. A branch
+absent on origin uses the admitted run base. The language policy and review
+keep their admitted comparison base for evaluating the complete change.
 Pre-review Cargo lints use the writer's reserved target and the shared Rust
 build settings for incremental compilation, debug information and parallel jobs.
 The lint plan uses the committed base-to-head paths so local writer reports

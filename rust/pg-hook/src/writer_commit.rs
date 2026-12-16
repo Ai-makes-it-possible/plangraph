@@ -5,6 +5,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 pub const ITEMS: &str = "PG_WRITER_PLAN_ITEMS";
+const LANGUAGE_BASE: &str = "PG_WRITER_LANGUAGE_BASE";
+const LANGUAGE_REFUSAL: &str = "PG_WRITER_LANGUAGE_REFUSAL";
 
 /// Check staged whitespace without printing added source lines.
 pub fn staged_whitespace() -> Result<(), String> {
@@ -108,6 +110,7 @@ pub fn check(
     }
     let base = git(&["rev-parse", "HEAD"])?;
     let head = staged_tip(&tree, Some(&base), message)?;
+    check_language(&head)?;
     python(root, gate, ["check", "--base", &base, "--head", &head])?;
     let docs = root.join("tools/check_changelog_docs.py");
     if docs.is_file() || root.join(".docs-map").exists() {
@@ -116,7 +119,7 @@ pub fn check(
     if let Some(words) = std::env::var_os("PLANGRAPH_SCRUB_WORDS") {
         public_scrub(root, &base, &head, Path::new(&words))?;
     }
-    if git(&[
+    if !git(&[
         "diff",
         "--cached",
         "--name-only",
@@ -126,9 +129,51 @@ pub fn check(
     ])?
     .is_empty()
     {
+        format_index(root)?;
+    }
+    if let Some(path) = std::env::var_os(LANGUAGE_REFUSAL) {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("clear writer language refusal: {error}")),
+        }
+    }
+    Ok(())
+}
+
+/// Apply the native supervisor's pinned language policy and return its refusal to Git.
+fn check_language(head: &str) -> Result<(), String> {
+    let Some(base) = std::env::var_os(LANGUAGE_BASE) else {
+        return Ok(());
+    };
+    let base = base.to_str().ok_or("invalid writer language base")?;
+    let errors = pg_policy::check_writer_commit(base, head)
+        .map_err(|error| format!("check-new-code-lang: {error}"))?;
+    if errors.is_empty() {
         return Ok(());
     }
-    format_index(root)
+    let refusal = errors.join("\n");
+    if refusal.contains(pg_policy::PYTHON_FREEZE) {
+        if let Some(path) = std::env::var_os(LANGUAGE_REFUSAL) {
+            if let Err(error) = record_language_refusal(Path::new(&path), &refusal) {
+                return Err(format!(
+                    "{refusal}\nrecord writer language refusal: {error}"
+                ));
+            }
+        }
+    }
+    Err(refusal)
+}
+
+/// Publish the refusal atomically for the supervisor that owns the active writer turn.
+fn record_language_refusal(path: &Path, refusal: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let parent = path
+        .parent()
+        .ok_or("writer language refusal path has no parent")?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    serde_json::to_writer(&mut temp, refusal)?;
+    temp.persist(path)?;
+    Ok(())
 }
 
 /// Give the range validators an unreferenced commit containing the index.

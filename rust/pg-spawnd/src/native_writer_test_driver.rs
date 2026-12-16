@@ -34,6 +34,7 @@ struct Fake {
     head_script: Vec<&'static str>,
     /// Turns after which HEAD is still the base (no commit yet).
     uncommitted_turns: usize,
+    python_refusals: usize,
     /// When false, green fast checks leave no stamp.
     stamps: bool,
     stamped: Vec<String>,
@@ -152,6 +153,11 @@ impl Driver for Fake {
                 format!("final-head-{}", self.calls.len())
             },
         )
+    }
+    fn language_refusal(&self) -> Result<Option<String>, String> {
+        Ok((self.calls.len() <= self.python_refusals).then(|| {
+            "FAIL existing.py: Python lines are frozen (D-7207). Port to Rust and delete the Python implementation. A caller line needs Python-Edit: port example.".into()
+        }))
     }
     fn has_commits_beyond(&mut self, base: &str, head: &str) -> Result<bool, String> {
         Ok(base != head)

@@ -786,3 +786,26 @@ fn native_turn_persists_public_memory_receipt_only_after_success() {
     assert!(super::timing::execute_turn(&mut failed, &mut record, None, "fixture brief").is_err());
     assert!(record["og_memory_submit"].is_null());
 }
+
+/// A port refusal resumes the same session even if Git left HEAD at the original base.
+#[test]
+fn native_writer_resumes_a_python_refusal_with_a_port_brief_at_most_twice() {
+    for (refused_turns, expected_exit) in [(1, 0), (3, 7)] {
+        let mut driver = Fake {
+            python_refusals: refused_turns,
+            uncommitted_turns: refused_turns,
+            ..fake()
+        };
+        let record = run(&mut driver, json!({}), "brief");
+        assert_eq!(record["exit_code"], expected_exit, "{record}");
+        assert_eq!(driver.calls.len(), if refused_turns == 1 { 2 } else { 3 });
+        for prompt in &driver.prompts[1..] {
+            for required in ["existing.py", "Port", "Rust", "Python-Edit: port"] {
+                assert!(prompt.contains(required), "{prompt}");
+            }
+        }
+        assert!(driver.calls[1..]
+            .iter()
+            .all(|id| id.as_deref() == Some("same-session")));
+    }
+}

@@ -80,6 +80,12 @@ pytest node IDs and output from the scrubbed fast-check environment. Add a
   the committed head and writes the stamp for that exact head, also when a pre-commit run
   chose the same tests.
 
+## Fails-at-base
+
+Quote the replay command, full base SHA, failing pytest node IDs and output from
+the scrubbed fast-check environment. Add a `Fails-at-Base: <base-sha> <pytest-node-id>`
+trailer for each claimed failure.
+
 ## Fix round
 
 The driver resumed you with the review findings (a fix-round file, or the findings in the

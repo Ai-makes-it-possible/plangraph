@@ -1,0 +1,1 @@
+- Scope native writer commit checks to the current destination branch so resumed pushes validate only newly published commits.

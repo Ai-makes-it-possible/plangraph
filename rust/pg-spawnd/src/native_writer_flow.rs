@@ -16,6 +16,11 @@ pub(crate) fn review_budget_seconds() -> u32 {
         .unwrap_or(1800)
 }
 
+/// Recognize the language-policy diagnostic from a completed head or its writer report.
+fn python_freeze(failure: &str) -> bool {
+    failure.contains("Python lines are frozen (D-7207).")
+}
+
 /// Run the exact-head affected checks after review and retain the full failure output for repairs.
 fn run_checked_head(
     driver: &mut impl Driver,
@@ -167,8 +172,16 @@ pub(super) fn writer_attempt(
         record["final_head"] = json!(head);
         let committed = last_turn_head != head;
         last_turn_head.clone_from(&head);
-        if report::continue_batch(driver, record, &session, committed)? {
-            continue;
+        match report::continue_batch(driver, record, &session, committed) {
+            Ok(true) => continue,
+            Err((7, refusal)) if !session.is_empty() && python_freeze(&refusal) => {
+                let prompt = timing::python_port_prompt(driver, record, &refusal)?;
+                resume(driver, record, &session, &prompt)?;
+                checked_head = None;
+                continue;
+            }
+            Ok(false) => {}
+            Err(error) => return Err(error),
         }
         record.as_object_mut().unwrap().remove("unreported_items");
         // A first check can use commits already on the worktree at the start of the turn.
@@ -231,6 +244,12 @@ pub(super) fn writer_attempt(
         if let Err((code, failure)) = final_gates(driver, record, &base, &head) {
             if code == 4 || failure == STOPPED || session.is_empty() {
                 return Err((code, failure));
+            }
+            if python_freeze(&failure) {
+                let prompt = timing::python_port_prompt(driver, record, &failure)?;
+                resume(driver, record, &session, &prompt)?;
+                checked_head = None;
+                continue;
             }
             if rounds::observe(driver, record, &head, "fast_check", 1, &failure)
                 .map_err(|reason| (7, reason))?

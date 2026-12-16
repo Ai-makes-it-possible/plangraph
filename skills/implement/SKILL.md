@@ -26,8 +26,8 @@ Use grep for text that is not a symbol.
    write the minimal code to pass it. A bug fix starts with a test that reproduces the bug.
    Build and test as `skills/rust-builds/SKILL.md` says: check first, one package, no target of your own.
    Use [test-coverage](../test-coverage/SKILL.md) for named failures and affected-test
-   selection. A needed Python change is a port of that capability to Rust (owner D-7207),
-   never a workaround.
+   selection. For a Python fix, port the capability and its tests to Rust (D-7207),
+   switch callers and delete the old implementation and tests once unused.
 3. **Stay inside the listed files.** Need another file? Stop and report it instead of
    editing it. No drive-by refactors, renames or formatting.
 4. **Small commits**, each independently revertible, each message stating intent. End

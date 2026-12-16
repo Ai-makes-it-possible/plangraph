@@ -29,6 +29,7 @@ Use LSP for symbol navigation or `pg-ctx nav <symbol|path|key>` in Codex and agy
    source file and no new line in `tools/new_code_allowlist.txt` without an operator
    D-id. Python is frozen (owner D-7207): port the capability and its tests to Rust in
    this batch, switch the callers and delete the Python module and tests once unused.
+   For a Python fix, port the capability and its tests to Rust.
    Follow the [Python port call rule](../../docs/ci-gate.md#python-port-call) for the
    single permitted call line. Never write notes, logs or workarounds in place of the port.
 3. Stay inside the item's files. One implementation per capability: extend what exists,
@@ -81,6 +82,9 @@ Use LSP for symbol navigation or `pg-ctx nav <symbol|path|key>` in Codex and agy
   open a pull request, rebase, switch branches, `git reset` a commit away or touch another worktree.
   After ACCEPT the orchestrator pushes once, opens the draft pull request and combines the batches.
   The full suite runs once on the batch branch. A second push in a round or a push per item wastes a stamp run.
+- To clear a language refusal, complete the port and rewrite your own unpushed batch commits
+  if needed. Keep history outside the repair.
+  source: `rust/pg-spawnd/src/role_header.rs::writer_briefs_carry_the_port_rule_and_allow_unpushed_batch_repairs`
 - Never change git config and never bypass a hook (`--no-verify`, `core.hooksPath`).
   Never work around a refusal of a tool, hook or guard: quote it verbatim in STATUS_FILE.
 - Never run `git push --dry-run` or the push gate yourself: the pre-push hook runs on every
@@ -124,8 +128,7 @@ VERDICT: <ACCEPT|REQUEST_CHANGES>
 Use REQUEST_CHANGES also when you ended BLOCKED. Write deferred slices before the DONE footer.
 Use `slices.json` in the review directory or replace a separate STATUS_FILE's extension with `.slices.json`. Honor an explicit slice path.
 Set `slice_parent` to the original Keeper item and `under` to the open gate the slice unblocks.
-Use a priority from 0 through 10. The native handoff defines the lanes and records their keys.
-source: `rust/plangraph-cli/src/slices_tests.rs::documented_slices_define_exactly_once`
+Use a priority from 0 through 10. The native handoff defines the lanes and records their keys. Source: `rust/plangraph-cli/src/slices_tests.rs::documented_slices_define_exactly_once`
 
 ```json
 {

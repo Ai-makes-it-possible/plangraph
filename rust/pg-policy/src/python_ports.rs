@@ -330,7 +330,7 @@ pub(super) fn check(base: &str, head: &str) -> Result<Vec<String>, String> {
 }
 
 /// Print the checked-in inventory at HEAD, including tracked callers that still use legacy code.
-pub(super) fn report() -> Result<(), String> {
+pub fn report() -> Result<(), String> {
     enter_repository_root()?;
     let head = git(&["rev-parse", "--verify", "HEAD"])?;
     let head = head.trim();

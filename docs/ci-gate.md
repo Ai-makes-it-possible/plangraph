@@ -240,19 +240,21 @@ The Rust language gate uses the first available base in this order.
 3. `CLASS_SEARCH_BASE`, the range pin supplied by the native writer and fast checks.
 4. `origin/main`.
 
-The gate reads operator grants from the merge base of the selected range. This
-keeps the native writer's language and Class-Search checks on the same admitted
-range even when the train has moved ahead of public main.
+The gate reads operator grants from the merge base of the selected language
+range. Native writers pin that range to the admitted base. For an existing
+push branch, Class-Search checks the commits above that branch's current
+origin tip.
 
 The changed-line check takes effect once the comparison base contains the
-policy (D-7209). From that base it inspects each proposed commit, using the
-automatic-merge comparison for two-parent merges. Both checks classify source
-using its suffix or the interpreter in the committed shebang of a text prefix. The added-file check also
-runs on the range that installs the policy. Deletions pass.
+policy (D-7209). It checks the net diff so a later commit can remove a refused
+addition. Both checks classify source using its suffix or the interpreter in
+the committed shebang of a text prefix. The added-file check also runs on the
+range that installs the policy. Deletions pass.
 
 ### Python port call
 
-Adding Python lines requires a `Python-Edit: D-id reason` trailer with an
+Each surviving Python addition is attributed to its originating commit.
+The commit requires a `Python-Edit: D-id reason` trailer with an
 operator decision from the base, or a `Python-Edit: port capability` trailer on
 a commit that deletes existing Python and adds exactly one Python line calling
 the declared Plangraph subcommand. The command can receive runtime values,
@@ -260,7 +262,8 @@ including names, attribute reads, f-strings and unpacked argument lists. The
 handoff can pass input on stdin, decode JSON from stdout, or use the result
 in the supported placement and cleanup conditions. The language gate checks
 the command, the allowed value reads and transport options, and the enclosing
-statement.
+statement. For two-parent merges, the port check measures the resolution
+against Git's automatic merge.
 
 Other blocked source extensions require net deletions or a matching allowlist
 entry backed by an operator decision from the base.

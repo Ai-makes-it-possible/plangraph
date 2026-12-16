@@ -248,6 +248,7 @@ impl Host {
                 roots.push(path);
             }
         }
+        session::language_env(&mut command, directory, &self.base_pin());
         if let Some(words) = review::scrub_words() {
             command.env("PLANGRAPH_SCRUB_WORDS", words);
         }
@@ -673,6 +674,9 @@ impl Driver for Host {
             return None;
         }
         crate::memory_legs::submission(self.memory_scope(), &self.cwd, &crate::memory_legs::Cli)
+    }
+    fn language_refusal(&self) -> Result<Option<String>, String> {
+        session::language_refusal(self)
     }
     fn skill(&mut self, name: &str) -> Result<String, String> {
         let shown = self
