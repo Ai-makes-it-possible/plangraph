@@ -189,7 +189,12 @@ pub(super) fn parse(
     let failures: u64 = suites.iter().map(|suite| suite.1).sum();
     let targets: Vec<_> = stderr
         .lines()
-        .filter_map(|line| line.trim().strip_prefix("Running "))
+        .filter_map(|line| {
+            let line = line.trim();
+            line.strip_prefix("Running ")
+                .map(Some)
+                .or_else(|| line.starts_with("Doc-tests ").then_some(None))
+        })
         .collect();
     if output.status.success() && failures == 0 {
         result.outcome = if total == 0 { "zero_tests" } else { "passed" }.into();
@@ -201,14 +206,18 @@ pub(super) fn parse(
                     .any(|(target, (count, _, _, matched))| {
                         *count > 0
                             && *matched
-                            && test_identity(root, cwd, argv, target, &expected.test).as_ref()
+                            && target
+                                .and_then(|target| {
+                                    test_identity(root, cwd, argv, target, &expected.test)
+                                })
+                                .as_ref()
                                 == Some(expected)
                     })
             });
     } else if output.status.code() == Some(101) && failures == 1 {
         if targets.len() == suites.len() {
             for (target, (_, failed, name, _)) in targets.into_iter().zip(&suites) {
-                if let (1, Some(name)) = (failed, name) {
+                if let (Some(target), 1, Some(name)) = (target, failed, name) {
                     result.failed_test = test_identity(root, cwd, argv, target, name);
                 }
             }
@@ -263,4 +272,31 @@ fn test_identity(
         binary: binary.to_owned(),
         test: name.to_owned(),
     })
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn round_two_doctests_preserve_other_suite_identities() {
+    use std::os::unix::process::ExitStatusExt;
+    let argv = ["cargo", "test", "-p", "fixture"].map(String::from);
+    let target = Path::new(".");
+    let expected = FailedTest {
+        package: "fixture".into(),
+        binary: "fixture".into(),
+        test: "checks::answer".into(),
+    };
+    let output = Output {
+        status: std::process::ExitStatus::from_raw(0),
+        stderr:
+            b"Running unittests src/lib.rs (target/debug/deps/fixture-aa)\n   Doc-tests fixture\n"
+                .to_vec(),
+        stdout: concat!(
+            "test checks::answer ... ok\n",
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured;\n",
+            "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured;\n",
+        )
+        .as_bytes()
+        .to_vec(),
+    };
+    assert!(parse("head", target, target, &argv, &output, Some(&expected)).passed_original);
 }
