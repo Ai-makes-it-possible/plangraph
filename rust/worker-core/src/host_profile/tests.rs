@@ -28,6 +28,7 @@ min_free_gb = 50
 path = "/mnt/c"
 roles = ["cache"]
 order = 3
+min_free_gb = 0
 "#
     ))
     .unwrap()
