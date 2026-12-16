@@ -133,10 +133,12 @@ Audit of what a full run executes (no job was merged or re-wired; that needs a r
 | `pytest` | Python tests, general (shard N of M) | General Python tests across four full-run shards. Browser and keeper storage tests have separate jobs. | none |
 | `pytest-postgres` | Python tests, Postgres keeper: contract and storage (shard N of M) | Keeper contracts and storage tests, including `test_keeper_pg_*`, `test_projector_ddl` and `test_worker_claim`, on PostgreSQL. | none |
 | `browser` | UI tests in headless Chromium | `tests/browser` (excluded from `pytest`) | none |
-| `rust` | Rust workspace on Linux: fmt, clippy, tests | builds the shared nextest archive on full runs | none |
+| `rust` | Rust workspace on Linux: fmt, clippy, tests | builds the shared nextest archive from selected packages, or the whole workspace when no packages are selected | none |
+| `rust-lint` | Rust lint: fmt and clippy | runs formatting and Clippy when Rust is selected, including affected runs | none |
+| `rust-cross` | Rust cross check and doc tests | runs cross-target checks and doctests alongside the archive and lint jobs | none |
 | `rust-test` | Rust workspace tests (shard N of 3) | nextest hash partitions for the full workspace, slices for package-scoped runs, and `native_writer` under Python 3.14 on the first leg | Fast-check integration tests use the pinned pytest environment. `pg-spawnd --test native_writer` runs in the workspace test (Python 3.12) and again (Python 3.14). |
 | `rust-windows` | Rust spawner and worker core tests on Windows | `cargo test -p pg-spawnd`, `-p pg-worker-core` | runs crates also tested by `rust`, on Windows: different platform |
-| `rust-worker` | Rust worker crate: fmt, clippy, tests · Rust worker crate: tests (shard 2 of 2) | standalone `rust/worker` crate in two nextest hash partitions on full runs | none |
+| `rust-worker` | Rust worker crate (two matrix jobs) | partition 1 runs fmt, Clippy and tests. Partition 2 runs tests. Both run their nextest hash partition when the standalone worker crate is selected. | none |
 | `rust-spike` | Rust replay spike tests | `rust/spikes/temporal-spike` replay test | none |
 | `ci-gate` | ci-gate | aggregates the jobs above | none |
 

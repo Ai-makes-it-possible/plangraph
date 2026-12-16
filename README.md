@@ -99,6 +99,7 @@ python -m plangraph.keeper.cli admin add-principal worker --role worker --projec
 python -m plangraph.keeper.cli admin add-principal reviewer --role reviewer --projects orchard,lighthouse,demo --family gemini | awk -F': ' '/token/{print $NF}' > .keeper-demo/reviewer.token
 chmod 600 .keeper-demo/worker.token .keeper-demo/reviewer.token
 
+rm -f .keeper-demo/ready.json
 python -m plangraph.keeper.daemon --config "$PG_CONFIG" --host 127.0.0.1 --port 8765 \
   --ready-file .keeper-demo/ready.json 2>.keeper-demo/daemon.err &
 DAEMON_PID=$!
