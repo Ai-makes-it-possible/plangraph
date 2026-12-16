@@ -145,7 +145,7 @@ pub(crate) fn dispatch(
     result["verdict"] = json!(verdict.as_str());
     core::save_review_history(state, &result, head).map_err(parameter)?;
     if verdict == core::SeatVerdict::Pass {
-        core::publish_review_join(state, &result, head).map_err(parameter)?;
+        core::publish_review_join(state, &result, head, &writers).map_err(parameter)?;
         crate::review_part_keeper::publish_anchor(state, &result)?;
         result["status"] = json!("completed");
         result["passed"] = json!(true);

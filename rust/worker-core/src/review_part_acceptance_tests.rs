@@ -99,6 +99,17 @@ fn split_join_accepts_the_routed_subq_substitute_only_in_its_slot() {
         SeatVerdict::Pass
     );
     assert!(validate_review_join(&group, &manifest.head, &["deepseek".into()]).is_err());
+    let state = tempfile::tempdir().unwrap();
+    assert!(
+        publish_review_join(state.path(), &group, &manifest.head, &["deepseek".into()]).is_err()
+    );
+    assert!(read_review_join(state.path(), &manifest.head)
+        .unwrap()
+        .is_none());
+    publish_review_join(state.path(), &group, &manifest.head, &["openai".into()]).unwrap();
+    assert!(read_review_join(state.path(), &manifest.head)
+        .unwrap()
+        .is_some());
     group["seats"][1]["chosen_leg"]["id"] = serde_json::json!("other-deepseek");
     assert!(validate_review_join(&group, &manifest.head, &[]).is_err());
 }

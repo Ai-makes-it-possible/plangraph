@@ -217,13 +217,14 @@ pub fn validate_review_join_with_families(
     Ok((verdict, passing_families))
 }
 
-/// Persist a reviewed group in the spawner state, keyed by the exact reviewed head.
+/// Persist an exact-head acceptance after verifying reviewer independence from the writers.
 pub fn publish_review_join(
     state: &std::path::Path,
     group: &Value,
     head: &str,
+    writers: &[String],
 ) -> Result<(), String> {
-    if validate_review_join(group, head, &[])? != SeatVerdict::Pass {
+    if validate_review_join(group, head, writers)? != SeatVerdict::Pass {
         return Err("split review lacks independent acceptance".into());
     }
     let path = receipt_path(state, head)?;
