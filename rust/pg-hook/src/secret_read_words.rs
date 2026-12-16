@@ -173,7 +173,7 @@ pub(super) fn simple_commands(text: &str) -> Vec<Vec<String>> {
             commands.last_mut().unwrap().push(")".into());
             commands.push(Vec::new());
             (_, double) = substitutions.pop().unwrap();
-            in_word = double;
+            in_word |= double;
         } else if c == '`' || (c == '$' && next == Some('(')) {
             boundary!();
             let end = if c == '$' {
