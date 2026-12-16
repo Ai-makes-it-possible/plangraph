@@ -1,4 +1,5 @@
 use super::*;
+use crate::review_join::approval_families;
 use std::path::Path;
 
 fn sh(repo: &Path, args: &[&str]) -> String {
@@ -75,13 +76,17 @@ fn approval_families_count_passing_non_writer_families_of_that_head() {
             ("meta", "REQUEST_CHANGES"),
         ],
     );
-    let families = approval_families(&text, "abc").unwrap();
+    let path = Path::new("approval-abc.txt");
+    let families = approval_families(path, &text, "base", "abc").unwrap();
     assert_eq!(
         families.into_iter().collect::<Vec<_>>(),
         ["google", "moonshot"]
     );
-    assert_eq!(approval_families(&text, "other"), None);
+    assert!(approval_families(path, &text, "base", "other").is_err());
 }
+
+#[path = "review_gate_join_tests.rs"]
+mod joined;
 
 #[test]
 fn reviewed_head_with_two_families_and_a_small_fix_tail_passes() {

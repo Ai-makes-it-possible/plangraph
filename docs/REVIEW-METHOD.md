@@ -143,6 +143,9 @@ approval exists for it or for an ancestor. The recorded review base must lie on
 reviewed head. The review must cover a range with a reviewed head beyond that
 merge base. The approval must name its writer families and have at least two
 passing reviewer families outside that set (`--families`).
+For split reviews, the gate counts the serving families in
+`approval-<head>.joined.json` after validating the join against the text
+approval's head, base and writer families.
 
 The gate counts at most 300 changed lines (`--max-fix-lines`) across the commits
 after the review and outside `--base`. For a two-parent merge, it counts changes

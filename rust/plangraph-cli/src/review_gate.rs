@@ -91,40 +91,6 @@ fn is_ancestor(repo: &Path, ancestor: &str, head: &str) -> Result<bool, GateErro
     Ok(git_match(git(repo, &["merge-base", "--is-ancestor", ancestor, head]))?.is_some())
 }
 
-/// Reviewer families of a passing approval of exactly `head`: seats with verdict PASS whose
-/// family is known and outside the required writer family set.
-pub(crate) fn approval_families(text: &str, head: &str) -> Option<BTreeSet<String>> {
-    let field = |prefix: &str| {
-        text.lines()
-            .find_map(|line| line.strip_prefix(prefix).map(str::trim))
-    };
-    if field("HEAD:")? != head || field("VERDICT:")? != "PASS" {
-        return None;
-    }
-    let writers: BTreeSet<&str> = field("WRITER_FAMILIES:")?
-        .split(',')
-        .map(str::trim)
-        .filter(|family| !family.is_empty())
-        .collect();
-    if writers.is_empty() {
-        return None;
-    }
-    let value = |line: &str, key: &str| {
-        line.split_whitespace()
-            .find_map(|word| word.strip_prefix(key).map(str::to_owned))
-    };
-    Some(
-        text.lines()
-            .filter(|line| line.starts_with("SEAT "))
-            .filter(|line| value(line, "verdict=").as_deref() == Some("PASS"))
-            .filter_map(|line| value(line, "family="))
-            .filter(|family| {
-                !family.is_empty() && family != "unknown" && !writers.contains(family.as_str())
-            })
-            .collect(),
-    )
-}
-
 /// Count changes outside current base history, using the automatic remerge as the merge baseline.
 fn fix_lines(repo: &Path, reviewed: &str, head: &str, base: &str) -> Result<u64, GateError> {
     let range = format!("{reviewed}..{head}");
@@ -224,7 +190,8 @@ fn check(
         {
             continue;
         }
-        let text = fs::read_to_string(entry.path()).unwrap_or_default();
+        let path = entry.path();
+        let text = fs::read_to_string(&path).unwrap_or_default();
         let reviewed_base = text
             .lines()
             .find_map(|line| line.strip_prefix("BASE:").map(str::trim))
@@ -239,12 +206,14 @@ fn check(
             refusals.push(format!("{reviewed}: approval base {reviewed_base} does not cover the whole range against {base}"));
             continue;
         }
-        let Some(families) = approval_families(&text, reviewed) else {
-            refusals.push(format!(
-                "{reviewed}: approval must record a PASS of that head and its writer families"
-            ));
-            continue;
-        };
+        let families =
+            match crate::review_join::approval_families(&path, &text, reviewed_base, reviewed) {
+                Ok(families) => families,
+                Err(reason) => {
+                    refusals.push(format!("{reviewed}: {reason}"));
+                    continue;
+                }
+            };
         if families.len() < min_families {
             refusals.push(format!(
                 "{reviewed}: {} reviewer families ({}), {min_families} required",

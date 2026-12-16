@@ -106,6 +106,15 @@ pub fn validate_review_join(
     head: &str,
     writers: &[String],
 ) -> Result<SeatVerdict, String> {
+    validate_review_join_with_families(group, head, writers).map(|(verdict, _)| verdict)
+}
+
+/// Validate the join and return the serving families of its passing witnesses.
+pub fn validate_review_join_with_families(
+    group: &Value,
+    head: &str,
+    writers: &[String],
+) -> Result<(SeatVerdict, BTreeSet<String>), String> {
     let manifest: ReviewManifest = serde_json::from_value(group["manifest"].clone())
         .map_err(|_| "split review manifest missing or malformed")?;
     if !manifest
@@ -122,6 +131,7 @@ pub fn validate_review_join(
         .as_array()
         .ok_or("split review witnesses missing")?;
     let mut votes = Vec::new();
+    let mut passing_families = BTreeSet::new();
     for record in records {
         if record["status"] != "completed" || record["exit_code"] != 0 || record["role"] != "review"
         {
@@ -198,9 +208,13 @@ pub fn validate_review_join(
                 .as_str()
                 .ok_or("split review digest missing")?;
         }
+        if verdict == SeatVerdict::Pass {
+            passing_families.insert(family.to_owned());
+        }
         votes.push(vote);
     }
-    joined_part_verdict(&manifest, head, &REQUIRED_PART_FAMILIES, votes)
+    let verdict = joined_part_verdict(&manifest, head, &REQUIRED_PART_FAMILIES, votes)?;
+    Ok((verdict, passing_families))
 }
 
 /// Persist a reviewed group in the spawner state, keyed by the exact reviewed head.
