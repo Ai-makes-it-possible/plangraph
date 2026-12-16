@@ -66,24 +66,23 @@ pub(super) fn numbered_rounds(
                 .as_array()
                 .filter(|_| run["run_kind"] == "native-codex")
                 .ok_or_else(|| refused("round_history_invalid"))?;
-            for mut turn in native.iter().cloned() {
+            for (index, mut turn) in native.iter().cloned().enumerate() {
                 if turn["writer_round"]
                     .as_u64()
                     .is_none_or(|number| number == 0)
                 {
                     return Err(refused("round_history_invalid"));
                 }
-                for field in [
-                    "run_id",
-                    "round_item_key",
-                    "round_pr",
-                    "round_escalation",
-                    "status",
-                    "ended",
-                    "survivors",
-                ] {
+                for field in ["run_id", "round_item_key", "round_pr", "round_escalation"] {
                     if let Some(value) = run.get(field) {
                         turn[field] = value.clone();
+                    }
+                }
+                if index + 1 == native.len() {
+                    for field in ["status", "ended", "survivors"] {
+                        if let Some(value) = run.get(field).filter(|_| turn.get(field).is_none()) {
+                            turn[field] = value.clone();
+                        }
                     }
                 }
                 turn["native_round"] = Value::Bool(true);
@@ -107,4 +106,20 @@ pub(crate) fn recorded_item(record: &Value) -> Option<&str> {
     record["round_item_key"]
         .as_str()
         .or_else(|| record["item_key"].as_str())
+}
+
+#[cfg(test)]
+#[test]
+fn round_two_numbered_rounds_keep_recorded_turn_outcomes() {
+    let rounds = numbered_rounds([serde_json::json!({
+        "run_kind":"native-codex", "status":"failed", "ended":40, "survivors":[23],
+        "native_fix_rounds":[{"writer_round":1,"status":"completed","ended":20,"survivors":[]},
+                            {"writer_round":2}]
+    })])
+    .ok()
+    .unwrap();
+    assert_eq!(rounds[0]["status"], "completed");
+    assert_eq!(rounds[0]["ended"], 20);
+    assert_eq!(rounds[0]["survivors"], serde_json::json!([]));
+    assert_eq!(rounds[1]["status"], "failed");
 }
