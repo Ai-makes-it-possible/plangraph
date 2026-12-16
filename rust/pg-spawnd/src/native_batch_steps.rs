@@ -116,6 +116,7 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     let mut owner = crate::writer_control::supervisor_guard(&path)?;
     let request = commands::read_record(&args.request)?;
     let mut record = commands::read_record(&path)?;
+    crate::writer_control::require_clear_recovery(&record)?;
     validate_identity(&request, &record, id, args, &path)?;
 
     let card = &request["card"];

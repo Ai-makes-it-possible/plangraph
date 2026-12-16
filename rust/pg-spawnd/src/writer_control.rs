@@ -69,14 +69,23 @@ pub(crate) fn claim_launch(record: &Path, current: &Value) -> Result<bool, Strin
     .map_err(|error| error.to_string())?;
     match read_json(record) {
         Ok(saved) if saved["run_id"] != id => {
-            Err("native launch record belongs to another run".into())
+            return Err("native launch record belongs to another run".into());
         }
-        Ok(saved) if saved["status"] == "cancelled" => Ok(false),
-        Ok(_) | Err(ReadError::Missing) => {
-            lifecycle::publish(state, record, current).map_err(|error| error.to_string())?;
-            Ok(true)
-        }
-        Err(ReadError::Invalid) => Err("native launch record is unreadable".into()),
+        Ok(saved) if saved["status"] == "cancelled" => return Ok(false),
+        Ok(saved) => require_clear_recovery(&saved)?,
+        Err(ReadError::Missing) => {}
+        Err(ReadError::Invalid) => return Err("native launch record is unreadable".into()),
+    }
+    lifecycle::publish(state, record, current).map_err(|error| error.to_string())?;
+    Ok(true)
+}
+
+/// Keep a stored recovery receipt authoritative until it is resolved.
+pub(crate) fn require_clear_recovery(record: &Value) -> Result<(), String> {
+    if pg_worker_core::pending_writer_recovery(record) {
+        Err("pending uncommitted edits: use pg-spawnd writer-recover RECORD".into())
+    } else {
+        Ok(())
     }
 }
 
@@ -264,6 +273,24 @@ pub(crate) fn take_resume(record: &Path) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launch_replay_cannot_overwrite_pending_recovery() {
+        let state = tempfile::tempdir().unwrap();
+        let run = state.path().join("runs/run-pending");
+        fs::create_dir_all(&run).unwrap();
+        let path = run.join("record.json");
+        let failed = json!({
+            "run_id": "run-pending", "run_kind": "native-codex", "status": "failed",
+            "reason": "uncommitted_edits", "recovery": {"patch": "fixture.patch"}
+        });
+        fs::write(&path, failed.to_string()).unwrap();
+        let replay =
+            json!({"run_id": "run-pending", "run_kind": "native-codex", "status": "running"});
+        let error = claim_launch(&path, &replay).unwrap_err();
+        assert!(error.contains("pending uncommitted edits"));
+        assert_eq!(read(&path).unwrap(), failed);
+    }
 
     #[test]
     fn cooperative_stop_reports_stopping_until_the_supervisor_releases_the_run() {

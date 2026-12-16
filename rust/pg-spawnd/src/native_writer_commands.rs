@@ -237,9 +237,7 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
         .join("native-request.json");
     let _supervisor = crate::writer_control::supervisor_guard(record)?;
     let prior = read_record(record)?;
-    if pg_worker_core::pending_writer_recovery(&prior) {
-        return Err("pending uncommitted edits: use pg-spawnd writer-recover RECORD".into());
-    }
+    crate::writer_control::require_clear_recovery(&prior)?;
     let request = crate::native_writer_scope::read_verified_request(&prior, &request_path)?;
     let requested = request["record_path"]
         .as_str()
@@ -415,9 +413,7 @@ fn reopen(state: &Path, id: &str, mode: ResumeMode<'_>) -> Result<Value, String>
     {
         return Err("native writer has no safely ended run to resume".into());
     }
-    if pg_worker_core::pending_writer_recovery(&record) {
-        return Err("pending uncommitted edits: use pg-spawnd writer-recover RECORD".into());
-    }
+    crate::writer_control::require_clear_recovery(&record)?;
     let session = record["session_id"]
         .as_str()
         .filter(|s| !s.is_empty())

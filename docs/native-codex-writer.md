@@ -196,6 +196,8 @@ trailer. The command verifies the saved head and both patches before invoking
 Git. Record a deliberate discard with `pg-spawnd writer-recover RECORD --discarded`
 after clearing the tracked edits. Reap and disk hygiene retain the checkout
 while the record has a pending recovery.
+Replaying the original launch or resuming the batch also preserves the
+failed record until recovery or discard is recorded.
 
 Native briefs can declare `STATUS_FILE`, `SLICES_FILE`, and `OUTPUT_DIR`.
 The worker validates these paths against the run's writable roots before
