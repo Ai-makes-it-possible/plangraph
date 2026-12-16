@@ -331,3 +331,30 @@ fn failed_bwrap_probe_is_persisted_and_refuses_placement() {
     assert!(reason.starts_with("sandbox_unavailable: bwrap: setting up uid map: Permission denied"));
     assert!(reason.contains("AppArmor"));
 }
+
+/// An unavailable configured worktree mount must be visible in machine-readable readiness.
+#[test]
+fn readiness_reports_worktree_admission_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing-mount");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_pg-host-readiness"))
+        .args(["--json", "--project"])
+        .arg(dir.path())
+        .env("CODEX_HOME", dir.path())
+        .env_remove("PLANGRAPH_BUILD_MOUNTS")
+        .env("PLANGRAPH_WORKTREE_MOUNTS", &missing)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["ok"], false);
+    let errors = report["errors"].as_array().unwrap();
+    assert!(
+        errors.iter().any(|error| {
+            error.as_str().is_some_and(|message| {
+                message.contains("disk_low: no work mount") && message.contains("missing-mount")
+            })
+        }),
+        "{report}"
+    );
+}

@@ -236,3 +236,26 @@ fn every_checked_in_profile_passes_the_schema() {
         "configuration/hosts holds at least the example profile"
     );
 }
+
+/// A WSL disk's backing file and logon task are profile data, included in missing-mount findings.
+#[test]
+fn wsl_drive_reports_the_logon_task_when_the_mount_is_missing() {
+    let profile = HostProfile::parse(
+        r#"
+host = "example-host"
+[[drives]]
+path = "/mnt/wsl/work-a"
+roles = ["build", "worktree"]
+order = 1
+[drives.wsl]
+vhdx = 'Q:\wsl\work-a.vhdx'
+task = "example-work-disk"
+"#,
+    )
+    .unwrap();
+    let findings = profile.drift(&|_| None);
+    assert_eq!(findings.len(), 1);
+    let finding = findings[0].to_string();
+    assert!(finding.contains("/mnt/wsl/work-a"), "{finding}");
+    assert!(finding.contains("example-work-disk"), "{finding}");
+}

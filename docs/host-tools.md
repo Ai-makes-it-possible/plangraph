@@ -452,3 +452,25 @@ a `By` column, and the same `PG_URL` and `PG_TOKEN_FILE` used for keeper reads.
 and source are inspected. The check reports remaining matches after seven UTC
 days and items with a verified operator decision and no recorded start after
 48 hours.
+
+## Worker environment from host profiles
+
+`host-sync run` applies the local host's profile from `configuration/hosts/` on each rollout
+cycle. Use `host-sync --install-host-profile PROFILE` to apply a specific site profile. The
+generated block in `plangraph.env` and the environment file referenced by the three worker unit
+drop-ins carry the ordered build and worktree mount lists and the configured writer cap. Host-sync
+preserves other assignments in `plangraph.env`, reloads the user manager, and restarts active units
+whose profile-owned values differ. It verifies those values from their main processes. Inactive
+timer services read the new file the next time they start. `plangraph host-profile drift PROFILE`
+checks the installed files, live processes, and configured drive floors. A drive with a
+`[drives.wsl]` table must be mounted at its declared path. An unmounted-drive finding includes
+the configured logon task.
+
+The package readiness JSON includes `ok` and the refusal from build or worktree admission. Build
+layout errors name the offending cache path. Native writer pool and run-directory relocations
+must resolve to an owned, writable directory on a separate mounted filesystem outside a checkout.
+The writer leases and uses the resolved path. A run directory relocated outside its pool
+boundary stays in place when terminal cleanup cannot prove it belongs to that pool.
+
+The oversight `alpha.intake` beat also checks fresh fleet readiness. It raises a finding after a
+ready worker with a configured writer cap sits unused for 30 minutes while a peer is at its cap.

@@ -47,6 +47,7 @@ pub struct SlotLease {
     pub slot_index: usize,
     pub path: PathBuf,
     pub run_id: String,
+    pub(crate) run_pool: Option<PathBuf>,
     /// The record of an exclusive lease; a shared lease of the primary writes none.
     lease_file: Option<PathBuf>,
     _flock: ExclusiveLease,
@@ -415,9 +416,13 @@ fn read_slot_record(path: &Path) -> Option<SlotLeaseRecord> {
 /// The lease record of one slot of the pool at `primary`, and the slot's number (0 is the
 /// primary). `None` when `slot` is not a slot of that pool or nobody holds it.
 pub fn slot_lease(primary: &Path, slot: &Path) -> io::Result<Option<(usize, SlotLeaseRecord)>> {
+    let logical_pool = pool_root(primary)?;
     let index = if slot == primary {
         0
-    } else if slot.parent() == Some(pool_root(primary)?.as_path()) {
+    } else if slot.parent() == Some(logical_pool.as_path())
+        || slot.parent()
+            == Some(crate::cargo_build_target::native_directory(&logical_pool)?.as_path())
+    {
         let name = slot.file_name().and_then(|n| n.to_str()).unwrap_or("");
         match name.strip_prefix("slot-").map(str::parse::<usize>) {
             Some(Ok(n)) if n > 0 && !name.contains('.') => n,
@@ -429,6 +434,14 @@ pub fn slot_lease(primary: &Path, slot: &Path) -> io::Result<Option<(usize, Slot
             }
             _ => return Ok(None),
         }
+    } else if let Some(record) = read_slot_record(&lease_file_path(slot)?) {
+        let pool = crate::cargo_build_target::native_directory(&logical_pool)?;
+        let logical = crate::cargo_run_target::run_target_path(primary, &record.run_id)?;
+        let alias = pool.join(logical.file_name().expect("run target name"));
+        if alias.is_symlink() && crate::cargo_build_target::native_directory(&alias)? == slot {
+            return Ok(Some((0, record)));
+        }
+        return Ok(None);
     } else {
         return Ok(None);
     };
@@ -536,6 +549,7 @@ fn reap_stale_leases_with(
 /// The lease of a run's own target `path`, whose cargo lock `flock` the caller already holds.
 pub(crate) fn run_lease(
     primary: &Path,
+    pool: Option<&Path>,
     path: &Path,
     run_id: &str,
     flock: ExclusiveLease,
@@ -555,6 +569,7 @@ pub(crate) fn run_lease(
         slot_index: 0,
         path: path.to_path_buf(),
         run_id: run_id.to_owned(),
+        run_pool: pool.map(Path::to_owned),
         lease_file: Some(lease_file),
         _flock: flock,
         _parent: None,
@@ -574,7 +589,7 @@ pub fn acquire_temporary_check_target(primary: &Path, run_id: &str) -> io::Resul
         .tempdir_in(root)?;
     let lock = try_exclusive_lease(target.path())?
         .ok_or_else(|| io::Error::other("fresh check target unexpectedly leased"))?;
-    let mut lease = run_lease(primary, target.path(), run_id, lock)?;
+    let mut lease = run_lease(primary, None, target.path(), run_id, lock)?;
     lease._temporary = Some(target);
     Ok(lease)
 }
@@ -685,6 +700,7 @@ fn lease_idle_slot(
             slot_index,
             path: slot.clone(),
             run_id: run_id.to_owned(),
+            run_pool: None,
             lease_file: Some(lease_file),
             _flock: flock,
             _parent: parent,

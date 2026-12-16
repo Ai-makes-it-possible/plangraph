@@ -64,12 +64,18 @@ fn run() -> io::Result<bool> {
         }
     };
     let build = cargo_build_target::resolve(None);
+    let worktree = pg_worker_core::work_disks::worktree_disk();
     let hook_allowlist = env::var_os("XDG_CONFIG_HOME")
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
         .map(|config| config.join("plangraph/codex-hook-allowlist.json"));
-    let settings = build.as_ref().map_err(ToString::to_string).and_then(|_| {
+    let disk_errors: Vec<_> = [build.as_ref().err(), worktree.as_ref().err()]
+        .into_iter()
+        .flatten()
+        .map(ToString::to_string)
+        .collect();
+    let settings = || {
         host_readiness::settings_with_hook_allowlist(
             &home,
             &project,
@@ -77,9 +83,9 @@ fn run() -> io::Result<bool> {
             hook_allowlist.as_deref(),
         )
         .map_err(|_| "readiness configuration unavailable".into())
-    });
-    let mut report = match settings {
-        Ok(settings) => {
+    };
+    let mut report = match disk_errors.is_empty().then(settings) {
+        Some(Ok(settings)) => {
             let scratch = tempfile::tempdir_in(scratch_root)?;
             let mut runner = Native {
                 codex,
@@ -88,8 +94,12 @@ fn run() -> io::Result<bool> {
             };
             host_readiness::check(&settings, scratch.path(), &mut runner)
         }
-        Err(error) => Report {
+        Some(Err(error)) => Report {
             errors: vec![error],
+            ..Report::default()
+        },
+        None => Report {
+            errors: disk_errors,
             ..Report::default()
         },
     };
@@ -107,12 +117,14 @@ fn run() -> io::Result<bool> {
         }
         .save(&state)?;
     }
-    if json {
-        println!("{}", serde_json::to_string(&report)?);
-        return Ok(true);
-    }
     let sandbox_refusal = report.sandbox_status.refusal();
     let ready = report.errors.is_empty() && sandbox_refusal.is_none();
+    if json {
+        let mut payload = serde_json::to_value(&report)?;
+        payload["ok"] = serde_json::Value::Bool(ready);
+        println!("{payload}");
+        return Ok(true);
+    }
     if ready {
         println!("READY");
     }

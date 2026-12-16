@@ -1,5 +1,6 @@
 //! Admission for a configured pool of mounted worktree filesystems.
 use crate::disk_runtime::DiskSpace;
+use crate::host_profile::Selection;
 use std::{
     env,
     ffi::OsStr,
@@ -8,11 +9,22 @@ use std::{
 };
 
 pub const WORKTREE_MOUNTS: &str = "PLANGRAPH_WORKTREE_MOUNTS";
+pub const WORKTREE_SELECTION: &str = "PLANGRAPH_WORKTREE_MOUNT_SELECTION";
 pub const MIN_FREE_BYTES: u64 = 5 << 30;
 
 pub fn select_with<'a>(
     mounts: &[&'a Path],
     min_free_percent: u8,
+    sample: impl FnMut(&Path) -> io::Result<DiskSpace>,
+) -> io::Result<(&'a Path, DiskSpace)> {
+    select_with_rule(mounts, min_free_percent, Selection::MostFree, sample)
+}
+
+/// Select eligible disks using the configured preference and retain per-disk refusal reasons.
+pub(crate) fn select_with_rule<'a>(
+    mounts: &[&'a Path],
+    min_free_percent: u8,
+    rule: Selection,
     mut sample: impl FnMut(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<(&'a Path, DiskSpace)> {
     if !(1..100).contains(&min_free_percent) {
@@ -22,10 +34,17 @@ pub fn select_with<'a>(
     }
     let mut best = None;
     let mut failures = Vec::new();
+    let mounts = if rule == Selection::Pinned {
+        &mounts[..mounts.len().min(1)]
+    } else {
+        mounts
+    };
     for &mount in mounts {
         match sample(mount) {
             Ok(space) if space.meets_floor(MIN_FREE_BYTES, min_free_percent) => {
-                if best.is_none_or(|(_, previous): (&Path, DiskSpace)| space.free > previous.free) {
+                if best.is_none_or(|(_, previous): (&Path, DiskSpace)| {
+                    rule == Selection::MostFree && space.free > previous.free
+                }) {
                     best = Some((mount, space));
                 }
             }
@@ -160,9 +179,10 @@ pub fn mounted_space_before(
 
 /// Return the worktree root on the largest eligible disk.
 pub fn worktree_disk() -> io::Result<Option<(PathBuf, DiskSpace)>> {
-    worktree_disk_with(
+    worktree_disk_with_rule(
         env::var_os(WORKTREE_MOUNTS).as_deref(),
         env::var_os("PLANGRAPH_DISK_MIN_FREE_PERCENT").as_deref(),
+        ordered_rule(WORKTREE_SELECTION),
         mounted_space,
     )
 }
@@ -173,12 +193,31 @@ pub fn worktree_disk_with(
     percent: Option<&OsStr>,
     sample: impl Fn(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
+    worktree_disk_with_rule(configured, percent, Selection::MostFree, sample)
+}
+
+/// Resolve the worktree mount for an explicit preference and disk probe.
+pub fn worktree_disk_with_rule(
+    configured: Option<&OsStr>,
+    percent: Option<&OsStr>,
+    rule: Selection,
+    sample: impl Fn(&Path) -> io::Result<DiskSpace>,
+) -> io::Result<Option<(PathBuf, DiskSpace)>> {
     let Some(mounts) = configured_list(configured) else {
         return Ok(None);
     };
     let candidates: Vec<_> = mounts.iter().map(PathBuf::as_path).collect();
-    let (mount, space) = select_with(&candidates, minimum_percent(percent)?, sample)?;
+    let (mount, space) = select_with_rule(&candidates, minimum_percent(percent)?, rule, sample)?;
     Ok(Some((worktree_root(mount), space)))
+}
+
+/// Translate the profile policies that use the configured order without a shared cursor.
+pub(crate) fn ordered_rule(key: &str) -> Selection {
+    match env::var(key).as_deref() {
+        Ok("ordered") => Selection::Ordered,
+        Ok("pinned") => Selection::Pinned,
+        _ => Selection::MostFree,
+    }
 }
 
 pub(crate) fn minimum_percent(percent: Option<&OsStr>) -> io::Result<u8> {

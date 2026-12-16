@@ -19,3 +19,15 @@ fn reports_a_head_and_writer_places_after_fifteen_minutes() {
         "the capacity sample is stale"
     );
 }
+
+/// A continuously unused ready worker is visible while another worker is at capacity.
+#[test]
+fn ready_idle_host_is_reported_after_thirty_minutes_of_imbalance() {
+    let row = json!({"since":100,"at":1899,"ready":true,"free":6,"host":"fixture-a","loaded_host":"fixture-b"});
+    assert!(idle_alarm(&row, 1899).is_none());
+    let mut row = row;
+    row["at"] = json!(1900);
+    let alarm = idle_alarm(&row, 1900).unwrap();
+    assert_eq!(alarm.subject, "writer-places:fixture-a");
+    assert!(alarm.summary.contains("fixture-b"), "{}", alarm.summary);
+}

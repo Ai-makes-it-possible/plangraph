@@ -398,11 +398,19 @@ impl Host {
     fn free(&self) -> Result<DiskSample, String> {
         let pin = self.cargo_build()?;
         let checkout = self.worktree_free()?;
-        if let Some(path) = pin.mount {
-            let bytes = pg_worker_core::disk_runtime::disk_usage(&path)
+        if let Some(path) = self
+            .cargo_slot
+            .get()
+            .map(|slot| slot.path.as_path())
+            .or(pin.mount.as_deref())
+        {
+            let bytes = pg_worker_core::disk_runtime::disk_usage(path)
                 .map_err(|error| format!("disk probe at {}: {error}", path.display()))?;
             if bytes < checkout.bytes {
-                return Ok(DiskSample { path, bytes });
+                return Ok(DiskSample {
+                    path: path.to_owned(),
+                    bytes,
+                });
             }
         }
         Ok(checkout)

@@ -6,6 +6,8 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[path = "host_sync_profile.rs"]
+pub(crate) mod host_profile;
 #[path = "host_sync_env.rs"]
 mod unit_env;
 
@@ -84,6 +86,9 @@ pub fn run_cli(args: &[OsString]) -> i32 {
     }
     if matches!(args.first(), Some(flag) if flag == "--install-env") {
         return unit_env::run(&args[1..]);
+    }
+    if matches!(args.first(), Some(flag) if flag == "--install-host-profile") {
+        return host_profile::run(&args[1..]);
     }
     if matches!(args.first(), Some(flag) if flag == "--install-host-policy") {
         return policy::run(&args[1..]);

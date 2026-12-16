@@ -49,25 +49,39 @@ pub(crate) fn release_failure(
         &format!("{sha} {step}: {error}"),
     );
     signal.evidence = serde_json::json!({"host": host, "sha": sha, "step": step, "error": error});
-    release_observation(home, host, vec![signal], false)
+    release_observation(home, host, "host-sync", vec![signal], false)
 }
 
 /// Close the active findings once a host verifies a complete activation.
 pub(crate) fn release_recovered(home: &Path, host: &str) -> Result<(), String> {
-    release_observation(home, host, Vec::new(), true)
+    release_observation(home, host, "host-sync", Vec::new(), true)
+}
+
+/// Publish worker profile drift without fencing an otherwise healthy binary release.
+pub(crate) fn host_profile_observation(
+    home: &Path,
+    host: &str,
+    findings: Vec<String>,
+) -> Result<(), String> {
+    let signals = findings
+        .into_iter()
+        .map(|message| finding::Signal::new("profile", finding::Severity::Warn, &message))
+        .collect();
+    release_observation(home, host, "host-profile", signals, true)
 }
 
 /// Apply a release observation through the shared finding lifecycle.
 fn release_observation(
     home: &Path,
     host: &str,
+    check: &str,
     signals: Vec<finding::Signal>,
     complete: bool,
 ) -> Result<(), String> {
     let store = Store::new(&home.join(".local/state/plangraph/oversight"));
     let reading = inbox::Reading {
         host,
-        check: "host-sync",
+        check,
         probe: None,
         dedup: "<host>:<check>:<normalized reason>",
         to: &["attended-impl".into()],
