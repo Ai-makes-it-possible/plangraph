@@ -72,8 +72,9 @@ second = dict(id='guest', aliases=['shared'], ssh_target='shared-target',
 with patch.object(fleet_snapshot, '_projection_binary', return_value=cli):
     try:
         genconfig.generate({'hosts': False})
-    except subprocess.CalledProcessError as exc:
-        assert exc.returncode == 1
+    except ValueError as exc:
+        assert isinstance(exc.__cause__, subprocess.CalledProcessError)
+        assert exc.__cause__.returncode == 1
     else:
         raise AssertionError('projection failure did not retain its exit status')
     names, targets = registry_sources(root)
@@ -95,6 +96,39 @@ with patch.object(fleet_snapshot, '_projection_binary', side_effect=RuntimeError
 "#,
         ])
         .arg(root.path())
+        .arg(env!("CARGO_BIN_EXE_plangraph"))
+        .output()
+        .unwrap();
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{diagnostic}");
+    assert!(
+        diagnostic.contains("invalid registry field hosts"),
+        "{diagnostic}"
+    );
+}
+
+/// A rejected native route projection only disables overflow admission.
+#[test]
+fn genconfig_rejection_disables_overflow() {
+    let output = test_python::command()
+        .args([
+            "-c",
+            r#"
+import subprocess
+import sys
+from unittest.mock import patch
+from plangraph import fleet_snapshot
+from plangraph.spawner.overflow import placement_config
+
+fallback = {'hosts': {}, 'public_repos': []}
+with patch.object(fleet_snapshot, '_projection_binary', return_value=sys.argv[1]):
+    assert placement_config({'hosts': False}) == fallback
+for error in (subprocess.CalledProcessError(1, ['pg-spawnd'], output='{"overflow-hosts.json":{}}'),
+              subprocess.TimeoutExpired(['pg-spawnd'], 30), RuntimeError('missing helper')):
+    with patch.object(fleet_snapshot, '_projection_binary', side_effect=error):
+        assert placement_config({'hosts': []}, 'check') == fallback
+"#,
+        ])
         .arg(env!("CARGO_BIN_EXE_plangraph"))
         .output()
         .unwrap();

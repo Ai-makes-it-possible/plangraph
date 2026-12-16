@@ -348,7 +348,7 @@ passes the bound to the daemon for diff assembly and final prompt admission.
 Sol and Astra declare 1,000,000 tokens, including effort variants and native sessions.
 Smaller spawn routes use 55% of declared leg context. Legs without a bound and keeper budgets use the 55% class share.
 The standard native review order prefers Hydrogen high, Muse Ember, then SubQ.
-Protected reviews keep their required seats. Review probes use the compiled catalog rank, with Argon last.
+Protected reviews keep their required seats. Review probes follow the native catalog rank, including eligible catalog seats ahead of late Argon fallbacks.
 Neon medium is on operator cost hold (D-6957). Repository-required reviews admit OpenCode Go DeepSeek and GLM tools legs, which get checkout reads and scoped test commands.
 A missing verdict or a diff-only acceptance cannot complete a repository review. The reviewer's family differs from the writer's (a gpt writer skips the gpt leg, a gemini writer skips argon).
 `opencode-flint-40b-free`, `opencode-big-pickle`, and `opencode-go-beam-free` are restricted

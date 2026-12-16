@@ -134,13 +134,15 @@ def _catalog_registry():
         path = Path(sysconfig.get_path("data")) / "share/plangraph/ai-registry.json"
     if not path.is_file():
         return {}
-    return json.loads(result.stdout if (binary := __import__("shutil").which("pg-spawnd")) and (result := __import__("subprocess").run([binary, "render-review-order", "--catalog", str(path)], text=True, capture_output=True, timeout=10)).returncode == 0 else path.read_text(encoding="utf-8"))
+    with __import__("contextlib").suppress(OSError, __import__("subprocess").SubprocessError, ValueError): return json.loads(__import__("subprocess").run(["pg-spawnd", "render-review-order", "--catalog", str(path)], text=True, capture_output=True, check=True, timeout=10).stdout)
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 @lru_cache(maxsize=1)
 def _review_order_projection():
     path = Path(__file__).resolve().parents[1] / "config/spawner-review-order.json"
-    orders = json.loads(result.stdout if (binary := __import__("shutil").which("pg-spawnd")) and (result := __import__("subprocess").run([binary, "render-review-order", "--load", str(path)], text=True, capture_output=True, timeout=10)).returncode == 0 else path.read_text(encoding="utf-8"))
+    with __import__("contextlib").suppress(OSError, __import__("subprocess").SubprocessError, ValueError): return json.loads(__import__("subprocess").run(["pg-spawnd", "render-review-order", "--load", str(path), REVIEW_GPT], text=True, capture_output=True, check=True, timeout=10).stdout)
+    orders = json.loads(path.read_text(encoding="utf-8"))
     for order in orders.values():
         if "codex" in order["ranks"]:
             order["ids"] = [REVIEW_GPT if seat == "codex" else seat for seat in order["ids"]]
