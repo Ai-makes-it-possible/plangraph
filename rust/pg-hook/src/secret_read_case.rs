@@ -137,4 +137,22 @@ mod tests {
         );
         assert_eq!(commands.last().unwrap(), &["printf", "done"]);
     }
+
+    /// Process substitution stays part of its containing command word.
+    #[test]
+    fn process_substitutions_do_not_start_case_headers() {
+        for operator in ['<', '>'] {
+            let script = format!(
+                "echo {operator}(printf '') case example in; (printf grouped); printf done"
+            );
+            let commands = super::super::simple_commands(&script);
+            assert!(
+                commands.windows(3).any(|group| {
+                    group[0] == ["("] && group[1] == ["printf", "grouped"] && group[2] == [")"]
+                }),
+                "{commands:?}"
+            );
+            assert_eq!(commands.last().unwrap(), &["printf", "done"]);
+        }
+    }
 }

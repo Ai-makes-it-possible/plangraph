@@ -54,6 +54,8 @@ The Rust gate command accepts a GitHub Actions needs object through
 The workflow command tests check that landing evidence selects only the fast jobs
 for a matching push, and that the dispatch workflow blob reported by GitHub
 matches the blob at the comparison base.
+The workflow's `rust-packages` output contains workspace members. Part-entry
+checks address standalone crates through their own Cargo manifests.
 
 A non-doc change satisfies the changelog check with a new or edited direct-child `changelog.d/<ITEM-KEY>.md` fragment that adds an entry line against the merge-base (excluding README.md). Ordinary PRs must not edit `CHANGELOG.md`, even for docs-only changes or with a skip trailer. `tools/changelog_fold.py` folds fragments in a release commit recognized by a nonempty `Release: <version or description>` trailer in its final trailer paragraph. CI and the Rust writer gate check each commit, including merge-resolution edits.
 

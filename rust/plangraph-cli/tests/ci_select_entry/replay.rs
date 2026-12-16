@@ -1,7 +1,12 @@
-use super::{git, test_python, write};
-use serde_json::{json, Value};
+#[cfg(any(target_os = "linux", windows))]
+use super::test_python;
+use super::{git, write};
+use serde_json::json;
+#[cfg(any(target_os = "linux", windows))]
+use serde_json::Value;
 #[cfg(target_os = "linux")]
 use std::collections::BTreeMap;
+#[cfg(any(target_os = "linux", windows))]
 use std::path::Path;
 #[cfg(any(target_os = "linux", windows))]
 use std::process::{Command, Output};
@@ -9,7 +14,12 @@ use std::process::{Command, Output};
 /// Run the pinned replay CLI with evidence confined to the fixture.
 #[cfg(any(target_os = "linux", windows))]
 fn replay(root: &Path, telemetry: &Path, environment: &str, variant: &str) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_plangraph"))
+    let windows = (environment == "windows").then(super::inventory::windows_helper);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+    if let Some((_, helper)) = &windows {
+        command.env("PLANGRAPH_TEST_FLEET_SPAWND", helper);
+    }
+    command
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .env("PLANGRAPH_TELEMETRY_DIR", telemetry)
         .env("REPLAY_VARIANT", variant)

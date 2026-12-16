@@ -28,7 +28,7 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell stu
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     monkeypatch.setenv("PLANGRAPH_LANDING_DB", str(tmp_path / "landing.sqlite3"))
-    for built in env_fixture(tmp_path, __import__("subprocess").check_output([*([os.path.abspath(os.environ["PLANGRAPH_TEST_CLI"])] if os.environ.get("PLANGRAPH_TEST_CLI") else ["cargo", "run", "--quiet", "--locked", "-p", "plangraph-cli", "--bin", "plangraph", "--"]), "ci", "executable"], cwd=__import__("pathlib").Path(__file__).resolve().parents[1] / "rust", text=True).strip()):
+    for built in env_fixture(tmp_path, __import__("subprocess").check_output([os.path.abspath(os.getenv("PLANGRAPH_TEST_CLI") or sys.modules["_split_ci_environment"].timeout_extended(660)(sys.modules["merge_batch_env"].build_train_cli)(tmp_path.parents[int("PYTEST_XDIST_WORKER" in os.environ)])), "ci", "executable"], text=True, timeout=15).strip()):
         built.env["PLANGRAPH_LANDING_DB"] = str(tmp_path / "landing.sqlite3")
         built.env["PLANGRAPH_SETTINGS"] = "plangraph.json"
         built.env["PG_MERGE_CLOSE_REQUIRE_SEATS"] = "off"  # tested-ff needs the explicit acknowledgement

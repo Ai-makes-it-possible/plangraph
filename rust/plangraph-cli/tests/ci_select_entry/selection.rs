@@ -124,6 +124,51 @@ fn ci_select_input_assets_publish_the_expected_workflow_outputs() {
     }
 }
 
+/// The workflow's -p list contains workspace members even when a standalone crate changes.
+#[test]
+fn ci_select_workflow_packages_exclude_nested_standalone_crates() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    super::git(root, &["init", "-q"]);
+    write(
+        root,
+        "rust/Cargo.toml",
+        "[workspace]\nmembers = ['parent']\n",
+    );
+    write(
+        root,
+        "rust/parent/Cargo.toml",
+        "[package]\nname = 'parent'\n",
+    );
+    write(
+        root,
+        "rust/parent/supervisor/Cargo.toml",
+        "[workspace]\n[package]\nname = 'supervisor'\n",
+    );
+    for source in [
+        "rust/parent/src/lib.rs",
+        "rust/parent/supervisor/src/lib.rs",
+    ] {
+        write(root, source, "// baseline\n");
+    }
+    super::git(root, &["add", "."]);
+    super::git(root, &["commit", "-qm", "base"]);
+    for source in [
+        "rust/parent/src/lib.rs",
+        "rust/parent/supervisor/src/lib.rs",
+    ] {
+        write(root, source, "// changed\n");
+    }
+    super::git(root, &["add", "."]);
+    super::git(root, &["commit", "-qm", "part"]);
+    let outputs = select(
+        root,
+        &["--event", "push", "--base", "HEAD^", "--head", "HEAD"],
+    );
+    assert_eq!(outputs["rust"], "true");
+    assert_eq!(outputs["rust-packages"], "parent");
+}
+
 /// Bind the real reuse command to a local merge and the workflow blob served by the API.
 #[cfg(unix)]
 #[test]

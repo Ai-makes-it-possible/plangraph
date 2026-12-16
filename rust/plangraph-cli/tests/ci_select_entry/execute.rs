@@ -1,6 +1,73 @@
 use super::{entry, git, write};
 use std::process::Command;
 
+/// Parallel landing tests share one leased Cargo build when no CLI is preconfigured.
+#[cfg(unix)]
+#[test]
+fn ci_select_landing_modes_share_one_fixture_build() {
+    use std::{env, fs, path::Path};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let executable = env!("CARGO_BIN_EXE_plangraph");
+    let artifact = serde_json::json!({"reason": "compiler-artifact", "target": {"name": "plangraph"}, "executable": executable});
+    write(root, "artifact.json", &artifact.to_string());
+    pg_worker_core::executable_test_support::write_executable(
+        root.join("cargo"),
+        r#"#!/bin/sh
+printf '%s\n' "$1" >> "$LANDING_CARGO_CALLS"
+case "$1" in
+  build) cat "$LANDING_CARGO_ARTIFACT" ;;
+  run) exec "$LANDING_FIXTURE_CLI" ci executable ;;
+  *) exit 8 ;;
+esac
+"#,
+    );
+    let paths = env::var_os("PATH").unwrap();
+    let paths =
+        env::join_paths(std::iter::once(root.to_path_buf()).chain(env::split_paths(&paths)))
+            .unwrap();
+    let calls = root.join("calls");
+    let output = super::test_python::command()
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .env("PATH", paths)
+        .env("LANDING_CARGO_CALLS", &calls)
+        .env("LANDING_CARGO_ARTIFACT", root.join("artifact.json"))
+        .env("LANDING_FIXTURE_CLI", executable)
+        .env_remove("PLANGRAPH_TEST_CLI")
+        .env_remove("PYTEST_ADDOPTS")
+        .env_remove("PYTEST_SHARD")
+        .args(["-m", "pytest", "-q", "-n", "2", "--basetemp"])
+        .arg(root.join("workers"))
+        .args([
+            "tests/test_landing_modes.py::test_an_unknown_mode_is_refused_before_anything_is_asked_of_github",
+            "tests/test_landing_modes.py::test_single_pr_refuses_a_train_of_several_parts",
+        ])
+        .output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read_to_string(calls).unwrap(), "build\n");
+}
+
+/// The matrix gate reaches the Rust CLI when pytest runs the module in isolation.
+#[test]
+fn ci_select_matrix_gate_resolves_its_bridge_in_isolated_pytest() {
+    let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = super::test_python::command()
+        .current_dir(checkout)
+        .env("PLANGRAPH_CI_BIN", env!("CARGO_BIN_EXE_plangraph"))
+        .env_remove("PYTEST_ADDOPTS")
+        .env_remove("PYTEST_SHARD")
+        .args([
+            "-m",
+            "pytest",
+            "-q",
+            "tests/test_split_ci_test_affected_tests.py::test_ci_gate_rejects_failed_pytest_matrix",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
 /// Resolve the exact Cargo-built binary for the legacy landing integration harness.
 #[test]
 fn ci_select_entry_reports_its_exact_fixture_executable() {

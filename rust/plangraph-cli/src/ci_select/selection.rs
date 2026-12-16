@@ -161,9 +161,7 @@ pub(super) fn packages(root: &Path, paths: &[String], selected: &[bool; 7]) -> V
     };
     let mut names: Vec<_> = packages
         .into_iter()
-        .filter(|p| {
-            !p.manifest.starts_with("rust/worker/") && !p.manifest.starts_with("rust/spikes/")
-        })
+        .filter(|p| !p.standalone)
         .map(|p| p.name)
         .collect();
     names.sort();

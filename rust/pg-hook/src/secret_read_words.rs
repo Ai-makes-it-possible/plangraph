@@ -202,15 +202,12 @@ pub(super) fn simple_commands(text: &str) -> Vec<Vec<String>> {
                 cases.expanded_word();
                 plain_word = false;
             }
-        } else if c == '`' || (c == '$' && next == Some('(')) {
+        } else if c == '`' || (next == Some('(') && (c == '$' || !double && matches!(c, '<' | '>')))
+        {
             boundary!();
             cases.substitution(substitutions.len());
-            let end = if c == '$' {
-                index += 1;
-                ')'
-            } else {
-                '`'
-            };
+            index += usize::from(c != '`');
+            let end = if c == '`' { '`' } else { ')' };
             substitutions.push(Substitution {
                 end,
                 outer_double: std::mem::take(&mut double),
