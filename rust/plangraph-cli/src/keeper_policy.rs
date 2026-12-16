@@ -1,0 +1,98 @@
+//! Policy for verified deployment evidence assembled by Keeper.
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+
+type Release = (String, BTreeSet<String>, BTreeSet<String>);
+
+#[derive(Deserialize)]
+struct HostScope {
+    named: BTreeSet<String>,
+    reporting: BTreeSet<String>,
+}
+
+impl HostScope {
+    /// Prefer the item's explicit hosts, even when a host hasn't reported.
+    fn required(&self) -> &BTreeSet<String> {
+        if self.named.is_empty() {
+            &self.reporting
+        } else {
+            &self.named
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Deployment {
+    named: BTreeSet<String>,
+    coverage: BTreeMap<String, Option<Release>>,
+    landings: BTreeSet<String>,
+    targets: BTreeSet<String>,
+}
+
+impl Deployment {
+    /// Assemble the host-sync proof only after every required release covers all landings.
+    fn proof(self) -> Option<Value> {
+        let scope = HostScope {
+            named: self.named,
+            reporting: self.coverage.keys().cloned().collect(),
+        };
+        let first = scope.required().first()?;
+        if self.landings.is_empty() {
+            return None;
+        }
+        let mut hosts = BTreeMap::new();
+        let mut binaries = BTreeMap::new();
+        for host in scope.required() {
+            let (revision, ancestors, installed) = self.coverage.get(host)?.as_ref()?;
+            if !self.landings.is_subset(ancestors) {
+                return None;
+            }
+            hosts.insert(host, revision);
+            let units: Vec<_> = self
+                .targets
+                .iter()
+                .filter(|unit| {
+                    unit.strip_prefix("bin:")
+                        .is_some_and(|name| installed.contains(name))
+                })
+                .collect();
+            binaries.insert(host, units);
+        }
+        Some(json!({
+            "source": "host-sync",
+            "id": format!("host-sync:{}", hosts[first]),
+            "landings": self.landings,
+            "hosts": hosts,
+            "binaries": binaries,
+        }))
+    }
+}
+
+/// Read internal Keeper facts on stdin and return the JSON policy result.
+pub fn run(args: &[String]) -> i32 {
+    let input = io::stdin().lock();
+    let result = match args.first().map(String::as_str).filter(|_| args.len() == 1) {
+        Some("required-deploy-hosts") => {
+            serde_json::from_reader::<_, HostScope>(input).map(|scope| json!(scope.required()))
+        }
+        Some("host-sync-proof") => serde_json::from_reader::<_, Deployment>(input)
+            .map(|deployment| json!(deployment.proof())),
+        _ => {
+            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof");
+            return 2;
+        }
+    };
+    match result {
+        Ok(answer) => {
+            println!("{answer}");
+            0
+        }
+        Err(error) => {
+            eprintln!("keeper-policy: invalid deployment facts ({error})");
+            2
+        }
+    }
+}

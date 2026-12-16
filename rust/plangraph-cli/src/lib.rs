@@ -25,6 +25,7 @@ pub mod keeper_define;
 pub mod keeper_deploy;
 pub mod keeper_events;
 pub mod keeper_outbox;
+pub mod keeper_policy;
 pub mod land;
 pub mod landing;
 mod landing_ci;

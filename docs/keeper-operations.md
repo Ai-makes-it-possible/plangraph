@@ -260,6 +260,14 @@ the last 7 days.
 
 ## Merge refresh readback
 
+Keeper parses GO rows with the installed Rust `plangraph` binary at
+`~/.local/bin/plangraph`. Service deployments can set `PG_KEEPER_POLICY_BIN`
+to another absolute installation path. An unavailable parser leaves the row
+without a verifiable GO statement.
+The same installed binary evaluates host-sync deployment proofs. An explicit
+`Deploy-Hosts` list stays authoritative when a host has not reported. With no
+explicit list, Keeper uses the reporting hosts.
+
 For a production readback, save the queries and their exact UTC bounds.
 Collect the preceding six hours of unit receipts before the approved restart.
 After restart, collect six hours of Keeper records and unit receipts during

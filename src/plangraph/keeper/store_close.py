@@ -501,7 +501,7 @@ class CloseMixin:
         if not targets:
             return []
         coverage = self._frozen_release_coverage(item)
-        hosts = (deploy_hosts(item, coverage) or sorted(coverage)) if coverage else deploy_hosts(item)
+        hosts = sorted(release["hosts"]) if release else __import__("json").loads(__import__("subprocess").run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "required-deploy-hosts"], input=__import__("json").dumps(dict(named=deploy_hosts(item), reporting=sorted(coverage))), encoding="utf-8", capture_output=True, check=True, timeout=5, env={}).stdout) if coverage else deploy_hosts(item)
         evidence = self._evidence(item["key"])
         if release:
             evidence.append({"kind": "deploy", "verified": True, "ref": release})

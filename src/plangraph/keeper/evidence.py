@@ -667,20 +667,7 @@ def release_coverage(history, reports):
 
 def host_sync_deploy_ref(item, coverage, landings, targets):
     """Return the release proof only when each required host includes every landing."""
-    required = deploy_hosts(item, coverage) or sorted(coverage)
-    if not required or not landings:
-        return None
-    hosts = {}
-    binaries = {}
-    for name in required:
-        release = coverage[name]
-        if release is None or not landings <= release[1]:
-            return None
-        revision, _, installed = release
-        hosts[name] = revision
-        binaries[name] = sorted(unit for unit in targets if unit.startswith("bin:") and unit[4:] in installed)
-    return {"source": "host-sync", "id": "host-sync:" + hosts[required[0]],
-            "landings": sorted(landings), "hosts": hosts, "binaries": binaries}
+    return __import__("json").loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "host-sync-proof"], input=__import__("json").dumps(dict(named=deploy_hosts(item), coverage={host: (release[0], sorted(set(landings).intersection(release[1])), sorted(release[2])) if release else None for host, release in coverage.items()}, landings=sorted(landings), targets=sorted(targets))), encoding="utf-8", capture_output=True, check=True, timeout=5, env={}).stdout) if coverage and landings else None
 
 
 def deploy_missing(targets, hosts, rows) -> list[str]:
