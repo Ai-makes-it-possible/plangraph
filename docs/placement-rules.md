@@ -166,6 +166,8 @@ Unavailable, not silent defaults. This adapter does not wire admission or deploy
 The placement report integration tests use an explicit temporary PostgreSQL
 schema per scenario and drop the schema on exit. The PostgreSQL CI job runs
 `keeper_placement_report` using the Cargo-built placement rules binary.
+The fixture uses `dispatch_vm` as a host ID to test that a host override
+leaves the class projection separate, even when both keys match.
 
 
 `placement_rules_report` and `placement_rule_specs` use C4's persistent read

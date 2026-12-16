@@ -136,12 +136,24 @@ fn edit(revision: usize, key: &str, value: &str, scope: Value) -> Value {
     json!({"key":key, "value":value, "scope":scope, "expected_revision":revision, "rollback_of":null})
 }
 
+/// Check every class cap independently of the order of the report's keys.
+fn assert_class_caps(report: &Value, expected: [i64; 2]) {
+    let mut caps: Vec<_> = report["classes"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|class| class["values"][CAP].as_i64().unwrap())
+        .collect();
+    caps.sort_unstable();
+    assert_eq!(caps, expected);
+}
+
 #[test]
 fn keeper_placement_report_reads_seeded_and_overridden_values() {
     let Some(rows) = fixture(json!([
         ["report", null],
         ["edit", edit(0, CAP, "7", json!("Fleet"))],
-        ["edit", edit(1, CAP, "8", json!({"Host":"prox"}))],
+        ["edit", edit(1, CAP, "8", json!({"Host":"dispatch_vm"}))],
         ["edit", edit(2, MEMORY, "7000", json!({"Host":"other"}))],
         ["report", null],
         ["internal", null],
@@ -152,7 +164,7 @@ fn keeper_placement_report_reads_seeded_and_overridden_values() {
     let defaults = &rows[0];
     assert_eq!(defaults["fleet"]["values"], json!({(MEMORY):6144, (CAP):6}));
     assert_eq!(defaults["classes"]["dispatch_vm"]["values"][CAP], 4);
-    assert_eq!(defaults["classes"]["prox"]["values"][CAP], 5);
+    assert_class_caps(defaults, [4, 5]);
     assert_eq!(defaults["hosts"], json!({}));
     assert!(defaults["specs"]
         .as_array()
@@ -164,9 +176,12 @@ fn keeper_placement_report_reads_seeded_and_overridden_values() {
     assert_eq!(report["source"], "keeper");
     assert_eq!(report["revision"], 3);
     assert_eq!(report["fleet"]["values"][CAP], 7);
-    assert_eq!(report["classes"]["prox"]["values"][CAP], 7);
-    assert_eq!(report["hosts"]["prox"]["values"][CAP], 8);
-    assert_eq!(report["hosts"]["prox"]["sources"][CAP], "keeper_host");
+    assert_class_caps(report, [7, 7]);
+    assert_eq!(report["hosts"]["dispatch_vm"]["values"][CAP], 8);
+    assert_eq!(
+        report["hosts"]["dispatch_vm"]["sources"][CAP],
+        "keeper_host"
+    );
     assert_eq!(report["hosts"]["other"]["values"][CAP], 7);
     assert_eq!(report["hosts"]["other"]["sources"][CAP], "keeper_fleet");
     assert_eq!(report, &rows[5]);
@@ -213,7 +228,10 @@ fn keeper_placement_report_refuses_malformed_stored_or_submitted_values() {
 fn keeper_placement_reports_observe_auth_transactions_and_empty_host_env() {
     let Some(rows) = fixture(json!([
         ["principals", null],
-        ["observe", edit(0, MEMORY, "7000", json!({"Host":"prox"}))]
+        [
+            "observe",
+            edit(0, MEMORY, "7000", json!({"Host":"dispatch_vm"}))
+        ]
     ])) else {
         return;
     };
@@ -224,7 +242,7 @@ fn keeper_placement_reports_observe_auth_transactions_and_empty_host_env() {
     let observed = &rows[8];
     assert_eq!(observed[0]["revision"], 0);
     assert_eq!(observed[0]["fleet"]["values"][CAP], 6);
-    assert_eq!(observed[0]["classes"]["prox"]["values"][CAP], 5);
+    assert_class_caps(&observed[0], [4, 5]);
     assert_eq!(
         observed[1],
         json!([[false, {}, {}], [false, {}, {}], [false, {}, {}]])
