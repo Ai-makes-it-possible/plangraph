@@ -163,6 +163,10 @@ Current process/file changes still apply during an outage with a valid LKG. No v
 Unavailable, not silent defaults. This adapter does not wire admission or deploy.
 
 ## C5 keeper specs and report projection (rulings 1–3)
+The placement report integration tests use an explicit temporary PostgreSQL
+schema per scenario and drop the schema on exit. The PostgreSQL CI job runs
+`keeper_placement_report` using the Cargo-built placement rules binary.
+
 
 `placement_rules_report` and `placement_rule_specs` use C4's persistent read
 identity policy. The report materializes one coherent snapshot under one write
