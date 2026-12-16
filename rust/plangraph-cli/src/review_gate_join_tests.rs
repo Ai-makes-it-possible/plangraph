@@ -58,6 +58,7 @@ fn publish_split(repo: &Path, base: &str, head: &str) -> PathBuf {
         git_common_dir,
         base_sha: base.into(),
         head_sha: head.into(),
+        local_seats: false,
     };
     let args = parse_args(&["--head".into(), head.into()])
         .unwrap()

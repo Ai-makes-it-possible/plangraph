@@ -251,7 +251,7 @@ pub(super) fn apply(
     .unwrap_or(usize::MAX);
     let load_paced = !cpu.psi && cpu.load1.is_some_and(|load| load >= cpu.cpus as f64);
     let cap =
-        writer_limit(&facts.host, policy).map(|fallback| limits.writer_ceiling.unwrap_or(fallback));
+        writer_limit(&facts.host, policy).map(|cap| cap.min(limits.writer_ceiling.unwrap_or(cap)));
     let refusal = cap.and_then(|cap| {
         if facts.free_disk_bytes < policy.disk_floor_bytes {
             Some("no_writer_place: work_disk")
@@ -260,7 +260,7 @@ pub(super) fn apply(
             .is_some_and(|limit| limits.build_queue_depth >= limit)
         {
             Some("no_writer_place: build_queue_full")
-        } else if facts.running_writers >= cap {
+        } else if facts.running_writers >= cap && limits.writer_ceiling == Some(cap) {
             Some("no_writer_place: host_profile_ceiling")
         } else if slots_by_ram == 0 {
             Some("no_writer_place: memory")
@@ -294,30 +294,49 @@ mod tests {
     use super::*;
     use std::io::{Error, ErrorKind};
 
-    /// A large host still stops at the configured writer cap.
+    /// A host profile can lower the writer cap and is named only when its ceiling binds.
     #[test]
     fn live_capacity_never_exceeds_the_policy_cap() {
-        let mut policy = Policy::default();
-        policy.max_writers.insert("fixture-writer".into(), 3);
-        let mut facts: HostFacts = serde_json::from_value(serde_json::json!({
-            "host": "fixture-writer", "running_writers": 1, "free_ram_bytes": 35_000_000_000u64,
-            "free_disk_bytes": 20_000_000_000u64, "observed_at": 1000
-        }))
-        .unwrap();
-        let budget = apply(
-            &mut facts,
-            &mut policy,
-            Cpu {
-                cpus: 12,
-                load1: None,
-                psi: true,
-            },
-            Limits::default(),
-        )
-        .unwrap();
-        assert_eq!(budget.slots_by_ram, 8);
-        assert_eq!(budget.new_writers_allowed, 2);
-        assert_eq!(budget.limit, Some(3));
+        for (writer_ceiling, running_writers, expected, refusal) in [
+            (None, 1, 3_usize, None),
+            (Some(9), 1, 3, None),
+            (Some(2), 1, 2, None),
+            (Some(0), 1, 0, Some("no_writer_place: host_profile_ceiling")),
+            (None, 3, 3, None),
+            (Some(9), 3, 3, None),
+            (Some(2), 2, 2, Some("no_writer_place: host_profile_ceiling")),
+        ] {
+            let mut policy = Policy::default();
+            policy.max_writers.insert("fixture-writer".into(), 3);
+            let mut facts: HostFacts = serde_json::from_value(serde_json::json!({
+                "host": "fixture-writer", "running_writers": running_writers,
+                "free_ram_bytes": 35_000_000_000u64,
+                "free_disk_bytes": 20_000_000_000u64, "observed_at": 1000
+            }))
+            .unwrap();
+            let budget = apply(
+                &mut facts,
+                &mut policy,
+                Cpu {
+                    cpus: 12,
+                    load1: None,
+                    psi: true,
+                },
+                Limits {
+                    writer_ceiling,
+                    ..Limits::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(budget.slots_by_ram, 8);
+            assert_eq!(
+                budget.new_writers_allowed,
+                expected.saturating_sub(running_writers)
+            );
+            assert_eq!(budget.limit, Some(expected));
+            assert_eq!(budget.refusal, refusal);
+            assert_eq!(writer_limit(&facts.host, &policy), Some(expected));
+        }
     }
 
     #[test]

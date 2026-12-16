@@ -100,6 +100,8 @@ Pre-review Cargo lints use the writer's reserved target and the shared Rust
 build settings for incremental compilation, debug information and parallel jobs.
 The lint plan uses the committed base-to-head paths so local writer reports
 stay outside the crate selection.
+Fast-check replay tests run their scripts through a fixture interpreter that
+answers the pytest availability probe, so those Rust tests need no pytest.
 Each planned Cargo format or Clippy command has a 900-second deadline. A timeout
 names the Cargo command and its deadline in the pre-review gate failure.
 A pre-review timeout ends the round as `gate_unavailable` and preserves the

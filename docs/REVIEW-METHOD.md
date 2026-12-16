@@ -177,6 +177,8 @@ relative to Git's automatic remerge, so a clean merge of main adds zero lines.
 Binary changes, submodule changes, and merges with more than two parents in the
 fix tail require a fresh review because the gate cannot measure them in lines.
 The command exits 0 on pass, 1 on refusal, and 2 on usage or Git errors.
+The `REVIEW-GATE` result line identifies the candidate and gives the verdict
+and its reason.
 `--post-status <owner/repo>` sets the GitHub commit status `review-gate`, which the
 ruleset of `beta` requires before any push.
 

@@ -16,6 +16,8 @@ use std::process::Command;
 
 #[path = "review_seat_completion.rs"]
 mod completion;
+#[path = "review_gate.rs"]
+mod gate;
 #[path = "review_no_verdict.rs"]
 mod no_verdict;
 #[path = "review_outcome.rs"]
@@ -912,6 +914,9 @@ fn execute_range(args: &ReviewArgs, resolved: &ResolvedRange) -> Result<i32, Str
 /// Route review execution, reporting, and attended artifact handoff.
 pub fn run(args: &[String]) -> i32 {
     if let Some((flag, rest)) = args.split_first() {
+        if flag == "--gate" {
+            return gate::run(rest);
+        }
         if matches!(flag.as_str(), "publish-seat" | "collect-fix") {
             return crate::review_handoff::run(flag, rest);
         }

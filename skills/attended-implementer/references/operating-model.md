@@ -130,8 +130,8 @@ The branch names are fixed (owner, 2026-12-11); no other name is made up for a t
 | Branch | Holds | Rule |
 |---|---|---|
 | `codex/batch-<topic>` (or another family's prefix) | one writer's batch | starts from the newest code it merges into: `alpha` by default, another branch when the work depends on it; 5 to 20 items |
-| `alpha` | all finished work, reviewed or not | gathers heads for review and trains; never a pull request |
-| `beta` | accepted batches only, 4 to 8 | the next train: one pull request, one full CI run, then main |
+| `alpha` | all finished work, reviewed or not | gathers heads; two families review its whole range before any cut of beta; never a pull request |
+| `beta` | a reviewed alpha range only (`plangraph review --gate`) | the next train: one pull request, one full CI run, small fixes, then main; no second review |
 | `beta-2` | the second train while `beta` is in CI | becomes `beta` when that has landed or is given up |
 | `main` | released work | the hosts update themselves from it |
 
@@ -158,8 +158,13 @@ After a landing, main is merged into alpha and `beta` is cut anew. While the bat
   4. A red that alpha shows without the batch is alpha's, not the writer's: the batch still goes to review.
   5. A batch that still fails after two fix rounds or 30 minutes is taken out by a revert on alpha; its items reopen
      and the batches after it stay. A later repair restores the change explicitly: git remembers the reverted merge.
-  6. Reviews and small tests run on the batch's own change; the full test run only on beta.
-     Use [test-coverage](../../test-coverage/SKILL.md) for batch and train fix rounds.
+  6. Two reviewer families outside the writer families review the whole alpha range against main in parallel
+     parts, so they see overlaps between batches. This is the default while review models can handle its size
+     (owner, 2026-12-15, D-7221). Before beta is cut, `plangraph review --gate` must pass and the `beta` ruleset
+     requires its `review-gate` status. Small tests run on the batch's own change. The full test run happens on beta,
+     which can then take fixes of at most 300 changed lines without a second review.
+     Use [test-coverage](../../test-coverage/SKILL.md) for batch and train fix rounds. Run only the failing tests
+     until they pass, then run the affected selection once (owner, 2026-12-12).
      A brief for a red names the failing test ids and the
      command that runs just them; one writer per cause, not one writer for every red at once.
   6a. Beta is cut and published by the land driver (`plangraph land-train`), never by hand. A red train lands its

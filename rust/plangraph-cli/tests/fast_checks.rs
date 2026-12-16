@@ -286,6 +286,8 @@ printf '%s\n' 'test result: ok. 1 passed; 0 failed; 0 ignored'
     assert!(String::from_utf8_lossy(&output.stdout).contains("worker-fixture-command-verified"));
 }
 
+#[path = "support/fast_check_pytest.rs"]
+mod fixture_pytest;
 #[cfg(unix)]
 #[path = "fast_checks/nextest.rs"]
 mod nextest;
@@ -416,7 +418,7 @@ fn owned_fast_checks_removes_checkout_and_keeps_exact_head_stamp() {
     // A host with a data drive configures the one setting; the home cache is never created.
     let home = tempfile::tempdir().unwrap();
     let run = |fail: &str| {
-        replay::fast_checks_with_pytest(&cache.path().join("cargo"))
+        fast_checks_with_fixture_target(&cache.path().join("cargo"))
             .current_dir(root)
             .args(["fast-checks", "--owned-worktree", "--base", &base])
             .env("PLANGRAPH_PYTHON", &pytest)

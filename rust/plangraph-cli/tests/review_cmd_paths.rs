@@ -4,6 +4,24 @@ mod review_support;
 use review_support::*;
 use std::{fs, process::Command};
 
+/// Refuse a beta candidate that has no review approval.
+#[test]
+fn review_gate_refuses_an_unreviewed_head() {
+    let (tmp, work, _, base) = init_repo_with_origin();
+    git(&work, &["commit", "--allow-empty", "-m", "candidate"]);
+    let head = git(&work, &["rev-parse", "HEAD"]);
+    let output = Command::new(plangraph_bin())
+        .current_dir(&work)
+        .args(["review", "--gate", "--base", &base, "--head", &head])
+        .env("XDG_STATE_HOME", tmp.path().join("site-state"))
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout)
+        .contains(&format!("REVIEW-GATE head={head} verdict=REFUSED")));
+}
+
 /// Review a landed head at its original range after main advances.
 #[test]
 fn landed_head_keeps_its_original_review_range_after_main_advances() {
