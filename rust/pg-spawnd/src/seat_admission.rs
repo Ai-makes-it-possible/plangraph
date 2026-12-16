@@ -157,47 +157,9 @@ fn leg_of(record: &Value) -> Option<&str> {
         .or_else(|| record["plan"]["first_leg"]["id"].as_str())
 }
 
-/// Seats on `leg`: live review runs, plus reservations no run record names yet. A reservation whose
-/// token a run record carries is that seat's: the run counts itself and the reservation is finished.
-fn occupied(state: &Path, records: &[Value], leg: &str, now: f64) -> (usize, Vec<PathBuf>) {
-    let live = records
-        .iter()
-        .filter(|r| {
-            r["role"] == "review"
-                && !crate::runs::terminal(r)
-                && r["dry_run"] != true
-                && leg_of(r) == Some(leg)
-        })
-        .count();
-    let named: std::collections::BTreeSet<&str> = records
-        .iter()
-        .filter_map(|r| r[TOKEN_FIELD].as_str())
-        .collect();
-    let dir = slot_dir(state, leg);
-    let mut count = live;
-    let mut finished = Vec::new();
-    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-        let path = entry.path();
-        let Some(token) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if token == LOCK_NAME {
-            continue;
-        }
-        let Some(at) = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|t| t.trim().parse::<f64>().ok())
-        else {
-            continue;
-        };
-        if named.contains(token) || now - at >= RESERVATION_TTL {
-            finished.push(path);
-        } else {
-            count += 1;
-        }
-    }
-    (count, finished)
-}
+#[path = "seat_occupancy.rs"]
+mod occupancy;
+use occupancy::occupied;
 
 fn slot_dir(state: &Path, leg: &str) -> PathBuf {
     let safe: String = leg
@@ -330,7 +292,10 @@ pub(crate) fn admit<P: Ports>(
             wait => wait,
         };
         let lock = lock_leg(state, &id, began, lock_wait, ports)?;
-        let (count, stale) = occupied(state, &crate::records::list_runs(state), &id, ports.now());
+        let records = crate::records::run_record_paths(state)
+            .filter_map(|path| crate::records::read_record_file(&path).ok())
+            .filter(|record| record["run_id"].is_string());
+        let (count, stale) = occupied(state, records, &id, ports.now());
         stale.iter().for_each(|p| {
             let _ = std::fs::remove_file(p);
         });

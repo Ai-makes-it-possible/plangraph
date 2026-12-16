@@ -5,11 +5,18 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
-    io::{Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
+
+#[cfg(not(unix))]
+use std::io::{Read, Write};
+
+const MAX_ADAPTER_BYTES: usize = 16 * 1024 * 1024;
+#[cfg(unix)]
+#[path = "launch_io.rs"]
+mod io;
 
 pub(crate) struct LaunchAdapter(Option<std::ffi::OsString>, std::ffi::OsString);
 #[cfg(all(test, unix))]
@@ -138,6 +145,39 @@ fn defer_inline_rendering(request: &mut Value) -> Result<(), ToolError> {
     add_writers(request, writers);
     Ok(())
 }
+
+/// Admit the local Cargo mount before preparing a review on a mount-managed host.
+fn admit_review_build(command: &mut Command, request: &Value) -> Result<(), ToolError> {
+    use pg_worker_core::cargo_build_target::{self, BUILD_MOUNTS};
+    if request["role"] == "review"
+        && std::env::var_os(BUILD_MOUNTS).is_some_and(|mounts| !mounts.is_empty())
+    {
+        let pin = cargo_build_target::resolve(None)
+            .map_err(|error| spawn_refused(&format!("review Cargo admission: {error}")))?;
+        if pin.mount.is_none() {
+            return Err(spawn_refused(
+                "review Cargo admission: no configured build mount",
+            ));
+        }
+        export_review_pin(command, &pin)?;
+    }
+    Ok(())
+}
+
+/// Hand the verified placement to the adapter's existing pinned-target protocol.
+fn export_review_pin(
+    command: &mut Command,
+    pin: &pg_worker_core::cargo_build_target::Placement,
+) -> Result<(), ToolError> {
+    use pg_worker_core::cargo_build_target::{BUILD_MOUNTS, PIN_ENV};
+    // The adapter receives an admission rather than discovery inputs. Its
+    // build-target --pin call revalidates the same mount before preparing Cargo.
+    command
+        .env_remove(BUILD_MOUNTS)
+        .env(PIN_ENV, serde_json::to_string(pin).map_err(|_| invalid())?);
+    Ok(())
+}
+#[cfg(not(unix))]
 fn drain(mut reader: impl Read, cap: usize) -> Vec<u8> {
     let mut kept = Vec::new();
     let mut buf = [0; 8192];
@@ -177,6 +217,11 @@ impl LaunchAdapter {
             defer_inline_rendering(&mut request)?;
         }
         let bytes = serde_json::to_vec(&request).map_err(|_| invalid())?;
+        if self.0.is_none() && bytes.len() > MAX_ADAPTER_BYTES {
+            return Err(crate::placement::parameter(
+                "launch adapter request exceeds the 16 MiB JSON limit",
+            ));
+        }
         let mut cmd = if let Some(program) = &self.0 {
             if !Path::new(program).is_absolute() {
                 return Err(internal("launch adapter could not start"));
@@ -189,6 +234,7 @@ impl LaunchAdapter {
                 .arg("launch-spec");
             cmd
         };
+        admit_review_build(&mut cmd, &request)?;
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -197,62 +243,26 @@ impl LaunchAdapter {
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
         }
-        let mut child = pg_worker_core::stall::spawn_retrying(&mut cmd)
+        let child = pg_worker_core::stall::spawn_retrying(&mut cmd)
             .map_err(|e| internal(&format!("launch adapter could not start: {e}")))?;
-        let mut stdin = child.stdin.take().unwrap();
-        std::thread::spawn(move || {
-            let _ = stdin.write_all(&bytes);
-        });
-        let stdout = child.stdout.take().unwrap();
-        let stderr = child.stderr.take().unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let out = tx.clone();
-        std::thread::spawn(move || {
-            let _ = out.send((true, drain(stdout, 16 * 1024 * 1024 + 1)));
-        });
-        std::thread::spawn(move || {
-            let _ = tx.send((false, drain(stderr, 8192)));
-        });
-        let start = Instant::now();
-        let status = loop {
-            if let Ok(Some(status)) = child.try_wait() {
-                break Some(status);
-            }
-            if start.elapsed() >= timeout {
-                #[cfg(unix)]
-                unsafe {
-                    libc::killpg(child.id() as i32, libc::SIGKILL);
-                }
-                #[cfg(windows)]
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        };
-        // Descendants must not keep the output pipes open after the adapter exits.
         #[cfg(unix)]
-        unsafe {
-            libc::killpg(child.id() as i32, libc::SIGKILL);
-        }
-        let deadline = Instant::now() + Duration::from_secs(1);
-        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-        for _ in 0..2 {
-            let (is_out, bytes) = rx
-                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .map_err(|_| internal("launch adapter timed out"))?;
-            if is_out {
-                stdout = bytes;
-            } else {
-                stderr = bytes;
-            }
-        }
-        let status = status.ok_or_else(|| internal("launch adapter timed out"))?;
+        let (status, stdout, stderr) = {
+            let output = io::capture(child, &bytes, timeout).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::TimedOut {
+                    internal("launch adapter timed out")
+                } else {
+                    internal(&format!("launch adapter I/O: {error}"))
+                }
+            })?;
+            (output.status, output.stdout, output.stderr)
+        };
+        #[cfg(not(unix))]
+        let (status, stdout, stderr) = collect_piped(child, bytes, timeout)?;
         let code = status
             .code()
             .ok_or_else(|| internal("launch adapter killed by a signal"))?;
         match code {
-            0 if stdout.len() <= 16 * 1024 * 1024 => parse(&stdout),
+            0 if stdout.len() <= MAX_ADAPTER_BYTES => parse(&stdout),
             0 => Err(invalid()),
             2 | 10 => {
                 let text = String::from_utf8_lossy(&stderr);
@@ -289,4 +299,53 @@ impl LaunchAdapter {
             }
         }
     }
+}
+
+/// Preserve the bounded pipe capture on platforms without Unix descriptors.
+#[cfg(not(unix))]
+fn collect_piped(
+    mut child: std::process::Child,
+    bytes: Vec<u8>,
+    timeout: Duration,
+) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), ToolError> {
+    let mut stdin = child.stdin.take().unwrap();
+    std::thread::spawn(move || {
+        let _ = stdin.write_all(&bytes);
+    });
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let out = tx.clone();
+    std::thread::spawn(move || {
+        let _ = out.send((true, drain(stdout, MAX_ADAPTER_BYTES + 1)));
+    });
+    std::thread::spawn(move || {
+        let _ = tx.send((false, drain(stderr, 8192)));
+    });
+    let start = Instant::now();
+    let status = loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            break Some(status);
+        }
+        if start.elapsed() >= timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    for _ in 0..2 {
+        let (is_out, bytes) = rx
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|_| internal("launch adapter timed out"))?;
+        if is_out {
+            stdout = bytes;
+        } else {
+            stderr = bytes;
+        }
+    }
+    let status = status.ok_or_else(|| internal("launch adapter timed out"))?;
+    Ok((status, stdout, stderr))
 }

@@ -1,6 +1,7 @@
 //! Require independently served verdicts for every pinned manifest scope.
 use super::{ReviewManifest, SeatVerdict};
 use crate::run::record::valid_run_id;
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -130,6 +131,22 @@ pub fn validate_review_join_with_families(
     let records = group["seats"]
         .as_array()
         .ok_or("split review witnesses missing")?;
+    let shared_prior = group
+        .get("reuse_manifest")
+        .filter(|value| !value.is_null())
+        .map(|value| {
+            let manifest = ReviewManifest::deserialize(value)
+                .map_err(|_| "split review prior manifest is malformed")?;
+            let digest = manifest.digest();
+            Ok::<_, &str>((manifest, digest))
+        })
+        .transpose()?;
+    let mut proofs = BTreeMap::new();
+    for proof in group["reused"].as_array().into_iter().flatten() {
+        if let Some(run) = proof["run_id"].as_str() {
+            proofs.entry(run).or_insert(proof);
+        }
+    }
     let mut votes = Vec::new();
     let mut passing_families = BTreeSet::new();
     for record in records {
@@ -176,14 +193,20 @@ pub fn validate_review_join_with_families(
             return Err("split review scope and witness heads differ".into());
         }
         if seen != head {
-            let proof = group["reused"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|proof| proof["run_id"] == vote.run)
+            let proof = proofs
+                .get(vote.run)
                 .ok_or("split review is missing its prior witness provenance")?;
-            let prior: ReviewManifest = serde_json::from_value(proof["manifest"].clone())
-                .map_err(|_| "split review prior manifest is malformed")?;
+            // Older receipts embedded the prior manifest independently for each witness.
+            let legacy;
+            let (prior, prior_digest) = if let Some(shared) = &shared_prior {
+                (&shared.0, shared.1.as_str())
+            } else {
+                let manifest = ReviewManifest::deserialize(&proof["manifest"])
+                    .map_err(|_| "split review prior manifest is malformed")?;
+                let digest = manifest.digest();
+                legacy = (manifest, digest);
+                (&legacy.0, legacy.1.as_str())
+            };
             let current_index = proof["index"]
                 .as_u64()
                 .and_then(|index| usize::try_from(index).ok())
@@ -195,10 +218,10 @@ pub fn validate_review_join_with_families(
                 .get(current_index)
                 .ok_or("missing destination part")?;
             if prior.head != seen
-                || prior.digest() != vote.manifest_digest
+                || prior_digest != vote.manifest_digest
                 || old.digest != vote.patch_digest
                 || verdict != SeatVerdict::Pass
-                || !reusable(&prior, old, &manifest, new)
+                || !reusable(prior, old, &manifest, new)
             {
                 return Err("split review reuse differs in patch, callers or criteria".into());
             }
@@ -301,10 +324,11 @@ pub fn compact_receipt(group: &Value) -> Value {
     serde_json::json!({
         "seat_group":group["seat_group"], "manifest":group["manifest"], "manifest_digest":group["manifest_digest"],
         "receipt_run_id":group["receipt_run_id"], "seats":seats, "reused":group["reused"],
+        "reuse_manifest":group["reuse_manifest"],
     })
 }
 
-/// Find a compatible review of a part without changing the old run or its scope.
+/// Find compatible witnesses. The caller carries the prior manifest once for the whole join.
 pub fn reusable_part_receipts(current: &ReviewManifest, prior: &Value) -> Vec<Value> {
     let Ok(previous) = serde_json::from_value::<ReviewManifest>(prior["manifest"].clone()) else {
         return Vec::new();
@@ -346,7 +370,7 @@ pub fn reusable_part_receipts(current: &ReviewManifest, prior: &Value) -> Vec<Va
         {
             reused.push(
                 serde_json::json!({"run_id":record["run_id"],"index":index+1,
-                "manifest":previous,"record":record}),
+                "record":record}),
             );
         }
     }

@@ -279,14 +279,18 @@ pub(crate) fn mcp_run_text(payload: Value, state: &Path, verbose: bool) -> Strin
     }
 }
 
-pub(crate) fn list_runs(state: &Path) -> Vec<Value> {
-    let mut paths: Vec<_> = std::fs::read_dir(state.join("runs"))
+/// Iterate durable run record paths without materializing the run inventory.
+pub(crate) fn run_record_paths(state: &Path) -> impl Iterator<Item = std::path::PathBuf> {
+    std::fs::read_dir(state.join("runs"))
         .into_iter()
         .flatten()
         .filter_map(Result::ok)
         .filter(|e| e.file_name().to_string_lossy().starts_with("run-"))
         .map(|e| e.path().join("record.json"))
-        .collect();
+}
+
+pub(crate) fn list_runs(state: &Path) -> Vec<Value> {
+    let mut paths: Vec<_> = run_record_paths(state).collect();
     paths.sort();
     let mut runs = Vec::new();
     for path in paths {

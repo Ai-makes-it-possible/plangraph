@@ -148,6 +148,9 @@ rust/pg-spawnd/src/review_part_*.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/native_writer_review_part_join.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/review_part_attempt.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/review_large_input_tests.rs -> docs/SPAWNER.md
+rust/pg-spawnd/src/launch_io.rs -> docs/SPAWNER.md
+rust/pg-spawnd/src/seat_occupancy.rs -> docs/SPAWNER.md
+rust/pg-spawnd/tests/review_part_memory.rs -> docs/SPAWNER.md
 rust/worker-core/src/run/review_silence.rs -> docs/SPAWNER.md
 rust/plangraph-cli/src/review_join.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/native_writer_policy.rs -> docs/placement-rules.md

@@ -11,10 +11,7 @@ use crate::{
 use pg_worker_core::{
     lockfile::try_lock,
     review_split::digest,
-    run::{
-        record::{new_job_id, new_run_id},
-        record_io::atomic_write_private,
-    },
+    run::record::{new_job_id, new_run_id},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -31,6 +28,9 @@ const LAUNCH_FAILURE_LIMIT: usize = 3;
 #[path = "review_part_attempt.rs"]
 mod attempt;
 use attempt::{inspect, needs_attempt};
+#[path = "review_part_state.rs"]
+mod state_file;
+use state_file::Saved;
 #[path = "review_part_launch.rs"]
 mod launch;
 use launch::start;
@@ -43,44 +43,6 @@ struct Attempt {
     failure: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     parameter_refused: bool,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Saved {
-    attempts: Vec<Vec<Attempt>>,
-}
-
-impl Saved {
-    fn load(path: &Path, total: usize) -> Result<Self, ToolError> {
-        match std::fs::read(path) {
-            Ok(bytes) => {
-                let saved: Self = serde_json::from_slice(&bytes)
-                    .map_err(|_| parameter("review part state is unreadable"))?;
-                if saved.attempts.len() != total
-                    || !saved
-                        .attempts
-                        .iter()
-                        .flatten()
-                        .all(|attempt| pg_worker_core::run::record::valid_run_id(&attempt.id))
-                {
-                    return Err(parameter("review part state differs from manifest"));
-                }
-                Ok(saved)
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self {
-                attempts: vec![vec![]; total],
-            }),
-            Err(_) => Err(parameter("review part state is unavailable")),
-        }
-    }
-
-    fn save(&self, path: &Path) -> Result<(), ToolError> {
-        atomic_write_private(
-            path,
-            &serde_json::to_vec(self).expect("review attempt state serializes"),
-        )
-        .map_err(|_| parameter("could not save review part attempts"))
-    }
 }
 
 /// Consecutive launch failures after one more launch: a start resets the count (`None`), a parameter
@@ -155,21 +117,24 @@ pub(crate) fn run(
     let mut inherited = args.contains_key(TOKEN_FIELD);
     let mut first_pass = true;
     let mut launch_failures = 0;
-    let mut records;
+    let mut records = Vec::new();
     let mut full_legs = BTreeSet::new();
     loop {
         full_legs.clear();
-        records = Vec::with_capacity(total);
         let mut complete = true;
         for index in 0..total {
             if let Some(record) = reused_at(index) {
-                records.push(record.clone());
+                if dry {
+                    records.push(record.clone());
+                }
                 continue;
             }
             let attempts = &mut saved.attempts[index];
             let (accepted, active, latest) = inspect(state, attempts);
             if let Some(record) = accepted {
-                records.push(record);
+                if dry {
+                    records.push(record);
+                }
                 continue;
             }
             if let Some(attempt) = attempts.last().filter(|_| dry) {
@@ -323,7 +288,12 @@ pub(crate) fn run(
     envelope["manifest"] = json!(manifest);
     envelope["manifest_digest"] = json!(manifest_digest);
     envelope["part_attempts"] = json!(saved.attempts);
-    envelope["reused"] = json!(reused);
+    envelope["reused"] = Value::Array(
+        reused
+            .into_iter()
+            .map(|proof| json!({"run_id":proof["run_id"],"index":proof["index"]}))
+            .collect(),
+    );
     // Only a consumer that joins every independently served family may accept this head.
     if !dry {
         envelope["passed"] = json!(false);

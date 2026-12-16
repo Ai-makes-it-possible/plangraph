@@ -308,8 +308,17 @@ It reads patch entries in one Git diff and keeps each rename with both paths.
 Dry runs plan the manifest locally from the requested commits and configured
 limits, without requiring a checkout of the reviewed head or preparing seats.
 Live dispatch uses the selected legs' limits. Each seat receives its assigned
-scope and the manifest digest. The group receipt holds the full manifest.
-The executor reserves free slots before preparing a launch. Pinned family slots
+scope and the manifest digest. Joined receipts store each seat once and share
+one prior manifest across reused witnesses. The validator also reads older
+receipts with a prior manifest embedded in each witness. Dispatch releases
+the patch plan before validating and writing the joined receipt.
+On a host with build mounts, the launch adapter takes an admitted Cargo
+placement from Rust. Launch preparation revalidates the pin before assigning
+the review's Cargo target. On Unix, adapter pipes close at the capture deadline
+even when a descendant still holds its pipe ends.
+
+The executor reserves free slots before preparing a launch, reading one run
+record at a time to count occupied seats. Pinned family slots
 without a configured leg limit run one split seat at a time. When slots are occupied, the
 executor can retry admission until its dispatch deadline, keeping already
 started seats and leaving undispatched scopes eligible for resumption.

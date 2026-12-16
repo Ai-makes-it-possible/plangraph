@@ -20,7 +20,7 @@ fn fixture() -> (TestDir, Value) {
     let spec = json!({"argv":["sh"],"cwd":dir,"env":{},"stdin":null});
     (TestDir(dir), spec)
 }
-fn script(dir: &std::path::Path, body: &str) -> LaunchAdapter {
+pub(super) fn script(dir: &std::path::Path, body: &str) -> LaunchAdapter {
     let path = dir.join("launch");
     pg_worker_core::executable_test_support::write_private_executable(
         &path,
