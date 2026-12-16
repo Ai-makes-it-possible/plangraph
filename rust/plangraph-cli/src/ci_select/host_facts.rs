@@ -17,16 +17,27 @@ static HANGS: LazyLock<Regex> = LazyLock::new(|| {
 
 /// Read one-minute load and available CPUs, using zero load where unavailable.
 pub(super) fn load() -> (f64, usize) {
-    let mut load = 0.0;
     #[cfg(unix)]
-    // getloadavg writes one f64 into the supplied valid buffer.
-    unsafe {
-        libc::getloadavg(&mut load, 1);
+    {
+        let mut load = 0.0;
+        // getloadavg writes at most one value to the valid buffer; sysconf reads the host CPU count.
+        let online = unsafe {
+            libc::getloadavg(&mut load, 1);
+            libc::sysconf(libc::_SC_NPROCESSORS_ONLN)
+        };
+        let cores = usize::try_from(online)
+            .ok()
+            .filter(|count| *count != 0)
+            .unwrap_or(2);
+        (load, cores)
     }
-    (
-        load,
-        std::thread::available_parallelism().map_or(2, usize::from),
-    )
+    #[cfg(not(unix))]
+    {
+        (
+            0.0,
+            std::thread::available_parallelism().map_or(2, usize::from),
+        )
+    }
 }
 
 /// Inventory crate manifests for the test-binary deadline without visiting build output.
@@ -119,8 +130,7 @@ pub(super) fn busy(load: f64, cores: f64) -> Value {
 
 /// Compute the load-adjusted bound for a selected binary count.
 pub(super) fn rust_bound(binaries: f64, load: f64, cores: f64, floor: f64, ceiling: f64) -> f64 {
-    let cores = cores.max(1.0);
-    let factor = 1.0 + load.clamp(0.0, cores) / cores;
+    let factor = 1.0 + load.max(0.0).min(cores) / cores.max(1.0);
     (floor.max(binaries * 15.0) * factor).min(ceiling)
 }
 
@@ -159,6 +169,7 @@ mod tests {
             assert_eq!(!busy(load, cores).is_null(), expected, "{load}/{cores}");
         }
         assert_eq!(rust_bound(40.0, 0.0, 32.0, 600.0, 3600.0), 600.0);
+        assert_eq!(rust_bound(40.0, 27.0, 0.0, 600.0, 3600.0), 600.0);
         assert!(rust_bound(40.0, 27.0, 32.0, 600.0, 3600.0) > 655.0);
         assert_eq!(rust_bound(400.0, 50.0, 32.0, 600.0, 3600.0), 3600.0);
         assert_eq!(

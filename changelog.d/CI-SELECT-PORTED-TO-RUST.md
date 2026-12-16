@@ -2,3 +2,4 @@
 - Run hosted suite selection and full-run evidence through the Rust CLI, with the gate and reuse verdict pinned to the comparison base.
 - Move part-entry planning, readiness, cost and Cargo timeout policy to the Rust CI command used by local and worker callers.
 - Require Windows legs only for transitional runs still judged by the historical Python base gate. Linux results alone can prove the full Rust CI matrix.
+- Preserve the Cargo test deadline when CPU count is unavailable and use the online host CPU count on Unix.
