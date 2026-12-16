@@ -500,6 +500,8 @@ documentation area satisfies the reference-document requirement.
 
 Fast checks select affected Python files, named Rust integration targets, and unit
 tests. A retry of a specific pytest node needs a passing result for that node.
+Ordinary targeted pytest steps use pytest's exit status. The retry explicitly
+requests a short passed-test report so it can verify the selected node.
 Unit support is matched by include path. Shared configuration can request
 broader coverage, which the selector defers to `plangraph fast-checks --train` on a
 checked-out `batch/*`, `train/*` or `land/train-*` branch.

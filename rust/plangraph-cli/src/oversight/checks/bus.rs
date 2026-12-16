@@ -186,9 +186,10 @@ pub(super) fn spool(
         let Some(bytes) = probe.read_file(&file)? else {
             continue;
         };
-        let row: Value =
-            serde_json::from_slice(&bytes).map_err(|_| "invalid fleet-message spool payload")?;
-        let at = row["created"].as_i64().unwrap_or(meta.modified);
+        let at = serde_json::from_slice::<Value>(&bytes)
+            .ok()
+            .and_then(|row| row["created"].as_i64())
+            .unwrap_or(meta.modified);
         let age = now.saturating_sub(at);
         if age > limit {
             old += 1;

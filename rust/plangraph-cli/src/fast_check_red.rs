@@ -71,12 +71,16 @@ pub(super) fn pytest(command: &mut Command, failures: &mut Vec<String>) -> io::R
     {
         command.env("RUSTUP_TOOLCHAIN", channel);
     }
-    let selected = command
-        .get_args()
-        .last()
-        .and_then(|arg| arg.to_str())
-        .filter(|node| super::replay::valid_node(node))
-        .map(str::to_owned);
+    let mut args = command.get_args();
+    let selected = args
+        .any(|arg| arg == super::retry::PYTEST_REPLAY_REPORT)
+        .then(|| {
+            args.last()
+                .and_then(|arg| arg.to_str())
+                .filter(|node| super::replay::valid_node(node))
+                .map(str::to_owned)
+        })
+        .flatten();
     let mut child = pg_worker_core::stall::spawn_retrying(command.stdout(Stdio::piped()))?;
     let mut stdout = BufReader::new(child.stdout.take().expect("piped pytest stdout"));
     let mut line = Vec::new();
@@ -172,12 +176,27 @@ mod tests {
                 "pytest",
                 report,
                 code,
+                super::super::retry::PYTEST_REPLAY_REPORT,
                 "--",
                 node,
             ]);
             let status = pytest(&mut command, &mut Vec::new()).unwrap();
             assert_eq!(status.success(), expected, "{report}");
         }
+    }
+
+    /// An ordinary targeted invocation uses pytest's exit status without a passed report.
+    #[test]
+    fn ordinary_named_pytest_can_pass_without_a_passed_summary() {
+        let mut command = Command::new("sh");
+        command.args([
+            "-c",
+            "printf '1 passed, 1 skipped\\n'",
+            "pytest",
+            "--",
+            "t.py::b",
+        ]);
+        assert!(pytest(&mut command, &mut Vec::new()).unwrap().success());
     }
 
     /// A timed-out node is recorded under its own prefix, which the replay never accepts.

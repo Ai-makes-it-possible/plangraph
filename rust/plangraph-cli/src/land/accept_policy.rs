@@ -190,12 +190,7 @@ impl Rule {
 
     /// Resolve the launcher's family spellings through the same table as the GO verifier.
     fn matches_family(&self, record: &Value) -> bool {
-        let Some(reviewer) = record["served_family"]
-            .as_str()
-            .filter(|name| !matches!(*name, "" | "unknown" | "unwitnessed" | "unsure"))
-            .or_else(|| record["chosen_leg"]["family"].as_str())
-            .filter(|name| !name.trim().is_empty())
-        else {
+        let Some(reviewer) = reviewer_family(record) else {
             return false;
         };
         let writers: Vec<_> = record["given_writer_families"]
@@ -232,11 +227,42 @@ impl Rule {
     }
 }
 
+/// Resolve legacy records with no witness field while preserving explicit non-witnesses.
+fn reviewer_family(record: &Value) -> Option<&str> {
+    let witness = record
+        .get("served_family")
+        .unwrap_or(&record["chosen_leg"]["family"]);
+    let family = witness.as_str()?.trim();
+    (!family.is_empty()
+        && !["unknown", "unwitnessed", "unsure"]
+            .iter()
+            .any(|name| family.eq_ignore_ascii_case(name)))
+    .then_some(family)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
+    /// Explicitly unwitnessed runs cannot use the route's declared family for admission.
+    #[test]
+    fn single_seat_family_respects_unwitnessed_records() {
+        for witness in [
+            json!("unknown"),
+            json!("UNSURE"),
+            json!("unwitnessed"),
+            json!(null),
+            json!(""),
+        ] {
+            let record = json!({"served_family":witness,"chosen_leg":{"family":"fixture"}});
+            assert_eq!(reviewer_family(&record), None);
+        }
+        assert_eq!(
+            reviewer_family(&json!({"chosen_leg":{"family":"legacy"}})),
+            Some("legacy")
+        );
+    }
     /// Policy changes apply to the same receipt without a new landing binary.
     #[test]
     fn single_seat_configuration_changes_eligibility() {

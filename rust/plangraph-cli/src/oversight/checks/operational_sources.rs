@@ -12,10 +12,7 @@ use std::path::{Path, PathBuf};
 
 /// Identify the forge from the configured checkout, independently of the unit's working directory.
 pub(super) fn forge(ctx: &Context<'_>) -> Result<(Gh, PathBuf), String> {
-    let repo = ctx
-        .probe
-        .setting("PG_REPO")
-        .map_or_else(|| ctx.home.join("code/plangraph"), PathBuf::from);
+    let repo = repo_check::checkout(ctx);
     let configured = ctx
         .probe
         .setting("PLANGRAPH_THROUGHPUT_REPO")
@@ -131,7 +128,9 @@ pub(super) fn main_attempts(
 }
 
 /// Native supervisor records are authoritative for turn counts and review queue timestamps.
-pub(in crate::oversight) fn runs(ctx: &Context<'_>) -> Result<Vec<Value>, String> {
+pub(in crate::oversight) fn runs(
+    ctx: &Context<'_>,
+) -> Result<(Vec<Value>, Option<String>), String> {
     let state = ctx
         .env
         .get("PLANGRAPH_SPAWN_STATE")
@@ -140,8 +139,16 @@ pub(in crate::oversight) fn runs(ctx: &Context<'_>) -> Result<Vec<Value>, String
         .map(PathBuf::from)
         .unwrap_or_else(|| crate::host_sync::release::state_path(ctx.home));
     let mut rows = Vec::new();
+    let mut invalid = 0;
     for dir in entries(&state.join("runs"), true)? {
-        rows.extend(read_json::<Value>(&dir.join("record.json"))?);
+        match read_json::<Value>(&dir.join("record.json")) {
+            Ok(Some(row)) if row.is_object() => rows.push(row),
+            Ok(None) => (),
+            _ => invalid += 1,
+        }
     }
-    Ok(rows)
+    Ok((
+        rows,
+        (invalid > 0).then(|| format!("{invalid} native run records are unreadable")),
+    ))
 }

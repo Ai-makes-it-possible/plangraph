@@ -96,6 +96,14 @@ fi
 exec /usr/bin/git "$@"
 "#,
     );
+    git(&["reset", "--keep", base]);
+    let activation_stamp = home.join(".config/plangraph/hosts.json");
+    let valid = fs::read(&activation_stamp).unwrap();
+    fs::write(&activation_stamp, "{").unwrap();
+    let failed = run_mode("--refresh-main", &[]);
+    assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+    assert_eq!(git(&["rev-parse", "HEAD"]), base);
+    fs::write(&activation_stamp, valid).unwrap();
     let output = run_mode("--refresh-main", &[]);
     assert!(output.status.success(), "{output:?}");
     assert_eq!(git(&["rev-parse", "HEAD"]), tip);

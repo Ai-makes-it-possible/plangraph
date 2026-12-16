@@ -3,6 +3,35 @@ use super::*;
 use crate::land::build_tests::{g, Fx};
 use serde_json::{json, Value};
 
+/// Both supported hook forms forward the frozen train branch to the prior-CI gate.
+#[test]
+fn beta_hook_uses_candidate_branch_for_prior_ci() {
+    let main = "a".repeat(40);
+    let candidate = "b".repeat(40);
+    let previous_beta = "c".repeat(40);
+    let args = ["refs/heads/beta", &previous_beta, &main, &candidate].map(str::to_owned);
+    for args in [args.to_vec(), {
+        let mut legacy = args.to_vec();
+        legacy.splice(2..2, ["python".into(), "gate.py".into()]);
+        legacy
+    }] {
+        let output = gate_with(
+            &args,
+            |head, base| {
+                assert_eq!(head, candidate);
+                assert_eq!(base, main);
+                Ok(Some("land/train-fixture".into()))
+            },
+            |branch, head| {
+                assert_eq!(branch, "land/train-fixture");
+                assert_eq!(head, candidate);
+                Ok(())
+            },
+        );
+        assert_eq!(output, 0);
+    }
+}
+
 struct ForgeFixture {
     admission: Admission,
     tree: String,

@@ -141,7 +141,9 @@ performance columns. Performance V3 means take precedence over older medians.
 
 `rust/plangraph-cli/benchmark_legs.toml` names one cell per route leg model, harness
 and effort; its source slug is the model id's last segment (lowercase, dots as
-dashes, effort appended) unless an alias `slug` is given. Each matched cell
+dashes, effort appended) unless an alias `slug` is given. Give efforts separate
+cells when their source aliases differ, as with default and xhigh Muse Spark.
+Each matched cell
 with a score becomes a `catalog_benchmark_measurements` row with origin `aa-index`. The
 score uses the intelligence index, the task cost uses the published
 Intelligence Index cost per task, and `source_record` includes price and output

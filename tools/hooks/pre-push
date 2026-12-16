@@ -279,7 +279,7 @@ def commit_gate(head, remote_ref="", remote_sha="", *, open_prs=True):
     sys.stderr.write(result.stdout + result.stderr)
     if result.returncode or not open_prs:
         return result.returncode
-    subprocess.run(["plangraph", "pre-push-open-pr", remote_ref, remote_sha, PYTHON, command[1], base, head], check=True)
+    return subprocess.run([shutil.which("plangraph") or sys.exit("pre-push: plangraph is required for open PR checks: push refused"), "pre-push-open-pr", remote_ref, remote_sha, base, head], timeout=120).returncode
 
 
 def changelog_docs_warn(base, head):

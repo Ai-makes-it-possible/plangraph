@@ -5,11 +5,21 @@ use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
+pub(super) const PYTEST_REPLAY_REPORT: &str = "-rfEp";
+
 /// Request a short named pass report, along with the failure and error summaries.
 fn named_pytest(node: &str) -> Vec<String> {
-    ["-m", "pytest", "-q", "--color=no", "-rfEp", "--", node]
-        .map(String::from)
-        .to_vec()
+    [
+        "-m",
+        "pytest",
+        "-q",
+        "--color=no",
+        PYTEST_REPLAY_REPORT,
+        "--",
+        node,
+    ]
+    .map(String::from)
+    .to_vec()
 }
 
 /// Turn the previous attempt's named failures into exact test steps for this checkout.

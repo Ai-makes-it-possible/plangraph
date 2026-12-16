@@ -228,12 +228,39 @@ fn train_base(repo: &Path, tip: &str) -> Result<String, String> {
 
 /// Validate the first-parent push and prove new workflow jobs on their original source heads.
 pub(super) fn check_push(repo: &Path, tip: &str, manifest: &Path) -> Result<Vec<String>, String> {
-    let branch = manifest
-        .file_name()
-        .and_then(|name| name.to_str())
-        .and_then(|name| name.strip_suffix(".heads"))
-        .map(|name| format!("land/{name}"))
-        .filter(|branch| super::push::is_train_branch(branch));
+    let invalid =
+        "train push heads file must name its land/train-* branch in the shared Git directory";
+    let directory = super::push::manifest_dir(repo)?
+        .canonicalize()
+        .map_err(|_| invalid)?;
+    let manifest = manifest.canonicalize().map_err(|err| err.to_string())?;
+    let relative = manifest.strip_prefix(directory).map_err(|_| invalid)?;
+    let relative = relative
+        .to_str()
+        .ok_or(invalid)?
+        .replace(std::path::MAIN_SEPARATOR, "/");
+    let branch = relative
+        .strip_suffix(".heads")
+        .filter(|branch| super::push::is_train_branch(branch))
+        .ok_or(invalid)?;
+    if git::out(
+        repo,
+        &["rev-parse", "--verify", &format!("refs/heads/{branch}")],
+    )? != tip
+    {
+        return Err("train push heads file does not bind the exact local branch and head".into());
+    }
+    let proofs = check_push_chain(repo, tip, &manifest)?;
+    super::prior_ci::require(repo, branch, tip)?;
+    Ok(proofs)
+}
+
+/// Check the train's ordered heads and required new workflow-job proofs.
+pub(super) fn check_push_chain(
+    repo: &Path,
+    tip: &str,
+    manifest: &Path,
+) -> Result<Vec<String>, String> {
     let manifest = std::fs::read_to_string(manifest)
         .map_err(|err| format!("train manifest unavailable: {err}"))?;
     let heads: Vec<&str> = manifest
@@ -252,11 +279,7 @@ pub(super) fn check_push(repo: &Path, tip: &str, manifest: &Path) -> Result<Vec<
         Some(heads) => heads.iter().map(String::as_str).collect(),
         None => heads,
     };
-    let proofs = super::new_ci_jobs::check(repo, &workflow_base, tip, &sources)?;
-    if let Some(branch) = branch {
-        super::prior_ci::require(repo, &branch, tip)?;
-    }
-    Ok(proofs)
+    super::new_ci_jobs::check(repo, &workflow_base, tip, &sources)
 }
 
 #[cfg(test)]
@@ -282,7 +305,15 @@ fn train_push_accepts_a_clean_remerge_of_main_after_another_train_lands() {
     let tip = g(repo, &["rev-parse", "HEAD"]);
     let order = repo.join(".git/test-train-order");
     std::fs::write(&order, &head).unwrap();
-    check_push(repo, &tip, &order).unwrap();
+    check_push_chain(repo, &tip, &order).unwrap();
+    assert!(check_push(repo, &tip, &order)
+        .unwrap_err()
+        .contains("must name"));
+    let branch = "land/train-fixture";
+    super::push::write_manifest(repo, branch, &manifest).unwrap();
+    g(repo, &["update-ref", "refs/heads/land/train-fixture", &tip]);
+    let canonical = super::push::manifest_path(repo, branch).unwrap();
+    check_push(repo, &tip, &canonical).unwrap();
 
     let selection = [part(1, &head, None)];
     let next = super::train::Manifest {
@@ -304,5 +335,5 @@ fn train_push_accepts_a_clean_remerge_of_main_after_another_train_lands() {
     let error = super::build::verify_manifest_with(repo, &dirty, &selection, &[], &[]).unwrap_err();
     assert!(error.contains("extra or missing edit"), "{error}");
     g(repo, &["update-ref", "refs/remotes/origin/main", &base]);
-    assert!(check_push(repo, &tip, &order).is_err());
+    assert!(check_push_chain(repo, &tip, &order).is_err());
 }

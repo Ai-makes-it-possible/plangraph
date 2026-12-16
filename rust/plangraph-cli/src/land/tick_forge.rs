@@ -137,7 +137,10 @@ impl LandingForge for Forge {
             return Ok(false);
         }
         if row["state"] == "closed" {
-            return Ok(true);
+            return Ok(row["merged"] == false
+                && row["body"]
+                    .as_str()
+                    .is_some_and(|body| tick_recovery::retired_by_recovery(body, pull, recovery)));
         }
         Ok(
             tick_recovery::latest(&mut self.gh, pull)?.is_some_and(|run| {

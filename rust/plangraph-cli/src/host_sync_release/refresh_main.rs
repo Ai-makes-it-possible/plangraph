@@ -1,5 +1,8 @@
-use super::{claude_hooks, git, install, readback, Env};
-use std::{ffi::OsString, io, path::Path};
+use super::{
+    binary_dir, claude_hooks, git, install_with, plan, readback, rollout::restore::Snapshot,
+    state_path, Env,
+};
+use std::{ffi::OsString, fs, io, path::Path};
 
 const MAIN: &str = "refs/remotes/origin/main";
 const REFSPEC: &str = "refs/heads/main:refs/remotes/origin/main";
@@ -67,25 +70,70 @@ pub(super) fn fetch_main_with(git: impl Fn(&[&str]) -> io::Result<String>) -> io
     unreachable!("every last fetch attempt returns its result")
 }
 
-/// Install candidate hooks, fast-forward the checkout, and verify the complete release.
+/// Activate an exact landed release or restore the checkout and installed files after failure.
 fn refresh(repo: &Path, home: &Path, keeper: bool) -> io::Result<(String, String)> {
     if git(repo, &["symbolic-ref", "--quiet", "HEAD"])? != "refs/heads/main" {
         return Err(io::Error::other("host checkout must be on main"));
     }
+    let state = state_path(home);
+    fs::create_dir_all(&state)?;
+    let _lock = crate::atomic::try_lock(&state.join("host-rollout"))?;
+    let pending = state.join("rollout-restore.json");
+    if let Some(prior) = Snapshot::load(&pending).map_err(io::Error::other)? {
+        prior
+            .restore_release(repo, home)
+            .and_then(|()| prior.finish())
+            .map_err(io::Error::other)?;
+    }
     let expected = fetch_main(repo)?;
-    git(repo, &["merge-base", "--is-ancestor", "HEAD", &expected])?;
-    claude_hooks::install(repo, &expected, home, |_| Ok(()))?;
-    git(repo, &["merge", "--ff-only", &expected])?;
+    let base = git(repo, &["rev-parse", "HEAD"])?;
+    git(repo, &["merge-base", "--is-ancestor", &base, &expected])?;
+    let mut snapshot = Snapshot::start_release(&pending, repo, home, keeper, &base, &expected, &[])
+        .map_err(io::Error::other)?;
+    match activate(repo, home, keeper, &expected, &mut snapshot) {
+        Ok(tree) => {
+            snapshot.finish().map_err(io::Error::other)?;
+            Ok((expected, tree))
+        }
+        Err(failure) => {
+            snapshot
+                .restore_release(repo, home)
+                .and_then(|()| snapshot.finish())
+                .map_err(|restore| {
+                    io::Error::other(format!("{failure}; refresh rollback: {restore}"))
+                })?;
+            Err(failure)
+        }
+    }
+}
+
+/// Capture each destination before the corresponding stage can publish its artifacts.
+fn activate(
+    repo: &Path,
+    home: &Path,
+    keeper: bool,
+    expected: &str,
+    snapshot: &mut Snapshot,
+) -> io::Result<String> {
+    claude_hooks::install(repo, expected, home, |paths| {
+        snapshot.capture_paths(paths).map_err(io::Error::other)
+    })?;
+    git(repo, &["merge", "--ff-only", expected])?;
     if git(repo, &["rev-parse", "HEAD"])? != expected {
         return Err(io::Error::other("checkout main differs from origin/main"));
     }
-    install(repo, home, keeper)?;
-    let receipt = readback(repo, &expected, home, keeper)?;
-    verify_current(repo, &expected)?;
+    install_with(repo, home, keeper, plan::plan, |names| {
+        snapshot
+            .capture_binaries(&binary_dir(home), &names)
+            .map_err(io::Error::other)
+    })?;
+    super::super::host_profile::observe_local_release(repo, home)?;
+    let receipt = readback(repo, expected, home, keeper)?;
+    verify_current(repo, expected)?;
     let tree = receipt["rust_tree"]
         .as_str()
         .ok_or_else(|| io::Error::other("installed release readback is missing its Rust tree"))?;
-    Ok((expected, tree.to_owned()))
+    Ok(tree.to_owned())
 }
 
 /// Run a manual refresh and print one verified checkout/release line.

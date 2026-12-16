@@ -1,5 +1,19 @@
 use std::collections::BTreeSet;
 
+/// The default and xhigh cells select distinct score and cost rows.
+#[test]
+fn muse_spark_cells_match_their_benchmark_efforts() {
+    let config = repo().join("rust/plangraph-cli/benchmark_legs.toml");
+    let cells = fetch(&["--config", config.to_str().unwrap(), "--cells"]);
+    assert!(cells.status.success(), "{cells:?}");
+    let cells: Vec<Value> = serde_json::from_slice(&cells.stdout).unwrap();
+    let slug = |effort| cells.iter().find(|cell| {
+        cell["model"] == "opencode-go/muse-spark-1.3-contributor" && cell["effort"] == effort
+    }).unwrap()["slug"].as_str().unwrap();
+    assert_eq!(slug(""), "muse-spark-1-3-contributor");
+    assert_eq!(slug("xhigh"), "muse-spark-1-3-xhigh");
+}
+
 /// A catalog with the schema the route reads, without any seeded rows.
 fn empty_catalog(dir: &Path) -> PathBuf {
     let path = dir.join("catalog.db");

@@ -349,11 +349,13 @@ when it contains the merged parent. A malformed snapshot refuses the push.
 `--snapshot BASE HEAD OPEN_HEADS FOLDED_HEADS CWD` exercises the same Rust
 ancestry policy with files instead of querying GitHub. An empty folded-heads
 or working-directory argument uses no folded parts or the current directory.
+The commit gate includes snapshot refusals in the same report as trailer violations.
 
 The exact targets `refs/heads/beta` and `refs/heads/beta-2` require the
 [land driver's candidate admission](landing-train.md#beta-push-admission).
 A first push of a manifest-backed `land/train-*` candidate uses the existing
-manifest check to stage the candidate for CI.
+manifest check to stage the candidate for CI. The heads file must belong to the
+train's shared Git directory and bind the local branch at the pushed head.
 
 Open PR and beta updates with a failed Tests attempt require the same head's
 [replay receipt](landing-train.md#replay-earlier-ci-failures). The refusal names

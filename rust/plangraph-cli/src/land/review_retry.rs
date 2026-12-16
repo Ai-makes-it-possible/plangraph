@@ -150,28 +150,39 @@ pub(super) fn run(
                 return Err("review queue: the head no longer needs this review".into());
             }
             let base = git::out(&repo, &["merge-base", "refs/remotes/origin/main", &head])?;
-            Ok(ReviewArgs {
-                repo,
-                head: head.clone(),
-                base,
-                item: None,
-                items: Vec::new(),
-                excluded_families: Vec::new(),
-                focus: None,
-                approval: None,
-                state: Some(home.join(".local/state/plangraph")),
-                wait_s: 0,
-                no_fetch: false,
-                dry_run: false,
-                seats: true,
-                writer_checkout: false,
-            })
+            Ok(review_args(home, repo, &head, base, accept_dir))
         },
-        |args| review::execute(&args),
+        |args| review::execute_counted(&args),
     )?;
     Ok(vec![
         serde_json::json!({"head":head, "review_queue":state}).to_string()
     ])
+}
+
+/// Count the fresh review in the same answer directory that observed the missing review.
+fn review_args(
+    home: &Path,
+    repo: PathBuf,
+    head: &str,
+    base: String,
+    accept_dir: &Path,
+) -> ReviewArgs {
+    ReviewArgs {
+        repo,
+        head: head.to_owned(),
+        base,
+        item: None,
+        items: Vec::new(),
+        excluded_families: Vec::new(),
+        focus: None,
+        approval: Some(accept_dir.join(format!("approval-{head}.txt"))),
+        state: Some(home.join(".local/state/plangraph")),
+        wait_s: review::DEFAULT_WAIT_SECONDS,
+        no_fetch: false,
+        dry_run: false,
+        seats: true,
+        writer_checkout: false,
+    }
 }
 
 #[cfg(test)]

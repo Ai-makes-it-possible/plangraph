@@ -104,7 +104,10 @@ fn a_profile_sets_url_token_file_pythonpath_and_timeout() {
 #[test]
 fn role_scoped_definition_preview_uses_the_native_client() {
     let (dir, cfg) = world(true);
-    fs::remove_dir_all(dir.path().join("checkout")).unwrap();
+    assert!(dir
+        .path()
+        .join("checkout/src/plangraph/keeper/cli.py")
+        .is_file());
     let inv = plan(
         dir.path(),
         &cfg,

@@ -335,7 +335,13 @@ fn rebuild(
     let reference = format!("refs/heads/{}", b.branch);
     if git::require_absent_ref(repo, &reference).is_ok() {
         if sources.is_empty() {
-            cli::build_scheduled_train(&b, &main.state, &main.tip, sources)?;
+            if let Some(blocked) = cli::build_scheduled_train(&b, &main.state, &main.tip, sources)?
+            {
+                return Err(format!(
+                    "drive: complete selection blocked by {:?}",
+                    blocked.left_out
+                ));
+            }
         } else {
             cli::build_combined_train(&b, &main.state, &main.tip, sources)?;
         }

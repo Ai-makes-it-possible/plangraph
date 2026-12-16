@@ -2,6 +2,43 @@ use std::path::PathBuf;
 
 const USAGE: &str = "usage: plangraph apply-batch-dry-run BATCH.yaml --token-file PATH [--checkout PATH] [--from N] [--per-op] [--allow-stale] [--preview] [--url URL]";
 
+const FLAGS: &[&str] = &[
+    "--token-file",
+    "--checkout",
+    "--from",
+    "--per-op",
+    "--dry-run",
+    "--preview",
+    "--allow-stale",
+    "--allow-no-whoami",
+    "--url",
+    "--timeout",
+    "--queue-line",
+    "--queue-file",
+];
+
+/// Preserve argparse's unique option abbreviations for compatibility invocations.
+fn flag_name(arg: &str) -> &str {
+    if !arg.starts_with("--") || FLAGS.contains(&arg) {
+        return arg;
+    }
+    let mut matches = FLAGS.iter().copied().filter(|flag| flag.starts_with(arg));
+    match (matches.next(), matches.next()) {
+        (Some(one), None) => one,
+        _ => arg,
+    }
+}
+
+/// A caller consuming queue diagnostics expects an actionable line on stdout.
+pub(super) fn queue_attempt(args: &[String]) -> bool {
+    args.iter().any(|arg| {
+        matches!(
+            flag_name(arg.split('=').next().unwrap_or_default()),
+            "--queue-file" | "--queue-line"
+        )
+    })
+}
+
 pub(super) struct Options {
     pub batch_file: PathBuf,
     pub token_file: PathBuf,
@@ -40,7 +77,7 @@ impl Options {
                     Ok(inline)
                 }
             };
-            match flag {
+            match flag_name(flag) {
                 "--token-file" => token_file = Some(PathBuf::from(value()?)),
                 "--checkout" => checkout = Some(PathBuf::from(value()?)),
                 "--from" => from = value()?.parse().map_err(|_| "--from must be an integer")?,

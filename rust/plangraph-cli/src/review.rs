@@ -47,9 +47,11 @@ pub struct ReviewArgs {
     pub writer_checkout: bool,
 }
 
+pub(crate) const DEFAULT_WAIT_SECONDS: u64 = 2700;
+
 impl ReviewArgs {
     /// Advisory seats report a verdict without issuing a landing approval.
-    pub(super) fn advisory(&self) -> bool {
+    pub(crate) fn advisory(&self) -> bool {
         self.seats && self.items.is_empty() && self.approval.is_none()
     }
 }
@@ -93,7 +95,7 @@ pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
     let mut focus: Option<PathBuf> = None;
     let mut approval: Option<PathBuf> = None;
     let mut state: Option<PathBuf> = None;
-    let mut wait_s: u64 = 2700;
+    let mut wait_s = DEFAULT_WAIT_SECONDS;
     let mut no_fetch = false;
     let mut dry_run = false;
     let mut seats = false;
@@ -153,13 +155,13 @@ pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
         writer_run_range(&state, id)?
     } else {
         let head = head.ok_or_else(|| format!("--head is required\n{}", usage()))?;
-        let base = base.unwrap_or_else(|| {
-            if seats && items.is_empty() && approval.is_none() {
-                format!("{head}^")
-            } else {
-                "origin/main".into()
+        let base = match base {
+            Some(base) => base,
+            None if seats && items.is_empty() && approval.is_none() => {
+                crate::review_git::advisory_base(repo.as_deref().unwrap_or(Path::new(".")), &head)?
             }
-        });
+            None => "origin/main".into(),
+        };
         (repo.unwrap_or_else(|| PathBuf::from(".")), base, head)
     };
     Ok(Some(ReviewArgs {
@@ -391,7 +393,7 @@ fn load_authoritative_record(rec: Value, state_dir: Option<&Path>) -> (Value, Op
 /// Spawn a review slot or its one pinned replacement.
 #[allow(clippy::too_many_arguments)]
 fn spawn_one_seat(
-    repo_root: &Path,
+    range: &ResolvedRange,
     state_dir: Option<&Path>,
     work_dir: &Path,
     slot: usize,
@@ -413,11 +415,11 @@ fn spawn_one_seat(
     .map_err(|e| format!("write {}: {e}", card_path.display()))?;
     fs::write(&prompt_path, prompt).map_err(|e| format!("write {}: {e}", prompt_path.display()))?;
 
-    let mut cmd = spawner_command(repo_root);
+    let mut cmd = spawner_command(&range.source_root);
     if let Some(st) = state_dir {
         cmd.arg("--state").arg(st);
     }
-    cmd.current_dir(repo_root);
+    cmd.current_dir(&range.source_root);
     cmd.args(["spawn", "--card", &format!("@{}", card_path.display())]);
     cmd.args(["--role", "review"]);
     for fam in families {
@@ -426,7 +428,7 @@ fn spawn_one_seat(
     cmd.args(["--prompt-file", &prompt_path.display().to_string()]);
     // A workspace review names no cwd: an explicit checkout would pin the seat to this host.
     if card["review_workspace"] != true {
-        cmd.args(["--cwd", &repo_root.display().to_string()]);
+        cmd.args(["--cwd", &range.repo_root.display().to_string()]);
     }
     cmd.args(["--wait", &args.wait_s.to_string()]);
     if args.dry_run {
@@ -510,45 +512,7 @@ mod seat_family_tests {
     }
 }
 
-pub fn format_approval(
-    base_sha: &str,
-    head_sha: &str,
-    item: Option<&str>,
-    families: &[String],
-    outcomes: &[SeatOutcome],
-) -> String {
-    let mut lines = vec![
-        format!("ITEM: {}", item.unwrap_or("none")),
-        format!("BASE: {base_sha}"),
-        format!("WRITER_FAMILIES: {}", families.join(",")),
-    ];
-    for s in outcomes {
-        let v_str = s.verdict.map(SeatVerdict::as_str).unwrap_or("MISSING");
-        let reviewer = s
-            .reviewer
-            .as_deref()
-            .map_or_else(String::new, |name| format!(" reviewer={name}"));
-        lines.push(format!(
-            "SEAT {}/{} run={} status={} exit={} leg={} family={} verdict={} test_gaming={} harness={} files_read={:?} paths={}{reviewer}",
-            s.index,
-            s.total,
-            s.run_id,
-            s.status,
-            s.exit_code,
-            s.leg,
-            s.family,
-            v_str,
-            s.test_gaming.as_str(),
-            s.harness,
-            s.files_read.as_deref().unwrap_or("none"),
-            s.paths_summary
-        ));
-    }
-    lines.push(format!("HEAD: {head_sha}"));
-    lines.push("VERDICT: PASS".to_owned());
-    lines.push(String::new());
-    lines.join("\n")
-}
+pub use crate::review_join::format_approval;
 
 /// Extend the inferred writer-family exclusions without changing approval attribution.
 fn family_exclusions(writers: &[String], additional: &[String]) -> Vec<String> {
@@ -591,7 +555,7 @@ fn review_group(
     )
     .map_err(|e| format!("write route card: {e}"))?;
 
-    let route_json = run_route(&resolved.repo_root, state_dir, &route_card_path, families)?;
+    let route_json = run_route(&resolved.source_root, state_dir, &route_card_path, families)?;
     let first_leg = route_json
         .get("first_leg")
         .filter(|v| !v.is_null())
@@ -651,7 +615,6 @@ fn review_group(
             if !mandatory_inline && !resolved.local_seats {
                 place_on_worker_host(&mut card);
             }
-            let repo_root = &resolved.repo_root;
             let state_ref = state_dir;
             let work_dir = work;
             let fams = families;
@@ -659,7 +622,7 @@ fn review_group(
             handles.push(scope.spawn(move || {
                 let spawn = |card: &Value, alternate: Option<&str>| {
                     spawn_one_seat(
-                        repo_root,
+                        resolved,
                         state_ref,
                         work_dir,
                         slot,
@@ -750,12 +713,25 @@ fn review_group(
 
 /// Resolve the review range and supply an exact local checkout when the seats use one.
 pub fn execute(args: &ReviewArgs) -> Result<i32, String> {
-    with_review_range(args, |range| execute_range(args, range))
+    with_review_range(args, |range| execute_range(args, range, false))
+}
+
+/// Review a queued landing candidate with the joined receipt consumed by the landing gate.
+pub(crate) fn execute_counted(args: &ReviewArgs) -> Result<i32, String> {
+    with_review_range(args, |range| execute_range(args, range, true))
 }
 
 /// Route and evaluate seats against the resolved range.
-fn execute_range(args: &ReviewArgs, resolved: &ResolvedRange) -> Result<i32, String> {
-    let groups = writer_groups(&resolved.repo_root, &resolved.base_sha, &resolved.head_sha)?;
+fn execute_range(
+    args: &ReviewArgs,
+    resolved: &ResolvedRange,
+    counted: bool,
+) -> Result<i32, String> {
+    let groups = writer_groups(
+        &resolved.source_root,
+        &resolved.base_sha,
+        &resolved.head_sha,
+    )?;
     let families: Vec<String> = groups
         .iter()
         .flat_map(|g| g.families.iter().cloned())
@@ -771,11 +747,13 @@ fn execute_range(args: &ReviewArgs, resolved: &ResolvedRange) -> Result<i32, Str
         None
     };
 
-    if pg_worker_core::review_split::needs_review_parts(
-        &resolved.repo_root,
-        &resolved.base_sha,
-        &resolved.head_sha,
-    )? {
+    if counted
+        || pg_worker_core::review_split::needs_review_parts(
+            &resolved.repo_root,
+            &resolved.base_sha,
+            &resolved.head_sha,
+        )?
+    {
         let card = make_card(
             &resolved.repo_root,
             &resolved.base_sha,

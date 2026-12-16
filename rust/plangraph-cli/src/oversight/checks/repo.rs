@@ -20,12 +20,7 @@ pub(super) struct Candidate {
 
 /// Collect current GitHub evidence and evaluate the requested repository check.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
-    let repo = ctx
-        .probe
-        .setting("PG_REPO")
-        .map(PathBuf::from)
-        .map_or_else(std::env::current_dir, Ok)
-        .map_err(|e| e.to_string())?;
+    let repo = checkout(ctx);
     let mut source = source(&repo, "main")?;
     let (signals, data) = if ctx.check.id == "ci.main-red" {
         let initial = source.tip()?;
@@ -87,6 +82,13 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         data,
         complete: true,
     })
+}
+
+/// Resolve the same checkout for forge and local evidence reads from any service cwd.
+pub(super) fn checkout(ctx: &Context<'_>) -> PathBuf {
+    ctx.probe
+        .setting("PG_REPO")
+        .map_or_else(|| ctx.home.join("code/plangraph"), PathBuf::from)
 }
 
 fn load_prior<T: serde::de::DeserializeOwned + Default>(value: &Value) -> Result<T, String> {

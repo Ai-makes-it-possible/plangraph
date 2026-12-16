@@ -174,3 +174,53 @@ pub(super) fn report(source: &Pull, replacement: Option<&Pull>, recovery: &Recov
         "run":recovery.run,"attempt":recovery.attempt,"evicted":recovery.dropped})
     .to_string()
 }
+
+/// Recognize the exact notice written atomically with this recovery's source closure.
+pub(super) fn retired_by_recovery(body: &str, source: &Pull, recovery: &Recovery) -> bool {
+    body.lines().any(|line| {
+        let Ok(notice) = serde_json::from_str::<Value>(line) else {
+            return false;
+        };
+        let Ok(replacement) = serde_json::from_value::<Option<Pull>>(notice["replacement"].clone())
+        else {
+            return false;
+        };
+        report(source, replacement.as_ref(), recovery) == line
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A manual closure and a closure of a different attempt cannot resume this recovery.
+    #[test]
+    fn red_retirement_requires_its_exact_recovery_notice() {
+        let pull = Pull {
+            number: 7,
+            branch: "land/train-fixture".into(),
+            head: "a".repeat(40),
+        };
+        let recovery = Recovery {
+            run: 9,
+            attempt: 2,
+            tests: BTreeSet::new(),
+            dropped: Vec::new(),
+        };
+        let notice = report(&pull, None, &recovery);
+        assert!(!retired_by_recovery("Closed manually", &pull, &recovery));
+        assert!(retired_by_recovery(
+            &format!("Original PR body\n\n{notice}"),
+            &pull,
+            &recovery
+        ));
+        assert!(!retired_by_recovery(
+            &notice,
+            &pull,
+            &Recovery {
+                attempt: 3,
+                ..recovery
+            }
+        ));
+    }
+}

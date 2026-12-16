@@ -85,7 +85,7 @@ pub fn require_base_is_tip(tip: &str, base: &str) -> Result<(), String> {
 /// Builds, verifies and publishes one train. Nothing is built while main is red or pending, or when the
 /// tip that was read is not the base; the build record is written before the first merge.
 pub fn build_train(b: &Build, main: &State, tip: &str) -> Result<Vec<String>, String> {
-    build_train_inner(b, main, tip, None, false)
+    build_train_inner(b, main, tip, None, false).map(|(lines, _)| lines)
 }
 
 /// Build one fresh, complete train from the READY union of the waiting source manifests.
@@ -95,7 +95,7 @@ pub fn build_combined_train(
     tip: &str,
     sources: &[Manifest],
 ) -> Result<Vec<String>, String> {
-    build_train_inner(b, main, tip, Some(sources), false)
+    build_train_inner(b, main, tip, Some(sources), false).map(|(lines, _)| lines)
 }
 
 /// Build a timer selection and publish it only if every source and new part is included.
@@ -104,8 +104,8 @@ pub(super) fn build_scheduled_train(
     main: &State,
     tip: &str,
     sources: &[Manifest],
-) -> Result<Vec<String>, String> {
-    build_train_inner(b, main, tip, Some(sources), true)
+) -> Result<Option<build::BuildResult>, String> {
+    build_train_inner(b, main, tip, Some(sources), true).map(|(_, blocked)| blocked)
 }
 
 /// Run the shared builder and require complete delivery before publishing a combined train.
@@ -115,7 +115,7 @@ fn build_train_inner(
     tip: &str,
     sources: Option<&[Manifest]>,
     extend: bool,
-) -> Result<Vec<String>, String> {
+) -> Result<(Vec<String>, Option<build::BuildResult>), String> {
     require_open_main(main)
         .map_err(|word| format!("{word}: no train is built while main is not green"))?;
     require_base_is_tip(tip, &b.base)?;
@@ -145,7 +145,14 @@ fn build_train_inner(
         protected: b.protected.clone(),
     };
     let mut outcome = if let Some(artifacts) = &mut artifacts {
-        let outcome = build::build_complete(&input)?;
+        let outcome = if extend {
+            build::build_scheduled(&input)?
+        } else {
+            build::build_complete(&input)?
+        };
+        if extend && outcome.manifest.is_none() {
+            return Ok((Vec::new(), Some(outcome.result)));
+        }
         artifacts.held(
             outcome
                 .manifest
@@ -216,7 +223,7 @@ fn build_train_inner(
             .filter(|(part, _)| outcome.result.merged.contains(&part.pr))
             .map(|(_, admission)| admission.line),
     );
-    Ok(lines)
+    Ok((lines, None))
 }
 
 #[derive(serde::Deserialize)]

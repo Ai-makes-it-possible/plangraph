@@ -123,12 +123,14 @@ against the pinned checkout before it is passed to the writer.
 ### Advisory review of a local checkout
 
 Run `plangraph review --seats --repo PATH --head REV` to review a local
-comparison. It compares the head with its first parent by default. Pass
-`--base REV` to select a different local base. Advisory reviews use the local
+comparison. The default base is the merge base with `origin/main`, or the sole
+root commit when the checkout has no `origin/main`. Pass `--base REV` to select
+a different local base. Advisory reviews use the local
 commits and print their verdict without a landing approval or a remote fetch.
 Adding `--item` or `--approval` requests a landing review and its freshness check.
 Use `plangraph review --run RUN_ID` on the writer host to take the base and head
-from the saved implementation run. Local seats use a clean checkout of that head.
+from the saved implementation run. Local seats use a clean checkout of that head,
+with a detached checkout when tracked files are dirty or the head differs.
 For other repositories, the CLI locates the Python helpers through the local
 Plangraph checkout in the host registry or through the installed Python package.
 
@@ -228,6 +230,7 @@ the exact head and terminal verdict, then writes the private artifact atomically
 Every unquoted `HEAD:` declaration must contain only the candidate SHA.
 The last line must be `VERDICT: ACCEPT`, `VERDICT: PASS`,
 `VERDICT: REQUEST_CHANGES`, or `VERDICT: REJECT`.
+An exit status of 1 is accepted for a completed seat with a negative verdict.
 Its JSON receipt includes the canonical `path`, `bytes`, `sha256`, `run_id`,
 `head`, and `verdict`.
 

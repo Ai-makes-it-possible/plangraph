@@ -153,20 +153,24 @@ fn publish(state: &Path, id: &str, head: &str, output: &Path) -> Result<Receipt>
     if record["run_id"] != id
         || record["role"] != "review"
         || record["status"] != "completed"
-        || record["exit_code"] != 0
         || !record["ended"].is_number()
         || !record["head_sha"]
             .as_str()
             .is_some_and(|seen| seen.eq_ignore_ascii_case(head))
     {
-        return Err(format!(
-            "{id}: expected a completed successful review of {head}"
-        ));
+        return Err(format!("{id}: expected a completed review of {head}"));
     }
     let log = read(&log_path)?;
     let text =
         render_review(&record, &log).ok_or_else(|| format!("{id}: final answer unavailable"))?;
     let verdict = decision(&text, head)?;
+    if record["exit_code"] != 0
+        && !(record["exit_code"] == 1 && verdict == SeatVerdict::RequestChanges)
+    {
+        return Err(format!(
+            "{id}: review exit status does not support its verdict"
+        ));
+    }
     let text = format!("RUN ID: {id}\n{}\n", text.trim_end());
     let path = target(output)?;
     if path == record_path || path == log_path {

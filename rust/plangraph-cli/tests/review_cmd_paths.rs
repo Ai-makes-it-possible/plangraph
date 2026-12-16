@@ -104,6 +104,38 @@ fn advisory_seats_review_a_range_without_a_remote() {
     assert!(!work.join(".git/reviews").exists());
 }
 
+/// Advisory seats default to the upstream comparison and isolate dirty tracked files from seats.
+#[test]
+fn advisory_multi_commit_range_uses_a_clean_checkout_at_head() {
+    let (tmp, work, _bare, base) = init_repo_with_origin();
+    for value in ["first\n", "second\n"] {
+        fs::write(work.join("fixture-seed.txt"), value).unwrap();
+        git(&work, &["commit", "-am", "change\n\nWriter: gemini run-1"]);
+    }
+    let head = git(&work, &["rev-parse", "HEAD"]);
+    fs::write(work.join("fixture-seed.txt"), "dirty\n").unwrap();
+    let state = tmp.path().join("state");
+    let log = tmp.path().join("spawner.jsonl");
+    let mock = write_mock_spawner(tmp.path(), &state, &log, "split_pair");
+    let output = Command::new(plangraph_bin())
+        .args(["review", "--seats", "--head", &head, "--repo"])
+        .arg(&work)
+        .arg("--state")
+        .arg(&state)
+        .env("PLANGRAPH_SPAWNER_CMD", mock)
+        .env("PYTHONPATH", repo_root().join("src"))
+        .env("XDG_STATE_HOME", tmp.path().join("site-state"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let requests = fs::read_to_string(log).unwrap();
+    assert!(requests.contains(&base), "{requests}");
+    assert_eq!(
+        fs::read_to_string(work.join("fixture-seed.txt")).unwrap(),
+        "dirty\n"
+    );
+}
+
 #[test]
 fn bracket_file_name_is_measured_literally_not_as_a_wildcard() {
     let (tmp, work, _bare, base) = init_repo_with_origin();

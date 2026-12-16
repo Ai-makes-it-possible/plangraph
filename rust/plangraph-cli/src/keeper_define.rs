@@ -104,7 +104,7 @@ fn normalize(
     let Some(fields) = item.as_object_mut() else {
         return Ok(());
     };
-    if let Some(parent) = fields.remove("parent") {
+    if let Some(parent) = fields.remove("parent").filter(|value| !value.is_null()) {
         if fields.get("under").is_some_and(|under| under != &parent) {
             return Err("parent and under disagree");
         }
@@ -139,6 +139,29 @@ pub fn run(env: &BTreeMap<String, String>, args: &[String]) -> i32 {
         Err(error) => {
             eprintln!("{error}");
             2
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Null item parents are absent, leaving the item's own or envelope attachment in force.
+    #[test]
+    fn null_parent_preserves_item_and_envelope_attachment() {
+        let envelope = json!("demo:envelope");
+        for (mut item, want) in [
+            (
+                json!({"parent": null, "under": "demo:explicit"}),
+                "demo:explicit",
+            ),
+            (json!({"parent": null}), "demo:envelope"),
+        ] {
+            normalize(&mut item, Some(&envelope), None, false).unwrap();
+            assert_eq!(item["under"], want);
+            assert!(item.get("parent").is_none());
         }
     }
 }

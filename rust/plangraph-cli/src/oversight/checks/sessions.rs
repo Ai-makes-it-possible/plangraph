@@ -76,14 +76,14 @@ pub(super) fn silent(
     urgent: i64,
 ) -> Result<Option<Signal>, String> {
     let Some(open) = session.open else {
-        return Err("live session has no job-state signal".into());
+        return Ok(None);
     };
     if !open {
         return Ok(None);
     }
-    let at = session
-        .activity
-        .ok_or("open session has no activity timestamp")?;
+    let Some(at) = session.activity else {
+        return Ok(None);
+    };
     let age = now.saturating_sub(at);
     if age < limit {
         return Ok(None);
@@ -92,7 +92,7 @@ pub(super) fn silent(
         Some(true) if age < urgent => Severity::Info,
         Some(true) => Severity::Warn,
         Some(false) => Severity::Urgent,
-        None => return Err("cannot read session child state".into()),
+        None => return Ok(None),
     };
     let mut signal = Signal::new(&session.id, severity, "an open session task has gone quiet");
     signal.key = Some(format!("session.silent:{}", session.id));
@@ -129,7 +129,11 @@ pub(super) fn expected(
         .collect()
 }
 
-fn context(ctx: &Context<'_>, sessions: Vec<Session>) -> Result<(Vec<Signal>, Value), String> {
+/// Evaluate measured sessions and retain recent samples when a reading is temporarily unavailable.
+pub(super) fn context(
+    ctx: &Context<'_>,
+    sessions: Vec<Session>,
+) -> Result<(Vec<Signal>, Value), String> {
     let mut history: BTreeMap<String, Vec<Usage>> = if ctx.prior.is_null() {
         BTreeMap::new()
     } else {
@@ -138,10 +142,14 @@ fn context(ctx: &Context<'_>, sessions: Vec<Session>) -> Result<(Vec<Signal>, Va
     let mut signals = Vec::new();
     let mut next = BTreeMap::new();
     for session in sessions {
-        let usage = session
-            .usage
-            .ok_or("live session has no recorded context usage or model window")?;
         let mut samples = history.remove(&session.id).unwrap_or_default();
+        let Some(usage) = session.usage else {
+            samples.retain(|sample| (0..=1800).contains(&ctx.now.saturating_sub(sample.at)));
+            if !samples.is_empty() {
+                next.insert(session.id, samples);
+            }
+            continue;
+        };
         samples.retain(|sample| {
             sample.at < usage.at
                 && sample.window == usage.window

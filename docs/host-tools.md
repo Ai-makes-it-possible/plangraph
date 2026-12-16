@@ -422,6 +422,10 @@ records, native writer push refusals, failed jobs on open main-bound PR heads,
 missing or invalid [full host-suite receipts](spawner-seats.md#full-host-suite-evidence-for-integration), and failed user units.
 The check groups failures by normalized reason over 24 hours. Failed units stay visible until recovery.
 An unreadable source produces a blind finding.
+Unreadable native run records and quota windows report partial coverage while
+readable entries still contribute evidence. Missing session measurements leave
+other sessions visible. The repository checks use `PG_REPO` or the checkout
+under `~/code/plangraph`, independent of the service's working directory.
 
 The keeper host's `ci.variables` check reads the GitHub Actions repository
 variable names for the checkout's `origin` every 30 minutes. The oversight

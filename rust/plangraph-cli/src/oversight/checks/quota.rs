@@ -39,8 +39,10 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let oldest = ctx.now.saturating_sub(ctx.check.limit);
     let mut current = BTreeMap::new();
     let mut signals = Vec::new();
+    let mut unreadable = 0;
     for row in windows {
         let Some((window, sample)) = parse(row) else {
+            unreadable += 1;
             continue;
         };
         let mut samples = history.remove(window).unwrap_or_default();
@@ -59,13 +61,20 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     if current.is_empty() {
         return Err("quota snapshot contains no measurable windows".into());
     }
+    if unreadable > 0 {
+        history.retain(|_, samples| {
+            samples.retain(|sample| sample.at >= oldest);
+            !samples.is_empty()
+        });
+        current.append(&mut history);
+    }
     signals.sort_by_key(|signal| std::cmp::Reverse(signal.severity));
     signals.truncate(1);
     Ok(Observation {
-        blind: None,
+        blind: (unreadable > 0).then(|| format!("{unreadable} quota windows are unreadable")),
         signals,
         data: json!(current),
-        complete: true,
+        complete: unreadable == 0,
     })
 }
 

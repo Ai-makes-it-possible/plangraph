@@ -1,5 +1,5 @@
 //! Privileged process reader publication for the landed host deployment.
-use super::deploy_host::Sys;
+use super::deploy_host::{release_binary_digest, Sys};
 use pg_worker_core::disk_hygiene::HygieneInventory;
 use std::path::Path;
 
@@ -28,19 +28,10 @@ pub(super) fn release_digest(
 ) -> Result<Option<String>, String> {
     let (ok, output) = sys.run(&["host-sync", "--check-release", repo, head])?;
     let receipt: serde_json::Value = serde_json::from_str(&output).unwrap_or_default();
-    let binaries = &receipt["binaries"];
     let digest = |name: &str| {
-        binaries
-            .get(name)?
-            .as_str()
-            .filter(|hash| valid_digest(hash))
+        release_binary_digest(&receipt, name, Some(head)).filter(|hash| valid_digest(hash))
     };
-    if ok
-        && receipt["schema"] == 1
-        && receipt["status"] == "current"
-        && receipt["head"] == head
-        && digest("pg-disk-hygiene").is_some()
-    {
+    if ok && receipt["status"] == "current" && digest("pg-disk-hygiene").is_some() {
         return Ok(digest("pg-process-cwds").map(str::to_owned));
     }
     Ok(None)
@@ -153,6 +144,7 @@ mod tests {
         installed: RefCell<bool>,
         bad_protocol: bool,
         missing_hygiene_receipt: bool,
+        release_schema: u64,
     }
 
     impl Sys for Host {
@@ -176,6 +168,14 @@ mod tests {
                     if !self.missing_hygiene_receipt {
                         output["binaries"]["pg-disk-hygiene"] = "c".repeat(64).into();
                     }
+                    if self.release_schema == 2 {
+                        output["schema"] = 2.into();
+                        output["build_head"] =
+                            output.as_object_mut().unwrap().remove("head").unwrap();
+                        for hash in output["binaries"].as_object_mut().unwrap().values_mut() {
+                            *hash = serde_json::json!({"sha256": hash});
+                        }
+                    }
                     Ok((true, output.to_string()))
                 }
                 [_, "--hygiene-references"] if self.bad_protocol => Ok((true, "[[],false]".into())),
@@ -196,6 +196,19 @@ mod tests {
         fn home(&self) -> PathBuf {
             PathBuf::from("/fixture")
         }
+    }
+
+    /// The privileged reader uses the same versioned release records as other binaries.
+    #[test]
+    fn process_reader_uses_a_schema_two_release_receipt() {
+        let host = Host {
+            release_schema: 2,
+            ..Host::default()
+        };
+        assert_eq!(
+            release_digest(&host, "/fixture/repo", "fixture-head").unwrap(),
+            Some("a".repeat(64))
+        );
     }
 
     /// A changed staged artifact is copied, granted capabilities and atomically promoted.

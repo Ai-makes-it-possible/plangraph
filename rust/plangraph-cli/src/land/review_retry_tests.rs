@@ -1,5 +1,21 @@
 use super::*;
 
+/// A retry requests a fresh, bounded review with a receipt in the gate's answer directory.
+#[test]
+fn queued_review_requests_counted_landing_evidence() {
+    let head = "a".repeat(40);
+    let home = Path::new("/fixture");
+    let accepts = home.join("answers");
+    let request = review_args(home, home.join("work"), &head, "b".repeat(40), &accepts);
+    assert!(!request.advisory());
+    assert!(!request.no_fetch);
+    assert!(request.wait_s > 0);
+    assert_eq!(
+        request.approval,
+        Some(accepts.join(format!("approval-{head}.txt")))
+    );
+}
+
 #[test]
 fn an_uncounted_young_head_has_one_exact_review_request() {
     let home = tempfile::tempdir().unwrap();

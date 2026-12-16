@@ -29,6 +29,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let now = ctx.now;
     let since = ctx.prior["observed_since"].as_i64().unwrap_or(now);
     let mut data = json!({"observed_since": since});
+    let mut blind = None;
     let signals = match ctx.check.id.as_str() {
         TRAIN_AGE | HAND_CUT => {
             let (source, repo) = sources::forge(ctx)?;
@@ -39,18 +40,18 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
                 hand_cut(&trains, &built)
             } else {
                 let ready = sources::ready(ctx, &repo, &slug)?;
-                train_age(
-                    &trains,
-                    &built,
-                    &ready,
-                    now,
-                    limit,
-                    now.saturating_sub(limit.max(24 * HOUR)),
-                )
+                train_age(&trains, &built, &ready, now, limit, since)
             }
         }
-        WRITER_EARLY => early_writers(&sources::runs(ctx)?, now, limit),
-        REVIEW_HOLD => review_holds(&sources::runs(ctx)?, now, limit),
+        WRITER_EARLY | REVIEW_HOLD => {
+            let (rows, coverage) = sources::runs(ctx)?;
+            blind = coverage;
+            if ctx.check.id == WRITER_EARLY {
+                early_writers(&rows, now, limit)
+            } else {
+                review_holds(&rows, now, limit)
+            }
+        }
         CI_PRESSURE => {
             let (mut source, _) = sources::forge(ctx)?;
             let (window, items) =
@@ -75,8 +76,8 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     Ok(Observation {
         signals,
         data,
-        complete: true,
-        blind: None,
+        complete: blind.is_none(),
+        blind,
     })
 }
 

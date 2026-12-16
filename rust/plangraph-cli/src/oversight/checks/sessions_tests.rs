@@ -1,5 +1,6 @@
-use super::sessions::{expected, session_context, silent, Session, Usage};
+use super::sessions::{context, expected, session_context, silent, Session, Usage};
 use crate::oversight::finding::Severity;
+use crate::oversight::{config, probe_fake::FakeProbe};
 
 fn session() -> Session {
     Session {
@@ -98,4 +99,68 @@ fn missing_expected_role_fires() {
     );
     assert_eq!(signals.len(), 1);
     assert_eq!(signals[0].subject, "overseer");
+}
+
+/// Unknown activity on one session leaves the rest of the census usable.
+#[test]
+fn unknown_session_state_keeps_silent_peer_signals() {
+    let rows = [
+        Session {
+            open: None,
+            ..session()
+        },
+        Session {
+            activity: None,
+            ..session()
+        },
+        Session {
+            children: None,
+            ..session()
+        },
+        session(),
+    ];
+    let hits = rows
+        .iter()
+        .map(|row| silent(row, 1901, 900, 3600))
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(hits.into_iter().flatten().count(), 1);
+}
+
+/// A missing usage sample does not hide the usage or alert of a measured peer.
+#[test]
+fn unmeasured_session_keeps_context_peer_signals() {
+    let mut check = config::Check::test("session.ctx", 60);
+    check.limit = 85;
+    check.urgent = 95;
+    let ctx = super::Context {
+        check: &check,
+        config: &config::Config::parse(config::BUILTIN).unwrap(),
+        probe: &FakeProbe::default(),
+        env: &Default::default(),
+        home: std::path::Path::new("/fixture"),
+        host: "fixture",
+        roles: &Default::default(),
+        prior: serde_json::Value::Null,
+        now: 2000,
+        heartbeat_age: None,
+    };
+    let (signals, history) = context(
+        &ctx,
+        vec![
+            session(),
+            Session {
+                id: "measured".into(),
+                usage: Some(Usage {
+                    at: 2000,
+                    used: 960,
+                    window: 1000,
+                }),
+                ..session()
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(signals[0].subject, "measured");
+    assert_eq!(history["measured"][0]["used"], 960);
 }
