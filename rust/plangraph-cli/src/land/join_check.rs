@@ -133,6 +133,7 @@ pub(super) fn tree_cli(
     if !super::chain::full_sha(base)
         || !super::chain::full_sha(head)
         || !(source == "refs/heads/alpha" || source.starts_with("refs/heads/land/train-"))
+        || git::out(repo, &["check-ref-format", source]).is_err()
     {
         return Err("joined-tree: expected exact commits and an alpha or train source".into());
     }
