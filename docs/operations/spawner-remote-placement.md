@@ -77,7 +77,8 @@ Older readiness records retain their established placement behavior until the
 next CPU-capable readiness sweep.
 
 The launch adapter bounds both Rust calls. An unavailable placement command
-returns a refusal reason. During rollout an unavailable comparison command
+returns a fixed refusal reason and keeps subprocess diagnostics private.
+During rollout an unavailable comparison command
 preserves the native-writer and review-diff comparison policy. Readiness
 reports CPU transport and response failures under `placement-cpu`, separately
 from the processor count.
