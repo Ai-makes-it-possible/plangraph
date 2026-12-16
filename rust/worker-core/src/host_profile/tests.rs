@@ -378,3 +378,12 @@ fn round_two_omitted_drive_floor_is_distinct_from_zero() {
     assert!(profile.drives[0].min_free_gb > 0);
     assert_eq!(profile.drives[1].min_free_gb, 0);
 }
+
+#[test]
+fn round_two_environment_file_preserves_backslashes_and_quotes() {
+    let profile = profile("pinned");
+    let home = "/fixture/trailing\\backslash\"name";
+    assert!(profile.env_file(home, 0, &|_| None).contains(
+        r#"PREFLIGHT_PYTHON="/fixture/trailing\\backslash\"name/code/plangraph/.venv/bin/python""#
+    ));
+}
