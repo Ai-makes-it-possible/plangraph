@@ -130,7 +130,8 @@ Keeper lane held outside this checkout is a collision. The launch repository's
 checked-out branch is ignored in that read. When `PG_URL` is set, an unavailable
 or malformed answer refuses with `keeper_lanes_unknown`. An explicit
 `lane_override_reason` on a native card or `lane_override` on typed fleet input
-can override a Keeper refusal. Both require a nonblank single-line reason. Native
+can override a reported collision after Keeper has answered for every key. Both
+require a nonblank single-line reason. Native
 admission writes an applied reason to the run record as `lane_override`. Fleet
 admission keeps the supplied reason with the admitted launch metadata.
 With `PG_URL` unset, admission reports local-only mode and checks local run records.
