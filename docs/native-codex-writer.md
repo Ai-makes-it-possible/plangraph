@@ -32,8 +32,9 @@ approval settings before it starts preflight.
 Set a routing leg's `minimum_client_version` to require a newer Codex CLI.
 Failed preflights retry after 60, 180 and 600 seconds and then report
 `preflight_version`, `preflight_approval`, `preflight_shell` or `preflight_head`.
-When one-minute load exceeds the CPU count, writer starts are reserved at
-least 45 seconds apart. Stale base refusals show the refresh command
+When one-minute load exceeds the CPU count, each reservation adds 45 seconds
+up to a 90-second delay. The next launch discards an invalid or out-of-range
+reservation. Stale base refusals show the refresh command
 `git fetch && git merge origin/main`.
 
 ## Writer lifecycle

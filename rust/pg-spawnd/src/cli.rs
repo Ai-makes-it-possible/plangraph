@@ -244,6 +244,17 @@ pub(crate) fn execute(
         )
         .map_err(|error| error.to_string());
     }
+    if verb.as_deref() == Some("codex-start-delay") {
+        let [state, now, loaded] = rest.as_slice() else {
+            return Err("codex-start-delay requires the state path, time and load flag".into());
+        };
+        let now = now.parse().map_err(|_| "invalid Codex start time")?;
+        let loaded = loaded.parse().map_err(|_| "invalid Codex load flag")?;
+        let delay =
+            pg_worker_core::codex_start_window::reserve(std::path::Path::new(state), now, loaded)
+                .map_err(|error| error.to_string())?;
+        return writeln!(out, "{delay}").map_err(|error| error.to_string());
+    }
     if verb.as_deref() == Some("review-cleanup-owner") {
         let [role, status, cancelled] = rest.as_slice() else {
             return Err(
