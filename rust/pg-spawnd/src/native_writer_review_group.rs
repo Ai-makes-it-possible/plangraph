@@ -2,7 +2,7 @@
 use super::review::review_record_verdict;
 use pg_worker_core::{
     run::record::valid_run_id,
-    writer_families::{keeper_families, python_command},
+    writer_families::{keeper_family_table, python_command},
 };
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path};
@@ -195,7 +195,8 @@ pub(crate) fn verdict(
         .chain(writers.iter().map(String::as_str))
         .map(str::to_owned)
         .collect::<Vec<_>>();
-    let canonical = keeper_families(&names, &|| python_command(python_src))?;
+    let table = keeper_family_table(&names, &|| python_command(python_src))?;
+    let canonical = &table.canonical;
     let writers: BTreeSet<_> = writers
         .iter()
         .filter_map(|family| canonical.get(family))
@@ -240,10 +241,17 @@ pub(crate) fn verdict(
         {
             return Err("review seat belongs to a different group".into());
         }
-        let served = seat["served_family"]
-            .as_str()
-            .and_then(|name| canonical.get(name))
-            .filter(|family| !family.is_empty() && family.as_str() != "unwitnessed");
+        let served = seat["served_family"].as_str().filter(|name| {
+            !name.trim().is_empty() && !name.trim().eq_ignore_ascii_case("unwitnessed")
+        });
+        let served = served
+            .map(|name| {
+                canonical
+                    .get(name)
+                    .filter(|family| table.registered.contains(*family))
+                    .ok_or("review seat has an unknown served family")
+            })
+            .transpose()?;
         let served_model = seat["served_model"]
             .as_str()
             .and_then(|name| canonical.get(name))

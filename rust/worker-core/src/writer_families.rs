@@ -133,8 +133,24 @@ pub fn keeper_families(
     names: &[String],
     python: &dyn Fn() -> Command,
 ) -> Result<HashMap<String, String>, String> {
+    Ok(keeper_family_table(names, python)?.canonical)
+}
+
+/// Canonical name lookup and the registered families, from the same keeper table.
+#[derive(serde::Deserialize)]
+pub struct KeeperFamilyTable {
+    pub canonical: HashMap<String, String>,
+    pub registered: BTreeSet<String>,
+}
+
+pub fn keeper_family_table(
+    names: &[String],
+    python: &dyn Fn() -> Command,
+) -> Result<KeeperFamilyTable, String> {
     let code = "import json, sys\nfrom plangraph.planner.seats import seat_family\n\
-                print(json.dumps({n: seat_family(n) for n in json.load(sys.stdin)}))";
+                from plangraph.review.family import FAMILIES\n\
+                print(json.dumps({'canonical': {n: seat_family(n) for n in json.load(sys.stdin)},\n\
+                                  'registered': [family for _, family in FAMILIES]}))";
     let payload = serde_json::to_vec(names).map_err(|e| format!("refused: {e}"))?;
     let out = run_python(python, code, payload, "keeper family table")?;
     serde_json::from_slice(&out)

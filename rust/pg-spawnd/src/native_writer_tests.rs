@@ -486,6 +486,20 @@ fn final_gates_are_booked_as_a_stage_after_the_writer_turn() {
         .unwrap();
     assert!(gates["ended_at_ms"].as_i64() >= gates["started_at_ms"].as_i64());
 }
+
+#[test]
+fn fix_bhxe_publication_refusal_blocks_push_after_pre_review_passes() {
+    let mut driver = Fake {
+        gates: false,
+        pre_review_passes: true,
+        ..fake()
+    };
+    let record = run(&mut driver, json!({}), "brief");
+    assert_eq!(record["exit_code"], 7, "{record}");
+    assert_eq!(record["reason"], "gate failed");
+    assert_eq!(driver.reviews.len(), 1);
+    assert!(driver.pushed.is_empty());
+}
 #[path = "native_writer_deferral_tests.rs"]
 mod deferral;
 

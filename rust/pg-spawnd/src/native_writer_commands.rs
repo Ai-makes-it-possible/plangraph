@@ -341,6 +341,17 @@ fn writer_base_defaults_to_green_alpha_and_requires_a_reason_for_main() {
     );
 }
 
+#[test]
+fn fix_bhxe_merge_card_base_takes_precedence_over_the_spawn_record() {
+    let card = json!({"merge":{"base":"refs/heads/repair","other":"refs/heads/main"}});
+    for recorded in ["", "refs/heads/unrelated"] {
+        assert_eq!(
+            writer_base(&json!({"base_ref":recorded}), &card).unwrap(),
+            "refs/heads/repair"
+        );
+    }
+}
+
 fn read_prompt(path: &Path) -> Result<String, String> {
     let mut text = String::new();
     crate::records::open_record(path)

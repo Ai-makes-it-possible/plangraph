@@ -255,6 +255,7 @@ TRANSCRIPT`. It reports the latest usable main-session input and cache token
 count from the last 256 KiB as JSON, or `null` when none is available.
 Assistant records marked `isSidechain: true` are skipped. Install the matching
 `pg-spawnd` build with the updated hook.
+The context-guard fixtures use nextest's runtime daemon path when run from an archive.
 
 The hook test suite publishes fake executables, the fixture `commit-msg` binary
 and the fixture pre-push hook through the shared Rust writer. The workspace
