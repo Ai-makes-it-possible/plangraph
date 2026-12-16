@@ -67,8 +67,7 @@ pub fn receipted(state: &Path) -> BTreeMap<String, String> {
         };
         if !doc
             .get("schema")
-            .and_then(|s| s.as_u64())
-            .is_none_or(|s| s == 1 || s == 2)
+            .is_none_or(|schema| matches!(schema.as_u64(), Some(1 | 2)))
         {
             continue;
         }
@@ -84,6 +83,35 @@ pub fn receipted(state: &Path) -> BTreeMap<String, String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod receipt_tests {
+    use super::*;
+
+    /// Only integer schema versions 1 and 2 and legacy receipts without a schema are admitted.
+    #[test]
+    fn review_regression_release_receipt_schema_types() {
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(RECEIPTS[0]);
+        let mut receipt = json!({"binaries": {"fixture": "digest"}});
+        fs::write(&path, receipt.to_string()).unwrap();
+        assert!(receipted(dir.path()).contains_key("fixture"));
+        for schema in [
+            json!("2"),
+            json!(2.0),
+            json!(-1),
+            json!(true),
+            json!(null),
+            json!(3),
+        ] {
+            receipt["schema"] = schema;
+            fs::write(&path, receipt.to_string()).unwrap();
+            assert!(receipted(dir.path()).is_empty(), "{receipt}");
+        }
+    }
 }
 
 fn is_backup(name: &str) -> bool {
