@@ -332,12 +332,15 @@ minutes and can be set with the admitted leg's `first_output_seconds` setting.
 The run records the leg, deadline, prompt size and patch size where available.
 Within its retry budget, a split scope sends the same prompt and patch to the
 next eligible leg in its required review slot.
+When attempts overlap, a change request takes precedence over a pass. A pass
+waits for any still-running attempt within the review deadline.
 
 A split review receipt counts when independent reviewers accept every manifest
 scope in both required slots. When SubQ is unavailable on the route, its
 designated DeepSeek leg can fill that slot. Landed approvals carry the joined
 receipt and preserve the reviewers' actual run and family identities.
 The spawner checks the group's writer exclusions before saving the joined receipt.
+The receipt and review history record the final join verdict and completion status.
 The beta review gate reuses the split join validator to verify receipt
 coverage and writer exclusions before counting serving families.
 

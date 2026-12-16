@@ -22,16 +22,18 @@ pub(super) fn missing_scope(text: &str) -> bool {
     .any(|message| text.contains(message))
 }
 
-fn usable_verdict(state: &Path, record: &Value) -> bool {
-    match seat_verdict(state, record) {
-        SeatVerdict::Pass => true,
+fn usable_verdict(state: &Path, record: &Value) -> Option<SeatVerdict> {
+    let verdict = seat_verdict(state, record);
+    match verdict {
+        SeatVerdict::Pass => Some(verdict),
         SeatVerdict::RequestChanges => {
             let tail = record["stdout_tail"].as_str().unwrap_or("");
-            !missing_scope(tail)
+            (!missing_scope(tail)
                 && !crate::review_artifacts::review_text(state, record)
-                    .is_ok_and(|text| missing_scope(&text))
+                    .is_ok_and(|text| missing_scope(&text)))
+            .then_some(verdict)
         }
-        _ => false,
+        _ => None,
     }
 }
 
@@ -39,8 +41,8 @@ fn usable_verdict(state: &Path, record: &Value) -> bool {
 pub(super) fn inspect(
     state: &Path,
     attempts: &[Attempt],
-) -> (Option<Value>, Option<u64>, Option<Value>) {
-    let mut best: Option<Value> = None;
+) -> (Option<(SeatVerdict, Value)>, Option<u64>, Option<Value>) {
+    let mut best: Option<(SeatVerdict, Value)> = None;
     let mut active_since = None;
     let mut latest = None;
     for attempt in attempts {
@@ -51,13 +53,17 @@ pub(super) fn inspect(
         latest = Some(record.clone());
         if !crate::runs::terminal(&record) {
             active_since = Some(attempt.dispatched);
-        } else if usable_verdict(state, &record)
-            && best.as_ref().is_none_or(|prior| {
-                record["ended"].as_f64().unwrap_or_default()
-                    < prior["ended"].as_f64().unwrap_or_default()
-            })
-        {
-            best = Some(record);
+        } else if let Some(verdict) = usable_verdict(state, &record) {
+            if best.as_ref().is_none_or(|(prior_verdict, prior)| {
+                if verdict == *prior_verdict {
+                    record["ended"].as_f64().unwrap_or_default()
+                        < prior["ended"].as_f64().unwrap_or_default()
+                } else {
+                    verdict == SeatVerdict::RequestChanges
+                }
+            }) {
+                best = Some((verdict, record));
+            }
         }
     }
     (best, active_since, latest)

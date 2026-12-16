@@ -299,10 +299,16 @@ pub fn compact_receipt(group: &Value) -> Value {
                 evidence["verdict"].as_str().unwrap_or("PENDING")),
         })
     }).collect();
-    serde_json::json!({
+    let mut receipt = serde_json::json!({
         "seat_group":group["seat_group"], "manifest":group["manifest"], "manifest_digest":group["manifest_digest"],
         "receipt_run_id":group["receipt_run_id"], "seats":seats, "reused":group["reused"],
-    })
+    });
+    for field in ["status", "passed", "reason", "verdict"] {
+        if let Some(value) = group.get(field) {
+            receipt[field] = value.clone();
+        }
+    }
+    receipt
 }
 
 /// Find a compatible review of a part without changing the old run or its scope.
