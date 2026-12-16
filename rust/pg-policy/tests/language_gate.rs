@@ -266,6 +266,56 @@ fn python_additions_require_a_base_decision_or_a_declared_rust_port() {
             false,
         ),
         (rust_call, "Python-Edit: port example", true),
+        (
+            "subprocess.run(['plangraph', 'example', case_id], check=True)\n# second\n# third\n",
+            "Python-Edit: port example",
+            true,
+        ),
+        (
+            "# inherited\n# second\n# third\nsubprocess.run(['plangraph', 'example'], check=True)\n",
+            "Python-Edit: port example",
+            false,
+        ),
+        (
+            "return subprocess.run(['plangraph', 'example', case_id], input=payload, check=True)\n",
+            "Python-Edit: port example",
+            true,
+        ),
+        (
+            "return json.loads(run([plangraph_command(), 'example'], input=payload).stdout)\n",
+            "Python-Edit: port example",
+            true,
+        ),
+        (
+            "return json.loads(subprocess.run(['plangraph', 'example', os.fspath(path)], input=payload, encoding='utf-8', capture_output=True, check=True, timeout=10).stdout)\n",
+            "Python-Edit: port example",
+            true,
+        ),
+        (
+            "env['result'] = subprocess.run(['plangraph', 'example', head], input=json.dumps(placement, default=str), capture_output=True, text=True, check=True, timeout=10).stdout.strip()\n",
+            "Python-Edit: port example",
+            true,
+        ),
+        (
+            "if placement := placement or (json.loads(subprocess.run(['plangraph', 'example', head, REF_PREFIX], capture_output=True, check=True, timeout=10).stdout) if head else None):\n",
+            "Python-Edit: port example",
+            true,
+        ),
+        (
+            "if not record.get('review_checkout') or getattr((await asyncio.gather(asyncio.to_thread(__import__('subprocess').run, ['plangraph', 'example', record.get('role') or '', getattr(service.runner.jobs.get(record.get('job_id')), 'status', ''), str(service._path(run_id).with_name('cancelled'))], timeout=30, capture_output=True), return_exceptions=True))[0], 'returncode', 1) != 0: task.cancel()\n",
+            "Python-Edit: port example",
+            true,
+        ),
+        (
+            "return subprocess.run(['plangraph', 'example', make_payload()], check=True)\n",
+            "Python-Edit: port example",
+            false,
+        ),
+        (
+            "return json.loads(run([plangraph_command(), 'elsewhere'], input=payload).stdout)\n",
+            "Python-Edit: port example",
+            false,
+        ),
         (rust_call, "", false),
         (
             "# replacement\n",

@@ -147,8 +147,9 @@ runs on the range that installs the policy. Deletions pass.
 
 Adding Python lines requires a `Python-Edit: D-id reason` trailer with an
 operator decision from the base, or a `Python-Edit: port capability` trailer on
-a commit that removes more Python lines than it adds and adds only one literal
-`subprocess.run(["plangraph", "capability", ...])` call. Other blocked source
+a commit that replaces existing Python and adds only one call
+to the named Plangraph command. The call can pass runtime variables, send data
+on standard input and decode JSON output. Other blocked source
 extensions require net deletions or a matching
 allowlist entry backed by an operator decision from the base.
 

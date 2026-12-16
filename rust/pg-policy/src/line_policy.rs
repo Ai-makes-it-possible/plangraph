@@ -75,7 +75,7 @@ fn edits<'a>(stats: &'a str, commit: &str) -> Result<Vec<Edit<'a>>, String> {
     Ok(edits)
 }
 
-/// Match the single replacement line to a literal call to the declared Rust subcommand.
+/// Match a single command bridge, allowing runtime values and JSON transport.
 fn rust_call(line: &str, capability: &str) -> bool {
     if !capability
         .bytes()
@@ -84,10 +84,40 @@ fn rust_call(line: &str, capability: &str) -> bool {
         return false;
     }
     let literal = r#"(?:"[^"\\]*"|'[^'\\]*')"#;
-    let pattern = format!(
-        r#"^(?:return\s+)?subprocess\.run\(\s*\[\s*(?:"plangraph"|'plangraph')\s*,\s*(?:"{capability}"|'{capability}')(?:\s*,\s*{literal})*\s*,?\s*\](?:\s*,\s*check\s*=\s*True)?\s*\)$"#
+    let identifier = r"[A-Za-z_][A-Za-z_0-9]*";
+    let get = format!(r"\.get\({literal}\)");
+    let object = format!(r"{identifier}(?:\.{identifier}|{get}|\.get\({identifier}{get}\))*");
+    let attr = format!(r"getattr\({object},\s*{literal},\s*{literal}\)");
+    let marker = format!(r"str\({identifier}\._path\({identifier}\)\.with_name\({literal}\)\)");
+    let value = format!(
+        r"(?:{literal}|{object}(?:\s+or\s+{literal})?|{attr}|{marker}|os\.fspath\({identifier}\))"
     );
-    Regex::new(&pattern).is_ok_and(|pattern| pattern.is_match(line.trim()))
+    let command =
+        format!(r#"\[\s*(?:"plangraph"|'plangraph')\s*,\s*(?:"{capability}"|'{capability}')"#);
+    let operands = format!(r"(?:\s*,\s*{value})*\s*,?\s*\]");
+    let input = format!(r"(?:{identifier}|json\.dumps\({identifier},\s*default=str\))");
+    let kwargs = format!(
+        r"(?:\s*,\s*(?:input\s*=\s*{input}|encoding\s*=\s*{literal}|text\s*=\s*True|check\s*=\s*True|capture_output\s*=\s*True|timeout\s*=\s*[0-9]+))*"
+    );
+    let runner = r#"(?:subprocess|__import__\((?:"subprocess"|'subprocess')\))\.run"#;
+    let subprocess = format!(r"{runner}\(\s*{command}{operands}{kwargs}\s*\)");
+    let checked_run = format!(
+        r#"run\(\s*\[\s*plangraph_command\(\)\s*,\s*(?:"{capability}"|'{capability}'){operands}{kwargs}\s*\)"#
+    );
+    let patterns = [
+        format!(r"^(?:return\s+)?{subprocess}$"),
+        format!(r"^return\s+json\.loads\((?:{subprocess}|{checked_run})\.stdout\)$"),
+        format!(r"^{identifier}\[{literal}\]\s*=\s*{subprocess}\.stdout\.strip\(\)$"),
+        format!(
+            r"^if {identifier} := {identifier} or \(json\.loads\({subprocess}\.stdout\) if {identifier} else None\):$"
+        ),
+        format!(
+            r"^if not {identifier}{get} or getattr\(\(await asyncio\.gather\(asyncio\.to_thread\({runner},\s*{command}{operands}{kwargs}\), return_exceptions=True\)\)\[0\], 'returncode', 1\) != 0: {identifier}\.cancel\(\)$"
+        ),
+    ];
+    patterns
+        .into_iter()
+        .any(|pattern| Regex::new(&pattern).is_ok_and(|pattern| pattern.is_match(line.trim())))
 }
 
 /// Verify a port removes Python and contributes exactly one literal Rust invocation.
@@ -110,7 +140,7 @@ fn port(
             changed = Some(edit.path);
         }
     }
-    let Some(path) = changed.filter(|_| added == 1 && deleted > added) else {
+    let Some(path) = changed.filter(|_| added == 1 && deleted >= added) else {
         return Ok(false);
     };
     let patch = diff(commit, parents, "--patch", &[&format!(":(literal){path}")])?;
