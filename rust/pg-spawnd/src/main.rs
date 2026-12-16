@@ -54,6 +54,7 @@ mod native_writer_sandbox;
 mod native_writer_scope;
 mod native_writer_tool;
 mod native_writer_tools;
+mod openhands_profiles;
 mod place;
 mod placement;
 mod placement_admission;
