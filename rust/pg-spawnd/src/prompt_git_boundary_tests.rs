@@ -96,6 +96,58 @@ fn batch_fix_joint_review_preserves_requested_paths() {
 }
 
 #[test]
+fn batch_fix_repository_tool_review_does_not_require_patch_planning() {
+    let (root, launch, _, _) = review_fixture();
+    let args = serde_json::json!({"role":"review", "card":{"diff_ref":{
+        "repo":root,"base":"missing-base","head":"HEAD"
+    }}});
+    let leg = serde_json::json!({
+        "harness":"agy","model":"gemini-4-hydrogen-high","tool_mode":"tools"
+    });
+    let result = crate::review_part_scope::plan(args.as_object().unwrap(), &leg, &launch);
+    std::fs::remove_dir_all(root).unwrap();
+    assert!(matches!(result, Ok(None)));
+}
+
+#[test]
+fn batch_fix_scoped_attachment_uses_the_prepared_request_budget() {
+    use crate::review_part_scope::{attach, PartDispatch};
+    use pg_worker_core::review_split::{ReviewManifest, ReviewPart};
+    let (root, mut launch, _, _) = review_fixture();
+    launch.max_request_tokens = Some(100);
+    let manifest = ReviewManifest {
+        criteria_digest: String::new(),
+        base: "base".into(),
+        head: "head".into(),
+        parts: vec![ReviewPart {
+            name: None,
+            dependency_digest: String::new(),
+            paths: vec!["file".into()],
+            hunks: vec![],
+            changed_lines: 1,
+            file_count: 1,
+            digest: "fixture".into(),
+        }],
+    };
+    let digest = manifest.digest();
+    let part = PartDispatch {
+        group: "fixture",
+        manifest: &manifest,
+        digest: &digest,
+        index: 0,
+        bytes: &[b'x'; 301],
+        inline: true,
+    };
+    let leg = serde_json::json!({"tool_mode":"inline-only","max_request_tokens":500});
+    let error = attach(&part, &mut launch, &leg, "run-fixture", true).unwrap_err();
+    std::fs::remove_dir_all(root).unwrap();
+    assert!(error
+        .into_error_data()
+        .message
+        .contains("scoped inline patch exceeds byte limit"));
+}
+
+#[test]
 fn split_inline_refuses_binary_file_summaries() {
     let (root, mut launch, args, _) = review_fixture();
     let base = args["card"]["diff_ref"]["base_sha"].as_str().unwrap();

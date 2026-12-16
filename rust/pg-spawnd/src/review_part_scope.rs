@@ -161,7 +161,7 @@ fn require_inline_safe(root: &Path, files: &[core::MeasuredPatch]) -> Result<(),
     Ok(())
 }
 
-/// Measure the whole comparison and plan a split for every review transport.
+/// Plan split evidence when the transport needs a patch or the card requests a split.
 pub(crate) fn plan(
     args: &Args,
     leg: &Value,
@@ -171,25 +171,25 @@ pub(crate) fn plan(
     if !reference.is_object() {
         return Ok(None);
     }
-    let range = resolve(reference)?;
-    let scope = reference
-        .get("paths")
-        .map(|value| serde_json::from_value::<Vec<String>>(value.clone()))
-        .transpose()
-        .map_err(|_| parameter("invalid review path scope"))?;
-    let files =
-        core::measure_review_patches(&range.root, &range.base, &range.head, scope.as_deref())
-            .map_err(parameter)?;
     let prompt = launch.prompt.as_deref().unwrap_or("");
     let (prompt, adapter_inlined) = prompt
         .split_once("\n\n=== INLINE DIFF ")
         .map_or((prompt, false), |(prefix, _)| (prefix, true));
-    let mandatory = crate::prompt::is_inline_only(leg);
+    let effective = crate::prompt::effective_prompt_leg(leg, launch);
+    let mandatory = crate::prompt::is_inline_only(&effective);
+    let repository_tools = crate::cli_review::eligible(&effective);
     let inline = mandatory
         || launch.split_inline_diff
         || adapter_inlined
-        || (!crate::cli_review::eligible(leg) && crate::prompt::configured_mode("review") == "on");
-    let effective = crate::prompt::effective_prompt_leg(leg, launch);
+        || (!repository_tools && crate::prompt::configured_mode("review") == "on");
+    if repository_tools && !inline && args["card"]["review_parts"] != true {
+        return Ok(None);
+    }
+    let range = resolve(reference)?;
+    let scope = scoped_paths(reference)?;
+    let files =
+        core::measure_review_patches(&range.root, &range.base, &range.head, scope.as_deref())
+            .map_err(parameter)?;
     let policy = core::configured_review_parts();
     let limits = ReviewLimits::from_policy(&policy, &effective);
     let plan = core::plan_review_parts(
@@ -287,7 +287,8 @@ pub(crate) fn attach(
     let scope = &part.manifest.parts[part.index];
     let banner = core::group_banner(part.index + 1, part.manifest.parts.len(), &scope.paths);
     if part.inline {
-        if part.bytes.len() > core::diff_cap(leg) {
+        let effective = crate::prompt::effective_prompt_leg(leg, launch);
+        if part.bytes.len() > core::diff_cap(&effective) {
             return Err(refuse(
                 "prompt_too_large: scoped inline patch exceeds byte limit".into(),
             ));
@@ -299,7 +300,7 @@ pub(crate) fn attach(
         let payload = core::escape_payload(part.bytes);
         let updated = core::format_review_prompt(
             prompt,
-            crate::prompt::is_inline_only(leg),
+            crate::prompt::is_inline_only(&effective),
             Some(&banner),
             &payload,
         );
