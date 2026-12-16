@@ -11,6 +11,7 @@ pub fn spawnd_binary() -> PathBuf {
 
 /// Production resolves the installed pg-spawnd beside pg-jail; `build_target_binary`
 /// honours the same pairing when `CARGO_MANIFEST_DIR` and `PG_JAIL_BIN` are set.
+#[allow(dead_code)] // Some harnesses only need the binary path.
 pub fn expose_spawnd(command: &mut Command) -> &mut Command {
     let spawnd = spawnd_binary();
     command

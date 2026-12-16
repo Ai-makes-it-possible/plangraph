@@ -552,7 +552,9 @@ def publish_run_record(state, path, body):
                           encoding='utf-8', errors='replace')
     else:
         from .private_io import atomic_write_private
-        subprocess.run([binary, 'record-publish', '--cancellation-projection'], input=body, text=True, encoding='utf-8', check=True, timeout=10, env=dict(os.environ, PLANGRAPH_SPAWN_STATE=str(state))) if (path.with_name('cancelled').exists() or json.loads(body).get('status') == 'cancelled') and (binary := __import__('shutil').which('pg-spawnd')) else atomic_write_private(path, body)
+        if path.with_name('cancelled').exists() or json.loads(body).get('status') == 'cancelled':
+            with __import__('contextlib').suppress(RuntimeError): return lifecycle_command(state, 'record-publish', '--cancellation-projection', input=body, text=True, encoding='utf-8') and None
+        atomic_write_private(path, body)
 
 
 def changed_runs(state, bookmark, *, transport=query_host, review_fleet=False):

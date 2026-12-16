@@ -4,8 +4,12 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[path = "common/spawnd_env.rs"]
+mod spawnd_env;
 #[path = "../../test_support/python.rs"]
 mod test_python;
+
+use spawnd_env::spawnd_binary as context_spawnd;
 
 /// Run the guard with the test-built transcript reader and an isolated search path.
 fn post_tool_hook(state: &Path, rows: &str) -> String {
@@ -23,10 +27,7 @@ fn post_tool_hook(state: &Path, rows: &str) -> String {
         .env("AUTOOS_CTX_HARD", "300000")
         .env_remove("AUTOOS_CTX_HANDOFF_PATH")
         .env("AUTOOS_HANDOFF_CHECK", state.join("missing-checker"))
-        .env(
-            "PLANGRAPH_TEST_FLEET_SPAWND",
-            env!("CARGO_BIN_EXE_pg-spawnd"),
-        )
+        .env("PLANGRAPH_TEST_FLEET_SPAWND", context_spawnd())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -90,7 +91,7 @@ fn context_usage_only_reads_the_bounded_tail() {
     let invalid = r#"{"type":"assistant","message":{"usage":{"input_tokens":true}}}"#;
     let read = |rows: &str| {
         std::fs::write(&transcript, rows).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        let output = Command::new(context_spawnd())
             .arg("context-usage")
             .arg(&transcript)
             .output()
@@ -101,4 +102,26 @@ fn context_usage_only_reads_the_bounded_tail() {
     assert_eq!(read(&format!("{main}\n{invalid}")), Some(310000));
     let padding = " ".repeat(256 * 1024);
     assert_eq!(read(&format!("{main}\n{padding}\n{invalid}")), None);
+}
+
+#[test]
+fn fix_bhxe_context_guard_prefers_the_archived_daemon() {
+    const FIXTURE: &str = "PG_CONTEXT_ARCHIVE_DAEMON_FIXTURE";
+    if let Some(expected) = std::env::var_os(FIXTURE) {
+        assert_eq!(context_spawnd(), std::path::PathBuf::from(expected));
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let archived = temp.path().join("pg-spawnd");
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "fix_bhxe_context_guard_prefers_the_archived_daemon",
+        ])
+        .env(FIXTURE, &archived)
+        .env("NEXTEST_BIN_EXE_pg-spawnd", &archived)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }

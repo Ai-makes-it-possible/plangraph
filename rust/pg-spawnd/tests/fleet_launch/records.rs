@@ -155,7 +155,7 @@ pub fn check_lifecycle(launcher: &Launcher) {
         "agents.json",
         json!([{"sessionId":SID,"kind":"background","state":"done"}]),
     );
-    let mut recover = std::process::Command::new(env!("CARGO_BIN_EXE_pg-spawnd"));
+    let mut recover = std::process::Command::new(crate::spawnd_env::spawnd_binary());
     s.isolate(&mut recover);
     recover.arg("record-recover");
     for _ in 0..2 {
