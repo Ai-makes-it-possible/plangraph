@@ -145,7 +145,12 @@ def test_attempt():
     write(
         root,
         "tests/browser/test_surface.py",
-        "import pytest\n\n@pytest.mark.browser\ndef test_surface():\n    pass\n",
+        r#"import pytest
+
+@pytest.mark.browser
+def test_surface():
+    pass
+"#,
     );
     git(root, &["add", "."]);
     git(root, &["commit", "-qm", "part"]);
