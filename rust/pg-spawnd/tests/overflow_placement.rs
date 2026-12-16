@@ -107,6 +107,67 @@ fn placement_python(home: &std::path::Path, lookup: &std::path::Path) -> std::pr
 
 #[cfg(unix)]
 #[test]
+fn unavailable_comparison_preserves_the_native_and_review_diff_policy() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path();
+    let lookup = home.join("bin");
+    let config = home.join("config/plangraph");
+    std::fs::create_dir(&lookup).unwrap();
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("hosts.json"),
+        r#"{"self":"fixture","hosts":[]}"#,
+    )
+    .unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        lookup.join("pg-spawnd"),
+        r#"#!/bin/sh
+case "$1:$2" in
+    place:--overflow-compare) echo attempted > "$FIXTURE_COMPARE"; exit 2 ;;
+    place:--overflow-json) cat > "$FIXTURE_DECIDE"; echo '{"host":null,"reason":"fixture refusal"}'; exit 0 ;;
+esac
+exec "$FIXTURE_SPAWND" "$@"
+"#,
+    );
+    let repo = home.join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    for (role, with_diff) in [("review", false), ("review", true), ("implement", false)] {
+        let native = role == "implement";
+        let compare = home.join(format!("compare-{role}-{with_diff}"));
+        let decide = home.join(format!("decide-{role}-{with_diff}"));
+        let mut card = json!({"repo": repo});
+        if with_diff {
+            card["diff_ref"] = json!({"repo":repo,"base":"a".repeat(40),"head":"b".repeat(40)});
+        }
+        if native {
+            card["run_kind"] = json!("native-codex");
+        }
+        let mut child = placement_python(home, &lookup)
+            .env("PLANGRAPH_DISK_FLOOR_GB", "1000000")
+            .env("PLANGRAPH_ADMISSION_WAIT_S", "0")
+            .env("FIXTURE_COMPARE", &compare)
+            .env("FIXTURE_DECIDE", &decide)
+            .args(["-m", "plangraph.spawner.cli", "--supervise"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let request = json!({"state":home.join("runs"),"role":role,"card":card,"prompt":"Check the fixture."});
+        writeln!(child.stdin.take().unwrap(), "{request}").unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(compare.is_file(), "comparison command was not attempted");
+        let decision: Value = serde_json::from_slice(&std::fs::read(decide).unwrap()).unwrap();
+        assert_eq!(decision["compare_local"], native || with_diff, "{decision}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn host_readiness_keeps_cpu_probe_failures_separate_from_core_count() {
     let scratch = tempfile::tempdir().unwrap();
     let home = scratch.path();
@@ -131,6 +192,7 @@ case "$last" in
     *"pg-spawnd probe --json"*)
         case "$FIXTURE_CPU_PROBE" in
             success) printf '%s\n' '{"load1":2.5,"psi_cpu_avg10":1.5}' ;;
+            empty) printf ' \n' ;;
             missing) printf '%s\n' '{"load1":2.5}' ;;
             failure) exit 3 ;;
         esac ;;
@@ -142,6 +204,7 @@ esac
     );
     for (probe, failure) in [
         ("success", None),
+        ("empty", Some("missing_response")),
         ("missing", Some("invalid_response")),
         ("failure", Some("command_failed")),
     ] {
