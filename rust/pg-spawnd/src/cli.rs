@@ -254,7 +254,7 @@ pub(crate) fn execute(
         return writeln!(
             out,
             "{}",
-            crate::cli_review::cleanup_owner_can_finish(
+            pg_worker_core::review_completion::cleanup_owner_can_finish(
                 role,
                 status,
                 std::path::Path::new(cancelled)

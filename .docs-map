@@ -171,6 +171,7 @@ rust/plangraph-cli/tests/postgres_test_classification.rs -> docs/TESTING.md
 rust/worker-core/tests/keeper_placement_report.rs -> docs/placement-rules.md
 rust/plangraph-cli/src/standalone_agy.rs -> docs/lean-review-harness.md
 rust/plangraph-cli/tests/agy_standalone.rs -> docs/lean-review-harness.md
+rust/plangraph-cli/tests/cancel_cleanup_bridge.rs -> docs/SPAWNER.md
 rust/plangraph-cli/tests/overflow_placed_base.rs -> docs/SPAWNER.md
 rust/pg-spawnd/tests/ci_merge_policy/full_tier.rs -> docs/TESTING.md
 rust/pg-spawnd/tests/native_writer_fixture/card.rs -> docs/native-codex-writer.md

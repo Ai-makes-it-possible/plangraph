@@ -34,6 +34,17 @@ fn run() -> i32 {
             };
         }
     }
+    if let [command, role, status, cancelled] = args.as_slice() {
+        if command == "review-cleanup-owner" {
+            return i32::from(
+                !pg_worker_core::review_completion::cleanup_owner_can_finish(
+                    role,
+                    status,
+                    std::path::Path::new(cancelled),
+                ),
+            );
+        }
+    }
     if args.first().map(String::as_str) == Some("standalone-agy-command") {
         return match standalone_agy::run(&args[1..]) {
             Ok(argv) => {
