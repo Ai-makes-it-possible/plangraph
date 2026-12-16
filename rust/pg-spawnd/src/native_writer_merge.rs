@@ -71,8 +71,12 @@ impl Host {
     /// Require publication to include the other merge operand even if a turn aborted the merge.
     pub(super) fn require_merge_resolution(&self, head: &str) -> Result<(), String> {
         if self.merge_other.is_some() {
-            self.git(&["merge-base", "--is-ancestor", &self.merge_pin(), head])
-                .map_err(|e| format!("finish the requested merge before review: {e}"))?;
+            for pin in [self.base_pin(), self.merge_pin()] {
+                let admitted =
+                    self.repo_git(&["rev-parse", "--verify", &format!("{pin}^{{commit}}")])?;
+                self.git(&["merge-base", "--is-ancestor", &admitted, head])
+                    .map_err(|e| format!("finish the requested merge before review: {e}"))?;
+            }
             let reference = format!("refs/plangraph/native/{}/merge-result", self.run_id);
             self.mirror_merge_head(head, &reference)?;
         }

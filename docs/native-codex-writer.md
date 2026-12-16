@@ -62,7 +62,7 @@ and records `nav_index.warning`. Use the recorded commit and identity with
 Conflict-resolution cards set `merge.base` and `merge.other` to fully qualified
 branch or tag refs. The worker pins both refs and starts an uncommitted merge
 in a fresh checkout, including when the base is behind main. The writer receives
-Git's unmerged index. The review requires a committed head containing both operands.
+Git's unmerged index. Review requires a committed head containing both source-pinned operands.
 
 A card may name `effort` `medium` or `xhigh` only
 together with `effort_decision: "D-<n>"`; any other effort refuses with
