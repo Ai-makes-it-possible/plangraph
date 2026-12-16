@@ -252,7 +252,21 @@ class SpawnService(SeatSpawnMixin):
         next_refresh = 0
         while True:
             record = self.result(run_id)
-            if os.name != 'nt' and record.get('status') == 'running' and (record.get('supervisor_pid') or record.get('supervisor_stderr_path')) and not record.get('overflow_remote') and time.monotonic() >= next_refresh and (next_refresh := time.monotonic() + 1): record = json.loads((await asyncio.to_thread(__import__('plangraph.spawner.remote_ps', fromlist=['lifecycle_command']).lifecycle_command, self.state, 'reconcile-supervisors', run_id, capture_output=True)).stdout) or record
+            if (os.name != 'nt' and record.get('status') == 'running'
+                    and (record.get('supervisor_pid') or record.get('supervisor_stderr_path'))
+                    and not record.get('overflow_remote') and time.monotonic() >= next_refresh):
+                from .remote_ps import lifecycle_command
+                from contextlib import suppress
+                from subprocess import SubprocessError
+                next_refresh = time.monotonic() + 1
+                remaining = 1 if deadline is None else min(1, max(0, deadline - time.monotonic()))
+                with suppress(OSError, RuntimeError, SubprocessError, TypeError, ValueError):
+                    reply = await asyncio.to_thread(lifecycle_command, self.state, 'reconcile-supervisors',
+                                                  run_id, timeout=remaining, capture_output=True)
+                    settled = json.loads(reply.stdout)
+                    if (isinstance(settled, dict) and settled.get('run_id') == run_id
+                            and settled.get('ended') is not None and isinstance(settled.get('status'), str)):
+                        record = settled
             if record.get('status') == 'completed' and record.get('child_run_id'):
                 run_id = record['child_run_id']
                 next_refresh = 0

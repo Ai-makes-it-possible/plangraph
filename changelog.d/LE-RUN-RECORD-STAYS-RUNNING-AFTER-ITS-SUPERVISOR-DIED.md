@@ -1,1 +1,1 @@
-- Reconcile abandoned supervisor records on the owning host before reporting live runs or admitting new work, preserve recorded child exits, and isolate detached seat supervisors from serve restarts.
+- Reconcile abandoned supervisor records on the owning host before reporting live runs or admitting new work, preserve recorded child exits, and isolate detached seat supervisors from serve restarts. Compatibility reads keep using saved records when the reconciliation helper is temporarily unavailable.
