@@ -235,3 +235,4 @@ rust/plangraph-cli/tests/ci_select_entry.rs -> docs/ci-gate.md
 rust/plangraph-cli/tests/maintained_docs.rs -> docs/ci-gate.md
 rust/worker-core/tests/keeper_placement_report.rs -> docs/placement-rules.md
 rust/plangraph-cli/src/omniroute_go.rs -> deploy/omniroute/README.md
+rust/plangraph-cli/tests/ci_workflow_policy.rs -> docs/ci-gate.md

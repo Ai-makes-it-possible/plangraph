@@ -2,6 +2,14 @@ use serde_json::{json, Value};
 
 use super::{evidence, gate, selection};
 
+#[test]
+fn ci_select_always_job_list_has_all_four_policy_checks() {
+    assert_eq!(
+        gate::ALWAYS,
+        ["scrub", "file-size", "new-code-lang", "changelog-docs"]
+    );
+}
+
 /// Build a successful workflow needs record with selected jobs supplied separately.
 fn needs(outputs: Value, jobs: &[&str]) -> Value {
     let mut needs = json!({"select": {"result": "success", "outputs": outputs}});
