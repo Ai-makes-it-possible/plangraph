@@ -84,6 +84,8 @@ including formatting and Clippy for the changed crates, file size, code and docs
 policy, item trailers and private scrub.
 Pre-review Cargo lints use the writer's reserved target and the shared Rust
 build settings for incremental compilation, debug information and parallel jobs.
+Each Clippy invocation uses the 540-second Rust build limit so it can compile
+dependencies on a cold target. A lint refusal names the step in the affected plan.
 The writer records the exact candidate head and review basis before launching a review.
 The basis records the destination base, the upstream fork, the observed main and
 the selected diff base. The review worker checks the upstream fork against its own

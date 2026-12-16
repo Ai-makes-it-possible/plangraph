@@ -148,27 +148,21 @@ impl Host {
                 .args(["fast-checks", "--plan", "--base", &self.base_pin()])
                 .current_dir(&self.cwd),
         )?;
-        for command in plan.lines().filter_map(|line| {
-            let (label, args) = line.split_once(": cargo ")?;
-            let verb = label.rsplit_once('/')?.1;
-            (matches!(verb, "fmt" | "clippy") && args.split_ascii_whitespace().next() == Some(verb))
-                .then_some(args)
-        }) {
+        run_pre_review_lints(&plan, |command, timeout| {
             let mut lint = self.command("cargo");
             lint.args(command.split_ascii_whitespace())
                 .current_dir(&self.cwd);
             self.apply_cargo_build(&mut lint)?;
-            let (code, stdout, stderr) =
-                crate::adapter::run_command(lint, Duration::from_secs(120))
-                    .map_err(|error| error.into_error_data().message.into_owned())?;
+            let (code, stdout, stderr) = crate::adapter::run_command(lint, timeout)
+                .map_err(|error| error.into_error_data().message.into_owned())?;
             if code != 0 {
                 return Err(format!(
                     "{command} exited {code}: {}\n{stderr}",
                     String::from_utf8_lossy(&stdout)
                 ));
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Construct the owned fast-check command with the writer's admitted build mount.
@@ -198,6 +192,31 @@ impl Host {
         self.apply_cargo_target(&mut command)?;
         Ok(command)
     }
+}
+
+/// Run lint steps from the affected plan, leaving the test steps to the check runner.
+fn run_pre_review_lints(
+    plan: &str,
+    mut run: impl FnMut(&str, Duration) -> Result<(), String>,
+) -> Result<(), String> {
+    for (label, args, budget) in plan.lines().filter_map(|line| {
+        let (label, args) = line.split_once(": cargo ")?;
+        let verb = label.rsplit_once('/')?.1;
+        let seconds = match verb {
+            "fmt" => 120,
+            // Clippy compiles the selected crates and their dependencies on a cold target.
+            "clippy" => 540,
+            _ => return None,
+        };
+        (args.split_ascii_whitespace().next() == Some(verb)).then_some((
+            label,
+            args,
+            Duration::from_secs(seconds),
+        ))
+    }) {
+        run(args, budget).map_err(|error| format!("{label}: {error}"))?;
+    }
+    Ok(())
 }
 
 /// Prepare a Cargo directory without following a replacement mount or overlapping the checkout.
@@ -303,6 +322,25 @@ mod tests {
         let jobs = settings.jobs(cargo_pool::host_cores(), 1).to_string();
         assert_eq!(setting("CARGO_BUILD_JOBS"), Some(jobs.as_str()));
         assert_eq!(setting("RUST_TEST_THREADS"), Some(jobs.as_str()));
+    }
+
+    /// A cold Clippy build gets the build limit and identifies its step if it expires.
+    #[test]
+    fn pre_review_clippy_uses_the_build_limit_and_labels_a_timeout() {
+        let plan = "rust/fmt: cargo fmt -- --check\nrust/clippy: cargo clippy -p fixture\n";
+        let err = run_pre_review_lints(plan, |args, timeout| match args {
+            "fmt -- --check" => {
+                assert_eq!(timeout, Duration::from_secs(120));
+                Ok(())
+            }
+            "clippy -p fixture" => {
+                assert_eq!(timeout, Duration::from_secs(540));
+                Err("command timed out".into())
+            }
+            _ => panic!("unexpected lint {args}"),
+        })
+        .unwrap_err();
+        assert_eq!(err, "rust/clippy: command timed out");
     }
 
     #[test]
