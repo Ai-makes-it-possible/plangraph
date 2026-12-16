@@ -188,7 +188,7 @@ fn go_statement_document_matches_shared_go_row_fixtures() {
     }
 }
 
-/// Preserve ordinary decision indexes and retry GO parsing after subprocess failure.
+/// Cache failed best-effort parses by document version while strict reads remain independent.
 #[test]
 fn keeper_decision_book_retains_rows_when_go_parser_fails() {
     let temp = tempfile::tempdir().unwrap();
@@ -196,19 +196,25 @@ fn keeper_decision_book_retains_rows_when_go_parser_fails() {
     fs::write(&decisions, "| D-1 | demo | GO #12; GO-KEYS [demo:ITEM] |\n").unwrap();
     let probe = r#"
 import json
+from pathlib import Path
 import subprocess
 import sys
 from unittest.mock import patch
 from plangraph.keeper import evidence_decisions as evidence
 
-decisions = evidence.DecisionsAdapter(sys.argv[1])
+path = Path(sys.argv[1])
+decisions = evidence.DecisionsAdapter(path)
+document = path.read_text()
 results = []
-for failure in (FileNotFoundError(), subprocess.CalledProcessError(2, "plangraph"),
-                subprocess.TimeoutExpired("plangraph", 10), "{", "[]"):
+for version, failure in enumerate((FileNotFoundError(), subprocess.CalledProcessError(2, "plangraph"),
+                                  subprocess.TimeoutExpired("plangraph", 10), "{", "[]"), 1):
+    path.write_text(document + "\n" * version)
     outcome = {"side_effect": failure} if isinstance(failure, Exception) else {
         "return_value": subprocess.CompletedProcess([], 0, stdout=failure)}
-    with patch.object(evidence.subprocess, "run", **outcome):
+    with patch.object(evidence.subprocess, "run", **outcome) as parser:
         book = evidence.decision_book(decisions)
+        assert evidence.decision_book(decisions) is book
+        assert parser.call_count == 1
         try:
             evidence.decision_book(decisions, fresh=True)
         except evidence.DecisionsUnreadable:
@@ -217,6 +223,9 @@ for failure in (FileNotFoundError(), subprocess.CalledProcessError(2, "plangraph
             fresh_refused = False
         results.append([list(book["rows"]), sorted(book["index"]["demo:ITEM"]),
                         book["go_rows"], fresh_refused])
+results.append(evidence.decision_book(decisions, fresh=True)["go_rows"]["D-1"]["keys"])
+assert evidence.decision_book(decisions)["go_rows"] == {}
+path.write_text(document)
 results.append(evidence.decision_book(decisions)["go_rows"]["D-1"]["keys"])
 print(json.dumps(results))
 "#;
@@ -236,6 +245,7 @@ print(json.dumps(results))
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let fallback = serde_json::json!([["D-1"], ["D-1"], {}, true]);
     let mut expected = vec![fallback; 5];
+    expected.push(serde_json::json!(["demo:ITEM"]));
     expected.push(serde_json::json!(["demo:ITEM"]));
     assert_eq!(result, serde_json::Value::Array(expected));
 }

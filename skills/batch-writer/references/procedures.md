@@ -65,10 +65,6 @@ the same push, with no bypass. Without a `PUSH:` line the orchestrator or the ho
 
 ## Command limits and reruns
 
-For a fails-at-base note, quote the replay command, full base SHA, failing
-pytest node IDs and output from the scrubbed fast-check environment. Add a
-`Fails-at-Base: <base-sha> <pytest-node-id>` trailer for each claimed failure.
-
 - Never write a wait loop (`until [ -f ... ]`, `while pgrep ...`, `sleep` polling, a monitor on
   a file). Every test, build and check command runs in the foreground under a hard limit
   (`timeout 540 <command>`); one that needs longer is split by crate or test file. Only a
@@ -79,12 +75,6 @@ pytest node IDs and output from the scrubbed fast-check environment. Add a
   The one exception is FAST_CHECKS in step 7 (the stamp command): it runs once per round on
   the committed head and writes the stamp for that exact head, also when a pre-commit run
   chose the same tests.
-
-## Fails-at-base
-
-Quote the replay command, full base SHA, failing pytest node IDs and output from
-the scrubbed fast-check environment. Add a `Fails-at-Base: <base-sha> <pytest-node-id>`
-trailer for each claimed failure.
 
 ## Fix round
 

@@ -259,13 +259,13 @@ fn approvals_stay_bound_to_the_project_pr_head_and_decision() {
     assert!(super::super::go_collect_cli::approvals(&conflict, &e.observed, &aliases).is_err());
 }
 
-/// A recorded GO remains usable after a rewrite of its exact PR head.
+/// Preserve historical GO provenance without approving a different live head.
 #[cfg(unix)]
 #[test]
 fn approvals_resolve_a_historical_go_head() {
     use crate::keeper_commit_map::Aliases;
 
-    let e = green();
+    let mut e = green();
     let old = "a".repeat(40);
     let removed = "b".repeat(40);
     let zero = "0".repeat(40);
@@ -280,8 +280,15 @@ fn approvals_resolve_a_historical_go_head() {
     let approvals = super::super::go_collect_cli::approvals(&rows, &e.observed, &aliases).unwrap();
     assert_eq!(approvals.len(), 1);
     assert_eq!(approvals[0].d_id, "D-100");
-    assert_eq!(approvals[0].head, e.observed.pr_head);
     assert_eq!(approvals[0].migration, Some(28));
+    e.keeper_schema.head = 28;
+    e.approvals = approvals;
+    assert_eq!(codes(&e), ["approval_missing", "migration_missing"]);
+    assert_eq!(e.approvals[0].head, old);
+
+    let current = format!("| D-104 | name | GO #9 GO-HEAD {}; MIGRATION 28 |", e.head);
+    e.approvals = super::super::go_collect_cli::approvals(&current, &e.observed, &aliases).unwrap();
+    assert!(codes(&e).is_empty());
 }
 
 /// A historical commit mapping can carry a manual GO but cannot rebind a computed proof.

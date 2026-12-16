@@ -194,6 +194,7 @@ impl Model {
         Ok(Outcome::Dropped)
     }
 
+    /// Reverse the landing and release its descendants from queued retries.
     pub(crate) fn revert(&mut self, part: PartId) -> Result<Outcome, Denied> {
         if self.parts.get(part as usize).map(|p| p.status) != Some(Status::Landed) {
             return Err(Denied::Phase);
@@ -216,6 +217,7 @@ impl Model {
         }
         for p in family {
             let s = self.parts[p as usize].status;
+            self.parts[p as usize].landed_by = None;
             self.parts[p as usize].verified = false;
             self.parts[p as usize].status = match s {
                 Status::Landed => Status::Dropped,

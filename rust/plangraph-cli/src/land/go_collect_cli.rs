@@ -9,7 +9,7 @@ use crate::keeper_commit_map::Aliases;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::Path, process::Command};
 
-/// Read unique, project-scoped GO decisions for the exact PR head.
+/// Read project-scoped GO decisions with their literal heads, including historical matches.
 pub(super) fn approvals(
     text: &str,
     observed: &Observed,
@@ -42,7 +42,7 @@ pub(super) fn approvals(
             d_id: (*id).into(),
             repo: observed.repo.clone(),
             pr: observed.pr,
-            head: observed.pr_head.clone(),
+            head,
             migration: go_statement::migration_field(statement)?,
             computed,
         };

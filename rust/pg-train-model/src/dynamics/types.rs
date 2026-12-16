@@ -34,6 +34,8 @@ pub(crate) struct Part {
     pub waited: u8,
     /// Times left out as Overlap or Target.
     pub deferrals: u8,
+    /// The train responsible for this part's current landing.
+    pub landed_by: Option<TrainId>,
     /// A landed part whose outcome was verified: a child may follow it.
     pub verified: bool,
     /// Landed once and reverted since: a child registered on it is refused.

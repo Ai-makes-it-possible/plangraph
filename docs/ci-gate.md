@@ -45,10 +45,10 @@ Branch protection on `main` requires only the `ci-gate` check — no review requ
 
 `early-policy` needs only `select` and runs beside the suites. It reads the
 commit-trailer checker from the base revision on pull requests and pushes.
-On a full pull-request run it also checks for the required `MIGRATION` line
+On a pull request to `main` that runs suite selection it also checks for the required `MIGRATION` line
 using the default-branch Cargo dependency cache. `ci-gate` requires the
 job to succeed, and `land-train go-verify` requires it in the full-run evidence.
-The workflow tests pin the migration check to full pull-request runs, verify
+The workflow tests pin the migration check to main-bound pull requests, verify
 its merge-base and head inputs, and require failures to stop the policy job.
 Title and description edits still run the base-pinned checker in the
 `ci-pr-description` check because those edits skip suite selection.

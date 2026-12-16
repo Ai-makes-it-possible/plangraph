@@ -16,7 +16,7 @@ use std::{
 
 /// Resolve the checkout relative to the manifest supplied by the test runner.
 fn repo_root() -> PathBuf {
-    test_python::manifest_dir().join("../..")
+    test_python::cargo_manifest::manifest_dir().join("../..")
 }
 
 fn git(root: &Path, args: &[&str]) -> String {

@@ -108,7 +108,7 @@ fn test_the_step_runs_the_command_on_the_merge_base_and_the_pull_request_body() 
     );
 }
 
-/// The migration check blocks early policy on full pull-request runs.
+/// The migration check blocks early policy on main-bound pull requests.
 #[test]
 fn test_the_step_is_blocking_and_runs_where_go_verify_runs() {
     let docs = Yaml::load_from_str(include_str!("../../../.github/workflows/tests.yml")).unwrap();
@@ -118,7 +118,7 @@ fn test_the_step_is_blocking_and_runs_where_go_verify_runs() {
     let full_pr = "github.event_name == 'pull_request' && needs.select.outputs.full == 'true'";
     assert_eq!(
         migration["if"].as_str().unwrap(),
-        format!("${{{{ {full_pr} }}}}")
+        "${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' }}"
     );
     let go_verify = step(&jobs["ci-gate"], "Verify computed GO");
     assert_eq!(

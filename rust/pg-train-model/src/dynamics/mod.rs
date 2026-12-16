@@ -42,6 +42,7 @@ pub struct Model {
 }
 
 impl Model {
+    /// Start with unregistered parts and an empty train history.
     pub fn new(policy: Policy, specs: impl IntoIterator<Item = PartSpec>) -> Self {
         Model {
             policy,
@@ -52,6 +53,7 @@ impl Model {
                     status: Status::Unregistered,
                     waited: 0,
                     deferrals: 0,
+                    landed_by: None,
                     verified: false,
                     reverted: false,
                 })

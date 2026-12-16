@@ -55,7 +55,7 @@ Pass `build --accept-dir DIR` the launcher's review answers. The build requires 
 one answer across the directory, including answers on older heads. Unreadable answers refuse the
 check. Single seats use the [train part rules](SPAWNER.md#train-part-single-seat-rules) in the
 review route policy. Set `PLANGRAPH_ROUTE_POLICY` to load a replacement policy at runtime.
-A missing file or entry triggers a logged fallback to the legacy Hydrogen leg. Use
+The gate refuses a missing file or a policy without `_train_part_single_seat`. Use
 `--single-seat LEGS` with an approved list of exact leg IDs to override the policy.
 The two required OpenCode legs can qualify together on distinct runs at the
 same head. The manifest's `review_rules` maps each merged part's PR number to its
@@ -178,6 +178,9 @@ changes before merging the row, and confirms the exact row on decisions main.
 The row carries the repository, PR, effective base, head, tree, manifest
 digest, CI run and attempt. The verifier refuses a computed row when any of
 those bindings changes.
+
+Keeper caches a failed GO document parse for best-effort reads of that version. Fresh
+enforcement still requires a valid parse.
 
 Run `plangraph land-train go-collect` with the proof arguments from `land-train verify` and
 `--pr N --ci-run ID --attempt N --data-repo DIR --evidence-out FILE`. The repository comes from the
@@ -307,8 +310,13 @@ For a rewritten project, set `PG_SCHEMA` and `PG_DSN` in the environment of
 `land-train finish`, `land-train go-collect`, and `land-train keeper-schema --slug OWNER/NAME`.
 The commands read the project's
 [imported commit map](KEEPER.md#audit-a-git-history-rewrite) to match recorded
-GO heads. Finish and keeper-schema also resolve the local Git range.
-Finish queries hosted CI using the head reported by the forge.
+GO heads for rehearsal. The collector keeps the literal head in the evidence,
+and live approval requires that head to match the candidate exactly. Finish
+and keeper-schema also resolve the local Git range. Finish queries hosted CI
+using the head reported by the forge. `finish --apply` requires a literal GO
+head that matches the forge and local history before it writes closure evidence.
+Keep production history intact until the Keeper server's evidence and closure verifiers
+also resolve the project map. See [Keeper rewrite readiness](keeper-postgres.md#rehearse-a-history-rewrite).
 
 Without `--apply` it does every read and the `go-row check` and prints the row and what it would
 write. The keeper commands come from `--keeper-router` / `--keeper-l1` or `PG_LAND_KEEPER_ROUTER` /

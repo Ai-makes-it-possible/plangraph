@@ -579,7 +579,6 @@ def decision_book(decisions, *, fresh=False):
     Built once per file version (path, inode, mtime, size) or, for an origin-backed
     adapter, per document content; up to three documents kept.
     An unreadable source is an empty book.
-    A failed GO parse leaves the other indexes readable and retries on the next read.
     ``fresh`` bypasses the cache for enforcement without replacing read books.
     """
     if decisions is None:
@@ -627,10 +626,7 @@ def decision_book(decisions, *, fresh=False):
     rows = _read_rows(decisions) if text is None else {
         did: tuple(lines) for did, lines in parse_rows(text).items()}
     book = _build_book(rows)
-    try:
-        book["go_rows"] = _document_go_rows(text)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return book
+    with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError): book["go_rows"] = _document_go_rows(text)
     with _BOOK_LOCK:
         for old in [k for k in _BOOKS if k[0] == stamp[0]]:
             del _BOOKS[old]

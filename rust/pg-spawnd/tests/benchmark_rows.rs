@@ -306,6 +306,7 @@ assert legacy_path.read_bytes() == before
     );
 }
 
+/// OpenCode Go supplies Kimi's subscription tier to the live review route.
 #[test]
 fn kimi_k31_pro_is_a_web_capable_moonshot_review_leg() {
     let output = test_python::command()
@@ -336,6 +337,7 @@ print(json.dumps(plan.to_dict()['legs']))
         .find(|leg| leg["id"] == "opencode-go-kimi-k3.1-pro")
         .expect("the review route should offer Kimi K3.1 Pro");
     assert_eq!(kimi["family"], "moonshot");
+    assert_eq!(kimi["tier"], "subscription");
     assert_eq!(kimi["web_access"], true);
 }
 
