@@ -7,6 +7,9 @@ mod keeper_postgres;
 mod test_python;
 
 #[cfg(target_os = "linux")]
+#[path = "fleet_launch/cpu_placement.rs"]
+mod cpu_placement;
+#[cfg(target_os = "linux")]
 #[path = "fleet_launch/dry_run.rs"]
 mod dry_run;
 #[cfg(target_os = "linux")]
@@ -27,6 +30,9 @@ mod refusals;
 #[cfg(target_os = "linux")]
 #[path = "fleet_launch/remote.rs"]
 mod remote;
+#[cfg(target_os = "linux")]
+#[path = "fleet_launch/remote_mirror.rs"]
+mod remote_mirror;
 #[cfg(target_os = "linux")]
 #[path = "fleet_launch/restart.rs"]
 mod restart;
@@ -129,6 +135,7 @@ fn check(launcher: &sandbox::Launcher) {
     records::check(launcher);
     records::check_id_resolution(launcher);
     remote::check(launcher);
+    cpu_placement::check(launcher);
     if matches!(launcher, sandbox::Launcher::Rust(_)) {
         restart::check(launcher);
         refusals::check_cargo_target(launcher);

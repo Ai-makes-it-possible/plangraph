@@ -54,3 +54,23 @@ existing exact base/head bundle path.
 Unreadable receipts or receipts without a nonblank remote run ID produce a
 local tracking ID, `acknowledged_unknown=true` and `status=unknown` on the
 selected host; they are never refused or retried.
+
+### CPU headroom
+
+Writer and review placement uses CPU load divided by available processors and
+the CPU pressure `some avg10` reading. Readiness and the memory and disk floors
+determine which hosts can enter placement. The host profile's
+`cpu_load_threshold` defaults to 0.8. A card can request an eligible host with
+`host`. Equally loaded hosts are selected in registry order. Placement records
+include `load_per_core`, `psi_avg10`, and `free_mb`.
+
+The Python launch adapter submits readiness and routing constraints as JSON on
+stdin to `pg-spawnd place --overflow-json`. The command responds with a host and
+a reason. A null host identifies either a local decision or a refusal, as
+indicated by its reason.
+
+`pg-spawnd place --overflow-compare` selects comparison for eligible registry
+requests before the launch adapter reads host capacity. The ranking reads CPU
+from the same fresh readiness record as the admitted memory and disk readings.
+Older readiness records retain their established placement behavior until the
+next CPU-capable readiness sweep.

@@ -146,3 +146,7 @@ The numbered-session resume checks the command's permission mode, model,
 effort, MCP config, settings path and context caps against its launch record.
 Older records may lack some fields. The resume still requires the launcher
 flags and checks every available recorded setting.
+
+Worker session placement measures CPU load and pressure along with memory and
+available disk. It prefers a host under its `cpu_load_threshold` when there is
+one, with configured host order breaking CPU ties within a placement tier.

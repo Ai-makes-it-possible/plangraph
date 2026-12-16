@@ -224,3 +224,9 @@ rust/plangraph-cli/tests/ci_workflow_rules/pytest_selection.rs -> docs/TESTING.m
 rust/pg-spawnd/src/review_check_receipt*.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/native_writer_review_group_tests.rs -> docs/native-codex-writer.md
 rust/plangraph-cli/src/review_gate*.rs -> docs/REVIEW-METHOD.md
+rust/pg-spawnd/src/overflow_placement.rs -> docs/SPAWNER.md
+rust/pg-spawnd/src/overflow_readiness.rs -> docs/SPAWNER.md
+rust/pg-spawnd/tests/overflow_placement.rs -> docs/SPAWNER.md
+rust/pg-spawnd/src/session/placement_capacity.rs -> docs/spawner-sessions.md
+rust/pg-spawnd/tests/fleet_launch/cpu_placement.rs -> docs/spawner-sessions.md
+rust/pg-spawnd/tests/fleet_launch/remote_mirror.rs -> docs/spawner-sessions.md

@@ -141,7 +141,7 @@ fn local(
     request: &Request,
     paths: &Paths,
     admission: &Admission,
-    host: &str,
+    host: &placement::Host,
     resume: Option<&ResumeIdentity>,
     out: &mut dyn Write,
 ) -> io::Result<i32> {
