@@ -55,7 +55,32 @@ fn decision_ledger(data: &Path, observed: &Observed) -> Result<Vec<Approval>, St
             .map(str::to_owned)
             .ok_or_else(|| "decision ledger main has no full SHA".to_owned())
     };
-    let tip = read_tip(&mut data_gh)?;
+    decision_ledger_at(data, observed, || read_tip(&mut data_gh))
+}
+
+/// Read an exact decision source and refuse a ref change during collection.
+fn decision_ledger_at(
+    data: &Path,
+    observed: &Observed,
+    mut read_tip: impl FnMut() -> Result<String, String>,
+) -> Result<Vec<Approval>, String> {
+    let tip = read_tip()?;
+    if git::out(data, &["cat-file", "-e", &format!("{tip}^{{commit}}")]).is_err() {
+        pg_worker_core::host_command::output(
+            Command::new("git").current_dir(data).args([
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "--no-auto-maintenance",
+                "--",
+                "origin",
+                &tip,
+            ]),
+            std::time::Duration::from_secs(60),
+        )
+        .map_err(|error| format!("fetch decision ledger commit {tip}: {error}"))?;
+    }
     let text = git::out(
         data,
         &[
@@ -63,10 +88,46 @@ fn decision_ledger(data: &Path, observed: &Observed) -> Result<Vec<Approval>, St
             &format!("{tip}:{}", super::finish_row::DECISIONS_LOG),
         ],
     )?;
-    if read_tip(&mut data_gh)? != tip {
+    if read_tip()? != tip {
         return Err("decision ledger ref drift while collecting GO evidence".into());
     }
     approvals(&text, observed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::land::{build_tests::g, finish_row::DECISIONS_LOG};
+
+    /// Collection can read an approved decision committed after the local data checkout was cloned.
+    #[test]
+    fn review_followup_decision_collection_fetches_missing_main_object() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("origin");
+        let data = root.path().join("data");
+        std::fs::create_dir(&source).unwrap();
+        g(&source, &["init", "-qb", "main"]);
+        g(&source, &["commit", "--allow-empty", "-qm", "base"]);
+        g(root.path(), &["clone", "--no-local", "origin", "data"]);
+        let head = "a".repeat(40);
+        let path = source.join(DECISIONS_LOG);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, format!("| D-100 | repo | GO #9 GO-HEAD {head} |\n")).unwrap();
+        g(&source, &["add", DECISIONS_LOG]);
+        g(&source, &["commit", "-qm", "record approval"]);
+        let tip = g(&source, &["rev-parse", "HEAD"]);
+        assert!(git::out(&data, &["cat-file", "-t", &tip]).is_err());
+        let observed = Observed {
+            repo: "example/repo".into(),
+            pr: 9,
+            pr_head: head,
+            pr_base: "main".into(),
+            main_tip: "b".repeat(40),
+        };
+        let approvals = decision_ledger_at(&data, &observed, || Ok(tip.clone())).unwrap();
+        assert_eq!(approvals.len(), 1);
+        assert_eq!(approvals[0].d_id, "D-100");
+    }
 }
 
 /// Resolve the forge repository name from a local checkout.

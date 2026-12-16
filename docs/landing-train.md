@@ -160,7 +160,8 @@ For a local package-only test run, build it first with
 Run `plangraph land-train go-collect` with the proof arguments from `land-train verify` and
 `--pr N --ci-run ID --attempt N --data-repo DIR --evidence-out FILE`. The repository comes from the
 train checkout's origin. The data checkout supplies the decisions log at its forge's current main
-commit, which must be present in that checkout. With `--item KEY --review-run ID`, the collector
+commit. The collector fetches the pinned object if the local checkout lacks it and rechecks the
+forge tip after reading. With `--item KEY --review-run ID`, the collector
 checks the delta seat with the same verifier as `land-train admit`. Without a review run it records
 the missing admission so failed or pending CI can still be inspected.
 
