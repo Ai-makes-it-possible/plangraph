@@ -224,4 +224,8 @@ rust/plangraph-cli/tests/ci_workflow_rules/pytest_selection.rs -> docs/TESTING.m
 rust/pg-spawnd/src/review_check_receipt*.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/native_writer_review_group_tests.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_review_progress_tests.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/native_batch_admission.rs -> docs/native-writer-progress-admission.md
+rust/pg-spawnd/src/records_ps.rs -> docs/spawner-ps.md
+rust/pg-spawnd/tests/native_writer_control.rs -> docs/spawner-ps.md
+rust/worker-core/src/run/roster.rs -> docs/spawner-ps.md
 rust/plangraph-cli/src/review_gate*.rs -> docs/REVIEW-METHOD.md

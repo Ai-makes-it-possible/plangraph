@@ -13,7 +13,8 @@ use std::{
 
 const USAGE: &str = "usage: pg-spawnd lane-admit --state PATH (JSON {prompt, card} on stdin)";
 /// The refusal reasons of the lane guard, as they open a refusal message.
-const REASONS: [&str; 4] = [
+const REASONS: [&str; 5] = [
+    "duplicate_batch",
     "lane_unreadable",
     "lane_collision",
     "lane_too_many_keys",
@@ -131,6 +132,7 @@ fn admit_with(
         .ok_or_else(|| parameter("prompt must be a string"))?;
     let extra = card_keys(card, inherited_item);
     let keys = launch_keys(prompt, &extra).map_err(parameter)?;
+    crate::native_batch_admission::check(state, card, &keys)?;
     let repo = card["repo"].as_str().map(Path::new);
     let reason = card
         .get("lane_override_reason")

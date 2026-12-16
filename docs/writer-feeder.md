@@ -26,7 +26,9 @@ A ready item needs a spec card with a nonempty write set. If any entry is blank 
 When the feeder checks another live claim for overlap, it checks both its recorded files and its spec write set.
 Write sets use repository-relative paths. The feeder collapses redundant slash and dot components, rejects parent components in specs, and treats invalid recorded paths as conflicting.
 Each batch consumes one slot and one run's RAM. The next batch avoids all files
-held by earlier batches in the tick. A dry run lists each batch, card and brief
+held by earlier batches in the tick. The fleet listing counts each mirrored
+run once. The native batch preflight checks the configured spawn state's
+records for a held push ref or item before placement. A dry run lists each batch, card and brief
 under `would_start`. A live tick lists accepted launches under `started`.
 Both lists report `slots` and the `stopped` reason. The feeder stops claiming
 and starting launches after 60 seconds from service entry. A launch already

@@ -195,6 +195,7 @@ pub(super) fn runs(
     read_only: bool,
 ) -> Result<Vec<Run>, String> {
     let mut data = output(spawner_listing(env, repo))?;
+    pg_worker_core::run::roster::deduplicate(data["runs"].as_array_mut().ok_or("ps missing runs")?);
     merge_hand_lanes(&mut data, home, env)?;
     // Snapshot is the existing API with full persisted notes, including claimed
     // items. Show omits note; brief only includes its final line and truncates it.
