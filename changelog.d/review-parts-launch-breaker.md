@@ -1,1 +1,1 @@
-A split review group stops dispatching after three consecutive launch failures and ends failed with the launch error, instead of retrying every part of a large manifest; a launch adapter that exits with an error now reports its last stderr line.
+A split review group stops dispatching after three consecutive launch failures and ends failed with the launch error, instead of retrying every part of a large manifest; a launch adapter that exits with an error now reports the last line of its captured stderr (the first 8 KiB).

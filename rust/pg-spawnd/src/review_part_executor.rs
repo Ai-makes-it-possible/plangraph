@@ -78,6 +78,16 @@ impl Saved {
     }
 }
 
+/// Consecutive launch failures after one more launch: a start resets the count (`None`), a parameter
+/// refusal keeps it (it fails only its own part), any other launch error adds one.
+fn next_launch_failures(count: usize, failure_was_refusal: Option<bool>) -> usize {
+    match failure_was_refusal {
+        None => 0,
+        Some(true) => count,
+        Some(false) => count + 1,
+    }
+}
+
 fn unix_seconds() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -251,14 +261,12 @@ pub(crate) fn run(
                 let refused = error.code == rmcp::model::ErrorCode::INVALID_PARAMS;
                 attempt.parameter_refused = refused;
                 saved.save(&path)?;
-                if !refused {
-                    launch_failures += 1;
-                }
+                launch_failures = next_launch_failures(launch_failures, Some(refused));
                 if launch_failures >= LAUNCH_FAILURE_LIMIT {
                     break;
                 }
             } else {
-                launch_failures = 0;
+                launch_failures = next_launch_failures(launch_failures, None);
             }
         }
         if dry || complete || launch_failures >= LAUNCH_FAILURE_LIMIT || Instant::now() >= deadline
@@ -387,6 +395,26 @@ fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launch_failure_count_resets_on_start_and_skips_refusals() {
+        let mut count = 0;
+        for outcome in [
+            Some(false),
+            Some(false),
+            None,
+            Some(false),
+            Some(true),
+            Some(false),
+        ] {
+            count = next_launch_failures(count, outcome);
+        }
+        assert_eq!(count, 2);
+        assert_eq!(
+            next_launch_failures(count, Some(false)),
+            LAUNCH_FAILURE_LIMIT
+        );
+    }
 
     #[test]
     fn missing_verdict_reseats_only_its_part() {
