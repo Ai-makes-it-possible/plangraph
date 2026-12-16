@@ -316,6 +316,8 @@ same evidence deferral as the default adapter. Writer trailers for reviewer
 family exclusions come from the same pinned commit objects as the patch. Both
 reads ignore local Git replacement refs. A Git error reading the local head's
 Writer trailer leaves the part eligible for another attempt.
+Joint integration scopes honor the requested paths. Index, text and dependency
+lookups share a 90-second budget.
 Concurrent dispatches wait for a contended leg lock within the seat admission
 budget. Routes with seat queueing disabled allow 30 seconds for the lock.
 Binary files and files above the inline byte limit receive their own

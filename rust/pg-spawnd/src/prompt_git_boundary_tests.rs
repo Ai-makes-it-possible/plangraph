@@ -68,6 +68,34 @@ fn assert_inline_review_refused(contents: &[u8], reason: &str) {
 }
 
 #[test]
+fn batch_fix_joint_review_preserves_requested_paths() {
+    let (root, _launch, args, _) = review_fixture();
+    let base = args["card"]["diff_ref"]["base_sha"].as_str().unwrap();
+    std::fs::write(root.join("selected"), b"\0binary evidence").unwrap();
+    std::fs::write(root.join("excluded"), b"excluded change").unwrap();
+    git(&root, &["add", "selected", "excluded"]);
+    git(&root, &["commit", "-qm", "scoped changes"]);
+    let head = git(&root, &["rev-parse", "HEAD"]);
+    let args = serde_json::json!({"prompt":"Review the requested path","card":{"diff_ref":{
+        "repo":root,"base":base,"head":head,"paths":["selected"]
+    }}});
+    let plan = crate::review_part_scope::joint_plan(
+        args.as_object().unwrap(),
+        &[serde_json::json!({"tool_mode":"tools"})],
+    )
+    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    let paths: Vec<_> = plan
+        .plan
+        .manifest
+        .parts
+        .iter()
+        .flat_map(|part| &part.paths)
+        .collect();
+    assert_eq!(paths, ["selected"]);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn split_inline_refuses_binary_file_summaries() {
     let (root, mut launch, args, _) = review_fixture();
     let base = args["card"]["diff_ref"]["base_sha"].as_str().unwrap();

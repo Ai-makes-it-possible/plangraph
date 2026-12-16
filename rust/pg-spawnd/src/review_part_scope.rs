@@ -94,6 +94,15 @@ fn refuse(message: String) -> ToolError {
     }
 }
 
+/// Read the requested path scope for either single or joint split planning.
+fn scoped_paths(reference: &Value) -> Result<Option<Vec<String>>, ToolError> {
+    reference
+        .get("paths")
+        .map(|value| serde_json::from_value(value.clone()))
+        .transpose()
+        .map_err(|_| parameter("invalid review path scope"))
+}
+
 /// Reject binary or omitted evidence and check both blobs for key blocks before inlining.
 fn require_inline_safe(root: &Path, files: &[core::MeasuredPatch]) -> Result<(), ToolError> {
     use pg_worker_core::workspace_resolver::git_output_until;
@@ -217,9 +226,12 @@ pub(crate) fn plan(
 
 /// Fix one manifest for all required families using the most restrictive leg limits.
 pub(crate) fn joint_plan(args: &Args, legs: &[Value]) -> Result<ScopePlan, ToolError> {
-    let range = resolve(&args["card"]["diff_ref"])?;
-    let files = core::measure_review_patches(&range.root, &range.base, &range.head, None)
-        .map_err(parameter)?;
+    let reference = &args["card"]["diff_ref"];
+    let range = resolve(reference)?;
+    let scope = scoped_paths(reference)?;
+    let files =
+        core::measure_review_patches(&range.root, &range.base, &range.head, scope.as_deref())
+            .map_err(parameter)?;
     let policy = core::configured_review_parts();
     let combined = legs
         .iter()
@@ -254,7 +266,7 @@ pub(crate) fn joint_plan(args: &Args, legs: &[Value]) -> Result<ScopePlan, ToolE
         .as_str()
         .map(Path::new)
         .unwrap_or(&range.root);
-    core::add_integration_parts(&mut plan, checkout, &files, criteria);
+    core::add_integration_parts(&mut plan, checkout, &files, criteria, scope.as_deref());
     Ok(ScopePlan {
         plan,
         limits: combined,
