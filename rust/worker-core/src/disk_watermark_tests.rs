@@ -33,7 +33,7 @@ fn pulse(
                 100,
             ))
         },
-        measure,
+        |path, device| Some(measure(path, device)),
     )
 }
 
@@ -213,4 +213,32 @@ fn an_interrupted_second_removal_leaves_the_first_result_durable() {
     assert_eq!(records[2]["event"], "removal-started");
     assert_eq!(records[2]["path"].as_str(), second.to_str());
     assert!(second.is_file());
+}
+
+/// Sampling limits and a damaged growth journal cannot suppress a free-space crossing.
+#[test]
+fn round_two_watermark_survives_optional_measurement_failures() {
+    for corrupt in [false, true] {
+        let state = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let calls = std::cell::Cell::new(0);
+        if corrupt {
+            std::fs::write(state.path().join("disk-growth.json"), "invalid").unwrap();
+        }
+        let events = record_sampled(
+            state.path(),
+            [root.path()],
+            100,
+            |_| Ok((10, 100)),
+            &|| {
+                calls.set(calls.get() + 1);
+                corrupt || calls.get() <= 1
+            },
+            &[],
+        )
+        .unwrap();
+        assert!(events
+            .iter()
+            .any(|event| event.starts_with("disk watermark")));
+    }
 }
