@@ -96,3 +96,57 @@ fn manual_fallback_guide_matches_the_configured_groups() {
     assert!(!config.contains("DSBACK 2026-09-28 re-added the block"));
     assert!(!config.contains("ovh-qwen3.8-27b is a managed tier once more"));
 }
+
+#[test]
+fn paid_orchestrator_documents_the_shared_deployment_strategy() {
+    let config = read("deploy/omniroute/clients/litellm/config.yaml");
+    let doc = Yaml::load_from_str(&config).unwrap();
+    let settings = doc[0].as_mapping_get("router_settings").unwrap();
+    let strategy = settings
+        .as_mapping_get("routing_strategy")
+        .unwrap()
+        .as_str()
+        .unwrap();
+    let text = config.split_once("# ── l1-orchestrator-paid:").unwrap().1;
+    let note = text
+        .split_once("  - model_name: l1-orchestrator-paid")
+        .unwrap()
+        .0;
+    assert!(note.contains(strategy));
+    assert!(note.contains("same model name"));
+    assert!(!config.contains("tried in listed order"));
+}
+
+#[test]
+fn opencode_l2_seat_documents_the_current_gateway_window_and_privacy() {
+    let opencode = read("deploy/omniroute/clients/opencode.jsonc");
+    let combos: Value = serde_json::from_str(&read("deploy/omniroute/combos.json")).unwrap();
+    let registry: Value = serde_json::from_str(&read("catalog/ai-registry.json")).unwrap();
+    let route = combos["combos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "l2-orchestrator")
+        .unwrap();
+    let worker = opencode
+        .split_once("\"l2-worker\": {")
+        .unwrap()
+        .1
+        .split_once("\"model\": \"omniroute/l2-orchestrator\"")
+        .unwrap()
+        .0;
+    assert_eq!(
+        route["models"],
+        serde_json::json!(["bzl/deepseek/deepseek-v4-flash-0731free:free"])
+    );
+    assert_eq!(route["context"], "1M");
+    assert_eq!(
+        registry["models"]["deepseek/deepseek-v4-flash-0731free:free"]["context_advertised"],
+        1_048_576
+    );
+    assert!(worker.contains("one eligible BazaarLink DeepSeek leg"));
+    assert!(worker.contains("1,048,576 tokens"));
+    let header = opencode.split_once("\"model\":").unwrap().0;
+    assert!(header.contains("The declared contributor in l1-orchestrator-clean trains on prompts"));
+    assert!(header.contains("Verify each eligible leg's training policy"));
+}

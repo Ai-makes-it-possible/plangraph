@@ -144,6 +144,8 @@ degrades along its own chain, cheapest leg first, exactly:
 **LiteLLM coverage:** Managed proxy groups require at least one transportable registry leg.
 The OpenCode fallback picker uses the registered LiteLLM surfaces. Its paid
 entries select hand-curated direct deployments explicitly.
+The deployments sharing `l1-orchestrator-paid` use the configured
+`simple-shuffle` strategy.
 
 Every other model in a tier already has its paid twin further down the same
 combo (see the mermaid below), so a single-model route for it is the tier

@@ -1,11 +1,11 @@
 # AutoOS LiteLLM router — MANUAL FALLBACK. Primary is OmniRoute (:<port>,
 # docs/models.md), which tracks free-tier churn automatically. Use this when
-# you want LiteLLM instead: same tier names, static chains.
+# you want LiteLLM instead: same tier names, statically configured deployments.
 #
 # Cost efficiency is the design goal, hence the 2-level hierarchy:
 #   l2-worker      smart second level — strong reasoning, free quotas.
 #   l3-driver      daily driver — codegen, research, review, lint. Cheapest.
-#   tierN-paid paid escalation for tierN, tried in listed order.
+#   tierN-paid manually selected paid group for tierN.
 #
 # Paid LiteLLM groups are hand-curated direct endpoints. The registry owns
 # managed groups. OpenRouter free deployments in those groups require an
@@ -311,11 +311,9 @@ model_list:
   # Hand-curated like l2-worker-paid / l3-driver-paid above: SS8 (operator D-657,
   # 2026-10-08) took the paid meta_api and paid deepseek legs out of every
   # registry *chain*, which emptied routes.l1-orchestrator-paid.legs, so the route
-  # renders no combo and sync-router-tiers.py renders no block for it either (it
-  # refuses to invent one). Its paid escalation still lives here, on the direct
-  # endpoints LiteLLM addresses by hand — the meta_api head the note above
-  # prescribes, deepseek last, the chain it carried as a managed block before
-  # SS8. Nothing falls through to it: router_settings.fallbacks stays empty.
+  # renders no OmniRoute combo or managed LiteLLM block. Both direct
+  # deployments below share the same model name and use simple-shuffle.
+  # Select this group explicitly. router_settings.fallbacks stays empty.
   - model_name: l1-orchestrator-paid
     litellm_params:
       model: openai/muse-spark-1.3-contributor
