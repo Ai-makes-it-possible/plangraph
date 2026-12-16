@@ -1,8 +1,19 @@
-//! Check changed lines per commit once the comparison base contains the policy.
+//! Check surviving source additions once the comparison base contains the policy.
 use super::{blocked_language, git, matches, BlockedLanguage};
 use regex::Regex;
+use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 
 const INSTALL_PATH: &str = "rust/pg-policy/src/line_policy.rs";
+pub(super) const PYTHON_FREEZE: &str = "Python lines are frozen (D-7207).";
+static ADDED_HUNK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@").unwrap());
+
+#[derive(Clone, Copy)]
+enum Diff<'a> {
+    Net { base: &'a str, head: &'a str },
+    Commit { commit: &'a str, parents: usize },
+}
 
 struct Edit<'a> {
     path: &'a str,
@@ -18,28 +29,35 @@ impl Edit<'_> {
     }
 }
 
-/// Compare ordinary commits to their parent and two-parent merges to Git's automatic merge.
-fn diff(commit: &str, parents: usize, format: &str, paths: &[&str]) -> Result<String, String> {
+/// Compare endpoints or inspect a commit's own contribution, including merge resolutions.
+fn diff(comparison: Diff<'_>, format: &str, paths: &[&str]) -> Result<String, String> {
+    let net = matches!(comparison, Diff::Net { .. });
     let mut args = vec![
-        "show",
-        "--format=",
+        if net { "diff" } else { "show" },
         "--no-ext-diff",
         "--no-textconv",
         "--no-color",
         "--no-renames",
         format,
     ];
-    if parents == 2 {
-        args.push("--remerge-diff");
-    } else if parents > 2 {
-        args.push("--diff-merges=first-parent");
-    }
     if format == "--numstat" {
         args.push("-z");
     } else {
         args.push("--unified=0");
     }
-    args.extend([commit, "--"]);
+    match comparison {
+        Diff::Net { base, head } => args.extend([base, head]),
+        Diff::Commit { commit, parents } => {
+            args.push("--format=");
+            if parents == 2 {
+                args.push("--remerge-diff");
+            } else if parents > 2 {
+                args.push("--diff-merges=first-parent");
+            }
+            args.push(commit);
+        }
+    }
+    args.push("--");
     args.extend(paths);
     git(&args)
 }
@@ -75,6 +93,19 @@ fn edits<'a>(stats: &'a str, commit: &str) -> Result<Vec<Edit<'a>>, String> {
     Ok(edits)
 }
 
+/// Numstat shows '-' even when a binary path has been deleted.
+fn binary_deletion(edit: &Edit<'_>, head: &str) -> Result<bool, String> {
+    Ok(edit.added.is_none()
+        && git(&[
+            "ls-tree",
+            "--name-only",
+            head,
+            "--",
+            &format!(":(literal){}", edit.path),
+        ])?
+        .is_empty())
+}
+
 /// Match the single replacement line to a literal call to the declared Rust subcommand.
 fn rust_call(line: &str, capability: &str) -> bool {
     if !capability
@@ -101,6 +132,9 @@ fn port(
     let mut deleted = 0_u64;
     let mut changed = None;
     for edit in edits.iter().filter(|edit| edit.python()) {
+        if binary_deletion(edit, commit)? {
+            continue;
+        }
         let (Some(a), Some(d)) = (edit.added, edit.deleted) else {
             return Ok(false);
         };
@@ -113,7 +147,11 @@ fn port(
     let Some(path) = changed.filter(|_| added == 1 && deleted > added) else {
         return Ok(false);
     };
-    let patch = diff(commit, parents, "--patch", &[&format!(":(literal){path}")])?;
+    let patch = diff(
+        Diff::Commit { commit, parents },
+        "--patch",
+        &[&format!(":(literal){path}")],
+    )?;
     let mut additions = patch
         .lines()
         .skip_while(|line| !line.starts_with("@@ "))
@@ -125,12 +163,7 @@ fn port(
 }
 
 /// Evaluate operator approvals and port declarations carried by this exact commit.
-fn python_authorized(
-    commit: &str,
-    parents: usize,
-    edits: &[Edit<'_>],
-    operators: &[&str],
-) -> Result<bool, String> {
+fn python_authorized(commit: &str, parents: usize, operators: &[&str]) -> Result<bool, String> {
     let values = git(&[
         "show",
         "-s",
@@ -145,18 +178,58 @@ fn python_authorized(
         if !reason.is_empty() && operators.contains(&authority) {
             return Ok(true);
         }
-        if authority == "port"
-            && !reason.is_empty()
-            && !reason.contains(char::is_whitespace)
-            && port(commit, parents, edits, reason)?
-        {
-            return Ok(true);
+        if authority == "port" && !reason.is_empty() && !reason.contains(char::is_whitespace) {
+            let stats = diff(Diff::Commit { commit, parents }, "--numstat", &[])?;
+            if port(commit, parents, &edits(&stats, commit)?, reason)? {
+                return Ok(true);
+            }
         }
     }
     Ok(false)
 }
 
-/// Reject newly added lines in blocked source, using only approvals from the selected base.
+/// Attribute the net added Python lines to the commits that supplied them.
+fn python_origins(base: &str, head: &str, edit: &Edit<'_>) -> Result<HashSet<String>, String> {
+    let pathspec = format!(":(literal){}", edit.path);
+    if edit.added.is_none() {
+        let revision = git(&["log", "-1", "--format=%H", head, "--", &pathspec])?;
+        return Ok(HashSet::from([revision.trim().to_owned()]));
+    }
+    let patch = diff(Diff::Net { base, head }, "--patch", &[&pathspec])?;
+    let mut args = vec![
+        "blame".to_owned(),
+        "--incremental".to_owned(),
+        "--ignore-revs-file".to_owned(),
+        String::new(),
+    ];
+    for hunk in patch.lines().filter_map(|line| ADDED_HUNK.captures(line)) {
+        let start: u64 = hunk[1].parse().map_err(|_| "invalid Python diff line")?;
+        let count: u64 = hunk
+            .get(2)
+            .map_or("1", |count| count.as_str())
+            .parse()
+            .map_err(|_| "invalid Python diff line count")?;
+        if count > 0 {
+            args.extend(["-L".into(), format!("{start},+{count}")]);
+        }
+    }
+    if args.len() == 4 {
+        return Err(format!("missing added Python lines for {}", edit.path));
+    }
+    args.extend([format!("{base}..{head}"), "--".into(), edit.path.into()]);
+    let output = git(&args.iter().map(String::as_str).collect::<Vec<_>>())?;
+    Ok(output
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .map(|(first, _)| first)
+        .filter(|first| {
+            matches!(first.len(), 40 | 64) && first.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Reject surviving additions and check Python authorizations on their originating commits.
 pub(super) fn check(
     base: &str,
     head: &str,
@@ -166,55 +239,59 @@ pub(super) fn check(
     if git(&["ls-tree", "--name-only", base, "--", INSTALL_PATH])?.is_empty() {
         return Ok(Vec::new());
     }
-    let range = format!("{base}..{head}");
+    let stats = diff(Diff::Net { base, head }, "--numstat", &[])?;
+    let edits = edits(&stats, head)?;
+    let commits = if edits
+        .iter()
+        .any(|edit| edit.python() && edit.added != Some(0))
+    {
+        git(&["rev-list", "--parents", &format!("{base}..{head}")])?
+    } else {
+        String::new()
+    };
+    let parents: HashMap<_, _> = commits
+        .lines()
+        .filter_map(|row| row.split_once(' '))
+        .map(|(commit, parents)| (commit, parents.split_whitespace().count()))
+        .collect();
+    let mut approvals = HashMap::new();
     let mut errors = Vec::new();
-    for row in git(&["rev-list", "--reverse", "--topo-order", "--parents", &range])?.lines() {
-        let mut words = row.split_whitespace();
-        let commit = words.next().ok_or("missing revision in checked history")?;
-        let parents = words.count();
-        let stats = diff(commit, parents, "--numstat", &[])?;
-        let mut edits = edits(&stats, commit)?;
-        for edit in &mut edits {
-            // Numstat writes "-" for both counts on binary paths, including deletions.
-            if edit.added.is_none()
-                && git(&[
-                    "ls-tree",
-                    "--name-only",
-                    commit,
-                    "--",
-                    &format!(":(literal){}", edit.path),
-                ])?
-                .is_empty()
-            {
-                edit.added = Some(0);
-                edit.deleted = Some(0);
-            }
+    for edit in edits {
+        if edit.added == Some(0) || binary_deletion(&edit, head)? {
+            continue;
         }
-        let python_added = edits
-            .iter()
-            .any(|edit| edit.python() && edit.added != Some(0));
-        let approved = python_added && python_authorized(commit, parents, &edits, operators)?;
-        for edit in edits {
-            if edit.added == Some(0) {
-                continue;
+        if edit.python() {
+            let origins = python_origins(base, head, &edit)?;
+            let mut authorized = !origins.is_empty();
+            for commit in origins {
+                let approved = match approvals.get(&commit) {
+                    Some(&approved) => approved,
+                    None => {
+                        let approved = match parents.get(commit.as_str()) {
+                            Some(&parents) => python_authorized(&commit, parents, operators)?,
+                            None => false,
+                        };
+                        approvals.insert(commit, approved);
+                        approved
+                    }
+                };
+                authorized &= approved;
             }
-            if edit.python() {
-                if !approved {
-                    errors.push(format!(
-                        "FAIL {} in {commit}: Python lines are frozen (D-7207). Port the change to Rust or cite a base OPERATOR decision in Python-Edit.",
-                        edit.path
-                    ));
-                }
-            } else if !matches!((edit.added, edit.deleted), (Some(a), Some(d)) if d > a)
-                && !operator_patterns
-                    .iter()
-                    .any(|pattern| matches(edit.path, pattern))
-            {
+            if !authorized {
                 errors.push(format!(
-                    "FAIL {} in {commit}: new code must be Rust (D-4691). Remove more lines than this edit adds or use a base OPERATOR allowlist decision.",
+                    "FAIL {} in {head}: {PYTHON_FREEZE} Port the capability and its tests to Rust, switch callers, and delete the Python implementation and its tests. A single Rust invocation replacing deleted Python requires Python-Edit: port <capability>. Any other Python addition requires a base OPERATOR decision in Python-Edit.",
                     edit.path
                 ));
             }
+        } else if !matches!((edit.added, edit.deleted), (Some(a), Some(d)) if d > a)
+            && !operator_patterns
+                .iter()
+                .any(|pattern| matches(edit.path, pattern))
+        {
+            errors.push(format!(
+                "FAIL {} in {head}: new code must be Rust (D-4691). Remove more lines than this edit adds or use a base OPERATOR allowlist decision.",
+                edit.path
+            ));
         }
     }
     Ok(errors)

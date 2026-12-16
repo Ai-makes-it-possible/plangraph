@@ -223,6 +223,7 @@ impl Host {
             "PG_WRITER_PLAN_ITEMS",
             serde_json::to_string(&context::item_keys(&self.brief)).map_err(|e| e.to_string())?,
         );
+        session::language_env(&mut command, directory, &self.base_pin());
         if let Some(words) = review::scrub_words() {
             command.env("PLANGRAPH_SCRUB_WORDS", words);
         }
@@ -663,6 +664,9 @@ impl Driver for Host {
             }
         }
         session::execute(self, session_id, prompt)
+    }
+    fn language_refusal(&self) -> Result<Option<String>, String> {
+        session::language_refusal(self)
     }
     fn skill(&mut self, name: &str) -> Result<String, String> {
         let shown = self

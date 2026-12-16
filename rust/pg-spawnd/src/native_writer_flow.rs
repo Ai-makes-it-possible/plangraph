@@ -10,6 +10,11 @@ use std::{io::Read, path::Path};
 #[path = "native_writer_report.rs"]
 mod report;
 
+/// Recognize the language-policy diagnostic from a completed head or its writer report.
+fn python_freeze(failure: &str) -> bool {
+    failure.contains("Python lines are frozen (D-7207).")
+}
+
 /// Collect outstanding items or report why the writer cannot finish them.
 fn unreported_items(record: &Value) -> Result<Vec<String>, (i32, String)> {
     let brief = record["manifest"]["brief"].as_str().unwrap_or_default();
@@ -248,8 +253,16 @@ pub(super) fn writer_attempt(
         record["final_head"] = json!(head);
         let committed = last_turn_head != head;
         last_turn_head.clone_from(&head);
-        if continue_batch(driver, record, &session, committed)? {
-            continue;
+        match continue_batch(driver, record, &session, committed) {
+            Ok(true) => continue,
+            Err((7, refusal)) if !session.is_empty() && python_freeze(&refusal) => {
+                let prompt = timing::python_port_prompt(driver, record, &refusal)?;
+                resume(driver, record, &session, &prompt)?;
+                checked_head = None;
+                continue;
+            }
+            Ok(false) => {}
+            Err(error) => return Err(error),
         }
         record.as_object_mut().unwrap().remove("unreported_items");
         // A first check can use commits already on the worktree at the start of the turn.
@@ -307,7 +320,16 @@ pub(super) fn writer_attempt(
         if let Err((code, failure)) = final_gates(driver, record, &head) {
             record["pre_review_gate_failure"] = json!({"head":head, "output":failure});
             record["head_gate"] = pg_spawnd::head_gate::diagnostic(&base, &head, false, &failure);
-            if failure == STOPPED || session.is_empty() || gate_fixes == FAST_CHECK_FIXES {
+            if failure == STOPPED || session.is_empty() {
+                return Err((code, failure));
+            }
+            if python_freeze(&failure) {
+                let prompt = timing::python_port_prompt(driver, record, &failure)?;
+                resume(driver, record, &session, &prompt)?;
+                checked_head = None;
+                continue;
+            }
+            if gate_fixes == FAST_CHECK_FIXES {
                 return Err((code, failure));
             }
             gate_fixes += 1;

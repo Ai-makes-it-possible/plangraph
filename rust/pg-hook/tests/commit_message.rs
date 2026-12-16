@@ -5,6 +5,10 @@ use std::process::Output;
 fn git(root: &Path, args: &[&str]) -> Output {
     pg_worker_core::git_test_support::command(root)
         .args(args)
+        .env_remove("PG_WRITER_PLAN_ITEMS")
+        .env_remove("PG_WRITER_LANGUAGE_BASE")
+        .env_remove("PG_WRITER_LANGUAGE_REFUSAL")
+        .env_remove("PLANGRAPH_SCRUB_WORDS")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_AUTHOR_NAME", "Test")
@@ -419,3 +423,6 @@ fn writer_gate_refuses_removed_tests_missing_docs_private_words_and_unformatted_
     .unwrap();
     refusal(attempt(message), "cargo fmt --check failed");
 }
+
+#[path = "commit_message/writer_language.rs"]
+mod writer_language;

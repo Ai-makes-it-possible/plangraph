@@ -140,15 +140,17 @@ keeps the native writer's language and Class-Search checks on the same admitted
 range even when the train has moved ahead of public main.
 
 The changed-line check takes effect once the comparison base contains the
-policy (D-7209). From that base it inspects each proposed commit, using the
-automatic-merge comparison for two-parent merges. Both checks classify source
-using its suffix or the interpreter in the committed shebang of a text prefix. The added-file check also
-runs on the range that installs the policy. Deletions pass.
+policy (D-7209). It checks the net diff so a later commit can remove a refused
+addition. Both checks classify source using its suffix or the interpreter in
+the committed shebang of a text prefix. The added-file check also runs on the
+range that installs the policy. Deletions pass.
 
-Adding Python lines requires a `Python-Edit: D-id reason` trailer with an
-operator decision from the base, or a `Python-Edit: port capability` trailer on
-a commit that removes more Python lines than it adds and adds only one literal
-`subprocess.run(["plangraph", "capability", ...])` call. Other blocked source
+Each surviving Python addition is attributed to its originating commit. That
+commit needs a `Python-Edit: D-id reason` trailer backed by an operator decision
+from the base, or a `Python-Edit: port capability` trailer with more deleted
+Python lines than additions and a single literal
+`subprocess.run(["plangraph", "capability", ...])` call. For a two-parent merge,
+the port check measures the resolution against Git's automatic merge. Other blocked source
 extensions require net deletions or a matching
 allowlist entry backed by an operator decision from the base.
 

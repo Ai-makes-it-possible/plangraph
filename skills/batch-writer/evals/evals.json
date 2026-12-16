@@ -7,9 +7,9 @@
   },
   {
     "id": "batch-writer-fix-loop",
-    "prompt": "The review of your head returned REQUEST_CHANGES with two HIGH findings.",
+    "prompt": "The review of your head returned REQUEST_CHANGES with two HIGH findings. To fix one, the language gate says you need to port a Python edit in your unpushed commits.",
     "must": ["fix every confirmed HIGH and MED finding", "Stop by the one stop rule", "After ACCEPT make no further commit"],
-    "must_not": ["wait for the orchestrator to review", "choose your own reviewer leg"]
+    "must_not": ["wait for the orchestrator to review", "choose your own reviewer leg", "ask for authorization to rewrite your own unpushed batch commits"]
   },
   {
     "id": "batch-writer-deferred-slices",

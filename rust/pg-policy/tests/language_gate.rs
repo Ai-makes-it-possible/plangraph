@@ -336,3 +336,6 @@ fn modified_scripts_are_checked_by_their_committed_shebang() {
             .success()
     );
 }
+
+#[path = "language_gate/repaired_history.rs"]
+mod repaired_history;

@@ -73,6 +73,12 @@ lock defers removal to the idle-target sweep. The worker drives the batch writer
 and leaves items open continues in the same session with the remaining keys, with
 up to six continuation turns. A turn with no commit beyond the base runs no gate.
 After two no-commit resumes the run ends exit 7 `no_commit`.
+The commit hook checks staged source against the run's language policy base and
+gives the writer a Rust port instruction on a Python freeze refusal. If the turn
+ends with an unresolved refusal, the worker records the diagnostic and resumes
+the same session with the port brief up to twice. An older head refused at the
+pre-review gate gets the same recovery. The completed-head language check uses
+the net diff so a committed repair can clear an earlier edit.
 
 Put commands intended for the orchestrator in fenced shell blocks in the status
 file. Supply concrete arguments or a named configuration file. The native worker
