@@ -1,0 +1,1 @@
+- Pin Claude route eligibility and protected seat choices, SubQ context ordering, pre-dispatch probe deadlines, and the check role’s tool and Cargo target discovery.
