@@ -118,6 +118,8 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
         let admitted = fixture.record();
         assert_eq!(admitted["status"], "completed", "{admitted:#}");
         assert_eq!(admitted["session_id"], "fixture-session", "{admitted:#}");
+        // Model a resume after the host's start window has elapsed.
+        fs::remove_file(fixture.root.path().join("state/last-codex-writer-start")).unwrap();
         fixture
     }
 

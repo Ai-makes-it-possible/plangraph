@@ -109,6 +109,9 @@ Duplicate and wasted work:
 
 Selection check (`python3 tools/ci_select.py select --files ...`): `docs/` and `*.md` select nothing, except the Rust inputs in `RUST_INPUTS` (`docs/flow-watchdog.md` selects `rust`); `skills/*/SKILL.md` selects `pytest`, plus `rust` for a skill that Rust embeds (`skills/batch-writer/SKILL.md`); `skills/*/evals/evals.json` alone selects `pytest`, and every suite with `full=true` beside a non-text path (D-7122); `tools/ci_select.py` selects every suite; `rust/plangraph-cli/**` selects `pytest`, `pytest-postgres` and `rust` (and Windows); `src/plangraph/**` or `tests/**` selects `pytest` and `pytest-postgres`.
 
+The fleet snapshot test also selects Rust because the fast-checks fixture uses
+its path to exercise the spawner prebuild selection.
+
 ## Known limits of the commit gate
 
 - Gate-Edit and Test-Removal ids are checked for shape (D-<digits>) only, not against the decision log.

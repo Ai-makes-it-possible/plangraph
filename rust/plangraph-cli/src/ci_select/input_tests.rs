@@ -142,6 +142,7 @@ fn ci_select_rust_repository_inputs_are_selected() {
         "tests/fixtures/redact_parity.json",
         "tools/check_changelog_docs.py",
         "tools/probe_admission_policy_guard.py",
+        "tests/test_fleet_snapshot.py",
         "deploy/omniroute/lib/invoke-go-gate.ps1",
         "deploy/omniroute/clients/models.md",
         "AGENTS.md",
@@ -197,6 +198,7 @@ fn ci_select_selection_golden() {
                 | "docs/operations/spawner-disk-admission.md"
                 | "docs/spawner-operations.md"
                 | "src/plangraph/config/improve_protected_paths.json"
+                | "tests/test_fleet_snapshot.py"
                 | "tools/sync-openhands-profiles.py"
         ) {
             // Checkout-relative test assets gain Rust coverage.

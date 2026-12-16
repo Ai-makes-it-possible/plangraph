@@ -137,6 +137,7 @@ const RUST_INPUTS: &[&str] = &[
     "tests/fixtures/keeper_mcp_tools.json",
     "tests/fixtures/operator_turns/**", // rust/plangraph-cli/tests/operator_turns.rs reads the fixtures.
     "tests/conftest.py",
+    "tests/test_fleet_snapshot.py", // Fast-checks fixtures use this path to select the spawner prebuild.
     "tests/merge_batch_gh_stub.py",
     "tests/fixtures/redact_parity.json",
     "tests/fixtures/replan_slice_definition.json",
