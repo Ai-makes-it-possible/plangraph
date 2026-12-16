@@ -280,7 +280,8 @@ The project Claude settings register `pg-hook secret-read` as a blocking
 `tools/hooks/install_hooks.sh --session-rust` before using these settings.
 The guard checks direct reads and shell file operands against
 `secret_paths.json`. A Grep call without a path uses the session working directory.
-The guard follows literal directory changes, checks operands
+The guard follows literal directory changes, including `cd -` after a tracked change, and checks
+comma-separated brace alternatives as separate paths. It checks operands
 around descriptor redirects, inspects shell commands after attached options, and checks
 command substitutions inside double-quoted words and expandable here-documents. The tokenizer
 keeps case-pattern parentheses separate from substitution delimiters.

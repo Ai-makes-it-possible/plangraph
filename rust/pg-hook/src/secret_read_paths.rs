@@ -55,6 +55,7 @@ pub struct Context {
     home: PathBuf,
     xdg: PathBuf,
     cwd: PathBuf,
+    previous_cwd: Option<PathBuf>,
     pub(super) deny: Vec<PathBuf>,
     public: Vec<PathBuf>,
 }
@@ -74,6 +75,7 @@ impl Context {
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| home.join(".config")),
             cwd: cwd.to_path_buf(),
+            previous_cwd: None,
             deny,
             public,
         }
@@ -94,20 +96,27 @@ impl Context {
         text
     }
 
-    /// Follow a literal shell directory change when its destination exists.
+    /// Follow a successful literal directory change and retain its previous directory for `cd -`.
     pub(super) fn chdir(&mut self, args: &[String]) {
         let mut args = args
             .iter()
             .skip_while(|arg| matches!(arg.as_str(), "-L" | "-P"));
         let word = match args.next().map(String::as_str) {
             Some("--") => args.next().map_or("~", String::as_str),
-            Some(word) if !word.starts_with('-') => word,
+            Some(word) if word == "-" || !word.starts_with('-') => word,
             None => "~",
             _ => return,
         };
-        let path = self.cwd.join(self.expand(word));
+        let path = if word == "-" {
+            let Some(previous) = &self.previous_cwd else {
+                return;
+            };
+            previous.clone()
+        } else {
+            self.cwd.join(self.expand(word))
+        };
         if args.next().is_none() && path.is_dir() {
-            self.cwd = normalize(&path);
+            self.previous_cwd = Some(std::mem::replace(&mut self.cwd, normalize(&path)));
         }
     }
 
@@ -138,8 +147,27 @@ impl Context {
         if text.is_empty() || text.starts_with('-') {
             return None;
         }
-        let path = normalize(&self.cwd.join(&text));
-        if has_glob(&text) {
+        let mut pending = vec![text];
+        for _ in 0..MAX_WALK {
+            let pattern = pending.pop()?;
+            if let Some((before, alternatives, after)) = brace_alternatives(&pattern) {
+                pending.extend(
+                    alternatives
+                        .into_iter()
+                        .map(|part| format!("{before}{part}{after}")),
+                );
+            } else if let Some(path) = self.secret_pattern(&pattern) {
+                return Some(path);
+            }
+        }
+        // Excessive expansion cannot be checked within the guard's budget.
+        pending.last().map(|pattern| self.cwd.join(pattern))
+    }
+
+    /// Check a single pathname or glob after expanding shell alternatives.
+    fn secret_pattern(&self, pattern: &str) -> Option<PathBuf> {
+        let path = normalize(&self.cwd.join(pattern));
+        if has_glob(pattern) {
             let hits = expand_glob(&path);
             if let Some(hit) = hits.iter().find(|hit| self.denied(hit)) {
                 return Some(hit.clone());
@@ -153,6 +181,42 @@ impl Context {
         }
         self.denied(&path).then_some(path)
     }
+}
+
+/// Split the first comma-separated brace group into its alternatives, preserving nested groups.
+fn brace_alternatives(pattern: &str) -> Option<(&str, Vec<&str>, &str)> {
+    let mut groups = Vec::new();
+    for (at, ch) in pattern.char_indices() {
+        match ch {
+            '{' => groups.push((at, Vec::new())),
+            ',' => {
+                if let Some((_, separators)) = groups.last_mut() {
+                    separators.push(at);
+                }
+            }
+            '}' => {
+                let Some((start, mut separators)) = groups.pop() else {
+                    continue;
+                };
+                if separators.is_empty() {
+                    continue;
+                }
+                separators.push(at);
+                let mut part_start = start + 1;
+                let parts = separators
+                    .into_iter()
+                    .map(|end| {
+                        let part = &pattern[part_start..end];
+                        part_start = end + 1;
+                        part
+                    })
+                    .collect();
+                return Some((&pattern[..start], parts, &pattern[at + 1..]));
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn has_glob(text: &str) -> bool {

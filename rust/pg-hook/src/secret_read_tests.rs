@@ -1,6 +1,9 @@
 use super::*;
 use std::fs;
 
+#[path = "secret_read_path_tests.rs"]
+mod paths;
+
 /// A fixture home with key, token and env files under the plangraph config directory.
 struct Fixture {
     _dir: tempfile::TempDir,
