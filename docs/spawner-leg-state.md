@@ -147,6 +147,7 @@ Hydrogen keys with either separator and any effort remain readable. Neon,
 Antigravity Sonnet, and Antigravity Opus each use a separate quota pool, and
 bookings apply only within that pool. Native CLI models use this local
 evidence independently of the aggregate gateway snapshot.
+Bare Antigravity Opus identifiers use this same lookup before gateway discovery.
 Explicit provider resets (including `agy` and `opencode-go`) survive the six-hour
 probe-failure TTL and the 24-hour flat `down_s` cap until their stated `reset_at`.
 The native Claude-harness Sonnet-high fallback reads and books the separate

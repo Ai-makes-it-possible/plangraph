@@ -373,6 +373,15 @@ fn fast_checks_builds_spawnd_before_affected_tests() {
         .find("cargo build --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd")
         .expect(&plan);
     assert!(build < plan.find("affected-tests:").expect(&plan), "{plan}");
+    let policy = plan
+        .find(
+            "cargo build --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph",
+        )
+        .expect(&plan);
+    assert!(
+        policy < plan.find("affected-tests:").expect(&plan),
+        "{plan}"
+    );
     assert!(plan.contains("--fleet-spawnd-prebuilt"), "{plan}");
 }
 

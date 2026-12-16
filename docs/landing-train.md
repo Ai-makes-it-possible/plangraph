@@ -96,6 +96,11 @@ and identifies the affected trailer. It reads local Git objects and seat records
 
 ## Deploy table and computed GO
 
+The lander and Keeper use the same Rust GO parser. Keeper requires a verifiable
+statement from the configured local binary before using a GO row to authorize
+a close. See [Keeper merge refresh readback](keeper-operations.md#merge-refresh-readback).
+The fleet helper sets that parser path to the binary built for the CI checkout.
+
 `plangraph land-train deploy-plan --repo DIR --manifest FILE --authorized-hosts A,B --probe-cmd CMD
 [--declared FILE] [--blockers-out FILE]` classifies paths across the train and assigns each family to the
 parts that touch it, including replay commits and merge resolutions. The accepted writer range supplies

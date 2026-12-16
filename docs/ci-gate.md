@@ -46,6 +46,13 @@ For an older base the job extracts its historical Python policy from Git.
 Local preflight and landing callers pass facts to the Rust CI CLI. The part
 entry command uses the test interpreter selected by the caller and reads
 the affected Python inventory through the existing affected-test tool.
+The affected-test runner exports the checkout-built policy CLI for Keeper and
+standalone routing tests. The clean-container README job uses the same fleet
+helper binaries to run the documented check before it attaches evidence.
+Push preflight reports the commit used for its scrub. When the pushed range merges
+known upstream history, the scrub compares with the merge base of the proposed
+head and `origin/main`. A family that fails to prepare or run reports its command
+context and the scrubbed exception text.
 
 Run `plangraph ci select --files PATH...` from the repository root to inspect the Rust
 selector. Its Rust tests check the input registry against the live tree and compare
@@ -236,3 +243,8 @@ changes that remove or weaken an existing row. Existing matches can be removed
 and the corresponding allowances reduced. The PostgreSQL keeper collection
 hook may name individual tests with reasons. The policy refuses new hooks that
 read test source to decide whether to skip an entire file.
+### Pytest collection policy
+
+The policy check rejects new whole-file content reads by `pytest_ignore_collect`,
+including hooks defined conditionally and reads delegated to module-level helpers.
+Use individually named skips with reasons for tests that need an exception.

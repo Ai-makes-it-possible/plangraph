@@ -177,7 +177,7 @@ def run(command, cwd, env):
         named = f" (running test binary: {binary})" if binary else ""
         return 1, f"check exceeded {timeout} second timeout{named}\n"
     except OSError as exc:
-        return 1, f"unable to start check: {type(exc).__name__}\n"
+        return 1, ci_data("preflight-failure", {"family": "check", "command": command, "error": repr(exc)}) + "\n"
 
 
 def rust_execution_commands(commands, config, lane):
@@ -750,7 +750,7 @@ def _main(argv, root, cleanup):
         except OSError as exc:
             raise FailFamily(f"could not prepare PLANGRAPH_TEST_CLI: {exc}") from exc
 
-    scrub = python("split/scrub_check.py", ".", "--base", args.scrub_base or args.base, "--head", args.head,
+    scrub = python("split/scrub_check.py", ".", "--base", json.loads(subprocess.run([*ci_command(), "data", "preflight-scrub-base"], input=json.dumps(dict(root=str(root), base=args.scrub_base or args.base, head=args.head)), stdout=subprocess.PIPE, text=True, check=True).stdout), "--head", args.head,
                    "--rules", str(tools / "split/manifest.toml"),
                    "--rules", str(tools / "split/scrub_ci.toml"))
     words = os.environ.get("PLANGRAPH_SCRUB_WORDS")
@@ -864,6 +864,7 @@ def _main(argv, root, cleanup):
                         print(output, end="", flush=True)
                         infra = bool(code and re.search(r"\bHTTP(?:/\d(?:\.\d)?)?\s+5\d\d\b", output, re.I))
                     status = "PASS" if not code else ("INFRA" if infra else "FAIL")
+                    if code: print(ci_data("preflight-failure", {"family": family, "status": status, "command": command, "error": first_error(output)}), flush=True)
                     if code and family in ("policy", "rust"):
                         # Every check of these families runs, and every failure is reported in one pass.
                         name = Path(command[1]).name if family == "policy" else " ".join(command[:2])
@@ -887,6 +888,7 @@ def _main(argv, root, cleanup):
                 status = "FAIL"
                 print(str(exc) if str(exc).startswith("CARGO FAIL:") else f"{family}: FAIL: {exc}", flush=True)
             except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError):
+                print(ci_data("preflight-failure", {"family": family, "command": getattr(sys.exc_info()[1], "cmd", None) or (locals().get("command") if locals().get("command") in (commands or ()) else None), "commands": commands, "error": repr(sys.exc_info()[1])}), flush=True)
                 status = "FAIL"
             if status in {"FAIL", "INFRA"}:
                 scrub_bad = scrub_bad or (family == "scrub" and status == "FAIL")

@@ -284,9 +284,13 @@ The project Claude settings register `pg-hook secret-read` as a blocking
 `PreToolUse` hook with matcher `Bash|Read|Grep`. Install the binary with
 `tools/hooks/install_hooks.sh --session-rust` before using these settings.
 The guard checks direct reads and shell file operands against
-`secret_paths.json`. It follows literal directory changes, checks operands
-around descriptor redirects, and checks command substitutions inside
-double-quoted words and expandable here-documents. The command tokenizer
+`secret_paths.json`. A Grep call without a path uses the session working directory.
+Recursive Grep searches are checked for credential directories below the search root.
+The guard follows literal directory changes, including `cd -` after a tracked change, and checks
+brace alternatives and ranges before tilde expansion. It resolves symlinks before checking parent
+components and decodes ANSI-C-quoted operands. It checks operands
+around descriptor redirects, inspects shell commands after attached options, and checks
+command substitutions inside double-quoted words and expandable here-documents. The tokenizer
 keeps case-pattern parentheses separate from substitution delimiters. Timed case
 commands keep their headers intact, and a word expanded by substitution counts
 as part of the containing command when recognizing reserved words. Process

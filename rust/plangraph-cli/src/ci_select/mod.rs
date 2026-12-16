@@ -11,6 +11,7 @@ mod facts;
 mod gate;
 mod host_facts;
 mod inputs;
+mod preflight;
 mod selection;
 
 #[cfg(test)]

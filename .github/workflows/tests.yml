@@ -327,20 +327,27 @@ jobs:
           --health-retries 30
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/fleet-helper
+        with:
+          shared: 'false'
       - name: Run README 15-minute path in a clean Python 3.12 container
         shell: bash
         env:
           PG_DSN: postgresql://postgres@postgres/keeper
           POSTGRES_NETWORK: ${{ job.services.postgres.network }}
         run: |
-          image=python:3.12
+          image=python:3.12-trixie
           if ! timeout 90 docker pull "$image"; then
-            image=public.ecr.aws/docker/library/python:3.12
+            image=public.ecr.aws/docker/library/python:3.12-trixie
             timeout 90 docker pull "$image"
           fi
           docker run --pull=never --rm -i --network "$POSTGRES_NETWORK" -e PG_DSN \
-            -v "${{ github.workspace }}:/src:ro" "$image" bash -s <<'CONTAINER'
+            -v "${{ github.workspace }}:/src:ro" \
+            -v "$(dirname "$PLANGRAPH_BIN"):/fleet-tools:ro" "$image" bash -s <<'CONTAINER'
             set -euo pipefail
+            export PATH="/fleet-tools:$PATH"
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends jq
             CLONE_CONFIG=$(mktemp)
             printf "[safe]\n\tdirectory = /src\n\tdirectory = /src/.git\n" > "$CLONE_CONFIG"
             GIT_CONFIG_GLOBAL="$CLONE_CONFIG" git clone --no-local /src /work
@@ -354,11 +361,11 @@ jobs:
             test -s keeper-quickstart
             # Check that the extracted walkthrough creates its own repo and captures evidence in order.
             grep -qF 'git init --quiet .keeper-demo/repo' keeper-quickstart
-            captured=$(grep -nFm1 'bash -c "$CHECK_COMMAND" || CHECK_EXIT=$?' keeper-quickstart)
+            captured=$(grep -nFm1 'pg-spawnd check --repo' keeper-quickstart)
             evidence=$(grep -nFm1 'evidence demo:LOCAL-1' keeper-quickstart)
             test "${captured%%:*}" -lt "${evidence%%:*}"
             sed -n "${evidence%%:*},\$p" keeper-quickstart |
-              grep -F -- '--command "$CHECK_COMMAND" --exit-code "$CHECK_EXIT"' >/dev/null
+              grep -F -- '--host "$CHECK_HOST" --run "$CHECK_RUN"' >/dev/null
             bash keeper-quickstart
           CONTAINER
 
