@@ -241,6 +241,7 @@ fn merge_resolution_is_counted_against_the_fix_limit() {
     let merge = Command::new("git")
         .arg("-C")
         .arg(path)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
         .args(["merge", "--no-commit", "main"])
         .output()
         .unwrap();
