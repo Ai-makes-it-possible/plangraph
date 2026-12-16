@@ -528,8 +528,8 @@ fn review_group(
     state_dir: Option<&Path>,
     work: &Path,
     focus_text: Option<&str>,
-    writers: &[String],
-    group: Option<&WriterGroup>,
+    (writers, group): (&[String], Option<&WriterGroup>),
+    reserve: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<Vec<SeatOutcome>, String> {
     let exclusions = family_exclusions(writers, &args.excluded_families);
     let families = exclusions.as_slice();
@@ -586,6 +586,7 @@ fn review_group(
     let route_legs = route_json["legs"].as_array().map_or(&[][..], Vec::as_slice);
     let first_leg_id = first_leg["id"].as_str();
     let total = groups.len();
+    reserve()?;
     let mut outcomes: Vec<SeatOutcome> = std::thread::scope(|scope| {
         let mut handles = Vec::with_capacity(total);
         for (idx, group_paths) in groups.iter().enumerate() {
@@ -707,7 +708,16 @@ fn review_group(
     Ok(outcomes)
 }
 
+/// Run a review through its ordinary entry point.
 pub fn execute(args: &ReviewArgs) -> Result<i32, String> {
+    execute_with_reservation(args, &mut || Ok(()))
+}
+
+/// Reserve a queued submission immediately before the first seat dispatch.
+pub(crate) fn execute_with_reservation(
+    args: &ReviewArgs,
+    reserve: &mut dyn FnMut() -> Result<(), String>,
+) -> Result<i32, String> {
     let resolved = resolve_and_check_fresh(&args.repo, &args.base, &args.head, !args.no_fetch)?;
     let groups = writer_groups(&resolved.repo_root, &resolved.base_sha, &resolved.head_sha)?;
     let families: Vec<String> = groups
@@ -744,6 +754,7 @@ pub fn execute(args: &ReviewArgs) -> Result<i32, String> {
             focus_text.as_deref(),
             None,
         );
+        reserve()?;
         let group = pg_worker_core::review_split::dispatch_review_parts(
             &resolved.repo_root,
             card,
@@ -768,8 +779,8 @@ pub fn execute(args: &ReviewArgs) -> Result<i32, String> {
             state_dir.as_deref(),
             tmp.path(),
             focus_text.as_deref(),
-            &families,
-            None,
+            (&families, None),
+            reserve,
         )?;
     } else {
         // Several writer families: one pass per group, its seat from outside that group's families.
@@ -782,8 +793,8 @@ pub fn execute(args: &ReviewArgs) -> Result<i32, String> {
                 state_dir.as_deref(),
                 &dir,
                 focus_text.as_deref(),
-                &group.families,
-                Some(group),
+                (&group.families, Some(group)),
+                reserve,
             )?);
         }
         let total = outcomes.len();
