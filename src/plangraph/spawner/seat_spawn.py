@@ -291,7 +291,7 @@ def admit(service, options, *, card=None, preview=False):
         config.get('registry') and review_source_cwd(card, role, options.get('cwd')))
     compare_local = (config.get('registry') and not development_last_resort
                      and not (placed or pinned_cwd or local_repository_review)
-                     and (native or role == 'review' and (card or {}).get('diff_ref') is not None))
+                     and json.loads(__import__("plangraph.spawner.host_ready_source", fromlist=["subprocess"]).subprocess.run([__import__("plangraph.spawner.host_ready_source", fromlist=["build_target_binary"]).build_target_binary(), "place", "--overflow-compare"], input=json.dumps(dict(role=role, native=native, explicit_cwd=explicit_cwd, review_diff=(card or {}).get('diff_ref') is not None, explicit_host=bool((card or {}).get('host')))), capture_output=True, text=True, check=True, timeout=15).stdout))
     if review_workspace:
         remote_first = False
         compare_local = not (placed or pinned_cwd)
