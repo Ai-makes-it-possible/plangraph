@@ -7,6 +7,9 @@ use std::{
     process::Command,
 };
 
+#[path = "head_gate_policy.rs"]
+mod policy_binary;
+
 /// The inputs pinned by the writer's run record.
 pub struct Gate<'a> {
     pub cwd: &'a Path,
@@ -225,6 +228,21 @@ pub fn run_with(
             None
         };
         let started = std::time::Instant::now();
+        let staged = if policy && gate.cwd.join(policy_binary::MANIFEST).is_file() {
+            let mut cargo = command("cargo");
+            for (key, value) in child.get_envs() {
+                match value {
+                    Some(value) => cargo.env(key, value),
+                    None => cargo.env_remove(key),
+                };
+            }
+            Some(policy_binary::build(&mut cargo, gate.cwd).map_err(|e| format!("{name}: {e}"))?)
+        } else {
+            None
+        };
+        if let Some(policy) = &staged {
+            child.env("PG_POLICY_BIN", policy.as_os_str());
+        }
         let output = child.output().map_err(|e| format!("{name}: {e}"))?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
