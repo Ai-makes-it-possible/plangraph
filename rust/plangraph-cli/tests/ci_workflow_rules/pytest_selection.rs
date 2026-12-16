@@ -52,6 +52,30 @@ fn test_ci_uses_affected_on_every_non_full_event_and_has_no_nightly_full_run() {
     assert!(wf["on"].get("schedule").is_none());
     let general = &wf["jobs"]["pytest"];
     let postgres = &wf["jobs"]["pytest-postgres"];
+    let postgres_step = steps(postgres)
+        .into_iter()
+        .find(|step| {
+            step["name"]
+                .as_str()
+                .is_some_and(|name| name.starts_with("pytest ("))
+        })
+        .unwrap();
+    let sources = postgres_step["with"]["command"]
+        .as_str()
+        .unwrap()
+        .lines()
+        .find(|line| line.contains("printf '%s\\n' tests/test_keeper_*.py"))
+        .unwrap();
+    for path in [
+        "tests/test_projector_ddl.py",
+        "tests/test_worker_claim.py",
+        "tests/test_claim_parity_dispatch.py",
+    ] {
+        assert!(
+            sources.split_whitespace().any(|word| word == path),
+            "{path}"
+        );
+    }
     let general_test = "tests/test_split_ci_test_affected_tests.py";
     let keeper_tests = [
         "tests/test_keeper_pg_unit.py",
@@ -164,4 +188,21 @@ fn workflow_selects_with_rust_and_gates_from_base() {
         .as_str()
         .unwrap()
         .contains("pull_request.base.sha"));
+}
+
+#[test]
+fn landing_journal_fixture_reports_when_postgres_is_unconfigured() {
+    let check = |dsn: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+        command
+            .args(["ci", "check-pg-fixture"])
+            .env_remove("PG_DSN");
+        if let Some(dsn) = dsn {
+            command.env("PG_DSN", dsn);
+        }
+        command.status().unwrap().code()
+    };
+    assert_eq!(check(None), Some(77));
+    assert_eq!(check(Some("")), Some(77));
+    assert_eq!(check(Some("postgresql://example.invalid/fixture")), Some(0));
 }

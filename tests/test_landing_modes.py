@@ -55,6 +55,7 @@ def rows(env):
 
 @pytest.fixture
 def journal(env):
+    if __import__('subprocess').run(([os.environ['PLANGRAPH_CI_BIN']] if os.environ.get('PLANGRAPH_CI_BIN') else ['cargo', 'run', '--quiet', '--locked', '-p', 'plangraph-cli', '--bin', 'plangraph', '--']) + ['ci', 'check-pg-fixture'], cwd=__import__('pathlib').Path(__file__).resolve().parents[1] / 'rust', timeout=120).returncode == 77: pytest.skip('landing journal requires PG_DSN')
     path = env.tmp / "keeper.db"
     db = open_db(path, create=True)
     add_principal(db, "lander", "router", [])

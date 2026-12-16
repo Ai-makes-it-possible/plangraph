@@ -329,3 +329,8 @@ pinned revisions, the original selector and environment, and both observations.
 It reports a definitive result only when the original failing test repeats on
 the candidate and the base supplies usable evidence. Inspect the separate
 stdout and stderr files if the result is inconclusive.
+
+Keeper journal tests use `plangraph ci check-pg-fixture` to detect an absent
+`PG_DSN` before opening the journal. The Rust PostgreSQL archive exercises
+cache integrity, anchoring, CLI administration, and the other migrated keeper
+contracts against disposable schemas. The outbox tests run on PostgreSQL.

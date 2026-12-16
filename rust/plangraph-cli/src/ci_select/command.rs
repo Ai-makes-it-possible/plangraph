@@ -281,6 +281,13 @@ pub(super) fn run(argv: &[String]) -> i32 {
         "reuse-full" => reuse_full(root, args),
         "part-cost" => facts::record_cost(args),
         "data" => facts::data(args),
+        "check-pg-fixture" if args.is_empty() => {
+            return if env::var_os("PG_DSN").is_some_and(|dsn| !dsn.is_empty()) {
+                0
+            } else {
+                77
+            };
+        }
         "entry-set" => match entry::run(args) {
             Ok(failed) => return i32::from(failed),
             Err(error) => Err(error),

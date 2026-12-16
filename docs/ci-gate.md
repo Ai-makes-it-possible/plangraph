@@ -224,3 +224,6 @@ changes that remove or weaken an existing row. Existing matches can be removed
 and the corresponding allowances reduced. The PostgreSQL keeper collection
 hook may name individual tests with reasons. The policy refuses new hooks that
 read test source to decide whether to skip an entire file.
+
+The Rust workflow rules exercise the setup action's pin extraction with
+alternate checkout pins and examine shell commands passed to bounded-step.
