@@ -138,6 +138,17 @@ impl Host {
 
     /// Run the format and lint steps from the shared affected plan in the writer's reserved slot.
     pub(super) fn pre_review_lints(&self) -> Result<(), String> {
+        self.pre_review_lints_with(crate::adapter::run_command)
+    }
+
+    /// Run each planned Cargo step with the admitted target and a bounded subprocess.
+    fn pre_review_lints_with(
+        &self,
+        mut run_lint: impl FnMut(
+            Command,
+            Duration,
+        ) -> Result<(i32, Vec<u8>, String), crate::errors::ToolError>,
+    ) -> Result<(), String> {
         if !self.cwd.join("rust/Cargo.toml").is_file()
             || !self.cwd.join("tools/ci_select.py").is_file()
         {
@@ -161,9 +172,21 @@ impl Host {
             lint.args(command.split_ascii_whitespace())
                 .current_dir(&self.cwd);
             self.apply_cargo_build(&mut lint)?;
+            // All-targets Clippy can compile a cold test graph in the reserved slot.
+            let seconds = if command.starts_with("clippy ") {
+                540
+            } else {
+                120
+            };
             let (code, stdout, stderr) =
-                crate::adapter::run_command(lint, Duration::from_secs(120))
-                    .map_err(|error| error.into_error_data().message.into_owned())?;
+                run_lint(lint, Duration::from_secs(seconds)).map_err(|error| match error {
+                    crate::errors::ToolError::Internal(ref reason)
+                        if reason == crate::adapter::COMMAND_TIMEOUT =>
+                    {
+                        format!("cargo {command} timed out after {seconds}s")
+                    }
+                    error => format!("cargo {command}: {}", error.into_error_data().message),
+                })?;
             if code != 0 {
                 return Err(format!(
                     "{command} exited {code}: {}\n{stderr}",
@@ -272,6 +295,37 @@ mod tests {
             "{args}"
         );
         assert!(cwd.join("reviews/status.txt").is_file());
+    }
+
+    /// A cold Clippy compile gets the Rust check budget and reports its identity on timeout.
+    #[test]
+    fn pre_review_clippy_uses_the_cold_build_budget_and_names_its_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut host, _, cwd) = fixture_host(&dir);
+        let git = |args: &[&str]| {
+            super::super::output(pg_worker_core::git_test_support::command(&cwd).args(args))
+                .unwrap()
+        };
+        git(&["update-ref", &host.base_pin(), "HEAD"]);
+        for path in ["rust/Cargo.toml", "tools/ci_select.py"] {
+            fs::create_dir_all(cwd.join(path).parent().unwrap()).unwrap();
+            fs::write(cwd.join(path), "").unwrap();
+        }
+        pg_worker_core::executable_test_support::write_private_executable(
+            dir.path().join("plangraph"),
+            "#!/bin/sh\nprintf '%s\\n' 'rust/clippy: cargo clippy -p fixture'\n",
+        );
+        host.tool_path = format!("{}:{}", dir.path().display(), host.tool_path);
+        let error = host
+            .pre_review_lints_with(|command, timeout| {
+                assert!(command.get_args().any(|arg| arg == "clippy"));
+                assert_eq!(timeout, Duration::from_secs(540));
+                Err(crate::errors::ToolError::Internal(
+                    crate::adapter::COMMAND_TIMEOUT.into(),
+                ))
+            })
+            .unwrap_err();
+        assert_eq!(error, "cargo clippy -p fixture timed out after 540s");
     }
 
     #[test]

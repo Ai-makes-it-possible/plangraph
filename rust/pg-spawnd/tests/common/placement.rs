@@ -81,7 +81,7 @@ impl Fixture {
         if let Some(script) = muse {
             let bin = state.path().join("bin");
             std::fs::create_dir(&bin).unwrap();
-            pg_worker_core::executable_test_support::write_executable(&bin.join("muse"), script);
+            pg_worker_core::executable_test_support::write_executable(bin.join("muse"), script);
             let path = std::env::var_os("PATH").unwrap_or_default();
             cmd.env(
                 "PATH",

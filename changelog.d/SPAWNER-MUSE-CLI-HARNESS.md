@@ -1,1 +1,3 @@
 Route Muse Ember reviews and writers through Muse Code on hosts where it is installed. Read verdicts from Muse terminal events and retain OpenCode as the fallback for the Muse seat.
+
+Give cold pre-review Clippy invocations a bounded nine-minute window and identify the Cargo command in timeout reports.
