@@ -485,8 +485,10 @@ alternatives after recent review health. Unlisted legs retain their relative
 route order. Smart reviews, witness-required reviews, and cards with explicit
 risk tags keep their routed fallback order. Explicit legs, required pairs,
 and split groups retain their planned seats. `route_policy.json` supplies the
-queue timing and limits for
-legs outside the catalog rules. [Seat admission](checkpoints/LE-SEAT-BURST-DRAINS-SMART-REVIEW-LEG.md)
+queue timing and limits for legs outside the catalog rules. A contended bucket
+lock uses the remaining admission budget and returns `seat_queue_timeout` when
+it expires. Seats with a zero queue budget get up to 30 seconds to acquire the
+lock for the occupancy scan. [Seat admission](checkpoints/LE-SEAT-BURST-DRAINS-SMART-REVIEW-LEG.md)
 
 ## Review quota fallback
 

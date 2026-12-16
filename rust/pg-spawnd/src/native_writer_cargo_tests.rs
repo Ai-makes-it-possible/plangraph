@@ -220,4 +220,5 @@ fn pre_review_lint_plan_uses_only_committed_paths() {
         fs::read_to_string(worktree.join("lint-plan-args")).unwrap(),
         format!("fast-checks\n--plan\n--base\n{base_pin}\n--files\ncommitted file.rs\n"),
     );
+    assert!(worktree.join("reviews/status.txt").is_file());
 }

@@ -11,7 +11,6 @@ use catalog::{catalog_bucket, provider, Bucket, Policy};
 
 /// A reservation covers the gap between admission and the run record; past this it is stale.
 const LOCK_NAME: &str = "admission.lock";
-const LOCK_WAIT_WITHOUT_QUEUE: Duration = Duration::from_secs(30);
 const RESERVATION_TTL: f64 = 120.0;
 /// The run-record field that names the reservation a seat was admitted under.
 pub(crate) const TOKEN_FIELD: &str = "seat_reservation";
@@ -175,12 +174,12 @@ pub(crate) fn admit_review_route(
             return match reserve_now(state, &plan["first_leg"], &plan["seat_admission"]) {
                 Ok(slot) => Ok(ReviewRoute::Single(plan, slot)),
                 Err(error) if is_queue_refusal(&error) => {
-                    let ports = Live { state, args };
+                    let mut ports = Live { state, args };
                     let policy = Policy::from_plan(&plan);
-                    let deadline = ports.monotonic() + policy.wait.as_secs_f64();
+                    let began = ports.monotonic();
                     if let Some(bucket) = catalog_bucket(&plan["first_leg"]) {
                         if let Some(slot) = available_alternative(
-                            state, &mut plan, &ports, &policy, &bucket, deadline, None,
+                            state, &mut plan, &mut ports, &policy, &bucket, began, None,
                         )? {
                             return Ok(ReviewRoute::Single(plan, slot));
                         }
@@ -250,7 +249,8 @@ fn admit_with_order<P: Ports>(
             return Ok((plan, None));
         };
         let deadline = began + policy.wait.as_secs_f64();
-        let (count, slot) = slots::take(state, &bucket, ports, queued.as_ref().map(|_| deadline))?;
+        let (count, slot) =
+            slots::take(state, &bucket, ports, began, policy.wait, queued.is_some())?;
         if let Some(slot) = slot {
             return Ok((plan, Some(slot)));
         }
@@ -267,7 +267,7 @@ fn admit_with_order<P: Ports>(
                 ports,
                 &policy,
                 &bucket,
-                deadline,
+                began,
                 Some(order),
             )? {
                 return Ok((plan, slot));
@@ -316,12 +316,13 @@ fn admit_with_order<P: Ports>(
 fn available_alternative(
     state: &Path,
     plan: &mut Value,
-    ports: &impl Ports,
+    ports: &mut impl Ports,
     policy: &Policy,
     first: &Bucket,
-    deadline: f64,
+    began: f64,
     order: Option<&[String]>,
 ) -> Result<Option<Option<Reservation>>, ToolError> {
+    let deadline = began + policy.wait.as_secs_f64();
     let initial = &plan["first_leg"]["id"];
     let smart = plan["smart_review_candidates"].as_array();
     let Some(legs) = plan["legs"].as_array() else {
@@ -347,7 +348,7 @@ fn available_alternative(
             if !tried.insert(bucket.key.clone()) {
                 continue;
             }
-            match slots::take(state, &bucket, ports, Some(deadline))?.1 {
+            match slots::take(state, &bucket, ports, began, policy.wait, true)?.1 {
                 Some(slot) => Some(slot),
                 None => continue,
             }

@@ -10,6 +10,9 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+
+/// A no-queue route still needs to serialize its occupancy scan and reservation.
+const LOCK_WAIT_WITHOUT_QUEUE: Duration = Duration::from_secs(30);
 /// The leg awarded to an active review, including a retry that moved it to another provider.
 fn leg_of(record: &Value) -> Option<&Value> {
     let identified = |leg: &&Value| leg["id"].is_string();
@@ -92,7 +95,7 @@ pub(super) fn occupied(
 }
 
 /// Locate the shared lock and reservations for an admission bucket.
-fn slot_dir(state: &Path, leg: &str) -> PathBuf {
+pub(super) fn slot_dir(state: &Path, leg: &str) -> PathBuf {
     let safe: String = leg
         .chars()
         .map(|c| {
@@ -106,31 +109,57 @@ fn slot_dir(state: &Path, leg: &str) -> PathBuf {
     state.join("seat-slots").join(safe)
 }
 
-/// Serialize admission against a bucket, including aliases and concurrent review starts.
-fn lock_leg(state: &Path, leg: &str) -> Result<pg_worker_core::lockfile::LockGuard, ToolError> {
-    let dir = slot_dir(state, leg);
+/// Serialize admission for a bucket within the remaining lock budget.
+fn lock_bucket(
+    state: &Path,
+    bucket: &Bucket,
+    began: f64,
+    budget: Duration,
+    ports: &mut impl super::Ports,
+) -> Result<pg_worker_core::lockfile::LockGuard, ToolError> {
+    let dir = slot_dir(state, &bucket.key);
     std::fs::create_dir_all(&dir).map_err(|e| ToolError::Internal(e.to_string()))?;
     let path = dir.join(LOCK_NAME);
-    for _ in 0..500 {
+    let deadline = began + budget.as_secs_f64();
+    let remaining = |now: f64| Duration::from_secs_f64((deadline - now).max(0.0));
+    loop {
         match pg_worker_core::lockfile::try_lock(&path) {
             Ok(Some(guard)) => return Ok(guard),
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Ok(None) => {}
             Err(e) => return Err(ToolError::Internal(e.to_string())),
         }
+        let mut now = ports.monotonic();
+        let left = remaining(now);
+        if !left.is_zero() {
+            ports.sleep(left.min(Duration::from_millis(50)));
+            now = ports.monotonic();
+            if !remaining(now).is_zero() {
+                continue;
+            }
+        }
+        let waited = Duration::from_secs_f64((now - began).max(0.0));
+        return Err(refused(format!(
+            "seat_queue_timeout: {} admission lock remained held after {waited:.1?}. Use the fallback seats.",
+            bucket.provider.unwrap_or(&bucket.key)
+        )));
     }
-    Err(refused(
-        "seat_admission_busy: leg admission lock is held".into(),
-    ))
 }
 
 /// Try a single bucket and read the deadline after locking and scanning its occupants.
 pub(super) fn take(
     state: &Path,
     bucket: &Bucket,
-    ports: &impl super::Ports,
-    deadline: Option<f64>,
+    ports: &mut impl super::Ports,
+    began: f64,
+    wait: Duration,
+    enforce_deadline: bool,
 ) -> Result<(usize, Option<Reservation>), ToolError> {
-    let _lock = lock_leg(state, &bucket.key)?;
+    let lock_wait = if wait.is_zero() {
+        LOCK_WAIT_WITHOUT_QUEUE
+    } else {
+        wait
+    };
+    let _lock = lock_bucket(state, bucket, began, lock_wait, ports)?;
     let (count, stale) = occupied(
         state,
         &crate::records::list_runs(state),
@@ -140,7 +169,9 @@ pub(super) fn take(
     for path in stale {
         let _ = std::fs::remove_file(path);
     }
-    if count >= bucket.limit || deadline.is_some_and(|end| ports.monotonic() >= end) {
+    if count >= bucket.limit
+        || (enforce_deadline && ports.monotonic() >= began + wait.as_secs_f64())
+    {
         return Ok((count, None));
     }
     let path = slot_dir(state, &bucket.key).join(format!("{}-{}", std::process::id(), nonce()));

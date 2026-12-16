@@ -721,7 +721,7 @@ fn a_route_error_after_the_budget_is_spent_is_a_timeout_not_an_error() {
 #[test]
 fn split_executor_admission_waits_for_a_contended_leg_lock() {
     let state = tempfile::tempdir().unwrap();
-    let dir = slot_dir(state.path(), HYDROGEN);
+    let dir = slots::slot_dir(state.path(), HYDROGEN);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(LOCK_NAME);
     let mut held = pg_worker_core::lockfile::try_lock(&path).unwrap();
@@ -745,4 +745,26 @@ fn split_executor_admission_waits_for_a_contended_leg_lock() {
     let message = error.into_error_data().message;
     assert!(message.starts_with("seat_queue_timeout:"), "{message}");
     assert!((ports.now() - 1002.0).abs() < 0.000_001);
+}
+
+/// Releasing a contended lock at the deadline does not give the expired seat a slot.
+#[test]
+fn split_executor_admission_refuses_a_lock_released_at_the_deadline() {
+    let state = tempfile::tempdir().unwrap();
+    let dir = slots::slot_dir(state.path(), HYDROGEN);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut held = pg_worker_core::lockfile::try_lock(&dir.join(LOCK_NAME)).unwrap();
+    let waited = |now| Duration::from_secs_f64(now - 1000.0);
+    let mut ports = Fake::new(vec![], |now| {
+        if waited(now) >= Duration::from_secs(2) {
+            held.take();
+        }
+    });
+    let error = admit(state.path(), plan(&[HYDROGEN], 1, 2.0), &mut ports)
+        .err()
+        .expect("the admission deadline must take precedence");
+    assert!(is_queue_refusal(&error));
+    assert_eq!(waited(ports.now()), Duration::from_secs(2));
+    drop(ports);
+    assert!(held.is_none());
 }

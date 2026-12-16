@@ -96,8 +96,10 @@ in those blocks. The run record names the line and problem before review starts.
 Once the batch is written, the worker runs the repository's seconds-fast gates,
 including formatting and Clippy for the changed crates, file size, code and docs
 policy, item trailers and private scrub.
-Pre-review Cargo lints select files from the committed head's diff and run in
-the writer's reserved target with the shared Rust build settings.
+Pre-review Cargo lints use the writer's reserved target and the shared Rust
+build settings for incremental compilation, debug information and parallel jobs.
+The lint plan uses the committed base-to-head paths so local writer reports
+stay outside the crate selection.
 Each planned Cargo format or Clippy command has a 900-second deadline. A timeout
 names the Cargo command and its deadline in the pre-review gate failure.
 A pre-review timeout ends the round as `gate_unavailable` and preserves the
