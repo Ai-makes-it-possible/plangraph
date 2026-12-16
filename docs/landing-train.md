@@ -5,7 +5,8 @@
 
 The local Windows replay reads the candidate workflow through `pg-spawnd windows-ci-commands`.
 It replays the cargo test steps from both Windows jobs when both are present, including the
-`plangraph-cli` setup contract in the spawner job. It refuses an empty leg.
+`plangraph-cli` setup contract in the spawner job. It refuses empty legs, malformed
+steps, and Cargo arguments that require quoting in the remote PowerShell script.
 
 - **Registrar rules** (`registrar.rs`): every observed head is pinned under `land/seen/<pr>/<head>`, a READY head also
   under `land/ready/<pr>/<head>`. A pull request whose base ref is another open pull request's head branch is its child:
