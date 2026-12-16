@@ -444,7 +444,9 @@ The Rule 3.3 classifier reads
 `src/plangraph/config/improve_protected_paths.json`. Its entries are regular
 expressions over normalized repository-relative paths. The list covers the
 existing gate and landing-verifier paths, CI workflows, metric definitions,
-telemetry writers, discovery policy, and the list itself. Add evaluation
+telemetry writers, discovery policy, and the list itself. Benchmark gate scripts
+are covered by their filename prefix. Telemetry files match by exact filename,
+and the telemetry crate is covered as a subtree. Add evaluation
 assets to this list when they enter the repository.
 
 ### Checking measured rulings
