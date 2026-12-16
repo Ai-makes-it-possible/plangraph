@@ -98,9 +98,11 @@ impl Context {
 
     /// Follow a successful literal directory change and retain its previous directory for `cd -`.
     pub(super) fn chdir(&mut self, args: &[String]) {
-        let mut args = args
-            .iter()
-            .skip_while(|arg| matches!(arg.as_str(), "-L" | "-P"));
+        let mut args = args.iter().peekable();
+        let mut physical = false;
+        while let Some(option) = args.next_if(|arg| matches!(arg.as_str(), "-L" | "-P")) {
+            physical = option == "-P";
+        }
         let word = match args.next().map(String::as_str) {
             Some("--") => args.next().map_or("~", String::as_str),
             Some(word) if word == "-" || !word.starts_with('-') => word,
@@ -115,8 +117,13 @@ impl Context {
         } else {
             self.cwd.join(self.expand(word))
         };
-        if args.next().is_none() && path.is_dir() {
-            self.previous_cwd = Some(std::mem::replace(&mut self.cwd, normalize(&path)));
+        let destination = if physical {
+            std::fs::canonicalize(&path).ok()
+        } else {
+            Some(normalize(&path))
+        };
+        if let Some(destination) = destination.filter(|dir| args.next().is_none() && dir.is_dir()) {
+            self.previous_cwd = Some(std::mem::replace(&mut self.cwd, destination));
         }
     }
 
@@ -129,11 +136,21 @@ impl Context {
         {
             return false;
         }
+        let lexical = normalize(path);
         self.deny.iter().any(|denied| {
-            path.starts_with(denied)
+            lexical.starts_with(denied)
                 || resolved
                     .as_ref()
                     .is_some_and(|real| real.starts_with(denied))
+        })
+    }
+
+    /// A recursive search includes a credential directory even when its root is higher up.
+    pub(super) fn secret_in_search(&self, word: &str) -> Option<PathBuf> {
+        self.secret_in(word).or_else(|| {
+            let root = self.cwd.join(self.expand(word));
+            let root = std::fs::canonicalize(root).ok()?;
+            self.deny.iter().find(|dir| dir.starts_with(&root)).cloned()
         })
     }
 
@@ -143,11 +160,10 @@ impl Context {
             .split_once('=')
             .filter(|_| word.starts_with('-'))
             .map_or(word, |(_, v)| v);
-        let text = self.expand(word);
-        if text.is_empty() || text.starts_with('-') {
+        if word.is_empty() || word.starts_with('-') {
             return None;
         }
-        let mut pending = vec![text];
+        let mut pending = vec![word.to_owned()];
         for _ in 0..MAX_WALK {
             let pattern = pending.pop()?;
             if let Some((before, alternatives, after)) = brace_alternatives(&pattern) {
@@ -159,7 +175,7 @@ impl Context {
                         .into_iter()
                         .map(|part| format!("{before}{part}{after}")),
                 );
-            } else if let Some(path) = self.secret_pattern(&pattern) {
+            } else if let Some(path) = self.secret_pattern(&self.expand(&pattern)) {
                 return Some(path);
             }
         }
@@ -169,7 +185,7 @@ impl Context {
 
     /// Check a single pathname or glob after expanding shell alternatives.
     fn secret_pattern(&self, pattern: &str) -> Option<PathBuf> {
-        let path = normalize(&self.cwd.join(pattern));
+        let path = self.cwd.join(pattern);
         if has_glob(pattern) {
             let hits = expand_glob(&path);
             if let Some(hit) = hits.iter().find(|hit| self.denied(hit)) {

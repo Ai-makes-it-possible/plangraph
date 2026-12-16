@@ -402,7 +402,11 @@ pub fn check_tool(tool: &str, input: &Value, ctx: &Context) -> Option<String> {
             return check_command(command, ctx);
         }
         "Read" => input["file_path"].as_str()?,
-        "Grep" => input["path"].as_str().unwrap_or("."),
+        "Grep" => {
+            return ctx
+                .secret_in_search(input["path"].as_str().unwrap_or("."))
+                .map(|file| refusal(tool, &file, ctx))
+        }
         _ => return None,
     };
     ctx.secret_in(path).map(|file| refusal(tool, &file, ctx))

@@ -2,6 +2,8 @@
 
 use std::collections::VecDeque;
 
+#[path = "secret_read_ansi_quote.rs"]
+mod ansi_quote;
 #[path = "secret_read_case.rs"]
 mod case;
 
@@ -210,6 +212,16 @@ pub(super) fn simple_commands(text: &str) -> Vec<Vec<String>> {
             } else {
                 word.push(c);
             }
+        } else if c == '$' && next == Some('\'') {
+            index += 1;
+            word.push_str(&ansi_quote::consume(&chars, &mut index));
+            in_word = true;
+            plain_word = false;
+        } else if c == '$' && next == Some('"') {
+            index += 1;
+            double = true;
+            in_word = true;
+            plain_word = false;
         } else if c == '\'' {
             single = true;
             in_word = true;
@@ -222,8 +234,12 @@ pub(super) fn simple_commands(text: &str) -> Vec<Vec<String>> {
             while index < chars.len() && chars[index] != '\n' {
                 index += 1;
             }
-        } else if matches!(c, ';' | '&' | '|' | '\n' | '(' | ')' | '{' | '}')
-            && (c != '{' && c != '}' || !in_word)
+        } else if matches!(c, ';' | '&' | '|' | '\n' | '(' | ')')
+            || (matches!(c, '{' | '}')
+                && !in_word
+                && next.is_none_or(|ch| {
+                    ch.is_whitespace() || matches!(ch, ';' | '&' | '|' | '(' | ')' | '<' | '>')
+                }))
         {
             if c == '&' && next == Some('>') {
                 continue;
