@@ -787,7 +787,7 @@ class LandingJournalUnavailable(MergeBatchError):
 
 def landing_journal(repo, action, **fields):
     """Send a journal request and distinguish unsupported commands from Keeper refusals."""
-    response = run([plangraph_command(), "landing", "journal"],
+    response = run([os.environ.get("PLANGRAPH_TEST_FLEET_SPAWND") or "pg-spawnd", "launch-landing-journal", plangraph_command()],
                    input=json.dumps(dict(fields, repo=repo, action=action)), timeout=35, ok=(0, 2))
     if response.returncode == 2:
         raise LandingJournalUnavailable("plangraph does not support landing journal")

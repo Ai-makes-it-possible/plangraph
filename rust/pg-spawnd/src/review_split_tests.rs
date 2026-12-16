@@ -112,8 +112,32 @@ fn seat(status: &str, exit: i64, verdict: Option<&str>) -> Value {
                        "review_group": {"index": 1, "total": 2, "paths": ["a/x"]}});
     if let Some(v) = verdict {
         r["verdict"] = json!(v);
+        r["stdout_tail"] = json!(format!("VERDICT: {v}\n"));
     }
     r
+}
+
+/// Report zero valid reviews even if a terminated run carries a stale verdict field.
+#[test]
+fn review_followup_empty_truncated_and_transport_replies_are_no_review() {
+    let state = tempfile::tempdir().unwrap();
+    for text in [
+        "",
+        "FILES READ: src/lib.rs\nThe review was cut short.\nVERDICT:",
+        "Transport: ECONNRESET",
+        "429 RESOURCE_EXHAUSTED",
+        "Model unavailable",
+        "Usage limit reached",
+    ] {
+        let mut record = seat("completed", 0, Some("PASS"));
+        record["stdout_tail"] = json!(text);
+        let group = aggregate_group_seats(state.path(), "seats-a", &[record], false);
+        assert_eq!(group["verdict"], "NOREVIEW", "{text:?}");
+        assert_eq!(group["passed"], false);
+    }
+    let mut rejected = seat("completed", 0, Some("PASS"));
+    rejected["verdict"] = json!("no_verdict");
+    assert_eq!(seat_verdict(state.path(), &rejected), None);
 }
 
 #[test]
@@ -155,6 +179,7 @@ fn aggregate_fails_the_review_when_any_group_does_not_pass() {
     assert_eq!(pending["status"], "running");
     assert_eq!(pending["passed"], false);
     let none = aggregate_group_seats(st, "seats-a", &[], false);
+    assert_eq!(none["verdict"], "NOREVIEW");
     assert_eq!(
         (none["status"].as_str(), none["passed"].as_bool()),
         (Some("failed"), Some(false))

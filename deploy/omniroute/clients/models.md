@@ -269,6 +269,12 @@ Under D-284, `gemini-3.8-flash` and `openrouter/google/` spawn pins were held ba
   `tools/sync-openhands-profiles.py` resolve keys per `gateway`, and the
   suites assert the direct profile gets the right key.
 
+The sync tool uses `pg-spawnd` to publish key-bearing profiles atomically.
+On Unix, the profile directory is private and profile files have mode
+`0600`, including when a repeat sync repairs an existing file.
+For LiteLLM, the sync tool looks for `configuration/litellm/.env` first
+and falls back to `deploy/omniroute/clients/litellm/.env`.
+
 ## Role labels (display names — the `t*-*` ids are the contract)
 
 The ids are a contract: saved selections, `--only` flags, `opencode.jsonc`

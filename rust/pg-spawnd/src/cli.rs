@@ -212,6 +212,12 @@ pub(crate) fn execute(
     if verb.as_deref() == Some("context-usage") {
         return crate::context_usage::execute(&rest, out);
     }
+    if verb.as_deref() == Some("openhands-profile") {
+        return crate::openhands_profiles::execute(&rest, std::io::stdin().lock(), out);
+    }
+    if verb.as_deref() == Some("postgres-keeper-source") && rest.is_empty() {
+        return crate::postgres_test_source::execute(std::io::stdin().lock(), out);
+    }
     if verb.as_deref() == Some("worker-liveness") {
         return crate::worker_liveness::execute(&rest, out);
     }

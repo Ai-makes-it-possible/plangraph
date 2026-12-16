@@ -41,7 +41,8 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
                     }
                     "units" => units().map(Source::Incidents),
                     "CI" => ci(&state, now).map(Source::Incidents),
-                    "runs" => runs(&state.join("runs"), now).map(Source::Incidents),
+                    "runs" => runs(&state.join("runs"), now)
+                        .map(|(rows, gaps)| Source::RunIncidents(rows, gaps)),
                     _ => push_refusals(&state, now).map(Source::Incidents),
                 };
                 let _ = tx.send((source, reading));
@@ -62,6 +63,12 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         pending.remove(source);
         match result {
             Ok(Source::Incidents(rows)) => incidents.extend(rows),
+            Ok(Source::RunIncidents(rows, gaps)) => {
+                incidents.extend(rows);
+                if gaps > 0 {
+                    errors.insert((source, format!("{gaps} malformed run observations")));
+                }
+            }
             Ok(Source::Tracking((items, links))) => {
                 keys.extend(items);
                 covered.extend(links);
@@ -126,15 +133,17 @@ type Incident = (String, Vec<String>);
 
 enum Source {
     Incidents(Vec<Incident>),
+    RunIncidents(Vec<Incident>, usize),
     Tracking((BTreeSet<String>, BTreeSet<String>)),
 }
 
 /// Select failed/refused terminal runs and individual native push refusals in the window.
-fn runs(root: &Path, now: i64) -> Result<Vec<Incident>, String> {
+fn runs(root: &Path, now: i64) -> Result<(Vec<Incident>, usize), String> {
     if !root.is_dir() {
         return Err("run record directory unavailable".into());
     }
     let mut incidents = Vec::new();
+    let mut gaps = 0;
     for dir in entries(root, true)? {
         if !dir
             .file_name()
@@ -143,40 +152,51 @@ fn runs(root: &Path, now: i64) -> Result<Vec<Incident>, String> {
             continue;
         }
         let path = dir.join("record.json");
-        let Some(row) = read_json::<Value>(&path)? else {
-            continue;
-        };
-        match row["status"].as_str().ok_or("run record missing status")? {
-            "failed" | "refused" | "stalled" | "stalled_no_leg" | "timeout" | "orphaned" => {
-                let ended = row["ended"].as_f64().ok_or("failed run missing end time")?;
-                if recent(now, ended as i64) {
-                    let reason = row["reason"]
-                        .as_str()
-                        .or(row["refusal"].as_str())
-                        .or(row["error"].as_str())
-                        .ok_or("failed run missing reason")?;
-                    // A terminal failure can echo the same refusal saved in push_failures.
-                    if !row["push_failures"].as_array().is_some_and(|refusals| {
-                        refusals.iter().any(|failure| failure["output"] == reason)
-                    }) {
-                        incidents.push((reason.into(), Vec::new()));
-                    }
-                }
+        let row = match read_json::<Value>(&path) {
+            Ok(Some(row)) => row,
+            Ok(None) => continue,
+            Err(_) => {
+                gaps += 1;
+                continue;
             }
-            _ => (),
+        };
+        match terminal_reason(&row, now) {
+            Ok(reason) => incidents.extend(reason.map(|reason| (reason.to_owned(), Vec::new()))),
+            Err(()) => gaps += 1,
         }
-        if let Some(refusals) = row["push_failures"].as_array() {
-            for refusal in refusals {
-                if recent(now, event_time(&refusal["at"])?) {
-                    let reason = refusal["output"]
-                        .as_str()
-                        .ok_or("push refusal missing output")?;
-                    incidents.push((reason.into(), Vec::new()));
-                }
+        for refusal in row["push_failures"].as_array().into_iter().flatten() {
+            match event_time(&refusal["at"]) {
+                Ok(at) if !recent(now, at) => (),
+                Ok(_) => match refusal["output"].as_str() {
+                    Some(reason) => incidents.push((reason.to_owned(), Vec::new())),
+                    None => gaps += 1,
+                },
+                Err(_) => gaps += 1,
             }
         }
     }
-    Ok(incidents)
+    Ok((incidents, gaps))
+}
+
+/// Return a recent terminal failure, excluding duplicates saved as push refusals.
+fn terminal_reason(row: &Value, now: i64) -> Result<Option<&str>, ()> {
+    let state = row["status"].as_str().ok_or(())?;
+    if !matches!(
+        state,
+        "failed" | "refused" | "stalled" | "stalled_no_leg" | "timeout" | "orphaned"
+    ) || !recent(now, row["ended"].as_f64().ok_or(())? as i64)
+    {
+        return Ok(None);
+    }
+    let reason = row["reason"]
+        .as_str()
+        .or(row["refusal"].as_str())
+        .or(row["error"].as_str())
+        .ok_or(())?;
+    let echoed = row["push_failures"]
+        .as_array()
+        .is_some_and(|refusals| refusals.iter().any(|failure| failure["output"] == reason));
+    Ok((!echoed).then_some(reason))
 }
 
 /// Read refusals that occurred outside the spawner's native push path.
@@ -324,4 +344,45 @@ fn event_time(at: &Value) -> Result<i64, String> {
 /// Only a past incident inside the rolling day is evidence.
 fn recent(now: i64, at: i64) -> bool {
     (0..=DAY).contains(&now.saturating_sub(at))
+}
+
+#[cfg(test)]
+mod run_record_tests {
+    use super::*;
+
+    /// A malformed run or push refusal leaves the other recorded incidents visible.
+    #[test]
+    fn review_followup_friction_keeps_valid_run_incidents() {
+        let root = tempfile::tempdir().unwrap();
+        for (name, row) in [
+            ("run-no-status", json!({})),
+            (
+                "run-no-time",
+                json!({"status":"failed","reason":"missing time"}),
+            ),
+            ("run-no-reason", json!({"status":"failed","ended":990})),
+            (
+                "run-good",
+                json!({"status":"failed","ended":990,"reason":"test failure"}),
+            ),
+            (
+                "run-pushes",
+                json!({"status":"completed","push_failures":[
+                    {"at":"invalid","output":"ignored malformed row"},
+                    {"at":"1970-01-01T00:16:35Z","output":"forge refused push"}
+                ]}),
+            ),
+        ] {
+            let dir = root.path().join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("record.json"), row.to_string()).unwrap();
+        }
+        let (incidents, gaps) = runs(root.path(), 1000).unwrap();
+        assert_eq!(gaps, 4);
+        let reasons: BTreeSet<_> = incidents.into_iter().map(|(reason, _)| reason).collect();
+        assert_eq!(
+            reasons,
+            ["forge refused push".into(), "test failure".into()].into()
+        );
+    }
 }

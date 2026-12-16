@@ -180,6 +180,7 @@ pub(crate) fn run(
                 continue;
             }
             let next_leg = attempt::next_leg(
+                state,
                 route,
                 leg,
                 latest.as_ref(),
@@ -303,7 +304,7 @@ pub(crate) fn run(
     if !dry {
         envelope["passed"] = json!(false);
         if usable != total || envelope["verdict"] == "PASS" {
-            if envelope["verdict"] != "REQUEST_CHANGES" {
+            if envelope["verdict"] != "REQUEST_CHANGES" && envelope["verdict"] != "NOREVIEW" {
                 envelope["verdict"] = json!("FAIL");
             }
             if usable != total {

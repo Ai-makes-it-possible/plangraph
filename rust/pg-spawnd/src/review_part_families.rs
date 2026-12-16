@@ -141,10 +141,10 @@ pub(crate) fn dispatch(
         .map(str::to_owned)
         .collect();
     let head = &scopes.plan.manifest.head;
-    let verdict = core::validate_review_join(&result, head, &writers).map_err(parameter)?;
-    result["verdict"] = json!(verdict.as_str());
+    let verdict = joined_verdict(&result, &groups, head, &writers).map_err(parameter)?;
+    result["verdict"] = json!(verdict);
     core::save_review_history(state, &result, head).map_err(parameter)?;
-    if verdict == core::SeatVerdict::Pass {
+    if verdict == core::SeatVerdict::Pass.as_str() {
         core::publish_review_join(state, &result, head).map_err(parameter)?;
         crate::review_part_keeper::publish_anchor(state, &result)?;
         result["status"] = json!("completed");
@@ -153,6 +153,19 @@ pub(crate) fn dispatch(
         crate::review_part_shadow::start(state, args, host, runs, route, &result);
     }
     Ok(result)
+}
+
+fn joined_verdict(
+    result: &Value,
+    groups: &[Value],
+    head: &str,
+    writers: &[String],
+) -> Result<&'static str, String> {
+    use pg_worker_core::review_split::validate_review_join;
+    if groups.iter().all(|group| group["verdict"] == "NOREVIEW") {
+        return Ok("NOREVIEW");
+    }
+    validate_review_join(result, head, writers).map(|verdict| verdict.as_str())
 }
 
 /// Keep only routed repository-capable replacements from the same required review slot.
@@ -180,4 +193,21 @@ fn add_family_alternates(plan: &mut Value, route: &Value) {
     plan["legs"] = json!(std::iter::once(selected)
         .chain(alternatives)
         .collect::<Vec<_>>());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixround_all_no_review_families_produce_no_joined_approval() {
+        let mut groups = [json!({"verdict":"NOREVIEW"}), json!({"verdict":"NOREVIEW"})];
+        let head = "a".repeat(40);
+        assert_eq!(
+            joined_verdict(&Value::Null, &groups, &head, &[]).unwrap(),
+            "NOREVIEW"
+        );
+        groups[1]["verdict"] = json!("PASS");
+        assert!(joined_verdict(&Value::Null, &groups, &head, &[]).is_err());
+    }
 }

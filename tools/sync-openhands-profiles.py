@@ -540,7 +540,7 @@ def main(argv=None):
     spec_path = Path(args.spec) if args.spec else None
     registry_path = Path(args.registry) if args.registry else root / "catalog" / "ai-registry.json"
     keys_path = Path(args.keys_file) if args.keys_file else root / "configuration" / "api-keys.yml"
-    litellm_env = Path(args.litellm_env) if args.litellm_env else root / "deploy" / "omniroute" / "clients" / "litellm" / ".env"
+    litellm_env = Path(args.litellm_env or __import__("subprocess").check_output([os.environ.get("PLANGRAPH_TEST_FLEET_SPAWND") or __import__("shutil").which("pg-spawnd") or str(Path.home() / ".local/bin/pg-spawnd"), "openhands-profile", "--litellm-env", os.fspath(root)], encoding="utf-8").rstrip("\n"))
     try:
         spec = load_spec(spec_path, registry_path)
         tiers = spec["tiers"]
@@ -576,12 +576,7 @@ def main(argv=None):
         profile = build_profile(tier, base_url, key)
         built.append((tier["id"], profile))
         text = json.dumps(profile, indent=2)
-        target = profiles_dir / name
-        if target.is_file() and target.read_text(encoding="utf-8") == text:
-            print(f"sync-openhands-profiles: {name} skipped (up to date)")
-        else:
-            target.write_text(text, encoding="utf-8")
-            print(f"sync-openhands-profiles: {name} written")
+        __import__("subprocess").run([os.environ.get("PLANGRAPH_TEST_FLEET_SPAWND") or __import__("shutil").which("pg-spawnd") or str(Path.home() / ".local/bin/pg-spawnd"), "openhands-profile", os.fspath(profiles_dir), name], input=text, encoding="utf-8", check=True)
     if args.push_url:
         # Every spec id counts as current and keeps its rank, pushed this
         # run or not (a tier skipped for a missing key is not retired).

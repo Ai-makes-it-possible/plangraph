@@ -137,6 +137,10 @@ pub fn validate_review_join_with_families(
         {
             continue;
         }
+        let text = crate::review_text::record_answer(record).unwrap_or_default();
+        let Some(verdict) = super::parse_verdict_text(&text) else {
+            continue;
+        };
         let family = record["served_family"]
             .as_str()
             .ok_or("split review has no serving family")?;
@@ -153,8 +157,6 @@ pub fn validate_review_join_with_families(
         {
             return Err("split review serving witness is invalid".into());
         }
-        let text = crate::review_text::record_answer(record).unwrap_or_default();
-        let verdict = super::parse_verdict_text(&text).unwrap_or(SeatVerdict::Pending);
         if verdict == SeatVerdict::Pass
             && (!super::has_files_read(&text)
                 || super::parse_head_line_text(&text).as_deref() != Some(seen)

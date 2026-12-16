@@ -222,7 +222,7 @@ def postgres_test_source(path, source=""):
         return True
     return path.parent == Path("tests") and (
         path.name in POSTGRES_TEST_NAMES or KEEPER_TEST_RE.fullmatch(path.as_posix()) is not None
-        or _KEEPER_TEST_IMPORT.search(source) is not None)
+        or (_KEEPER_TEST_IMPORT.search(source) is not None and json.loads(subprocess.check_output(([binary] if (binary := os.environ.get("PLANGRAPH_TEST_FLEET_SPAWND")) else ["cargo", "run", "--quiet", "--locked", "--manifest-path", str(Path(__file__).resolve().parents[1] / "rust/Cargo.toml"), "-p", "pg-spawnd", "--bin", "pg-spawnd", "--"]) + ["postgres-keeper-source"], input=source, encoding="utf-8"))))
 
 
 def keeper_postgres_files(root, changed):

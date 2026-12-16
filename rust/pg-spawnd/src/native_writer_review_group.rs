@@ -158,6 +158,12 @@ pub(crate) fn verdict(
     writers: &[String],
     python_src: Option<&Path>,
 ) -> Result<Value, String> {
+    if group["verdict"] == "NOREVIEW" {
+        return Ok(
+            json!({"head":head,"verdict":"no_verdict","status":"no_verdict",
+            "reason":"NOREVIEW","text":"VERDICT: NOREVIEW\n"}),
+        );
+    }
     if group["manifest"].is_object() {
         return super::review_part_join::verdict(state, group, head, writers);
     }

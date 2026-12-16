@@ -766,6 +766,7 @@ configuration is supplied; explicit jail settings are preserved and other check 
 Rust test builds, including nested admission checks and Python placement fixtures, inherit `CARGO_TARGET_DIR`; keep the host shared target when it is configured.
 
 Local worker preflight runs library and binary unit tests offline. CI runs the full worker suite, including Temporal-dependent integrations, through `ci-temporal`.
+Affected tests for worker packages also use `ci-temporal` when Cargo addresses the package through the root workspace.
 
 Install Git message validation with `tools/hooks/install_hooks.sh --git`
 (using the shared host `CARGO_TARGET_DIR` and [compiler cache](docs/host-tools.md)). Non-merge commits require a strict
@@ -827,6 +828,10 @@ Run it alone with `cargo run --manifest-path rust/Cargo.toml -p pg-policy --
 --test-sources .`; `python3 tools/check_new_code_lang.py` runs it in fast checks
 and CI. No allowlist is provided.
 
+The native writer supplies a pinned base for the language and Class-Search
+checks. When it has no prebuilt `PG_POLICY_BIN`, the gate builds `pg-policy`
+from the checkout and runs those checks with that base.
+
 The fleet Stop hook reads the commit SHA from plan-order's `DONE JOB-fix SHA`
 report and verifies it against the checkout HEAD before calling the prebuilt
 `pg-policy` from `PG_POLICY_BIN` or PATH. Launchers can also select a fix by
@@ -853,6 +858,11 @@ Use a warm `CARGO_TARGET_DIR`; the profile does not install dependencies.
 The fleet snapshot selection builds `pg-spawnd` from the checkout under the
 Cargo pool lease before pytest. Fast checks and the native writer gate validate
 Class-Search body lines in the commit range using `pg-policy`.
+The affected and CI PostgreSQL test lists share the `pg-spawnd` backend check.
+Contract tests and designated Keeper tests retain their declared scope.
+The import-based fallback excludes SQLite-only fixtures.
+OpenHands profile sync uses the matching `pg-spawnd` build for private writes.
+The batch and context hooks use `pg-spawnd` for their optional native inputs.
 A non-Rust lane push can reuse a current cached policy executable even when
 the shared target is at the build cap.
 Each step and the total report wall seconds; exceeding 300 seconds emits a

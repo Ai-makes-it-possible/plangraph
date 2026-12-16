@@ -572,6 +572,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: pytest-shard-telemetry-${{ matrix.shard }}
+          overwrite: true
           path: ${{ runner.temp }}/pytest-shard-telemetry.json
           if-no-files-found: ignore
           retention-days: 7
@@ -746,6 +747,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: postgres-fixtures
+          overwrite: true
           path: ${{ runner.temp }}/postgres-fixtures.tar.zst
           if-no-files-found: error
           retention-days: 1

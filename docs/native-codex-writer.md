@@ -88,13 +88,19 @@ Each Clippy invocation uses the 540-second Rust build limit so it can compile
 dependencies on a cold target. A lint refusal names the step in the affected plan.
 The lint plan uses the committed base-to-head paths so local writer reports
 stay outside the crate selection.
+The native language-gate wrapper runs the checkout's `pg-policy --fast-check`
+for the pinned range, so bootstrapping the policy needs no installed CI CLI.
 Fast-check replay tests run their fixture scripts through a fixture interpreter
 that answers the pytest availability probe itself, so the Rust tests need no pytest.
+Previous-failure replay skips packages removed from the current checkout and
+continues with the remaining selectors.
 The writer records the exact candidate head and review basis before launching a review.
 The basis records the destination base, the upstream fork, the observed main and
 the selected diff base. The review worker checks the upstream fork against its own
 upstream ref and checks the destination SHA against the writer's Git pin. If main
 advances during admission, the worker prepares the basis again.
+Later review prompts list the writer's fix commits in first-parent order, excluding
+commits brought in by integration merges.
 The worker requests the Muse and SubQ seats through the spawner CLI (role
 `review`, one `--writer-family` per family in the Writer trailers of base..head plus the
 served writer model's family, read by `pg_worker_core::writer_families`, the reader
@@ -103,6 +109,8 @@ without a worker registry entry if the host has enough disk and RAM and its
 placement policy allows worker runs. The diff card binds the exact commits.
 
 An automatic review group checks assigned families against the full writer-family set.
+When every seat lacks a parseable verdict, the group reports `NOREVIEW` and
+the supervisor records `no_verdict`.
 A group needs distinct reviewer families. Each seat counts by its witnessed
 served family when available and by its assignment otherwise.
 A completed seat with no served-family witness can count on its eligible assignment,
