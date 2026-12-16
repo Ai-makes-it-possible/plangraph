@@ -76,6 +76,13 @@ pub fn diff_cap(leg: &Value) -> usize {
     leg_max_chars(leg).map_or(DEFAULT_DIFF_CAP, |limit| limit.min(DEFAULT_DIFF_CAP))
 }
 
+/// Detect the header emitted by Git when a diff includes binary payload bytes.
+pub fn has_git_binary_patch(bytes: &[u8]) -> bool {
+    bytes
+        .split(|&byte| byte == b'\n')
+        .any(|line| line == b"GIT binary patch")
+}
+
 pub fn oversized_reason(cap: usize, max_tokens: Option<u64>, file: Option<&str>) -> String {
     let subject = match file {
         Some(path) => format!("file {path}"),
@@ -174,13 +181,18 @@ pub use part_plan::{
 #[path = "review_part_plan_tests.rs"]
 mod plan_tests;
 
-/// Project a plan onto whole-file scopes for callers that can only pass Git paths.
+/// Project a plan onto whole-file scopes, refusing binary patches for mandatory inline reviews.
 pub fn plan_groups_from_measured(
     files: Vec<(String, Vec<u8>)>,
     leg: &Value,
     original: &str,
     mandatory: bool,
 ) -> Result<Vec<Vec<String>>, String> {
+    if mandatory {
+        if let Some((path, _)) = files.iter().find(|(_, bytes)| has_git_binary_patch(bytes)) {
+            return Err(format!("{path}: binary patch requires repository tools"));
+        }
+    }
     let inline = mandatory || leg["tool_mode"].is_null();
     let files: Vec<_> = files
         .into_iter()
@@ -189,6 +201,7 @@ pub fn plan_groups_from_measured(
             bytes,
             item: None,
             generated: false,
+            omitted: false,
         })
         .collect();
     let plan = plan_review_parts(

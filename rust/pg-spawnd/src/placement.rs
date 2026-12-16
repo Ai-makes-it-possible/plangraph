@@ -82,6 +82,7 @@ pub(crate) fn run(
         ))),
     }
 }
+/// Build planner arguments, translating a validated registered comparison into the adapter's form.
 pub(crate) fn route_args(args: &Args) -> Result<Vec<String>, ToolError> {
     crate::leg_ref::check_review_role(args)?;
     let mut card = args
@@ -101,8 +102,11 @@ pub(crate) fn route_args(args: &Args) -> Result<Vec<String>, ToolError> {
             .get(&diff.repo_id)
             .ok_or_else(|| parameter("unknown registered repository in diff_ref"))?;
         card["diff_ref"] = serde_json::json!({
-            "repo": repo.root, "base": diff.base_sha, "head": diff.head_sha, "paths": diff.paths,
+            "repo": repo.root, "base": diff.base_sha, "head": diff.head_sha,
         });
+        if let Some(paths) = diff.paths {
+            card["diff_ref"]["paths"] = serde_json::json!(paths);
+        }
     }
     let card = card.to_string();
     let role = args

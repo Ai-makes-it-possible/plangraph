@@ -33,6 +33,8 @@ struct Attempt {
     dispatched: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     failure: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    parameter_refused: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -99,6 +101,7 @@ pub(crate) fn run(
     let manifest_digest = manifest.digest();
     let key = digest(
         &serde_json::to_vec(&json!([
+            "pinned-part-v2",
             manifest_digest,
             leg["id"],
             args["card"],
@@ -142,14 +145,24 @@ pub(crate) fn run(
                 records.push(record.clone());
                 continue;
             }
-            let attempts = &saved.attempts[index];
+            let attempts = &mut saved.attempts[index];
             let (accepted, active, latest) = inspect(state, attempts);
             if let Some(record) = accepted {
                 records.push(record);
                 continue;
             }
             if let Some(attempt) = attempts.last().filter(|_| dry) {
-                records.push(crate::records::read_record(state, &json!(attempt.id))?);
+                if let Ok(record) = crate::records::read_record(state, &json!(attempt.id)) {
+                    records.push(record);
+                    continue;
+                }
+                attempts.clear();
+            }
+            if attempts
+                .last()
+                .is_some_and(|attempt| attempt.parameter_refused)
+            {
+                complete &= active.is_none();
                 continue;
             }
             let next_leg = attempt::next_leg(
@@ -189,6 +202,7 @@ pub(crate) fn run(
             };
             let existing = admitted == 0 && args.contains_key(crate::seat_admission::TOKEN_FIELD);
             let reservation_index = if existing { 1 } else { 2 };
+            let previously_held = held.len();
             let child = admit_group(
                 state,
                 route,
@@ -203,8 +217,11 @@ pub(crate) fn run(
                 id: id.clone(),
                 dispatched: unix_seconds(),
                 failure: None,
+                parameter_refused: false,
             });
-            saved.save(&path)?;
+            if !dry {
+                saved.save(&path)?;
+            }
             let part = PartDispatch {
                 group: &group,
                 manifest,
@@ -217,14 +234,17 @@ pub(crate) fn run(
                 runs, state, child, host, role, route, next_leg, cwd, dry, &id, &job, &part, launch,
             );
             if dry {
-                records.push(result?);
+                result?;
+                records.push(crate::records::read_record(state, &json!(id))?);
+                saved.save(&path)?;
             } else if let Err(error) = result {
-                let message = error.into_error_data().message.into_owned();
+                held.truncate(previously_held);
+                let error = error.into_error_data();
+                let message = error.message.into_owned();
                 eprintln!("review part {} attempt {id}: {message}", index + 1);
-                saved.attempts[index]
-                    .last_mut()
-                    .expect("attempt was saved")
-                    .failure = Some(message);
+                let attempt = saved.attempts[index].last_mut().expect("attempt was saved");
+                attempt.failure = Some(message);
+                attempt.parameter_refused = error.code == rmcp::model::ErrorCode::INVALID_PARAMS;
                 saved.save(&path)?;
             }
         }
@@ -289,6 +309,7 @@ pub(crate) fn run(
     Ok(envelope)
 }
 
+/// Pin the child card to its manifest before preparing and starting the assigned seat.
 #[allow(clippy::too_many_arguments)]
 fn start(
     runs: &Runs,
@@ -307,7 +328,14 @@ fn start(
 ) -> Result<Value, ToolError> {
     child.insert("no_fallthrough".into(), json!(true));
     let reference = &mut child["card"]["diff_ref"];
-    reference["paths"] = json!(part.manifest.parts[part.index].paths);
+    let paths = &part.manifest.parts[part.index].paths;
+    if paths.is_empty() {
+        if let Some(reference) = reference.as_object_mut() {
+            reference.remove("paths");
+        }
+    } else {
+        reference["paths"] = json!(paths);
+    }
     if reference["repo_id"].is_string() {
         reference["base_sha"] = json!(part.manifest.base);
         reference["head_sha"] = json!(part.manifest.head);
@@ -321,7 +349,7 @@ fn start(
             "run_id":id, "job_id":job, "role":role, "dry_run":dry, "leg":leg,
             "writer_families":child.get("writer_families").cloned().unwrap_or(json!([])),
             "review_of":child.get("review_of"), "prompt":child["prompt"],
-            "card":crate::review_part_scope::adapter_card(&child["card"]), "cwd":cwd, "state":state
+            "card":child["card"], "cwd":cwd, "state":state, "defer_inline_diff":true
         }),
     )?;
     let dispatch = crate::prompt::prepare_part_launch(&child, leg, &mut spec, dry)?;

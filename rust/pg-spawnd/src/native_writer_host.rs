@@ -332,19 +332,27 @@ impl Host {
         }
         Ok(row)
     }
-    /// Scan the actual head diff for cross-language test references.
-    fn tests_for_head(&self, base: &str, head: &str) -> Result<Vec<String>, String> {
-        let diff = self.git(&[
+    /// List the paths in the committed head delta, including both sides of renames.
+    fn committed_paths(&self, base: &str, head: &str) -> Result<Vec<String>, String> {
+        let diff = Self::listing_in(self.command("git").current_dir(&self.cwd).args([
             "diff",
             "--name-only",
             "--no-renames",
             "-z",
             &format!("{base}...{head}"),
-        ])?;
-        let paths = diff
+            "--",
+        ]))?;
+        Ok(diff
             .split('\0')
             .filter(|path| !path.is_empty())
-            .collect::<Vec<_>>();
+            .map(str::to_owned)
+            .collect())
+    }
+
+    /// Scan the actual head diff for cross-language test references.
+    fn tests_for_head(&self, base: &str, head: &str) -> Result<Vec<String>, String> {
+        let paths = self.committed_paths(base, head)?;
+        let paths: Vec<_> = paths.iter().map(String::as_str).collect();
         pg_spawnd::batch_writer_brief::named_tests(&self.repo, &self.cwd, &paths)
     }
 

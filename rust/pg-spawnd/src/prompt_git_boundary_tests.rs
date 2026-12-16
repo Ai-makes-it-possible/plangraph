@@ -2,6 +2,140 @@ use super::*;
 use std::cell::Cell;
 
 #[test]
+fn non_joint_inline_refuses_binary_evidence() {
+    assert_inline_review_refused(b"\0binary payload", "binary patch");
+}
+
+/// Writer exclusions use the same pinned objects as the patch.
+#[test]
+fn review_regression_pinned_writers_ignore_replacement_commits() {
+    let (root, repo, diff) = fixture();
+    git(
+        &root,
+        &[
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "pinned\n\nWriter: original-model fixture",
+        ],
+    );
+    let pinned = git(&root, &["rev-parse", "HEAD"]);
+    git(
+        &root,
+        &[
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "alternate\n\nWriter: alternate-model fixture",
+        ],
+    );
+    let alternate = git(&root, &["rev-parse", "HEAD"]);
+    git(&root, &["replace", &pinned, &alternate]);
+
+    let writers = head_writers_with(
+        &repo,
+        &DiffRef {
+            head_sha: pinned,
+            ..diff
+        },
+        Duration::from_secs(10),
+        Instant::now,
+        |_, _, _, _| Ok(()),
+    );
+    std::fs::remove_dir_all(root).unwrap();
+    assert_eq!(writers.unwrap(), ["original-model"]);
+}
+
+#[test]
+fn non_joint_inline_refuses_oversized_evidence() {
+    assert_inline_review_refused(&b"large payload\n".repeat(1000), "prompt_too_large");
+}
+
+/// Run registered inline preparation against a patch that cannot be delivered intact.
+fn assert_inline_review_refused(contents: &[u8], reason: &str) {
+    let (root, mut launch, mut args, repos) = review_fixture();
+    let leg = serde_json::json!({"tool_mode":"inline-only", "max_request_tokens":1000});
+    std::fs::write(root.join("changed"), contents).unwrap();
+    git(&root, &["add", "changed"]);
+    git(&root, &["commit", "-qm", "change"]);
+    args["card"]["diff_ref"]["head_sha"] = git(&root, &["rev-parse", "HEAD"]).into();
+    args["card"]["diff_ref"]["paths"] = serde_json::json!(["changed"]);
+    let result = crate::prompt::prepare_review(&args, &leg, &mut launch, &repos, true);
+    std::fs::remove_dir_all(root).unwrap();
+    let error = result.expect_err("inline-only review requires the complete patch");
+    assert!(error.to_string().contains(reason), "{error}");
+    assert_eq!(launch.stdin.as_deref(), Some("context"));
+}
+
+#[test]
+fn split_inline_refuses_binary_file_summaries() {
+    let (root, mut launch, args, _) = review_fixture();
+    let base = args["card"]["diff_ref"]["base_sha"].as_str().unwrap();
+    std::fs::write(root.join("binary"), b"\0payload").unwrap();
+    git(&root, &["add", "binary"]);
+    git(&root, &["commit", "-qm", "binary"]);
+    let head = git(&root, &["rev-parse", "HEAD"]);
+    let args = serde_json::json!({"card":{"diff_ref":{"repo":root,"base":base,"head":head}}});
+    launch.split_inline_diff = true;
+    let leg = serde_json::json!({"tool_mode":"inline-only"});
+    let result = crate::review_part_scope::plan(args.as_object().unwrap(), &leg, &launch);
+    std::fs::remove_dir_all(root).unwrap();
+    let error = result
+        .err()
+        .expect("a binary summary cannot serve as inline evidence");
+    assert!(error
+        .into_error_data()
+        .message
+        .contains("requires repository tools"));
+}
+
+#[test]
+fn inline_diff_sizes_the_exact_selected_git_paths() {
+    let (root, repo, unscoped) = fixture();
+    std::fs::create_dir(root.join("sub")).unwrap();
+    std::fs::write(root.join("sub/selection"), b"selected line\n").unwrap();
+    git(&root, &["add", "sub/selection"]);
+    git(&root, &["commit", "-qm", "selected change"]);
+    let unscoped = DiffRef {
+        head_sha: git(&root, &["rev-parse", "HEAD"]),
+        ..unscoped
+    };
+    let scoped = DiffRef {
+        paths: Some(vec!["sub".into()]),
+        ..unscoped.clone()
+    };
+    let expected = |paths: &[&str]| {
+        let output = isolated_git(&root)
+            .args([
+                "--literal-pathspecs",
+                "diff",
+                &unscoped.base_sha,
+                &unscoped.head_sha,
+                "--",
+            ])
+            .args(paths)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        output.stdout
+    };
+    let selected = expected(&["sub"]);
+    assert_eq!(
+        read_inline_diff(&repo, &scoped, selected.len()).unwrap(),
+        selected
+    );
+    assert_eq!(
+        read_inline_diff(&repo, &scoped, selected.len() - 1),
+        Err(InlineDiffError::TooLarge)
+    );
+    assert_eq!(
+        read_inline_diff(&repo, &unscoped, 262144).unwrap(),
+        expected(&[])
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn completed_collection_is_not_retimed_at_the_deadline_boundary() {
     let deadline = Instant::now();
     let samples = Cell::new(0);

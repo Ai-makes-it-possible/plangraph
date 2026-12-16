@@ -14,6 +14,7 @@ fn fixture_scopes() -> crate::review_part_scope::ScopePlan {
         bytes: b"@@ -0,0 +1 @@\n+sample\n".to_vec(),
         item: None,
         generated: false,
+        omitted: false,
     });
     let plan = plan_review_parts(
         &"a".repeat(40),
@@ -300,3 +301,6 @@ fn a_fallback_seat_gets_one_transition_and_fails_its_group_with_its_started_ids(
     assert_eq!(answer["incomplete"], true);
     assert_eq!(answer["passed"], false);
 }
+
+#[path = "review_part_executor_tests.rs"]
+mod executor_tests;

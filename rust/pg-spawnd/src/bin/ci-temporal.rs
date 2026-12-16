@@ -19,6 +19,7 @@ fn free_port() -> io::Result<u16> {
         .port())
 }
 
+/// Configure the isolated server and the environment required by the selected fixtures.
 fn wrapped_command(args: &[OsString], cli: &OsStr, address: &str) -> Command {
     let mut command = Command::new(&args[0]);
     command
@@ -28,6 +29,20 @@ fn wrapped_command(args: &[OsString], cli: &OsStr, address: &str) -> Command {
         .env("SPIKE_ADDR", format!("http://{address}"))
         .env("TEMPORAL_TEST_ADDRESS", address)
         .env("TEMPORAL_ADDRESS", address);
+    let worker_e2e = args[0] == "cargo"
+        && args.get(1).is_some_and(|verb| verb == "test")
+        && args
+            .windows(2)
+            .take_while(|pair| pair[0] != "--")
+            .any(|pair| pair[0] == "--test" && pair[1] == "e2e");
+    if worker_e2e {
+        // The workflow fixtures use shared state outside the attempt's worktree.
+        // Affected CI also exports PG_JAIL_BIN for tests that exercise Landlock.
+        command
+            .env_remove("PG_JAIL_BIN")
+            .env("PG_JAIL", "off")
+            .env("PG_TEST_ALLOW_UNJAILED", "1");
+    }
     command
 }
 
@@ -134,6 +149,29 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::wrapped_command;
+
+    /// Affected workflow fixtures write shared state outside the attempt jail.
+    #[test]
+    fn affected_e2e_fixtures_use_the_unjailed_worker_test_environment() {
+        for target in ["e2e", "keeper_claim_payload"] {
+            let args = ["cargo", "test", "--test", target].map(std::ffi::OsString::from);
+            let command = wrapped_command(&args, "temporal".as_ref(), "fixture-address");
+            let env: std::collections::BTreeMap<_, _> = command.get_envs().collect();
+            if target == "e2e" {
+                assert_eq!(env.get(std::ffi::OsStr::new("PG_JAIL_BIN")), Some(&None));
+                assert_eq!(
+                    env.get(std::ffi::OsStr::new("PG_JAIL")),
+                    Some(&Some(std::ffi::OsStr::new("off")))
+                );
+                assert_eq!(
+                    env.get(std::ffi::OsStr::new("PG_TEST_ALLOW_UNJAILED")),
+                    Some(&Some(std::ffi::OsStr::new("1")))
+                );
+            } else {
+                assert!(!env.contains_key(std::ffi::OsStr::new("PG_JAIL_BIN")));
+            }
+        }
+    }
 
     #[test]
     fn wrapped_command_receives_selected_temporal_cli() {
