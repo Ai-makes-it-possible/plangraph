@@ -1,0 +1,67 @@
+project: plangraph
+cards:
+  GATE-EVENT-REACTOR-STARTS-THE-NEXT-MECHANICAL-STEP:
+    outcome: Start a batch's eligible cap replan, conflict-merge replan, and sequential slice feed from durable spawner events.
+    read_set:
+      - docs/specs/GATE-EVENT-REACTOR-STARTS-THE-NEXT-MECHANICAL-STEP.md
+      - skills/unattended-orchestration/cards/batch.md
+      - rust/plangraph-cli/src/base_fresh.rs
+      - rust/plangraph-cli/src/keeper_events.rs
+      - rust/plangraph-cli/src/land/alpha.rs
+      - rust/plangraph-cli/src/land/git.rs
+      - rust/pg-spawnd/src/cli_review_checkout.rs
+      - rust/pg-spawnd/src/native_batch_services.rs
+      - rust/pg-spawnd/src/native_batch_steps.rs
+      - rust/pg-spawnd/src/native_review_verdict.rs
+      - rust/pg-spawnd/src/native_writer_base.rs
+      - rust/pg-spawnd/src/native_writer_review_record.rs
+      - rust/pg-spawnd/src/native_writer_worktree.rs
+      - rust/pg-spawnd/src/reconcile_serve.rs
+      - rust/pg-spawnd/src/record_file.rs
+      - rust/pg-spawnd/src/round_progress_history.rs
+      - rust/pg-spawnd/src/round_replan_report.rs
+      - rust/pg-spawnd/src/round_replan_return.rs
+      - rust/pg-spawnd/src/step_runner_log.rs
+      - rust/worker-core/src/git.rs
+      - rust/worker-core/src/lockfile.rs
+      - rust/worker-core/src/run/record.rs
+      - rust/worker-core/src/run/record_io.rs
+      - rust/worker-core/src/run/supervisor.rs
+      - src/plangraph/keeper/store_changelog.py
+    write_set:
+      - changelog.d/GATE-EVENT-REACTOR-STARTS-THE-NEXT-MECHANICAL-STEP.md
+      - rust/pg-spawnd/src/gate_reactor.rs
+      - rust/pg-spawnd/src/gate_reactor_checkout.rs
+      - rust/pg-spawnd/src/gate_reactor_events.rs
+      - rust/pg-spawnd/src/gate_reactor_slices.rs
+      - rust/pg-spawnd/src/gate_reactor_tests.rs
+      - rust/pg-spawnd/src/main.rs
+      - rust/pg-spawnd/src/native_batch_steps_actions.rs
+      - rust/pg-spawnd/src/native_writer_flow.rs
+      - rust/pg-spawnd/src/native_writer_round.rs
+      - rust/pg-spawnd/src/round_progress.rs
+      - rust/pg-spawnd/src/round_progress_verdict.rs
+      - rust/pg-spawnd/src/round_replan.rs
+      - rust/pg-spawnd/src/round_replan_findings.rs
+      - rust/pg-spawnd/src/round_replan_planner.rs
+      - rust/pg-spawnd/src/round_replan_ports.rs
+      - rust/pg-spawnd/src/runs.rs
+      - rust/pg-spawnd/src/serve.rs
+      - rust/plangraph-cli/src/batch_audit.rs
+      - rust/plangraph-cli/tests/batch_audit_cmd.rs
+      - rust/worker-core/src/reap_run_dirs.rs
+    exports:
+      - gate_reactor::start
+      - gate_reactor::tick
+      - gate_reactor_events::GateEvent
+      - gate_reactor_checkout::prepare
+      - gate_reactor_slices::advance
+    forbid_paths:
+      - .github/
+      - deploy/
+      - src/
+      - tools/
+    check_cmd: cd rust && cargo test -p pg-spawnd --bin pg-spawnd gate_reactor && cargo test -p plangraph-cli --test batch_audit_cmd
+    window_class: 128k
+    risk_tags: [live-step, migration, public-contract]
+    estimate_tokens: 90000
