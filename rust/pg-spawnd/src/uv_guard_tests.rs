@@ -5,9 +5,11 @@ use std::fs;
 #[test]
 fn uv_wsl_launcher_isolates_the_project_environment() {
     let cache = tempfile::tempdir().unwrap();
+    let digest = Sha256::digest(b"/mnt/d/example");
     let expected = cache
         .path()
-        .join(".cache/uv-envs/9cf504fbe5f517d8c3a1dec822ca1d90d887cb6f94a3cc2e45ccc8e09086e33b");
+        .join(".cache/uv-envs")
+        .join(format!("{digest:x}"));
     assert_eq!(
         project_environment(Path::new("/mnt/d/example"), cache.path()).unwrap(),
         Some(expected)

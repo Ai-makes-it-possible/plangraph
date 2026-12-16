@@ -152,10 +152,11 @@ command starts or resumes a writer. The label comes from the execution host.
 
 ## uv in WSL Windows checkouts
 
-The Rust fleet launcher, local seats and native writers set
-`UV_PROJECT_ENVIRONMENT` to a directory under `$HOME/.cache/uv-envs/` keyed by
-the SHA-256 of the full checkout path for a working
-directory under `/mnt/<drive>/`. A native writer's sandbox can write to its
+For working directories under `/mnt/<drive>/`, the Rust fleet launcher, local
+seats and native writers set `UV_PROJECT_ENVIRONMENT` to a directory under
+`$HOME/.cache/uv-envs/`. The launcher computes the SHA-256 key from the full
+resolved checkout path. Moving a checkout to another drive or directory gives
+it a different cache directory. A native writer's sandbox can write to its
 resolved environment directory.
 
 Use `pg-spawnd uv-guard sync` or `pg-spawnd uv-guard run ...` to check the
