@@ -568,6 +568,24 @@ fn typed_steer_resolves_a_trailer_refusal_without_another_commit() {
 }
 
 #[test]
+fn batch_fix_interrupted_checks_are_retried_with_the_same_head() {
+    let mut driver = Fake {
+        head_script: vec!["final-head"],
+        ..fake()
+    };
+    let mut record = json!({
+        "base_sha":"base", "final_head":"final-head",
+        "review":{"verdict":"ACCEPT","head":"final-head"},
+        "fast_checks":{"status":"running","head":"final-head"}
+    });
+    assert_eq!(
+        super::flow::writer_attempt(&mut driver, &mut record, "", None, true).unwrap(),
+        0,
+    );
+    assert_eq!(driver.stamped, ["final-head"]);
+}
+
+#[test]
 fn native_recheck_reviews_and_checks_the_unchanged_head_without_a_writer_turn() {
     let mut driver = Fake {
         head_script: vec!["final-head"],
@@ -688,6 +706,12 @@ fn batch_driver_relaunch_keeps_open_findings_and_round_counts() {
     assert_eq!(record["manifest"]["try_count"], 2);
     assert_eq!(record["writer_fix_round"]["status"], "completed");
     assert_eq!(record["writer_fix_round"]["head"], record["final_head"]);
+    let final_head = record["final_head"].as_str().unwrap();
+    assert_eq!(driver.pushed, [final_head]);
+    assert_eq!(
+        driver.alpha_heads.last().map(String::as_str),
+        Some(final_head)
+    );
 }
 #[path = "native_writer_crash_fixture.rs"]
 mod crash_fixture;

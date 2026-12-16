@@ -431,6 +431,7 @@ for a merge candidate or a trusted full dispatch. The planner batches test-refer
 lookups so train-sized path lists fit within the Windows process command-line limit.
 
 Fast checks replay each pytest node cited by a `Fails-at-Base` trailer in
+A saved check marked `running` is retried if the writer resumes on that head.
 `origin/main..HEAD` once at the integration base. Invalid pins, malformed
 trailers, and failures that do not reproduce fail verification and identify
 the claiming commit and test. Fast checks still report their selected head
