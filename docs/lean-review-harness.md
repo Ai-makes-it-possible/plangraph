@@ -135,3 +135,5 @@ standalone review leg passes the same session-only read allow list (`--settings`
 without plan mode, because headless agy denies a tool without an allow rule and answers
 nothing. The Rust standalone command gives research legs the read and command rules.
 Writer legs also get direct file editing rules.
+The hermetic remote prompt test adds the Cargo-built helper to the worker's
+isolated PATH and verifies prompt bytes through the real dry-run CLI.
