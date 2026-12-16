@@ -220,25 +220,21 @@ fn rust_jobs_test_the_selected_crates_and_the_whole_workspace_without_a_list() {
     }
 }
 
-fn cargo_commands(job: &Value) -> Vec<String> {
-    let mut out = vec![];
-    for step in steps(job) {
-        for line in step["run"].as_str().unwrap_or("").lines() {
-            if line.trim_start().starts_with("cargo test ") {
-                out.push(line.trim().to_owned());
-            }
-        }
-    }
-    out
-}
-
 #[test]
 fn the_windows_legs_together_run_the_two_crates_of_the_windows_selection() {
-    let wf = workflow();
-    let mut all = cargo_commands(&wf["jobs"]["rust-windows"]);
-    all.extend(cargo_commands(&wf["jobs"]["rust-windows-core"]));
+    let workflow = std::fs::File::open(root().join(".github/workflows/tests.yml")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .arg("windows-ci-commands")
+        .stdin(workflow)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let commands: Vec<Vec<String>> = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
-        all,
+        commands
+            .iter()
+            .map(|argv| argv.join(" "))
+            .collect::<Vec<_>>(),
         [
             "cargo test -p pg-spawnd --no-fail-fast",
             "cargo test --locked -p plangraph-cli --test setup_contract --no-fail-fast",

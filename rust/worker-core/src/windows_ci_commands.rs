@@ -31,7 +31,7 @@ fn commands(source: &str) -> Result<Vec<Vec<String>>, String> {
             for line in run
                 .lines()
                 .map(str::trim_start)
-                .filter(|line| line.starts_with("cargo test "))
+                .filter(|line| line.split_ascii_whitespace().take(2).eq(["cargo", "test"]))
             {
                 let args = shlex::split(line)
                     .ok_or("invalid cargo test command in the Windows job of tests.yml")?;
