@@ -1,0 +1,110 @@
+//! Track case-arm delimiters separately from shell substitutions and command groups.
+
+#[derive(Default)]
+pub(super) struct Cases {
+    stack: Vec<(usize, Phase)>,
+    command_started: bool,
+}
+
+enum Phase {
+    Subject,
+    In,
+    Pattern { started: bool, groups: usize },
+    Body,
+}
+
+impl Phase {
+    /// Start a pattern list before its optional opening parenthesis.
+    fn pattern() -> Self {
+        Self::Pattern {
+            started: false,
+            groups: 0,
+        }
+    }
+}
+
+impl Cases {
+    /// Advance a case header on a word at its own command nesting level.
+    pub(super) fn word(&mut self, depth: usize, text: &str, plain: bool) {
+        let command_start = !self.command_started;
+        self.command_started |= !plain
+            || !(super::super::RESERVED.contains(&text) || matches!(text, "time" | "coproc"));
+        match self.at(depth) {
+            Some(phase @ Phase::Subject) => *phase = Phase::In,
+            Some(phase @ Phase::In) if plain && text == "in" => *phase = Phase::pattern(),
+            Some(Phase::In) => {}
+            Some(Phase::Pattern { started, .. }) if *started || !plain || text != "esac" => {
+                *started = true;
+            }
+            Some(Phase::Pattern { .. }) => {
+                self.stack.pop();
+            }
+            Some(Phase::Body) if plain && command_start && text == "esac" => {
+                self.stack.pop();
+            }
+            Some(Phase::Body) | None if plain && command_start && text == "case" => {
+                self.stack.push((depth, Phase::Subject));
+            }
+            _ => {}
+        }
+    }
+
+    /// Record a substitution used as a case subject, before entering its own command level.
+    pub(super) fn substitution(&mut self, depth: usize) {
+        if let Some(phase @ Phase::Subject) = self.at(depth) {
+            *phase = Phase::In;
+        }
+    }
+
+    /// Reset reserved-word recognition at the start of a command.
+    pub(super) fn boundary(&mut self) {
+        self.command_started = false;
+    }
+
+    /// Report whether a parenthesis belongs to a case pattern at this level.
+    pub(super) fn in_pattern(&mut self, depth: usize) -> bool {
+        matches!(self.at(depth), Some(Phase::Pattern { .. }))
+    }
+
+    /// Track optional leading parentheses and nested extended-glob parentheses.
+    pub(super) fn paren(&mut self, depth: usize, opening: bool) {
+        let Some(phase) = self.at(depth) else { return };
+        let Phase::Pattern { started, groups } = phase else {
+            return;
+        };
+        if opening {
+            *groups += usize::from(*started);
+            *started = true;
+        } else if *groups == 0 {
+            *phase = Phase::Body;
+        } else {
+            *groups -= 1;
+        }
+    }
+
+    /// Start a new case arm after a case terminator or fallthrough operator.
+    pub(super) fn next_arm(&mut self, depth: usize) -> bool {
+        match self.at(depth) {
+            Some(phase @ Phase::Body) => {
+                *phase = Phase::pattern();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Discard unfinished cases in a command level that has now closed.
+    pub(super) fn leave(&mut self, depth: usize) {
+        while self.stack.last().is_some_and(|(level, _)| *level > depth) {
+            self.stack.pop();
+        }
+    }
+
+    /// Borrow the innermost case only when it belongs to the current command level.
+    fn at(&mut self, depth: usize) -> Option<&mut Phase> {
+        self.stack
+            .last_mut()
+            .filter(|(level, _)| *level == depth)
+            .map(|(_, phase)| phase)
+    }
+}
