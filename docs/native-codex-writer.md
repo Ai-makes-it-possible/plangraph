@@ -118,8 +118,10 @@ The lint plan uses the committed base-to-head paths so local writer reports
 stay outside the crate selection.
 Fast-check replay tests run their scripts through a fixture interpreter that
 answers the pytest availability probe, so those Rust tests need no pytest.
-Each planned Cargo format or Clippy command has a 900-second deadline. A timeout
-names the Cargo command and its deadline in the pre-review gate failure.
+Each planned Cargo format command and each selected Clippy crate gets a
+900-second deadline. The pre-review gate keeps the full lint selection and
+runs the Clippy crates sequentially. A timeout names the Cargo command and
+its deadline in the pre-review gate failure.
 A pre-review timeout ends the round as `gate_unavailable` and preserves the
 saved head for recheck without opening a writer fix turn.
 The writer records the exact candidate head and review basis before launching a review.

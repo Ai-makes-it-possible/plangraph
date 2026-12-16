@@ -257,3 +257,41 @@ fn pre_review_lint_plan_uses_committed_paths_with_status_present() {
     );
     assert!(cwd.join("reviews/status.txt").is_file());
 }
+
+/// Each selected crate gets its own Cargo process and deadline before review.
+#[test]
+fn pre_review_clippy_runs_each_planned_package_separately() {
+    use pg_worker_core::{executable_test_support::write_executable, git_test_support};
+
+    let pool = tempfile::tempdir().unwrap();
+    let run = tempfile::tempdir().unwrap();
+    let (mut host, _, cwd) = fixture_host(&run);
+    let base = host.base_pin();
+    let output = git_test_support::command(&cwd)
+        .args(["update-ref", &base, "HEAD"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    for path in ["rust/Cargo.toml", "tools/ci_select.py"] {
+        fs::create_dir_all(cwd.join(path).parent().unwrap()).unwrap();
+        fs::write(cwd.join(path), "").unwrap();
+    }
+    pinned(&host, &Placement::legacy(pool.path().join("cargo-target")));
+    write_executable(
+        run.path().join("plangraph"),
+        "#!/bin/sh\nprintf '%s\\n' 'rust/clippy: cargo clippy --manifest-path rust/Cargo.toml -p pg-spawnd -p pg-worker-core --all-targets -- -D warnings'\n",
+    );
+    write_executable(
+        run.path().join("cargo"),
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> lint-invocations\n",
+    );
+    host.tool_path = format!("{}:{}", run.path().display(), host.tool_path);
+    host.pre_review_lints().unwrap();
+    assert_eq!(
+        fs::read_to_string(cwd.join("lint-invocations")).unwrap(),
+        concat!(
+            "clippy --manifest-path rust/Cargo.toml --all-targets -p pg-spawnd -- -D warnings\n",
+            "clippy --manifest-path rust/Cargo.toml --all-targets -p pg-worker-core -- -D warnings\n"
+        ),
+    );
+}

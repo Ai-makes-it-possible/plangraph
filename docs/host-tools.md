@@ -651,6 +651,9 @@ separate mounted filesystem outside a checkout. The writer leases and uses
 the resolved path. Terminal cleanup retains a relocated run directory when
 it cannot verify that it belongs to the pool.
 
+Native pre-review Clippy uses the reserved target and host build settings
+for each crate selected by the lint plan.
+
 The oversight `alpha.intake` check raises a finding when a ready worker with
 a configured writer cap sits unused for 30 minutes while a peer is at its cap.
 Pool enforcement can reclaim a cancelled writer's target on the first sweep

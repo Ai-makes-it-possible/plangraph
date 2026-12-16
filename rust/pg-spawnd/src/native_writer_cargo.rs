@@ -17,6 +17,43 @@ pub(super) struct WriterTarget {
     pub(super) place: std::cell::RefCell<Option<cargo_pool::SlotLease>>,
 }
 
+/// Give each planned Clippy package its own command without changing its flags.
+fn pre_review_lint_commands(command: &str) -> Vec<Vec<&str>> {
+    let args: Vec<_> = command.split_ascii_whitespace().collect();
+    if args.first() != Some(&"clippy") {
+        return vec![args];
+    }
+    let separator = args.iter().position(|arg| *arg == "--");
+    let (cargo_args, tool_args) = args.split_at(separator.unwrap_or(args.len()));
+    let mut options = Vec::new();
+    let mut packages = Vec::new();
+    let mut cargo_args = cargo_args.iter().copied();
+    while let Some(arg) = cargo_args.next() {
+        if arg == "-p" {
+            let Some(package) = cargo_args.next() else {
+                return vec![args];
+            };
+            packages.push(package);
+        } else {
+            options.push(arg);
+        }
+    }
+    if packages.len() < 2 {
+        return vec![args];
+    }
+    packages
+        .into_iter()
+        .map(|package| {
+            options
+                .iter()
+                .copied()
+                .chain(["-p", package])
+                .chain(tool_args.iter().copied())
+                .collect()
+        })
+        .collect()
+}
+
 /// Run an admitted pre-review Cargo command and report its result.
 fn run_pre_review_lint(
     cargo: &mut Command,
@@ -269,20 +306,28 @@ impl Host {
                 .current_dir(&self.cwd),
         )?;
         let mut place = None;
-        for command in plan.lines().filter_map(|line| {
-            let (label, args) = line.split_once(": cargo ")?;
-            let verb = label.rsplit_once('/')?.1;
-            (matches!(verb, "fmt" | "clippy") && args.split_ascii_whitespace().next() == Some(verb))
+        for args in plan
+            .lines()
+            .filter_map(|line| {
+                let (label, args) = line.split_once(": cargo ")?;
+                let verb = label.rsplit_once('/')?.1;
+                (matches!(verb, "fmt" | "clippy")
+                    && args.split_ascii_whitespace().next() == Some(verb))
                 .then_some(args)
-        }) {
+            })
+            .flat_map(pre_review_lint_commands)
+        {
             let mut lint = self.command("cargo");
-            lint.args(command.split_ascii_whitespace())
-                .current_dir(&self.cwd);
+            lint.args(&args).current_dir(&self.cwd);
             self.apply_cargo_build(&mut lint)?;
             if place.is_none() {
                 place = Some(self.claim_build_place(&self.cargo_build()?)?);
             }
-            run_pre_review_lint(&mut lint, command, pg_worker_core::host_command::capture)?;
+            run_pre_review_lint(
+                &mut lint,
+                &args.join(" "),
+                pg_worker_core::host_command::capture,
+            )?;
         }
         Ok(())
     }
