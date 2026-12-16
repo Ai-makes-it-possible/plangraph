@@ -153,12 +153,13 @@ fn report_identifies_live_leftovers_and_rust_counterparts() {
 fn python_edit_d7215_infers_port_paths_and_preserves_historical_commits() {
     let (tmp, base) = fixture();
     let root = tmp.path();
-    fs::write(root.join(MODULE), "def fixture():\n    return 2\n").unwrap();
+    fs::remove_file(root.join(MODULE)).unwrap();
     let (success, diagnostics) = check(root, &base, "Switch caller\n\nPython-Edit: D-7215 port");
     assert!(!success, "{diagnostics}");
     assert!(diagnostics.contains(MODULE), "{diagnostics}");
     assert!(diagnostics.contains(TEST), "{diagnostics}");
 
+    fs::write(root.join(MODULE), "def fixture():\n    return 2\n").unwrap();
     fs::remove_file(root.join("rust/pg-policy/src/python_ports.rs")).unwrap();
     let (success, diagnostics) = check(root, &base, "Fixture prior to policy");
     assert!(!success, "{diagnostics}");
@@ -219,4 +220,19 @@ fn a_port_can_reference_files_removed_earlier_in_the_batch() {
     let message = format!("{PORT}\nPorted-Test: {TEST}");
     let (success, diagnostics) = check(root, &base, &message);
     assert!(success, "{diagnostics}");
+}
+
+/// An edited importer that stays in the tree is a caller, not a retired module.
+#[test]
+fn round_two_infers_deleted_modules_without_requiring_the_edited_caller_to_disappear() {
+    let (tmp, base) = fixture();
+    fs::remove_file(tmp.path().join(MODULE)).unwrap();
+    fs::remove_file(tmp.path().join(TEST)).unwrap();
+    fs::write(tmp.path().join(CALLER), "\n").unwrap();
+    let (success, report) = check(
+        tmp.path(),
+        &base,
+        "Port fixture\n\nPython-Edit: D-7215 port",
+    );
+    assert!(success, "{report}");
 }

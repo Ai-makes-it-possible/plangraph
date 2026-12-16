@@ -121,7 +121,15 @@ fn values<'a>(trailers: &'a str, key: &str) -> BTreeSet<&'a str> {
 
 /// Recover retired paths from the patch when the language exception declares a port.
 fn changed_python(commit: &str, parent: &str) -> Result<Vec<String>, String> {
-    let changed = git(&["diff", "--no-renames", "--name-only", "-z", parent, commit])?;
+    let changed = git(&[
+        "diff",
+        "--no-renames",
+        "--diff-filter=D",
+        "--name-only",
+        "-z",
+        parent,
+        commit,
+    ])?;
     Ok(changed
         .split_terminator('\0')
         .filter(|path| {
