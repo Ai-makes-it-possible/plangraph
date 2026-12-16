@@ -18,8 +18,6 @@ serde = "1"
 sha2 = "0.10"
 regex = "1"
 quick-xml = "0.38.4"
-saphyr = "0.3.4"
-shlex = "1"
 tokio = { version = "1.53", features = ["rt", "net", "io-util", "macros", "time"] }
 # test-inventory reads Rust test names from source.
 syn = { version = "2", features = ["full", "visit"] }

@@ -3,7 +3,9 @@
 `plangraph land-train build` builds one landing train from the READY parts the registrar hands it
 (rust/plangraph-cli/src/land: `registrar`, `train`, `build`, `git`, `cli`). No model turn is involved.
 
-The local Windows replay reads the candidate workflow through `pg-spawnd windows-ci-commands`.
+The local Windows replay reads the candidate workflow through `plangraph windows-ci-commands`.
+Both CLIs use the same Rust parser. Invalid steps, unsafe Cargo arguments and jobs selecting
+zero tests are refused before the replay contacts the Windows host.
 It replays the cargo test steps from both Windows jobs when both are present, including the
 `plangraph-cli` setup contract in the spawner job. It refuses an empty leg.
 

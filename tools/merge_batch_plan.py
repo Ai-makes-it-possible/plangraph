@@ -209,8 +209,7 @@ WINDOWS_TIMEOUT = 3600
 
 
 def windows_commands(workflow_text):
-    """Read cargo test commands from the CI Windows steps using YAML scalar semantics."""
-    return json.loads(run([os.environ.get('PLANGRAPH_TEST_FLEET_SPAWND') or __import__('plangraph.fleet_snapshot', fromlist=['_projection_binary'])._projection_binary(), 'windows-ci-commands'], input=workflow_text).stdout)
+    return json.loads(run([plangraph_command(), 'windows-ci-commands'], input=workflow_text).stdout)
 
 
 def windows_needed(paths, full=False):

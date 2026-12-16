@@ -19,6 +19,9 @@ fn commands(source: &str) -> Result<Vec<Vec<String>>, String> {
             .ok_or("tests.yml has no Windows job steps")?;
         let before = commands.len();
         for step in steps {
+            if step.as_mapping().is_none() {
+                return Err("invalid step in the Windows job of tests.yml".into());
+            }
             let Some(run) = step.as_mapping_get("run") else {
                 continue;
             };
@@ -30,10 +33,18 @@ fn commands(source: &str) -> Result<Vec<Vec<String>>, String> {
                 .map(str::trim_start)
                 .filter(|line| line.starts_with("cargo test "))
             {
-                commands.push(
-                    shlex::split(line)
-                        .ok_or("invalid cargo test command in the Windows job of tests.yml")?,
-                );
+                let args = shlex::split(line)
+                    .ok_or("invalid cargo test command in the Windows job of tests.yml")?;
+                // The landing runner joins these arguments into PowerShell source.
+                if args.iter().any(|arg| {
+                    arg.is_empty()
+                        || !arg.bytes().all(|byte| {
+                            byte.is_ascii_alphanumeric() || b"-._/\\:=,+".contains(&byte)
+                        })
+                }) {
+                    return Err("unsafe Windows Cargo argument in tests.yml".into());
+                }
+                commands.push(args);
             }
         }
         if commands.len() == before {
@@ -44,7 +55,7 @@ fn commands(source: &str) -> Result<Vec<Vec<String>>, String> {
 }
 
 /// Read the workflow from stdin and print the required cargo command vectors as JSON.
-pub(crate) fn run() -> Result<String, String> {
+pub fn run() -> Result<String, String> {
     let mut source = String::new();
     std::io::stdin()
         .read_to_string(&mut source)

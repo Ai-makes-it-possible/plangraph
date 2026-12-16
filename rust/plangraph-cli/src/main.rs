@@ -10,6 +10,18 @@ fn main() {
 }
 fn run() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args == ["windows-ci-commands"] {
+        return match pg_worker_core::windows_ci_commands::run() {
+            Ok(commands) => {
+                println!("{commands}");
+                0
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                2
+            }
+        };
+    }
     if args.first().map(String::as_str) == Some("brief-tests") {
         return plangraph_cli::brief_tests::run(&args[1..]);
     }

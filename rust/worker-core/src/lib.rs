@@ -125,6 +125,7 @@ pub mod slots;
 pub mod stall;
 pub mod turn_budget;
 pub mod watch;
+pub mod windows_ci_commands;
 pub mod work_mode;
 pub mod work_mode_auto;
 pub mod workspace;
