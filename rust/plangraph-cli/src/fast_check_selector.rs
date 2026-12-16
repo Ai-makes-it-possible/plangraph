@@ -99,7 +99,7 @@ fn affected_cargo_steps(root: &Path, paths: &[String], packages: &[Package]) -> 
             );
             steps.push(Step {
                 label: format!("{}/integration/test", package.name),
-                args: test_command(manifest, integration),
+                args: test_command(&package.manifest, integration),
             });
         }
         if !selection.unit.is_empty() {
@@ -110,7 +110,7 @@ fn affected_cargo_steps(root: &Path, paths: &[String], packages: &[Package]) -> 
             cargo.extend(selection.unit);
             steps.push(Step {
                 label: format!("{}/unit/test", package.name),
-                args: test_command(manifest, cargo),
+                args: test_command(&package.manifest, cargo),
             });
         }
     }
@@ -127,6 +127,35 @@ pub(super) fn print_rust_test_plan(root: &Path, paths: &[String]) -> Result<()> 
         serde_json::to_string(&commands).map_err(|e| e.to_string())?
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The workspace manifest and the package's fixture wrapper are independent choices.
+    #[test]
+    fn review_regression_affected_worker_package_uses_temporal() {
+        let root = tempfile::tempdir().unwrap();
+        let package = Package {
+            name: "fixture-worker".into(),
+            manifest: "rust/worker/fixture/Cargo.toml".into(),
+            lint: true,
+        };
+        let path = "rust/worker/fixture/tests/example.rs";
+        let fixture = root.path().join(path);
+        std::fs::create_dir_all(fixture.parent().unwrap()).unwrap();
+        std::fs::write(fixture, "#[test]\nfn fixture() {}\n").unwrap();
+        let steps = affected_cargo_steps(root.path(), &[path.into()], &[package]).unwrap();
+        let [step] = steps.as_slice() else {
+            panic!("expected one integration target");
+        };
+        assert!(step.args.iter().any(|arg| arg == "ci-temporal"));
+        assert!(step
+            .args
+            .windows(4)
+            .any(|args| args == ["--manifest-path", "rust/Cargo.toml", "-p", "fixture-worker"]));
+    }
 }
 
 /// Project checkout selection into repository lint and test steps.

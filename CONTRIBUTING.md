@@ -766,6 +766,7 @@ configuration is supplied; explicit jail settings are preserved and other check 
 Rust test builds, including nested admission checks and Python placement fixtures, inherit `CARGO_TARGET_DIR`; keep the host shared target when it is configured.
 
 Local worker preflight runs library and binary unit tests offline. CI runs the full worker suite, including Temporal-dependent integrations, through `ci-temporal`.
+Affected tests for worker packages also use `ci-temporal` when Cargo addresses the package through the root workspace.
 
 Install Git message validation with `tools/hooks/install_hooks.sh --git`
 (using the shared host `CARGO_TARGET_DIR` and [compiler cache](docs/host-tools.md)). Non-merge commits require a strict
