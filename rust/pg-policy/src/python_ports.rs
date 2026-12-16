@@ -30,8 +30,9 @@ fn references(rev: &str, path: &str) -> Result<BTreeSet<String>, String> {
         .unwrap_or(path)
         .trim_end_matches(".py")
         .replace('/', ".");
-    let (package, name) = module.rsplit_once('.').unwrap_or(("", &module));
-    let qualified = regex::escape(&module);
+    let module = module.strip_suffix(".__init__").unwrap_or(&module);
+    let (package, name) = module.rsplit_once('.').unwrap_or(("", module));
+    let qualified = regex::escape(module);
     let name = regex::escape(name);
     let mut absolute = format!(
         r"^[[:space:]]*(from|import)[[:space:]]+{qualified}([[:space:],;.]|$)|^[[:space:]]*import[[:space:]]+[^#]+,[[:space:]]*{qualified}([[:space:],;.]|$)"

@@ -236,3 +236,22 @@ fn round_two_infers_deleted_modules_without_requiring_the_edited_caller_to_disap
     );
     assert!(success, "{report}");
 }
+
+/// A retired package initializer still has callers under its package name.
+#[test]
+fn round_two_package_init_tracks_imports_of_the_package() {
+    let (tmp, _) = fixture();
+    let root = tmp.path();
+    fs::write(root.join("src/plangraph/__init__.py"), "").unwrap();
+    fs::write(root.join(TEST), "import plangraph\n").unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "Package fixture"]);
+    let base = git(root, &["rev-parse", "HEAD"]);
+    fs::remove_file(root.join("src/plangraph/__init__.py")).unwrap();
+    let (success, report) = check(
+        root,
+        &base,
+        "Port\n\nPorted-From: src/plangraph/__init__.py",
+    );
+    assert!(!success && report.contains(TEST), "{report}");
+}
