@@ -58,7 +58,12 @@ turn and records `nav_index.unavailable`. On older installations whose usage
 output omits `--default`, the worker retries `pg-ctx nav-build --commit <base>`
 and records `nav_index.warning`. Use the recorded commit and identity with
 `pg-ctx nav --commit <base> --index <identity> <key>` on those installations.
-A card may name `effort` `high` or `xhigh` only
+Conflict-resolution cards set `merge.base` and `merge.other` to fully qualified
+branch or tag refs. The worker pins both refs and starts an uncommitted merge
+in a fresh checkout, including when the base is behind main. The writer receives
+Git's unmerged index. The review requires a committed head containing both operands.
+
+A card may name `effort` `medium` or `xhigh` only
 together with `effort_decision: "D-<n>"`; any other effort refuses with
 `effort_invalid` or `effort_needs_decision` before Codex starts, and the manifest
 and ledger row record the effort used. The worker leases a private Cargo target

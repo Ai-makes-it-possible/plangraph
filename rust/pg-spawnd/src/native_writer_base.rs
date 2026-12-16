@@ -45,7 +45,7 @@ pub(super) fn lossless_path(bytes: &[u8]) -> String {
 }
 
 impl Host {
-    fn repo_git(&self, args: &[&str]) -> Result<String, String> {
+    pub(super) fn repo_git(&self, args: &[&str]) -> Result<String, String> {
         output(self.command("git").arg("-C").arg(&self.repo).args(args))
     }
     /// Git's own output with no trimming: a ref name may end in whitespace.
@@ -76,33 +76,39 @@ impl Host {
             "origin",
             "+refs/heads/main:refs/remotes/origin/main",
         ])?;
-        let remote = self.repo_listing(&["ls-remote", "origin", &self.base_ref])?;
-        if exact_ref(&remote, &self.base_ref).is_some() {
+        self.pin_ref(&self.base_ref, pin)
+    }
+
+    /// Pin an exact source branch or tag for this run.
+    pub(super) fn pin_ref(&self, source: &str, pin: &str) -> Result<(), String> {
+        self.repo_git(&["check-ref-format", source])?;
+        let remote = self.repo_listing(&["ls-remote", "origin", source])?;
+        if exact_ref(&remote, source).is_some() {
             return self
                 .repo_git(&[
                     "fetch",
                     "--no-write-fetch-head",
                     "origin",
-                    &format!("+{}:{pin}", self.base_ref),
+                    &format!("+{source}:{pin}"),
                 ])
                 .map(drop);
         }
         let local = self.repo_listing(&[
             "for-each-ref",
             "--format=%(objectname)%09%(refname)",
-            &self.base_ref,
+            source,
         ])?;
-        let sha = exact_ref(&local, &self.base_ref).ok_or_else(|| {
+        let sha = exact_ref(&local, source).ok_or_else(|| {
             format!(
                 "base_ref {} exists neither on origin nor in the host repository",
-                self.base_ref
+                source
             )
         })?;
         let commit = self.repo_git(&["rev-parse", "--verify", &format!("{sha}^{{commit}}")])?;
         self.repo_git(&["update-ref", pin, &commit]).map(drop)
     }
 
-    fn review_main_pin(&self) -> String {
+    pub(super) fn review_main_pin(&self) -> String {
         format!("refs/plangraph/native/{}/review-main", self.run_id)
     }
 
@@ -162,6 +168,7 @@ impl Host {
         ])?;
         let observed_main = self.git(&["rev-parse", "--verify", ORIGIN_MAIN])?;
         let base = self.git(&["rev-parse", "--verify", &self.base_pin()])?;
+        self.require_merge_resolution(head)?;
         let pin = self.review_main_pin();
         let package_fork = self.unique_merge_base(&base, &observed_main)?;
         let pinned_main = match self

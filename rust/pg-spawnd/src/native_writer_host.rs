@@ -2,6 +2,8 @@
 use crate::native_writer::{self, DiskSample, Driver};
 #[path = "native_writer_lab.rs"]
 mod lab;
+#[path = "native_writer_merge.rs"]
+mod merge;
 use pg_worker_core::cargo_build_target::{Placement, PIN_ENV};
 use pg_worker_core::run::lifecycle;
 use serde_json::{json, Value};
@@ -49,6 +51,7 @@ fn check_push_ref(card: &Value) -> Result<(), String> {
 /// The launch options of a native writer card that no host state decides: the supervisor refuses
 /// them after the run is registered, so a dispatch checks them before it admits or registers.
 pub(crate) fn check_launch_card(card: &Value) -> Result<(), String> {
+    merge::request(card)?;
     check_push_ref(card)?;
     writer_effort(card)?;
     review_route::review_override(card)?;
@@ -76,6 +79,7 @@ struct Host {
     cwd: PathBuf,
     reviews: PathBuf,
     record_path: PathBuf,
+    merge_other: Option<String>,
     base_ref: String,
     tool_path: String,
     /// Tests only: runs in place of `plangraph fast-checks --owned-worktree` (a build without
@@ -515,10 +519,12 @@ impl Host {
         if expected.is_some_and(|expected| expected != base) {
             return Err("native worktree base differs from the admitted batch base".into());
         }
-        self.admit_review_main(&base)?;
         fs::create_dir_all(self.cwd.parent().ok_or("worktree parent missing")?)
             .map_err(|e| e.to_string())?;
-        {
+        if let Some(other) = &self.merge_other {
+            self.prepare_merge_clone(&base, other)?;
+        } else {
+            self.admit_review_main(&base)?;
             let _creation =
                 pg_worker_core::worktree::mutation_lock(&self.repo).map_err(|e| e.to_string())?;
             output(
@@ -692,7 +698,11 @@ impl Driver for Host {
     /// Pin the commit even if the intake command is unavailable.
     fn collect_alpha(&mut self, head: &str) -> Result<Option<Value>, String> {
         let reference = format!("refs/plangraph/alpha-outbox/{head}");
-        self.git(&["update-ref", &reference, head])?;
+        if self.merge_other.is_some() {
+            self.mirror_merge_head(head, &reference)?;
+        } else {
+            self.git(&["update-ref", &reference, head])?;
+        }
         let row = output(
             self.command("plangraph")
                 .args(["land-train", "alpha", "--repo"])

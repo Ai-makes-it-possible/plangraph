@@ -189,6 +189,7 @@ fn tool_dependent_review_instructions_sit_inside_the_tools_only_block() {
         reviews: dir.path().join("reviews"),
         record_path: dir.path().join("record.json"),
         base_ref: "refs/heads/main".into(),
+        merge_other: None,
         tool_path: std::env::var("PATH").unwrap(),
         effort: WRITER_EFFORT.into(),
         state: dir.path().to_path_buf(),

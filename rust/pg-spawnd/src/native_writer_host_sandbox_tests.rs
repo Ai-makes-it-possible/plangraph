@@ -45,6 +45,7 @@ pub(super) fn fixture_host(dir: &tempfile::TempDir) -> (Host, PathBuf, PathBuf) 
         reviews: dir.path().join("reviews"),
         record_path: dir.path().join("run/record.json"),
         base_ref: "refs/heads/main".into(),
+        merge_other: None,
         tool_path: std::env::var("PATH").unwrap(),
         effort: WRITER_EFFORT.into(),
         state: dir.path().to_path_buf(),

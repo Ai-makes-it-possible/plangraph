@@ -92,6 +92,7 @@ fn native_class_search_uses_the_pinned_range_under_the_policy_lease() {
         reviews: root.join("reviews"),
         record_path: root.join("record.json"),
         base_ref: "refs/heads/main".into(),
+        merge_other: None,
         tool_path: std::env::var("PATH").unwrap(),
         effort: WRITER_EFFORT.into(),
         state: root.clone(),
