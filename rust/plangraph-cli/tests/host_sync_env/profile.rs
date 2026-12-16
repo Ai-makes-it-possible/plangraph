@@ -19,7 +19,9 @@ fn profile_rollout_reads_the_restarted_process_environment() {
     let unmounted = home.join("fixture-drive");
     fs::create_dir(&unmounted).unwrap();
     let missing = pg_worker_core::host_profile::HostProfile::parse(&spec(&unmounted)).unwrap();
-    let missing = missing.env(&home.to_string_lossy(), 0, &|drive| drive.local_free_gb(home));
+    let missing = missing.env(&home.to_string_lossy(), 0, &|drive| {
+        drive.local_free_gb(home)
+    });
     assert!(!missing.contains_key("PLANGRAPH_CARGO_TARGET_DIR"));
     fs::write(&profile, spec(mount)).unwrap();
     let mut before = Command::new("cat")
