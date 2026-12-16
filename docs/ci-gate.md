@@ -222,3 +222,8 @@ changes that remove or weaken an existing row. Existing matches can be removed
 and the corresponding allowances reduced. The PostgreSQL keeper collection
 hook may name individual tests with reasons. The policy refuses new hooks that
 read test source to decide whether to skip an entire file.
+### Pytest collection policy
+
+The policy check rejects new whole-file content reads by `pytest_ignore_collect`,
+including hooks defined conditionally and reads delegated to module-level helpers.
+Use individually named skips with reasons for tests that need an exception.
