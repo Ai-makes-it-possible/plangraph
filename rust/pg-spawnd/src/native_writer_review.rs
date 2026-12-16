@@ -105,13 +105,23 @@ impl Host {
         if !oid(accepted) || !oid(fixed) {
             return Ok(false);
         }
-        self.git(&[
+        let ancestry = self.git_output(&[
             "--no-replace-objects",
             "merge-base",
             "--is-ancestor",
             accepted,
             fixed,
         ])?;
+        match ancestry.status.code() {
+            Some(0) => {}
+            Some(1) => return Ok(false),
+            _ => {
+                return Err(format!(
+                    "git merge-base: {}",
+                    String::from_utf8_lossy(&ancestry.stderr).trim()
+                ))
+            }
+        }
         let source = self.git(&[
             "--no-replace-objects",
             "show",

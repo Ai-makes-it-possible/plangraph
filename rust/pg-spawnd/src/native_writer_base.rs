@@ -261,7 +261,8 @@ impl Host {
         previous_head
     }
 
-    fn git_output(&self, args: &[&str]) -> Result<std::process::Output, String> {
+    /// Run Git while preserving its exit status for predicate commands.
+    pub(super) fn git_output(&self, args: &[&str]) -> Result<std::process::Output, String> {
         self.command("git")
             .arg("-C")
             .arg(&self.cwd)

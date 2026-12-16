@@ -171,7 +171,8 @@ suite. A passing replay proceeds through the regular receipt checks.
 A red check sends the whole output to the same session, up to two fix turns. The
 accepted review covers a check fix that changes at most 50 lines since the reviewed head
 and touches no gate path. A larger fix or a gate-path change calls for a delta
-review. Each fix needs a passing stamp on its own head. The worker pushes with
+review. An accepted review can only extend to a descendant commit, and each fix
+needs a passing stamp on its own head. The worker pushes with
 both acceptance and that stamp to the optional `push_ref` (`refs/heads/...`).
 A refused push records its head and gate output in `push_failures` and gives the
 same session up to two fix turns within the overall review cap. An unchanged
@@ -182,6 +183,7 @@ The review seat follows the current spawner route. A card can pin a seat with
 The review record includes the selected leg and its harness. Before each
 automatic review attempt, the worker checks the host's route for repository-capable seats.
 An empty route records `review_status: deferred_to_batch_seat` and the per-leg
+Group independence checks the family of each observed model.
 `review_causes`, exits successfully after final gates, and leaves the head for
 the batch review. Once a seat is admitted, normal verdict retries apply.
 The card's `review_dir` selects a target-host directory; the default is

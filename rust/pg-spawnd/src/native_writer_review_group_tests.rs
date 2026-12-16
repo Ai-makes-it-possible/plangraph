@@ -74,6 +74,13 @@ fn native_writer_review_seat_witnesses_are_checked_against_all_writers() {
     record_review(&mut record, result);
     assert_eq!(record["reviews"][0]["seats"][1]["family_note"], note);
 
+    for family in ["zhipu", "unwitnessed"] {
+        let mut fixture = group.clone();
+        fixture["seats"][1]["served_family"] = json!(family);
+        fixture["seats"][1]["served_model"] = json!("deepseek-fixture");
+        assert!(check(&fixture).is_err(), "{family}");
+    }
+
     for (mode, left, right, shared) in [
         (
             "shared remapped family",

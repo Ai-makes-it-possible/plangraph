@@ -246,15 +246,23 @@ pub(crate) fn verdict(
             .filter(|family| !family.is_empty() && family.as_str() != "unwitnessed");
         let served_model = seat["served_model"]
             .as_str()
-            .and_then(|name| canonical.get(name));
+            .and_then(|name| canonical.get(name))
+            .filter(|family| !family.is_empty() && family.as_str() != "unwitnessed");
         if served.is_some_and(|served| writers.contains(served)) {
             return Err("review seat served family is a writer family".into());
         }
         if served_model.is_some_and(|model| writers.contains(model)) {
             return Err("review seat served model belongs to a writer family".into());
         }
-        // Coverage counts the witnessed reviewer, or the assignment if the seat is unwitnessed.
-        let reviewer = served.unwrap_or(family);
+        if let (Some(served), Some(model)) = (served, served_model) {
+            if served != model {
+                return Err(
+                    "review seat served family differs from its served model family".into(),
+                );
+            }
+        }
+        // A model witness also identifies the reviewer when the family field is absent.
+        let reviewer = served.or(served_model).unwrap_or(family);
         if !seen_reviewers.insert(reviewer) {
             return Err(format!("review seats share reviewer family {reviewer}"));
         }
