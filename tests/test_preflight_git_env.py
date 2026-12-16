@@ -146,44 +146,6 @@ def test_cargo_path_prefers_cargo_home_and_is_idempotent(repo):
     assert cargo_path({'PATH': '/usr/bin', 'HOME': str(repo / 'absent')}) == '/usr/bin'
 
 
-def test_placement_tests_find_cargo_in_the_rustup_bin(repo, monkeypatch, capsys):
-    from test_affected_tests import selector
-    from types import SimpleNamespace
-    test = repo / 'tests/test_placement_example.py'
-    test.parent.mkdir()
-    test.write_text('def test_example(): pass\n')
-    cargo = repo / '.cargo/bin/cargo'
-    cargo.parent.mkdir(parents=True)
-    cargo.write_text('#!/bin/sh\n')
-    cargo.chmod(0o755)
-    monkeypatch.setenv('PATH', str(repo / 'empty-bin'))
-    module = selector()
-    # Stop right after the cargo check: the next step is the test environment.
-    monkeypatch.setattr(module, 'test_environment', lambda *a, **k: (_ for _ in ()).throw(OSError()))
-    monkeypatch.setattr(sys, 'argv', ['affected_tests', '--base', 'HEAD', '--changed',
-                                   'tests/test_placement_example.py', '--run'])
-    assert module.main(root=repo) == 1
-    err = capsys.readouterr().err
-    assert 'CARGO FAIL' not in err and 'FAIL test-env' in err
-
-
-def test_missing_cargo_stops_selected_placement_tests(repo, monkeypatch, capsys):
-    from test_affected_tests import selector
-    from types import SimpleNamespace
-    test = repo / 'tests/test_placement_example.py'
-    test.parent.mkdir()
-    test.write_text('def test_example(): pass\n')
-    monkeypatch.setenv('PATH', str(repo / 'empty-bin'))
-    module = selector()
-    calls = []
-    monkeypatch.setattr(module.subprocess, 'run', lambda *a, **k: calls.append(a) or SimpleNamespace(returncode=0))
-    monkeypatch.setattr(sys, 'argv', ['affected_tests', '--base', 'HEAD', '--changed',
-                                   'tests/test_placement_example.py', '--run'])
-    assert module.main(root=repo) == 1
-    assert not calls
-    assert capsys.readouterr().err.splitlines() == ['CARGO FAIL: cargo is required for selected placement tests']
-
-
 def test_preflight_keeps_scrub_base_separate_from_affected_base(repo, monkeypatch):
     calls = fake_runner(monkeypatch)
     assert preflight.main(['--base', 'HEAD', '--scrub-base', 'scrub-start', '--fast'], repo) == 0
@@ -218,12 +180,10 @@ def _fixture_git(repo, env, *args):
                           capture_output=True, check=True)
 
 
-@pytest.mark.parametrize('source', ['preflight', 'selector', 'session'])
+@pytest.mark.parametrize('source', ['preflight', 'session'])
 def test_git_discovery_and_namespace_controls_are_detached(repo, source):
-    from test_affected_tests import selector
     from _split_ci_environment import _test_environment
     cleaner = {'preflight': preflight.test_environment,
-               'selector': selector().test_environment,
                'session': _test_environment}[source]
     names = ('GIT_NAMESPACE', 'GIT_CEILING_DIRECTORIES', 'GIT_DISCOVERY_ACROSS_FILESYSTEM')
     env = dict(os.environ, **dict.fromkeys(names, 'inherited'))

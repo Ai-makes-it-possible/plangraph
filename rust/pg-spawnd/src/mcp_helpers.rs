@@ -80,10 +80,11 @@ struct Helper {
     rss_kib: u64,
     owner: Option<PathBuf>,
     scope: Option<String>,
+    named: bool,
 }
 
-/// Observe only live processes whose argv names a configured helper.
-fn observe(entry: &Path, patterns: &[&str]) -> Option<Helper> {
+/// Observe named helpers and, during test sweeps, processes with run ownership.
+fn observe(entry: &Path, patterns: &[&str], include_owned: bool) -> Option<Helper> {
     let pid: u32 = entry.file_name()?.to_str()?.parse().ok()?;
     if pid <= 1 {
         return None;
@@ -96,11 +97,10 @@ fn observe(entry: &Path, patterns: &[&str]) -> Option<Helper> {
         .and_then(|arg| arg.rsplit(|byte| *byte == b'/').next())
         == Some(b"pg-spawnd")
         && first.next() == Some(b"mcp-owned");
-    if wrapper
-        || !argv
-            .into_iter()
-            .any(|arg| patterns.iter().any(|pattern| matches_pattern(arg, pattern)))
-    {
+    let named = argv
+        .into_iter()
+        .any(|arg| patterns.iter().any(|pattern| matches_pattern(arg, pattern)));
+    if wrapper || (!named && !include_owned) {
         return None;
     }
     let stat = fs::read_to_string(entry.join("stat")).ok()?;
@@ -131,6 +131,9 @@ fn observe(entry: &Path, patterns: &[&str]) -> Option<Helper> {
         .map(PathBuf::from)
         .filter(|path| path.is_absolute());
     let scope = get(HELPER_SCOPE_ENV).map(str::to_owned);
+    if !named && owner.is_none() {
+        return None;
+    }
     Some(Helper {
         pid,
         start,
@@ -138,11 +141,18 @@ fn observe(entry: &Path, patterns: &[&str]) -> Option<Helper> {
         rss_kib,
         owner,
         scope,
+        named,
     })
 }
 
-/// Require a local terminal record and kernel evidence that its recorded leader is gone.
-fn owner_exited(proc: &Path, state: &Path, path: &Path, scope: Option<&str>) -> Option<bool> {
+/// Confirm a local owner's exit using its durable receipt and kernel process identity.
+fn owner_exited(
+    proc: &Path,
+    state: &Path,
+    path: &Path,
+    scope: Option<&str>,
+    affected_only: bool,
+) -> Option<bool> {
     let path = path.canonicalize().ok()?;
     let id = path
         .parent()?
@@ -156,7 +166,14 @@ fn owner_exited(proc: &Path, state: &Path, path: &Path, scope: Option<&str>) -> 
     if row["run_id"] != id || pg_worker_core::run::review_signal::is_origin_copy(&row) {
         return None;
     }
-    if !row["ended"].is_number() || !releases_ownership(row["status"].as_str()?) {
+    let affected = row["run_kind"] == "affected-tests";
+    if affected_only && !affected {
+        return None;
+    }
+    let status = row["status"].as_str()?;
+    let terminal = row["ended"].is_number() && releases_ownership(status);
+    // A killed standalone runner cannot publish its terminal record.
+    if !terminal && !(affected && status == "running") {
         return Some(false);
     }
     let (pid, start) = if row["run_kind"] == "fleet-session" {
@@ -192,6 +209,7 @@ fn sweep_with(
     state: &Path,
     patterns: &[&str],
     limit: usize,
+    include_owned: bool,
     mut stop: impl FnMut(u32, u64, u32) -> bool,
 ) -> io::Result<Summary> {
     let state = state.canonicalize()?;
@@ -201,16 +219,18 @@ fn sweep_with(
     };
     for entry in fs::read_dir(proc)? {
         let entry = entry?;
-        let Some(helper) = observe(&entry.path(), patterns) else {
+        let Some(helper) = observe(&entry.path(), patterns, include_owned) else {
             continue;
         };
+        let proof = helper.owner.as_ref().and_then(|owner| {
+            owner_exited(proc, &state, owner, helper.scope.as_deref(), !helper.named)
+        });
+        if !helper.named && proof.is_none() {
+            continue;
+        }
         summary.count += 1;
         summary.rss_kib = summary.rss_kib.saturating_add(helper.rss_kib);
-        match helper
-            .owner
-            .as_ref()
-            .and_then(|owner| owner_exited(proc, &state, owner, helper.scope.as_deref()))
-        {
+        match proof {
             Some(true) => {
                 let cwd = fs::read_link(entry.path().join("cwd")).ok();
                 if stop(helper.pid, helper.start, helper.group) {
@@ -297,6 +317,7 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
         &state,
         &patterns,
         limit,
+        tests,
         |pid, start_time, group| {
             use pg_spawnd::session::round_signal::{signal_member, Member};
             signal_member(

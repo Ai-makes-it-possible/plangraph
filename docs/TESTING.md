@@ -7,6 +7,14 @@ activate it, then use bounded selection for writer and L2 checks:
 python3 tools/affected_tests.py --base origin/main --local --files-only --run
 ```
 
+The Python selector passes the plan to the Rust `plangraph affected-test-run`
+command. Fast checks supply their own binary. Standalone callers can set
+`PG_AFFECTED_RUNNER` to the absolute path of a current build, or let the
+selector invoke Cargo. On Linux and WSL the runner owns the test process
+scope and stops its processes when execution ends. The wall-clock budget is
+540 seconds for local runs and 1,500 seconds otherwise.
+`PG_AFFECTED_TIMEOUT_SECONDS` overrides that budget.
+
 Affected PR CI runs the selector without the local flags. The local selection stops at 39 test files,
 except for a change under `src/plangraph/spawner/`, `planner/` or `routing_support/`, which selects every
 test that reaches it (the pre-push hook keeps the bound with `--keep-local-bound`).
@@ -17,8 +25,8 @@ running the fast-check integration tests.
 
 The selector's optional PostgreSQL pass needs both the server binaries and
 `psycopg` in the test interpreter to start a throwaway cluster. It reports a
-skip when either dependency is missing. An explicit `PG_DSN` still selects
-PostgreSQL tests and reports any missing dependency as a failure.
+skip when either dependency is missing. An explicit `PLANGRAPH_TEST_PG_DSN`
+selects the authorized database and reports any missing dependency as a failure.
 
 For a train resolution, set `--base` to the start of the fix range and use
 `--local --files-only --run -n 2`. Run the push checks with

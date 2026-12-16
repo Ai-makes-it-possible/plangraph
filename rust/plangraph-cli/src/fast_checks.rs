@@ -519,6 +519,12 @@ fn execute(args: &[String]) -> Result<()> {
         if test {
             replay::scrub_test_env(&mut command);
         }
+        if step.label == "affected-tests" {
+            command.env(
+                "PG_AFFECTED_RUNNER",
+                std::env::current_exe().map_err(|error| error.to_string())?,
+            );
+        }
         if prior.is_some() && step.label == "affected-tests" {
             command.env("PYTHONPATH", root.join("src"));
         }

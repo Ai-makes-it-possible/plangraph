@@ -224,6 +224,9 @@ The same timer runs a separate pass for test workers and test Keeper daemons.
 Set `PG_TEST_PROCESS_PATTERNS` to override the comma-separated test command
 tokens. The `test-process-health.json` row records the PID, age, and working
 directory of each process signalled by this pass.
+The test pass also checks ownership receipts from the standalone affected-test
+runner. If the runner was killed before it could write a terminal receipt, the
+sweep verifies its PID and start time before signalling the remaining children.
 
 
 After fast-forwarding the main checkout, run `host-sync --install-release REPO`

@@ -261,6 +261,9 @@ python tools/affected_tests.py --base origin/main --run -n auto  # writers / PR 
 python tools/affected_tests.py --full --run -n auto              # full suite with the CI timeout harness
 ```
 
+The selector delegates execution to Rust. Use `PG_AFFECTED_RUNNER` for a
+prebuilt `plangraph` binary from the same checkout.
+
 `cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test benchmark_rows`
 checks the catalog schema and strict route admission. Both the schema and the
 legacy provenance fixture select Rust CI checks.

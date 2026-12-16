@@ -10,6 +10,9 @@ fn main() {
 }
 fn run() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "affected-test-run") {
+        return plangraph_cli::affected_test_run::run();
+    }
     if args.first().map(String::as_str) == Some("brief-tests") {
         return plangraph_cli::brief_tests::run(&args[1..]);
     }

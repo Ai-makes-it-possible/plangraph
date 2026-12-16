@@ -169,10 +169,9 @@ def test_guard_ignores_other_sessions_worktree_moves(tmp_path, config_guard, mon
         monkeypatch.setattr(Path, 'read_text', disappearing)
 
 
-@pytest.mark.parametrize('boundary', ['preflight', 'selector', 'pytest'])
+@pytest.mark.parametrize('boundary', ['preflight', 'pytest'])
 def test_test_environment_uses_git_discovery_and_removes_config_prefix(tmp_path, monkeypatch, boundary, request):
     import runpy
-    from test_affected_tests import selector
     root = Path(__file__).resolve().parents[1]
     # Nested suites register their own conftest under the same Python module name.
     # Exercise that collision even when this file is selected without those suites.
@@ -180,7 +179,7 @@ def test_test_environment_uses_git_discovery_and_removes_config_prefix(tmp_path,
     root_conftest = request.config.pluginmanager.get_plugin(str(root / 'tests/conftest.py'))
     assert root_conftest is not None
     helper = (runpy.run_path(str(root / 'tools/preflight.py'))['test_environment'] if boundary == 'preflight'
-              else selector().test_environment if boundary == 'selector' else root_conftest._test_environment)
+              else root_conftest._test_environment)
     inherited = dict(GIT_DIR='caller', GIT_FUTURE_BINDING='caller', GIT_PREFIX='prefix/',
                      GIT_CONFIG='caller', GIT_CONFIG_GLOBAL='caller', GIT_CONFIG_NOSYSTEM='1',
                      GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_7='caller', GIT_CONFIG_VALUE_7='caller',
@@ -193,21 +192,6 @@ def test_test_environment_uses_git_discovery_and_removes_config_prefix(tmp_path,
     monkeypatch.setattr(subprocess, 'check_output', discover)
     assert helper(tmp_path, inherited) == {'PATH': 'preserved', 'GIT_SSH_COMMAND': 'preserved'}
     assert inherited == before  # Hook-owned Git calls retain their original context.
-
-
-def test_selector_git_discovery_failure_never_launches_tests(tmp_path, monkeypatch):
-    from test_affected_tests import selector
-    (tmp_path / 'tests').mkdir()
-    (tmp_path / 'tests/test_fixture.py').touch()
-    def unavailable(*args, **kwargs):
-        raise subprocess.CalledProcessError(1, args[0])
-    monkeypatch.setattr(subprocess, 'check_output', unavailable)
-    monkeypatch.setattr(subprocess, 'run', lambda *a, **k: pytest.fail('test process launched'))
-    module = selector()
-    monkeypatch.setattr(module, 'select_tests', lambda *a, **k: {'tests': ['tests/test_fixture.py']})
-    monkeypatch.setattr(sys, 'argv', ['affected_tests', '--base', 'HEAD', '--changed',
-                                   'tests/test_fixture.py', '--run'])
-    assert module.main(root=tmp_path) == 1
 
 
 @pytest.mark.parametrize("filename", ["docker.sock", "anchor.sock", "silent.sock"])

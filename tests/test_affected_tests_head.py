@@ -12,7 +12,7 @@ from test_affected_tests import _asset_repo, selector
 
 
 @pytest.mark.parametrize('survivor', ['dead', 'covered', 'new', 'uncovered', 'mixed'])
-def test_local_python_deletion_selects_only_live_consumers(tmp_path, monkeypatch, capsys, survivor):
+def test_local_python_deletion_selects_only_live_consumers(tmp_path, monkeypatch, capfd, survivor):
     """Run the fast-check selector on an actual Git deletion, including any surviving importers."""
     files = {
         'src/fixture/dead.py': 'VALUE = 1\n',
@@ -40,7 +40,7 @@ def test_local_python_deletion_selects_only_live_consumers(tmp_path, monkeypatch
         args += ['--run', '--require-tests', '-n', '0']
     monkeypatch.setattr(sys, 'argv', args)
     code = selector().main(root=tmp_path)
-    result = capsys.readouterr()
+    result = capfd.readouterr()
     plan = json.loads(result.out.splitlines()[0])
     if survivor in {'uncovered', 'mixed'}:
         assert code == 1
