@@ -1,6 +1,39 @@
 //! Destination policy exercised through the real push bridge.
 use super::*;
 
+/// The offline bridge returns the Rust refusal alongside trailer violations.
+#[test]
+fn snapshot_refusal_is_reported_with_remaining_trailer_violations() {
+    let f = Fixture::new();
+    let repo = f.dir.path();
+    let open = repo.join("open heads");
+    let exempt = repo.join("exempt");
+    fs::write(&open, format!("{}\n", f.part)).unwrap();
+    fs::write(&exempt, "").unwrap();
+    git(repo, &["commit", "--allow-empty", "-qm", "missing writer"]);
+    let head = git(repo, &["rev-parse", "HEAD"]);
+    let path = std::env::join_paths(
+        std::iter::once(repo.join("bin"))
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let output = test_python::command()
+        .current_dir(repo)
+        .env("PATH", path)
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/ci_commit_gate.py"))
+        .args(["check", "--base", &f.base, "--head", &head, "--exempt"])
+        .arg(exempt)
+        .arg("--open-heads")
+        .arg(open)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("open_pr_merged"), "{output:?}");
+    assert!(stdout.contains("Writer"), "{output:?}");
+    assert!(!diagnostics(&output).contains("Traceback"));
+}
+
 /// Alpha never needs a usable open-PR snapshot.
 #[test]
 fn pre_push_alpha_skips_gh_entirely() {
@@ -101,7 +134,7 @@ fn pre_push_beta_consumes_the_exact_admitted_candidate() {
     let tree = git(repo, &["rev-parse", &format!("{}^{{tree}}", fixture.head)]);
     let branch = "land/train-fixture";
     let parts = repo.join(".git/plangraph/train-parts");
-    let seats = repo.join(".git/plangraph/beta-admissions");
+    let seats = repo.join(".git/plangraph/beta-reviewed-admissions");
     fs::create_dir_all(&parts).unwrap();
     fs::create_dir_all(&seats).unwrap();
     fs::write(
@@ -151,7 +184,7 @@ fn pre_push_beta_consumes_the_exact_admitted_candidate() {
         "repository": repository, "path": ".github/workflows/tests.yml", "event": "pull_request",
         "pull_requests": [{"number": 3}],
     }).to_string()).unwrap();
-    let gh = "#!/bin/sh\ncase \"$*\" in\n      *pulls/1) exec cat prs.json ;;\n      *pulls/2) exec cat part-two ;;\n      *pulls/3) exec cat train ;;\n      *git/ref/heads/main) exec cat main-sha ;;\n      *actions/runs/4) exec cat run ;;\n      *statuses*) exec cat statuses ;;\n      *) exit 1 ;;\nesac\n";
+    let gh = "#!/bin/sh\ncase \"$*\" in\n      *pulls/1) exec cat prs.json ;;\n      *pulls/2) exec cat part-two ;;\n      *pulls/3) exec cat train ;;\n      *git/ref/heads/main) exec cat main-sha ;;\n      *actions/workflows/tests.yml/runs?*) printf '%s\\n' '{\"workflow_runs\":[]}' ;;\n      *actions/runs/4) exec cat run ;;\n      *statuses*) exec cat statuses ;;\n      *) exit 1 ;;\nesac\n";
     for reference in ["beta", "beta-2"] {
         for (part, status, expected) in [
             (&fixture.part, "success", true),
@@ -182,6 +215,7 @@ fn pre_push_beta_consumes_the_exact_admitted_candidate() {
                 "{reference}: {}",
                 diagnostics(&output)
             );
+            assert!(!diagnostics(&output).contains("Traceback"));
         }
     }
 }

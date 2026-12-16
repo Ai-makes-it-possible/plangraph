@@ -61,6 +61,40 @@ fn provenance_and_landing_age_use_exact_heads() {
     assert!(hand_cut(&pulls[..1], &built).is_empty());
 }
 
+/// A broken run record neither drops valid writer signals nor marks the sample complete.
+#[test]
+fn corrupt_native_record_keeps_other_writer_observations() {
+    use crate::oversight::{config, probe_fake::FakeProbe};
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join("runs");
+    for (id, record) in [
+        ("bad", "{".into()),
+        ("valid", json!({"run_id":"run-valid","role":"review","status":"waiting","started":1,"expected_end":2}).to_string()),
+    ] {
+        std::fs::create_dir_all(state.join(id)).unwrap();
+        std::fs::write(state.join(id).join("record.json"), record).unwrap();
+    }
+    let view = evaluate(&Context {
+        check: &config::Check::test(REVIEW_HOLD, 60),
+        config: &config::Config::parse(config::BUILTIN).unwrap(),
+        probe: &FakeProbe::default(),
+        env: &BTreeMap::from([(
+            "PLANGRAPH_STATE_DIR".into(),
+            home.path().to_string_lossy().into_owned(),
+        )]),
+        home: home.path(),
+        host: "fixture",
+        roles: &Default::default(),
+        prior: Value::Null,
+        now: 100,
+        heartbeat_age: None,
+    })
+    .unwrap();
+    assert!(!view.complete);
+    assert!(view.blind.is_some());
+    assert_eq!(view.signals[0].subject, "run-valid");
+}
+
 /// The CI threshold is strict and catches runs that land zero items.
 #[test]
 fn ci_alarms_compare_runs_to_distinct_merged_items() {

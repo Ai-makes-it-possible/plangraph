@@ -59,6 +59,8 @@ for the explicit-schema interface.
 On Unix, use the Keeper database's `PG_DSN` and set `PG_SCHEMA` to the
 specific Keeper schema. Preview the filter-repo map with a read-only database
 connection, then omit `--dry-run` to import it with an administrator connection.
+If the DSN requires TLS, the importer's plaintext connector refuses the
+connection before sending a PostgreSQL startup packet.
 
 ```sh
 plangraph keeper commit-map load --project example --file .git/filter-repo/commit-map --dry-run
@@ -651,7 +653,8 @@ before submission. Both `keeper --as ROLE define --check` and `pg define --check
 use the guarded Rust request. Keeper reports row errors and
 validates the candidate graph in preview mode. The Rust client interprets
 file-level parents, item attachments, and an
-optional `--tier` before sending the batch. Keep the CLI and the Keeper service
+optional `--tier` before sending the batch. An item-level `parent: null`
+leaves its existing `under` field or the envelope parent in force. Keep the CLI and the Keeper service
 on the same release. A service that refuses the preview needs a release sync
 before retrying the check. [Keeper API contract](contract/keeper-contract-v1-routes.md#post-v1create_items)
 

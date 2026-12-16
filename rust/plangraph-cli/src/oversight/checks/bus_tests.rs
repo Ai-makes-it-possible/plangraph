@@ -34,3 +34,13 @@ fn old_spool_file_fires() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].evidence["oldest_seconds"], 301);
 }
+
+/// A partly written file cannot hide an older queued message.
+#[test]
+fn malformed_spool_entry_keeps_other_overdue_messages_visible() {
+    let mut fake = FakeProbe::default();
+    fake.file("/fixture/queue/new.json", 1, 1300, "{");
+    fake.file("/fixture/queue/old.json", 16, 1300, "{\"created\":1000}");
+    let rows = spool(&fake, Path::new("/fixture/queue"), "fixture", 1301, 300).unwrap();
+    assert_eq!(rows[0].evidence["overdue"], 1);
+}

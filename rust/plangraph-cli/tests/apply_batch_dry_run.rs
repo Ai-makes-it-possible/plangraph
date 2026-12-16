@@ -13,7 +13,7 @@ mod apply_batch_support;
 mod test_python;
 
 /// Submit a batch without contacting a Keeper and collect its command report.
-fn dry_run(ops: Vec<Value>, legacy: bool) -> Output {
+fn dry_run(ops: Vec<Value>, wrapper: Option<&str>, extra: &[&str]) -> Output {
     let fixture = tempfile::tempdir().unwrap();
     apply_batch_support::git(fixture.path(), &["init", "-b", "main"]);
     apply_batch_support::git(
@@ -30,7 +30,7 @@ fn dry_run(ops: Vec<Value>, legacy: bool) -> Output {
     });
     fs::write(fixture.path().join("batch.yaml"), batch.to_string()).unwrap();
     let binary = Path::new(env!("CARGO_BIN_EXE_plangraph"));
-    let mut command = if legacy {
+    let mut command = if let Some(dry_flag) = wrapper {
         let mut python = test_python::command();
         let path = env::var_os("PATH").unwrap_or_default();
         let path = env::join_paths(
@@ -42,22 +42,23 @@ fn dry_run(ops: Vec<Value>, legacy: bool) -> Output {
         fs::write(shadow.join("__init__.py"), "").unwrap();
         python
             .arg(fixture.path().join("tools/apply_batch.py"))
-            .arg("--dry-run")
+            .arg(dry_flag)
             .env("PATH", path)
             .env("PYTHONPATH", shadow.parent().unwrap())
             .current_dir(fixture.path());
         python
     } else {
         let mut native = Command::new(binary);
-        native.arg("apply-batch-dry-run");
+        native
+            .args(["apply-batch-dry-run", "--checkout"])
+            .arg(fixture.path());
         native
     };
     command
         .arg(fixture.path().join("batch.yaml"))
-        .args(["--checkout"])
-        .arg(fixture.path())
         .args(["--url", "http://127.0.0.1:0", "--token-file"])
         .arg(fixture.path().join("token"))
+        .args(extra)
         .output()
         .unwrap()
 }
@@ -76,7 +77,8 @@ fn dry_run_keeps_existing_definition_guards() {
             ),
             create(4, json!({"review_tier": "invalid fixture tier"})),
         ],
-        true,
+        None,
+        &[],
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
@@ -93,7 +95,7 @@ fn dry_run_keeps_existing_definition_guards() {
             "{output:?}"
         );
     }
-    let output = dry_run(vec![create(1, json!({}))], true);
+    let output = dry_run(vec![create(1, json!({}))], None, &[]);
     assert!(output.status.success(), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stdout).contains("no calls made"));
 }
@@ -123,7 +125,8 @@ fn dry_run_reports_keeper_definition_refusals() {
                 json!({"review_tier": "standard", "done_criteria": "Accept by two families."}),
             ),
         ],
-        true,
+        None,
+        &[],
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
@@ -149,7 +152,8 @@ fn dry_run_reports_keeper_body_limit() {
         (1..550)
             .map(|i| create(i, json!({"description": "x".repeat(2000)})))
             .collect(),
-        true,
+        None,
+        &[],
     );
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -162,7 +166,8 @@ fn dry_run_reports_keeper_body_limit() {
             1,
             json!({"description": "x".repeat(2000), "done_criteria": "x".repeat(600)}),
         )],
-        false,
+        None,
+        &[],
     );
     assert!(output.status.success(), "{output:?}");
 }
@@ -176,7 +181,7 @@ fn offline_plan_describes_dependency_replacement_and_size() {
     ops.extend(
         (0..100).map(|index| json!({"op": "cancel", "key": format!("plangraph:FIXTURE-{index}")})),
     );
-    let output = dry_run(ops, true);
+    let output = dry_run(ops, None, &[]);
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("plan 1 edit plangraph:FIXTURE"));
@@ -188,4 +193,27 @@ fn offline_plan_describes_dependency_replacement_and_size() {
             && stdout.contains("dependency-closed batches of at most 100")
     );
     assert!(stdout.contains("dry run: cancel 100, edit 1 (no calls made)"));
+}
+
+/// The compatibility script routes abbreviated dry runs through the same queue-safe planner.
+#[test]
+fn legacy_batch_dry_run_abbreviation_reports_the_refusal_first() {
+    let fixture = tempfile::tempdir().unwrap();
+    let queue = fixture.path().join("pending");
+    let output = dry_run(
+        vec![json!({"op":"edit","key":"invalid","fields":{"title":"Fixture"}})],
+        Some("--dry"),
+        &[
+            "--queue-line",
+            "fixture entry",
+            "--queue-file",
+            queue.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).starts_with("op 1 edit invalid: error"),
+        "{output:?}"
+    );
+    assert!(!queue.exists());
 }

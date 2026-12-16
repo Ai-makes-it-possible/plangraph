@@ -21,27 +21,49 @@ fn is_beta(reference: &str) -> bool {
 /// Use positive admission for beta; keep the open-PR refusal for an unadmitted destination.
 pub fn gate(args: &[String]) -> i32 {
     let repo = Path::new(".");
-    let prior_ci = |branch: &str, head: &str| super::check_ci_push(repo, branch, head);
+    gate_with(
+        args,
+        |head, main| check(repo, head, main),
+        |branch, head| super::check_ci_push(repo, branch, head),
+        |head| super::new_ci_jobs::check_beta(repo, head),
+    )
+}
+
+/// Interpret the hook arguments and run the candidate gates.
+fn gate_with(
+    args: &[String],
+    check: impl FnOnce(&str, &str) -> Result<Option<String>, String>,
+    prior_ci: impl Fn(&str, &str) -> Result<(), String>,
+    beta_jobs: impl FnOnce(&str) -> Result<Vec<String>, String>,
+) -> i32 {
+    if !args.first().is_some_and(|reference| is_beta(reference)) {
+        return pg_hook::pre_push::run_with_prior_ci(args, prior_ci);
+    }
     let (base, head) = match args {
-        [reference, _, base, head] | [reference, _, _, _, base, head] if is_beta(reference) => {
+        [_, _, base, head] | [_, _, _, _, base, head]
+            if chain::full_sha(base) && chain::full_sha(head) =>
+        {
             (base, head)
         }
-        _ => return pg_hook::pre_push::run_with_prior_ci(args, prior_ci),
+        _ => {
+            eprintln!("pre-push: invalid beta admission arguments: push refused");
+            return 2;
+        }
     };
-    match check(repo, head, base).and_then(|admitted| {
-        if admitted {
-            let branch = args[0]
-                .strip_prefix("refs/heads/")
-                .expect("beta destination");
+    match check(head, base).and_then(|admitted| {
+        if let Some(branch) = admitted.as_deref() {
             prior_ci(branch, head)?;
+            for proof in beta_jobs(head)? {
+                println!("{proof}");
+            }
         }
         Ok(admitted)
     }) {
-        Ok(true) => {
+        Ok(Some(_)) => {
             eprintln!("pre-push: beta candidate {head} admitted with frozen parts and green CI");
             0
         }
-        Ok(false) => {
+        Ok(None) => {
             let status = pg_hook::pre_push::run_with_prior_ci(args, prior_ci);
             eprintln!("pre-push: beta candidate {head} lacks frozen train admission: push refused");
             if status == 0 {
@@ -153,9 +175,9 @@ fn repository(repo: &Path) -> Result<String, String> {
 }
 
 /// Recheck the exact candidate and current forge facts at push time.
-fn check(repo: &Path, head: &str, main: &str) -> Result<bool, String> {
+fn check(repo: &Path, head: &str, main: &str) -> Result<Option<String>, String> {
     let Some(admission) = read(&path(repo, head)?)? else {
-        return Ok(false);
+        return Ok(None);
     };
     let frozen = delivery::heads(repo)?;
     if frozen.get(head).is_none_or(|heads| {
@@ -175,7 +197,7 @@ fn check(repo: &Path, head: &str, main: &str) -> Result<bool, String> {
         &slug,
         &mut Gh { repo: slug.clone() },
     )?;
-    Ok(true)
+    Ok(Some(admission.branch))
 }
 
 /// Reject extra history through the exact candidate binding and refuse stale part and CI evidence.
@@ -216,9 +238,38 @@ fn verify(
             return Err(format!("beta part #{number} has moved or closed"));
         }
     }
+    let publisher = main_gh::ci_publisher();
+    let runs = gh.pages(
+        &format!(
+            "actions/workflows/tests.yml/runs?event=workflow_dispatch&head_sha={head}&per_page=100"
+        ),
+        Some("workflow_runs"),
+    )?;
+    for row in runs {
+        if row["head_sha"] != head || row["head_branch"] != candidate.branch {
+            continue;
+        }
+        let run = row["id"]
+            .as_u64()
+            .filter(|id| *id > 0)
+            .ok_or("invalid dispatch run ID")?;
+        let attempt = go_collect::attempt_number(&row)?;
+        let target = go_collect::Target {
+            repo: slug,
+            pr: candidate.pull,
+            run,
+            attempt,
+            publisher,
+        };
+        let latest = gh.value(&format!("actions/runs/{run}"))?;
+        if latest["event"] == super::go_verify::DISPATCH_EVENT
+            && go_collect::green_candidate(gh, target, &latest, head, main, &candidate.branch)?
+        {
+            return Ok(());
+        }
+    }
     let tree = git::out(repo, &["rev-parse", &format!("{head}^{{tree}}")])?;
     let statuses = gh.pages(&format!("commits/{head}/statuses?per_page=100"), None)?;
-    let publisher = main_gh::ci_publisher();
     for (run, attempts) in super::ci_full::attempts(&statuses, &tree, publisher)
         .into_iter()
         .rev()

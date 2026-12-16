@@ -23,14 +23,16 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let Some(samples) = read(ctx.probe, ctx.home)? else {
         return Err("feeder shadow history missing".into());
     };
-    let runs = super::operational::sources::runs(ctx)?;
+    let (runs, coverage) = super::operational::sources::runs(ctx)?;
     let data = comparison(&samples, &runs, ctx.host, ctx.now);
     let missing = data["samples"] == 0;
     Ok(Observation {
         signals: Vec::new(),
         data,
-        complete: !missing,
-        blind: missing.then(|| "no feeder shadow tick in the last 30 minutes".into()),
+        complete: !missing && coverage.is_none(),
+        blind: missing
+            .then(|| "no feeder shadow tick in the last 30 minutes".into())
+            .or(coverage),
     })
 }
 

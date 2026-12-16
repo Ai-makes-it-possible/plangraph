@@ -98,7 +98,7 @@ fn latest(
     branch: &str,
     head: &str,
 ) -> Result<Option<(Receipt, Vec<Value>)>, String> {
-    let runs = gh.page(
+    let runs = gh.pages(
         &format!(
             "actions/workflows/tests.yml/runs?branch={}&status=completed&per_page=100",
             query(branch)

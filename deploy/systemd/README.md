@@ -198,6 +198,10 @@ before activation. The rollout test exercises that hold with an executable Keepe
 migration registry. Read each host’s failures with
 `plangraph oversight inbox --role attended-impl`.
 
+Manual `plangraph host-sync --refresh-main` uses the same local rollback journal.
+A failed merge, installation, or release readback restores the previous checkout
+and captured artifacts, including Claude hooks.
+
 Each cycle also applies the matching `configuration/hosts/<host>.toml` to
 the worker service environment. The profile rollout verifies active service
 processes after restarting units with stale values. Profile findings have

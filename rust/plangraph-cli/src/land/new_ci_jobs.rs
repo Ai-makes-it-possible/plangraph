@@ -135,7 +135,7 @@ pub(super) fn check(
 }
 
 /// Find the last ordered part carrying the exact workflow blob and validate its job identity.
-fn check_with(
+pub(super) fn check_with(
     repo: &Path,
     base: &str,
     head: &str,

@@ -426,6 +426,11 @@ records, native writer push refusals, failed jobs on open main-bound PR heads,
 missing or invalid [full host-suite receipts](spawner-seats.md#full-host-suite-evidence-for-integration), and failed user units.
 The check groups failures by normalized reason over 24 hours. Failed units stay visible until recovery.
 An unreadable source produces a blind finding.
+Unreadable native run records and quota windows report partial coverage while
+readable entries still contribute evidence. Missing session measurements also
+report partial coverage, so the inbox retains findings without a fresh reading.
+The repository checks use `PG_REPO` or the checkout
+under `~/code/plangraph`, independent of the service's working directory.
 
 The keeper host's `ci.variables` check reads the GitHub Actions repository
 variable names for the checkout's `origin` every 30 minutes. The oversight
@@ -640,8 +645,8 @@ mount lists, their drive policies, and the configured writer cap. An eligible
 mounted build drive also supplies the default Cargo target path. Host-sync
 preserves other assignments, reloads the user manager, and restarts active
 units whose profile values differ from their main process environment. After
-restarting a unit, host-sync verifies the profile values in the replacement
-process. Inactive timer services read the file when they next start.
+restarting a unit, host-sync reads the current main PID and verifies its
+environment. Inactive timer services read the file when they next start.
 
 `plangraph host-profile drift PROFILE` checks the installed files, live
 processes, and drive floors. A drive with a `[drives.wsl]` table must be

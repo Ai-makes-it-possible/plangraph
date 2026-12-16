@@ -22,6 +22,11 @@ pub(super) struct Plan {
     pub(super) recovery: Option<Recovery>,
 }
 
+enum BuildAttempt {
+    Published(Box<Manifest>),
+    Waiting(build::BuildResult),
+}
+
 impl Plan {
     /// Address this frozen selection by its base, parts and source PRs for retry.
     pub(super) fn new(
@@ -58,7 +63,7 @@ impl Plan {
         b: &Build,
         main: &Answer,
         sources: &[Manifest],
-    ) -> Result<Option<Manifest>, String> {
+    ) -> Result<BuildAttempt, String> {
         let read_manifest = || {
             cli::read::<Manifest>(
                 &b.out
@@ -70,20 +75,21 @@ impl Plan {
         if git::require_absent_ref(&b.repo, &reference).is_ok() {
             if self.cap.is_some() {
                 cli::build_train(b, &main.state, &main.tip)?;
-                if git::require_absent_ref(&b.repo, &reference).is_ok() {
-                    return Ok(None);
-                }
-            } else {
-                cli::build_scheduled_train(
-                    b,
-                    &main.state,
-                    &main.tip,
-                    if self.recovery.is_some() {
-                        &[]
-                    } else {
-                        sources
-                    },
-                )?;
+            } else if let Some(waiting) = cli::build_scheduled_train(
+                b,
+                &main.state,
+                &main.tip,
+                if self.recovery.is_some() {
+                    &[]
+                } else {
+                    sources
+                },
+            )? {
+                return Ok(BuildAttempt::Waiting(waiting));
+            }
+            if git::require_absent_ref(&b.repo, &reference).is_ok() {
+                let path = b.out.join(format!("{}.result.json", b.name));
+                return cli::read(&path.to_string_lossy()).map(BuildAttempt::Waiting);
             }
         }
         let manifest = read_manifest()?;
@@ -99,8 +105,22 @@ impl Plan {
             ));
         }
         build::verify_manifest_with(&b.repo, &manifest, &b.parts, &b.resolutions, &b.protected)?;
-        Ok(Some(manifest))
+        Ok(BuildAttempt::Published(Box::new(manifest)))
     }
+}
+
+/// Release a saved recovery before reading stale source manifests after main has advanced.
+pub(super) fn cancel_stale_recovery_base(
+    journal: &Path,
+    plan: &Plan,
+    tip: &str,
+) -> Result<Option<Vec<String>>, String> {
+    if plan.recovery.is_none() || plan.base == tip {
+        return Ok(None);
+    }
+    std::fs::remove_file(journal)
+        .map_err(|error| format!("tick: cancel stale recovery: {error}"))?;
+    Ok(Some(vec![serde_json::json!({"tick":"wait","reason":"recovery_base_changed","base":plan.base,"main":tip}).to_string()]))
 }
 
 /// Complete publication or resume the same selected replacement after a forge failure.
@@ -159,14 +179,15 @@ pub(super) fn finish_plan(
             snapshot_position: config.snapshot_position,
         },
     };
-    let Some(manifest) = plan.build(&b, main, sources)? else {
-        let path = b.out.join(format!("{}.result.json", b.name));
-        let result: build::BuildResult = cli::read(&path.to_string_lossy())?;
-        let waiting = dependency_waiting(&plan, &result.left_out);
-        return Ok(vec![
-            serde_json::json!({"tick":"wait","reason":"conflicting_batches","waiting":waiting})
-                .to_string(),
-        ]);
+    let manifest = match plan.build(&b, main, sources)? {
+        BuildAttempt::Published(manifest) => manifest,
+        BuildAttempt::Waiting(result) => {
+            let waiting = dependency_waiting(&plan, &result.left_out);
+            return Ok(vec![
+                serde_json::json!({"tick":"wait","reason":"conflicting_batches","waiting":waiting})
+                    .to_string(),
+            ]);
+        }
     };
     if plan.cap.is_some() {
         for part in &manifest.parts {
@@ -272,4 +293,33 @@ fn dependency_waiting(plan: &Plan, left_out: &[train::LeftOut]) -> Vec<serde_jso
             Some(serde_json::json!({"pr":part.pr,"head":part.head,"needs": needs}))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A saved recovery tied to an obsolete base releases the journal without replaying it.
+    #[test]
+    fn pending_recovery_clears_after_main_advances() {
+        let fixture = tempfile::tempdir().unwrap();
+        let journal = fixture.path().join("pending.json");
+        let base = "a".repeat(40);
+        let mut plan = Plan::new(&base, Vec::new(), Vec::new(), None).unwrap();
+        plan.recovery = Some(Recovery {
+            run: 1,
+            attempt: 1,
+            tests: Default::default(),
+            dropped: Vec::new(),
+        });
+        save_plan(&journal, &plan).unwrap();
+        assert!(cancel_stale_recovery_base(&journal, &plan, &base)
+            .unwrap()
+            .is_none());
+        let status = cancel_stale_recovery_base(&journal, &plan, &"b".repeat(40))
+            .unwrap()
+            .unwrap();
+        assert!(status[0].contains("recovery_base_changed"));
+        assert!(!journal.exists());
+    }
 }

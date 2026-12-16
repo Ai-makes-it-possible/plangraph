@@ -369,7 +369,8 @@ host, idle slot count, stop reason and refusal list. The
 `plangraph oversight run --check feeder.shadow` report emits a `FEEDER-SHADOW`
 line with matching batches, shadow-only batches, actual-only placements and idle
 slots. Run the check on each feeder host. The report covers the local spawner's
-recorded placements and names a coverage gap when recent shadow samples are absent.
+recorded placements and names a coverage gap when recent shadow samples are absent
+or some native run records are unreadable.
 
 See [Switching a feeder from shadow to live](../deploy/systemd/README.md#switching-a-feeder-from-shadow-to-live) for the service drop-in.
 

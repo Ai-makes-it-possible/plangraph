@@ -11,6 +11,7 @@ use std::process::Command;
 #[derive(Debug, Clone)]
 pub struct ResolvedRange {
     pub repo_root: PathBuf,
+    pub source_root: PathBuf,
     pub git_common_dir: PathBuf,
     pub base_sha: String,
     pub head_sha: String,
@@ -78,15 +79,29 @@ fn checkout_is_current(range: &ResolvedRange) -> Result<bool, String> {
     if resolve_commit(&range.repo_root, "HEAD")? != range.head_sha {
         return Ok(false);
     }
-    if !git_text(
+    Ok(git_text(
         &range.repo_root,
         &["status", "--porcelain", "--untracked-files=no"],
     )?
-    .is_empty()
-    {
-        return Err("local review requires a clean tracked checkout at the recorded head".into());
+    .is_empty())
+}
+
+/// Use the main merge base for advisory reviews, with a local history floor for offline repos.
+pub(super) fn advisory_base(repo: &Path, head: &str) -> Result<String, String> {
+    if resolve_commit(repo, "origin/main").is_ok() {
+        return git_text(
+            repo,
+            &["merge-base", "origin/main", &resolve_commit(repo, head)?],
+        );
     }
-    Ok(true)
+    let resolved = resolve_commit(repo, head)?;
+    let roots = git_text(repo, &["rev-list", "--max-parents=0", &resolved])?;
+    if roots.lines().count() != 1 {
+        return Err(
+            "local advisory review requires --base for a history with multiple roots".into(),
+        );
+    }
+    Ok(roots)
 }
 
 /// Resolve the pinned range and give local seats an exact checkout for the review.
@@ -124,20 +139,23 @@ pub(super) fn with_review_range(
 
 /// Locate the local Plangraph helper source when reviewing another repository.
 pub(super) fn review_python(repo: &Path) -> std::process::Command {
-    let source = if repo.join("src/plangraph/spawner/cli.py").is_file() {
-        Some(repo.to_path_buf())
-    } else {
-        crate::site::config::resolve_hosts_path(&|key| std::env::var(key).ok())
-            .and_then(|path| pg_worker_core::hosts::HostRegistry::load(&path).ok())
-            .and_then(|registry| {
-                registry
-                    .self_host()
-                    .repos
-                    .get("plangraph")
-                    .map(|entry| PathBuf::from(&entry.root))
-            })
-    };
-    python_command(source.as_deref())
+    let source = crate::site::config::resolve_hosts_path(&|key| std::env::var(key).ok())
+        .and_then(|path| pg_worker_core::hosts::HostRegistry::load(&path).ok())
+        .and_then(|registry| {
+            registry
+                .self_host()
+                .repos
+                .get("plangraph")
+                .map(|entry| PathBuf::from(&entry.root))
+        })
+        .or_else(|| {
+            repo.join("src/plangraph/spawner/cli.py")
+                .is_file()
+                .then(|| repo.to_owned())
+        });
+    let mut command = python_command(source.as_deref());
+    command.arg("-P");
+    command
 }
 
 /// Resolve a non-empty pinned range. Approval reviews also check D-5661 freshness against `origin`.
@@ -199,6 +217,7 @@ fn resolve_range(
     }
 
     Ok(ResolvedRange {
+        source_root: repo_root.clone(),
         repo_root,
         git_common_dir,
         base_sha,

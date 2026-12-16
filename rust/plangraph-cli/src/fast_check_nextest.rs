@@ -41,17 +41,16 @@ pub(super) fn validate(root: &Path, mut result: File) -> Result<(), String> {
     if !inventory["rust-suites"].is_object() {
         return Err("nextest did not report the workspace inventory".into());
     }
-    let rust = root.join("rust");
-    let workspace = manifest(&rust.join("Cargo.toml"))?;
-    let members = workspace["workspace"]["members"]
+    let workspace = crate::deploy_manifest::scan::workspace_metadata(root)?;
+    let packages = workspace["packages"]
         .as_array()
-        .ok_or("workspace members absent")?;
-    for member in members {
-        let member = member.as_str().ok_or("workspace member is not a path")?;
-        let manifest = manifest(&rust.join(member).join("Cargo.toml"))?;
-        let package = manifest["package"]["name"]
+        .ok_or("workspace packages absent")?;
+    for package in packages {
+        let name = package["name"].as_str().ok_or("package name absent")?;
+        let path = package["manifest_path"]
             .as_str()
-            .ok_or("package name absent")?;
+            .ok_or("package manifest path absent")?;
+        let manifest = manifest(Path::new(path))?;
         for target in manifest
             .get("test")
             .and_then(toml::Value::as_array)
@@ -61,11 +60,11 @@ pub(super) fn validate(root: &Path, mut result: File) -> Result<(), String> {
             if target.get("harness").and_then(toml::Value::as_bool) == Some(false)
                 && target.get("test").and_then(toml::Value::as_bool) != Some(false)
             {
-                let name = target
+                let test = target
                     .get("name")
                     .and_then(toml::Value::as_str)
                     .ok_or("custom harness has no name")?;
-                require_listed(&inventory, package, name)?;
+                require_listed(&inventory, name, test)?;
             }
         }
     }

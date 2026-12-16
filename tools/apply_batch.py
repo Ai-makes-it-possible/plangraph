@@ -243,7 +243,7 @@ def main(argv=None, out=None, err=None):
     args_in = list(sys.argv[1:] if argv is None else argv)
     out = out or sys.stdout
     err = err or sys.stderr
-    if "--dry-run" in args_in: return (out.write((report := __import__("subprocess").run(["plangraph", "apply-batch-dry-run", *args_in, "--checkout", os.path.dirname(os.path.dirname(os.path.realpath(__file__)))], text=True, capture_output=True, env={**os.environ, "PYTHONPATH": os.pathsep.join(path for path in sys.path if os.path.basename(path) in ("site-packages", "dist-packages"))})).stdout), err.write(report.stderr), report.returncode)[-1]
+    if any(arg.startswith("--d") and "--dry-run".startswith(arg) for arg in args_in): return (out.write((report := __import__("subprocess").run([*entry, "apply-batch-dry-run", *args_in, "--checkout", checkout], text=True, capture_output=True, env={**os.environ, "PYTHONPATH": os.pathsep.join(path for path in sys.path if os.path.basename(path) in ("site-packages", "dist-packages"))})).stdout), err.write(report.stderr), report.returncode)[-1] if (checkout := os.path.dirname(os.path.dirname(os.path.realpath(__file__)))) and (entry := [binary] if (binary := __import__("shutil").which("plangraph")) else [cargo, "run", "--locked", "--quiet", "--manifest-path", os.path.join(checkout, "rust/Cargo.toml"), "-p", "plangraph-cli", "--bin", "plangraph", "--"] if os.path.isfile(os.path.join(checkout, "rust/Cargo.toml")) and (cargo := __import__("shutil").which("cargo")) else []) else (err.write("error: batch dry run requires plangraph on PATH or Cargo in a source checkout\n"), 2)[-1]
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("batch_file", nargs="?")
     parser.add_argument("--url", default=None)

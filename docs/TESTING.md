@@ -160,6 +160,8 @@ These are performance goals, not assertions to weaken when a host is overloaded.
 Fast checks run `cargo nextest list --workspace` before compiling the selected
 test targets when the main Rust job is selected or a workflow changes.
 Nextest must report at least one case for each harness-free integration target.
+Fast checks use Cargo metadata to resolve member globs and exclusions before
+reading the harness declarations in those manifests.
 
 ## Preflight Rust target and sccache
 

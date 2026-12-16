@@ -1,5 +1,6 @@
-use super::sessions::{expected, session_context, silent, Session, Usage};
+use super::sessions::{evaluate_sessions, expected, session_context, silent, Session, Usage};
 use crate::oversight::finding::Severity;
+use crate::oversight::{config, probe_fake::FakeProbe};
 
 fn session() -> Session {
     Session {
@@ -98,4 +99,79 @@ fn missing_expected_role_fires() {
     );
     assert_eq!(signals.len(), 1);
     assert_eq!(signals[0].subject, "overseer");
+}
+
+/// Unknown activity on one session leaves the rest of the census usable.
+#[test]
+fn unknown_session_state_keeps_silent_peer_signals() {
+    let rows = vec![
+        Session {
+            open: None,
+            ..session()
+        },
+        Session {
+            activity: None,
+            ..session()
+        },
+        Session {
+            children: None,
+            ..session()
+        },
+        session(),
+    ];
+    let mut check = config::Check::test("session.silent", 60);
+    check.limit = 900;
+    check.urgent = 3600;
+    let observation = fixture_observation(&check, 1901, rows);
+    assert_eq!(observation.signals.len(), 1);
+    assert!(!observation.complete);
+    assert!(observation.blind.unwrap().starts_with('3'));
+}
+
+/// Evaluate a fixture census under a controlled check and clock.
+fn fixture_observation(check: &config::Check, now: i64, rows: Vec<Session>) -> super::Observation {
+    evaluate_sessions(
+        &super::Context {
+            check,
+            config: &config::Config::parse(config::BUILTIN).unwrap(),
+            probe: &FakeProbe::default(),
+            env: &Default::default(),
+            roles: &Default::default(),
+            home: std::path::Path::new("/fixture"),
+            host: "fixture",
+            prior: serde_json::Value::Null,
+            now,
+            heartbeat_age: None,
+        },
+        rows,
+    )
+    .unwrap()
+}
+
+/// A missing usage sample does not hide the usage or alert of a measured peer.
+#[test]
+fn unmeasured_session_keeps_context_peer_signals() {
+    let mut check = config::Check::test("session.ctx", 60);
+    check.limit = 85;
+    check.urgent = 95;
+    let observation = fixture_observation(
+        &check,
+        2000,
+        vec![
+            session(),
+            Session {
+                id: "measured".into(),
+                usage: Some(Usage {
+                    at: 2000,
+                    used: 960,
+                    window: 1000,
+                }),
+                ..session()
+            },
+        ],
+    );
+    assert_eq!(observation.signals[0].subject, "measured");
+    assert_eq!(observation.data["measured"][0]["used"], 960);
+    assert!(!observation.complete);
+    assert!(observation.blind.is_some());
 }

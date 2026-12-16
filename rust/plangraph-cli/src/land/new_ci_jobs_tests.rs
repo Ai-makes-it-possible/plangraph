@@ -19,7 +19,7 @@ fn train_push_requires_exact_green_job_attempt_for_each_addition() {
     let head = g(repo, &["rev-parse", "HEAD"]);
     let order = repo.join("fixture.heads");
     std::fs::write(&order, part).unwrap();
-    let result = super::super::chain::check_push(repo, &head, &order);
+    let result = super::super::chain::check_push_chain(repo, &head, &order);
     assert!(result
         .unwrap_err()
         .contains("new CI job .github/workflows/new.yml:added"));

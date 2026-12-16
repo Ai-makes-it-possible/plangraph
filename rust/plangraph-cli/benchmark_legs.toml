@@ -198,7 +198,12 @@ slug = "muse-spark-1-3-contributor"
 [[cell]]
 model = "opencode-go/muse-spark-1.3-contributor"
 harness = "opencode"
-efforts = ["", "xhigh"]
+slug = "muse-spark-1-3-contributor"
+
+[[cell]]
+model = "opencode-go/muse-spark-1.3-contributor"
+harness = "opencode"
+efforts = ["xhigh"]
 slug = "muse-spark-1-3-xhigh"
 
 [[cell]]

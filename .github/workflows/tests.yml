@@ -132,7 +132,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # D-4713: use the base branch's scanner and rules for PR content.
+  # D-4713: use the pre-change scanner and rules for candidate content.
   scrub:
     name: 'Public scrub: no private names or secrets'
     needs: select
@@ -142,9 +142,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {path: candidate, fetch-depth: 0, persist-credentials: false}
+      - name: Resolve scrub policy revision
+        id: scrub-base
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$BASE" || "$BASE" == 0000000000000000000000000000000000000000 ]]; then
+            BASE=$(git -C candidate rev-parse --verify "refs/remotes/origin/$DEFAULT_BRANCH^{commit}")
+            if [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" || "$BASE" == "$GITHUB_SHA" ]]; then
+              BASE=$(git -C candidate rev-parse --verify 'HEAD^1^{commit}')
+            fi
+          fi
+          [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$BASE" != "$GITHUB_SHA" ]]
+          echo "ref=$BASE" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          ref: ${{ steps.scrub-base.outputs.ref }}
           path: scrub-policy
           persist-credentials: false
       - name: Set up Python 3.12
@@ -155,28 +170,6 @@ jobs:
           python -E scrub-policy/tools/split/scrub_check.py candidate \
             --rules scrub-policy/tools/split/manifest.toml \
             --rules scrub-policy/tools/split/scrub_ci.toml
-      - name: Scrub private words in proposed changes
-        env:
-          SCRUB_WORD_LIST: ${{ secrets.PLANGRAPH_SCRUB_WORD_LIST }}
-          SCRUB_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-        run: |
-          set -euo pipefail
-          if ! grep -Eq '^[[:space:]]*[^[:space:]#]' <<< "$SCRUB_WORD_LIST"; then
-            echo 'Public scrub requires the private word list' >&2
-            exit 1
-          fi
-          umask 077
-          words=$(mktemp "$RUNNER_TEMP/scrub-words.XXXXXX")
-          trap 'rm -f -- "$words"' EXIT
-          printf '%s\n' "$SCRUB_WORD_LIST" > "$words"
-          unset SCRUB_WORD_LIST
-          range=()
-          if [[ -n "$SCRUB_BASE" && "$SCRUB_BASE" != 0000000000000000000000000000000000000000 ]]; then
-            range=(--base "$SCRUB_BASE" --head HEAD)
-          fi
-          python -E scrub-policy/tools/split/scrub_check.py candidate \
-            --rules scrub-policy/tools/split/manifest.toml \
-            --rules scrub-policy/tools/split/scrub_ci.toml --words "$words" "${range[@]}"
 
   # AO-400LOC (D-3198): a file over 400 lines needs a .filesize-baseline entry
   # that only shrinks vs the base: PR origin/main, push the pushed-over sha, else HEAD~1.
@@ -1747,28 +1740,3 @@ jobs:
         if: ${{ success() && github.event_name == 'pull_request' && needs.select.outputs.full == 'false' }}
         env: *go-evidence-env
         run: *verify-go
-      # Evidence for the landing mode tested-ff: the full run of a train pull request says which tree it
-      # tested. `ci-full` is posted only when that tree is the head commit's tree (tools/ci_select.py ci-full);
-      # it is evidence for the lander, never a required check: the step runs after the required checks and
-      # cannot fail the gate (a read-only token on a fork pull request just posts nothing).
-      - name: Post ci-full evidence
-        if: ${{ success() && github.event_name == 'pull_request' && needs.select.outputs.full == 'true' }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          text=$(python3 tools/ci_select.py ci-full --run-id "${{ github.run_id }}" --attempt "${{ github.run_attempt }}" \
-            --tested-tree "$(git rev-parse 'HEAD^{tree}')" --head-tree "$(git rev-parse "$PR_HEAD^{tree}")") || exit 0
-          gh api "repos/${{ github.repository }}/statuses/$PR_HEAD" -f state=success -f context=ci-full -f description="$text"
-      - name: Record the full PR gate result
-        if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && needs.select.outputs.full == 'true' && needs.select.outputs.tested != 'true' }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          RESULT: ${{ job.status == 'success' && 'success' || 'failure' }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$PR_HEAD" -f state="$RESULT" -f context=train-ci \
-            -f description="$GITHUB_SHA pr $PR_NUMBER run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"

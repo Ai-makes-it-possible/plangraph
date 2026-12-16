@@ -114,6 +114,10 @@ still runs the fast push gates. Phase pushes ignore that legacy flag and run
 affected preflight. Other refs refuse the flag. On a train push, a missing
 `plangraph` binary is reported by name. An attribution failure identifies the
 resolver commit and the invalid trailer.
+The commit gate reports offline open-PR snapshot refusals together with trailer
+violations. The live hook records a refusal when its open-PR gate returns nonzero.
+Train validation reads the destination branch from the push alongside the ordered
+heads supplied through `PLANGRAPH_TRAIN_MANIFEST`.
 Private scrub words come from `PLANGRAPH_SCRUB_WORDS` or `~/.config/plangraph/scrub-words.txt`;
 when neither is present, public rules still run but scrub reports SKIP with a reason.
 `PREFLIGHT_TOOLS_DIR` overrides tool paths in direct preflight runs.
@@ -192,6 +196,8 @@ are recorded by exact pytest node ID and reason in
 Use `apply_batch --dry-run` with a Keeper connection to validate edits that
 submit `done_criteria`. The [atomic preview](docs/KEEPER.md) reports the op
 indexes and missing amendment fields without applying the batch.
+The compatibility script accepts unique dry-run option abbreviations and uses the
+same native preview path in queue mode.
 
 When the `select` job runs for a same-repository pull request targeting the default
 branch, it can reuse full coverage from the latest `workflow_dispatch` run of the

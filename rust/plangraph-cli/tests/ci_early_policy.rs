@@ -25,7 +25,10 @@ fn test_workflow_commit_trailers_step_runs_always_on_pull_request() {
         .contains("needs.select.result != 'skipped'"));
     let trailer = step(early, "Commit trailers (base-pinned checker)");
     let condition = trailer["if"].as_str().unwrap();
-    assert!(condition.contains("pull_request") && condition.contains("push"));
+    assert_eq!(
+        condition,
+        "${{ github.event_name == 'pull_request' || github.event_name == 'push' }}"
+    );
     let gate = &jobs["ci-gate"];
     assert!(gate["needs"]
         .as_sequence()
@@ -33,11 +36,23 @@ fn test_workflow_commit_trailers_step_runs_always_on_pull_request() {
         .iter()
         .any(|need| need.as_str() == Some("early-policy")));
     let verdict = step(gate, "Gate (early policy)");
-    assert!(verdict["if"].as_str().unwrap().contains("always()"));
+    assert_eq!(
+        verdict["if"].as_str(),
+        Some("${{ always() && needs.select.result != 'skipped' }}")
+    );
     assert_eq!(
         verdict["env"]["EARLY"].as_str(),
         Some("${{ needs.early-policy.result }}")
     );
+    let script = verdict["run"].as_str().unwrap();
+    for (value, success) in [("success", true), ("failure", false), ("", false)] {
+        let status = std::process::Command::new("sh")
+            .args(["-c", script])
+            .env("EARLY", value)
+            .status()
+            .unwrap();
+        assert_eq!(status.success(), success, "{value}");
+    }
     let metadata = step(gate, "Commit trailers");
     let metadata_condition = metadata["if"].as_str().unwrap();
     assert!(metadata_condition.contains("needs.select.result == 'skipped'"));
@@ -48,6 +63,91 @@ fn test_workflow_commit_trailers_step_runs_always_on_pull_request() {
             .as_mapping_get("run")
             .and_then(Yaml::as_str)
             .is_some_and(|script| script.contains("require-migration"))
+    }));
+}
+
+/// Each event checks out the pre-change policy, and public CI uses only public rules.
+#[test]
+fn scrub_uses_base_policy_without_private_word_list() {
+    let source = include_str!("../../../.github/workflows/tests.yml");
+    let docs = Yaml::load_from_str(source).unwrap();
+    let scrub = &docs[0]["jobs"]["scrub"];
+    let policy = scrub["steps"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .find_map(|step| {
+            step.as_mapping_get("with").filter(|with| {
+                with.as_mapping_get("path").and_then(Yaml::as_str) == Some("scrub-policy")
+            })
+        })
+        .unwrap();
+    assert_eq!(
+        policy["ref"].as_str(),
+        Some("${{ steps.scrub-base.outputs.ref }}")
+    );
+    let resolve = step(scrub, "Resolve scrub policy revision");
+    assert_eq!(resolve["env"]["BASE"].as_str(), Some("${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}"));
+    let source_base = "a".repeat(40);
+    let candidate = "b".repeat(40);
+    let parent = "c".repeat(40);
+    let script = format!(
+        r#"
+git() {{
+  case "$*" in
+    *refs/remotes/origin/main*) printf '%s\n' "$DEFAULT_TIP" ;;
+    *'HEAD^1'*) printf '%s\n' "$PARENT" ;;
+    *) return 9 ;;
+  esac
+}}
+GITHUB_OUTPUT=/dev/stdout
+{}"#,
+        resolve["run"].as_str().unwrap()
+    );
+    for (base, default_tip, expected) in [
+        (
+            source_base.as_str(),
+            candidate.as_str(),
+            source_base.as_str(),
+        ),
+        ("", source_base.as_str(), source_base.as_str()),
+        ("", candidate.as_str(), parent.as_str()),
+    ] {
+        let report = std::process::Command::new("bash")
+            .args(["-c", &script])
+            .env("BASE", base)
+            .env("DEFAULT_TIP", default_tip)
+            .env("PARENT", &parent)
+            .env("GITHUB_SHA", &candidate)
+            .env("GITHUB_REF", "refs/heads/fixture-dispatch")
+            .env("DEFAULT_BRANCH", "main")
+            .output()
+            .unwrap();
+        assert!(report.status.success(), "{report:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&report.stdout),
+            format!("ref={expected}\n")
+        );
+    }
+    assert!(!source.contains("secrets.PLANGRAPH_SCRUB_WORD_LIST"));
+    let public = step(scrub, "Scrub public patterns");
+    assert!(public["run"]
+        .as_str()
+        .unwrap()
+        .contains("scrub-policy/tools/split/scrub_ci.toml"));
+}
+
+/// Hosted CI publishes its merge-queue verdict through the required check context.
+#[test]
+fn ci_gate_does_not_retain_retired_pr_full_status_publishers() {
+    let docs = Yaml::load_from_str(include_str!("../../../.github/workflows/tests.yml")).unwrap();
+    let gate = &docs[0]["jobs"]["ci-gate"];
+    assert!(gate["permissions"].as_mapping_get("statuses").is_none());
+    assert!(gate["steps"].as_sequence().unwrap().iter().all(|step| {
+        !step
+            .as_mapping_get("run")
+            .and_then(Yaml::as_str)
+            .is_some_and(|script| script.contains("/statuses/"))
     }));
 }
 

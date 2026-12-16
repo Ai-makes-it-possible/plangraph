@@ -32,6 +32,65 @@ fn tick_limits_new_heads_to_five_and_defers_the_rest() {
     assert_eq!(select(100, &accepted, &[], 2).len(), 2);
 }
 
+/// Conflicting scheduled parts report a wait and leave no candidate refs or pending plan.
+#[test]
+fn tick_waits_when_the_scheduled_selection_cannot_be_built() {
+    use crate::land::build_tests::{g, Fx};
+    let fixture = Fx::new();
+    let dir = tempfile::tempdir().unwrap();
+    let base = fixture.base();
+    let parts: Vec<_> = [(1, "first\n"), (2, "second\n")]
+        .into_iter()
+        .map(|(pr, content)| part(pr, &fixture.commit(&base, "shared.txt", content), None))
+        .collect();
+    let accepts = dir.path().join("answers");
+    let accept = crate::land::accept_tests::fixture_gate(&accepts, &parts);
+    let config = Config {
+        computed_go_request: None,
+        mode: Mode::Apply,
+        parts: dir.path().join("ready.json"),
+        accept_dir: accepts,
+        single_seat: None,
+        out: dir.path().join("trains"),
+        grant_digest: "fixture".into(),
+        snapshot_position: 1,
+        attributes: String::new(),
+        protected: Vec::new(),
+    };
+    let main = Answer {
+        tip: base.clone(),
+        state: State::Green,
+        runs: Vec::new(),
+        bound_t: 0,
+        at: 4000,
+    };
+    let journal = dir.path().join("pending.json");
+    let mut forge = FakeForge::default();
+    for _ in 0..2 {
+        let plan = Plan::new(&base, parts.clone(), Vec::new(), None).unwrap();
+        let rows = finish_plan(
+            fixture.path(),
+            &config,
+            &journal,
+            &main,
+            &mut forge,
+            accept.clone(),
+            plan,
+            &[],
+            false,
+        )
+        .unwrap();
+        assert!(rows[0].contains("conflicting_batches"));
+        assert!(!journal.exists());
+        assert!(g(
+            fixture.path(),
+            &["for-each-ref", "refs/heads/land", "refs/land/hold"]
+        )
+        .is_empty());
+    }
+    assert!(forge.runs.is_empty());
+}
+
 /// A native head remains subject to writer checks even when every writer receipt is unusable.
 #[test]
 fn tick_does_not_treat_a_native_head_with_unusable_checks_as_a_legacy_part() {

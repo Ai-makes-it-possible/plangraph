@@ -565,7 +565,7 @@ def check(
 
     violations: list[str] = []
     if open_heads is not None:
-        subprocess.run(["plangraph", "pre-push-open-pr", "--snapshot", base, head, f"{open_heads}", f"{folded_heads or ''}", f"{cwd or ''}"], check=True)
+        violations.extend((report.stdout.splitlines() or ['open PR snapshot check failed']) if (report := subprocess.run(['plangraph', 'pre-push-open-pr', '--snapshot', base, head, str(open_heads), str(folded_heads or ''), str(cwd or '')], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)).returncode else [])
     elif folded_heads is not None:
         raise GateError('--folded-heads requires --open-heads')
     for sha, message in _iter_commits(base, head, cwd=cwd):

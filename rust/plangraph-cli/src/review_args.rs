@@ -1,7 +1,7 @@
 //! Review command arguments and durable writer-run range selection.
-use super::{part_items, resolve_state_dir, ReviewArgs};
-use crate::review_git::writer_run_range;
-use std::path::PathBuf;
+use super::{part_items, resolve_state_dir, ReviewArgs, DEFAULT_WAIT_SECONDS};
+use crate::review_git::{advisory_base, writer_run_range};
+use std::path::{Path, PathBuf};
 
 /// Show review routing and attended handoff options.
 pub fn usage() -> &'static str {
@@ -23,7 +23,7 @@ pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
     let mut focus: Option<PathBuf> = None;
     let mut approval: Option<PathBuf> = None;
     let mut state: Option<PathBuf> = None;
-    let mut wait_s: u64 = 2700;
+    let mut wait_s = DEFAULT_WAIT_SECONDS;
     let mut no_fetch = false;
     let mut dry_run = false;
     let mut seats = false;
@@ -84,13 +84,13 @@ pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
         writer_run_range(&state, id)?
     } else {
         let head = head.ok_or_else(|| format!("--head is required\n{}", usage()))?;
-        let base = base.unwrap_or_else(|| {
-            if seats && items.is_empty() && approval.is_none() {
-                format!("{head}^")
-            } else {
-                "origin/main".into()
+        let base = match base {
+            Some(base) => base,
+            None if seats && items.is_empty() && approval.is_none() => {
+                advisory_base(repo.as_deref().unwrap_or(Path::new(".")), &head)?
             }
-        });
+            None => "origin/main".into(),
+        };
         (repo.unwrap_or_else(|| PathBuf::from(".")), base, head)
     };
     Ok(Some(ReviewArgs {

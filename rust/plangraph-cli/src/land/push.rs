@@ -22,13 +22,16 @@ pub(super) fn manifest_path(repo: &Path, branch: &str) -> Result<PathBuf, String
         return Err("train push requires a land/train-* branch".into());
     }
     git::out(repo, &["check-ref-format", &format!("refs/heads/{branch}")])?;
+    Ok(manifest_dir(repo)?.join(format!("{branch}.heads")))
+}
+
+/// Locate train-order files in the shared Git directory.
+pub(super) fn manifest_dir(repo: &Path) -> Result<PathBuf, String> {
     let common = git::out(
         repo,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )?;
-    Ok(PathBuf::from(common)
-        .join("plangraph/train-manifests")
-        .join(format!("{branch}.heads")))
+    Ok(PathBuf::from(common).join("plangraph/train-manifests"))
 }
 
 pub(super) fn write_manifest(repo: &Path, branch: &str, manifest: &Manifest) -> Result<(), String> {
@@ -73,6 +76,11 @@ fn write_order(repo: &Path, branch: &str, manifest: &Manifest, new: bool) -> Res
 
 /// Push a built train while excluding other local jobs for its destination branch.
 pub(super) fn run(repo: &Path, branch: &str) -> Result<(), String> {
+    run_at(repo, branch, None)
+}
+
+/// Publish the branch's exact head, optionally bound to a caller's verified candidate.
+pub(super) fn run_at(repo: &Path, branch: &str, expected: Option<&str>) -> Result<(), String> {
     let manifest = manifest_path(repo, branch)?;
     if !manifest.is_file() {
         return Err(format!(
@@ -84,7 +92,7 @@ pub(super) fn run(repo: &Path, branch: &str) -> Result<(), String> {
         .map_err(|error| format!("read train push start time: {error}"))?
         .as_secs();
     run_job(&manifest, &unit_name(), started, || {
-        push_with_manifest(repo, branch, &manifest)
+        push_with_manifest(repo, branch, &manifest, expected)
     })
 }
 
@@ -156,9 +164,17 @@ fn run_job(
 }
 
 /// Run the existing receipt gate and Git push while the job holds the branch lock.
-fn push_with_manifest(repo: &Path, branch: &str, manifest: &Path) -> Result<(), String> {
+fn push_with_manifest(
+    repo: &Path,
+    branch: &str,
+    manifest: &Path,
+    expected: Option<&str>,
+) -> Result<(), String> {
     let reference = format!("refs/heads/{branch}");
     let head = git::out(repo, &["rev-parse", "--verify", &reference])?;
+    if let Some(expected) = expected {
+        super::tick_forge::check_expected_head(branch, expected, &head)?;
+    }
     if repo.join("tools/ci_select.py").is_file()
         || git::out(repo, &["cat-file", "-t", "origin/main:tools/ci_select.py"]).is_ok()
     {
@@ -278,5 +294,14 @@ mod tests {
         assert!(std::fs::read_to_string(result)
             .unwrap()
             .ends_with("END ok\n"));
+        let moved = fx.commit(&manifest.train_sha, "moved.txt", "moved\n");
+        g(
+            fx.path(),
+            &["update-ref", &format!("refs/heads/{branch}"), &moved],
+        );
+        assert!(super::run_at(fx.path(), branch, Some(&manifest.train_sha))
+            .unwrap_err()
+            .contains("does not match observed head"));
+        assert_eq!(g(remote.path(), &["rev-parse", branch]), manifest.train_sha);
     }
 }

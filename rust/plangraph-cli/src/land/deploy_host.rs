@@ -105,9 +105,18 @@ pub(super) fn parse_release_receipt(
     bin: &str,
     expected_head: Option<&str>,
 ) -> bool {
+    release_binary_digest(receipt, bin, expected_head).is_some()
+}
+
+/// Read the named artifact digest from either supported receipt representation.
+pub(super) fn release_binary_digest<'a>(
+    receipt: &'a serde_json::Value,
+    bin: &str,
+    expected_head: Option<&str>,
+) -> Option<&'a str> {
     let schema = receipt.get("schema").and_then(|s| s.as_u64());
     if !schema.is_none_or(|s| s == 1 || s == 2) {
-        return false;
+        return None;
     }
     let head_ok = expected_head.is_none_or(|want| {
         receipt
@@ -116,16 +125,22 @@ pub(super) fn parse_release_receipt(
             .and_then(|v| v.as_str())
             == Some(want)
     });
-    head_ok
-        && receipt["binaries"].as_object().is_some_and(|bins| {
-            bins.iter().any(|(k, v)| {
-                k.trim_end_matches(".exe") == bin
-                    && ((schema != Some(2) && v.as_str().is_some_and(|s| !s.is_empty()))
-                        || (schema != Some(1)
-                            && v.get("sha256")
-                                .and_then(|s| s.as_str())
-                                .is_some_and(|s| !s.is_empty())))
-            })
+    if !head_ok {
+        return None;
+    }
+    receipt["binaries"]
+        .as_object()?
+        .iter()
+        .filter(|(name, _)| name.trim_end_matches(".exe") == bin)
+        .find_map(|(_, value)| {
+            let digest = match schema {
+                Some(1) => value.as_str(),
+                Some(2) => value.get("sha256").and_then(serde_json::Value::as_str),
+                _ => value
+                    .as_str()
+                    .or_else(|| value.get("sha256").and_then(serde_json::Value::as_str)),
+            }?;
+            (!digest.is_empty()).then_some(digest)
         })
 }
 

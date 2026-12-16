@@ -21,7 +21,7 @@ mod health_checks;
 #[path = "rollout_mirrors.rs"]
 mod mirrors;
 #[path = "rollout_restore.rs"]
-mod restore;
+pub(super) mod restore;
 use health_checks::{binary_health, failed_units, health};
 #[path = "rollout_cli.rs"]
 mod cli;

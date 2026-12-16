@@ -80,6 +80,26 @@ fn result(output: &Output, code: i32) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
+/// A completed negative answer is publishable on exit 1, but an approval still requires exit 0.
+#[test]
+fn completed_negative_exit_can_publish_for_collect_fix() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().canonicalize().unwrap();
+    let id = "run-negative";
+    let out = dir.join("seat.txt");
+    let saved = dir.join("runs").join(id).join("record.json");
+    for (verdict, exit) in [("REQUEST_CHANGES", 0), ("PASS", 2)] {
+        let body =
+            format!("FILES READ: fixture\nTEST-GAMING: no\nHEAD: {HEAD}\nVERDICT: {verdict}\n");
+        record(&dir, id, &body, HEAD, "completed");
+        let mut row: Value = serde_json::from_slice(&fs::read(&saved).unwrap()).unwrap();
+        row["exit_code"] = 1.into();
+        fs::write(&saved, row.to_string()).unwrap();
+        let published = publish(&dir, id, &out);
+        assert_eq!(published.status.code(), Some(exit), "{published:?}");
+    }
+}
+
 /// Incomplete and stale seats are retried individually before publishing a single brief.
 #[test]
 fn attended_collection_retries_only_failed_exact_head_seats() {

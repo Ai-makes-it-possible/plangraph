@@ -71,8 +71,9 @@ python3 tools/apply_batch.py BATCH.yaml --url http://127.0.0.1:${KEEPER_PORT} \
 missing commits. A checkout behind `origin/main` exits 4 unless `--allow-stale`
 is passed. When the fetch fails, the dry run reports `unknown, no fetch`.
 The dry run uses the native `plangraph apply-batch-dry-run` command and
-loads the checkout's Keeper validators through Python. Install or build the
-`plangraph` binary with the checkout's Python runtime available on the host.
+loads the checkout's Keeper validators through Python. The script uses
+`plangraph` from `PATH` or invokes Cargo when the source checkout is available.
+The checkout's Python runtime must be available on the host.
 Linux and macOS builds record the configured interpreter's shared-library
 directory so hooks can invoke the CLI with a clean environment.
 Refusals identify the original batch operation. The dry run checks definition

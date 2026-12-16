@@ -76,7 +76,11 @@ fn executable_path(command: &str) -> Option<String> {
     let command = command.trim();
     let (word, rest) = if let Some(wrapper) = command.strip_prefix("sh -c '") {
         let (body, argument) = wrapper.rsplit_once("' _ ")?;
-        if !body.rsplit("; ").next()?.starts_with("exec \"$1\" ") {
+        let body = body.strip_prefix(r#"test -x "$1" || exit 1; "#)
+            .or_else(|| body.strip_prefix(r#"if ! test -x "$1"; then printf "Missing executable %s. Run tools/hooks/install_hooks.sh --session-rust from the checkout.\n" "$1" >&2; exit 1; fi; "#))
+            .unwrap_or(body);
+        let exec = body.strip_prefix(r#"exec "$1" "#)?;
+        if exec != r#""$@""# && !literal_arguments(exec) {
             return None;
         }
         path_word(argument)?
@@ -84,6 +88,9 @@ fn executable_path(command: &str) -> Option<String> {
         path_word(command)?
     };
     if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    if !literal_arguments(rest) {
         return None;
     }
     let (root, path) = match word {
@@ -113,6 +120,12 @@ fn executable_path(command: &str) -> Option<String> {
     Some(format!("{root}{path}"))
 }
 
+/// Accept ordinary argument words without any additional shell evaluation.
+fn literal_arguments(rest: &str) -> bool {
+    rest.bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b" \t-_./=:@+,".contains(&byte))
+}
+
 /// Keep double quotes so that a quoted tilde and an expanding HOME stay distinct.
 fn path_word(command: &str) -> Option<(&str, &str)> {
     let end = if let Some(quoted) = command.strip_prefix('"') {
@@ -130,4 +143,19 @@ fn round_two_wrapped_hook_accepts_executable_arguments() {
         executable_path(r#"sh -c 'exec "$1" "$@"' _ /fixture/hook --mode pre"#).as_deref(),
         Some("/fixture/hook"),
     );
+}
+
+/// Manifest validation covers the whole hook invocation.
+#[cfg(test)]
+#[test]
+fn manifested_hook_rejects_nonliteral_shell_arguments() {
+    for cmd in [
+        "/fixture/hook --mode pre; printf fixture",
+        "/fixture/hook | printf fixture",
+        "/fixture/hook && printf fixture",
+        "/fixture/hook $(printf fixture)",
+        r#"sh -c 'printf fixture; exec "$1" "$@"' _ /fixture/hook"#,
+    ] {
+        assert!(executable_path(cmd).is_none(), "{cmd}");
+    }
 }

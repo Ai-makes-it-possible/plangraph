@@ -188,6 +188,9 @@ fn tick_mode(
         }
     };
     let (plan, sources) = if let Some(plan) = saved {
+        if let Some(result) = tick_plan::cancel_stale_recovery_base(journal, &plan, &main.tip)? {
+            return Ok(result);
+        }
         let sources = manifests(&config.out, &plan.sources)?;
         (plan, sources)
     } else {

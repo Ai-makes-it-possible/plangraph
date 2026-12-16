@@ -22,7 +22,7 @@ pub(super) fn ensure_branch(repo: &Path, branch: &str, head: &str) -> Result<(),
     match remote.split_whitespace().next() {
         None => {
             require_push_receipt(repo, head)?;
-            push::run(repo, branch)
+            push::run_at(repo, branch, Some(head))
         }
         Some(tip) if tip == head => Ok(()),
         Some(tip) => Err(format!(

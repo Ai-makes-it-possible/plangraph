@@ -2,7 +2,7 @@
 
 mod review_support;
 use review_support::*;
-use std::{fs, process::Command};
+use std::{fs, path::Path, process::Command};
 
 /// Refuse a beta candidate that has no review approval.
 #[test]
@@ -102,6 +102,55 @@ fn advisory_seats_review_a_range_without_a_remote() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("verdict=PASS approval=none"), "{stdout}");
     assert!(!work.join(".git/reviews").exists());
+}
+
+/// Advisory seats default to the upstream comparison and isolate dirty tracked files from seats.
+#[test]
+fn advisory_multi_commit_range_uses_a_clean_checkout_at_head() {
+    let (tmp, work, _bare, base) = init_repo_with_origin();
+    for value in ["first\n", "second\n"] {
+        fs::write(work.join("fixture-seed.txt"), value).unwrap();
+        git(&work, &["commit", "-am", "change\n\nWriter: gemini run-1"]);
+    }
+    let head = git(&work, &["rev-parse", "HEAD"]);
+    fs::write(work.join("fixture-seed.txt"), "dirty\n").unwrap();
+    let state = tmp.path().join("state");
+    let log = tmp.path().join("spawner.jsonl");
+    let mock = write_mock_spawner(tmp.path(), &state, &log, "split_pair");
+    let output = Command::new(plangraph_bin())
+        .args(["review", "--seats", "--head", &head, "--repo"])
+        .arg(&work)
+        .arg("--state")
+        .arg(&state)
+        .env("PLANGRAPH_SPAWNER_CMD", mock)
+        .env("PYTHONPATH", repo_root().join("src"))
+        .env("XDG_STATE_HOME", tmp.path().join("site-state"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let requests = fs::read_to_string(log).unwrap();
+    let git_common = git(
+        &work,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    );
+    let checkout_root = Path::new(&git_common).join("plangraph-state/fast-checks");
+    let mut seats = 0;
+    for line in requests.lines() {
+        let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        if row["verb"] == "spawn" {
+            let checkout = Path::new(row["cwd"].as_str().unwrap());
+            assert_eq!(checkout.parent(), Some(checkout_root.as_path()));
+            assert_eq!(row["diff_ref"]["repo"].as_str(), checkout.to_str());
+            assert_eq!(row["diff_ref"]["base"], base);
+            assert_eq!(row["diff_ref"]["head"], head);
+            seats += 1;
+        }
+    }
+    assert!(seats > 0, "{requests}");
+    assert_eq!(
+        fs::read_to_string(work.join("fixture-seed.txt")).unwrap(),
+        "dirty\n"
+    );
 }
 
 #[test]

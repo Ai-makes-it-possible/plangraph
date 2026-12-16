@@ -3,6 +3,7 @@ use super::{
     completion, no_verdict, outcome::evaluate_seat_record, requires_distinct_families,
     spawner_command, ReviewArgs, SeatOutcome, SeatVerdict,
 };
+use crate::review_git::ResolvedRange;
 use pg_worker_core::run::record::run_dir;
 use serde_json::Value;
 use std::{
@@ -41,7 +42,7 @@ fn load_authoritative_record(rec: Value, state_dir: Option<&Path>) -> (Value, Op
 /// Spawn a review slot or its one pinned replacement.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_one_seat(
-    repo_root: &Path,
+    range: &ResolvedRange,
     state_dir: Option<&Path>,
     work_dir: &Path,
     slot: usize,
@@ -76,7 +77,7 @@ pub(super) fn spawn_one_seat(
         )?
     } else {
         spawn_legacy_seat(
-            repo_root,
+            range,
             state_dir,
             &card_path,
             &prompt_path,
@@ -102,7 +103,7 @@ pub(super) fn spawn_one_seat(
 /// Send a non-Muse seat through the existing fleet placement command.
 #[allow(clippy::too_many_arguments)]
 fn spawn_legacy_seat(
-    repo_root: &Path,
+    range: &ResolvedRange,
     state_dir: Option<&Path>,
     card_path: &Path,
     prompt_path: &Path,
@@ -111,11 +112,11 @@ fn spawn_legacy_seat(
     args: &ReviewArgs,
     alternate: Option<&str>,
 ) -> Result<Value, String> {
-    let mut cmd = spawner_command(repo_root);
+    let mut cmd = spawner_command(&range.source_root);
     if let Some(st) = state_dir {
         cmd.arg("--state").arg(st);
     }
-    cmd.current_dir(repo_root);
+    cmd.current_dir(&range.source_root);
     cmd.args(["spawn", "--card", &format!("@{}", card_path.display())]);
     cmd.args(["--role", "review"]);
     for fam in families {
@@ -124,7 +125,7 @@ fn spawn_legacy_seat(
     cmd.args(["--prompt-file", &prompt_path.display().to_string()]);
     // A workspace review names no cwd: an explicit checkout would pin the seat to this host.
     if card["review_workspace"] != true {
-        cmd.args(["--cwd", &repo_root.display().to_string()]);
+        cmd.args(["--cwd", &range.repo_root.display().to_string()]);
     }
     cmd.args(["--wait", &args.wait_s.to_string()]);
     if args.dry_run {
