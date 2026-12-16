@@ -242,9 +242,8 @@ fn verb_index(words: &[String]) -> (usize, bool) {
 }
 
 /// Candidate scripts of a shell's arguments, read as a shell reads them: a `c` anywhere in a
-/// short-option cluster marks command mode, `-o`/`-O` and `--rcfile`/`--init-file` take the next
-/// word, `-` or `--` end the options, and the script is the first operand. The word right after
-/// the cluster with `c` is tried too, as dash-style shells take it (`sh -c -- 'cmd'`).
+/// short-option cluster marks command mode. Options can consume the rest of the cluster or the
+/// next word. Check both command spellings because the supported shells parse clusters differently.
 fn shell_scripts(args: &[String]) -> Vec<&str> {
     let (mut out, mut command_mode, mut at) = (Vec::new(), false, 0);
     while let Some(arg) = args.get(at) {
@@ -260,12 +259,17 @@ fn shell_scripts(args: &[String]) -> Vec<&str> {
             };
         } else if arg.starts_with(['-', '+']) {
             let mut next = at + 1;
-            for flag in arg[1..].chars() {
+            for (index, flag) in arg.char_indices().skip(1) {
+                let rest = &arg[index + flag.len_utf8()..];
                 if flag == 'c' {
                     command_mode = true;
                     out.extend(args.get(next).map(String::as_str));
+                    if !rest.is_empty() {
+                        out.push(rest);
+                    }
                 } else if matches!(flag, 'o' | 'O') {
-                    next += 1;
+                    next += usize::from(rest.is_empty());
+                    break;
                 }
             }
             at = next;
@@ -387,21 +391,20 @@ fn check_depth(command: &str, ctx: &Context, depth: usize) -> Option<String> {
     None
 }
 
-/// The refusal for one tool call, or `None` to allow. `Read` and a `Grep` path print content;
+/// The refusal for one tool call, or `None` to allow. `Grep` defaults to the hook's directory;
 /// `Glob` lists names and stays allowed.
 pub fn check_tool(tool: &str, input: &Value, ctx: &Context) -> Option<String> {
-    let key = match tool {
+    let path = match tool {
         "Bash" | "exec_command" => {
             let command = input["command"]
                 .as_str()
                 .or_else(|| input["cmd"].as_str())?;
             return check_command(command, ctx);
         }
-        "Read" => "file_path",
-        "Grep" => "path",
+        "Read" => input["file_path"].as_str()?,
+        "Grep" => input["path"].as_str().unwrap_or("."),
         _ => return None,
     };
-    let path = input[key].as_str()?;
     ctx.secret_in(path).map(|file| refusal(tool, &file, ctx))
 }
 
