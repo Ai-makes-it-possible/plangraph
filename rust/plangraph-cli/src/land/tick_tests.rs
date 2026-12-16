@@ -438,3 +438,17 @@ fn tick_cuts_the_counted_writer_ranges_and_reuses_the_published_candidate() {
     run(&mut forge).unwrap();
     assert_eq!(forge.runs, [100]);
 }
+
+#[test]
+fn round_two_unbindable_native_heads_do_not_block_legacy_heads() {
+    let normal = incoming(1, 100);
+    let mut unbound = incoming(2, 100);
+    unbound.part.own_base = Some("fixture-base".into());
+    let batches = NativeBatches::default();
+    let (native, accepted) = admitted_path(&batches, vec![unbound, normal], false);
+    assert!(!native);
+    assert_eq!(
+        accepted.iter().map(|row| row.part.pr).collect::<Vec<_>>(),
+        [1]
+    );
+}
