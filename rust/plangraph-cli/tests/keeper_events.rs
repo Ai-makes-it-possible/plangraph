@@ -13,6 +13,9 @@ mod contract;
 #[path = "../../test_support/keeper_postgres.rs"]
 mod keeper_postgres;
 #[cfg(unix)]
+#[path = "keeper_events/postgres_regressions.rs"]
+mod postgres_regressions;
+#[cfg(unix)]
 #[path = "../../test_support/python.rs"]
 mod test_python;
 #[cfg(unix)]

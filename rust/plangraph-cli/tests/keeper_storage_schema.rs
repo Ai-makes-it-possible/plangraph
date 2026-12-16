@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Deserialize)]
 struct StorageSchema {
+    has_admin_ctx: bool,
     columns: BTreeMap<String, Vec<String>>,
     types: BTreeMap<String, Vec<String>>,
     nullable_columns: BTreeMap<String, Vec<String>>,
@@ -51,7 +52,8 @@ with closing(open_db(sys.argv[1], create=True)) as conn:
             'WHERE nspname = current_schema() AND NOT tgisinternal'
         ))
         versions = [row[0] for row in conn.execute('SELECT version FROM schema_migrations ORDER BY version')]
-        print(json.dumps(dict(columns=columns, nullable_columns=nullable_columns, types=types,
+        has_admin_ctx = conn.execute("SELECT to_regclass('_admin_ctx') IS NOT NULL").fetchone()[0]
+        print(json.dumps(dict(has_admin_ctx=has_admin_ctx, columns=columns, nullable_columns=nullable_columns, types=types,
                               indexes=indexes, triggers=triggers, versions=versions)))
     finally:
         with psycopg.connect(os.environ['PG_DSN'], autocommit=True) as admin:
@@ -72,6 +74,7 @@ with closing(open_db(sys.argv[1], create=True)) as conn:
         String::from_utf8_lossy(&output.stderr)
     );
     let schema: StorageSchema = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(!schema.has_admin_ctx);
     for (table, columns, types, nullable) in [
         (
             "placement_rule_revision",

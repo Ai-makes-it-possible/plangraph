@@ -197,6 +197,18 @@ fn run() -> i32 {
     if matches!(args.as_slice(), [keeper, define, ..] if keeper == "keeper" && define == "define") {
         return plangraph_cli::keeper_define::run(&effective, &args[2..]);
     }
+    if args == ["keeper", "brief-stats"] {
+        return match plangraph_cli::keeper_events::brief_stats(&effective) {
+            Ok(report) => {
+                print!("{report}");
+                0
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                2
+            }
+        };
+    }
     if matches!(args.as_slice(), [keeper, events, ..] if keeper == "keeper" && events == "events") {
         return match plangraph_cli::keeper_events::cli(&effective, &args[2..]) {
             Ok(page) => {

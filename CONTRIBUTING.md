@@ -925,3 +925,6 @@ against Keeper history before retrying. [Batch reference](docs/BATCH.md)
 
 The Bash and context guards have a fail-closed fleet registration and an
 isolated missing-file, crash, and timeout fixture. [Guard hooks](docs/guard-hooks.md)
+
+The SQLite brief-stats script was retired with the PostgreSQL test port.
+Use the Keeper's authenticated `plangraph keeper brief-stats` read command.

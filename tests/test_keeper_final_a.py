@@ -83,12 +83,6 @@ def last_audit_row(conn):
 
 # ===================================================== (B) admin scaffolding
 
-def test_admin_ctx_table_is_gone(w):
-    row = w.conn.execute(
-        "SELECT name FROM sqlite_master WHERE name='_admin_ctx'").fetchone()
-    assert row is None
-
-
 def test_principals_delete_aborts(w):
     with pytest.raises(INTEGRITY):
         w.store.conn.execute("DELETE FROM principals WHERE name='workerA'")

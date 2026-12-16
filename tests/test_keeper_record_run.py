@@ -1,6 +1,5 @@
 """PG-MODELS: spawner ``record_run`` verb, cached columns and derived reads."""
 import json
-import sqlite3
 import threading
 import urllib.request
 
@@ -183,18 +182,6 @@ def test_unknown_key_not_found(w):
     with pytest.raises(Refused) as exc:
         w.store.record_run(sp(w), "demo:NOPE", started())
     assert exc.value.code == "not_found"
-
-
-def test_tampered_writer_model_is_integrity_problem(w):
-    to_claimed(w, "demo:A")
-    w.store.record_run(sp(w), "demo:A", started(writer={"model": "m1"}))
-    raw = sqlite3.connect(str(w.path))
-    raw.execute("UPDATE items SET writer_model='forged' WHERE key='demo:A'")
-    raw.commit()
-    raw.close()
-    problems = verify_integrity(w.conn)
-    assert [(p["field"], p["expected"], p["got"]) for p in problems] == [
-        ("writer_model", "m1", "forged")]
 
 
 def test_derived_done_reviewed_merged(w):
