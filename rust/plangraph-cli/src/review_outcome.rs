@@ -63,9 +63,8 @@ pub(super) fn evaluate_seat_record(
     let run_id = record["run_id"].as_str().unwrap_or("?").to_owned();
     let status = record["status"].as_str().unwrap_or("unknown").to_owned();
     let exit_code = record["exit_code"].as_i64().unwrap_or(-1);
-    let last_attempt = record["attempts"]
-        .as_array()
-        .and_then(|rows| rows.iter().rev().find(|row| row["status"] != "skipped"));
+    let attempts = record["attempts"].as_array().map_or(&[][..], Vec::as_slice);
+    let last_attempt = attempts.iter().rev().find(|row| row["status"] != "skipped");
     let leg_val = record
         .get("chosen_leg")
         .filter(|v| !v.is_null())
@@ -142,10 +141,8 @@ pub(super) fn evaluate_seat_record(
         && [text.as_str(), stderr, reason.as_deref().unwrap_or("")]
             .into_iter()
             .any(pg_worker_core::review_run::transport_interrupted);
-    let transport_retries = record["attempts"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let transport_retries = attempts
+        .iter()
         .filter(|attempt| attempt["leg"]["id"] == leg && attempt["status"] != "skipped")
         .count()
         .saturating_sub(1);
@@ -173,6 +170,12 @@ pub(super) fn evaluate_seat_record(
         test_gaming,
         paths_summary,
         passed,
+        considered_legs: attempts
+            .iter()
+            .map(|attempt| &attempt["leg"])
+            .filter_map(|leg| leg["id"].as_str().or_else(|| leg.as_str()))
+            .map(str::to_owned)
+            .collect(),
         transport_interrupted,
         transport_retries,
     }

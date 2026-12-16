@@ -270,8 +270,10 @@ fn next(
     followup: &mut Option<crate::seat_fallback::Followup>,
 ) -> Option<RunSpec> {
     let value = record.to_value();
-    let legs = value["plan"]["legs"].as_array();
-    let index = legs.and_then(|legs| legs.iter().position(|leg| leg["id"] == previous["id"]))?;
+    let legs = value["plan"]["legs"].as_array()?;
+    if !legs.iter().any(|leg| leg["id"] == previous["id"]) {
+        return None;
+    }
     let spent: BTreeSet<_> = value["attempts"]
         .as_array()
         .into_iter()
@@ -279,11 +281,11 @@ fn next(
         .filter(|row| row["bounded_review_stop"] == true)
         .filter_map(|row| row["leg"]["family"].as_str())
         .collect();
-    let legs = legs.unwrap();
-    for leg in pg_worker_core::review_run::fallback_legs(legs, index) {
-        if leg["family"]
-            .as_str()
-            .is_some_and(|family| spent.contains(family))
+    for leg in pg_worker_core::review_run::fallback_legs(legs) {
+        if leg["id"] == previous["id"]
+            || leg["family"]
+                .as_str()
+                .is_some_and(|family| spent.contains(family))
         {
             continue;
         }
@@ -622,6 +624,37 @@ pub(crate) fn witness(record: &mut RunRecord, leg: &Value, attempt: u32) {
 mod tests {
     use super::*;
     use pg_worker_core::run::record::new_run_id;
+
+    #[test]
+    fn retries_admit_a_deferred_mimo_after_the_last_non_mimo_attempt() {
+        let state = tempfile::tempdir().unwrap();
+        let first = json!({"id":"primary"});
+        let mimo = json!({"id":"mimo","model":"mimo-v2.6-pro"});
+        let last = json!({"id":"last"});
+        let policy = json!({"legs":{"mimo":1},"queue_wait_seconds":0.0});
+        // A held reservation lets the real dispatcher record its choice without launching a seat.
+        let _held = crate::seat_admission::reserve_now(state.path(), &mimo, &policy)
+            .ok()
+            .flatten()
+            .unwrap();
+        let mut record = runs::create(
+            state.path(),
+            &new_run_id(),
+            "fixture",
+            json!({
+                "role":"review","cwd":state.path(),
+                "plan":{"first_leg":first,"legs":[first,mimo,last],"seat_admission":policy},
+                "attempts":[{"leg":first,"status":"failed"},{"leg":last,"status":"failed"}],
+            }),
+            Status::Failed,
+        )
+        .ok()
+        .unwrap();
+        assert!(next(&mut record, Args::new(), &last, 2, None, &mut None).is_none());
+        let record = record.to_value();
+        assert_eq!(record["attempts"][2]["leg"]["id"], "mimo");
+        assert_eq!(record["attempts"][2]["status"], "skipped");
+    }
 
     #[test]
     fn fixround_transport_retry_budget_counts_only_launches_on_this_leg() {

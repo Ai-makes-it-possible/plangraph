@@ -1,8 +1,10 @@
 # Review method
 
 A seat without a parseable verdict supplies no approval. Transport resets get
-three bounded retries before the next admitted leg, with MiMo Pro last when the
-route includes it. A review with no valid answers reports `NOREVIEW`.
+three bounded retries before recovery tries an unattempted admitted leg.
+Recovery defers MiMo Pro until the other eligible legs have been tried,
+including when the route lists MiMo Pro before those legs. A review with no
+valid answers reports `NOREVIEW`.
 
 Review policy lives in `plangraph.settings`, never in the keeper database.
 Defaults: `mode = "batch"`, seats `{standard: 1, high: 2}`,

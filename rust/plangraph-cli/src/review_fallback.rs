@@ -38,7 +38,11 @@ pub(super) fn recover(
     mut spawn: impl FnMut(&Value, &str) -> Result<SeatOutcome, String>,
     mut delay: impl FnMut(Duration),
 ) -> Result<(), String> {
-    let mut used: HashSet<String> = seats.iter().map(|seat| seat.leg.clone()).collect();
+    let mut used: HashSet<String> = seats
+        .iter()
+        .flat_map(|seat| std::iter::once(&seat.leg).chain(&seat.considered_legs))
+        .cloned()
+        .collect();
     let mut families: HashSet<String> = seats.iter().map(|seat| seat.family.clone()).collect();
     for seat in seats.iter_mut().filter(|seat| missing(seat)) {
         let Some(index) = legs
@@ -50,9 +54,10 @@ pub(super) fn recover(
         };
         let original_family = seat.family.clone();
         if let Some(id) = legs[index]["id"].as_str() {
+            used.insert(id.into());
             retry_transport(seat, &legs[index], id, &mut spawn, &mut delay)?;
         }
-        for leg in fallback_legs(legs, index) {
+        for leg in fallback_legs(legs) {
             if !missing(seat) {
                 break;
             }
@@ -79,6 +84,49 @@ mod tests {
     use pg_worker_core::review_split::{SeatVerdict, TestGaming};
     use serde_json::json;
 
+    #[test]
+    fn recovery_skips_recorded_attempts_and_tries_deferred_mimo() {
+        let legs = [
+            json!({"id":"primary", "family":"a"}),
+            json!({"id":"early-mimo", "family":"mimo", "model":"mimo-v2.6-pro"}),
+            json!({"id":"second", "family":"b"}),
+            json!({"id":"third", "family":"c"}),
+        ];
+        let attempts =
+            [&legs[0], &legs[2], &legs[3]].map(|leg| json!({"status":"failed", "leg":leg}));
+        let record = json!({"status":"failed", "attempts":attempts});
+        let mut seats = [super::super::outcome::evaluate_seat_record(
+            1,
+            1,
+            "",
+            &[],
+            &record,
+            None,
+        )];
+        let mut launched = Vec::new();
+        recover(
+            &mut seats,
+            &legs,
+            Some("primary"),
+            |leg, id| {
+                launched.push(id.to_owned());
+                let record =
+                    json!({"status":"failed", "attempts":[{"status":"failed", "leg":leg}]});
+                Ok(super::super::outcome::evaluate_seat_record(
+                    1,
+                    1,
+                    "",
+                    &[],
+                    &record,
+                    None,
+                ))
+            },
+            |_| panic!("no transport retry expected"),
+        )
+        .unwrap();
+        assert_eq!(launched, ["early-mimo"]);
+    }
+
     /// Retry resets three times, preserve the other family, and try MiMo Pro last.
     #[test]
     fn review_followup_transport_retries_precede_the_admitted_family_fallbacks() {
@@ -98,6 +146,7 @@ mod tests {
             test_gaming: TestGaming::No,
             paths_summary: "all".into(),
             passed: verdict == Some(SeatVerdict::Pass),
+            considered_legs: vec![],
             transport_interrupted,
             transport_retries: 0,
         };

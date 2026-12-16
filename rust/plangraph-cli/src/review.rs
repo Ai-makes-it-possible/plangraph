@@ -63,6 +63,7 @@ pub struct SeatOutcome {
     pub test_gaming: TestGaming,
     pub paths_summary: String,
     pub passed: bool,
+    considered_legs: Vec<String>,
     transport_interrupted: bool,
     transport_retries: usize,
 }

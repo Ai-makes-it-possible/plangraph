@@ -104,7 +104,7 @@ pub(super) fn next_leg<'a>(
     }
     let part = &scopes.plan.manifest.parts[index];
     let previous = legs.iter().position(|leg| leg["id"] == current["id"])?;
-    pg_worker_core::review_run::fallback_legs(legs, previous).find(|leg| {
+    pg_worker_core::review_run::fallback_legs(&legs[previous + 1..]).find(|leg| {
         let limits = ReviewLimits::from_policy(&scopes.policy, leg);
         (scopes.inline || !crate::prompt::is_inline_only(leg))
             && scopes.plan.patches[index].len() <= limits.max_patch_bytes

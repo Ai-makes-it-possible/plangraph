@@ -37,13 +37,11 @@ fn mimo_pro(leg: &Value) -> bool {
         .is_some_and(|model| model.ends_with("mimo-v2.6-pro"))
 }
 
-/// Keep the remaining route order, deferring admitted MiMo Pro legs until the end.
-pub fn fallback_legs(legs: &[Value], current: usize) -> impl Iterator<Item = &Value> {
-    let remaining = legs.iter().skip(current.saturating_add(1));
-    remaining
-        .clone()
+/// Order fallback candidates by route preference, deferring MiMo Pro until the end.
+pub fn fallback_legs(legs: &[Value]) -> impl Iterator<Item = &Value> {
+    legs.iter()
         .filter(|leg| !mimo_pro(leg))
-        .chain(remaining.filter(|leg| mimo_pro(leg)))
+        .chain(legs.iter().filter(|leg| mimo_pro(leg)))
 }
 
 pub fn read_live_log(path: &Path) -> io::Result<Option<String>> {
@@ -120,22 +118,45 @@ pub fn inspect(state: &Path, id: &str) -> Result<Value, String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn fixround_fallback_orders_only_unvisited_legs() {
-        let legs = [
+    fn route() -> [Value; 5] {
+        [
             json!({"id":"primary"}),
             json!({"id":"early-mimo","model":"mimo-v2.6-pro"}),
             json!({"id":"second"}),
             json!({"id":"late-mimo","model":"mimo-v2.6-pro"}),
             json!({"id":"third"}),
-        ];
-        let ids = |current| {
-            fallback_legs(&legs, current)
+        ]
+    }
+
+    #[test]
+    fn fixround_fallback_orders_only_unvisited_legs() {
+        let legs = route();
+        let ids = |current: usize| {
+            fallback_legs(&legs[current + 1..])
                 .map(|leg| leg["id"].as_str().unwrap())
                 .collect::<Vec<_>>()
         };
         assert_eq!(ids(1), ["second", "third", "late-mimo"]);
         assert_eq!(ids(2), ["third", "late-mimo"]);
         assert_eq!(ids(3), ["third"]);
+    }
+
+    #[test]
+    fn retries_reach_deferred_legs_after_the_last_non_mimo_leg() {
+        let legs = route();
+        let ids = |attempted: &[usize]| {
+            fallback_legs(&legs)
+                .filter(|leg| {
+                    !attempted
+                        .iter()
+                        .any(|&index| legs[index]["id"] == leg["id"])
+                })
+                .map(|leg| leg["id"].as_str().unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&[0]), ["second", "third", "early-mimo", "late-mimo"]);
+        assert_eq!(ids(&[0, 2]), ["third", "early-mimo", "late-mimo"]);
+        assert_eq!(ids(&[0, 2, 4]), ["early-mimo", "late-mimo"]);
+        assert_eq!(ids(&[0, 2, 4, 1]), ["late-mimo"]);
     }
 }
