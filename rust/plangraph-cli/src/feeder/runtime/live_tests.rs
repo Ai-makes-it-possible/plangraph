@@ -89,7 +89,10 @@ fn a_host_the_policy_does_not_list_refuses_by_name_even_with_free_ram() {
         &mut facts,
         &mut policy,
         cpu(32, Some(1.0), false),
-        capacity::Limits::default(),
+        capacity::Limits {
+            writer_ceiling: Some(9),
+            ..capacity::Limits::default()
+        },
     )
     .unwrap();
     assert_eq!(
@@ -245,6 +248,11 @@ mod proc_fixture {
             };
             8
         ];
+        let capped = live.decision_with_runs(&runs).unwrap();
+        assert_eq!(capped["reason"], "max_writers", "{capped}");
+        assert_eq!(capped["capacity"]["writer_limit"], 3);
+
+        fs::write(&live.options.policy, "[max_writers]\nfixture = 10\n").unwrap();
         let admitted = live.decision_with_runs(&runs).unwrap();
         assert_eq!(admitted["decision"], "would_spawn", "{admitted}");
         assert_eq!(admitted["capacity"]["writer_limit"], 9);
