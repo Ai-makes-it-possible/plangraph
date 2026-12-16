@@ -18,7 +18,8 @@ pub(crate) fn hook_with_group(
 ) -> FinishHook {
     FinishHook::new(move |record, status| {
         let _checkout = checkout;
-        let quota = if record.get("role") == Some(&json!("review")) {
+        let is_review = record.get("role").and_then(Value::as_str) == Some("review");
+        let quota = if is_review {
             pg_worker_core::run::review_quota::reason(
                 record
                     .get("stdout_tail")
@@ -40,7 +41,7 @@ pub(crate) fn hook_with_group(
         }
         let weak = quota.is_none()
             && status == Status::Completed
-            && record.get("role").and_then(Value::as_str) == Some("review")
+            && is_review
             && !crate::cli_review::binding_completed(record)
             && weak_acceptance(record);
         let status = if weak {
@@ -61,13 +62,14 @@ pub(crate) fn hook_with_group(
             args.get("card").unwrap_or(&Value::Null),
         );
         let transport = quota.is_none()
-            && record.get("role") == Some(&json!("review"))
+            && is_review
             && record.get("review_result") != Some(&json!("verdict"))
             && ["stdout_tail", "stderr_tail", "reason"]
                 .into_iter()
                 .filter_map(|field| record.get(field).and_then(Value::as_str))
                 .any(pg_worker_core::review_run::transport_interrupted);
-        let missing_review = !crate::cli_review::binding_completed(record)
+        let missing_review = is_review
+            && !crate::cli_review::binding_completed(record)
             && ((status == Status::Completed
                 && record.get("review_result") != Some(&json!("verdict")))
                 || ordinary_no_verdict_exit(record, status));
@@ -222,15 +224,7 @@ fn retry_transport(
     group: &Option<(usize, usize, Vec<String>)>,
     followup: &mut Option<crate::seat_fallback::Followup>,
 ) -> Option<RunSpec> {
-    let retries = record
-        .get("attempts")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|row| row["leg"]["id"] == leg["id"] && row["status"] != "skipped")
-        .count()
-        .saturating_sub(1);
-    std::thread::sleep(pg_worker_core::review_run::transport_backoff(retries)?);
+    std::thread::sleep(transport_retry_delay(record.get("attempts"), &leg["id"])?);
     let prepared = prepare(
         record,
         args,
@@ -253,6 +247,18 @@ fn retry_transport(
         followup,
     )
     .ok()
+}
+
+/// The failed initial attempt and skipped legs do not spend a retry.
+fn transport_retry_delay(attempts: Option<&Value>, leg_id: &Value) -> Option<Duration> {
+    let retries = attempts
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| row["leg"]["id"] == *leg_id && row["status"] != "skipped")
+        .count()
+        .saturating_sub(1);
+    pg_worker_core::review_run::transport_backoff(retries)
 }
 
 fn next(
@@ -616,6 +622,71 @@ pub(crate) fn witness(record: &mut RunRecord, leg: &Value, attempt: u32) {
 mod tests {
     use super::*;
     use pg_worker_core::run::record::new_run_id;
+
+    #[test]
+    fn fixround_transport_retry_budget_counts_only_launches_on_this_leg() {
+        let mut attempts = json!([
+            {"leg":{"id":"other"},"status":"failed"},
+            {"leg":{"id":"current"},"status":"skipped"},
+            {"leg":{"id":"current"},"status":"failed"},
+        ]);
+        for wait in [Some(1), Some(2), Some(4), None] {
+            assert_eq!(
+                transport_retry_delay(Some(&attempts), &json!("current"))
+                    .map(|delay| delay.as_secs()),
+                wait
+            );
+            attempts
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"leg":{"id":"current"},"status":"failed"}));
+        }
+    }
+
+    #[test]
+    fn fixround_missing_verdict_applies_only_to_review_runs() {
+        let state = tempfile::tempdir().unwrap();
+        let leg = json!({"id":"fixture","harness":"opencode"});
+        for (role, review) in [("implement", false), ("research", false), ("review", true)] {
+            let mut record = runs::create(
+                state.path(),
+                &new_run_id(),
+                "fixture",
+                json!({"role":role,"cwd":state.path(),"exit_code":0,
+                    "attempts":[{"leg":leg,"status":"running"}]}),
+                Status::Running,
+            )
+            .ok()
+            .unwrap();
+            let finish = hook_with_group(
+                Args::new(),
+                leg.clone(),
+                1,
+                None,
+                BTreeSet::new(),
+                None,
+                None,
+            );
+            assert!(finish.run(&mut record, Status::Completed).is_none());
+            assert_eq!(
+                record.status(),
+                Some(if review {
+                    Status::Failed
+                } else {
+                    Status::Running
+                }),
+                "{role}"
+            );
+            assert_eq!(
+                record.get("exit_code"),
+                Some(&json!(if review { 6 } else { 0 }))
+            );
+            assert_eq!(
+                record.get("chosen_leg"),
+                Some(if review { &Value::Null } else { &leg })
+            );
+        }
+    }
 
     #[test]
     fn non_cli_fallthrough_clears_previous_diff_binding() {

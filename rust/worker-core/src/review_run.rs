@@ -39,12 +39,11 @@ fn mimo_pro(leg: &Value) -> bool {
 
 /// Keep the remaining route order, deferring admitted MiMo Pro legs until the end.
 pub fn fallback_legs(legs: &[Value], current: usize) -> impl Iterator<Item = &Value> {
-    std::iter::once(0)
-        .chain((1..legs.len()).filter(move |&index| !mimo_pro(&legs[index])))
-        .chain((1..legs.len()).filter(move |&index| mimo_pro(&legs[index])))
-        .skip_while(move |&index| index != current)
-        .skip(1)
-        .map(move |index| &legs[index])
+    let remaining = legs.iter().skip(current.saturating_add(1));
+    remaining
+        .clone()
+        .filter(|leg| !mimo_pro(leg))
+        .chain(remaining.filter(|leg| mimo_pro(leg)))
 }
 
 pub fn read_live_log(path: &Path) -> io::Result<Option<String>> {
@@ -115,4 +114,28 @@ pub fn inspect(state: &Path, id: &str) -> Result<Value, String> {
     let raw = read_live_log(&directory.join("live.log")).ok().flatten();
     let answer = raw.as_deref().and_then(|raw| render_review(&record, raw));
     report(&record, answer.as_deref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixround_fallback_orders_only_unvisited_legs() {
+        let legs = [
+            json!({"id":"primary"}),
+            json!({"id":"early-mimo","model":"mimo-v2.6-pro"}),
+            json!({"id":"second"}),
+            json!({"id":"late-mimo","model":"mimo-v2.6-pro"}),
+            json!({"id":"third"}),
+        ];
+        let ids = |current| {
+            fallback_legs(&legs, current)
+                .map(|leg| leg["id"].as_str().unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(1), ["second", "third", "late-mimo"]);
+        assert_eq!(ids(2), ["third", "late-mimo"]);
+        assert_eq!(ids(3), ["third"]);
+    }
 }

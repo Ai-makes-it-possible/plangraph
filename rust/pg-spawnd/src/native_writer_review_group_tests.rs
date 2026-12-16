@@ -1,6 +1,18 @@
 use super::*;
 use crate::native_writer::record_review;
 
+#[test]
+fn fixround_no_review_group_is_not_a_writer_approval() {
+    let state = tempfile::tempdir().unwrap();
+    let head = "a".repeat(40);
+    let group = json!({"verdict":"NOREVIEW","manifest":{},"seats":[]});
+    let result = verdict(state.path(), &group, &head, &[], &[], None).unwrap();
+    assert_eq!(result["head"], head);
+    assert_eq!(result["verdict"], "no_verdict");
+    assert_eq!(result["reason"], "NOREVIEW");
+    assert!(result["accepted_at"].is_null());
+}
+
 /// Exercise the completed group receipt and the persisted review summary.
 #[test]
 fn native_writer_review_seat_witnesses_are_checked_against_all_writers() {

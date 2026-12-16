@@ -179,6 +179,7 @@ fn aggregate_fails_the_review_when_any_group_does_not_pass() {
     assert_eq!(pending["status"], "running");
     assert_eq!(pending["passed"], false);
     let none = aggregate_group_seats(st, "seats-a", &[], false);
+    assert_eq!(none["verdict"], "NOREVIEW");
     assert_eq!(
         (none["status"].as_str(), none["passed"].as_bool()),
         (Some("failed"), Some(false))

@@ -120,6 +120,26 @@ fn split_executor_dry_run_uses_valid_cards_and_returns_full_preview_records() {
         assert_eq!(result["seats"][2]["review_group"]["paths"], json!([]));
     }
     assert_eq!(launched, 3);
+    let mut execute = args;
+    execute.remove("dry_run");
+    execute.insert("no_fallthrough".into(), json!(true));
+    let result = crate::review_part_executor::run(
+        &runs,
+        &state,
+        &execute,
+        "local",
+        &json!("review"),
+        &route,
+        &leg,
+        &checkout,
+        false,
+        &scopes,
+        &mut |state, request| custom.request(state, request, std::time::Duration::from_secs(5)),
+    )
+    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert_eq!(result["verdict"], "NOREVIEW");
+    assert_eq!(result["passed"], false);
+    assert_eq!(result["seats"].as_array().unwrap().len(), 3);
 }
 
 /// A pinned head that Git cannot read can be retried, while a malformed head is refused.
@@ -193,6 +213,7 @@ fn split_executor_does_not_retry_parameter_errors() {
         )
         .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
         assert_eq!(result["reason"], "invalid fixture diff_ref");
+        assert_eq!(result["verdict"], "NOREVIEW");
         assert_eq!(result["part_attempts"][0].as_array().unwrap().len(), 1);
     }
     assert_eq!(launches, scopes.plan.manifest.parts.len());

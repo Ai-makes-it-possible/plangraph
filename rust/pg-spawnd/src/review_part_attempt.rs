@@ -112,3 +112,79 @@ pub(super) fn next_leg<'a>(
             && part.file_count <= limits.max_files
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pg_worker_core::review_split::{plan_review_parts, MeasuredPatch};
+
+    #[test]
+    fn fixround_missing_part_verdict_advances_to_the_next_eligible_leg() {
+        let state = tempfile::tempdir().unwrap();
+        let limits = ReviewLimits::from_policy(&Value::Null, &Value::Null);
+        let files = [MeasuredPatch {
+            paths: vec!["sample.rs".into()],
+            bytes: b"@@ -0,0 +1 @@\n+fixture\n".to_vec(),
+            item: None,
+            generated: false,
+            omitted: false,
+        }];
+        let scopes = ScopePlan {
+            plan: plan_review_parts(
+                &"a".repeat(40),
+                &"b".repeat(40),
+                &files,
+                limits,
+                &Value::Null,
+                "",
+                false,
+                false,
+            )
+            .unwrap(),
+            limits,
+            policy: Value::Null,
+            inline: true,
+            reused: vec![],
+        };
+        let first = json!({"id":"mimo-v2.6-pro"});
+        let next = json!({"id":"next"});
+        let route = json!({"legs":[{"id":"earlier"},first,next]});
+        let mut latest = json!({"status":"completed","exit_code":0,
+            "stdout_tail":"VERDICT:", "attempts":[{"leg":first}]});
+        assert_eq!(
+            next_leg(
+                state.path(),
+                &route,
+                &first,
+                Some(&latest),
+                &scopes,
+                0,
+                true
+            ),
+            Some(&next)
+        );
+        assert!(next_leg(
+            state.path(),
+            &route,
+            &first,
+            Some(&latest),
+            &scopes,
+            0,
+            false
+        )
+        .is_none());
+        latest["stdout_tail"] = json!("VERDICT: PASS\n");
+        assert_eq!(
+            next_leg(
+                state.path(),
+                &route,
+                &first,
+                Some(&latest),
+                &scopes,
+                0,
+                true
+            ),
+            Some(&first)
+        );
+    }
+}
