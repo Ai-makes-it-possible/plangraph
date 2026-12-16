@@ -4,16 +4,16 @@ rust/pg-spawnd/src/gate_reactor.rs	write	280	E1 E4 E7	new
 rust/pg-spawnd/src/gate_reactor_checkout.rs	write	240	E4 E5	new
 rust/pg-spawnd/src/gate_reactor_events.rs	write	220	E1 E2 E3 E6 E7	new
 rust/pg-spawnd/src/gate_reactor_slices.rs	write	250	E4 E6	new
-rust/pg-spawnd/src/gate_reactor_tests.rs	write	420	E1 E2 E3 E4 E5 E6 E7	new
+rust/pg-spawnd/src/gate_reactor_tests.rs	write	500	E1 E2 E3 E4 E5 E6 E7	new
 rust/pg-spawnd/src/main.rs	write	6	E1	changed
 rust/pg-spawnd/src/native_batch_steps_actions.rs	write	45	E3 E4 E6	changed
-rust/pg-spawnd/src/native_writer_flow.rs	write	45	E3	changed
-rust/pg-spawnd/src/native_writer_round.rs	write	55	E2 E3	changed
+rust/pg-spawnd/src/native_writer_flow.rs	write	65	E2 E3	changed
+rust/pg-spawnd/src/native_writer_round.rs	write	55	E2 E3	new
 rust/pg-spawnd/src/round_progress.rs	write	75	E2 E4	changed
 rust/pg-spawnd/src/round_progress_verdict.rs	write	15	E2 E3	changed
-rust/pg-spawnd/src/round_replan.rs	write	110	E4 E5 E6	changed
-rust/pg-spawnd/src/round_replan_findings.rs	write	35	E3 E4	changed
-rust/pg-spawnd/src/round_replan_planner.rs	write	90	E4 E6	changed
+rust/pg-spawnd/src/round_replan.rs	write	145	E4 E5 E6	changed
+rust/pg-spawnd/src/round_replan_findings.rs	write	35	E3 E4	new
+rust/pg-spawnd/src/round_replan_planner.rs	write	90	E4 E6	new
 rust/pg-spawnd/src/round_replan_ports.rs	write	105	E1 E4 E6 E7	changed
 rust/pg-spawnd/src/runs.rs	write	95	E4 E5 E6	changed
 rust/pg-spawnd/src/serve.rs	write	25	E1	changed

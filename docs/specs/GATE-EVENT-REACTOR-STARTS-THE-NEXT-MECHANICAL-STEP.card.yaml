@@ -14,8 +14,8 @@ cards:
       - rust/pg-spawnd/src/native_batch_steps.rs
       - rust/pg-spawnd/src/native_review_verdict.rs
       - rust/pg-spawnd/src/native_writer_base.rs
+      - rust/pg-spawnd/src/native_writer_host.rs
       - rust/pg-spawnd/src/native_writer_review_record.rs
-      - rust/pg-spawnd/src/native_writer_worktree.rs
       - rust/pg-spawnd/src/reconcile_serve.rs
       - rust/pg-spawnd/src/record_file.rs
       - rust/pg-spawnd/src/round_progress_history.rs
