@@ -191,6 +191,8 @@ After a landing, main is merged into alpha and `beta` is cut anew. While the bat
 - Work in 30-minute passes: read inboxes, agent results and CI only at the pass and handle them together;
   between passes wait on one background command. Immediate action for production breaking and for
   a writer that ends BLOCKED on review: seat its head at once, so no review round waits for the next pass.
+- A pass uses at most 20 tool calls (owner, 2026-12-16); work that does not fit goes first in the next pass.
+- Writer cards set effort high: gpt-6.2-sol writers run at high by default (owner, 2026-12-16, D-7223).
 - Cost efficiency: delegate reading and writing; parse large replies with scripts instead of reading them;
   no review rounds, questions or relays the owner did not ask for.
 - Hand off at 500k tokens of context (sessions and successors alike); an intense planning session does not

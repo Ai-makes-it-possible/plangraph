@@ -1,0 +1,1 @@
+- Attended passes may use up to 20 tool calls; Sol writers default to effort high (D-7223).
