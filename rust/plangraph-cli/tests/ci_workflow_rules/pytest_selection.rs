@@ -122,3 +122,35 @@ fn test_ci_uses_affected_on_every_non_full_event_and_has_no_nightly_full_run() {
         assert_eq!(within[within.len() - tail.len()..], tail);
     }
 }
+
+/// Selection uses Rust and the job verdict uses the policy from the comparison base.
+#[test]
+fn workflow_selects_with_rust_and_gates_from_base() {
+    let wf = super::workflow();
+    let select = super::steps(&wf["jobs"]["select"])
+        .into_iter()
+        .find(|step| step["id"] == "sel")
+        .unwrap()["run"]
+        .as_str()
+        .unwrap();
+    assert!(select.contains("ci select --event"));
+    assert!(select.contains("ci reuse-full"));
+    let gate = super::steps(&wf["jobs"]["ci-gate"]);
+    let base = gate
+        .iter()
+        .find(|step| step["name"] == "Build the base CI policy")
+        .unwrap();
+    assert!(base["run"]
+        .as_str()
+        .unwrap()
+        .contains("git archive \"$BASE_SHA\""));
+    let verdict = gate.iter().find(|step| step["name"] == "Gate").unwrap();
+    assert!(verdict["run"]
+        .as_str()
+        .unwrap()
+        .contains("\"$CI_BASE_POLICY\" ci gate"));
+    assert!(verdict["env"]["BASE_SHA"]
+        .as_str()
+        .unwrap()
+        .contains("pull_request.base.sha"));
+}

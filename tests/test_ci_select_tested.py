@@ -322,6 +322,9 @@ def test_workflow_reuses_only_eligible_proof_and_preserves_ordinary_ci(tmp_path,
         f'''  'repos/{REPO}/{endpoint}') printf '%s\\n' '{json.dumps(documents[0])}' ;;\n'''
         for endpoint, documents in api.items()) + "  *) exit 1 ;;\nesac\n")
     gh.chmod(0o755)
+    cargo = tmp_path / "cargo"
+    cargo.write_text("#!/bin/bash\nwhile [ \"$1\" != -- ]; do shift; done\nshift 2\nexec python3 tools/ci_select.py \"$@\"\n")
+    cargo.chmod(0o755)
 
     workflow = yaml.safe_load((repo / WORKFLOW).read_text())
     assert workflow["jobs"]["select"]["outputs"]["evidence"] == "${{ steps.sel.outputs.evidence }}"

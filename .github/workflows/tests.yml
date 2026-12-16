@@ -13,7 +13,7 @@ on:
 
 # The full suite runs exactly once, on the merge candidate into main: a train head (land/train-*) or a pull
 # request labelled ci-full at merge time, or a manual dispatch on a train ref. Every other event runs the affected selection
-# (tools/ci_select.py full_run_required): batch/* heads, parts (label land-part), lanes, the merge queue and the
+# (plangraph ci select): batch/* heads, parts (label land-part), lanes, the merge queue and the
 # push to main, which selects from the pushed-over sha to the pushed sha. Rust jobs then test only the changed
 # crates and the crates that depend on them (select output rust-packages; empty means the whole workspace).
 # An ordinary draft lane pull request gets a literal ci-gate and its no-test step. Suites stay skipped
@@ -58,8 +58,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
+      - &base-ci-policy
+        name: Build the base CI policy
+        if: *run-suites
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ -n "$BASE_SHA" ] && git cat-file -e "$BASE_SHA:rust/plangraph-cli/src/ci_select/mod.rs"; then
+            source=$(mktemp -d "$RUNNER_TEMP/ci-base.XXXXXX")
+            git archive "$BASE_SHA" | tar -xf - -C "$source"
+            (cd "$source" && cargo build --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph)
+            echo "CI_BASE_POLICY=$source/rust/target/debug/plangraph" >> "$GITHUB_ENV"
+          fi
       # A push to main of a commit the land App authorized after its full run passed (landing mode tested-ff)
-      # runs only the fast jobs; the record is the commit's statuses (tools/ci_select.py landing_evidence).
+      # runs only the fast jobs; the record is the commit's statuses (plangraph ci select).
       # Without the repository variable LAND_CREATOR_ID nothing is trusted and the affected selection runs.
       # The diff base: the pull request base, the merge queue base, or the sha a push to main moved from.
       - id: sel
@@ -78,10 +91,17 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_ACTION: ${{ github.event.action }}
         run: |
-          # Verify before running checkout code. The archive policy is PR-only and still needs its base-pinned check.
+          # Verify before running checkout code. Bases predating the Rust port still own their Python policy.
+          base_selector() {
+            if [ -n "${CI_BASE_POLICY:-}" ]; then
+              "$CI_BASE_POLICY" ci reuse-full "$@"
+            else
+              git show "$BASE_SHA:tools/ci_select.py" > "$RUNNER_TEMP/ci_select_base.py" &&
+                python3 -I "$RUNNER_TEMP/ci_select_base.py" reuse-full "$@"
+            fi
+          }
           if [ "$REUSE_FULL" = true ] && [ -n "$CI_FULL_DISPATCH_ACTOR_ID" ] &&
-            git show "$BASE_SHA:tools/ci_select.py" > "$RUNNER_TEMP/ci_select_base.py" &&
-            proof=$(python3 -I "$RUNNER_TEMP/ci_select_base.py" reuse-full --repo "$GITHUB_REPOSITORY" \
+            proof=$(base_selector --repo "$GITHUB_REPOSITORY" \
               --repo-id "$GITHUB_REPOSITORY_ID" --actor-id "$CI_FULL_DISPATCH_ACTOR_ID" \
               --run-id "$GITHUB_RUN_ID" --base "$BASE_SHA" --head "$HEAD_SHA" --merge "$GITHUB_SHA" \
               --workflow-sha "$GITHUB_WORKFLOW_SHA") &&
@@ -102,7 +122,7 @@ jobs:
                 --land-creator-id "$LAND_CREATOR_ID")
             fi
           fi
-          env -u GH_TOKEN python3 tools/ci_select.py select --event "${{ github.event_name }}" \
+          env -u GH_TOKEN cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci select --event "${{ github.event_name }}" \
             --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS" \
             --base "$BASE_SHA" --head "$HEAD_SHA" "${extra[@]}"
           echo "base=$BASE_SHA" >> "$GITHUB_OUTPUT"
@@ -1645,6 +1665,7 @@ jobs:
       - uses: actions/checkout@v4
         if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base) || (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
         with: {fetch-depth: 0, persist-credentials: false}
+      - *base-ci-policy
       - name: Reuse completed full PR gate
         if: ${{ needs.select.outputs.duplicate != '' }}
         run: printf '%s\n' 'Full PR checks already ran on this merge commit.'
@@ -1653,13 +1674,23 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
-          python3 tools/ci_select.py gate --needs "$NEEDS_JSON" --event "$EVENT" \
-            --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS"
-      # The jobs ci_select.py gate does not list: each must have succeeded whenever its own `if` holds; a missing or
+          set -euo pipefail
+          args=(--needs "$NEEDS_JSON" --event "$EVENT"
+            --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS")
+          if [ -n "${CI_BASE_POLICY:-}" ]; then
+            "$CI_BASE_POLICY" ci gate "${args[@]}"
+          elif [ "$EVENT" = workflow_dispatch ] || [[ "$BASE_SHA" =~ ^0+$ ]]; then
+            cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci gate "${args[@]}"
+          else
+            git show "$BASE_SHA:tools/ci_select.py" > "$RUNNER_TEMP/ci_select_base.py"
+            python3 -I "$RUNNER_TEMP/ci_select_base.py" gate "${args[@]}"
+          fi
+      # Supplementary jobs must have succeeded whenever their own `if` holds. A missing or
       # skipped one fails here. deploy/ci-watch/matrix.toml names them for the computed GO as well.
       - name: Gate (jobs added beside the suites)
         if: *run-suites
@@ -1756,7 +1787,7 @@ jobs:
           printf '%s\n' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
           cargo run --locked --quiet --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- land-train require-migration --repo . --base "$(git merge-base "$PR_BASE" "$PR_HEAD")" --head "$PR_HEAD" --body-file "$RUNNER_TEMP/pr-body.md"
       # Evidence for the landing mode tested-ff: the full run of a train pull request says which tree it
-      # tested. `ci-full` is posted only when that tree is the head commit's tree (tools/ci_select.py ci-full);
+      # tested. `ci-full` is posted only when that tree is the head commit's tree (plangraph ci ci-full);
       # it is evidence for the lander, never a required check: the step runs after the required checks and
       # cannot fail the gate (a read-only token on a fork pull request just posts nothing).
       - name: Post ci-full evidence
@@ -1766,7 +1797,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          text=$(python3 tools/ci_select.py ci-full --run-id "${{ github.run_id }}" --attempt "${{ github.run_attempt }}" \
+          text=$(env -u GH_TOKEN cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci ci-full --run-id "${{ github.run_id }}" --attempt "${{ github.run_attempt }}" \
             --tested-tree "$(git rev-parse 'HEAD^{tree}')" --head-tree "$(git rev-parse "$PR_HEAD^{tree}")") || exit 0
           gh api "repos/${{ github.repository }}/statuses/$PR_HEAD" -f state=success -f context=ci-full -f description="$text"
       - name: Record the full PR gate result
