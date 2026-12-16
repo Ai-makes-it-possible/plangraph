@@ -312,6 +312,9 @@ same evidence deferral as the default adapter. Writer trailers for reviewer
 family exclusions come from the same pinned commit objects as the patch. Both
 reads ignore local Git replacement refs. A Git error reading the local head's
 Writer trailer leaves the part eligible for another attempt.
+Three consecutive launch failures that are not parameter refusals stop the
+whole dispatch: the group ends failed with that launch error instead of
+retrying every part, and a launch adapter's exit error names its last stderr line.
 Concurrent dispatches wait for a contended leg lock within the seat admission
 budget. Routes with seat queueing disabled allow 30 seconds for the lock.
 Binary files and files above the inline byte limit receive their own
