@@ -163,3 +163,5 @@ jail against the checked head. `writer_home` identifies a dedicated Codex
 directory with the approved provider's credentials and settings. Configure the
 same profile on the dispatch and target hosts. The target refuses a lab request
 when its local profile is disabled.
+Lab turns receive the writer's Cargo settings, admitted item keys and scrub-word
+path through the jail's environment.
