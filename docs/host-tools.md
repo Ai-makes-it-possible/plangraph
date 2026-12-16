@@ -421,7 +421,8 @@ owner, the finding links to a durable review request for manual dispatch.
 A green PR remains pending while the forge computes mergeability.
 
 `alpha.intake` reports writer heads that have waited 15 minutes outside alpha,
-merge conflicts, and red joined checks. The feeder check reports writer places
+merge conflicts immediately, and red joined checks. Malformed rows make the
+observation incomplete while valid rows still produce findings. The feeder check reports writer places
 that have sat idle alongside ready work for 15 minutes.
 
 Fast checks use a warm check slot or a private temporary target. When a caller
