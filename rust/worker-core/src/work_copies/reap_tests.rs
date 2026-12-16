@@ -195,3 +195,20 @@ fn beta_regression_reaper_rechecks_after_process_inventory() {
         assert!(row.path.join("new-work.txt").exists());
     }
 }
+
+/// A clean clone with a stash or other custom ref still contains local commits.
+#[test]
+fn round_two_ref_only_work_prevents_reaping() {
+    let (source, base) = testutil::repo();
+    for reference in ["refs/stash", "refs/notes/fixture", "refs/custom/fixture"] {
+        let (_layout, root, row) = terminal_clone(source.path(), &base);
+        testutil::write(&row.path, "draft.txt", "fixture draft\n");
+        let draft = testutil::commit_all(&row.path, "draft");
+        git(&row.path, &["update-ref", reference, &draft]).unwrap();
+        git(&row.path, &["checkout", "--detach", &base]).unwrap();
+        assert!(verify_disposable(&row, &[root])
+            .unwrap_err()
+            .to_string()
+            .contains("unpushed"));
+    }
+}

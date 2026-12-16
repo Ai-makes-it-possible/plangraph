@@ -154,8 +154,7 @@ fn verify_disposable(row: &WorkCopy, roots: &[PathBuf]) -> io::Result<()> {
             "rev-list",
             "--max-count=1",
             "HEAD",
-            "--branches",
-            "--tags",
+            "--all",
             "--not",
             base,
         ],
@@ -182,8 +181,7 @@ fn source_retains_refs(repo: &Path, clone: &Path, base: &str) -> io::Result<bool
             "rev-parse",
             "--revs-only",
             "HEAD",
-            "--branches",
-            "--tags",
+            "--all",
         ],
     )
     .map_err(io::Error::other)?;
