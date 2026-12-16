@@ -327,6 +327,7 @@ jobs:
           --health-retries 30
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
       - uses: ./.github/actions/fleet-helper
         with:
           shared: 'false'

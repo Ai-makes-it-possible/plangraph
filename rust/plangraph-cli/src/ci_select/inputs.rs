@@ -69,9 +69,23 @@ const RUST_INPUTS: &[&str] = &[
     "src/plangraph/settings.py",
     ".github/workflows/**",
     ".github/actions/bounded-step/action.yml",
+    ".github/actions/fleet-helper/action.yml", // The GO verifier test reads the action.
     "rust-toolchain.toml",
     ".docs-map",
     ".gitignore",
+    // Maintained documentation is checked against the live CLI and workflow.
+    "README.md",
+    "docs/ci-gate.md",
+    "docs/contract/keeper-contract-v1-routes.md",
+    "docs/operations/spawner-card-routing.md",
+    "docs/operations/spawner-disk-admission.md",
+    "docs/spawner-operations.md",
+    // Rust routing fixtures compare these checked-in policy and registry inputs.
+    "catalog/ai-registry.json",
+    "catalog/ai-registry.schema.json",
+    "deploy/omniroute/clients/litellm/config.yaml",
+    "deploy/omniroute/combos.json",
+    "src/plangraph/config/improve_protected_paths.json",
     "docs/schemas/**",
     "docs/flow-watchdog.md",
     "docs/site-config.md", // rust/plangraph-cli/tests/site_config.rs parses its example.
@@ -84,7 +98,9 @@ const RUST_INPUTS: &[&str] = &[
     "skills/structured-memory/SKILL.md", // og-memory pins the skill text (tests/skill.rs).
     "tools/hooks/install_hooks.sh", // The lesson Stop hook tests its installer.
     "tools/seat_record.py",         // Native review seat binding fixture.
+    "tools/sync-openhands-profiles.py", // The OpenHands profile tests invoke the sync entry point.
     "tools/merge_batch_build.py",   // Landing journal and merge-policy fixtures.
+    "tools/merge_batch_plan.py",    // Rust part-entry replay invokes the planner.
     "tools/pgtest.py", // Process and database helpers loaded by the preflight fixtures.
     "tools/affected_tests.py", // Part-entry planning and execution use the affected test tool.
     "skills/router-core/SKILL.md",

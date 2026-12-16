@@ -1,7 +1,5 @@
 use super::*;
-
-#[path = "../../../test_support/python.rs"]
-mod test_python;
+use crate::test_python;
 
 /// Match the browser workflow and use the live Postgres inventory for both command forms.
 #[test]

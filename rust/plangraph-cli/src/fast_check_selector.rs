@@ -427,6 +427,7 @@ mod tests {
             name: "fixture-worker".into(),
             manifest: "rust/worker/fixture/Cargo.toml".into(),
             lint: true,
+            standalone: false,
         };
         let path = "rust/worker/fixture/tests/example.rs";
         let fixture = root.path().join(path);

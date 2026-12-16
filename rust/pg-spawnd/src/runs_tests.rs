@@ -40,7 +40,7 @@ fn gitconfig_guard_only_arms_writers() {
                         argv: vec![
                             "/bin/sh".into(),
                             "-c".into(),
-                            "cat >/dev/null; printf 'changed\\n' >.git/config".into(),
+                            "cat >/dev/null; printf 'changed\\n' >.git/config; printf 'VERDICT: PASS\\n'".into(),
                         ],
                         cwd: dir.0.clone(),
                         env: BTreeMap::new(),

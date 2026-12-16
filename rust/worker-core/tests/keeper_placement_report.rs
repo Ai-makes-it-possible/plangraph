@@ -199,7 +199,7 @@ fn keeper_placement_report_refuses_malformed_stored_or_submitted_values() {
     let Some(rows) = fixture(json!(inputs)) else {
         return;
     };
-    for pair in rows.as_array().unwrap().chunks_exact(2) {
+    for pair in rows.as_array().unwrap().as_chunks::<2>().0 {
         assert!(pair[0]["refused"]
             .as_str()
             .unwrap()

@@ -437,7 +437,7 @@ mod tests {
                 pg_worker_core::run::record_io::atomic_write_private(
                     &path,
                     &serde_json::to_vec(&json!({"run_id":id,"status":"completed","exit_code":0,
-                        "ended":index+1,"verdict":verdict}))
+                        "ended":index+1,"verdict":verdict,"stdout_tail":format!("VERDICT: {verdict}\n")}))
                     .unwrap(),
                 )
                 .unwrap();

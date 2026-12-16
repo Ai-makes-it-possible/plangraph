@@ -74,6 +74,8 @@ fn ci_select_entry_reports_its_exact_fixture_executable() {
     let executable = env!("CARGO_BIN_EXE_plangraph");
     let output = Command::new(executable)
         .args(["ci", "executable"])
+        .env_remove("PLANGRAPH_CI_BIN")
+        .env_remove("PLANGRAPH_TEST_CLI")
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -82,6 +84,33 @@ fn ci_select_entry_reports_its_exact_fixture_executable() {
         std::fs::canonicalize(reported.trim()).unwrap(),
         std::fs::canonicalize(executable).unwrap()
     );
+}
+
+/// Keep an explicitly selected test executable ahead of the CI fixture fallback.
+#[test]
+fn ci_select_entry_preserves_landing_fixture_cli_precedence() {
+    let temp = tempfile::tempdir().unwrap();
+    let executable = std::fs::canonicalize(env!("CARGO_BIN_EXE_plangraph")).unwrap();
+    let bridge = temp.path().join("fixture bridge");
+    std::fs::write(&bridge, "").unwrap();
+    for (configured, expected) in [
+        (std::path::Path::new(""), &bridge),
+        (executable.as_path(), &executable),
+    ] {
+        let output = Command::new(&executable)
+            .current_dir(temp.path())
+            .args(["ci", "executable"])
+            .env("PLANGRAPH_CI_BIN", bridge.file_name().unwrap())
+            .env("PLANGRAPH_TEST_CLI", configured)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let reported = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            std::fs::canonicalize(reported.trim()).unwrap(),
+            std::fs::canonicalize(expected).unwrap()
+        );
+    }
 }
 
 /// Ask Cargo for the checkout CLI, even when an older binary occupies its target directory.

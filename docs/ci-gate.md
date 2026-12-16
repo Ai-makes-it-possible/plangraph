@@ -213,12 +213,17 @@ needs no replay. The ordinary `entry-set --run` and hosted CI checks remain requ
 
 `plangraph ci entry-set --run` selects Cargo packages by their owning manifest,
 including standalone crates nested under workspace members. A Python tool change
-can also select the Rust integration tests that reference it.
+can also select the Rust integration tests that reference it. Changes to
+`tools/merge_batch_plan.py` select Rust because the entry replay calls that tool.
+The selector also tracks the documentation and routing data checked by Rust
+integration tests.
 
 Python CI callers use a configured CLI when one is supplied. Otherwise Cargo
 validates the CLI for the current checkout before serving policy requests. The
-landing-mode fixture uses `plangraph ci executable` to pass the exact executable
-to its isolated subprocesses.
+landing-mode fixture uses `plangraph ci executable` to pass an absolute path to
+its isolated subprocesses. The command reports the running CLI when
+`PLANGRAPH_TEST_CLI` is set, then falls back to `PLANGRAPH_CI_BIN` or the CLI
+built by the shared fixture.
 
 ## Python dependencies
 

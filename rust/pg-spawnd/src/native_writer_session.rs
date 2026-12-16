@@ -240,7 +240,7 @@ mod tests {
                     .to_string(),
             ).unwrap();
             pg_worker_core::executable_test_support::write_private_executable(
-                &dir.path().join("codex"),
+                dir.path().join("codex"),
                 "#!/bin/sh\necho launched\nexit 17\n",
             );
             host.tool_path = std::env::join_paths(

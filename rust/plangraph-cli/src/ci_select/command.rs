@@ -273,6 +273,17 @@ fn reuse_full(root: &Path, argv: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Report the landing fixture's CLI, using the bridge when no test CLI was supplied.
+fn landing_fixture_executable() -> Result<(), String> {
+    let has_test_cli = env::var_os("PLANGRAPH_TEST_CLI").is_some_and(|path| !path.is_empty());
+    let path = match env::var_os("PLANGRAPH_CI_BIN") {
+        Some(bridge) if !has_test_cli && !bridge.is_empty() => std::path::absolute(bridge),
+        _ => env::current_exe(),
+    };
+    path.map(|path| println!("{}", path.display()))
+        .map_err(|error| format!("cannot locate the landing fixture executable: {error}"))
+}
+
 /// Dispatch CI workflow commands and preserve their pass or fail exit status.
 pub(super) fn run(argv: &[String]) -> i32 {
     let Some((command, args)) = argv.split_first() else {
@@ -287,9 +298,7 @@ pub(super) fn run(argv: &[String]) -> i32 {
         "reuse-full" => reuse_full(root, args),
         "part-cost" => facts::record_cost(args),
         "data" => facts::data(args),
-        "executable" => std::env::current_exe()
-            .map(|path| println!("{}", path.display()))
-            .map_err(|error| format!("cannot locate the running CI executable: {error}")),
+        "executable" => landing_fixture_executable(),
         "check-pg-fixture" if args.is_empty() => {
             return if env::var_os("PG_DSN").is_some_and(|dsn| !dsn.is_empty()) {
                 0

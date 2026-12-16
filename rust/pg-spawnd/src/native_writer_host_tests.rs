@@ -650,7 +650,7 @@ print(json.dumps({'run_id': 'run-rv1', 'status': 'completed', 'host': 'fixture-w
 #[test]
 fn card_refusals_exit_five_before_codex_starts() {
     for (card, reason) in [
-        (json!({"effort":"high"}), "effort_needs_decision"),
+        (json!({"effort":"xhigh"}), "effort_needs_decision"),
         (json!({"effort":"low"}), "effort_invalid"),
         (json!({"push_ref":"main"}), "push_ref must name refs/heads/"),
     ] {
@@ -660,7 +660,7 @@ fn card_refusals_exit_five_before_codex_starts() {
         let request = dir.path().join("request.json");
         fs::write(
             &request,
-            json!({"record":{"run_id":"run-card", "repo":dir.path(), "base_ref":"refs/heads/main",
+            json!({"record":{"run_id":"run-card", "repo":dir.path(), "base_ref":"refs/heads/alpha",
                 "tool_path":"/nonexistent"}, "record_path":record_path, "card":card, "prompt":"brief"})
             .to_string(),
         )
@@ -668,7 +668,7 @@ fn card_refusals_exit_five_before_codex_starts() {
         execute(vec![request.to_string_lossy().into_owned()]).unwrap();
         let record: Value = serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
         assert_eq!(record["exit_code"], 5, "{record}");
-        assert_eq!(record["status"], "failed");
+        assert_eq!(record["status"], "failed", "{record}");
         assert!(
             record["reason"].as_str().unwrap().starts_with(reason),
             "{record}"

@@ -110,6 +110,8 @@ fn copy_is_not_an_executable(path: &str, statement: &str) -> bool {
         // The copied file is the checkout's git index, data the recovery check reads.
         "pg-repo-sync/src/preserve.rs" => args == ("&path", "&alternate"),
         "pg-ctx/src/mirror_backend.rs" => args == ("entry.path()", "target"),
+        // The head gate stages the checkout-built policy binary for production execution.
+        "pg-spawnd/src/head_gate_policy.rs" => args == ("source", "&staged"),
         "pg-hook/tests/status_files.rs" => {
             args == (r#"source.join(".gitignore")"#, r#"root.join(".gitignore")"#)
         }
@@ -158,6 +160,15 @@ fn copy_is_not_an_executable(path: &str, statement: &str) -> bool {
         ),
         _ => false,
     }
+}
+
+/// Match the production copy by its source and destination.
+#[test]
+fn head_gate_exemption_names_the_staged_policy_copy() {
+    let path = "pg-spawnd/src/head_gate_policy.rs";
+    assert!(!unapproved_copy(path, &["fs::copy(source, &staged)?;"]));
+    assert!(unapproved_copy(path, &["fs::copy(other, &staged)?;"]));
+    assert!(unapproved_copy(path, &["fs::copy(source, &fixture)?;"]));
 }
 
 #[test]

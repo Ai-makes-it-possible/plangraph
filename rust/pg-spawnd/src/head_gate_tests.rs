@@ -6,7 +6,7 @@ use serde_json::Value;
 #[cfg(unix)]
 #[test]
 fn head_gate_runs_checkout_policy_without_bootstrapping_the_ci_cli() {
-    use pg_worker_core::executable_test_support::write_ready_script;
+    use pg_worker_core::executable_test_support::{write_ready_script, write_script};
     use std::{cell::Cell, fs};
 
     let dir = tempfile::tempdir().unwrap();
@@ -42,17 +42,29 @@ fn head_gate_runs_checkout_policy_without_bootstrapping_the_ci_cli() {
         "stale-cli",
         "#!/bin/sh\nprintf 'fixture: CI subcommand unavailable\\n' >&2\nexit 47\n",
     );
-    write_ready_script(
+    let policy = write_ready_script(cwd, "fixture-policy", "#!/bin/sh\nprintf '%s\\n' \"$*\"\n");
+    let cargo = write_script(
         cwd,
         "cargo",
-        "#!/bin/sh\n[ \"$1\" = 'run' ] || exit 1\nprintf '%s\\n' \"$*\"\n",
+        "#!/bin/sh\n[ \"$1\" = 'build' ] || exit 1\nprintf '%s\\n' \"$PG_FIXTURE_BUILD_RECORD\"\n",
     );
+    let build_record = serde_json::json!({
+        "reason": "compiler-artifact",
+        "executable": policy,
+        "target": {"name": "pg-policy", "kind": ["bin"]},
+    })
+    .to_string();
     let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let pythonpath = std::env::join_paths([sources.join("tools"), sources.join("src")]).unwrap();
     let leases = Cell::new(0);
     let (log, checks) = run_with(
         &gate,
         |program| {
+            if program == "cargo" {
+                let mut command = Command::new(&cargo);
+                command.env("PG_FIXTURE_BUILD_RECORD", &build_record);
+                return command;
+            }
             if program != "python3" {
                 return git_test_support::command(cwd);
             }
@@ -76,7 +88,14 @@ fn head_gate_runs_checkout_policy_without_bootstrapping_the_ci_cli() {
     )
     .unwrap();
     assert!(
-        log.contains(&format!("--fast-check --base {base}")),
+        log.contains(&format!(
+            "--test-sources {}",
+            cwd.canonicalize().unwrap().display()
+        )),
+        "{log}"
+    );
+    assert!(
+        log.contains(&format!("--class-search --range {base}")),
         "{log}"
     );
     assert_eq!(leases.get(), 1);

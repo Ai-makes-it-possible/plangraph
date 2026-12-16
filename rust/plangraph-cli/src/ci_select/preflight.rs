@@ -77,6 +77,9 @@ fn git(root: &Path, args: &[&str]) -> Result<Option<String>, String> {
 
 /// Use the upstream merge base for scrub only when the pushed range merges upstream history.
 pub(super) fn scrub_base(root: &Path, base: &str, head: &str) -> Result<String, String> {
+    if base == head {
+        return Ok(base.to_owned());
+    }
     let commit = |name| {
         git(
             root,
@@ -123,4 +126,17 @@ pub(super) fn scrub_base(root: &Path, base: &str, head: &str) -> Result<String, 
         }
     }
     Ok(base.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An empty requested range has no upstream merge history to resolve.
+    #[test]
+    fn identical_range_keeps_base_without_an_upstream_query() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(scrub_base(root.path(), "HEAD", "HEAD").unwrap(), "HEAD");
+        assert!(scrub_base(root.path(), "HEAD^", "HEAD").is_err());
+    }
 }

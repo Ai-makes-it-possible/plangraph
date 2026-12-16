@@ -324,11 +324,10 @@ same evidence deferral as the default adapter. Writer trailers for reviewer
 family exclusions come from the same pinned commit objects as the patch. Both
 reads ignore local Git replacement refs. A Git error reading the local head's
 Writer trailer leaves the part eligible for another attempt.
-Three consecutive launch failures that are not parameter refusals stop the
-whole dispatch: the group ends failed with that launch error instead of
-retrying every part, and a launch adapter's exit error names the last line of its captured stderr (the first 8 KiB).
-Joint integration scopes honor the requested paths. Index, text and dependency
-lookups share a 90-second budget.
+The group ends with the launch error after three consecutive launch failures
+outside parameter validation. Adapter exits report the last line of the first
+8 KiB of stderr. Joint integration scopes honor requested paths, with one
+90-second budget for index, text and dependency lookups.
 Concurrent dispatches wait for a contended leg lock within the seat admission
 budget. Routes with seat queueing disabled allow 30 seconds for the lock.
 Binary files and files above the inline byte limit receive their own

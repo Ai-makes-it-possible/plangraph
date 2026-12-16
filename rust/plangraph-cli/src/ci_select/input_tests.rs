@@ -184,6 +184,20 @@ fn ci_select_selection_golden() {
                 | "AGENTS.md"
                 | "skills/fleet-handoff/SKILL.md"
                 | "tools/affected_tests.py"
+                | "tools/merge_batch_plan.py"
+                | ".github/actions/fleet-helper/action.yml"
+                | "README.md"
+                | "catalog/ai-registry.json"
+                | "catalog/ai-registry.schema.json"
+                | "deploy/omniroute/clients/litellm/config.yaml"
+                | "deploy/omniroute/combos.json"
+                | "docs/ci-gate.md"
+                | "docs/contract/keeper-contract-v1-routes.md"
+                | "docs/operations/spawner-card-routing.md"
+                | "docs/operations/spawner-disk-admission.md"
+                | "docs/spawner-operations.md"
+                | "src/plangraph/config/improve_protected_paths.json"
+                | "tools/sync-openhands-profiles.py"
         ) {
             // Checkout-relative test assets gain Rust coverage.
             expected[2] = true;

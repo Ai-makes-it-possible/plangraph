@@ -298,7 +298,10 @@ asyncio.run(check())
 #[test]
 fn native_remote_reads_are_local_and_explicit_refresh_does_not_block_loop() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let output = test_python::command().current_dir(&root).env("PYTHONPATH", root.join("src"))
+    let mut python = test_python::command();
+    assert!(test_python::use_cargo_binary(&mut python, "pg-spawnd"));
+    let output = python.current_dir(&root).env("PYTHONPATH", root.join("src"))
+        .env_remove("PLANGRAPH_LIFECYCLE_PUBLISHER")
         .args(["-c", r#"
 import asyncio, pathlib, tempfile, threading
 from unittest.mock import patch
