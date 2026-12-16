@@ -22,3 +22,10 @@ fn shell_brace_alternatives_are_checked_as_paths() {
     }
     assert!(bash(&f, "cat ~/work/{notes.txt,other.txt}").is_none());
 }
+
+#[test]
+fn shell_brace_ranges_are_checked_as_paths() {
+    let f = fixture();
+    assert!(bash(&f, "cat ~/.config/plangrap{g..i}/client.key").is_some());
+    assert!(bash(&f, "cat ~/work/notes{01..03}.txt").is_none());
+}

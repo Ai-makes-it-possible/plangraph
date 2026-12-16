@@ -151,6 +151,9 @@ impl Context {
         for _ in 0..MAX_WALK {
             let pattern = pending.pop()?;
             if let Some((before, alternatives, after)) = brace_alternatives(&pattern) {
+                if pending.len() + alternatives.len() > MAX_WALK {
+                    return Some(self.cwd.join(&pattern));
+                }
                 pending.extend(
                     alternatives
                         .into_iter()
@@ -183,8 +186,8 @@ impl Context {
     }
 }
 
-/// Split the first comma-separated brace group into its alternatives, preserving nested groups.
-fn brace_alternatives(pattern: &str) -> Option<(&str, Vec<&str>, &str)> {
+/// Split the first expandable brace group, preserving its surrounding and nested content.
+fn brace_alternatives(pattern: &str) -> Option<(&str, Vec<String>, &str)> {
     let mut groups = Vec::new();
     for (at, ch) in pattern.char_indices() {
         match ch {
@@ -198,25 +201,78 @@ fn brace_alternatives(pattern: &str) -> Option<(&str, Vec<&str>, &str)> {
                 let Some((start, mut separators)) = groups.pop() else {
                     continue;
                 };
-                if separators.is_empty() {
-                    continue;
-                }
-                separators.push(at);
-                let mut part_start = start + 1;
-                let parts = separators
-                    .into_iter()
-                    .map(|end| {
-                        let part = &pattern[part_start..end];
-                        part_start = end + 1;
-                        part
-                    })
-                    .collect();
+                let parts = if separators.is_empty() {
+                    let Some(range) = brace_range(&pattern[start + 1..at]) else {
+                        continue;
+                    };
+                    range
+                } else {
+                    separators.push(at);
+                    let mut part_start = start + 1;
+                    separators
+                        .into_iter()
+                        .map(|end| {
+                            let part = pattern[part_start..end].to_owned();
+                            part_start = end + 1;
+                            part
+                        })
+                        .collect()
+                };
                 return Some((&pattern[..start], parts, &pattern[at + 1..]));
             }
             _ => {}
         }
     }
     None
+}
+
+/// Expand a shell's integer or ASCII-letter range with optional stride and numeric padding.
+fn brace_range(group: &str) -> Option<Vec<String>> {
+    let mut parts = group.split("..");
+    let first = parts.next()?;
+    let last = parts.next()?;
+    let step = match parts.next() {
+        Some(step) => i128::from(step.parse::<i64>().ok()?).abs().max(1),
+        None => 1,
+    };
+    if parts.next().is_some() {
+        return None;
+    }
+    let letter = |end: &str| {
+        (end.len() == 1 && end.as_bytes()[0].is_ascii_alphabetic())
+            .then(|| i128::from(end.as_bytes()[0]))
+    };
+    let letters = letter(first).zip(letter(last));
+    let (start, end) = match letters {
+        Some(bounds) => bounds,
+        None => (
+            first.parse::<i64>().ok()?.into(),
+            last.parse::<i64>().ok()?.into(),
+        ),
+    };
+    let padded = [first, last].into_iter().any(|end| {
+        let digits = end.trim_start_matches(['-', '+']);
+        digits.len() > 1 && digits.starts_with('0')
+    });
+    let width = if padded {
+        first.len().max(last.len())
+    } else {
+        0
+    };
+    let count = (((end - start).abs() / step) + 1).min((MAX_WALK + 1) as i128);
+    let step = if start <= end { step } else { -step };
+    Some(
+        (0..count)
+            .map(|offset| {
+                let value = start + offset * step;
+                if letters.is_some() {
+                    char::from(value as u8).to_string()
+                } else {
+                    format!("{value:0width$}")
+                }
+            })
+            .collect(),
+    )
 }
 
 fn has_glob(text: &str) -> bool {
