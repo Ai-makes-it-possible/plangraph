@@ -240,4 +240,7 @@ fn agent_writer_route_registration_checks_the_attached_route_run() {
     receipt["legs"] = json!([]);
     std::fs::write(&record, receipt.to_string()).unwrap();
     assert!(run(&prompt).status.success());
+    receipt["error"] = json!("no eligible leg");
+    std::fs::write(&record, receipt.to_string()).unwrap();
+    assert!(run(&prompt).status.success());
 }

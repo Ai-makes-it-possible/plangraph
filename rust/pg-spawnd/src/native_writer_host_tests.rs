@@ -68,6 +68,17 @@ fn terminal_writer_appends_ledger_with_log_tokens_once() {
     running.as_object_mut().unwrap().remove("ended");
     host.save(&running).unwrap();
     assert!(!dir.path().join("ledger.jsonl").exists());
+    host.save_with_observer(&record, |_, ended| {
+        assert!(ended);
+        Err("fixture registry unavailable".into())
+    })
+    .unwrap();
+    assert!(dir.path().join("ledger.jsonl").exists());
+    let observed: Value = serde_json::from_slice(&fs::read(&host.record_path).unwrap()).unwrap();
+    assert_eq!(
+        observed["work_copy_observation_error"],
+        "fixture registry unavailable"
+    );
     host.save(&record).unwrap();
     host.save(&record).unwrap();
     let text = fs::read_to_string(dir.path().join("ledger.jsonl")).unwrap();

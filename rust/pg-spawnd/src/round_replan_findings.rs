@@ -43,15 +43,17 @@ fn review_findings(
     pr: &serde_json::Value,
 ) -> Option<Vec<String>> {
     if record["native_round"] == true {
-        return (record["round_cause"] == "review_finding").then(|| {
-            record["round_output"]
-                .as_str()
-                .unwrap_or_default()
-                .lines()
-                .filter(|line| crate::pre_review::finding_description(line).is_some())
-                .map(str::to_owned)
-                .collect()
-        });
+        let output = record["round_output"].as_str()?;
+        let findings: Vec<_> = output
+            .lines()
+            .filter(|line| crate::pre_review::finding_description(line).is_some())
+            .map(str::to_owned)
+            .collect();
+        return (record["round_cause"] == "review_finding"
+            && pg_worker_core::review_split::parse_verdict_text(output)
+                == Some(pg_worker_core::review_split::SeatVerdict::RequestChanges)
+            && !findings.is_empty())
+        .then_some(findings);
     }
     let run = record["run_id"].as_str()?;
     let dir = pg_worker_core::run::record::run_dir(state, run).ok()?;
@@ -77,4 +79,20 @@ fn review_findings(
             })
             .collect(),
     )
+}
+
+#[cfg(test)]
+#[test]
+fn round_two_empty_native_findings_do_not_shadow_prior_reviews() {
+    let finding = "MED fixture.rs:1 - fixture finding";
+    let mut turn = json!({"native_round":true,"round_cause":"review_finding"});
+    for output in ["VERDICT: REQUEST_CHANGES", finding] {
+        turn["round_output"] = json!(output);
+        assert!(review_findings(Path::new("."), &turn, &json!(null)).is_none());
+    }
+    turn["round_output"] = json!(format!("{finding}\nVERDICT: REQUEST_CHANGES\n"));
+    assert_eq!(
+        review_findings(Path::new("."), &turn, &json!(null)).unwrap(),
+        [finding]
+    );
 }

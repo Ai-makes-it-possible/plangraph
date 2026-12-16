@@ -54,3 +54,14 @@ fn uv_wsl_does_not_change_linux_checkout_behavior() {
     );
     assert!(guard(checkout.path(), None).is_ok());
 }
+
+/// UV_PROJECT has the same protection as an explicit project argument.
+#[test]
+fn round_two_checks_a_project_selected_through_the_environment() {
+    let path = std::path::Path::new("/mnt/c/fixture-project");
+    let args = vec!["sync".into()];
+    assert_eq!(
+        guard_args_with_project(std::path::Path::new("/tmp"), None, &args, None, Some(path)),
+        Err("uv_windows_project_environment")
+    );
+}

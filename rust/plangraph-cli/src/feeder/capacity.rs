@@ -226,7 +226,7 @@ fn waiting_for_build(run: &Run) -> bool {
 /// Hosts admit by free RAM (D-5122): new writer slots = (free RAM - floor) / RAM per writer.
 /// Load never refuses; a host without a PSI file whose load1 is at or above its cpu count
 /// only starts one new writer per tick, so builds already running get room first.
-/// A listed host's effective limit also respects its configured writer cap.
+/// A listed host uses its policy cap bounded by its profile ceiling. A full build queue or low disk pauses launches.
 pub(super) fn apply(
     facts: &mut HostFacts,
     policy: &mut Policy,

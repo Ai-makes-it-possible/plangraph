@@ -254,3 +254,23 @@ fn concurrent_seats_leave_one_incident_with_every_seat() {
     let alert: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
     assert_eq!(alert["seats"].as_array().unwrap().len(), 6, "{text}");
 }
+
+/// A negative verdict from a completed seat can accompany a failing tool exit.
+#[test]
+fn beta_regression_completed_nonzero_negative_verdict_is_not_booked() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut record = json!({
+        "run_id": format!("run-{}", "a".repeat(32)),
+        "status": "completed", "exit_code": 1, "ended": 1000,
+        "stdout_tail": "VERDICT: REQUEST_CHANGES\n"
+    });
+    let evaluate = |record: &Value| {
+        super::super::outcome::evaluate_seat_record(1, 1, &"a".repeat(40), &[], record, None)
+    };
+    book(dir.path(), &evaluate(&record), &record);
+    let log = dir.path().join("no_verdict.jsonl");
+    assert!(!log.exists());
+    record["stdout_tail"] = json!("Tool failed before answering");
+    book(dir.path(), &evaluate(&record), &record);
+    assert_eq!(rows(&log).len(), 1);
+}

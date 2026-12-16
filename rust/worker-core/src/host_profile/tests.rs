@@ -28,6 +28,7 @@ min_free_gb = 50
 path = "/mnt/c"
 roles = ["cache"]
 order = 3
+min_free_gb = 0
 "#
     ))
     .unwrap()
@@ -368,4 +369,22 @@ min_free_gb = 50
         HostProfile::repo_of_origin(r"D:\repos\Example.Project.git"),
         Some("Example.Project")
     );
+}
+
+#[test]
+fn round_two_omitted_drive_floor_is_distinct_from_zero() {
+    let profile = HostProfile::parse(
+        "host='fixture'\n[[drives]]\npath='/fixture/a'\norder=1\nroles=['build']\n[[drives]]\npath='/fixture/b'\norder=2\nroles=['build']\nmin_free_gb=0",
+    ).unwrap();
+    assert!(profile.drives[0].min_free_gb > 0);
+    assert_eq!(profile.drives[1].min_free_gb, 0);
+}
+
+#[test]
+fn round_two_environment_file_preserves_backslashes_and_quotes() {
+    let profile = profile("pinned");
+    let home = "/fixture/trailing\\backslash\"name";
+    assert!(profile.env_file(home, 0, &|_| None).contains(
+        r#"PREFLIGHT_PYTHON="/fixture/trailing\\backslash\"name/code/plangraph/.venv/bin/python""#
+    ));
 }

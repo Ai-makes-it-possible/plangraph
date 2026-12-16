@@ -34,6 +34,10 @@ harness = "codex"
         .arg("--catalog")
         .arg(&catalog)
         .env("ARTIFICIALANALYSIS_API_KEY", "fixture-key")
+        .env(
+            "ARTIFICIALANALYSIS_TRUSTED_SOURCE_URL",
+            format!("http://{address}/api/v2/language/models"),
+        )
         .env("PLANGRAPH_ENV_FILE", tmp.path().join("absent.env"))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

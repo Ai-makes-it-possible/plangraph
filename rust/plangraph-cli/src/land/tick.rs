@@ -2,6 +2,7 @@
 use super::accept::{self, AcceptGate};
 use super::cli;
 use super::main_state::{Answer, State};
+use super::own_replay::NativeBatches;
 use super::tick_forge::{Forge, LandingForge, Pull};
 use super::tick_recovery::Recovery;
 use super::train::{Manifest, PartIn};
@@ -256,13 +257,13 @@ fn tick_mode(
                 accepted.push(entry);
             }
         }
-        if beta_only || batches.is_native(accepted.iter().map(|row| &row.part)) {
+        let (native, mut accepted) = admitted_path(batches, accepted, beta_only);
+        if native {
             if !beta_only && pulls.len() >= 2 {
                 return Ok(vec![
                     r#"{"tick":"wait","reason":"two_trains_active"}"#.into()
                 ]);
             }
-            accepted.retain_mut(|row| batches.bind_part(&mut row.part));
             let eligible = accepted
                 .iter()
                 .map(|row| row.part.clone())
@@ -313,6 +314,24 @@ fn tick_mode(
     finish_plan(
         repo, config, journal, main, forge, accept, plan, &sources, beta_only,
     )
+}
+
+/// Keep unbound native heads out of legacy admission without blocking valid legacy heads.
+fn admitted_path(
+    batches: &NativeBatches,
+    ready: Vec<Accepted>,
+    beta_only: bool,
+) -> (bool, Vec<Accepted>) {
+    let (mut native, legacy): (Vec<_>, Vec<_>) = ready
+        .into_iter()
+        .partition(|row| batches.is_native(std::iter::once(&row.part)));
+    let had_native = !native.is_empty();
+    native.retain_mut(|row| batches.bind_part(&mut row.part));
+    if beta_only || !native.is_empty() || had_native && legacy.is_empty() {
+        (true, native)
+    } else {
+        (false, legacy)
+    }
 }
 
 /// Locate each source's stored manifest and bind it to the open head before using its parts.

@@ -186,3 +186,106 @@ fn feeder_error_takes_precedence_over_all_refusal_fields() {
         );
     }
 }
+
+/// Incomplete events prevent feeder findings from clearing even before valid rows.
+#[test]
+fn beta_regression_feeder_batch_coverage() {
+    let mut probe = FakeProbe::default();
+    probe.file(
+        EVENTS,
+        7,
+        10_000,
+        fixture_rows(&[("legacy", 1), ("routine", 1)]),
+    );
+    for id in ["feeder.refusal", "feeder.stuck"] {
+        assert!(!check(id, &probe, 10_000, Value::Null).complete, "{id}");
+    }
+}
+
+/// Metrics and detail text can vary while the same refusal persists.
+#[test]
+fn beta_regression_feeder_reason_streaks() {
+    let mut probe = FakeProbe::default();
+    for (id, count, cases) in [
+        ("feeder.stuck", 30, vec![("cpu_pressure", " avg300=")]),
+        (
+            "feeder.refusal",
+            3,
+            vec![("barren_rate", ":"), ("quota_stale", ": detail ")],
+        ),
+    ] {
+        let rows: String = (0..count)
+            .map(|index| {
+                let reasons: Vec<_> = cases
+                    .iter()
+                    .map(|(code, separator)| format!("{code}{separator}{index}"))
+                    .collect();
+                let routine = if id == "feeder.stuck" {
+                    reasons.as_slice()
+                } else {
+                    &[]
+                };
+                serde_json::json!({
+                    "decision": "refused", "eligible_item_count": 1, "running_writer_count": 0,
+                    "refusals": reasons, "routine_reasons": routine,
+                })
+                .to_string()
+                    + "\n"
+            })
+            .collect();
+        probe.file(EVENTS, 7, 10_000, rows);
+        let result = check(id, &probe, 10_000, Value::Null);
+        assert_eq!(result.signals.len(), cases.len(), "{id}");
+        for signal in result.signals {
+            assert_eq!(signal.evidence["consecutive"], count);
+            assert!(cases.iter().any(|(code, _)| signal.subject == *code));
+        }
+    }
+}
+
+/// Re-enabling the timer gives it a fresh observation window.
+#[test]
+fn beta_regression_feeder_silence_after_reenable() {
+    let mut probe = FakeProbe::default();
+    let timer = "systemctl --user is-enabled pg-feeder.timer".to_owned();
+    probe.commands.insert(timer.clone(), (0, "disabled".into()));
+    probe.file(
+        EVENTS,
+        7,
+        1,
+        "{\"decision\":\"idle\",\"at\":\"1970-01-01T00:00:01Z\"}\n",
+    );
+    let disabled = check("feeder.silent", &probe, 9_999, Value::Null);
+    probe.commands.insert(timer, (0, "enabled".into()));
+    let restarted = check("feeder.silent", &probe, 10_000, disabled.data);
+    assert!(restarted.signals.is_empty());
+    assert_eq!(
+        check("feeder.silent", &probe, 10_360, restarted.data)
+            .signals
+            .len(),
+        1
+    );
+}
+
+/// A hold loses ownership at the declared deadline even within its age limit.
+#[test]
+fn beta_regression_feeder_expired_owner() {
+    let mut probe = FakeProbe::default();
+    let marker = format!("{HOME}/.config/plangraph/feeder.off");
+    probe.file(&marker, 2, 100, "");
+    probe.file(
+        format!("{marker}.owner"),
+        3,
+        100,
+        "owner = 'fixture'\nlift = 'after review'\ndeadline = '1970-01-01T00:03:20Z'\n",
+    );
+    assert!(check("hold.unowned", &probe, 199, Value::Null)
+        .signals
+        .is_empty());
+    assert_eq!(
+        check("hold.unowned", &probe, 200, Value::Null)
+            .signals
+            .len(),
+        1
+    );
+}

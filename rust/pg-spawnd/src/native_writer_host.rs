@@ -850,7 +850,33 @@ impl Driver for Host {
         self.register_writer_slices(record, head)
     }
     fn save(&mut self, record: &Value) -> Result<(), String> {
+        self.save_with_observer(record, |host, ended| {
+            if !host.cwd.join(".git").is_file() {
+                return Ok(());
+            }
+            use pg_worker_core::work_copies::{observe, CopyState};
+            let state = if ended {
+                CopyState::Ended
+            } else {
+                CopyState::Live
+            };
+            observe(&host.cwd, state).map_err(|error| error.to_string())
+        })
+    }
+}
+
+impl Host {
+    /// Publish a writer record and project it into work-copy and ledger state.
+    fn save_with_observer(
+        &mut self,
+        record: &Value,
+        observe: impl FnOnce(&Self, bool) -> Result<(), String>,
+    ) -> Result<(), String> {
         let mut record = record.clone();
+        record
+            .as_object_mut()
+            .ok_or("invalid writer record")?
+            .remove("work_copy_observation_error");
         if let Some(directory) = self.record_path.parent() {
             crate::native_steer::project_admissions(directory, &mut record)?;
         }
@@ -865,15 +891,7 @@ impl Driver for Host {
             record["attempt_capture"] = json!(1);
         }
         lifecycle::publish(&self.state, &self.record_path, &record).map_err(|e| e.to_string())?;
-        if self.cwd.join(".git").is_file() {
-            use pg_worker_core::work_copies::{observe, CopyState};
-            let state = if record["ended"].is_number() {
-                CopyState::Ended
-            } else {
-                CopyState::Live
-            };
-            observe(&self.cwd, state).map_err(|error| error.to_string())?;
-        }
+        let work_copy = observe(self, record["ended"].is_number());
         let ledger = if record["ended"].is_number() {
             self.ledger_row(&record).and_then(|row| {
                 crate::writer_ledger::append(
@@ -888,6 +906,11 @@ impl Driver for Host {
         };
         if let Err(error) = &ledger {
             record["ledger_error"] = json!(error);
+        }
+        if let Err(error) = &work_copy {
+            record["work_copy_observation_error"] = json!(pg_worker_core::redact::redact(error));
+        }
+        if ledger.is_err() || work_copy.is_err() {
             lifecycle::publish(&self.state, &self.record_path, &record)
                 .map_err(|e| e.to_string())?;
         }

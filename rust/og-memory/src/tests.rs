@@ -219,3 +219,20 @@ fn memory_accepts_operational_prose_but_refuses_credentials() {
         assert_eq!(validate(&e, &caps).unwrap_err(), Refusal::Secret);
     }
 }
+
+/// Refuse literal tails after an otherwise allowed setting or prose prefix.
+#[test]
+fn beta_regression_secret_assignment() {
+    for text in ["password: configured sample", "TOKEN_MODE=normal sample"] {
+        assert!(crate::secret::contains(text));
+    }
+}
+
+/// Detect a mixed-character token even when it has internal separators.
+#[test]
+fn beta_regression_segmented_tokens() {
+    let pieces = ["aH7mQ9XT4cPe1DWq6Z3fY", "2LsUJ0bgR5NvK8weC9d9"];
+    for separator in ["_", "-", "/", "."] {
+        assert!(crate::secret::contains(&pieces.join(separator)));
+    }
+}

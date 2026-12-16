@@ -65,11 +65,16 @@ pub struct Drive {
     pub roles: Vec<DriveRole>,
     /// Position in the host's drive order; unique within the profile.
     pub order: u32,
-    #[serde(default)]
+    #[serde(default = "default_drive_floor_gb")]
     pub min_free_gb: u64,
     /// Whether this drive is solid-state.
     #[serde(default)]
     pub ssd: bool,
+}
+
+/// Match the built-in free-space floor when a drive profile omits its own.
+fn default_drive_floor_gb() -> u64 {
+    crate::work_disks::MIN_FREE_BYTES >> 30
 }
 
 /// What the host is, for placement beside its free CPU, RAM and disk.

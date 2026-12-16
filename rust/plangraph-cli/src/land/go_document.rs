@@ -20,18 +20,28 @@ pub(super) struct GoRow {
 /// Index unique GO rulings in prose decision rows. Duplicate ids cannot bind evidence.
 pub(super) fn rows(document: &str) -> BTreeMap<String, GoRow> {
     static FENCE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^ {0,3}(?:`{3,}|~{3,})").unwrap());
-    let mut fenced = false;
+        LazyLock::new(|| Regex::new(r"^ {0,3}(`{3,}|~{3,})(.*)$").unwrap());
+    let mut fence: Option<(u8, usize)> = None;
     let mut seen = HashSet::new();
     let mut rows = BTreeMap::new();
     for line in document.split([
         '\n', '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
     ]) {
-        if FENCE.is_match(line) {
-            fenced = !fenced;
+        if let Some(marker) = FENCE.captures(line) {
+            let kind = marker[1].as_bytes()[0];
+            let width = marker[1].len();
+            match fence {
+                Some((open, min))
+                    if kind == open && width >= min && marker[2].trim().is_empty() =>
+                {
+                    fence = None;
+                }
+                None if kind != b'`' || !marker[2].contains('`') => fence = Some((kind, width)),
+                _ => {}
+            }
             continue;
         }
-        if fenced {
+        if fence.is_some() {
             continue;
         }
         let Some((id, cells)) = line
@@ -49,7 +59,13 @@ pub(super) fn rows(document: &str) -> BTreeMap<String, GoRow> {
             rows.remove(&id);
             continue;
         }
-        if let Some(row) = cells.split('|').nth(1).and_then(parse_row) {
+        let (first, rest) = cells.split_once('|').unwrap_or((cells, ""));
+        let statement = if rest.trim().is_empty() {
+            first
+        } else {
+            rest.split('|').next().unwrap_or_default()
+        };
+        if let Some(row) = parse_row(statement) {
             rows.insert(id, row);
         }
     }
@@ -96,4 +112,27 @@ fn key_scope(statement: &str) -> Option<Vec<String>> {
         return Some(keys.map(str::to_owned).collect());
     }
     Some(Vec::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rows;
+
+    #[test]
+    fn round_two_indexes_compact_and_project_decision_rows() {
+        let result = rows("| D-42 | GO #12 |\n| D-43 | project | GO #13 | OPERATOR |\n");
+        assert_eq!(result.get("D-42").and_then(|row| row.pr), Some(12));
+        assert_eq!(result.get("D-43").and_then(|row| row.pr), Some(13));
+    }
+
+    #[test]
+    fn round_two_fences_require_the_opening_marker_and_length() {
+        let result = rows(concat!(
+            "````markdown\n```\n| D-21 | project | GO #21 |\n",
+            "~~~\n| D-22 | project | GO #22 |\n",
+            "```` trailing text\n| D-23 | project | GO #23 |\n",
+            "````\n| D-24 | project | GO #24 |\n",
+        ));
+        assert_eq!(result.keys().collect::<Vec<_>>(), ["D-24"]);
+    }
 }

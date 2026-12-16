@@ -20,6 +20,8 @@ use std::{
 
 const USAGE: &str = "usage: plangraph bench-fetch [--config FILE] [--source FILE] [--catalog DB] [--attempts FILE | --no-own] [--days N] | bench-fetch [--config FILE] --cells";
 const DEFAULT_CONFIG: &str = "rust/plangraph-cli/benchmark_legs.toml";
+const SOURCE_URL: &str = "https://artificialanalysis.ai/api/v2/language/models";
+const TRUSTED_SOURCE_URL: &str = "ARTIFICIALANALYSIS_TRUSTED_SOURCE_URL";
 /// Own runs on one cell before the pass rate is stored; the planner ranks by it from this count
 /// on (`OWN_P_HAT_MIN_RUNS`).
 const OWN_MIN_RUNS: usize = 20;
@@ -258,8 +260,10 @@ fn run(
             None,
         ),
         None => {
+            let trusted = std::env::var(TRUSTED_SOURCE_URL).ok();
+            let endpoint = approved_source(&config.source_url, trusted.as_deref())?;
             let key = source::key(home, env)?;
-            let (snapshot, endpoint) = api::fetch(&config.source_url, &key)?;
+            let (snapshot, endpoint) = api::fetch(endpoint, &key)?;
             (snapshot, Some(endpoint))
         }
     };
@@ -373,5 +377,25 @@ pub fn cli(args: &[String]) -> i32 {
             eprintln!("bench-fetch: {error}");
             2
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn round_two_repository_endpoint_cannot_select_the_key_destination() {
+    assert!(approved_source(SOURCE_URL, None).is_ok());
+    assert!(approved_source("https://example.invalid/api", None).is_err());
+    assert!(approved_source("https://artificialanalysis.ai@example.invalid/api", None).is_err());
+}
+
+/// Bind credential use to the official URL or an exact process-level operator override.
+fn approved_source<'a>(endpoint: &'a str, trusted: Option<&str>) -> Result<&'a str, String> {
+    let endpoint = endpoint.trim_end_matches('/');
+    if endpoint == SOURCE_URL
+        || trusted.is_some_and(|trusted| trusted.trim_end_matches('/') == endpoint)
+    {
+        Ok(endpoint)
+    } else {
+        Err("benchmark source URL is not authorized for API credentials".into())
     }
 }

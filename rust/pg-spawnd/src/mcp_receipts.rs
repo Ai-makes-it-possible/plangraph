@@ -210,8 +210,6 @@ fn mcp_receipt(record: &Value, state: &Path) -> Value {
         ("leg", &record["plan"]["first_leg"]["id"]),
         ("head_sha", &record["completion"]["head_sha"]),
         ("head_sha", &record["head_sha"]),
-        ("head_sha", &record["run_worktree"]["base_sha"]),
-        ("head_sha", &record["base_sha"]),
         ("reason", &record["error"]),
         ("reason", &record["placement"]["reason"]),
     ]) {
@@ -291,4 +289,14 @@ pub(crate) fn mcp_run_text(payload: Value, state: &Path, verbose: bool) -> Strin
         receipt.add_array_prefix(key, &run[key]);
     }
     receipt.text()
+}
+
+#[cfg(test)]
+#[test]
+fn round_two_spawn_receipt_keeps_base_separate_from_head() {
+    let receipt = mcp_receipt(
+        &json!({"status":"running","base_sha":"fixture-base","run_worktree":{"base_sha":"fixture-base"}}),
+        Path::new("."),
+    );
+    assert!(receipt["head_sha"].is_null());
 }

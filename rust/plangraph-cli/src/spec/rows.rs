@@ -9,22 +9,21 @@ pub(super) fn validate(spec: &str) -> Result<BTreeSet<&str>, String> {
     let mut tests = BTreeMap::new();
     for (index, line) in spec.lines().enumerate() {
         let line_no = index + 1;
-        if let Some(row) = line
-            .strip_prefix("| ")
-            .and_then(|row| row.strip_suffix('|'))
-        {
-            let cells: Vec<_> = row.split('|').map(str::trim).collect();
-            let [id, entry, observable, evidence] = cells.as_slice() else {
-                continue;
-            };
-            if !matches!(row_kind(id), Some(b'B' | b'I' | b'S')) {
-                continue;
+        if let Some(row) = line.trim_start().strip_prefix('|') {
+            let id = row.split('|').next().unwrap_or_default().trim();
+            if matches!(row_kind(id), Some(b'B' | b'I' | b'S')) {
+                let malformed = || format!("{id}: malformed acceptance row at line {line_no}");
+                let row = row.trim_end().strip_suffix('|').ok_or_else(malformed)?;
+                let cells: Vec<_> = row.split('|').map(str::trim).collect();
+                let [_, entry, observable, evidence] = cells.as_slice() else {
+                    return Err(malformed());
+                };
+                insert(&mut ids, id, line_no)?;
+                if observable.is_empty() {
+                    return Err(format!("{id}: missing observable result"));
+                }
+                acceptances.insert(id, (*entry, *evidence));
             }
-            insert(&mut ids, id, line_no)?;
-            if observable.is_empty() {
-                return Err(format!("{id}: missing observable result"));
-            }
-            acceptances.insert(*id, (*entry, *evidence));
         }
         if let Some((id, rest)) = line
             .strip_prefix("- ")
@@ -200,4 +199,19 @@ pub(super) fn valid_test(identity: &str) -> bool {
     identity
         .strip_prefix("cargo target ")
         .is_some_and(|test| test.contains("::") && test.split("::").all(ident))
+}
+
+/// A valid covered row cannot hide a malformed acceptance row.
+#[cfg(test)]
+#[test]
+fn beta_regression_malformed_acceptance_row() {
+    let valid = "- E1. Run the command\n| B1 | E1 | works | judged: reason / pass / proof |\n";
+    for row in [
+        "| B2 | E1 | second | ",
+        "| I2 | E1 | one | two | |",
+        "|S2|E1|output|",
+    ] {
+        let error = validate(&format!("{valid}{row}")).unwrap_err();
+        assert!(error.contains("malformed acceptance row"), "{error}");
+    }
 }

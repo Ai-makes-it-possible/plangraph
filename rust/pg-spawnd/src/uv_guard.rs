@@ -96,9 +96,15 @@ pub fn guard(cwd: &Path, env: Option<&Path>) -> Result<(), &'static str> {
 }
 
 /// Validate the launch directory and any project or directory explicitly selected by uv.
-fn guard_args(cwd: &Path, env: Option<&Path>, args: &[OsString]) -> Result<(), &'static str> {
-    let mut directory = None;
-    let mut project = None;
+fn guard_args_with_project(
+    cwd: &Path,
+    env: Option<&Path>,
+    args: &[OsString],
+    default_directory: Option<&Path>,
+    default_project: Option<&Path>,
+) -> Result<(), &'static str> {
+    let mut directory = default_directory;
+    let mut project = default_project;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         if arg == "--" {
@@ -129,7 +135,20 @@ pub fn run(args: Vec<OsString>) -> i32 {
     let result = (|| -> io::Result<_> {
         let cwd = std::env::current_dir()?;
         let target = std::env::var_os(PROJECT_ENV).map(PathBuf::from);
-        guard_args(&cwd, target.as_deref(), &args).map_err(io::Error::other)?;
+        let directory = std::env::var_os("UV_WORKING_DIR")
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from);
+        let project = std::env::var_os("UV_PROJECT")
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from);
+        guard_args_with_project(
+            &cwd,
+            target.as_deref(),
+            &args,
+            directory.as_deref(),
+            project.as_deref(),
+        )
+        .map_err(io::Error::other)?;
         Command::new("uv").args(args).status()
     })();
     match result {

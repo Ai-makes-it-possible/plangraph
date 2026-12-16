@@ -79,11 +79,7 @@ fn executable_path(command: &str) -> Option<String> {
         if !body.rsplit("; ").next()?.starts_with("exec \"$1\" ") {
             return None;
         }
-        let (word, rest) = path_word(argument)?;
-        if !rest.trim().is_empty() {
-            return None;
-        }
-        (word, rest)
+        path_word(argument)?
     } else {
         path_word(command)?
     };
@@ -125,4 +121,13 @@ fn path_word(command: &str) -> Option<(&str, &str)> {
         command.find(char::is_whitespace).unwrap_or(command.len())
     };
     Some(command.split_at(end))
+}
+
+#[cfg(test)]
+#[test]
+fn round_two_wrapped_hook_accepts_executable_arguments() {
+    assert_eq!(
+        executable_path(r#"sh -c 'exec "$1" "$@"' _ /fixture/hook --mode pre"#).as_deref(),
+        Some("/fixture/hook"),
+    );
 }

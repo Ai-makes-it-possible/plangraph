@@ -79,19 +79,7 @@ pub fn reap_disposable(
         let result = verify_disposable(row, &roots).and_then(|()| {
             if apply {
                 registry.reap_ended(&host, &row.path, |fresh| {
-                    verify_disposable(fresh, &roots)?;
-                    if Instant::now() >= end || !can_remove(&fresh.path)? {
-                        return Err(io::Error::other(
-                            "cleanup budget or process inventory protects checkout",
-                        ));
-                    }
-                    cleanup_policy::remove(
-                        &fresh.path,
-                        fresh.repository.as_deref(),
-                        state,
-                        "ended-disposable-work-copy",
-                        || delete_clone(&fresh.path),
-                    )
+                    remove_disposable(fresh, &roots, state, end, &can_remove)
                 })?;
                 report.freed_bytes = report.freed_bytes.saturating_add(row.size_bytes);
             }
@@ -166,8 +154,7 @@ fn verify_disposable(row: &WorkCopy, roots: &[PathBuf]) -> io::Result<()> {
             "rev-list",
             "--max-count=1",
             "HEAD",
-            "--branches",
-            "--tags",
+            "--all",
             "--not",
             base,
         ],
@@ -185,7 +172,7 @@ fn verify_disposable(row: &WorkCopy, roots: &[PathBuf]) -> io::Result<()> {
     Ok(())
 }
 
-/// Require the source repository to retain every clone ref through origin or local alpha.
+/// Require the source repository to retain every clone ref under a branch, tag or origin.
 fn source_retains_refs(repo: &Path, clone: &Path, base: &str) -> io::Result<bool> {
     let tips = git(
         clone,
@@ -194,27 +181,11 @@ fn source_retains_refs(repo: &Path, clone: &Path, base: &str) -> io::Result<bool
             "rev-parse",
             "--revs-only",
             "HEAD",
-            "--branches",
-            "--tags",
+            "--all",
         ],
     )
     .map_err(io::Error::other)?;
-    let alpha = git(
-        repo,
-        &[
-            "for-each-ref",
-            "--format=%(refname) %(objectname)",
-            "refs/heads/alpha",
-        ],
-    )
-    .map_err(io::Error::other)?;
-    let mut revisions = format!("{tips}\n^{base}\n");
-    if let Some(head) = alpha
-        .lines()
-        .find_map(|line| line.strip_prefix("refs/heads/alpha "))
-    {
-        revisions.push_str(&format!("^{head}\n"));
-    }
+    let revisions = format!("{tips}\n^{base}\n");
     // An object absent from the source also fails the publication check.
     Ok(git_stdin(
         repo,
@@ -223,6 +194,8 @@ fn source_retains_refs(repo: &Path, clone: &Path, base: &str) -> io::Result<bool
             "rev-list",
             "--max-count=1",
             "--not",
+            "--branches",
+            "--tags",
             "--remotes=origin",
             "--stdin",
         ],
@@ -236,6 +209,35 @@ pub(super) fn delete_clone(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
     super::restore_managed_cache_acl(path)?;
     fs::remove_dir_all(path)
+}
+
+/// Recheck the locked registry row, then apply the journaled cleanup.
+fn remove_disposable(
+    row: &WorkCopy,
+    roots: &[PathBuf],
+    state: Option<&Path>,
+    end: Instant,
+    can_remove: impl FnOnce(&Path) -> io::Result<bool>,
+) -> io::Result<()> {
+    verify_disposable(row, roots)?;
+    if Instant::now() >= end || !can_remove(&row.path)? {
+        return Err(io::Error::other(
+            "cleanup budget or process inventory protects checkout",
+        ));
+    }
+    cleanup_policy::remove(
+        &row.path,
+        row.repository.as_deref(),
+        state,
+        "ended-disposable-work-copy",
+        || {
+            verify_disposable(row, roots)?;
+            if Instant::now() >= end {
+                return Err(io::Error::other("cleanup budget protects checkout"));
+            }
+            delete_clone(&row.path)
+        },
+    )
 }
 
 #[cfg(test)]

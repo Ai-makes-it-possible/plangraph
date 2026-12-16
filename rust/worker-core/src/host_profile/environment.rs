@@ -117,7 +117,10 @@ impl HostProfile {
     ) -> String {
         self.env(home, cursor, free_gb)
             .iter()
-            .map(|(key, value)| format!("{key}=\"{}\"\n", value.replace('"', "\\\"")))
+            .map(|(key, value)| {
+                let quoted = value.replace('\\', "\\\\").replace('"', "\\\"");
+                format!("{key}=\"{quoted}\"\n")
+            })
             .collect()
     }
 }

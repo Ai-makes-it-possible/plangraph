@@ -254,7 +254,14 @@ jobs:
           git show "$BASE:tools/ci_commit_gate.py" > "$RUNNER_TEMP/ci_commit_gate_base.py"
           python3 "$RUNNER_TEMP/ci_commit_gate_base.py" check --base "$BASE" --head "$HEAD" --exempt tools/ci_commit_exempt.txt
           if [ -n "${PLANGRAPH_KEEPER_KEYS:-}" ]; then
-            cargo run --quiet --locked --manifest-path rust/Cargo.toml -p pg-policy -- --known-plan-item-keys "$BASE" "$HEAD"
+            if git cat-file -e "$BASE:rust/pg-policy/src/known_plan_item_keys.rs"; then
+              checker="$(mktemp -d "$RUNNER_TEMP/keeper-key-check.XXXXXX")"
+              git archive "$BASE" | tar -x -C "$checker"
+              (cd "$checker" && CARGO_TARGET_DIR="$checker/rust/target" cargo build --quiet --locked --manifest-path rust/Cargo.toml -p pg-policy)
+              "$checker/rust/target/debug/pg-policy" --known-plan-item-keys "$BASE" "$HEAD"
+            else
+              echo "Base predates the keeper key checker; the base trailer gate still applies."
+            fi
           fi
       # A schema rise must name the new version in the standalone MIGRATION line of the PR body.
       - name: Require MIGRATION on a keeper schema rise

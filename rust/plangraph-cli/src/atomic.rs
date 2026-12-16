@@ -142,7 +142,6 @@ pub fn write_keeping_permissions(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(unix)]
 /// Replace a regular file with executable bytes.
 pub fn write_executable(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    regular(path)?;
     publish_executable_with(path, |file| file.write_all(bytes))
 }
 
@@ -176,7 +175,6 @@ fn write_with(
     bytes: &[u8],
     prepare: impl FnOnce(&File) -> io::Result<()>,
 ) -> io::Result<()> {
-    regular(path)?;
     replace_with(path, |file| {
         file.write_all(bytes)?;
         prepare(file)
@@ -188,7 +186,6 @@ pub(crate) fn copy(from: &Path, to: &Path) -> io::Result<()> {
     regular(from)?;
     let mut source = File::open(from)?;
     let permissions = source.metadata()?.permissions();
-    regular(to)?;
     replace_with(to, |file| {
         io::copy(&mut source, file)?;
         file.set_permissions(permissions)
@@ -197,6 +194,7 @@ pub(crate) fn copy(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Stage file contents next to their destination before replacing the name.
 fn replace_with(path: &Path, prepare: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    regular(path)?;
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("missing parent"))?;
@@ -324,4 +322,17 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
         assert!(started.elapsed() >= std::time::Duration::from_millis(150));
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn round_two_executable_publication_refuses_a_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("original");
+    let dest = dir.path().join("link");
+    fs::write(&source, "original").unwrap();
+    std::os::unix::fs::symlink(&source, &dest).unwrap();
+    assert!(publish_executable_with(&dest, |file| file.write_all(b"replacement")).is_err());
+    assert!(fs::symlink_metadata(&dest).unwrap().is_symlink());
+    assert_eq!(fs::read(source).unwrap(), b"original");
 }

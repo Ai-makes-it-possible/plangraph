@@ -37,7 +37,7 @@ fn observe(
     roots: &BTreeMap<PathBuf, u64>,
     now: u64,
     sample: impl Fn(&Path) -> io::Result<(u64, u64)>,
-    measure: impl Fn(&Path, u64) -> u64,
+    measure: impl Fn(&Path, u64) -> Option<u64>,
 ) -> Vec<u64> {
     let mut devices = BTreeMap::<_, Vec<_>>::new();
     for (path, device) in roots {
@@ -58,9 +58,11 @@ fn observe(
         }
         let mut directories: Vec<_> = paths
             .into_iter()
-            .map(|path| Directory {
-                path: path.clone(),
-                bytes: measure(path, device),
+            .filter_map(|path| {
+                measure(path, device).map(|bytes| Directory {
+                    path: path.clone(),
+                    bytes,
+                })
             })
             .collect();
         directories.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
@@ -146,7 +148,7 @@ pub(crate) fn record_sampled<'a>(
 ) -> io::Result<Vec<String>> {
     let mut roots = BTreeMap::new();
     let mut seen = HashSet::new();
-    for path in paths.into_iter().take_while(|_| room()) {
+    for path in paths {
         let Ok(path) = path.canonicalize() else {
             continue;
         };
@@ -177,23 +179,18 @@ pub(crate) fn record_sampled<'a>(
         let cached = kept.iter().find(|row| {
             row.path == *path && row.device == Some(device) && !row.bytes_is_lower_bound
         });
-        let bytes = match cached.filter(|_| !overlaps).and_then(|row| row.bytes) {
-            Some(bytes) => bytes,
-            None => match allocated(path, device, &roots, room) {
-                Ok(bytes) => bytes,
-                Err(error) if error.kind() == io::ErrorKind::TimedOut => return Ok(vec![]),
-                Err(error) => return Err(error),
-            },
-        };
-        measured.insert(path.clone(), (device, bytes));
+        if let Some(bytes) = cached
+            .filter(|_| !overlaps)
+            .and_then(|row| row.bytes)
+            .or_else(|| allocated(path, device, &roots, room).ok())
+        {
+            measured.insert(path.clone(), (device, bytes));
+        }
     }
-    if !room() {
-        return Ok(vec![]);
-    }
-    let crossed = observe(&mut active, &roots, now, sample, |path, _| measured[path].1);
-    if !room() {
-        return Ok(vec![]);
-    }
+    // The cheap capacity probe is independent of the optional directory scan.
+    let crossed = observe(&mut active, &roots, now, sample, |path, _| {
+        measured.get(path).map(|row| row.1)
+    });
     let updated = serde_json::to_vec(&active)?;
     if stored
         .as_deref()
@@ -201,12 +198,18 @@ pub(crate) fn record_sampled<'a>(
     {
         crate::run::record_io::atomic_write_private(&file, &updated)?;
     }
-    let mut events = crate::disk_growth::record(&state.join("disk-growth.json"), now, measured)?;
+    let mut events = Vec::new();
     for device in crossed {
         events.push(format!(
             "disk watermark 85% device={device} {}",
             serde_json::to_string(&active[&device])?
         ));
+    }
+    if !measured.is_empty() {
+        match crate::disk_growth::record(&state.join("disk-growth.json"), now, measured) {
+            Ok(mut growth) => events.append(&mut growth),
+            Err(error) => events.push(format!("disk growth unavailable: {error}")),
+        }
     }
     Ok(events)
 }

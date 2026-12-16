@@ -55,6 +55,7 @@ pub fn commit_child(worktree: &Path) -> io::Result<()> {
         worktree,
         &[
             "commit".as_ref(),
+            "--allow-empty".as_ref(),
             "-qm".as_ref(),
             "readiness probe".as_ref(),
         ],
@@ -124,31 +125,42 @@ impl Native {
         let repo = scratch.join("repository");
         let worktree = scratch.join("worktree");
         let clone = scratch.join("clone");
-        fs::create_dir(&repo)?;
+        fs::create_dir_all(&repo)?;
         git(
             &repo,
             &["init".as_ref(), "-q".as_ref(), "--template=".as_ref()],
         )?;
-        git(
+        if git(
             &repo,
-            &[
-                "commit".as_ref(),
-                "--allow-empty".as_ref(),
-                "-qm".as_ref(),
-                "initial".as_ref(),
-            ],
-        )?;
-        git(&repo, &["repack".as_ref(), "-ad".as_ref()])?;
-        git(
-            &repo,
-            &[
-                "worktree".as_ref(),
-                "add".as_ref(),
-                "--detach".as_ref(),
-                worktree.as_os_str(),
-            ],
-        )?;
-        clone_writer_checkout(&repo, &clone)?;
+            &["rev-parse".as_ref(), "--verify".as_ref(), "HEAD".as_ref()],
+        )
+        .is_err()
+        {
+            git(
+                &repo,
+                &[
+                    "commit".as_ref(),
+                    "--allow-empty".as_ref(),
+                    "-qm".as_ref(),
+                    "initial".as_ref(),
+                ],
+            )?;
+        }
+        if !worktree.try_exists()? {
+            git(&repo, &["repack".as_ref(), "-ad".as_ref()])?;
+            git(
+                &repo,
+                &[
+                    "worktree".as_ref(),
+                    "add".as_ref(),
+                    "--detach".as_ref(),
+                    worktree.as_os_str(),
+                ],
+            )?;
+        }
+        if !clone.try_exists()? {
+            clone_writer_checkout(&repo, &clone)?;
+        }
         for checkout in [worktree, clone] {
             let mut cmd = Command::new(&self.codex);
             if let Some(path) = &self.tool_path {
@@ -165,5 +177,22 @@ impl Native {
             host_command::output(&mut cmd, Duration::from_secs(30))?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn round_two_probe_can_retry_after_the_sandbox_fails() {
+    let scratch = tempfile::tempdir().unwrap();
+    let runner = Native {
+        codex: scratch.path().join("missing-executable"),
+        executable: scratch.path().join("missing-child"),
+        tool_path: None,
+    };
+    for _ in 0..2 {
+        let error = runner
+            .probe_checkouts(scratch.path(), "fixture")
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound, "{error}");
     }
 }

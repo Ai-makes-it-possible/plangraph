@@ -181,7 +181,7 @@ fn run() -> io::Result<bool> {
         println!("DRIFT {finding}");
     }
     let sandbox_refusal = report.sandbox_status.refusal();
-    let ready = report.errors.is_empty() && sandbox_refusal.is_none();
+    let ready = text_ready(&report);
     if ready {
         println!("READY");
     }
@@ -200,6 +200,13 @@ fn main() -> std::process::ExitCode {
         }
     }
     .into()
+}
+
+/// Report readiness using the text-mode readiness criteria.
+fn text_ready(report: &Report) -> bool {
+    report.errors.is_empty()
+        && report.profile_drift.is_empty()
+        && report.sandbox_status.refusal().is_none()
 }
 
 #[cfg(test)]
@@ -227,4 +234,15 @@ mod tests {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn round_two_text_readiness_refuses_drive_drift() {
+    let report = Report {
+        profile_drift: vec!["drive missing".into()],
+        sandbox_status: host_readiness::SandboxStatus::from_probe(Ok(())),
+        ..Default::default()
+    };
+    assert!(!text_ready(&report));
 }

@@ -37,11 +37,13 @@ pub(super) struct Reading<'a> {
 }
 
 impl Reading<'_> {
+    /// Expand the reading's deduplication template using the signal subject as its reason.
     fn key(&self, subject: &str) -> String {
         // A reasonless event keeps the existing key without a trailing separator.
         let template = if subject.is_empty() {
             self.dedup
                 .strip_suffix(":<normalized reason>")
+                .or_else(|| self.dedup.strip_suffix(":<reason>"))
                 .unwrap_or(self.dedup)
         } else {
             self.dedup
@@ -49,8 +51,9 @@ impl Reading<'_> {
         template
             .replace("<host>", self.host)
             .replace("<check>", self.probe.unwrap_or(self.check))
+            .replace("<reason>", "<subject>")
+            .replace("<normalized reason>", "<subject>")
             .replace("<subject>", subject)
-            .replace("<normalized reason>", subject)
     }
 
     fn applies_to(&self, finding: &Finding) -> bool {

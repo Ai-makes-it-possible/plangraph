@@ -6,6 +6,8 @@ fn controller_declines_whole_suite_commands_with_the_remote_command() {
     for command in [
         "cargo test",
         "cargo test > fixture.log",
+        "cargo test 2>fixture.log",
+        "cargo test 2>&1",
         "pytest > tests/output.py",
         "cd rust && timeout 900 cargo test --workspace",
         "python3 -m pytest -q",
@@ -80,5 +82,31 @@ fn controller_routes_workspace_cargo_and_nextest_runs() {
             refusal(payload.to_string().as_bytes(), "worker-a").is_none(),
             "{command}"
         );
+    }
+}
+
+/// Inspect eval script arguments at the top level and in a shell command.
+#[test]
+fn beta_regression_controller_eval() {
+    for command in ["eval 'cargo test'", "bash -c 'eval cargo test'"] {
+        assert!(whole_suite(command, 0).is_some(), "{command}");
+    }
+}
+
+/// Count positive test names without interpreting libtest option values as names.
+#[test]
+fn beta_regression_controller_binary_filters() {
+    for command in [
+        "cargo test -- --test-threads 1",
+        "cargo test -- --skip named_test",
+    ] {
+        assert!(whole_suite(command, 0).is_some(), "{command}");
+    }
+    for command in [
+        "cargo test -- --exact named_test",
+        "cargo test -- named_test",
+        "cargo test -- --test-threads 1 named_test",
+    ] {
+        assert!(whole_suite(command, 0).is_none(), "{command}");
     }
 }

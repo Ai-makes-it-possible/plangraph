@@ -44,3 +44,64 @@ fn crash_dump_dir_over_one_gib_fires() {
     let finding = growth("/fixture", "crash", &history, 8 * GIB, true).unwrap();
     assert_eq!(finding.severity, Severity::Warn);
 }
+
+/// A partial directory size does not erase mount projections or replace a good sample.
+#[cfg(target_os = "linux")]
+#[test]
+fn beta_regression_disk_growth_with_unreadable_scratch_subtree() {
+    use super::super::{
+        config::{Config, BUILTIN},
+        probe::Disk,
+        probe_fake::FakeProbe,
+    };
+    use serde_json::json;
+    use std::path::Path;
+
+    let config = Config::parse(BUILTIN).unwrap();
+    let mut probe = FakeProbe {
+        disk: Some(Disk {
+            free: 8 * GIB,
+            total: 32 * GIB,
+        }),
+        ..Default::default()
+    };
+    probe.file("/tmp", 1, 0, "");
+    probe.file("/dev/shm", 2, 0, "");
+    probe.commands.insert(
+        "du --summarize --one-file-system --block-size=1 -- /tmp".into(),
+        (1, "20\t/tmp\n".into()),
+    );
+    probe.commands.insert(
+        "du --summarize --one-file-system --block-size=1 -- /dev/shm".into(),
+        (0, "30\t/dev/shm\n".into()),
+    );
+    let history = json!({
+        "free:/fixture": [{"at": 0, "bytes": 16 * GIB}],
+        "root:/tmp": [{"at": 0, "bytes": 100}],
+    });
+    let result = super::disk::evaluate(&super::Context {
+        check: config
+            .check
+            .iter()
+            .find(|check| check.id == "disk.growth")
+            .unwrap(),
+        config: &config,
+        probe: &probe,
+        env: &Default::default(),
+        home: Path::new("/fixture"),
+        host: "fixture",
+        roles: &Default::default(),
+        prior: history.clone(),
+        now: 3600,
+        heartbeat_age: None,
+    })
+    .unwrap();
+    assert!(!result.complete && result.blind.is_some());
+    assert!(result
+        .signals
+        .iter()
+        .any(|signal| signal.subject == "/fixture"));
+    assert_eq!(result.data["free:/fixture"].as_array().unwrap().len(), 2);
+    assert_eq!(result.data["root:/tmp"], history["root:/tmp"]);
+    assert_eq!(result.data["root:/dev/shm"][0]["bytes"], 30);
+}

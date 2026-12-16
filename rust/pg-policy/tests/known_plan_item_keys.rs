@@ -81,3 +81,19 @@ fn commit_gate_names_unknown_keys_and_accepts_known_keys_from_both_sources() {
         );
     }
 }
+
+/// The CI trailer check builds its verifier from the trusted base tree.
+#[test]
+fn round_two_ci_compiles_keeper_checker_from_base_snapshot() {
+    let workflow = include_str!("../../../.github/workflows/tests.yml");
+    let step = workflow
+        .split("Commit trailers (base-pinned checker)")
+        .nth(1)
+        .unwrap()
+        .split("Require MIGRATION")
+        .next()
+        .unwrap();
+    assert!(step.contains("git archive \"$BASE\""));
+    assert!(step.contains("cd \"$checker\""));
+    assert!(step.contains("\"$checker/rust/target/debug/pg-policy\" --known-plan-item-keys"));
+}
