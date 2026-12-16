@@ -1,0 +1,1 @@
+`plangraph review --gate` refuses a beta head without a passing whole-range review of two reviewer families outside the writer families, allowing only a small fix tail after the reviewed head, and can set the GitHub status `review-gate` that the beta ruleset requires.

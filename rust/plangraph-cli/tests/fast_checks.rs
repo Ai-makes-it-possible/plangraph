@@ -392,6 +392,7 @@ fn owned_fast_checks_removes_checkout_and_keeps_exact_head_stamp() {
     let repo = tempfile::tempdir().unwrap();
     let root = repo.path();
     let cache = tempfile::tempdir().unwrap();
+    let pytest = fixture_pytest::install_pytest_fixture(cache.path());
     git(root, &["init", "-q"]);
     fs::write(root.join(".gitignore"), "/generated\n").unwrap();
     replay::install_policy_fixture(root);
@@ -418,6 +419,7 @@ fn owned_fast_checks_removes_checkout_and_keeps_exact_head_stamp() {
         replay::fast_checks_with_pytest(&cache.path().join("cargo"))
             .current_dir(root)
             .args(["fast-checks", "--owned-worktree", "--base", &base])
+            .env("PLANGRAPH_PYTHON", &pytest)
             .env("HOME", home.path())
             .env("ORIGINAL_CHECKOUT", root)
             .env("FIXTURE_FAIL", fail)

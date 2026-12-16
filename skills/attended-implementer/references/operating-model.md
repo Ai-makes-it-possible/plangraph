@@ -166,8 +166,8 @@ After a landing, main is merged into alpha and `beta` is cut anew. While the bat
      green part: the batches the failing tests do not touch go on, the red batch goes back to one writer with its
      failing tests, and the next small train starts at once (owner, 2026-12-12).
   7. Beta holds accepted batches only and leaves a stuck one behind: four batches, one more after a green train, half
-     after a red one, never over eight. Alpha has no limit. At most two trains are in the full run; the review of a
-     train runs beside its CI; the first that is green and accepted lands, the other is put on the new main. A batch
+     after a red one, never over eight. Alpha has no limit. At most two trains are in the full run; a train is
+     reviewed before its cut, never beside its CI; the first that is green lands, the other is put on the new main. A batch
      that needs an unaccepted one waits for it, by name, and nothing else does.
   8. At the start of a session and of every pass: merge unmerged heads, fill every writer place, then read reviews
      and CI. "Waiting for train X" is never a reason for an empty place, and never stands in a handoff.

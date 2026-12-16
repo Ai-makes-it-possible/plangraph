@@ -125,6 +125,7 @@ impl Fixture {
         fast_checks_with_pytest(&self.cargo_cache.path().join("target"))
             .current_dir(self.dir.path())
             .args(["fast-checks", "--base", base])
+            .env("PLANGRAPH_PYTHON", pytest)
             .env("PLANGRAPH_STATE_DIR", self.cargo_cache.path().join("state"))
             .env("AUTOOS_CTX_HARD", "1")
             .env("CLAUDE_JOB_DIR", "fixture")

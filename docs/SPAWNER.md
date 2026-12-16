@@ -373,6 +373,8 @@ A split review receipt counts when independent reviewers accept every manifest
 scope in both required slots. When SubQ is unavailable on the route, its
 designated DeepSeek leg can fill that slot. Landed approvals carry the joined
 receipt and preserve the reviewers' actual run and family identities.
+The beta review gate reuses the split join validator to verify receipt
+coverage and writer exclusions before counting serving families.
 
 Split reviews requested by a native writer inherit its review deadline. A
 deadline limits the writer's wait for the receipt while the supervisor keeps
