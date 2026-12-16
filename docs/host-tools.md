@@ -636,8 +636,9 @@ specific file. The generated block in `plangraph.env` and the environment
 file for the three worker unit drop-ins carry the ordered build and worktree
 mount lists, their drive policies, and the configured writer cap. Host-sync
 preserves other assignments, reloads the user manager, and restarts active
-units whose profile values differ. It checks those values in their main
-processes. Inactive timer services read the file when they next start.
+units whose profile values differ. It reads the current main PID after a restart
+and checks that process's environment. Inactive timer services read the file
+when they next start.
 
 `plangraph host-profile drift PROFILE` checks the installed files, live
 processes, and drive floors. A drive with a `[drives.wsl]` table must be

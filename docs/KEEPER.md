@@ -56,6 +56,8 @@ for the explicit-schema interface.
 On Unix, use the Keeper database's `PG_DSN` and set `PG_SCHEMA` to the
 specific Keeper schema. Preview the filter-repo map with a read-only database
 connection, then omit `--dry-run` to import it with an administrator connection.
+If the DSN requires TLS, the importer's plaintext connector refuses the
+connection before sending a PostgreSQL startup packet.
 
 ```sh
 plangraph keeper commit-map load --project example --file .git/filter-repo/commit-map --dry-run

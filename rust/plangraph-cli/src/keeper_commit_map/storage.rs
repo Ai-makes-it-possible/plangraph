@@ -3,40 +3,6 @@ use postgres::{Client, Config, IsolationLevel, NoTls, Transaction};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path, time::Duration};
 
-#[cfg(test)]
-mod tls_tests {
-    use super::*;
-    use std::{
-        io::{Read, Write},
-        net::TcpListener,
-    };
-
-    /// A server refusing SSL receives only the negotiation packet under sslmode=require.
-    #[test]
-    fn required_tls_never_sends_a_plaintext_startup() {
-        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let server = std::thread::spawn(move || {
-            let (mut peer, _) = listener.accept().unwrap();
-            peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-            let mut request = [0; 8];
-            peer.read_exact(&mut request).unwrap();
-            assert_eq!(request, [0, 0, 0, 8, 4, 210, 22, 47]);
-            peer.write_all(b"N").unwrap();
-            assert_eq!(peer.read(&mut request).unwrap(), 0);
-        });
-        let env = BTreeMap::from([
-            (
-                "PG_DSN".into(),
-                format!("host=127.0.0.1 port={port} user=fixture sslmode=require"),
-            ),
-            ("PG_SCHEMA".into(), "fixture".into()),
-        ]);
-        assert!(connect(&env, "fixture").is_err());
-        server.join().unwrap();
-    }
-}
-
 const TABLE: &str = "
     CREATE TABLE IF NOT EXISTS commit_aliases (
         project text NOT NULL,
@@ -276,5 +242,39 @@ pub(crate) fn is_ancestor(
             crate::land::git::is_ancestor(repo, ancestor, descendant)
         }
         _ => Ok(false),
+    }
+}
+
+#[cfg(test)]
+mod tls_tests {
+    use super::*;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+    };
+
+    /// A server refusing SSL receives only the negotiation packet under sslmode=require.
+    #[test]
+    fn required_tls_never_sends_a_plaintext_startup() {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut peer, _) = listener.accept().unwrap();
+            peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut request = [0; 8];
+            peer.read_exact(&mut request).unwrap();
+            assert_eq!(request, [0, 0, 0, 8, 4, 210, 22, 47]);
+            peer.write_all(b"N").unwrap();
+            assert_eq!(peer.read(&mut request).unwrap(), 0);
+        });
+        let env = BTreeMap::from([
+            (
+                "PG_DSN".into(),
+                format!("host=127.0.0.1 port={port} user=fixture sslmode=require"),
+            ),
+            ("PG_SCHEMA".into(), "fixture".into()),
+        ]);
+        assert!(connect(&env, "fixture").is_err());
+        server.join().unwrap();
     }
 }
