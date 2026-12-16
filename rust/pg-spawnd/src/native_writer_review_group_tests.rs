@@ -13,6 +13,39 @@ fn fixround_no_review_group_is_not_a_writer_approval() {
     assert!(result["accepted_at"].is_null());
 }
 
+#[test]
+fn fix_bhxe_unknown_served_family_cannot_use_an_assigned_family() {
+    let state = tempfile::tempdir().unwrap();
+    let head = "a".repeat(40);
+    let seats = [
+        ("left", "deepseek", "deepseek-fixture", "deepseek"),
+        ("right", "zhipu", "unwitnessed", "unwitnessed"),
+    ]
+    .map(|(id, family, model, served)| {
+        let leg = json!({"id":id,"family":family,"harness":"opencode"});
+        json!({"run_id":format!("run-{id}"),"host":"fixture","head_sha":head,"overflow_remote":true,
+            "role":"review","status":"completed","exit_code":0,"chosen_leg":leg,
+            "plan":{"legs":[leg]},"served_family":served,"served_model":model,
+            "witness_kind":"native-opencode",
+            "stdout_tail":format!("FILES READ: src/lib.rs:1\nHEAD: {head}\nVERDICT: ACCEPT\n")})
+    });
+    let mut group = json!({"seat_group":format!("seats-{}", "e".repeat(32)),"seats":seats});
+    let check = |group: &Value| {
+        verdict(
+            state.path(),
+            group,
+            &head,
+            &["src/lib.rs".into()],
+            &["gpt".into()],
+            Some(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")),
+        )
+    };
+    assert_eq!(check(&group).unwrap()["verdict"], "ACCEPT");
+    group["seats"][1]["served_family"] = json!("unregistered-fixture-family");
+    let failure = check(&group).unwrap_err();
+    assert!(failure.contains("unknown served family"), "{failure}");
+}
+
 /// Exercise the completed group receipt and the persisted review summary.
 #[test]
 fn native_writer_review_seat_witnesses_are_checked_against_all_writers() {
@@ -85,6 +118,13 @@ fn native_writer_review_seat_witnesses_are_checked_against_all_writers() {
     let mut record = json!({});
     record_review(&mut record, result);
     assert_eq!(record["reviews"][0]["seats"][1]["family_note"], note);
+
+    for family in ["zhipu", "unwitnessed"] {
+        let mut fixture = group.clone();
+        fixture["seats"][1]["served_family"] = json!(family);
+        fixture["seats"][1]["served_model"] = json!("deepseek-fixture");
+        assert!(check(&fixture).is_err(), "{family}");
+    }
 
     for (mode, left, right, shared) in [
         (

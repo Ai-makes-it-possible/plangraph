@@ -1,13 +1,10 @@
 //! Run the production language-gate wrapper against a recording policy executable.
 use super::*;
 
-fn install(repo: &Path) {
-    let gate = include_str!("../../../tools/check_new_code_lang.py");
+fn install(repo: &Path, bin: &Path) {
     fs::write(
         repo.join("tools/check_new_code_lang.py"),
-        format!(
-            "import os\nos.environ['PG_POLICY_BIN'] = os.path.abspath('tools/fixture-pg-policy')\n{gate}"
-        ),
+        include_str!("../../../tools/check_new_code_lang.py"),
     )
     .unwrap();
 
@@ -43,6 +40,19 @@ if args[:1] == ['--class-search']:
         sys.exit('malformed Class-Search from fixture')
 "#,
     );
+    fs::write(
+        repo.join("tools/policy-artifact.json"),
+        format!(
+            "{}\n",
+            json!({"reason":"compiler-artifact","target":{"name":"pg-policy","kind":["bin"]},"executable":policy})
+        ),
+    )
+    .unwrap();
+    fs::create_dir(bin).unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        bin.join("cargo"),
+        "#!/bin/sh\ntest \"$1\" = build || exit 1\nif [ \"$CARGO_INCREMENTAL\" = 1 ] && [ \"$SCCACHE_ALLOW_INCREMENTAL\" != 1 ]; then\n    echo 'sccache: incremental compilation is prohibited' >&2\n    exit 1\nfi\nif [ \"$CARGO_CACHE_RUSTC_INFO\" != 0 ]; then\n    echo 'cached compiler probe still refuses incremental compilation' >&2\n    exit 1\nfi\nexec cat tools/policy-artifact.json\n",
+    );
 }
 
 #[test]
@@ -55,6 +65,10 @@ fn native_class_search_uses_the_pinned_range_under_the_policy_lease() {
         pg_worker_core::git_test_support::configure(&mut child, root.path());
         let result = child
             .env_remove("CLASS_SEARCH_BASE")
+            .env_remove("PG_POLICY_BIN")
+            .env_remove("SCCACHE_ALLOW_INCREMENTAL")
+            .env("CARGO_INCREMENTAL", "1")
+            .env("CARGO_CACHE_RUSTC_INFO", "1")
             .args(["--exact", name.name().unwrap(), "--nocapture"])
             .env(FIXTURE, root.path())
             .env(
@@ -75,7 +89,8 @@ fn native_class_search_uses_the_pinned_range_under_the_policy_lease() {
     let root = PathBuf::from(root);
     let cwd = root.join("worktree");
     fs::create_dir_all(cwd.join("tools")).unwrap();
-    install(&cwd);
+    let bin = root.join("bin");
+    install(&cwd, &bin);
     let git =
         |args: &[&str]| output(pg_worker_core::git_test_support::command(&cwd).args(args)).unwrap();
     git(&["init", "-q"]);
@@ -92,7 +107,13 @@ fn native_class_search_uses_the_pinned_range_under_the_policy_lease() {
         reviews: root.join("reviews"),
         record_path: root.join("record.json"),
         base_ref: "refs/heads/main".into(),
-        tool_path: std::env::var("PATH").unwrap(),
+        merge_other: None,
+        tool_path: std::env::join_paths(
+            std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap()
+        .into_string()
+        .unwrap(),
         effort: WRITER_EFFORT.into(),
         state: root.clone(),
         brief: "brief".into(),

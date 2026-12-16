@@ -28,7 +28,7 @@ fn check_fix_review_bound_counts_lines_and_refuses_gate_paths() {
     fs::write(&gate, format!("{gate_source}\n")).unwrap();
     let protected = commit("change a protected path");
     assert!(!host.check_fix_within_review(&large, &protected).unwrap());
-    assert!(host.check_fix_within_review(&large, &small).is_err());
+    assert!(!host.check_fix_within_review(&large, &small).unwrap());
 }
 
 pub(super) fn saved_prompt(host: &Host, head: &str, round: usize) -> String {
@@ -189,6 +189,7 @@ fn tool_dependent_review_instructions_sit_inside_the_tools_only_block() {
         reviews: dir.path().join("reviews"),
         record_path: dir.path().join("record.json"),
         base_ref: "refs/heads/main".into(),
+        merge_other: None,
         tool_path: std::env::var("PATH").unwrap(),
         effort: WRITER_EFFORT.into(),
         state: dir.path().to_path_buf(),

@@ -486,6 +486,20 @@ fn final_gates_are_booked_as_a_stage_after_the_writer_turn() {
         .unwrap();
     assert!(gates["ended_at_ms"].as_i64() >= gates["started_at_ms"].as_i64());
 }
+
+#[test]
+fn fix_bhxe_publication_refusal_blocks_push_after_pre_review_passes() {
+    let mut driver = Fake {
+        gates: false,
+        pre_review_passes: true,
+        ..fake()
+    };
+    let record = run(&mut driver, json!({}), "brief");
+    assert_eq!(record["exit_code"], 7, "{record}");
+    assert_eq!(record["reason"], "gate failed");
+    assert_eq!(driver.reviews.len(), 1);
+    assert!(driver.pushed.is_empty());
+}
 #[path = "native_writer_deferral_tests.rs"]
 mod deferral;
 
@@ -565,6 +579,24 @@ fn typed_steer_resolves_a_trailer_refusal_without_another_commit() {
         json!(["demo:ADMITTED"])
     );
     assert_eq!(driver.pushed, ["final-head"]);
+}
+
+#[test]
+fn batch_fix_interrupted_checks_are_retried_with_the_same_head() {
+    let mut driver = Fake {
+        head_script: vec!["final-head"],
+        ..fake()
+    };
+    let mut record = json!({
+        "base_sha":"base", "final_head":"final-head",
+        "review":{"verdict":"ACCEPT","head":"final-head"},
+        "fast_checks":{"status":"running","head":"final-head"}
+    });
+    assert_eq!(
+        super::flow::writer_attempt(&mut driver, &mut record, "", None, true).unwrap(),
+        0,
+    );
+    assert_eq!(driver.stamped, ["final-head"]);
 }
 
 #[test]
@@ -688,6 +720,12 @@ fn batch_driver_relaunch_keeps_open_findings_and_round_counts() {
     assert_eq!(record["manifest"]["try_count"], 2);
     assert_eq!(record["writer_fix_round"]["status"], "completed");
     assert_eq!(record["writer_fix_round"]["head"], record["final_head"]);
+    let final_head = record["final_head"].as_str().unwrap();
+    assert_eq!(driver.pushed, [final_head]);
+    assert_eq!(
+        driver.alpha_heads.last().map(String::as_str),
+        Some(final_head)
+    );
 }
 #[path = "native_writer_crash_fixture.rs"]
 mod crash_fixture;

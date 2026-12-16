@@ -219,13 +219,14 @@ pub fn validate_review_join_with_families(
     Ok((verdict, passing_families))
 }
 
-/// Persist a reviewed group in the spawner state, keyed by the exact reviewed head.
+/// Persist an exact-head acceptance after verifying reviewer independence from the writers.
 pub fn publish_review_join(
     state: &std::path::Path,
     group: &Value,
     head: &str,
+    writers: &[String],
 ) -> Result<(), String> {
-    if validate_review_join(group, head, &[])? != SeatVerdict::Pass {
+    if validate_review_join(group, head, writers)? != SeatVerdict::Pass {
         return Err("split review lacks independent acceptance".into());
     }
     let path = receipt_path(state, head)?;
@@ -300,10 +301,16 @@ pub fn compact_receipt(group: &Value) -> Value {
                 evidence["verdict"].as_str().unwrap_or("PENDING")),
         })
     }).collect();
-    serde_json::json!({
+    let mut receipt = serde_json::json!({
         "seat_group":group["seat_group"], "manifest":group["manifest"], "manifest_digest":group["manifest_digest"],
         "receipt_run_id":group["receipt_run_id"], "seats":seats, "reused":group["reused"],
-    })
+    });
+    for field in ["status", "passed", "reason", "verdict"] {
+        if let Some(value) = group.get(field) {
+            receipt[field] = value.clone();
+        }
+    }
+    receipt
 }
 
 /// Find a compatible review of a part without changing the old run or its scope.

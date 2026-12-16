@@ -67,13 +67,13 @@ static STARTED: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// One definition of "this `claude agents --json` row is a live session" (the fleet's
-/// `fleet_hosts.is_live_row`): an interactive row carries `status` and is live until `done`;
+/// `fleet_hosts.is_live_row`): an interactive row carries `status` and needs a live process;
 /// a background row carries `state` only, and the daemon keeps its record after the worker
 /// died, so it is live only when the daemon roster has a running worker for it. `workers` is
 /// the daemon roster's worker map; `start_of` reads the start time of a process id.
 pub fn row_is_live(row: &Value, workers: &Value, start_of: &dyn Fn(i64) -> Option<String>) -> bool {
     if row["status"].as_str().is_some_and(|s| !s.is_empty()) {
-        return row["state"] != "done";
+        return row["state"] != "done" && worker_is_live(row, workers, start_of);
     }
     if !matches!(row["state"].as_str(), Some("working" | "blocked")) {
         return false;

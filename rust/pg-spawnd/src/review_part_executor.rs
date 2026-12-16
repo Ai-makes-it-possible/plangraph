@@ -4,7 +4,7 @@ use crate::{
     launch::LaunchSpec,
     placement::{parameter, Args},
     review_part_scope::{PartDispatch, ScopePlan},
-    review_split::{admit_group, aggregate_group_seats, save_seat_group},
+    review_split::{admit_group, aggregate_group_seats, save_seat_group, SeatVerdict},
     runs::Runs,
 };
 use pg_worker_core::{
@@ -161,7 +161,8 @@ pub(crate) fn run(
             }
             let attempts = &mut saved.attempts[index];
             let (accepted, active, latest) = inspect(state, attempts);
-            if let Some(record) = accepted {
+            if let Some((verdict, record)) = accepted {
+                complete &= active.is_none() || verdict == SeatVerdict::RequestChanges;
                 records.push(record);
                 continue;
             }
@@ -289,9 +290,17 @@ pub(crate) fn run(
                     usable += 1;
                     return Some(record.clone());
                 }
-                let (verdict, _, latest) = inspect(state, attempts);
-                usable += usize::from(verdict.is_some());
-                verdict.or(latest)
+                let (verdict, active, latest) = inspect(state, attempts);
+                match verdict {
+                    Some((SeatVerdict::Pass, _)) if active.is_some() => {
+                        latest.filter(|record| !crate::runs::terminal(record))
+                    }
+                    Some((_, record)) => {
+                        usable += 1;
+                        Some(record)
+                    }
+                    None => latest,
+                }
             })
             .collect();
     }
@@ -414,6 +423,35 @@ mod tests {
         assert_eq!(
             next_launch_failures(count, Some(false)),
             LAUNCH_FAILURE_LIMIT
+        );
+    }
+
+    #[test]
+    fn fix_bhxe_hedged_part_keeps_the_stricter_completed_verdict() {
+        let state = tempfile::tempdir().unwrap();
+        let attempts = [("run-pass", "PASS"), ("run-changes", "REQUEST_CHANGES")]
+            .into_iter()
+            .enumerate()
+            .map(|(index, (id, verdict))| {
+                let path = state.path().join("runs").join(id).join("record.json");
+                pg_worker_core::run::record_io::atomic_write_private(
+                    &path,
+                    &serde_json::to_vec(&json!({"run_id":id,"status":"completed","exit_code":0,
+                        "ended":index+1,"verdict":verdict}))
+                    .unwrap(),
+                )
+                .unwrap();
+                Attempt {
+                    id: id.into(),
+                    dispatched: index as u64,
+                    failure: None,
+                    parameter_refused: false,
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            inspect(state.path(), &attempts).0.unwrap().1["run_id"],
+            "run-changes"
         );
     }
 

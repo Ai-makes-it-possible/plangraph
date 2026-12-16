@@ -144,6 +144,10 @@ Repository-required reviews that use the existing checkout apply orchestration f
 health thresholds. In-worker native reviews with a disposable checkout can run locally
 without host registration if worker placement is allowed and the host meets disk and RAM limits.
 Native writer capacity and its queue are described in [placement rules](placement-rules.md).
+An explicit checkout launch validates the requested leg before forwarding it.
+A null checkout field uses normal spawn admission.
+Overflow placements carry the transferred checkout ref when one exists. The launch
+envelope carries the pinned checkout commit when no ref was transferred.
 
 Named hosts, the host launch policy, explicit overflow and the remote launch
 (receipts, commit transfer) are in
@@ -305,6 +309,8 @@ refuse binary evidence, including raw Git binary patches. An inline-only seat
 also refuses an oversized patch line and names the file. Inline prompts obey
 the request limit after applying the card's paths, escaping the patch and
 adding context.
+Eligible repository-tool reviews with no split request read their pinned checkout. An inline
+attachment uses the request cap of the prepared launch.
 
 Split review requests use the running spawner's seat admission. Reviewers read
 their assigned patch from an ignored file in the review checkout. The spawner
@@ -321,6 +327,8 @@ Writer trailer leaves the part eligible for another attempt.
 Three consecutive launch failures that are not parameter refusals stop the
 whole dispatch: the group ends failed with that launch error instead of
 retrying every part, and a launch adapter's exit error names the last line of its captured stderr (the first 8 KiB).
+Joint integration scopes honor the requested paths. Index, text and dependency
+lookups share a 90-second budget.
 Concurrent dispatches wait for a contended leg lock within the seat admission
 budget. Routes with seat queueing disabled allow 30 seconds for the lock.
 Binary files and files above the inline byte limit receive their own
@@ -333,11 +341,15 @@ minutes and can be set with the admitted leg's `first_output_seconds` setting.
 The run records the leg, deadline, prompt size and patch size where available.
 Within its retry budget, a split scope sends the same prompt and patch to the
 next eligible leg in its required review slot.
+When attempts overlap, a change request takes precedence over a pass. A pass
+waits for any still-running attempt within the review deadline.
 
 A split review receipt counts when independent reviewers accept every manifest
 scope in both required slots. When SubQ is unavailable on the route, its
 designated DeepSeek leg can fill that slot. Landed approvals carry the joined
 receipt and preserve the reviewers' actual run and family identities.
+The spawner checks the group's writer exclusions before saving the joined receipt.
+The receipt and review history record the final join verdict and completion status.
 The beta review gate reuses the split join validator to verify receipt
 coverage and writer exclusions before counting serving families.
 
@@ -365,6 +377,7 @@ CLI `launch-spec` (placement R6a-3d; nothing calls it yet): one JSON request on 
 MCP `route`, `spawn`, `ps`, `result`, `status`, `cancel` (with `plangraph_agent_` prefix) share these records. Spawn requires
 `card` and `prompt` in its schema; model_or_combo requires override_reason.
 Result/status/cancel accept `run_id`; legacy job-id operations remain available.
+Compact receipts include an output head only when the record supplies one.
 MCP `spawn`, `status`, `result`, and `cancel` return receipts of at most 40 lines by default. A receipt includes the run ID, status, host, leg, reason, head, wait command, and record path when available. Pass `verbose: true` for the full record. The CLI returns full JSON. MCP `ps` lists all running and queued runs and the newest 20 ended runs, with `total` and `omitted` counts.
 An implement brief that opens with the batch-writer skill uses it for the writer prompt. Generated batch briefs can also identify themselves with their Items and Run values sections.
 
@@ -572,6 +585,9 @@ Cross-host ps: see [site configuration and transport](spawner-ps.md); [host read
 
 The SSH ps endpoint serializes only running and queued records, including `run_kind` so the feeder can read the item keys in a fleet-session card. Terminal history
 does not consume the 1 MiB transport budget. For durable transitions including terminal results, use `plangraph-spawn runs --changed-since CURSOR_JSON` with a separate cursor per host. On each legacy producer host, set `PLANGRAPH_LIFECYCLE_PUBLISHER` to the installed Rust `pg-spawnd` binary when activating the journal.
+The journal preserves a settled cancellation when the original runner submits a late result.
+Legacy producers use the same cancellation rule when `pg-spawnd` is on PATH.
+Waiting on a completed writer follows its recorded continuations and refuses a cycle.
 Malformed terminal fields do not hide live runs; malformed live or oversized replies name the queried host as unknown rather than silently omitting it.
 Rust source-filter tests and pytest's real `configured_hosts` checks consume
 `tests/fixtures/doctor_sources.json`, binding both validators and probe limits

@@ -19,6 +19,11 @@ static UUID: LazyLock<Regex> = LazyLock::new(|| {
 static SHORT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"backgrounded\W+([0-9a-f]{8})\b").unwrap());
 
+/// Read the short job ID from Claude's background launch acknowledgement.
+pub(super) fn background_job_id(stdout: &str) -> Option<&str> {
+    SHORT.captures(stdout)?.get(1).map(|value| value.as_str())
+}
+
 /// Return Claude's last diagnostic for a launch that did not resolve a session.
 pub(super) fn missing_session_detail<'a>(stdout: &'a str, stderr: &'a str) -> &'a str {
     stderr
@@ -38,10 +43,7 @@ pub(super) fn session_id(
     cwd: &str,
     home: &Path,
 ) -> Result<Option<String>, String> {
-    let short = SHORT
-        .captures(stdout)
-        .and_then(|m| m.get(1))
-        .map(|m| m.as_str());
+    let short = background_job_id(stdout);
     let config = var("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), Into::into);
     let job = short.map(|id| config.join("jobs").join(id).join("state.json"));
     let failed = || job.as_deref().and_then(startup_failure);

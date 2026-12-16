@@ -3,6 +3,38 @@
 mod test_python;
 
 #[test]
+fn unavailable_approval_probe_refuses_the_writer_before_launch() {
+    let output = test_python::command()
+        .args([
+            "-c",
+            r#"
+from subprocess import TimeoutExpired
+from unittest.mock import patch
+from plangraph.spawner import launch_spec as spec
+
+with patch('plangraph.fleet_snapshot._projection_binary', side_effect=RuntimeError('missing')):
+    print(spec._approval_policy({}))
+with patch('plangraph.fleet_snapshot._projection_binary', return_value='fixture'), patch(
+        'subprocess.check_output', side_effect=TimeoutExpired('fixture', 30)):
+    print(spec._approval_policy({}))
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .collect::<Vec<_>>(),
+        ["None", "None"]
+    );
+}
+
+#[test]
 fn gpt_review_defaults_to_medium_and_explicit_high_requires_a_decision() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let state = tempfile::tempdir().unwrap();

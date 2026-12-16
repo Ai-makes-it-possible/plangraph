@@ -67,12 +67,12 @@ fn keeper_unknown_answer_refuses_unless_override() {
         assert!(keeper_admit(answer, json!({}))
             .unwrap_err()
             .starts_with("keeper_lanes_unknown:"));
-        let card = keeper_admit(
+        let error = keeper_admit(
             answer,
             json!({"lane_override_reason":"deliberate second lane"}),
         )
-        .unwrap();
-        assert_eq!(card["item_keys"], json!(["demo:FREE"]));
+        .unwrap_err();
+        assert!(error.starts_with("keeper_lanes_unknown:"), "{error}");
     }
 }
 

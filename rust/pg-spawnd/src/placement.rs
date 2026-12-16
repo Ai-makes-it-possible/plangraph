@@ -5,6 +5,11 @@ use crate::{
 use serde_json::{Map, Value};
 use std::{path::Path, time::Duration};
 pub(crate) type Args = Map<String, Value>;
+
+#[cfg(test)]
+#[path = "placement_validation_tests.rs"]
+mod validation_tests;
+
 pub(crate) fn parameter(message: impl Into<String>) -> ToolError {
     ToolError::Refused {
         kind: RefusalKind::Parameter,
@@ -89,7 +94,10 @@ pub(crate) fn route_args(args: &Args) -> Result<Vec<String>, ToolError> {
         .get("card")
         .ok_or_else(|| ToolError::Key("card".into()))?
         .clone();
-    let lab = crate::lab::Lab::load_or_warn();
+    let lab = crate::lab::Lab::load().map_err(parameter)?;
+    if lab.enabled {
+        crate::lab::guard_prompt_with(&lab, &card, &crate::prompt::repos())?;
+    }
     crate::lab::protect_card(&mut card, &lab)?;
     let reference = &card["diff_ref"];
     if reference.get("repo_id").is_some() {
@@ -282,8 +290,13 @@ pub(crate) fn checkout_spawn(state: &Path, args: &Args) -> Result<Value, ToolErr
                 .into(),
         ]);
     }
-    if let Some(leg) = args.get("leg").and_then(Value::as_str) {
-        flags.extend(["--leg".into(), leg.into()]);
+    if let Some(leg) = args.get("leg").filter(|leg| !leg.is_null()) {
+        flags.extend([
+            "--leg".into(),
+            leg.as_str()
+                .ok_or_else(|| parameter("leg must be a string"))?
+                .into(),
+        ]);
     }
     for (key, flag) in [
         ("dry_run", "--dry-run"),

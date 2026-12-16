@@ -142,19 +142,16 @@ pub(crate) fn dispatch(
         .collect();
     let head = &scopes.plan.manifest.head;
     let verdict = joined_verdict(&result, &groups, head, &writers).map_err(parameter)?;
-    result["verdict"] = json!(verdict);
-    core::save_review_history(state, &result, head).map_err(parameter)?;
+    save_join_history(state, &mut result, head, verdict)?;
     if verdict == core::SeatVerdict::Pass.as_str() {
-        core::publish_review_join(state, &result, head).map_err(parameter)?;
+        core::publish_review_join(state, &result, head, &writers).map_err(parameter)?;
         crate::review_part_keeper::publish_anchor(state, &result)?;
-        result["status"] = json!("completed");
-        result["passed"] = json!(true);
-        result["reason"] = Value::Null;
         crate::review_part_shadow::start(state, args, host, runs, route, &result);
     }
     Ok(result)
 }
 
+/// Validate a joined review while retaining an all-NOREVIEW outcome in history.
 fn joined_verdict(
     result: &Value,
     groups: &[Value],
@@ -166,6 +163,37 @@ fn joined_verdict(
         return Ok("NOREVIEW");
     }
     validate_review_join(result, head, writers).map(|verdict| verdict.as_str())
+}
+
+/// Persist the final status of the joined review before publishing any approval.
+fn save_join_history(
+    state: &Path,
+    result: &mut Value,
+    head: &str,
+    verdict: &str,
+) -> Result<(), ToolError> {
+    result["verdict"] = json!(verdict);
+    if verdict == pg_worker_core::review_split::SeatVerdict::Pass.as_str() {
+        result["status"] = json!("completed");
+        result["passed"] = json!(true);
+        result["reason"] = Value::Null;
+    }
+    pg_worker_core::review_split::save_review_history(state, result, head).map_err(parameter)
+}
+
+#[test]
+fn fix_bhxe_passing_join_persists_a_completed_history() {
+    use pg_worker_core::review_split::{read_review_history, SeatVerdict};
+    let state = tempfile::tempdir().unwrap();
+    let head = "a".repeat(40);
+    let mut result = json!({"status":"failed","passed":false,"reason":"review_parts_incomplete"});
+    save_join_history(state.path(), &mut result, &head, SeatVerdict::Pass.as_str())
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    let history = read_review_history(state.path(), &head).unwrap().unwrap();
+    assert_eq!(history["status"], "completed");
+    assert_eq!(history["passed"], true);
+    assert_eq!(history["verdict"], "PASS");
+    assert!(history.get("reason").unwrap().is_null());
 }
 
 /// Keep only routed repository-capable replacements from the same required review slot.

@@ -144,6 +144,8 @@ temporary target and a disposable checkout. Every native writer uses its own
 run target independently. The fleet checks disk headroom before placing a
 check. Pool sizing uses shared Cargo artifacts, and private run targets
 affect the free-disk reading only.
+Cargo seed copies hold leases on unique scratch directories. The pool sweep
+reclaims an abandoned copy after one hour of inactivity.
 
 Set `PG_FAST_CHECK_SLOT_WAIT_S` to opt into waiting for a warm slot. It accepts a
 whole number from 0 to 7200 seconds inclusive. A value of 0 tries once.

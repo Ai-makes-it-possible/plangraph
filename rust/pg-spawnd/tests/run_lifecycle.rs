@@ -1,3 +1,5 @@
+#[path = "common/spawnd_env.rs"]
+mod spawnd_env;
 #[cfg(test)]
 #[path = "../../test_support/python.rs"]
 mod test_python;
@@ -72,7 +74,7 @@ print(json.dumps(asyncio.run(run())))
 }
 
 fn command(state: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"));
+    let mut cmd = Command::new(spawnd_env::spawnd_binary());
     cmd.env("PLANGRAPH_SPAWN_STATE", state);
     cmd
 }
@@ -107,6 +109,237 @@ fn page(state: &Path, cursor: &str) -> Value {
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn batch_fix_cross_process_cancellation_remains_terminal_after_the_runner_saves() {
+    let state = tempfile::tempdir().unwrap();
+    let running = json!({"run_id":"run-fixture","role":"review","status":"running","started":1});
+    publish_record(state.path(), &running);
+    let mut cancelled = running.clone();
+    cancelled["status"] = json!("cancelled");
+    cancelled["exit_code"] = json!(1);
+    cancelled["ended"] = json!(2);
+    publish_record(state.path(), &cancelled);
+    let mut late = running;
+    late["status"] = json!("failed");
+    late["exit_code"] = json!(137);
+    late["ended"] = json!(3);
+    publish_record(state.path(), &late);
+    let record: Value = serde_json::from_slice(
+        &std::fs::read(state.path().join("runs/run-fixture/record.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(record, cancelled);
+    let rows = page(state.path(), "0");
+    assert_eq!(rows["rows"].as_array().unwrap().len(), 2);
+    assert_eq!(rows["rows"][1]["status"], "cancelled");
+}
+
+#[test]
+fn batch_fix_cancel_finishes_when_the_review_ownership_probe_is_unavailable() {
+    let state = tempfile::tempdir().unwrap();
+    let mut python = test_python::command();
+    assert!(test_python::use_cargo_binary(&mut python, "pg-spawnd"));
+    let output = python
+        .args([
+            "-c",
+            r#"
+import asyncio, shutil, subprocess, sys
+from unittest.mock import patch
+from plangraph.spawner.service import SpawnService
+
+async def run():
+    service = SpawnService(state=sys.argv[1])
+    real_run = subprocess.run
+    binary = shutil.which('pg-spawnd')
+    for run_id, failure in [('run-missing', RuntimeError('missing binary')),
+                            ('run-timedout', subprocess.TimeoutExpired('fixture', 30))]:
+        record = dict(run_id=run_id, role='review', status='running', review_checkout=True)
+        service._save(record)
+        task = asyncio.create_task(asyncio.Event().wait())
+        service.tasks[run_id] = task
+        def check_owner(argv, **kwargs):
+            if 'review-cleanup-owner' in argv:
+                raise failure
+            return real_run(argv, **kwargs)
+        with patch('plangraph.fleet_snapshot._projection_binary', side_effect=(
+                failure if run_id == 'run-missing' else None), return_value=binary), \
+             patch('subprocess.run', side_effect=check_owner):
+            cancelled = await service.cancel(run_id)
+        assert task.cancelled()
+        assert service.result(run_id) == cancelled
+        assert (cancelled['status'], cancelled['exit_code']) == ('cancelled', 1)
+
+asyncio.run(run())
+"#,
+        ])
+        .arg(state.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn batch_fix_legacy_cancellation_survives_a_late_runner_write() {
+    let state = tempfile::tempdir().unwrap();
+    let path = state.path().join("runs/run-legacycancel/record.json");
+    for (status, exit, ended) in [
+        ("running", Value::Null, Value::Null),
+        ("cancelled", json!(1), json!(2)),
+        ("failed", json!(137), json!(3)),
+    ] {
+        let record = json!({
+            "run_id":"run-legacycancel","status":status,"exit_code":exit,"ended":ended,
+        });
+        let mut python = test_python::command();
+        assert!(test_python::use_cargo_binary(&mut python, "pg-spawnd"));
+        let output = python
+            .env_remove("PLANGRAPH_LIFECYCLE_PUBLISHER")
+            .args(["-c", "import sys; from pathlib import Path; from plangraph.spawner.remote_ps import publish_run_record; publish_run_record(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])"])
+            .arg(state.path())
+            .arg(&path)
+            .arg(record.to_string())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let record: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(record["status"], "cancelled");
+    assert_eq!(record["exit_code"], 1);
+    assert!(!state.path().join("run-lifecycle").exists());
+}
+
+#[test]
+fn follow_run_child_refuses_cycles_and_returns_the_leaf() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path();
+    for (run, child) in [
+        ("run-first", "run-second"),
+        ("run-second", "run-first"),
+        ("run-self", "run-self"),
+    ] {
+        publish_record(
+            state,
+            &json!({
+                "run_id":run,"status":"completed","child_run_id":child,
+            }),
+        );
+    }
+    for run in ["run-first", "run-self"] {
+        let output = command(state)
+            .args(["runs", "--follow-child", run])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("cyclic writer continuation"));
+    }
+    publish_record(state, &json!({"run_id":"run-second","status":"running"}));
+    let output = command(state)
+        .args(["runs", "--follow-child", "run-first"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "run-second");
+}
+
+#[test]
+fn fix_bhxe_legacy_cancellation_uses_projection_binary_without_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut python = test_python::command();
+    assert!(test_python::use_cargo_binary(&mut python, "pg-spawnd"));
+    let output = python
+        .env_remove("PLANGRAPH_LIFECYCLE_PUBLISHER")
+        .args([
+            "-c",
+            r#"
+import json, os, shutil, sys
+from pathlib import Path
+from unittest.mock import patch
+from plangraph.spawner.remote_ps import publish_run_record
+
+root = Path(sys.argv[1]); state = root / 'state'
+binary = shutil.which('pg-spawnd')
+name = Path(binary).name
+home = root / 'home'
+installed = home / '.local' / 'bin' / name
+installed.parent.mkdir(parents=True)
+shutil.copy2(binary, installed)
+os.environ.update(HOME=str(home), USERPROFILE=str(home), PATH=str(root / 'missing'))
+path = state / 'runs' / 'run-offpath' / 'record.json'
+for status, code in [('running', None), ('cancelled', 1), ('failed', 7)]:
+    publish_run_record(state, path, json.dumps(dict(run_id='run-offpath', status=status,
+        ended=None if code is None else 2, exit_code=code)))
+saved = json.loads(path.read_text())
+assert (saved['status'], saved['exit_code']) == ('cancelled', 1), saved
+assert (path.parent / 'cancelled').is_file()
+assert not (state / 'run-lifecycle').exists()
+missing = state / 'runs' / 'run-missing' / 'record.json'
+with patch('plangraph.fleet_snapshot._projection_binary', side_effect=RuntimeError('no binary')):
+    publish_run_record(state, missing, json.dumps(dict(run_id='run-missing', status='cancelled',
+        ended=2, exit_code=1)))
+assert json.loads(missing.read_text())['status'] == 'cancelled'
+"#,
+        ])
+        .arg(temp.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn fix_bhxe_spawn_service_wait_reaches_the_leaf_and_refuses_cycles() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut python = test_python::command();
+    assert!(test_python::use_cargo_binary(&mut python, "pg-spawnd"));
+    let output = python
+        .env_remove("PLANGRAPH_LIFECYCLE_PUBLISHER")
+        .args([
+            "-c",
+            r#"
+import asyncio, subprocess, sys
+from plangraph.spawner.service import SpawnService
+
+async def main():
+    service = SpawnService(state=sys.argv[1])
+    def save(id, child=None):
+        service._save(dict(run_id=id, child_run_id=child, role='implement',
+            status='completed', started=1, ended=2, exit_code=0))
+    save('run-root', 'run-middle')
+    save('run-middle', 'run-leaf')
+    save('run-leaf')
+    assert (await asyncio.wait_for(service.wait('run-root'), 5))['run_id'] == 'run-leaf'
+    save('run-leaf', 'run-root')
+    try:
+        await asyncio.wait_for(service.wait('run-root'), 5)
+    except subprocess.CalledProcessError as failure:
+        assert 'cyclic writer continuation' in failure.stderr, failure.stderr
+    else:
+        raise AssertionError('wait accepted a cyclic continuation')
+
+asyncio.run(main())
+"#,
+        ])
+        .arg(temp.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]
@@ -281,7 +514,7 @@ fn legacy_spawner_publishes_and_replays_backlog_after_host_recovers() {
     }
     let state = tempfile::tempdir().unwrap();
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let bin = Path::new(env!("CARGO_BIN_EXE_pg-spawnd"));
+    let bin = spawnd_env::spawnd_binary();
     let path = std::env::join_paths(std::iter::once(bin.parent().unwrap().to_owned()).chain(
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
     ))

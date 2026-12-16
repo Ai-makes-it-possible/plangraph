@@ -288,7 +288,10 @@ pub(crate) fn spawn(
         return placement::native_spawn(state, args);
     }
     if args.get("role").is_none_or(|role| role == "implement")
-        && (args.get("card").and_then(|card| card.get("cwd")).is_some()
+        && (args
+            .get("card")
+            .and_then(|card| card.get("cwd"))
+            .is_some_and(|cwd| !cwd.is_null())
             || args.get("cwd").is_some_and(|cwd| !cwd.is_null()))
     {
         return placement::checkout_spawn(state, args);
@@ -413,6 +416,29 @@ pub(crate) fn spawn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_fix_null_card_cwd_uses_normal_spawn_admission() {
+        use pg_worker_core::run::{
+            group::Confinement, supervise::Config, supervisor::SupervisorCfg,
+        };
+        let state = tempfile::tempdir().unwrap();
+        let runs = crate::runs::Runs::new(std::sync::Arc::new(
+            pg_worker_core::run::supervisor::Supervisor::new(SupervisorCfg::new(Config {
+                state_dir: state.path().into(),
+                confinement: Confinement::Plain,
+                ..Config::default()
+            }))
+            .unwrap(),
+        ));
+        let args = json!({"card":{"cwd":null}});
+        let error = spawn(state.path(), args.as_object().unwrap(), "fixture", &runs)
+            .expect_err("the request has no prompt");
+        assert!(matches!(error, ToolError::Key(_)));
+        let rows = crate::records::list_runs(state.path());
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0]["refusal"], "KeyError");
+    }
     #[test]
     fn unexpected_validation_error_is_unrecorded() {
         let state = std::env::temp_dir().join(format!("pg-spawnd-validation-{}", new_run_id()));

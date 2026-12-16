@@ -96,6 +96,10 @@ rust/plangraph-cli/src/throughput/weekly* -> docs/weekly-five-numbers.md
 rust/plangraph-cli/tests/weekly_numbers.rs -> docs/weekly-five-numbers.md
 rust/pg-spawnd/src/lab*.rs -> docs/site-config.md
 rust/pg-spawnd/src/native_writer_lab.rs -> docs/site-config.md
+rust/pg-spawnd/src/native_writer_merge.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/placement_validation_tests.rs -> docs/SPAWNER.md
+rust/pg-spawnd/tests/overflow_placed_base.rs -> docs/SPAWNER.md
+rust/worker-core/src/codex_start_window.rs -> docs/native-codex-writer.md
 rust/worker-core/src/lab_profile.rs -> docs/site-config.md
 rust/plangraph-cli/src/keeper_define.rs -> docs/KEEPER.md
 rust/plangraph-cli/tests/keeper_define_check.rs -> docs/KEEPER.md
@@ -143,6 +147,7 @@ skills/scientific-model-building/** -> AGENTS.md
 skills/experiment-pages/** -> AGENTS.md
 rust/pg-spawnd/src/session/restart/stalled.rs -> docs/spawner-sessions.md
 rust/pg-spawnd/src/session/resume_contract.rs -> docs/spawner-sessions.md
+rust/pg-spawnd/src/session/restart/lifecycle_recovery_tests.rs -> docs/spawner-sessions.md
 rust/plangraph-cli/src/land/failure_attribution.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/deploy_guard*.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/alpha*.rs -> docs/landing-train.md

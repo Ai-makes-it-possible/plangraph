@@ -36,6 +36,7 @@ fn writer_ledger_uses_only_proven_clean_main_for_initial_line_attribution() {
         reviews: state.join("reviews"),
         record_path: run.join("record.json"),
         base_ref: "refs/heads/main".into(),
+        merge_other: None,
         tool_path: std::env::var("PATH").unwrap(),
         effort: WRITER_EFFORT.into(),
         state,
