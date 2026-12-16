@@ -57,6 +57,7 @@ mod native_writer_tools;
 mod place;
 mod placement;
 mod placement_admission;
+mod postgres_test_source;
 mod pre_review;
 mod prompt;
 mod prompt_git;

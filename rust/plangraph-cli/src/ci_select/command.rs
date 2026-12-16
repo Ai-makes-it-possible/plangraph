@@ -188,29 +188,6 @@ fn selection_mode(args: &Args<'_>, candidate: bool) -> (bool, bool) {
     (candidate || force_full, affected)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A manually dispatched workflow retains the caller's explicit full selection.
-    #[test]
-    fn review_regression_ci_full_on_an_explicit_event() {
-        let argv = [
-            "--full",
-            "--event",
-            "workflow_dispatch",
-            "--head-ref",
-            "refs/heads/feature",
-        ]
-        .map(str::to_owned);
-        let args = Args::parse(&argv, &["full"], &["event", "head-ref"]).unwrap();
-        assert_eq!(
-            selection_mode(&args, args.candidate().unwrap()),
-            (true, false)
-        );
-    }
-}
-
 /// Judge the workflow's needs object and record dispatch reuse in the environment.
 fn gate(argv: &[String]) -> Result<(), String> {
     let args = Args::parse(
@@ -334,5 +311,28 @@ pub(super) fn run(argv: &[String]) -> i32 {
         1
     } else {
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A manually dispatched workflow retains the caller's explicit full selection.
+    #[test]
+    fn review_regression_ci_full_on_an_explicit_event() {
+        let argv = [
+            "--full",
+            "--event",
+            "workflow_dispatch",
+            "--head-ref",
+            "refs/heads/feature",
+        ]
+        .map(str::to_owned);
+        let args = Args::parse(&argv, &["full"], &["event", "head-ref"]).unwrap();
+        assert_eq!(
+            selection_mode(&args, args.candidate().unwrap()),
+            (true, false)
+        );
     }
 }

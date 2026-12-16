@@ -156,6 +156,7 @@ pub(super) fn parse(
             .filter_map(|line| {
                 let line = line.trim();
                 line.strip_prefix("Running ")
+                    .filter(|target| !target.starts_with('`'))
                     .map(Some)
                     .or_else(|| line.starts_with("Doc-tests ").then_some(None))
             })
@@ -241,5 +242,24 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"
         let observed = parse("head", Path::new("."), Path::new("."), &argv, &output);
         assert_eq!(observed.outcome, "failed");
         assert_eq!(observed.failed_test.unwrap().test, "tests::example");
+    }
+
+    #[test]
+    fn fixround_temporal_launcher_is_not_a_cargo_test_target() {
+        let output = Output {
+            status: std::process::ExitStatus::from_raw(101 << 8),
+            stdout: b"test tests::example ... FAILED\n\
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n\
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"
+                .to_vec(),
+            stderr: b"     Running `target/debug/ci-temporal -- cargo test -p fixture`\n\
+     Running unittests src/lib.rs (target/debug/deps/fixture-a1b2)\n\
+   Doc-tests fixture\n"
+                .to_vec(),
+        };
+        let argv = ["ci-temporal", "--", "cargo", "test", "-p", "fixture"].map(str::to_owned);
+        let result = parse("head", Path::new("."), Path::new("."), &argv, &output);
+        assert_eq!(result.outcome, "failed");
+        assert_eq!(result.failed_test.unwrap().test, "tests::example");
     }
 }
