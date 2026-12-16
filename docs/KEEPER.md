@@ -906,4 +906,5 @@ The local merged-close contract permits the Cargo-built GO parser and fences off
 
 `plangraph keeper brief-stats` uses `PG_URL` and `PG_TOKEN_FILE` to report the
 median and p90 rendered brief size of open items visible to the authenticated
-principal.
+principal. The median rounds down to a whole character and p90 uses the
+nearest rank. With no open items both sizes are zero.
