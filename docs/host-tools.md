@@ -623,3 +623,33 @@ an idle sibling in the same pool.
 
 On hosts with a configured work root, PR conflict-probe checkouts use the
 repository's managed `review` directory.
+
+## Worker environment from host profiles
+
+`host-sync run` applies the local profile from `configuration/hosts/` on each
+rollout cycle. Use `host-sync --install-host-profile PROFILE` to apply a
+specific file. The generated block in `plangraph.env` and the environment
+file for the three worker unit drop-ins carry the ordered build and worktree
+mount lists, their drive policies, and the configured writer cap. Host-sync
+preserves other assignments, reloads the user manager, and restarts active
+units whose profile values differ. It checks those values in their main
+processes. Inactive timer services read the file when they next start.
+
+`plangraph host-profile drift PROFILE` checks the installed files, live
+processes, and drive floors. A drive with a `[drives.wsl]` table must be
+mounted at the declared path. A missing WSL mount finding names its logon
+task.
+
+`pg-host-readiness --json` reports `ok` using the admission and sandbox
+checks. Build and worktree admission failures appear in `errors`. A build
+layout refusal includes the affected cache path. A relocated native writer
+pool or run target must resolve to an owned, writable directory on a
+separate mounted filesystem outside a checkout. The writer leases and uses
+the resolved path. Terminal cleanup retains a relocated run directory when
+it cannot verify that it belongs to the pool.
+
+The oversight `alpha.intake` check raises a finding when a ready worker with
+a configured writer cap sits unused for 30 minutes while a peer is at its cap.
+Pool enforcement can reclaim a cancelled writer's target on the first sweep
+after terminal cancellation. It checks project protection, run state,
+the per-target lease, and Cargo locks.

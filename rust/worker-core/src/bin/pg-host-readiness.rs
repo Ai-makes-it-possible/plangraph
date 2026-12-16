@@ -104,8 +104,13 @@ fn run() -> io::Result<bool> {
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
         .map(|config| config.join("plangraph/codex-hook-allowlist.json"));
-    let settings = scratch_capacity(&scratch_root, disk_space).and_then(|()| {
-        build.as_ref().map_err(ToString::to_string)?;
+    let mut disk_errors: Vec<_> = [build.as_ref().err(), worktree.as_ref().err()]
+        .into_iter()
+        .flatten()
+        .map(ToString::to_string)
+        .collect();
+    disk_errors.extend(scratch_capacity(&scratch_root, disk_space).err());
+    let settings = || {
         host_readiness::settings_with_hook_allowlist(
             &home,
             &project,
@@ -179,7 +184,10 @@ fn run() -> io::Result<bool> {
         .save(&state)?;
     }
     if json {
-        println!("{}", serde_json::to_string(&report)?);
+        let mut payload = serde_json::to_value(&report)?;
+        let ready = report.errors.is_empty() && report.sandbox_status.refusal().is_none();
+        payload["ok"] = serde_json::Value::Bool(ready);
+        println!("{payload}");
         return Ok(true);
     }
     for finding in &report.profile_drift {

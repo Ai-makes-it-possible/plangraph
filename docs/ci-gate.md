@@ -254,13 +254,13 @@ runs on the range that installs the policy. Deletions pass.
 
 Adding Python lines requires a `Python-Edit: D-id reason` trailer with an
 operator decision from the base, or a `Python-Edit: port capability` trailer on
-a commit that removes more Python lines than it adds. Its sole added Python
-line is a direct `subprocess.run(["plangraph", "capability", ...], check=True)`
-call, optionally preceded by `return`. The executable and declared subcommand
-are literal strings. Following arguments can use runtime values such as names,
-attribute reads, f-strings, and unpacked argument lists. The only optional
-subprocess keyword is `check=True`. The argument values cannot contain nested
-calls or assignments.
+a commit that deletes existing Python and adds exactly one Python line calling
+the declared Plangraph subcommand. The command can receive runtime values,
+including names, attribute reads, f-strings and unpacked argument lists. The
+handoff can pass input on stdin, decode JSON from stdout, or use the result
+in the supported placement and cleanup conditions. The language gate checks
+the command, the allowed value reads and transport options, and the enclosing
+statement.
 
 Other blocked source extensions require net deletions or a matching allowlist
 entry backed by an operator decision from the base.

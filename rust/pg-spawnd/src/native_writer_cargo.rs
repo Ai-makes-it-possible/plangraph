@@ -1,6 +1,9 @@
 //! The native writer's exclusive target and build-mount handoff for checks and push.
 use super::{Host, Placement, PIN_ENV};
-use pg_worker_core::{cargo_cache, cargo_pool, cargo_run_target, redact::redacted_tail};
+use pg_worker_core::{
+    cargo_build_target::native_directory, cargo_cache, cargo_pool, cargo_run_target,
+    redact::redacted_tail,
+};
 use std::{
     io,
     path::Path,

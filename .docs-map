@@ -412,3 +412,13 @@ rust/plangraph-cli/tests/apply_batch_freshness.rs -> docs/BATCH.md
 rust/plangraph-cli/tests/apply_batch_support/** -> docs/BATCH.md
 rust/pg-spawnd/src/package_probe* -> docs/SPAWNER.md
 rust/plangraph-cli/tests/ci_workflow_rules/tree_reuse.rs -> docs/ci-gate.md
+rust/plangraph-cli/src/review_join.rs -> docs/SPAWNER.md
+rust/pg-spawnd/src/windows_ci_commands.rs -> docs/landing-train.md
+rust/plangraph-cli/src/host_sync_profile.rs -> docs/host-tools.md
+rust/worker-core/src/cargo_target_links.rs -> docs/host-tools.md
+rust/plangraph-cli/src/oversight/checks/writer_balance.rs -> docs/host-tools.md
+rust/worker-core/src/host_profile/drive_drift.rs -> docs/host-tools.md
+rust/pg-spawnd/src/native_writer_cargo_tests.rs -> docs/host-tools.md
+rust/plangraph-cli/tests/host_sync_env/profile.rs -> docs/host-tools.md
+rust/plangraph-cli/src/port_commands.rs -> docs/ci-gate.md
+rust/worker-core/tests/work_disks/** -> docs/host-tools.md

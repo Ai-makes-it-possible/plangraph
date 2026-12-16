@@ -10,6 +10,27 @@ pub struct WslDisk {
     pub task: String,
 }
 
+impl WslDisk {
+    /// Check the Linux mount path, absolute Windows backing file, and scheduled task.
+    pub(super) fn validate(&self, path: &str) -> Result<(), String> {
+        let windows_path = self.vhdx.as_bytes();
+        if !path.starts_with('/')
+            || !windows_path.first().is_some_and(u8::is_ascii_alphabetic)
+            || windows_path.get(1..3) != Some(b":\\")
+            || !self.vhdx.to_ascii_lowercase().ends_with(".vhdx")
+            || self.task.trim().is_empty()
+            || self
+                .vhdx
+                .chars()
+                .chain(self.task.chars())
+                .any(char::is_control)
+        {
+            return Err(format!("host profile: invalid WSL disk for {path}"));
+        }
+        Ok(())
+    }
+}
+
 /// Where a profile and its configured state disagree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Drift {

@@ -9,7 +9,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 mod drive_drift;
-mod environment;
 pub use drive_drift::{Drift, WslDisk};
 
 /// What a drive is used for.
@@ -74,6 +73,8 @@ pub struct Drive {
     /// Whether this drive is solid-state.
     #[serde(default)]
     pub ssd: bool,
+    /// Backing file and logon task for a WSL-mounted drive.
+    pub wsl: Option<WslDisk>,
 }
 
 /// Match the built-in free-space floor when a drive profile omits its own.
@@ -228,6 +229,21 @@ impl HostProfile {
             if drive.roles.is_empty() {
                 return Err(format!("host profile: drive {} has no role", drive.path));
             }
+            if letter.is_none()
+                && drive.path.contains(':')
+                && drive
+                    .roles
+                    .iter()
+                    .any(|role| matches!(role, DriveRole::Build | DriveRole::Worktree))
+            {
+                return Err(format!(
+                    "host profile: drive {} contains the mount-list separator",
+                    drive.path
+                ));
+            }
+            if let Some(wsl) = &drive.wsl {
+                wsl.validate(&drive.path)?;
+            }
             let key = letter.map_or_else(
                 || drive.path.trim_end_matches('/').to_owned(),
                 |letter| format!("{}:/", char::from(letter)),
@@ -326,24 +342,6 @@ impl HostProfile {
             .map(|d| free_gb(d).filter(|free| *free >= d.min_free_gb))
             .collect();
         self.rule(role).choose(&eligible, cursor).map(|i| all[i])
-    }
-
-    /// Every configured drive that is missing or below its `min_free_gb`, in drive order.
-    pub fn drift(&self, free_gb: &dyn Fn(&Drive) -> Option<u64>) -> Vec<Drift> {
-        let mut drives: Vec<&Drive> = self.drives.iter().collect();
-        drives.sort_by_key(|d| d.order);
-        drives
-            .into_iter()
-            .filter_map(|d| match free_gb(d) {
-                None => Some(Drift::Missing(d.path.clone())),
-                Some(free) if free < d.min_free_gb => Some(Drift::BelowMinFree {
-                    path: d.path.clone(),
-                    free_gb: free,
-                    min_gb: d.min_free_gb,
-                }),
-                Some(_) => None,
-            })
-            .collect()
     }
 
     /// The repository id an origin URL names: its last path segment without `.git`.

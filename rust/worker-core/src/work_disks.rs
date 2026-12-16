@@ -3,7 +3,7 @@ use crate::{
     disk_runtime::DiskSpace,
     host_profile::{
         drive_policy::{minimum_percent, DrivePolicy},
-        Selection, WORKTREE_POLICY,
+        Selection,
     },
 };
 use std::{
@@ -15,6 +15,7 @@ use std::{
 
 mod inventory;
 mod placement;
+use placement::runtime_disk;
 pub use placement::{
     below_high_water, checkout_tempdir, placement_disk_with_policy, repository_directory,
     repository_directory_with_probe,
@@ -26,6 +27,15 @@ pub use inventory::{outside_work_root, outside_work_roots};
 pub const WORKTREE_MOUNTS: &str = "PLANGRAPH_WORKTREE_MOUNTS";
 pub const WORKTREE_SELECTION: &str = "PLANGRAPH_WORKTREE_MOUNT_SELECTION";
 pub const MIN_FREE_BYTES: u64 = 5 << 30;
+
+/// Read the order preference used by pre-profile mount lists.
+pub(crate) fn ordered_rule(key: &str) -> Selection {
+    match env::var(key).as_deref() {
+        Ok("ordered") => Selection::Ordered,
+        Ok("pinned") => Selection::Pinned,
+        _ => Selection::MostFree,
+    }
+}
 
 pub fn select_with<'a>(
     mounts: &[&'a Path],
@@ -84,7 +94,7 @@ pub(crate) fn select_with_policy<'a>(
     index
         .and_then(|i| spaces[i].map(|space| (mounts[i], space)))
         .ok_or_else(|| {
-            if policy.is_some() {
+            if policy.is_some_and(DrivePolicy::profiled) {
                 return io::Error::other(format!(
                     "disk_low: no work mount satisfies generated {role} policy ({})",
                     failures.join("; ")
@@ -145,7 +155,7 @@ pub fn build_inventory_with(
             }),
             Err(reason) => skipped.push(Sample {
                 mount: PathBuf::from(mount.to_string_lossy().as_ref()),
-                reason: Some(reason.into()),
+                reason: Some(reason),
                 ..Sample::default()
             }),
         }
@@ -247,42 +257,23 @@ pub fn spawn_disk() -> io::Result<Option<(PathBuf, DiskSpace)>> {
     runtime_disk(true, mounted_space)
 }
 
-/// Apply the runtime profile and normalize Windows mount spelling.
-fn runtime_disk(
-    for_spawn: bool,
-    probe: impl Fn(&Path) -> io::Result<DiskSpace>,
-) -> io::Result<Option<(PathBuf, DiskSpace)>> {
-    let select = if for_spawn {
-        placement_disk_with_policy
-    } else {
-        worktree_disk_with_policy
-    };
-    let selected = select(
-        env::var_os(WORKTREE_MOUNTS).as_deref(),
-        env::var_os("PLANGRAPH_DISK_MIN_FREE_PERCENT").as_deref(),
-        env::var_os(WORKTREE_POLICY).as_deref(),
-        probe,
-    )?;
-    #[cfg(windows)]
-    let selected = selected
-        .map(|(root, space)| -> io::Result<_> {
-            let mount = root
-                .ancestors()
-                .nth(2)
-                .ok_or_else(|| io::Error::other("work drive path unavailable"))?;
-            Ok((windows::checked_root(mount)?, space))
-        })
-        .transpose()?;
-    Ok(selected)
-}
-
 /// Resolve a mount list and percentage from host configuration using the supplied disk probe.
 pub fn worktree_disk_with(
     configured: Option<&OsStr>,
     percent: Option<&OsStr>,
     sample: impl Fn(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
-    worktree_disk_with_policy(configured, percent, None, sample)
+    worktree_disk_with_rule(configured, percent, Selection::MostFree, sample)
+}
+
+/// Resolve worktree placement using the legacy floors and an explicit drive preference.
+pub fn worktree_disk_with_rule(
+    configured: Option<&OsStr>,
+    percent: Option<&OsStr>,
+    rule: Selection,
+    sample: impl Fn(&Path) -> io::Result<DiskSpace>,
+) -> io::Result<Option<(PathBuf, DiskSpace)>> {
+    resolve_worktree(configured, percent, None, rule, sample)
 }
 
 /// Apply generated per-drive floors and selection to the live mount probe.
@@ -290,6 +281,17 @@ pub fn worktree_disk_with_policy(
     configured: Option<&OsStr>,
     percent: Option<&OsStr>,
     policy: Option<&OsStr>,
+    sample: impl Fn(&Path) -> io::Result<DiskSpace>,
+) -> io::Result<Option<(PathBuf, DiskSpace)>> {
+    resolve_worktree(configured, percent, policy, Selection::MostFree, sample)
+}
+
+/// Resolve a generated drive policy or an older mount list through the same selector.
+fn resolve_worktree(
+    configured: Option<&OsStr>,
+    percent: Option<&OsStr>,
+    policy: Option<&OsStr>,
+    rule: Selection,
     sample: impl Fn(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
     let Some(mounts) = configured_list(configured) else {
@@ -304,13 +306,10 @@ pub fn worktree_disk_with_policy(
     let policy = policy
         .map(|value| DrivePolicy::parse(value, mounts.len()))
         .transpose()?;
-    let (mount, space) = select_with_policy(
-        &candidates,
-        minimum_percent(percent, policy.is_some())?,
-        policy.as_ref(),
-        "worktree",
-        sample,
-    )?;
+    let percent = minimum_percent(percent, policy.is_some())?;
+    let policy = policy.or_else(|| DrivePolicy::legacy(rule));
+    let (mount, space) =
+        select_with_policy(&candidates, percent, policy.as_ref(), "worktree", sample)?;
     Ok(Some((worktree_root(mount), space)))
 }
 

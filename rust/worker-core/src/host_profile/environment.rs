@@ -1,6 +1,7 @@
 //! Generate the ordered mount lists and paths consumed by host units.
 use super::{
-    home_form, windows_drive_letter, Drive, DriveRole, HostProfile, BUILD_POLICY, WORKTREE_POLICY,
+    home_form, windows_drive_letter, Drive, DriveRole, HostProfile, Selection, BUILD_POLICY,
+    WORKTREE_POLICY,
 };
 use std::collections::BTreeMap;
 
@@ -26,15 +27,17 @@ impl HostProfile {
             .drives
             .iter()
             .any(|drive| windows_drive_letter(&drive.path).is_some());
-        for (key, policy_key, role) in [
+        for (key, policy_key, selection_key, role) in [
             (
                 crate::cargo_build_target::BUILD_MOUNTS,
                 BUILD_POLICY,
+                crate::cargo_build_target::BUILD_SELECTION,
                 DriveRole::Build,
             ),
             (
                 crate::work_disks::WORKTREE_MOUNTS,
                 WORKTREE_POLICY,
+                crate::work_disks::WORKTREE_SELECTION,
                 DriveRole::Worktree,
             ),
         ] {
@@ -48,13 +51,17 @@ impl HostProfile {
                     })
                     .collect::<Vec<_>>()
                     .join(if native { ";" } else { ":" });
-                let mut policy = self.rule(role).name().to_owned();
+                let selection = self.rule(role);
+                let mut policy = selection.name().to_owned();
                 for drive in drives {
                     policy.push(':');
                     policy.push_str(&drive.min_free_gb.to_string());
                 }
                 env.insert(key.into(), mounts);
                 env.insert(policy_key.into(), policy);
+                if matches!(selection, Selection::Ordered | Selection::Pinned) {
+                    env.insert(selection_key.into(), selection.name().into());
+                }
             }
         }
         let root = |role, tail: &str| {
@@ -79,6 +86,9 @@ impl HostProfile {
         }
         if let Some(slots) = self.pool_slots {
             env.insert("PLANGRAPH_POOL_SLOTS".into(), slots.to_string());
+        }
+        if let Some(places) = self.writer_limit() {
+            env.insert("PLANGRAPH_WRITER_PLACES".into(), places.to_string());
         }
         if let Some(python) = &self.python_env {
             env.insert(
@@ -115,10 +125,18 @@ impl HostProfile {
         cursor: u64,
         free_gb: &dyn Fn(&Drive) -> Option<u64>,
     ) -> String {
-        self.env(home, cursor, free_gb)
-            .iter()
+        Self::render_env(&self.env(home, cursor, free_gb))
+    }
+
+    /// Render values for both systemd environment files and the shell-loaded host environment.
+    pub fn render_env(env: &BTreeMap<String, String>) -> String {
+        env.iter()
             .map(|(key, value)| {
-                let quoted = value.replace('\\', "\\\\").replace('"', "\\\"");
+                let quoted = value
+                    .replace('\\', "\\\\")
+                    .replace('"', "\\\"")
+                    .replace('$', "\\$")
+                    .replace('`', "\\`");
                 format!("{key}=\"{quoted}\"\n")
             })
             .collect()

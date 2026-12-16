@@ -85,7 +85,7 @@ fn edits<'a>(stats: &'a str, commit: &str) -> Result<Vec<Edit<'a>>, String> {
     Ok(edits)
 }
 
-/// Match one direct call with a literal executable and subcommand.
+/// Parse the single handoff and its optional input and output transport.
 fn rust_call(line: &str, capability: &str) -> bool {
     let line = line.trim();
     if line.contains(['\r', '\n'])
@@ -102,9 +102,14 @@ fn rust_call(line: &str, capability: &str) -> bool {
     {
         return false;
     }
-    parser
-        .parse(line, None)
-        .is_some_and(|tree| port_invocation::validate(tree.root_node(), line, capability).is_some())
+    let source = if line.ends_with(':') {
+        format!("{line} pass")
+    } else {
+        line.to_owned()
+    };
+    parser.parse(&source, None).is_some_and(|tree| {
+        port_invocation::validate(tree.root_node(), &source, line, capability).is_some()
+    })
 }
 
 /// Verify a port removes Python and contributes exactly one Rust invocation.

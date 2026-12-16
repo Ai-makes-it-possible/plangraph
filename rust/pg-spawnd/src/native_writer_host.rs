@@ -415,7 +415,13 @@ impl Host {
     fn free(&self) -> Result<DiskSample, String> {
         let pin = self.cargo_build()?;
         let checkout = self.worktree_free()?;
-        let build = Self::disk_sample(pin.mount.as_ref().unwrap_or(&pin.primary))?;
+        let build_path = self
+            .cargo_slot
+            .get()
+            .map(|slot| slot.target.path.as_path())
+            .or(pin.mount.as_deref())
+            .unwrap_or(&pin.primary);
+        let build = Self::disk_sample(build_path)?;
         Ok(if checkout.bytes <= build.bytes {
             checkout
         } else {

@@ -247,6 +247,11 @@ fn generated_environment_carries_drive_policy_for_runtime_placement() {
         env.get("PLANGRAPH_BUILD_DRIVE_POLICY").map(String::as_str),
         Some("ordered:50:50")
     );
+    assert_eq!(
+        env.get(crate::cargo_build_target::BUILD_SELECTION)
+            .map(String::as_str),
+        Some("ordered")
+    );
 }
 
 #[test]
@@ -387,4 +392,27 @@ fn round_two_environment_file_preserves_backslashes_and_quotes() {
     assert!(profile.env_file(home, 0, &|_| None).contains(
         r#"PREFLIGHT_PYTHON="/fixture/trailing\\backslash\"name/code/plangraph/.venv/bin/python""#
     ));
+}
+
+/// A WSL disk's backing file and logon task are profile data, included in missing-mount findings.
+#[test]
+fn wsl_drive_reports_the_logon_task_when_the_mount_is_missing() {
+    let profile = HostProfile::parse(
+        r#"
+host = "example-host"
+[[drives]]
+path = "/mnt/wsl/work-a"
+roles = ["build", "worktree"]
+order = 1
+[drives.wsl]
+vhdx = 'Q:\wsl\work-a.vhdx'
+task = "example-work-disk"
+"#,
+    )
+    .unwrap();
+    let findings = profile.drift(&|_| None);
+    assert_eq!(findings.len(), 1);
+    let finding = findings[0].to_string();
+    assert!(finding.contains("/mnt/wsl/work-a"), "{finding}");
+    assert!(finding.contains("example-work-disk"), "{finding}");
 }

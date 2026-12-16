@@ -147,7 +147,8 @@ caller-supplied snapshots and had no production entry point.
 `plangraph go-statement [--json]` reads one UTF-8 decision cell from standard input and writes
 the selected GO statement as a JSON string, or `null` when the cell has no single GO ruling.
 The keeper, train collector and landing verifier use the same parser for timestamp prefixes
-and numbered rulings.
+and numbered rulings. The Keeper reads no GO from a decision cell when its configured parser
+fails or returns a malformed response. See the [Keeper parser configuration](KEEPER.md).
 
 For schema-raising batches, `merge_batch land --go-row FILE` uses `plangraph go-statement` to
 read the GO for the exact PR and head. The Rust batch landing fixture puts the Cargo-built CLI

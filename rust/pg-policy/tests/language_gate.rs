@@ -367,6 +367,14 @@ fn python_port_accepts_runtime_arguments_in_a_single_call() {
             false,
         ),
         (
+            r#"return json.loads(subprocess.run(["plangraph", "example"], input=payload, input=other).stdout)"#,
+            false,
+        ),
+        (
+            r#"return json.loads(subprocess.run(["plangraph", "example"], input=payload).stdout + subprocess.run(["plangraph", "example"]).stdout)"#,
+            false,
+        ),
+        (
             "subprocess.run([\"plangraph\", \"example\"], check=True)\n# another addition",
             false,
         ),

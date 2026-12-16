@@ -27,10 +27,8 @@ fn profile_rollout_reads_the_restarted_process_environment() {
         .env_clear()
         .env("PLANGRAPH_BUILD_MOUNTS", &mount)
         .env("PLANGRAPH_WORKTREE_MOUNTS", &mount)
-        .env(
-            "PLANGRAPH_CARGO_TARGET_DIR",
-            mount.join("plangraph/cargo-target"),
-        )
+        .env("PLANGRAPH_BUILD_DRIVE_POLICY", "most-free:5")
+        .env("PLANGRAPH_WORKTREE_DRIVE_POLICY", "most-free:5")
         .env("PLANGRAPH_WRITER_PLACES", "4")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
@@ -70,6 +68,7 @@ fn profile_rollout_reads_the_restarted_process_environment() {
     for key in ["PLANGRAPH_BUILD_MOUNTS", "PLANGRAPH_WORKTREE_MOUNTS"] {
         assert!(env.contains(&format!("{key}=\"{}\"\n", mount.display())));
     }
+    assert!(!env.contains("PLANGRAPH_CARGO_TARGET_DIR="));
     for name in ["pg-spawnd-serve", "pg-feeder", "pg-disk-hygiene"] {
         let drop_in = home.join(format!(
             ".config/systemd/user/{name}.service.d/90-plangraph-host-profile.conf"

@@ -1,10 +1,11 @@
 //! Cargo placement for a build run.
+pub use crate::cargo_target_links::native_directory;
 use crate::{
     cargo_cache,
     disk_runtime::DiskSpace,
     host_profile::{
         drive_policy::{minimum_percent, DrivePolicy},
-        BUILD_POLICY,
+        Selection, BUILD_POLICY,
     },
     work_disks as disks,
 };
@@ -175,7 +176,19 @@ pub fn resolve_with(
     legacy: impl FnOnce() -> io::Result<PathBuf>,
     probe: &impl MountProbe,
 ) -> io::Result<Placement> {
-    resolve_with_policy(list, percent, None, pin, legacy, probe)
+    resolve_with_rule(list, percent, pin, Selection::MostFree, legacy, probe)
+}
+
+/// Admit a build from a legacy mount list with an explicit drive preference.
+pub fn resolve_with_rule(
+    list: Option<&OsStr>,
+    percent: Option<&OsStr>,
+    pin: Option<&Placement>,
+    rule: Selection,
+    legacy: impl FnOnce() -> io::Result<PathBuf>,
+    probe: &impl MountProbe,
+) -> io::Result<Placement> {
+    resolve_with_policy(list, percent, None, pin, rule, legacy, probe)
 }
 
 /// Admit a build against a generated drive policy or the legacy mount rule.
@@ -184,6 +197,7 @@ fn resolve_with_policy(
     percent: Option<&OsStr>,
     policy: Option<&OsStr>,
     pin: Option<&Placement>,
+    rule: Selection,
     legacy: impl FnOnce() -> io::Result<PathBuf>,
     probe: &impl MountProbe,
 ) -> io::Result<Placement> {
@@ -217,9 +231,12 @@ fn resolve_with_policy(
         return Ok(pin.clone());
     }
     let Some(paths) = paths else {
-        return legacy().map(Placement::legacy);
+        let primary = legacy()?;
+        validate_legacy_links(&primary, probe)?;
+        return Ok(Placement::legacy(primary));
     };
     let percent = minimum_percent(percent, policy.is_some())?;
+    let policy = policy.or_else(|| DrivePolicy::legacy(rule));
     let points = probe.mount_points();
     let paths: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
     let mut samples = Vec::new();

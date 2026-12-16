@@ -21,6 +21,12 @@ pub fn load_for_host(
     HostProfile::load(&path).map(Some)
 }
 
+/// Sample configured drives using the same mount checks as host readiness.
+pub(crate) fn free_gb(home: &Path) -> impl Fn(&Drive) -> Option<u64> + '_ {
+    move |drive| drive.local_free_gb(home)
+}
+
+/// Print, validate, or compare a host's profile using the local drive probe.
 pub fn run(home: &Path, cfg: &SiteConfig, args: &[String]) -> Result<i32, String> {
     let [action, target, rest @ ..] = args else {
         return Err(USAGE.into());
@@ -31,7 +37,7 @@ pub fn run(home: &Path, cfg: &SiteConfig, args: &[String]) -> Result<i32, String
         HostProfile::path_in(&expand(home, &cfg.paths.checkout), target)
     };
     let profile = HostProfile::load(&path)?;
-    let free = |drive: &Drive| drive.local_free_gb(home);
+    let free = free_gb(home);
     match (action.as_str(), rest) {
         ("check", []) => {
             println!("OK host={} drives={}", profile.host, profile.drives.len());

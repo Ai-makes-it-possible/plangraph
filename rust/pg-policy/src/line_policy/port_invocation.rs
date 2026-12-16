@@ -1,52 +1,152 @@
 //! Parse the single Python handoff permitted for a declared Rust port.
+use regex::Regex;
+use std::{collections::HashSet, sync::LazyLock};
 use tree_sitter::Node;
 
-/// Validate the call shape before inspecting the values forwarded in its argv list.
-pub(super) fn validate(root: Node<'_>, line: &str, capability: &str) -> Option<()> {
-    let text = |node: Node<'_>| &line[node.byte_range()];
+const IDENTIFIER: &str = r"[A-Za-z_][A-Za-z_0-9]*";
+const STRING: &str = r#"(?:"[^"\\]*"|'[^'\\]*')"#;
+
+static READ: LazyLock<Regex> = LazyLock::new(|| {
+    let get = format!(r"\.get\({STRING}\)");
+    let object = format!(r"{IDENTIFIER}(?:\.{IDENTIFIER}|{get}|\.get\({IDENTIFIER}{get}\))*");
+    let attribute = format!(r"getattr\({object},\s*{STRING},\s*{STRING}\)");
+    let marker = format!(r"str\({IDENTIFIER}\._path\({IDENTIFIER}\)\.with_name\({STRING}\)\)");
+    regex(&format!(
+        r"^(?:{object}(?:\s+or\s+{STRING})?|{attribute}|{marker}|os\.fspath\({IDENTIFIER}\))$"
+    ))
+});
+
+static INPUT: LazyLock<Regex> = LazyLock::new(|| {
+    regex(&format!(
+        r"^(?:{IDENTIFIER}|json\.dumps\({IDENTIFIER},\s*default=str\))$"
+    ))
+});
+static ENCODING: LazyLock<Regex> = LazyLock::new(|| regex(&format!("^{STRING}$")));
+
+static ENVELOPE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(&format!(
+        r"^(?:(?:return\s+)?PORT|return\s+json\.loads\(PORT\.stdout\)|{IDENTIFIER}\[{STRING}\]\s*=\s*PORT\.stdout\.strip\(\)|if {IDENTIFIER} := {IDENTIFIER} or \(json\.loads\(PORT\.stdout\) if {IDENTIFIER} else None\):)$"
+    ))
+});
+static ASYNC_ENVELOPE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(&format!(
+        r"^if not {IDENTIFIER}\.get\({STRING}\) or getattr\(\(await asyncio\.gather\(PORT, return_exceptions=True\)\)\[0\], 'returncode', 1\) != 0: {IDENTIFIER}\.cancel\(\)$"
+    ))
+});
+
+/// Compile the fixed grammar for the small set of value reads and transport wrappers.
+fn regex(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("valid Python bridge grammar")
+}
+
+/// Match a sole invocation, then check the transport around it.
+pub(super) fn validate(root: Node<'_>, source: &str, line: &str, capability: &str) -> Option<()> {
+    if root.has_error() || root.named_child_count() != 1 {
+        return None;
+    }
+    let text = |node: Node<'_>| &source[node.byte_range()];
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if let Some(kind) = (node.kind() == "call")
+            .then(|| invocation(node, &text, capability))
+            .flatten()
+        {
+            let envelope = format!(
+                "{}PORT{}",
+                line.get(..node.start_byte())?,
+                line.get(node.end_byte()..)?
+            );
+            return match kind {
+                Bridge::Direct => ENVELOPE.is_match(&envelope),
+                Bridge::Checked => envelope == "return json.loads(PORT.stdout)",
+                Bridge::Async => ASYNC_ENVELOPE.is_match(&envelope),
+            }
+            .then_some(());
+        }
+        pending.extend(node.named_children(&mut node.walk()));
+    }
+    None
+}
+
+enum Bridge {
+    Direct,
+    Checked,
+    Async,
+}
+
+/// Validate the bridge executable, literal subcommand, forwarded values, and process options.
+fn invocation<'a>(
+    call: Node<'_>,
+    text: &impl Fn(Node<'_>) -> &'a str,
+    capability: &str,
+) -> Option<Bridge> {
+    let function = text(call.child_by_field_name("function")?);
+    let arguments = call.child_by_field_name("arguments")?;
+    let mut cursor = arguments.walk();
+    let mut parts = arguments.named_children(&mut cursor);
+    let kind = match function {
+        "subprocess.run" | "__import__('subprocess').run" | "__import__(\"subprocess\").run" => {
+            Bridge::Direct
+        }
+        "run" => Bridge::Checked,
+        "asyncio.to_thread" => {
+            if !matches!(
+                text(parts.next()?),
+                "subprocess.run"
+                    | "__import__('subprocess').run"
+                    | "__import__(\"subprocess\").run"
+            ) {
+                return None;
+            }
+            Bridge::Async
+        }
+        _ => return None,
+    };
+    let argv = parts.next()?;
+    let exe = argv.named_child(0)?;
+    let verb = argv.named_child(1)?;
     let literal = |node: Node<'_>, value: &str| {
         node.kind() == "string"
             && (text(node) == format!("\"{value}\"") || text(node) == format!("'{value}'"))
     };
-    let statement = root.named_child(0)?;
-    if root.has_error()
-        || root.named_child_count() != 1
-        || statement.end_byte() != line.len()
-        || !matches!(
-            statement.kind(),
-            "expression_statement" | "return_statement"
-        )
+    let executable = match kind {
+        Bridge::Checked => text(exe) == "plangraph_command()",
+        _ => literal(exe, "plangraph"),
+    };
+    if argv.kind() != "list" || !executable || !literal(verb, capability) {
+        return None;
+    }
+    let mut cursor = argv.walk();
+    if !argv
+        .named_children(&mut cursor)
+        .skip(2)
+        .all(|value| port_value(value) || READ.is_match(text(value)))
     {
         return None;
     }
-    let call = statement.named_child(0)?;
-    if statement.named_child_count() != 1
-        || call.kind() != "call"
-        || text(call.child_by_field_name("function")?) != "subprocess.run"
-    {
-        return None;
-    }
-    let args = call.child_by_field_name("arguments")?;
-    let argv = args.named_child(0)?;
-    if argv.kind() != "list"
-        || !literal(argv.named_child(0)?, "plangraph")
-        || !literal(argv.named_child(1)?, capability)
-    {
-        return None;
-    }
-    if args.named_child_count() != 1 {
-        let check = args.named_child(1)?;
-        if args.named_child_count() != 2
-            || check.kind() != "keyword_argument"
-            || text(check.child_by_field_name("name")?) != "check"
-            || text(check.child_by_field_name("value")?) != "True"
+    let mut seen = HashSet::new();
+    for kwarg in parts {
+        let name = text(kwarg.child_by_field_name("name")?);
+        let value = kwarg.child_by_field_name("value")?;
+        if kwarg.kind() != "keyword_argument"
+            || !seen.insert(name)
+            || !transport_option(name, text(value))
         {
             return None;
         }
     }
-    let mut cursor = argv.walk();
-    let valid = argv.named_children(&mut cursor).skip(2).all(port_value);
-    valid.then_some(())
+    Some(kind)
+}
+
+/// Accept the input and output options used by the bridge and refuse process-control options.
+fn transport_option(name: &str, text: &str) -> bool {
+    match name {
+        "input" => INPUT.is_match(text),
+        "encoding" => ENCODING.is_match(text),
+        "check" | "capture_output" | "text" => text == "True",
+        "timeout" => text.bytes().all(|byte| byte.is_ascii_digit()),
+        _ => false,
+    }
 }
 
 /// Accept reads, literals and argument expansion while forbidding nested calls and assignments.

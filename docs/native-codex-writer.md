@@ -63,9 +63,10 @@ turn stop floor is 2 GiB. A turn that has already exited proceeds to result
 collection.
 
 For a relocated Cargo pool or run target, the writer validates the symlink
-destination before acquisition. The lease, build environment and live
-disk sample use the resolved run target. Removal still requires the target
-to be inside its pool boundary.
+destination before acquisition. Before a lease is available, the build sample
+uses the pinned mount or the legacy primary target. Once leased, the live
+disk sample and build environment use the resolved run target. Removal still
+requires the target to be inside its pool boundary.
 
 The Rust worker fetches the pushed base into a per-run ref, refuses ancestry
 behind fetched origin/main, and creates a detached worktree in the
