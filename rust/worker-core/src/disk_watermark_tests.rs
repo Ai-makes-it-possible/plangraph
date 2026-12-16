@@ -33,7 +33,7 @@ fn alpha_regression_partial_disk_pass_keeps_the_complete_growth_sample() {
         device: Some(a.metadata().unwrap().dev()),
         bytes: Some(0),
         bytes_is_lower_bound: false,
-        reason: "fixture".into(),
+        reason: "fixture",
     };
     record_sampled(
         &state,
