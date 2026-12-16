@@ -320,6 +320,8 @@ From a clean candidate checkout, capture the affected command with
 Use the original Cargo test arguments or the repository's `ci-temporal` wrapper.
 Capture preserves the suite's exit status and writes its streams and receipt to a
 fresh directory.
+The receipt keeps a unit or integration failure's identity when Cargo runs a
+doctest phase afterward.
 
 Run `plangraph baseline replay-test --receipt CAPTURE/receipt.json --out REPLAY`
 from the same repository and build placement. The comparison records the two
