@@ -23,6 +23,9 @@ use std::{
 };
 
 const HEDGE_SECONDS: u64 = 25 * 60;
+/// Consecutive launch failures after which a group stops dispatching: a broken launch path fails every
+/// part the same way, and retrying each part of a large manifest floods the host with launch processes.
+const LAUNCH_FAILURE_LIMIT: usize = 3;
 #[path = "review_part_attempt.rs"]
 mod attempt;
 use attempt::{inspect, needs_attempt};
@@ -136,6 +139,7 @@ pub(crate) fn run(
     let mut held = Vec::new();
     let mut admitted = 0;
     let mut first_pass = true;
+    let mut launch_failures = 0;
     let mut records;
     loop {
         records = Vec::with_capacity(total);
@@ -244,11 +248,21 @@ pub(crate) fn run(
                 eprintln!("review part {} attempt {id}: {message}", index + 1);
                 let attempt = saved.attempts[index].last_mut().expect("attempt was saved");
                 attempt.failure = Some(message);
-                attempt.parameter_refused = error.code == rmcp::model::ErrorCode::INVALID_PARAMS;
+                let refused = error.code == rmcp::model::ErrorCode::INVALID_PARAMS;
+                attempt.parameter_refused = refused;
                 saved.save(&path)?;
+                if !refused {
+                    launch_failures += 1;
+                }
+                if launch_failures >= LAUNCH_FAILURE_LIMIT {
+                    break;
+                }
+            } else {
+                launch_failures = 0;
             }
         }
-        if dry || complete || Instant::now() >= deadline {
+        if dry || complete || launch_failures >= LAUNCH_FAILURE_LIMIT || Instant::now() >= deadline
+        {
             break;
         }
         first_pass = false;
