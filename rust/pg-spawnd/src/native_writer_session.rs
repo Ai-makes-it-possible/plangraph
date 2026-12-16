@@ -38,15 +38,16 @@ fn follow_up_payload(
 
 /// Run a turn under the live host disk stop floor.
 pub(super) fn execute(host: &Host, session: Option<&str>, prompt: &str) -> Result<String, String> {
-    execute_with_disk_guard(host, session, prompt, || host.free()?.require(2))
+    execute_with_disk_guard(host, session, prompt, || host.free()?.require(2), preflight)
 }
 
-/// Supervise a turn using the supplied disk guard while the child is still running.
+/// Preflight a turn before launching it and check the disk floor while the child runs.
 pub(super) fn execute_with_disk_guard(
     host: &Host,
     session: Option<&str>,
     prompt: &str,
     disk_guard: impl Fn() -> Result<(), String>,
+    probe: impl FnOnce(&Host, &Path, &Command) -> Result<(), String>,
 ) -> Result<String, String> {
     let _guard = crate::writer_control::mutation_guard(&host.record_path)?;
     // The caller PATH recorded at admission selects Codex for every launch and resume.
@@ -64,12 +65,7 @@ pub(super) fn execute_with_disk_guard(
     let log_start = log.metadata().map_err(|e| e.to_string())?.len();
     let mut command = host.writer_command(&codex, session, directory)?;
     let pin = host.cargo_build()?;
-    if session.is_none()
-        && super::commands::read_record(&host.record_path)
-            .is_ok_and(|record| record["resolved_tools"]["codex"].is_string())
-    {
-        preflight(host, &codex, &command)?;
-    }
+    probe(host, &codex, &command)?;
     command
         .stdout(log.try_clone().map_err(|e| e.to_string())?)
         .stderr(log);
@@ -230,6 +226,44 @@ fn preflight(host: &Host, codex: &Path, writer: &Command) -> Result<(), String> 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_fix_writer_preflight_also_fences_legacy_and_resumed_turns() {
+        for session in [None, Some("fixture")] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut host, _, _) = fixture_host(&dir);
+            let run = host.record_path.parent().unwrap();
+            fs::create_dir(run).unwrap();
+            fs::write(
+                &host.record_path,
+                json!({"cargo_build": pg_worker_core::cargo_build_target::Placement::legacy(dir.path().join("target"))})
+                    .to_string(),
+            ).unwrap();
+            pg_worker_core::executable_test_support::write_private_executable(
+                &dir.path().join("codex"),
+                "#!/bin/sh\necho launched\nexit 17\n",
+            );
+            host.tool_path = std::env::join_paths(
+                std::iter::once(dir.path().to_path_buf())
+                    .chain(std::env::split_paths(&host.tool_path)),
+            )
+            .unwrap()
+            .into_string()
+            .unwrap();
+            let error = execute_with_disk_guard(
+                &host,
+                session,
+                "fixture",
+                || Ok(()),
+                |_, _, _| Err("preflight_approval: fixture".into()),
+            )
+            .unwrap_err();
+            assert_eq!(error, "preflight_approval: fixture");
+            assert!(!fs::read_to_string(run.join("native.log"))
+                .unwrap()
+                .contains("launched"));
+        }
+    }
     use crate::native_writer_host::sandbox_tests::fixture_host;
     use serde_json::json;
 
@@ -285,7 +319,13 @@ mod tests {
             .unwrap()
             .into_string()
             .unwrap();
-            let result = execute(&host, None, "fixture");
+            let result = execute_with_disk_guard(
+                &host,
+                None,
+                "fixture",
+                || host.free()?.require(2),
+                |_, _, _| Ok(()),
+            );
             if blocked {
                 let error = result.unwrap_err();
                 assert_eq!(error.lines().count(), 1, "{error}");

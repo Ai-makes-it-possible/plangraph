@@ -24,7 +24,7 @@ PATH, including tools launched by gate scripts.
 
 ## Host preflight
 
-Before a new Codex session, the target checks the client version and the
+Before every Codex turn, including a resume, the target checks the client version and the
 unattended approval policy, then checks that a shell can run and Git can read
 the worktree HEAD inside the writer sandbox. Each probe has a 30-second bound.
 The native supervisor checks the selected client's Codex home for interactive

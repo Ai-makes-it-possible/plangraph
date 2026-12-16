@@ -111,16 +111,22 @@ fn host_reaps_a_writer_when_disk_crosses_the_stop_floor() {
     .into_string()
     .unwrap();
 
-    let refusal = session::execute_with_disk_guard(&host, None, "brief", || {
-        if !host.cwd.join("writer.pid").is_file() {
-            return Ok(());
-        }
-        DiskSample {
-            path: host.cwd.clone(),
-            bytes: 0,
-        }
-        .require(2)
-    })
+    let refusal = session::execute_with_disk_guard(
+        &host,
+        None,
+        "brief",
+        || {
+            if !host.cwd.join("writer.pid").is_file() {
+                return Ok(());
+            }
+            DiskSample {
+                path: host.cwd.clone(),
+                bytes: 0,
+            }
+            .require(2)
+        },
+        |_, _, _| Ok(()),
+    )
     .unwrap_err();
     assert_eq!(
         refusal,
