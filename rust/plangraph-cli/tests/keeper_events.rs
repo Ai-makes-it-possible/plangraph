@@ -4,6 +4,9 @@ use std::process::Command;
 use std::time::Duration;
 
 #[cfg(unix)]
+#[path = "keeper_events/close_local.rs"]
+mod close_local;
+#[cfg(unix)]
 #[path = "keeper_events/contract.rs"]
 mod contract;
 #[cfg(unix)]

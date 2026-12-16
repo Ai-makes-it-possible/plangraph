@@ -242,3 +242,4 @@ rust/plangraph-cli/tests/keeper_storage_schema/locking.rs -> docs/keeper-postgre
 rust/pg-spawnd/tests/review_route_policy.rs -> docs/spawner-leg-state.md
 rust/pg-spawnd/tests/check_role_routing.rs -> docs/operations/spawner-check-role.md
 rust/pg-spawnd/tests/slowest_snapshot.rs -> docs/TESTING.md
+rust/plangraph-cli/tests/keeper_events/close_local.rs -> docs/KEEPER.md

@@ -901,3 +901,5 @@ part head. A response that reaches its receipt limit reports incomplete coverage
 `schema_pg.registry_version` parses `MIGRATIONS` via AST (rejecting mutable lists and rebinds including `match` captures), and `pg go-row check` refuses a schema-raising train without `; MIGRATION <version>`.
 
 The PostgreSQL event contract test recalculates the chain from an independent database export, checks the claim actor and payload, and runs admin verification before and after payload tampering.
+
+The local merged-close contract permits the Cargo-built GO parser and fences off other subprocesses and socket connections when evidence is supplied by local adapters.
