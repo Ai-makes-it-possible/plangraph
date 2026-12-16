@@ -36,21 +36,27 @@ impl Stage {
     }
 }
 
-/// Find a GO for this project and PR whose recorded head resolves to the landed head.
+/// Prefer a literal GO for this project and PR, with mapped rows available for rehearsal.
 pub(super) fn find_row(log: &str, pr: u64, landed: &Landed) -> Option<(u64, String)> {
-    log.lines().find_map(|line| {
-        let mut cells = line.strip_prefix("| D-")?.split('|').map(str::trim);
-        let id = cells.next()?.parse().ok()?;
-        let scope = cells.next()?;
-        if scope != landed.project && scope != landed.slug {
-            return None;
-        }
-        let cell = cells.next()?;
-        let (recorded_pr, recorded_head) =
-            go_statement::binding(go_statement::statement(cell)?, &landed.slug)?;
-        (recorded_pr == pr && landed.aliases.same(&recorded_head, &landed.head))
-            .then(|| (id, cell.to_owned()))
-    })
+    log.lines()
+        .filter_map(|line| {
+            let mut cells = line.strip_prefix("| D-")?.split('|').map(str::trim);
+            let id = cells.next()?.parse().ok()?;
+            let scope = cells.next()?;
+            if scope != landed.project && scope != landed.slug {
+                return None;
+            }
+            let cell = cells.next()?;
+            let (recorded_pr, recorded_head) =
+                go_statement::binding(go_statement::statement(cell)?, &landed.slug)?;
+            (recorded_pr == pr && landed.aliases.same(&recorded_head, &landed.head)).then_some((
+                id,
+                cell,
+                recorded_head != landed.head,
+            ))
+        })
+        .min_by_key(|&(_, _, mapped)| mapped)
+        .map(|(id, cell, _)| (id, cell.to_owned()))
 }
 
 /// The newest `land/d<n>-go-<pr>` branch on the data repository's origin and its commit, with the

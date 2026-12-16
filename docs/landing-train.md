@@ -179,6 +179,9 @@ The row carries the repository, PR, effective base, head, tree, manifest
 digest, CI run and attempt. The verifier refuses a computed row when any of
 those bindings changes.
 
+Keeper caches a failed GO document parse for best-effort reads of that version. Fresh
+enforcement still requires a valid parse.
+
 Run `plangraph land-train go-collect` with the proof arguments from `land-train verify` and
 `--pr N --ci-run ID --attempt N --data-repo DIR --evidence-out FILE`. The repository comes from the
 train checkout's origin. The data checkout supplies the decisions log at its forge's current main
@@ -307,8 +310,11 @@ For a rewritten project, set `PG_SCHEMA` and `PG_DSN` in the environment of
 `land-train finish`, `land-train go-collect`, and `land-train keeper-schema --slug OWNER/NAME`.
 The commands read the project's
 [imported commit map](KEEPER.md#audit-a-git-history-rewrite) to match recorded
-GO heads. Finish and keeper-schema also resolve the local Git range.
-Finish queries hosted CI using the head reported by the forge.
+GO heads for rehearsal. The collector keeps the literal head in the evidence,
+and live approval requires that head to match the candidate exactly. Finish
+and keeper-schema also resolve the local Git range. Finish queries hosted CI
+using the head reported by the forge. `finish --apply` requires a literal GO
+head that matches the forge and local history before it writes closure evidence.
 Keep production history intact until the Keeper server's evidence and closure verifiers
 also resolve the project map. See [Keeper rewrite readiness](keeper-postgres.md#rehearse-a-history-rewrite).
 

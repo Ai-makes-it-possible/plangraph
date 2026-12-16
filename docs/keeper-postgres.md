@@ -30,9 +30,11 @@ Evidence rows keep their original references.
 `plangraph keeper commit-remap resolve --schema keeper --project demo SHA`
 reads back an alias. Use `after-main --schema keeper --project demo --repo DIR SHA MAIN_SHA`
 in place of `resolve` to verify ancestry against a pinned main commit.
-Train GO collection, finish, and the Keeper schema reader already use the project
-aliases when configured with `PG_DSN` and `PG_SCHEMA`. Keep production history intact
-until the Keeper server's evidence and closure verifiers also resolve those aliases.
+Train GO collection, finish, and the Keeper schema reader can use the map for
+historical lookups when configured with `PG_DSN` and `PG_SCHEMA`. Live GO
+validation and `finish --apply` require a literal head that Keeper can verify.
+Keep production history intact until the Keeper server's evidence and closure
+verifiers also resolve those aliases.
 
 ## Seam
 

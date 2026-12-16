@@ -311,29 +311,7 @@ pub fn finish(f: &Finish, host: &mut dyn Host) -> Result<Vec<String>, String> {
             (decision, cell, stage)
         }
     };
-    let repo = f.repo.to_string_lossy();
-    let check = host.run(keeper(
-        &f.keeper_router,
-        &[
-            "go-row",
-            "check",
-            "--repo",
-            &repo,
-            "--head",
-            &landed.repo_head,
-            "--exclude",
-            &landed.previous_main,
-            "--row",
-            &cell,
-        ],
-    ));
-    let answer = check.unwrap_or_else(|refusal| refusal);
-    if answer.trim() != "accept" {
-        return Err(format!(
-            "go-row check refused D-{decision}: {}",
-            answer.trim()
-        ));
-    }
+    let blocked = close::check_go(f, host, &landed, decision, &cell)?;
     let mut lines = vec![format!(
         "{} D-{decision} GO #{} keys={} ({})",
         if f.apply { "APPLY" } else { "DRY-RUN" },
@@ -352,6 +330,10 @@ pub fn finish(f: &Finish, host: &mut dyn Host) -> Result<Vec<String>, String> {
     }
     lines.push("go-row check: accept".into());
     if !f.apply {
+        if let Some(reason) = blocked {
+            lines.push(format!("apply blocked: {reason}"));
+            return Ok(lines);
+        }
         if !matches!(stage, Stage::Merged) {
             lines.push(format!(
                 "would merge the row through a {} PR once {} is green",

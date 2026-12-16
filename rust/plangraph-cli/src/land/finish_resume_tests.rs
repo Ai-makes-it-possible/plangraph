@@ -23,7 +23,7 @@ fn go_rows(fx: &Fixture) -> usize {
     .count()
 }
 
-/// A resumed finish reuses a historical GO and passes canonical revisions to Git readers.
+/// A rehearsal reads rewritten history, while live closure requires a literal Keeper GO.
 #[cfg(unix)]
 #[test]
 fn finish_resumes_a_go_row_after_the_project_history_was_rewritten() {
@@ -50,6 +50,39 @@ fn finish_resumes_a_go_row_after_the_project_history_was_rewritten() {
     );
     assert!(host.called(&["go-row", "check", "--exclude", &base, "--head", HEAD]));
     assert!(!host.called(&["--exclude", &old_base]));
+    assert!(
+        text.contains("apply blocked: Keeper closure requires a literal GO head"),
+        "{text}"
+    );
+
+    f.apply = true;
+    host.calls.clear();
+    let error = finish(&f, &mut host).unwrap_err();
+    assert!(
+        error.contains("Keeper closure requires a literal GO head"),
+        "{error}"
+    );
+    assert!(
+        !host.called(&["go-row"]) && !host.called(&["evidence"]) && !host.called(&["merge-close"])
+    );
+
+    land_on_main(&fx, row::DECISIONS_LOG, |log| {
+        format!("{log}\n| D-7173 | plangraph | GO #1347 GO-HEAD {HEAD} |\n")
+    });
+    let text = finish(&f, &mut host).unwrap().join("\n");
+    assert!(text.starts_with("APPLY D-7173 GO #1347"), "{text}");
+    assert!(host.called(&["merge-close"]));
+
+    host.calls.clear();
+    host.rewrite.push((HEAD.into(), "c".repeat(40)));
+    let error = finish(&f, &mut host).unwrap_err();
+    assert!(
+        error.contains("Keeper closure requires a literal GO head"),
+        "{error}"
+    );
+    assert!(
+        !host.called(&["go-row"]) && !host.called(&["evidence"]) && !host.called(&["merge-close"])
+    );
 }
 
 #[test]

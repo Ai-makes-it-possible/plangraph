@@ -70,10 +70,12 @@ idempotent. Imports refuse ambiguous or cyclic alias graphs.
 `plangraph keeper commit-map ancestor --project NAME --repo DIR --ancestor SHA --descendant SHA`
 resolves both full object names through the imported maps before comparing
 them in Git. Its JSON result records the resolved names and whether the
-ancestor is reachable. The Rust train GO collector, finish command, and
+ancestor is reachable. The Rust train GO collector, finish command and
 keeper-schema reader also read the project map when given `PG_DSN` and `PG_SCHEMA`.
-The Keeper server's evidence and closure verifiers still require migration
-before a production rewrite can rely on these maps.
+The collector preserves the literal GO head even when the map identifies a
+historical match. Live train approval and `finish --apply` require the exact
+head that Keeper can verify. The Keeper server's evidence and closure verifiers
+still require migration before a production rewrite can rely on these maps.
 
 Committed snapshot readers use an independent PostgreSQL read-only transaction
 at repeatable-read isolation. Oversight checks inspect the PostgreSQL catalog for
@@ -186,8 +188,9 @@ document version, keyed by the SHA-256 of the document text. Cached `ready` read
 from the decisions book without starting a GO parser process. Claim and reconciliation
 previews use the same index for GO-part delivery. Merged close reads GO rows from its
 decision snapshot, including when it checks the document again under the write lock.
-If the GO parser fails, best-effort reads keep the ordinary decision indexes and retry GO
-parsing on the next read. Enforcement that requires a fresh decisions book fails closed.
+If the GO parser fails, best-effort reads cache the ordinary decision indexes with an
+empty GO index for that document version. A new version or cache eviction lets them try
+again. Enforcement reads the GO index independently and fails closed on parser failure.
 See [Collect GO evidence](landing-train.md#collect-go-evidence) for the input and output format.
 Each `request_timing` log line ends with `principal=<name>` (whitespace in the name becomes `_`).
 
