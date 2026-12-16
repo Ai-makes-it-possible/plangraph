@@ -1,3 +1,4 @@
+use super::super::Journal;
 use super::*;
 use std::process::Command;
 
@@ -21,7 +22,7 @@ fn git(repo: &Path, args: &[&str]) -> String {
 }
 
 /// Rehearse a train whose landing SHA is only known after the pre-merge steps run.
-fn exercise(strategy: &str) {
+fn exercise(strategy: &str, legacy: bool) {
     let fixture = Fixture::new();
     let repo = &fixture.tree;
     git(repo, &["init", "-qb", "main"]);
@@ -63,6 +64,25 @@ fn exercise(strategy: &str) {
         State::Done
     );
     assert_eq!(after.status().unwrap().state(Step::Backups), State::Done);
+    if legacy {
+        let mut journal: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(after.path).unwrap()).unwrap();
+        let entries = journal["entries"].as_array_mut().unwrap();
+        for entry in entries {
+            entry.as_object_mut().unwrap().remove("landed_revision");
+        }
+        std::fs::write(after.path, journal.to_string()).unwrap();
+        assert!(after.completed_landing(true).unwrap());
+        let adopted = Journal::load(after.path).unwrap();
+        assert_eq!(
+            adopted
+                .last(&train, Step::VerifyMerge)
+                .unwrap()
+                .landed_revision
+                .as_deref(),
+            Some(landed.as_str())
+        );
+    }
     assert!(matches!(
         apply(&before, &mut fake, Step::FixHostSync),
         Err(Fault::Refused(_))
@@ -71,10 +91,16 @@ fn exercise(strategy: &str) {
 
 #[test]
 fn existing_pre_merge_steps_authorize_step_three_after_an_actual_merge_commit() {
-    exercise("--no-ff");
+    exercise("--no-ff", false);
 }
 
 #[test]
 fn existing_pre_merge_steps_authorize_step_three_after_an_actual_fast_forward() {
-    exercise("--ff-only");
+    exercise("--ff-only", false);
+}
+
+/// A previously completed verify step can be bound once under the current landing proof.
+#[test]
+fn review_followup_adopts_verified_legacy_landing() {
+    exercise("--no-ff", true);
 }

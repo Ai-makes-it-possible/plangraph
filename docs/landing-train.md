@@ -362,7 +362,9 @@ B6 journals the timer hold and backups under the train head before landing.
 After settlement, bind the rollout to the verified landed revision. The verify
 step checks the actual merge parents or the fast-forward ancestry and compares
 `origin/main` with that revision. Post-merge authorization names the landed
-revision while the journal continues to use the train head.
+revision while the journal continues to use the train head. On resume, legacy
+post-merge rows are bound only after checking the settled main tip and the
+landed revision's run token.
 Set `PG_LAND_ROLLOUT_HANDOFF` or pass `--rollout-handoff FILE` to
 `land-train deploy-train` to run B6 merge verification before deployment.
 The JSON handoff names the absolute `journal` path and the three `hosts` in

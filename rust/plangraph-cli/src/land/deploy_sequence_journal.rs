@@ -58,7 +58,12 @@ impl Journal {
 
     pub(super) fn record(&mut self, path: &Path, entry: Entry) -> Result<(), Fault> {
         self.entries.push(entry);
-        let bytes = serde_json::to_vec(&self).map_err(Fault::journal)?;
+        self.write(path)
+    }
+
+    /// Persist the journal under the caller's rollout lock.
+    fn write(&self, path: &Path) -> Result<(), Fault> {
+        let bytes = serde_json::to_vec(self).map_err(Fault::journal)?;
         crate::atomic::write(path, &bytes).map_err(Fault::journal)
     }
 
@@ -85,7 +90,10 @@ impl Journal {
             && self.entries.iter().any(|entry| {
                 entry.revision == revision
                     && entry.step >= Step::VerifyMerge
-                    && entry.landed_revision.as_deref() != landed
+                    && entry
+                        .landed_revision
+                        .as_deref()
+                        .is_some_and(|recorded| Some(recorded) != landed)
             })
         {
             return Err(Fault::Refused(
@@ -93,6 +101,30 @@ impl Journal {
             ));
         }
         Ok(())
+    }
+
+    /// Identify post-merge steps written before the journal stored the settled commit.
+    pub(super) fn has_legacy_landing(&self, revision: &str) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| legacy_landing(entry, revision))
+    }
+
+    /// Bind historical entries after the caller verifies the exact landing and its authority.
+    pub(super) fn bind_landing(
+        &mut self,
+        path: &Path,
+        revision: &str,
+        landed: &str,
+    ) -> Result<(), Fault> {
+        for entry in self
+            .entries
+            .iter_mut()
+            .filter(|entry| legacy_landing(entry, revision))
+        {
+            entry.landed_revision = Some(landed.to_owned());
+        }
+        self.write(path)
     }
 
     pub(super) fn since(&self, revision: &str, step: Step, direction: Direction) -> Option<i64> {
@@ -157,4 +189,9 @@ impl Journal {
             _ => Ok(()),
         }
     }
+}
+
+/// Match unbound post-merge journal entries of the rollout being resumed.
+fn legacy_landing(entry: &Entry, revision: &str) -> bool {
+    entry.revision == revision && entry.step >= Step::VerifyMerge && entry.landed_revision.is_none()
 }
