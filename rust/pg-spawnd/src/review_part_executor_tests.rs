@@ -198,6 +198,46 @@ fn split_executor_does_not_retry_parameter_errors() {
     assert_eq!(launches, scopes.plan.manifest.parts.len());
 }
 
+/// A launch path that fails every part stops the group after a few attempts instead of retrying each part.
+#[cfg(unix)]
+#[test]
+fn split_executor_stops_after_repeated_launch_failures() {
+    let work = tempfile::tempdir().unwrap();
+    let state = work.path().join("state");
+    let runs = fixture_runs(&state);
+    let scopes = fixture_scopes();
+    assert!(scopes.plan.manifest.parts.len() * scopes.limits.max_attempts_per_part > 3);
+    let leg = json!({"id":"fixture","harness":"opencode","model":"m","family":"f"});
+    let route = json!({"first_leg":leg,"legs":[leg]});
+    let args = json!({"role":"review","prompt":"review","wait_seconds":60,"card":{}})
+        .as_object()
+        .unwrap()
+        .clone();
+    let mut launches = 0;
+    let result = crate::review_part_executor::run(
+        &runs,
+        &state,
+        &args,
+        "local",
+        &json!("review"),
+        &route,
+        &leg,
+        work.path(),
+        false,
+        &scopes,
+        &mut |_, _| {
+            launches += 1;
+            Err(crate::errors::ToolError::Internal(
+                "launch adapter failed (exit 1)".into(),
+            ))
+        },
+    )
+    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert_eq!(launches, 3);
+    assert_eq!(result["reason"], "launch adapter failed (exit 1)");
+    assert_eq!(result["passed"], false);
+}
+
 #[cfg(unix)]
 fn fixture_runs(state: &Path) -> crate::runs::Runs {
     use pg_worker_core::run::{group::Confinement, supervise::Config, supervisor::SupervisorCfg};
