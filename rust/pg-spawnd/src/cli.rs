@@ -6,10 +6,10 @@ use std::io::Write;
 
 #[cfg(target_os = "linux")]
 pub(crate) const USAGE: &str =
-    "Usage: pg-spawnd <probe|place|serve|shim|steps|check|batch-steps|head-gate|host|health|agents-view|ledger-report|review-parts|check-manage-key|check-install|resume|resume-local|writer-stop|writer-resume|steer-local|session|hand-run|settings-web> [args]";
+    "Usage: pg-spawnd <probe|place|serve|shim|steps|check|batch-steps|head-gate|host|health|agents-view|ledger-report|review-parts|review-route|check-manage-key|check-install|resume|resume-local|writer-stop|writer-resume|steer-local|session|hand-run|settings-web> [args]";
 #[cfg(not(target_os = "linux"))]
 pub(crate) const USAGE: &str =
-    "Usage: pg-spawnd <probe|place|serve|shim|steps|check|head-gate|host|health|agents-view|ledger-report|review-parts|check-manage-key|check-install|worker-liveness|worker-maintenance|resume|writer-stop|writer-resume|steer-local|settings-web> [args]";
+    "Usage: pg-spawnd <probe|place|serve|shim|steps|check|head-gate|host|health|agents-view|ledger-report|review-parts|review-route|check-manage-key|check-install|worker-liveness|worker-maintenance|resume|writer-stop|writer-resume|steer-local|settings-web> [args]";
 
 /// `--help`/`-h` print usage and exit 0 only as the CLI's first argument or a
 /// verb's first argument; anywhere else they are unknown flags and fail. As a
@@ -302,11 +302,16 @@ pub(crate) fn execute(
         writeln!(out, "{USAGE}").map_err(|e| e.to_string())?;
         return Ok(());
     }
-    if verb.as_deref() == Some("review-parts") {
+    if let Some(name @ ("review-parts" | "review-route")) = verb.as_deref() {
         if !rest.is_empty() {
-            return Err("review-parts reads its request from standard input".into());
+            return Err(format!("{name} reads its request from standard input"));
         }
-        return crate::review_part_cli::run(out);
+        let tool = if name == "review-route" {
+            "plangraph_agent_route"
+        } else {
+            "plangraph_agent_spawn"
+        };
+        return crate::review_part_cli::run(out, tool);
     }
     let rest = rest.into_iter();
     match verb.as_deref() {

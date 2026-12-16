@@ -325,6 +325,26 @@ The run records the leg, deadline, prompt size and patch size where available.
 Within its retry budget, a split scope sends the same prompt and patch to the
 next eligible leg in its required review slot.
 
+### Muse Code CLI
+
+The native spawner offers `muse-ember-1.1` for review and implementation on
+hosts with `muse` on PATH. The Meta-family leg is configured in
+`rust/pg-spawnd/muse-leg.json` and precedes the OpenCode Muse Ember legs.
+`plangraph review --seats` and the native writer supervisor dispatch the Muse
+seat through the worker's review supervisor. The Muse and Meta family names
+both exclude this seat from reviewing their own work.
+The `pg-spawnd review-route` command reads a JSON review card and its writer
+exclusions from standard input and returns the worker's route.
+
+Muse reads the prepared brief through `--prompt-file`, runs at the checkout,
+and uses a temporary directory outside that checkout. Reviews run in a
+disposable checkout of the stamped head. The supervisor extracts the answer
+from the completed JSON terminal event and can try the next leg after an
+authentication, quota, process, or timeout refusal. Use the spawner's
+`plangraph_agent_probe` tool with `leg: ["muse-ember-1.1"]` to probe the
+configured model on the worker. Split-review approvals continue to require
+the serving gateway witness for every scope.
+
 A split review receipt counts when independent reviewers accept every manifest
 scope in both required slots. When SubQ is unavailable on the route, its
 designated DeepSeek leg can fill that slot. Landed approvals carry the joined

@@ -8,32 +8,14 @@ pub(crate) fn isolate(
     leg: &Value,
     head: Option<&str>,
 ) -> Result<Option<tempfile::TempDir>, ToolError> {
-    let Some(head) = head.filter(|_| leg["harness"] == "agy") else {
+    let muse = crate::muse::is_muse(leg);
+    let Some(head) = head.filter(|_| muse || leg["harness"] == "agy") else {
         return Ok(None);
     };
-    let clone = tempfile::Builder::new()
-        .prefix("plangraph-agy-review-")
-        .tempdir()
-        .map_err(|_| parameter("could not create review checkout"))?;
-    let source = launch.cwd.to_string_lossy().into_owned();
-    let destination = clone.path().to_string_lossy().into_owned();
-    git(
-        &launch.cwd,
-        &[
-            "clone",
-            "--shared",
-            "--no-checkout",
-            "--",
-            &source,
-            &destination,
-        ],
-    )?;
-    git(clone.path(), &["checkout", "--detach", head])?;
-    git(clone.path(), &["remote", "remove", "origin"])?;
-    if pg_worker_core::seat_pool::verify_review_head(clone.path(), head).is_err()
-        || !git(clone.path(), &["remote"])?.is_empty()
-    {
-        return Err(parameter("review clone does not match stamped HEAD"));
+    let clone = pinned_clone(&launch.cwd, head)?;
+    if muse {
+        launch.cwd = clone.path().into();
+        return Ok(Some(clone));
     }
     // D-6054: headless permission globs cannot reliably constrain commands.
     // Allow commands only after switching to a remote-free disposable clone.
@@ -63,7 +45,36 @@ pub(crate) fn isolate(
     Ok(Some(clone))
 }
 
-pub(super) fn verify_completion(
+/// Materialize a pinned review head without an origin remote or a shared worktree.
+pub(crate) fn pinned_clone(source: &Path, head: &str) -> Result<tempfile::TempDir, ToolError> {
+    let clone = tempfile::Builder::new()
+        .prefix("plangraph-cli-review-")
+        .tempdir()
+        .map_err(|_| parameter("could not create review checkout"))?;
+    let destination = clone.path().to_string_lossy().into_owned();
+    git(
+        source,
+        &[
+            "clone",
+            "--shared",
+            "--no-checkout",
+            "--",
+            &source.to_string_lossy(),
+            &destination,
+        ],
+    )?;
+    git(clone.path(), &["checkout", "--detach", head])?;
+    git(clone.path(), &["remote", "remove", "origin"])?;
+    if pg_worker_core::seat_pool::verify_review_head(clone.path(), head).is_err()
+        || !git(clone.path(), &["remote"])?.is_empty()
+    {
+        return Err(parameter("review clone does not match stamped HEAD"));
+    }
+    Ok(clone)
+}
+
+/// Verify the checkout and the diff binding after a reviewer exits.
+pub(crate) fn verify_completion(
     cwd: &Path,
     checkout: Option<&Path>,
     head: &str,

@@ -41,6 +41,7 @@ mod leg_ref;
 mod lifecycle_cli;
 mod manage_key_alert;
 mod memory_legs;
+mod muse;
 #[cfg(all(test, unix))]
 mod named_host_spawn_tests;
 mod native_review_verdict;

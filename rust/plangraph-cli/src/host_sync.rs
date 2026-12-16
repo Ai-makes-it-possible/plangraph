@@ -134,6 +134,7 @@ pub fn cli_main() -> i32 {
 
 pub fn sync(options: &Options, env: &Env) -> (i32, Vec<String>) {
     let mut lines = Vec::with_capacity(FLEET_TOOLS.len());
+    lines.push(muse_check(env.path.as_deref()));
     let mut missing = Vec::new();
     let mut policy_failed = false;
 
@@ -201,6 +202,14 @@ pub fn sync(options: &Options, env: &Env) -> (i32, Vec<String>) {
     }
 
     (i32::from(failed || policy_failed), lines)
+}
+
+/// Report the host's third-party Muse installation using the spawner's PATH lookup.
+fn muse_check(path: Option<&OsStr>) -> String {
+    pg_worker_core::env_check::find_cli("muse", path).map_or_else(
+        || "WARN muse: missing from PATH; Muse review and writer routes are unavailable".into(),
+        |path| format!("OK muse: {}", path.display()),
+    )
 }
 
 fn link_and_verify(

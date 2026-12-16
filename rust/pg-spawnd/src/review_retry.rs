@@ -17,8 +17,56 @@ pub(crate) fn hook_with_group(
     mut followup: Option<crate::seat_fallback::Followup>,
 ) -> FinishHook {
     FinishHook::new(move |record, status| {
-        let _checkout = checkout;
-        let quota = if record.get("role") == Some(&json!("review")) {
+        let checkout = checkout.as_ref().map(tempfile::TempDir::path);
+        let muse = crate::muse::is_muse(&leg);
+        let stdout = record
+            .get("stdout_tail")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let stderr = record
+            .get("stderr_tail")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let muse_refusal =
+            (muse && status != Status::Cancelled && record.get("survivors").is_none())
+                .then(|| muse_refusal(status, stdout, stderr))
+                .flatten();
+        let status = if let Some(reason) = muse_refusal {
+            record.set("reason", json!(reason));
+            if status == Status::Completed {
+                record.set("exit_code", json!(1));
+            }
+            if matches!(status, Status::Timeout | Status::Stalled) {
+                status
+            } else {
+                Status::Failed
+            }
+        } else {
+            status
+        };
+        let detached_checkout_invalid = status == Status::Completed
+            && !crate::cli_review::eligible(&leg)
+            && checkout.is_some_and(|cwd| {
+                record
+                    .get("head_sha")
+                    .and_then(Value::as_str)
+                    .is_none_or(|head| {
+                        crate::cli_review::verify_completion(cwd, Some(cwd), head, &Value::Null)
+                            .is_err()
+                    })
+            });
+        let status = if detached_checkout_invalid {
+            record.set(
+                "review_binding_error",
+                json!("review checkout is dirty or moved"),
+            );
+            record.set("reason", json!("review_checkout_verification_failed"));
+            record.set("exit_code", json!(1));
+            Status::Failed
+        } else {
+            status
+        };
+        let quota = if !muse && record.get("role") == Some(&json!("review")) {
             pg_worker_core::run::review_quota::reason(
                 record
                     .get("stdout_tail")
@@ -86,15 +134,19 @@ pub(crate) fn hook_with_group(
         }
         let start_failed =
             attempt > 1 && followup.is_some() && harness_start_failed(record, status);
-        let may_retry =
-            (quota.is_some() || weak || missing_smart_verdict || exhausted || start_failed)
-                && !crate::cli_review::binding_completed(record)
-                && status != Status::Cancelled
-                && record.status().is_some_and(|status| !status.is_terminal())
-                && !record.path().with_file_name("cancelled").exists()
-                && record.get("survivors").is_none()
-                && args.get("no_fallthrough") != Some(&json!(true))
-                && status != Status::DryRun;
+        let may_retry = (muse_refusal.is_some()
+            || quota.is_some()
+            || weak
+            || missing_smart_verdict
+            || exhausted
+            || start_failed)
+            && !crate::cli_review::binding_completed(record)
+            && status != Status::Cancelled
+            && record.status().is_some_and(|status| !status.is_terminal())
+            && !record.path().with_file_name("cancelled").exists()
+            && record.get("survivors").is_none()
+            && args.get("no_fallthrough") != Some(&json!(true))
+            && status != Status::DryRun;
         if may_retry {
             if let Some(next) = next(record, args.clone(), &leg, attempt, group, &mut followup) {
                 return Some(next);
@@ -111,11 +163,30 @@ pub(crate) fn hook_with_group(
                 }
             }
         }
-        if (weak || missing_smart_verdict) && !record.path().with_file_name("cancelled").exists() {
+        if (weak
+            || missing_smart_verdict
+            || detached_checkout_invalid
+            || (muse_refusal.is_some() && status == Status::Failed))
+            && !record.path().with_file_name("cancelled").exists()
+        {
             let _ = record.transition(Status::Failed, pg_worker_core::run::finalize::now());
         }
         None
     })
+}
+
+/// Normalize Muse's refused, incomplete and timed-out attempts for route fallthrough.
+fn muse_refusal(status: Status, stdout: &str, stderr: &str) -> Option<&'static str> {
+    match status {
+        Status::Timeout | Status::Stalled => Some("muse_timeout"),
+        Status::Failed => {
+            Some(pg_worker_core::muse::refusal(stdout, stderr).unwrap_or("muse_exit"))
+        }
+        Status::Completed if pg_worker_core::muse::answer(stdout).is_none() => {
+            Some(pg_worker_core::muse::refusal(stdout, stderr).unwrap_or("muse_no_terminal_answer"))
+        }
+        _ => None,
+    }
 }
 fn ordinary_no_verdict_exit(record: &RunRecord, status: Status) -> bool {
     let Some(code @ 1..=123) = record.get("exit_code").and_then(Value::as_i64) else {
@@ -311,7 +382,8 @@ fn prepare(
         .unwrap();
     let run_id = value["run_id"].as_str().unwrap();
     let job_id = new_job_id();
-    let cwd = if crate::cli_review::eligible(leg) {
+    let role = value["role"].as_str().unwrap_or("review");
+    let cwd = if role == "review" && crate::cli_review::eligible(leg) {
         crate::cli_review::cwd(args, value["cwd"].as_str().unwrap().into())?
     } else {
         value["cwd"].as_str().unwrap().into()
@@ -319,7 +391,7 @@ fn prepare(
     let mut launch = LaunchAdapter::from_env().request(
         state,
         &json!({
-            "run_id":run_id,"job_id":job_id,"role":"review","dry_run":false,"leg":leg,
+            "run_id":run_id,"job_id":job_id,"role":role,"dry_run":false,"leg":leg,
             "writer_families":args.get("writer_families").cloned().unwrap_or(json!([])),
             "review_of":args.get("review_of"),
             "prompt":args["prompt"],"card":args["card"],"cwd":cwd,"state":state.to_string_lossy()
@@ -371,7 +443,21 @@ fn advance(
         metadata["review_base"] = Value::Null;
     }
     let pre_isolate_cwd = launch.cwd.clone();
-    let checkout = crate::cli_review::isolate(&mut launch, &leg, metadata["head_sha"].as_str())?;
+    let checkout = if value["role"] == "review"
+        && !crate::cli_review::eligible(&leg)
+        && (crate::muse::is_muse(previous) || args.get("seats") == Some(&json!(true)))
+    {
+        let head = value["head_sha"]
+            .as_str()
+            .ok_or_else(|| crate::placement::parameter("review fallback has no pinned head"))?;
+        let checkout = crate::cli_review::pinned_clone(&launch.cwd, head)?;
+        metadata["head_sha"] = json!(head);
+        metadata["review_base"] = value["review_base"].clone();
+        launch.cwd = checkout.path().into();
+        Some(checkout)
+    } else {
+        crate::cli_review::isolate(&mut launch, &leg, metadata["head_sha"].as_str())?
+    };
     metadata["review_checkout"] = if checkout.is_some() {
         json!(launch.cwd)
     } else {
@@ -481,7 +567,11 @@ fn advance(
         group,
         followup.take(),
     );
-    let finish = crate::review_cargo::finishing(state_of(record), run_id, &launch.env, finish);
+    let finish = if value["role"] == "review" {
+        crate::review_cargo::finishing(state_of(record), run_id, &launch.env, finish)
+    } else {
+        finish
+    };
     Ok(RunSpec {
         run_id: run_id.into(),
         job_id,

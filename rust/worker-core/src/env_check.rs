@@ -91,11 +91,13 @@ fn venv(python: &Path) -> Result<(), String> {
 /// True when `name` is an executable file on `PATH` (on Windows also `name` plus a
 /// `PATHEXT` suffix, so `git` finds `git.exe`).
 pub fn has_cli(name: &str) -> bool {
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
+    find_cli(name, std::env::var_os("PATH").as_deref()).is_some()
+}
+
+/// Resolve an executable using the supplied PATH and the platform executable suffixes.
+pub fn find_cli(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
     let pathext = std::env::var("PATHEXT").ok();
-    on_path(&path, &cli_names(name, cfg!(windows), pathext.as_deref()))
+    find_on_path(path?, &cli_names(name, cfg!(windows), pathext.as_deref()))
 }
 
 /// The file names that satisfy `name`: the bare name, and on Windows, for a name
@@ -118,13 +120,18 @@ fn cli_names(name: &str, windows: bool, pathext: Option<&str>) -> Vec<String> {
 }
 
 /// True when a directory of `path` holds an executable file with one of `names`.
-fn on_path(path: &OsStr, names: &[String]) -> bool {
-    std::env::split_paths(path).any(|directory| {
-        names.iter().any(|name| {
+fn find_on_path(path: &OsStr, names: &[String]) -> Option<PathBuf> {
+    std::env::split_paths(path).find_map(|directory| {
+        names.iter().find_map(|name| {
             let candidate: PathBuf = directory.join(name);
-            candidate.is_file() && is_executable(&candidate)
+            (candidate.is_file() && is_executable(&candidate)).then_some(candidate)
         })
     })
+}
+
+#[cfg(test)]
+fn on_path(path: &OsStr, names: &[String]) -> bool {
+    find_on_path(path, names).is_some()
 }
 
 #[cfg(unix)]

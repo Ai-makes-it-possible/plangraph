@@ -80,8 +80,16 @@ impl Runs {
                 return Err(internal("review comparison checkout moved"));
             }
             checkout
-        } else if role == "review" && crate::cli_review::eligible(&leg) {
+        } else if role == "review"
+            && (crate::cli_review::eligible(&leg) || args.get("seats") == Some(&json!(true)))
+        {
             crate::cli_review::cwd(args, cwd)?
+        } else if crate::muse::is_muse(&leg) {
+            args.get("cwd")
+                .or_else(|| args["card"].get("cwd"))
+                .or_else(|| args["card"].get("repo"))
+                .and_then(Value::as_str)
+                .map_or(cwd, PathBuf::from)
         } else {
             cwd
         };
@@ -216,7 +224,24 @@ impl Runs {
             review.apply(&mut base);
         }
         let pre_isolate_cwd = launch.cwd.clone();
-        let checkout = crate::cli_review::isolate(&mut launch, leg, base["head_sha"].as_str())?;
+        let checkout = if !dry
+            && role == "review"
+            && args.get("seats") == Some(&json!(true))
+            && !crate::cli_review::eligible(leg)
+        {
+            let reference = &args["card"]["diff_ref"];
+            let head = reference["head_sha"]
+                .as_str()
+                .or_else(|| reference["head"].as_str())
+                .filter(|head| pg_worker_core::lane_delete::valid_sha(head))
+                .ok_or_else(|| internal("review seat requires a pinned HEAD"))?;
+            let checkout = crate::cli_review::pinned_clone(&launch.cwd, head)?;
+            base["head_sha"] = json!(head);
+            launch.cwd = checkout.path().into();
+            Some(checkout)
+        } else {
+            crate::cli_review::isolate(&mut launch, leg, base["head_sha"].as_str())?
+        };
         if checkout.is_some() {
             base["review_checkout"] = json!(launch.cwd);
         }
@@ -460,6 +485,23 @@ pub(crate) fn store_prompt(
     let path = pg_worker_core::run::record::run_dir(state, id)
         .map_err(|_| internal("invalid run id"))?
         .join("prompt.txt");
+    if let Some(carrier) = argv
+        .windows(2)
+        .find(|args| args[0] == "--prompt-file")
+        .filter(|_| {
+            Path::new(&argv[0])
+                .file_stem()
+                .is_some_and(|name| name.eq_ignore_ascii_case("muse"))
+        })
+    {
+        let absolute = std::path::absolute(&path).map_err(|_| internal("invalid prompt path"))?;
+        if Path::new(&carrier[1]) != absolute || launch.stdin.as_deref() != Some(prompt.as_str()) {
+            return Err(internal(
+                "launch prompt file does not match the stored prompt",
+            ));
+        }
+        launch.stdin = None;
+    }
     if !dry {
         pg_worker_core::run::record_io::atomic_write_private(&path, prompt.as_bytes())
             .map_err(|_| internal("could not save prompt"))?;

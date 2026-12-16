@@ -28,18 +28,19 @@ pub(crate) fn kind(args: &Args) -> Option<&str> {
         .filter(|s| ["agy-cli", "claude-cli"].contains(s))
 }
 pub(crate) fn eligible(leg: &Value) -> bool {
-    matches!(
-        (leg["harness"].as_str(), leg["model"].as_str()),
-        (
-            Some("agy"),
-            Some(
-                "gemini-4-hydrogen-high"
-                    | "gemini-4-argon-low"
-                    | "gemini-4-argon-medium"
-                    | NEON_MEDIUM
-            )
-        ) | (Some("agy" | "claude"), Some(SONNET_HIGH_MODEL))
-    )
+    crate::muse::is_muse(leg)
+        || matches!(
+            (leg["harness"].as_str(), leg["model"].as_str()),
+            (
+                Some("agy"),
+                Some(
+                    "gemini-4-hydrogen-high"
+                        | "gemini-4-argon-low"
+                        | "gemini-4-argon-medium"
+                        | NEON_MEDIUM
+                )
+            ) | (Some("agy" | "claude"), Some(SONNET_HIGH_MODEL))
+        )
 }
 /// The refusal of `select` when the route has no leg of the selector's harness.
 pub(crate) const NO_LEG: &str = "no admitted CLI review leg";
@@ -69,6 +70,11 @@ pub(crate) fn cwd(
     let requested = args["card"]
         .get("cwd")
         .or_else(|| args["card"]["diff_ref"].get("repo"));
+    let registered = args["card"]["diff_ref"]["repo_id"]
+        .as_str()
+        .and_then(|id| crate::prompt::repos().remove(id));
+    let registered_root = registered.map(|repo| json!(repo.root));
+    let requested = requested.or(registered_root.as_ref());
     let Some(requested) = requested else {
         return Ok(fallback);
     };
@@ -103,9 +109,16 @@ pub(crate) fn prepare(
     launch: &mut LaunchSpec,
     leg: &Value,
 ) -> Result<Option<Dispatch>, ToolError> {
-    let head = clean_head(&launch.cwd)?;
     let card = &args["card"];
     let reference = &card["diff_ref"];
+    let pinned = reference["head_sha"]
+        .as_str()
+        .or_else(|| reference["head"].as_str())
+        .filter(|head| pg_worker_core::lane_delete::valid_sha(head));
+    let head = match pinned {
+        Some(head) if crate::muse::is_muse(leg) => head.to_owned(),
+        _ => clean_head(&launch.cwd)?,
+    };
     let expected = [card.get("head_sha"), reference.get("head_sha")];
     if expected
         .into_iter()
@@ -167,6 +180,8 @@ pub(crate) fn prepare(
             .to_string(),
         ]);
         "Inspect this disposable checkout using file tools and read-only commands; run only bounded tests. "
+    } else if crate::muse::is_muse(leg) {
+        "Inspect this disposable checkout using repository tools. "
     } else {
         ""
     };
@@ -188,7 +203,7 @@ pub(crate) fn prepare(
 
 #[path = "cli_review_checkout.rs"]
 mod checkout;
-pub(crate) use checkout::isolate;
+pub(crate) use checkout::{isolate, pinned_clone, verify_completion};
 
 fn read_log(record: &RunRecord) -> std::io::Result<String> {
     let path = record.path().with_file_name("live.log");
@@ -316,7 +331,12 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
         return;
     };
     let checkout = value["review_checkout"].as_str().map(Path::new);
-    if let Err(error) = checkout::verify_completion(Path::new(cwd), checkout, head, binding) {
+    let cwd = if crate::muse::is_muse(leg) {
+        checkout.unwrap_or(Path::new(cwd))
+    } else {
+        Path::new(cwd)
+    };
+    if let Err(error) = checkout::verify_completion(cwd, checkout, head, binding) {
         record.set("review_binding_error", json!(error));
         record.set("reason", json!("review_checkout_verification_failed"));
         record.set("exit_code", json!(1));
@@ -361,6 +381,8 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
     let verdict = match verdicts.as_slice() {
         ["PASS"] => "pass",
         ["FAIL"] => "fail",
+        ["ACCEPT"] if crate::muse::is_muse(leg) => "pass",
+        ["REQUEST_CHANGES"] if crate::muse::is_muse(leg) => "fail",
         _ => return,
     };
     if verdict == "pass"
@@ -373,8 +395,7 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
         record.set("reason", json!("review_tests_unavailable"));
         return;
     }
-    let paths =
-        crate::review_citation::diff_paths(Path::new(cwd), value["review_base"].as_str(), head);
+    let paths = crate::review_citation::diff_paths(cwd, value["review_base"].as_str(), head);
     if verdict == "pass" && !crate::review_citation::names_file(&text, &paths) {
         record.set("stdout_tail", json!(text));
         record.set("verdict", json!("no_verdict"));
@@ -395,7 +416,7 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
             "served_witness_reason",
             json!("CLI model report; no authenticated provider witness (rule 3.26)"),
         );
-    } else {
+    } else if !crate::muse::is_muse(leg) {
         // The Agy result is review text, not an authenticated report of the model that served it.
         record.set("served_model", json!("unwitnessed"));
         record.set("served_family", json!("unwitnessed"));
