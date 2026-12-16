@@ -68,11 +68,16 @@ fn main() {
         if !flag("--ignored") {
             println!("fleet_launch_parity: test");
             println!("fleet_launch_shadow: test");
+            println!("fleet_launch_unresolved_job: test");
         }
         return;
     }
     use sandbox::Launcher;
     let rust = Launcher::Rust(None);
+    if !flag("--exact") || flag("fleet_launch_unresolved_job") {
+        records::check_unresolved_background_job(&rust);
+        println!("fleet_launch_unresolved_job passed");
+    }
     if !flag("--exact") || flag("fleet_launch_shadow") {
         shadow::check_missing_seed(&rust);
         shadow::check(&rust);
