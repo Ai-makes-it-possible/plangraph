@@ -229,12 +229,11 @@ impl Host {
 
         // Exec-level flags apply to fresh and resumed turns, including saved sessions
         // whose sandbox permissions were built from an earlier invocation.
-        command
-            .arg("exec")
-            .arg("--cd")
-            .arg(&self.cwd)
-            .arg("--add-dir")
-            .arg(&git_dirs[1]);
+        command.arg("exec").arg("--cd").arg(&self.cwd);
+        command.arg("--add-dir").arg(&git_dirs[0]);
+        if git_dirs[1] != git_dirs[0] {
+            command.arg("--add-dir").arg(&git_dirs[1]);
+        }
         if let Some(id) = session {
             command.args(["resume", id]);
         }

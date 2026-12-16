@@ -181,7 +181,9 @@ The review record includes the selected leg and its harness. Before each
 automatic review attempt, the worker checks the host's route for repository-capable seats.
 An empty route records `review_status: deferred_to_batch_seat` and the per-leg
 `review_causes`, exits successfully after final gates, and leaves the head for
-the batch review. Once a seat is admitted, normal verdict retries apply.
+the batch review. A writer turn that leaves staged or unstaged tracked edits
+fails with `uncommitted_edits` before review or slice registration. Once a
+seat is admitted, normal verdict retries apply.
 The card's `review_dir` selects a target-host directory; the default is
 `<worktree>/reviews`. The run record stores `writer_status_path` and
 `writer_slices_path`. A card can set either path explicitly using an absolute
@@ -225,8 +227,9 @@ directories. The supervisor creates the admitted primary Cargo directory and pre
 the run's private target before the sandbox starts. If primary directory preparation
 fails, the launch refusal includes the path and the filesystem error.
 Fresh launches and resumes set the worktree explicitly with `--cd`
-and pass its own Git directory with the exec-level `--add-dir` flag so the index
-and HEAD can be updated during a commit. The child's environment is an allowlist (`ENV_ALLOW`: home, locale, harness auth,
+and pass both the per-worktree and common Git directories with exec-level
+`--add-dir` flags so commits can update the index, HEAD, and object store.
+The child's environment is an allowlist (`ENV_ALLOW`: home, locale, harness auth,
 git identity, ssh agent, proxy and TLS settings, cargo and rustup homes); every other variable of
 the supervisor, including host secrets, is dropped. A canary run on a worker host comes first
 after a change to either list.

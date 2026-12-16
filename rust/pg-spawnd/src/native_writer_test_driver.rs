@@ -20,6 +20,7 @@ struct Fake {
     review_head: Option<&'static str>,
     head_after_review: Option<&'static str>,
     dirty_after_review: bool,
+    dirty_after_turn: bool,
     /// Fast-check runs that fail before the first green one.
     fast_failures: usize,
     check_fix_lines: usize,
@@ -139,7 +140,8 @@ impl Driver for Fake {
         Ok(base != head)
     }
     fn tracked_changes(&mut self) -> Result<bool, String> {
-        Ok(self.dirty_after_review && !self.reviews.is_empty())
+        Ok((self.dirty_after_turn && !self.calls.is_empty())
+            || (self.dirty_after_review && !self.reviews.is_empty()))
     }
     fn collect_alpha(&mut self, head: &str) -> Result<Option<Value>, String> {
         self.alpha_heads.push(head.into());

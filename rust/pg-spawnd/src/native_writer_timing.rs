@@ -52,6 +52,7 @@ pub(crate) fn execute_turn(
             record["writer_slice_keys"] = json!(owned);
         }
         driver.save(record).map_err(|e| (6, e))?;
+        require_committed_worktree(driver)?;
         if result.is_ok() {
             let receipt = match driver.define_writer_slices(record, &head) {
                 Ok(Some(report)) => {
@@ -84,6 +85,15 @@ pub(crate) fn execute_turn(
         };
         (code, e)
     })
+}
+
+/// Require a clean index and tracked worktree at a writer boundary.
+pub(super) fn require_committed_worktree(driver: &mut impl Driver) -> Result<(), (i32, String)> {
+    match driver.tracked_changes() {
+        Ok(false) => Ok(()),
+        Ok(true) => Err((7, "uncommitted_edits".into())),
+        Err(error) => Err((7, format!("cannot verify tracked edits: {error}"))),
+    }
 }
 
 /// Require the quiescent writer worktree to match the review or publication receipt.

@@ -318,6 +318,12 @@ fn finish(
     };
     // Even a failed writer may have committed; retain the last observable head.
     if let Ok(head) = driver.head() {
+        if exit == 0 {
+            if let Err((code, failure)) = timing::require_committed_worktree(driver) {
+                exit = code;
+                reason = Some(failure);
+            }
+        }
         if exit == 0 && record["final_head"] != head {
             exit = 7;
             reason = Some("HEAD changed after review".into());

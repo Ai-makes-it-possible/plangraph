@@ -2,6 +2,37 @@
 use super::*;
 
 #[test]
+fn native_turn_fails_before_review_when_tracked_edits_remain() {
+    for uncommitted_turns in [0, 1] {
+        let mut driver = Fake {
+            dirty_after_turn: true,
+            uncommitted_turns,
+            ..fake()
+        };
+        let record = run(&mut driver, json!({}), "brief");
+        assert_eq!(record["status"], "failed", "{record}");
+        assert_eq!(record["exit_code"], 7, "{record}");
+        assert_eq!(record["reason"], "uncommitted_edits", "{record}");
+        assert_eq!(driver.calls.len(), 1);
+        assert!(driver.reviews.is_empty());
+    }
+}
+
+#[test]
+fn native_review_deferral_cannot_finish_with_tracked_edits() {
+    let mut driver = Fake {
+        dirty_after_review: true,
+        defer_review_on: Some(1),
+        ..fake()
+    };
+    let record = run(&mut driver, json!({}), "brief");
+    assert_eq!(driver.reviews.len(), 1);
+    assert_eq!(record["status"], "failed", "{record}");
+    assert_eq!(record["exit_code"], 7, "{record}");
+    assert_eq!(record["reason"], "uncommitted_edits", "{record}");
+}
+
+#[test]
 fn cherry_picked_head_beyond_the_base_is_reviewed_and_pushed() {
     let mut driver = Fake {
         head_script: vec!["picked-head"],
