@@ -345,6 +345,27 @@ impl Host {
             prompt.push_str(&skipped.join("\n"));
             prompt.push_str("\n\n");
         }
+        if let Some((previous, _)) = previous.filter(|(previous, _)| {
+            *previous != head
+                && self.review_delta_base(base, head, Some((previous, ""))) == *previous
+        }) {
+            let fixes = self.git(&[
+                "--no-replace-objects",
+                "rev-list",
+                "--first-parent",
+                "--no-merges",
+                "--reverse",
+                "--end-of-options",
+                &format!("{previous}..{head}"),
+            ])?;
+            if !fixes.is_empty() {
+                prompt.push_str("Writer fix commits in first-parent order\n");
+                for commit in fixes.lines() {
+                    prompt.push_str(&format!("- {commit}\n"));
+                }
+                prompt.push_str("\nUse these commits to identify the writer's fixes. The comparison diff also supplies context for those fixes.\n\n");
+            }
+        }
         match previous {
             Some((prev, text)) if prev == head => prompt.push_str(&format!("This is a later round on the same head {head}: the previous review (its text follows) judged it and the writer answered its findings with evidence. Review the whole change {base}..{head} and check that every earlier HIGH and MED finding is fixed or refuted with evidence.\n----- previous review -----\n{text}\n----- end of previous review -----\n")),
             Some((prev, text)) if prev == diff_base => prompt.push_str(&format!("This is a later round: the previous review judged head {prev} (its text follows). Review the delta {prev}..{head}, check that every earlier HIGH and MED finding is fixed or refuted with evidence, and judge the whole change {base}..{head} where the delta touches it.\n----- previous review -----\n{text}\n----- end of previous review -----\n")),
