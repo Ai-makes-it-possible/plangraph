@@ -40,6 +40,8 @@ mod launch;
 mod leg_ref;
 mod lifecycle_cli;
 mod manage_key_alert;
+#[cfg(target_os = "linux")]
+mod mcp_helpers;
 mod memory_legs;
 #[cfg(all(test, unix))]
 mod named_host_spawn_tests;

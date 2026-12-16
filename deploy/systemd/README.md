@@ -205,6 +205,20 @@ The timer reports a verified cycle as `at <main> installed <release>`. If main
 advances during activation, the cycle exits nonzero and reports the newer tip.
 The host keeps the healthy activation and its receipt for the revision it installed.
 
+On Linux, host sync also invokes `pg-spawnd mcp-helper-sweep`. It publishes
+one current `mcp-helper-health.json` row in the spawner state directory.
+Native writer readiness includes the last observation. The sweep counts
+matching helpers and their RSS. It signals a helper only when its inherited
+owner record proves the run ended and its original leader has exited.
+Untagged helpers count toward the alarm and stay untouched. Configure exact
+helper command tokens with `PG_MCP_HELPER_PATTERNS`, a comma-separated list.
+`PG_MCP_HELPER_LIMIT` and `PG_MCP_HELPER_RSS_LIMIT_MIB` set the alarm thresholds.
+They default to 128 processes and 8192 MiB of aggregate RSS.
+The same timer runs a separate pass for test workers and test Keeper daemons.
+Set `PG_TEST_PROCESS_PATTERNS` to override the comma-separated test command
+tokens. The `test-process-health.json` row records the PID, age, and working
+directory of each process signalled by this pass.
+
 
 After fast-forwarding the main checkout, run `host-sync --install-release REPO`
 with the host's shared `CARGO_TARGET_DIR` in the environment. On the first

@@ -114,19 +114,42 @@ pub fn output_before(
 
 /// Run one command within the supplied deadline and preserve its exit status.
 pub fn capture(command: &mut Command, timeout: Duration) -> io::Result<Output> {
+    isolate_git(command);
+    capture_output(command, timeout, true)
+}
+
+/// Run a bounded tool step with its prepared environment and report complete output.
+pub fn capture_task(command: &mut Command, timeout: Duration) -> io::Result<Output> {
+    capture_output(command, timeout, false)
+}
+
+fn capture_output(
+    command: &mut Command,
+    timeout: Duration,
+    bounded_output: bool,
+) -> io::Result<Output> {
     let stdout = tempfile::tempfile()?;
     let stderr = tempfile::tempfile()?;
-    isolate_git(command);
     command
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?);
     run_bounded(command, Some(timeout), None, &mut false, false, |status| {
         Ok(Output {
             status,
-            stdout: read_bounded(stdout)?,
-            stderr: read_bounded(stderr)?,
+            stdout: read_output(stdout, bounded_output)?,
+            stderr: read_output(stderr, bounded_output)?,
         })
     })
+}
+
+fn read_output(mut file: File, bounded: bool) -> io::Result<Vec<u8>> {
+    if bounded {
+        return read_bounded(file);
+    }
+    file.rewind()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// Keep caller stdin. The window gives the latest spawn and completion instants.
@@ -194,7 +217,7 @@ fn run_bounded<T>(
             if window.is_some() && Instant::now() >= end {
                 break Err(expired());
             }
-            match child.try_wait() {
+            match poll_child(&mut child, preserve_group) {
                 Ok(None) if Instant::now() < end => std::thread::sleep(
                     Duration::from_millis(25).min(end.saturating_duration_since(Instant::now())),
                 ),
@@ -204,7 +227,7 @@ fn run_bounded<T>(
             }
         }
     } else {
-        child.wait()
+        child.wait().map(Some)
     };
     let kill_group = |child: &mut std::process::Child| {
         #[cfg(unix)]
@@ -218,11 +241,26 @@ fn run_bounded<T>(
     if !preserve_group || status.is_err() {
         kill_group(&mut child);
     }
-    let result = finish(status?);
+    let result = finish(match status? {
+        Some(status) => status,
+        None => child.wait()?,
+    });
     if preserve_group && result.is_err() {
         kill_group(&mut child);
     }
     result
+}
+
+/// Preserve the Linux leader until the caller has cleaned its isolated process group.
+fn poll_child(
+    child: &mut std::process::Child,
+    _preserve_group: bool,
+) -> io::Result<Option<Option<std::process::ExitStatus>>> {
+    #[cfg(target_os = "linux")]
+    if !_preserve_group {
+        return crate::run::group_unix::leader_exited(child).map(|done| done.then_some(None));
+    }
+    child.try_wait().map(|status| status.map(Some))
 }
 
 fn read_bounded(mut file: File) -> io::Result<Vec<u8>> {

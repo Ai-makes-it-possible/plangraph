@@ -151,6 +151,14 @@ fn stat(root: &Path, pid: u32) -> Option<(char, u32, u64)> {
 pub fn proc_start_time(root: &Path, pid: u32) -> Option<u64> {
     stat(root, pid).map(|s| s.2)
 }
+
+/// Observe a direct child's exit before reaping it, so its process group ID stays reserved.
+pub fn leader_exited(child: &Child) -> io::Result<bool> {
+    let text = fs::read_to_string(format!("/proc/{}/stat", child.id()))?;
+    parse_stat(&text)
+        .map(|(state, _, _)| matches!(state, 'Z' | 'X'))
+        .ok_or_else(|| io::Error::other("invalid child process state"))
+}
 pub fn launch(
     unit: &str,
     spec: &LaunchSpec<'_>,

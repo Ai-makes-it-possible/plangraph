@@ -233,6 +233,10 @@ impl Host {
         );
         let mut command = self.command(codex);
         crate::native_writer_sandbox::apply_env(&mut command, std::env::vars_os(), &self.tool_path);
+        command.env(
+            pg_worker_core::run::record::HELPER_OWNER_ENV,
+            &self.record_path,
+        );
         if windows {
             crate::native_writer_sandbox::windows_uv(&mut command, directory)?;
         }
@@ -470,7 +474,7 @@ impl Host {
                 } else {
                     command.env_remove("PG_FAST_CHECK_PREVIOUS_RED");
                 }
-                command.current_dir(&self.cwd).output()?
+                check_host::run_local_check(command.current_dir(&self.cwd), std::time::Duration::from_secs(1200))?
             }
         };
         let [stdout, stderr] = [&shared.stdout, &shared.stderr].map(|bytes| String::from_utf8_lossy(bytes));
@@ -939,12 +943,12 @@ mod context;
 #[cfg(test)]
 #[path = "native_writer_drops.rs"]
 mod drops;
+#[path = "native_writer_preflight.rs"]
+pub(crate) mod preflight;
 #[path = "native_writer_review.rs"]
 mod review;
 #[path = "native_writer_review_group.rs"]
 pub(crate) mod review_group;
-#[path = "native_writer_preflight.rs"]
-pub(crate) mod preflight;
 #[path = "native_writer_review_part_join.rs"]
 mod review_part_join;
 #[path = "native_writer_review_route.rs"]

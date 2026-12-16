@@ -266,6 +266,8 @@ the checkout's Git directories, object store, Cargo target, and any run-local
 uv directories. A denied write is reported as `preflight_write`.
 The opt-in Windows check is
 `cargo test -p pg-spawnd --test native_writer_preflight -- --ignored`.
+Local native fast checks have a 20-minute wall-clock budget. On Linux the
+supervisor stops the process group before returning the check result.
 
 The Windows command builder gives `uv` run-local cache and managed-Python
 directories. A directory preparation error reports `preflight_uv` before

@@ -150,6 +150,10 @@ pub(crate) fn execute(
     }
     let verb = first;
     let rest: Vec<String> = args.collect();
+    #[cfg(target_os = "linux")]
+    if verb.as_deref() == Some("mcp-helper-sweep") {
+        return crate::mcp_helpers::execute(&rest, out);
+    }
     if verb.as_deref() == Some("ps") {
         return crate::records_ps::execute(&rest, out);
     }

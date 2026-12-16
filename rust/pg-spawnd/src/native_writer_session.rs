@@ -227,12 +227,8 @@ pub(super) fn execute_with_disk_guard(
 fn turn_exited(child: &mut std::process::Child) -> Result<bool, String> {
     #[cfg(target_os = "linux")]
     {
-        use pg_worker_core::run::group_unix::parse_stat;
-        let stat = fs::read_to_string(format!("/proc/{}/stat", child.id()))
-            .map_err(|error| format!("observe native turn leader: {error}"))?;
-        parse_stat(&stat)
-            .map(|(state, _, _)| matches!(state, 'Z' | 'X'))
-            .ok_or_else(|| "invalid native turn leader state".into())
+        pg_worker_core::run::group_unix::leader_exited(child)
+            .map_err(|error| format!("observe native turn leader: {error}"))
     }
     #[cfg(not(target_os = "linux"))]
     child

@@ -93,6 +93,16 @@ fn attempt(
         if cancelled() {
             return (1, true, StopOutcome::Empty);
         }
+        spec.env.retain(|(key, _)| {
+            !key.to_string_lossy()
+                .eq_ignore_ascii_case(super::record::HELPER_OWNER_ENV)
+        });
+        if record.status().is_some_and(|status| !status.is_terminal()) {
+            spec.env.push((
+                super::record::HELPER_OWNER_ENV.into(),
+                record.path().as_os_str().to_owned(),
+            ));
+        }
         let launch = LaunchSpec {
             program: &spec.program,
             args: &spec.args,

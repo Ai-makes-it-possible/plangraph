@@ -7,5 +7,7 @@ Wants=network-online.target
 Type=oneshot
 EnvironmentFile=%h/.config/plangraph/host-sync.env
 ExecStart=%h/.local/bin/plangraph host-sync run
+ExecStopPost=-%h/.local/bin/pg-spawnd mcp-helper-sweep
+ExecStopPost=-%h/.local/bin/pg-spawnd mcp-helper-sweep --test-processes
 TimeoutStartSec=45min
 UMask=0077
