@@ -11,6 +11,11 @@ fn main() {
 }
 fn run() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [command, head, prefix] = args.as_slice() {
+        if command == "overflow-fallback-placement" {
+            return overflow_fallback_placement(head, prefix);
+        }
+    }
     if let [command, head] = args.as_slice() {
         if command == "overflow-placed-base" {
             return overflow_placed_base(head);
@@ -345,5 +350,24 @@ fn overflow_placed_base(head: &str) -> i32 {
     };
     let base = placement["ref"].as_str().filter(|name| !name.is_empty());
     println!("{}", base.unwrap_or(head));
+    0
+}
+
+/// Make a worker ref for an explicit checkout whose commit needs no local bundle.
+fn overflow_fallback_placement(head: &str, prefix: &str) -> i32 {
+    if !matches!(head.len(), 40 | 64) || !head.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        eprintln!("overflow-fallback-placement: invalid checkout head");
+        return 2;
+    }
+    let mut nonce = [0; 16];
+    if let Err(error) = getrandom::fill(&mut nonce) {
+        eprintln!("overflow-fallback-placement: {error}");
+        return 2;
+    }
+    let reference = format!("{prefix}{:032x}", u128::from_ne_bytes(nonce));
+    println!(
+        "{}",
+        serde_json::json!({"sha": head, "ref": reference, "staged": null})
+    );
     0
 }

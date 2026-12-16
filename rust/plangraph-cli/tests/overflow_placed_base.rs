@@ -23,7 +23,7 @@ run = subprocess.run
 
 for diff, placement, expected in [
     ({'repo': '/fixture/source', 'base': 'c' * 40, 'head': head}, None, head),
-    (None, None, head),
+    (None, None, overflow.PLACEMENT_BRANCHES),
     (None, {'ref': ref, 'sha': head, 'staged': None}, ref),
 ]:
     def transport(argv, **kwargs):
@@ -80,6 +80,7 @@ fn registered_writer_checkout_round_trips_the_pinned_commit() {
 
     for case in [
         "clean",
+        "fallback",
         "dirty",
         "dirty-local",
         "switch-closed",
@@ -97,6 +98,12 @@ fn registered_writer_checkout_round_trips_the_pinned_commit() {
             &fixture.path().join("source"),
             &["commit", "-qm", "local", "--allow-empty"],
         );
+        if case == "fallback" {
+            git(
+                &fixture.path().join("worker"),
+                &["fetch", "-q", "../source", "HEAD"],
+            );
+        }
         git(
             &fixture.path().join("source"),
             &[
@@ -209,6 +216,8 @@ with ExitStack() as patches:
     patches.enter_context(patch.object(seat_spawn, 'resources', return_value=(0, 16000)))
     patches.enter_context(patch.object(host_ready, 'local_disk_admission', return_value=(None, None)))
     patches.enter_context(patch.object(host_ready, 'worktree_disk_root', return_value=tmp_path / 'attempts'))
+    if case == 'fallback':
+        patches.enter_context(patch.object(o, 'native_placement', return_value=None))
     patches.enter_context(patch.object(subprocess, 'run', transport))
     service = SimpleNamespace(runner=SimpleNamespace())
     card = {'cwd': str(work)}
@@ -236,7 +245,7 @@ with ExitStack() as patches:
         forwarded = json.loads(received['card.json'])
         assert 'cwd' not in forwarded
         assert forwarded['repo'] == str(worker)
-        assert 'placement.bundle' in received
+        assert ('placement.bundle' in received) == (case == 'clean')
         assert _fixture_git(worker, 'rev-parse', forwarded['base_ref'] + '^{commit}') == sha
         assert any('--run-worktree' in call for call in calls)
         patches.enter_context(patch.dict(os.environ, PLANGRAPH_PLACED_BASE=forwarded['base_ref']))
