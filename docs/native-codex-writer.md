@@ -243,6 +243,10 @@ same sandbox overrides as the writer. On Linux, the writer account's AppArmor po
 must allow Codex's Bubblewrap helper to create its user namespace. A denied sandbox
 startup marks the host unready.
 
+On Linux, the native supervisor verifies its Codex process group is empty
+before releasing a completed or failed turn. A group with live members after
+termination ends the turn with `kill_incomplete` and records their PIDs.
+
 Run the live write-boundary and Git fixtures on a candidate host:
 
 ```sh
