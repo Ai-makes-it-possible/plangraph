@@ -78,7 +78,10 @@ pub(crate) fn execute_turn(
     result.map_err(|e| {
         let code = if e.starts_with(pg_worker_core::host_readiness::SANDBOX_UNAVAILABLE) {
             2
-        } else if e.starts_with("kill_incomplete:") || e.starts_with("preflight_uv:") {
+        } else if e.starts_with("kill_incomplete:")
+            || e.starts_with("preflight_uv:")
+            || e.starts_with("preflight_write:")
+        {
             7
         } else if e.starts_with(super::quota::PREFIX) {
             super::quota::EXIT

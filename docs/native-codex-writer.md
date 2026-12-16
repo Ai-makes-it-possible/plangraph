@@ -260,6 +260,13 @@ same sandbox overrides as the writer. On Linux, the writer account's AppArmor po
 must allow Codex's Bubblewrap helper to create its user namespace. A denied sandbox
 startup marks the host unready.
 
+The native writer also runs a write probe in the admitted Codex sandbox
+before handing over the prompt. It creates and removes temporary files in
+the checkout's Git directories, object store, Cargo target, and any run-local
+uv directories. A denied write is reported as `preflight_write`.
+The opt-in Windows check is
+`cargo test -p pg-spawnd --test native_writer_preflight -- --ignored`.
+
 The Windows command builder gives `uv` run-local cache and managed-Python
 directories. A directory preparation error reports `preflight_uv` before
 prompt submission. On a Windows host with Codex and uv installed, run the

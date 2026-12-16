@@ -943,6 +943,8 @@ mod drops;
 mod review;
 #[path = "native_writer_review_group.rs"]
 pub(crate) mod review_group;
+#[path = "native_writer_preflight.rs"]
+pub(crate) mod preflight;
 #[path = "native_writer_review_part_join.rs"]
 mod review_part_join;
 #[path = "native_writer_review_route.rs"]
