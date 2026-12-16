@@ -1,0 +1,1 @@
+- Wire landing-mode tests to the checkout train CLI before checking PostgreSQL availability.

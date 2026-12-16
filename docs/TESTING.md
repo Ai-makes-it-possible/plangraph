@@ -331,6 +331,8 @@ the candidate and the base supplies usable evidence. Inspect the separate
 stdout and stderr files if the result is inconclusive.
 
 Keeper journal tests use `plangraph ci check-pg-fixture` to detect an absent
-`PG_DSN` before opening the journal. The Rust PostgreSQL archive exercises
+`PG_DSN` before opening the journal. The landing-mode fixture passes the
+checkout-built train CLI to both the test harness and that check.
+The Rust PostgreSQL archive exercises
 cache integrity, anchoring, CLI administration, and the other migrated keeper
 contracts against disposable schemas. The outbox tests run on PostgreSQL.

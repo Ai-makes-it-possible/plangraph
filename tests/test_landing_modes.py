@@ -28,7 +28,7 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell stu
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     monkeypatch.setenv("PLANGRAPH_LANDING_DB", str(tmp_path / "landing.sqlite3"))
-    for built in env_fixture(tmp_path):
+    for built in env_fixture(tmp_path, os.environ.get('PLANGRAPH_TEST_CLI') or os.environ.get('PLANGRAPH_CI_BIN') or __import__('merge_batch_env').build_train_cli(tmp_path)):
         built.env["PLANGRAPH_LANDING_DB"] = str(tmp_path / "landing.sqlite3")
         built.env["PLANGRAPH_SETTINGS"] = "plangraph.json"
         built.env["PG_MERGE_CLOSE_REQUIRE_SEATS"] = "off"  # tested-ff needs the explicit acknowledgement
@@ -55,7 +55,7 @@ def rows(env):
 
 @pytest.fixture
 def journal(env):
-    if __import__('subprocess').run(([os.environ['PLANGRAPH_CI_BIN']] if os.environ.get('PLANGRAPH_CI_BIN') else ['cargo', 'run', '--quiet', '--locked', '-p', 'plangraph-cli', '--bin', 'plangraph', '--']) + ['ci', 'check-pg-fixture'], cwd=__import__('pathlib').Path(__file__).resolve().parents[1] / 'rust', timeout=120).returncode == 77: pytest.skip('landing journal requires PG_DSN')
+    if __import__('subprocess').run([env.env['PLANGRAPH_CI_BIN'], 'ci', 'check-pg-fixture'], timeout=15).returncode == 77: pytest.skip('landing journal requires PG_DSN')
     path = env.tmp / "keeper.db"
     db = open_db(path, create=True)
     add_principal(db, "lander", "router", [])
