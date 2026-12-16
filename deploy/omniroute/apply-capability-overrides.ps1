@@ -57,7 +57,7 @@ $OverridesFile = Join-Path $Here 'capability-overrides.json'
 # refuses without -Go <ref> and -GoSha <sha> equal to this checkout's git HEAD.
 # -DryRun needs none and is unchanged; a -Go there is echoed only. The reference's
 # shape and its EXISTENCE are decided by one implementation, the same
-# deploy/omniroute/lib/_go_gate.py the bash gates and the Python tools call,
+# plangraph omniroute-go verify-ref the bash gates and the Python tools call,
 # reached through invoke-go-gate.ps1 — a GO that looks right but names no decision,
 # no OS item and no worker record is refused, and so is a source this machine
 # cannot read unless -GoOffline declared it.

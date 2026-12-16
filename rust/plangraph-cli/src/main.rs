@@ -37,6 +37,9 @@ fn run() -> i32 {
     {
         return keeper_restart::run(&args[1..]);
     }
+    if args.first().map(String::as_str) == Some("omniroute-go") {
+        return plangraph_cli::omniroute_go::run(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("ci") {
         return plangraph_cli::ci_select::run(&args[1..]);
     }

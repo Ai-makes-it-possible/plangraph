@@ -128,7 +128,7 @@ bash deploy/omniroute/apply.sh --go <ref> --go-sha <sha>
   the exact code being applied.
 - The gate also proves the ref **exists** (decisions log, QUESTIONS/ANSWERS for
   OS items, a worker record for a run id) via
-  `deploy/omniroute/lib/_go_gate.py` — one implementation every gate on
+  `plangraph omniroute-go verify-ref` — one implementation every gate on
   this rule calls. `--go-offline` is the operator's declared exception
   (`GO-OFFLINE: <ref> unverified`; the sha is still verified).
 - `--dry-run` and `--drift` need no GO; a `--go` there is only echoed. The
