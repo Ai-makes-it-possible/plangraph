@@ -1,5 +1,6 @@
 [Unit]
 Description=Close an eligible landing train
+Wants=network-online.target
 After=network-online.target
 ConditionPathExists=%h/.config/plangraph/land-train-tick.env
 

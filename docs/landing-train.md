@@ -512,7 +512,7 @@ publication journal. A retry recovers the published branch or PR at its exact
 head. If a source or main moves while publication is pending, the journal keeps
 the selection for the landing owner to diagnose.
 
-Host sync installs and enables `pg-land-train-tick.timer` on the keeper host.
+Host sync enables `pg-land-train-tick.timer` on the keeper host. The tick pulls in `network-online.target`.
 Set `PG_LAND_TICK_REPO` and `PG_LAND_TICK_CONFIG` in
 `~/.config/plangraph/land-train-tick.env` to run the timer each minute. The JSON
 mode controls whether it reports or applies its plan. A [computed-GO request](computed-go-landing.md)

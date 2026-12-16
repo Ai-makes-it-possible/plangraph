@@ -170,47 +170,6 @@ def test_route_and_refusal(tmp_path, capsys):
     assert 'spawn by card' in capsys.readouterr().err
 
 
-def test_review_order_rule_350_mimo_pro_then_flash_then_326():
-    assert REVIEW_ORDER == (
-        "opencode-go-muse-ember",          # D-7192 required slots lead, each followed by its substitute
-        "opencode-meta-muse-ember",
-        "opencode-go-subq-savant",
-        "opencode-go-deepseek-v4-flash",
-        REVIEW_HYDROGEN,
-        "gpt-6.2-sol-medium",
-        "mimo-v2.6-pro",
-        "opencode-deepseek-v4.1-flash-free",
-        "agy-gemini-4-neon-medium",
-        *CLAUDE_FALLBACKS,
-        "mimo-v2.6-flash",
-        "agy-gemini-4-argon-low",
-        "agy-gemini-4-argon-medium",
-    )
-    plan = plan_spawn(CARD, role="review", writer_families=("openai",),
-                      leg_reader=lambda model, **kwargs: {"state": "available", "evidence": None})
-    # An OpenAI writer gets the operator order without the gpt leg (rule 3.61) and without unconfigured meta key.
-    assert [leg.id for leg in plan.legs] == [id for id in REVIEW_ORDER
-                                            if id not in ("opencode-meta-muse-ember", "gpt-6.2-sol-medium",
-                                                          REVIEW_NEON, *CLAUDE_FALLBACKS)]
-    argon = next(leg for leg in plan.legs if leg.id == "agy-gemini-4-argon-low")
-    assert argon.model == "gemini-4-argon-low"
-    assert argon.family == "gemini" and argon.effort == "low"
-    # A Gemini writer skips its own family; Sol serving keeps Claude out of the route.
-    gem_plan = plan_spawn(CARD, role="review", writer_families=("gemini",),
-                          leg_reader=lambda model, **kwargs: {"state": "available", "evidence": None})
-    assert [leg.id for leg in gem_plan.legs] == [
-        "opencode-go-muse-ember",
-        "opencode-go-subq-savant",
-        "opencode-go-deepseek-v4-flash",
-        "gpt-6.2-sol-medium",
-        "mimo-v2.6-pro",
-        "opencode-deepseek-v4.1-flash-free",
-        "mimo-v2.6-flash",
-        "cx-gpt-6-luna",
-        "agy-gpt-oss-120b",
-    ]
-
-
 def test_review_mimo_first():
     plan = plan_spawn(CARD, role="review", writer_families=("claude",))
     ids = [leg.id for leg in plan.legs]

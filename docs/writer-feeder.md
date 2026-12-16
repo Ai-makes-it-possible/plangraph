@@ -353,8 +353,8 @@ Codex quota probe can clear unscoped 429 bookings captured before that call.
 
 ## Scheduled shadow decisions
 
-Install the shipped feeder service with its timer and remove any local service
-override that changes its command. The unit runs with `--dry-run --record-shadow`.
+For shadow rollout, install the shipped feeder service with its timer and clear
+any earlier command override. The unit runs with `--dry-run --record-shadow`.
 A dry tick evaluates capacity and work with the kill switch bypassed and marks
 its decision with `kill_switch_ignored` while the hold is present. It never claims
 or launches work. Hosts whose registry entry has explicit roles without
@@ -367,6 +367,8 @@ host, idle slot count, stop reason and refusal list. The
 line with matching batches, shadow-only batches, actual-only placements and idle
 slots. Run the check on each feeder host. The report covers the local spawner's
 recorded placements and names a coverage gap when recent shadow samples are absent.
+
+See [Switching a feeder from shadow to live](../deploy/systemd/README.md#switching-a-feeder-from-shadow-to-live) for the service drop-in.
 
 ## Windows task samples
 

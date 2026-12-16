@@ -134,12 +134,14 @@ def _catalog_registry():
         path = Path(sysconfig.get_path("data")) / "share/plangraph/ai-registry.json"
     if not path.is_file():
         return {}
+    with __import__("contextlib").suppress(OSError, __import__("subprocess").SubprocessError, ValueError): return json.loads(__import__("subprocess").run(["pg-spawnd", "render-review-order", "--catalog", str(path)], text=True, capture_output=True, check=True, timeout=10).stdout)
     return json.loads(path.read_text(encoding="utf-8"))
 
 
 @lru_cache(maxsize=1)
 def _review_order_projection():
     path = Path(__file__).resolve().parents[1] / "config/spawner-review-order.json"
+    with __import__("contextlib").suppress(OSError, __import__("subprocess").SubprocessError, ValueError): return json.loads(__import__("subprocess").run(["pg-spawnd", "render-review-order", "--load", str(path), REVIEW_GPT], text=True, capture_output=True, check=True, timeout=10).stdout)
     orders = json.loads(path.read_text(encoding="utf-8"))
     for order in orders.values():
         if "codex" in order["ranks"]:
@@ -480,8 +482,7 @@ def routed_review_legs() -> list[Leg]:
     from .route_policy import load_route_policy
     denied = set(load_route_policy().review_tools_denied_legs)
     pool = {leg.id: leg for leg in review_route_pool()}
-    return [pool[leg_id] for leg_id in (*review_order(), *(leg.id for leg in CATALOG_SEATS
-                                                      if leg.id in CATALOG_REVIEW_IDS))
+    return [pool[leg_id] for leg_id in (_review_order_projection().get("probe") or json.loads(__import__("subprocess").run([__import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "render-review-order", "--probe", REVIEW_GPT], text=True, capture_output=True, check=True, timeout=10).stdout))["ids"]
             if leg_id not in denied and leg_id in pool and leg_active(pool[leg_id])
             and not credential_skip_reason(pool[leg_id])]
 

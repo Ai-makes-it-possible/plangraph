@@ -65,6 +65,10 @@ impl Transport for Http {
             .as_ref()
             .map_or(Ok(()), |policy| policy.guard(fact))
     }
+    /// Keep the central baseline outside writer and alternate graph read paths.
+    fn supports_local_copy(&self) -> bool {
+        self.is_plangraph()
+    }
     fn read(&mut self, project: &str) -> Result<Snapshot, Error> {
         self.read_snapshot(project, None)
     }

@@ -85,6 +85,27 @@ fn feeder_unit_keeps_asynchronous_children_after_oneshot_exit() {
     assert!(unit.contains("feed --once"));
 }
 
+/// The scheduled shadow and its approved live cutover name their distinct commands.
+#[test]
+fn scheduled_shadow_has_a_documented_live_cutover() {
+    let service = include_str!("../../../deploy/systemd/pg-feeder.service");
+    let guide = include_str!("../../../deploy/systemd/README.md");
+    assert!(service.lines().any(|line| {
+        line == "ExecStart=%h/.local/bin/plangraph feed --once --dry-run --record-shadow --live-facts"
+    }));
+    assert!(service
+        .lines()
+        .any(|line| line == "Wants=network-online.target"));
+    assert!(service
+        .lines()
+        .any(|line| line == "After=network-online.target"));
+    assert!(guide.contains("## Switching a feeder from shadow to live"));
+    assert!(
+        guide.contains("ExecStart=\nExecStart=%h/.local/bin/plangraph feed --once --live-facts")
+    );
+    assert!(guide.contains("After a healthy readback and rollout approval"));
+}
+
 #[test]
 fn early_admission_queue_retains_identity_host_role_and_start_time() {
     // The waiting record is saved through the service: the double keeps what it was asked to save.

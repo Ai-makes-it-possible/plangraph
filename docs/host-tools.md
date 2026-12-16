@@ -350,8 +350,8 @@ the three hosts and ensure noninteractive SSH can find them. Configure the
 registry on each host so `self` names that host. `host-sync --install-release`
 refreshes both projections during installation. After a registry-only edit,
 run `plangraph genconfig write` to refresh them immediately.
-Use `plangraph genconfig check` to check for differences
-without writing. See [Fleet code sync](fleet-sync.md) for registry diagnostics.
+Use `plangraph genconfig check` to inspect drift. See [Fleet code sync](fleet-sync.md) for registry diagnostics.
+Remote `ps` uses `genconfig sources` and falls back to `ps-hosts.json` if the projection is unavailable.
 Restart the affected spawner units. Run
 `python3 -m plangraph.spawner.host_ready --json` on each placement origin.
 Confirm each host reports a trusted checkout, matching main SHA, working
@@ -631,7 +631,7 @@ rollout cycle. Use `host-sync --install-host-profile PROFILE` to apply a
 specific file. The generated block in `plangraph.env` and the environment
 file for the three worker unit drop-ins carry the ordered build and worktree
 mount lists, their drive policies, and the configured writer cap. An eligible
-build drive also supplies the default Cargo target path. Host-sync
+mounted build drive also supplies the default Cargo target path. Host-sync
 preserves other assignments, reloads the user manager, and restarts active
 units whose profile values differ from their main process environment. After
 restarting a unit, host-sync verifies the profile values in the replacement

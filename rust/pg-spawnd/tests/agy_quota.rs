@@ -5,6 +5,29 @@ mod test_python;
 
 use serde_json::Value;
 
+/// A catalog review candidate is probed once, at its route rank.
+#[test]
+fn review_probes_share_catalog_route_rank_and_visit_each_leg_once() {
+    let output = test_python::command()
+        .env_remove("PLANGRAPH_ROUTE_POLICY")
+        .args([
+            "-c",
+            r#"
+from plangraph.planner.legs import routed_review_legs
+ids = [leg.id for leg in routed_review_legs()]
+assert len(ids) == len(set(ids))
+assert ids.index('opencode-go-kimi-k3.1-pro') < ids.index('agy-gemini-4-argon-low'), ids
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
 fn native_review_prefers_hydrogen_then_muse_then_subq() {
     let output = test_python::command()

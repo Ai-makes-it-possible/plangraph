@@ -337,6 +337,10 @@ records were omitted. Narrow the recall with `--query`, or pass `--full true` to
 print all records returned by the transport. `--history true` includes superseded
 versions.
 
+The CLI uses its offline copy only for central graph recalls. A writer or
+alternate graph outage is reported to the caller. A contract mismatch
+reported during `snapshot-pull` also queues a routing alert.
+
 Memory validation refuses recognizable credentials and high-entropy unlabeled
 tokens. Operational paths, keeper keys, slugs and ordinary configuration prose
 can be stored. The scanner rechecks old secret refusals under the current policy

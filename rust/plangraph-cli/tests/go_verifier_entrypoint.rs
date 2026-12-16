@@ -45,6 +45,99 @@ with patch.dict(os.environ, PLANGRAPH_KEEPER_PARSER='relative-parser'), \
     );
 }
 
+/// Document parsing uses the configured Rust parser and permits concurrent document reads.
+#[test]
+fn keeper_go_document_parser_ignores_path_and_does_not_serialize_reads() {
+    let output = test_python::command()
+        .env("PLANGRAPH_KEEPER_PARSER", env!("CARGO_BIN_EXE_plangraph"))
+        .args([
+            "-c",
+            r#"
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from unittest.mock import patch
+import os
+import shutil
+import subprocess
+from plangraph.keeper.evidence_decisions import _document_go_rows
+
+with patch.object(shutil, 'which', side_effect=AssertionError('consulted PATH')):
+    assert _document_go_rows('| D-1 | demo | GO #12 |')['D-1']['pr'] == 12
+
+barrier = Barrier(2, timeout=3)
+def parse(argv, **kwargs):
+    assert argv == [os.environ['PLANGRAPH_KEEPER_PARSER'], 'go-statement', '--document']
+    assert kwargs['check'] and kwargs['timeout'] == 10
+    barrier.wait()
+    return subprocess.CompletedProcess(argv, 0, '{}')
+
+with patch.object(subprocess, 'run', side_effect=parse), ThreadPoolExecutor(2) as pool:
+    assert list(pool.map(_document_go_rows, ['first fixture', 'second fixture'])) == [{}, {}]
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Raw-row adapters provide the same GO evidence during a fresh enforcement read.
+#[test]
+fn keeper_fresh_book_indexes_go_for_raw_row_adapters() {
+    let output = test_python::command()
+        .env("PLANGRAPH_KEEPER_PARSER", env!("CARGO_BIN_EXE_plangraph"))
+        .args([
+            "-c",
+            r#"
+from plangraph.keeper.evidence_decisions import decision_book
+
+class Rows:
+    def _rows_strict(self):
+        return {'D-1': ['| D-1 | demo | GO #12; GO-KEYS [demo:ITEM] |']}
+
+book = decision_book(Rows(), fresh=True)
+assert book['go_rows']['D-1']['keys'] == ['demo:ITEM']
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// A companion ruling cannot supply a head to the accepted GO when checking a merged part.
+#[test]
+fn keeper_merged_part_ignores_sibling_rulings() {
+    let output = test_python::command()
+        .env("PLANGRAPH_KEEPER_PARSER", env!("CARGO_BIN_EXE_plangraph"))
+        .args([
+            "-c",
+            r#"
+from plangraph.keeper.store_runs import RunsMixin
+
+class NoProof:
+    def _adapter(self, name):
+        raise AssertionError('checked a proof without a GO-HEAD in the accepted statement')
+
+row = 'RULINGS (1) GO aaaaaaaa; Batch 3, part head bbbbbbbb (2) NO GO; GO-HEAD ' + 'f' * 40
+assert RunsMixin._merged_go_part(NoProof(), {}, row) is None
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// CI uses the Rust verifier as the sole implementation of landing verification.
 #[test]
 fn landing_verification_has_one_entrypoint() {

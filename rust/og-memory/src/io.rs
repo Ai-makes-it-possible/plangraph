@@ -53,6 +53,10 @@ pub trait Transport {
     fn preflight_write(&self, _fact: &Envelope) -> Result<(), Error> {
         Ok(())
     }
+    /// Whether this reader uses the central graph stored by the CLI baseline pull.
+    fn supports_local_copy(&self) -> bool {
+        false
+    }
     fn read(&mut self, project: &str) -> Result<Snapshot, Error>;
     fn commit(&mut self, fact: &Validated, if_graph_commit: &str) -> Result<Receipt, Error>;
     /// Flag one saved fact superseded, keeping its record and receipt. Same
@@ -94,13 +98,15 @@ impl<T: Transport> Memory<T> {
         self.local_copy = Some((directory, now));
     }
 
-    /// Read verified facts and use the CLI copy only when the transport reports an outage.
+    /// Read verified facts and use the central copy only on a central transport outage.
     pub fn recall(&mut self, project: &str) -> Result<Recall<'_>, Error> {
         if !crate::slug_ok(project) || project.starts_with("routing-") {
             return Err(Error::InvalidScope);
         }
         let (snapshot, age) = match (self.transport.read(project), &self.local_copy) {
-            (Err(Error::Outage), Some((directory, now))) => {
+            (Err(Error::Outage), Some((directory, now)))
+                if self.transport.supports_local_copy() =>
+            {
                 let (copy, age) = crate::local_copy::load(directory, project, *now)?;
                 (copy, Some(age))
             }

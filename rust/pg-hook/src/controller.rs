@@ -40,13 +40,13 @@ fn whole_suite(command: &str, depth: u8) -> Option<&'static str> {
         let args = args.as_slice();
         if verb == "cargo" {
             if let Some(at) = args.windows(2).position(|pair| pair == ["nextest", "run"]) {
-                if !cargo_filter(&args[at + 2..]) {
+                if !cargo_filter(&args[at + 2..], true) {
                     return Some("cargo nextest run --manifest-path rust/Cargo.toml");
                 }
             } else if args
                 .iter()
                 .position(|arg| arg == "test")
-                .is_some_and(|at| !cargo_filter(&args[at + 1..]))
+                .is_some_and(|at| !cargo_filter(&args[at + 1..], false))
             {
                 return Some("cargo test --manifest-path rust/Cargo.toml");
             }
@@ -97,7 +97,7 @@ fn command_operands(words: &[String]) -> Vec<String> {
 }
 
 /// Detect an explicit Cargo test target or name, ignoring values of build options.
-fn cargo_filter(args: &[String]) -> bool {
+fn cargo_filter(args: &[String], nextest: bool) -> bool {
     let separator = args
         .iter()
         .position(|arg| arg == "--")
@@ -106,17 +106,28 @@ fn cargo_filter(args: &[String]) -> bool {
     let all_packages = options
         .clone()
         .any(|arg| matches!(arg.as_str(), "--workspace" | "--all"));
-    let mut value = false;
-    for arg in options {
-        if value {
-            value = false;
-            continue;
+    let mut options = options.map(String::as_str);
+    while let Some(arg) = options.next() {
+        if nextest {
+            let expression = match arg {
+                "-E" | "--filterset" | "--filter-expr" => options.next(),
+                _ => arg
+                    .strip_prefix("--filterset=")
+                    .or_else(|| arg.strip_prefix("--filter-expr="))
+                    .or_else(|| arg.strip_prefix("-E")),
+            };
+            if let Some(expression) = expression {
+                if nextest_filter(expression) {
+                    return true;
+                }
+                continue;
+            }
         }
-        if matches!(arg.as_str(), "-p" | "--package") {
+        if matches!(arg, "-p" | "--package") {
             if !all_packages {
                 return true;
             }
-            value = true;
+            options.next();
             continue;
         }
         if arg.starts_with("--package=") || (arg.starts_with("-p") && arg.len() > 2) {
@@ -125,7 +136,7 @@ fn cargo_filter(args: &[String]) -> bool {
             }
             continue;
         }
-        if matches!(arg.as_str(), "--test" | "--bin" | "--example" | "--bench")
+        if matches!(arg, "--test" | "--bin" | "--example" | "--bench")
             || ["--test=", "--bin=", "--example=", "--bench="]
                 .iter()
                 .any(|flag| arg.starts_with(flag))
@@ -133,8 +144,8 @@ fn cargo_filter(args: &[String]) -> bool {
         {
             return true;
         }
-        value = matches!(
-            arg.as_str(),
+        if matches!(
+            arg,
             "-j" | "--jobs"
                 | "--profile"
                 | "--manifest-path"
@@ -145,8 +156,8 @@ fn cargo_filter(args: &[String]) -> bool {
                 | "--exclude"
                 | "--config"
                 | "-Z"
-                | "-E"
-                | "--filterset"
+                | "--color"
+                | "--message-format"
                 | "--config-file"
                 | "--cargo-profile"
                 | "--status-level"
@@ -154,9 +165,26 @@ fn cargo_filter(args: &[String]) -> bool {
                 | "--test-threads"
                 | "--retries"
                 | "--partition"
-        );
+        ) {
+            options.next();
+        }
     }
     args.get(separator + 1..).is_some_and(binary_filter)
+}
+
+/// Only recognize standalone, positive nextest test-name selectors.
+fn nextest_filter(expression: &str) -> bool {
+    expression
+        .trim()
+        .strip_prefix("test(")
+        .and_then(|name| name.strip_suffix(')'))
+        .map(|name| name.trim().trim_start_matches(['=', '~']))
+        .is_some_and(|name| {
+            !name.is_empty()
+                && name.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b':' | b'-' | b'.')
+                })
+        })
 }
 
 /// Identify a positive test-name filter in arguments forwarded to the test binary.

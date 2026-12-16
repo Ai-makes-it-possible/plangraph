@@ -63,9 +63,9 @@ unverified host.
 | plangraph-projector.service | continuous projector run loop (30 s poll): attempts reach the keeper | keeper host |
 | plangraph-projector-reconcile.service | one nightly run: reconcile open Temporal workflows vs keeper state | keeper host |
 | plangraph-projector-reconcile.timer | nightly timer (03:30) starting the reconcile service | keeper host |
-| plangraph-oversight-check.service + .timer | installed oversight runner every 30 min | keeper host |
+| plangraph-oversight-check.service + .timer | Keeper digest and alarms every 30 min, after host oversight | keeper host |
 | plangraph-quota-alarms.service + .timer | quota 50/75/90 % alarms from the gateway quota_snapshots to routing every 15 min (read-only; require `QUOTA_SNAPSHOT_DB` in `~/.config/plangraph/quota-alarms.env` to a read-only mount or copy of the gateway sqlite so no docker group is needed; the service fails if this setting is missing; `systemctl --user enable --now plangraph-quota-alarms.timer` on the gateway host after copying both files) | gateway host |
-| plangraph-review-probe.service + .timer | probe every routed review leg (`REVIEW_ORDER`) with a tiny OK prompt on a 15 min timer, allowing the full sequential probe budget plus overhead, booking down legs that fail and emitting a one-time `missing_manage_key` alert via `pg-spawnd check-manage-key` | spawner host |
+| plangraph-review-probe.service + .timer | probe every routed review leg in catalog rank order with a tiny OK prompt on a 15 min timer, allowing the full sequential probe budget plus overhead, booking down legs that fail and emitting a one-time `missing_manage_key` alert via `pg-spawnd check-manage-key` | spawner host |
 | plangraph-render.service | one tick: follow the gated head, render the static page, check the stamp | render host |
 | plangraph-render.timer | timer driving plangraph-render.service every 5 min | render host |
 | pg-wsl-cache-guard.service + .timer | sample Windows free physical memory every three minutes and reclaim WSL page cache below the configured floor | WSL worker, system units |
@@ -392,3 +392,19 @@ item, reads the origin decisions document, and asks Keeper to preview
 `close-merged --from-open`. The probes share a 60-second deadline. A failed
 step restores the previous drop-in, reloads the manager, and restarts the
 previous checkout. A schema change requires the protected migration command.
+
+## Switching a feeder from shadow to live
+
+Use the shadow report to review placements and coverage on the host.
+After a healthy readback and rollout approval, add this user service drop-in
+to switch the existing timer to live ticks.
+
+```ini
+[Service]
+ExecStart=
+ExecStart=%h/.local/bin/plangraph feed --once --live-facts
+```
+
+Run `systemctl --user daemon-reload` to apply the drop-in for the next tick.
+The live command honors `feeder.off`. Removing the drop-in and reloading the
+user manager restores scheduled shadow decisions.

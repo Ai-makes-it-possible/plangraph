@@ -72,7 +72,9 @@ fn main() {
     });
     if args == ["snapshot-pull"] {
         let started = std::time::Instant::now();
-        match local_copy::refresh(&transport, &state, env.now) {
+        let result = local_copy::refresh(&transport, &state, env.now);
+        report_contract(&transport, &env);
+        match result {
             Ok(info) => println!(
                 "og-memory snapshot-pull saved commit={} duration_ms={}",
                 info.commit,

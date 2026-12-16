@@ -247,7 +247,7 @@ fn deploy_manifest_stall_watchdog_without_its_installer_fails_the_installer_chec
     );
 }
 
-/// The scheduled check executes the installed observer directly and reports its exit status.
+/// The keeper check refreshes its host inputs and writes to the deployed keeper digest path.
 #[test]
 fn oversight_service_continues_to_keeper_after_an_observer_failure() {
     let unit =
@@ -258,9 +258,29 @@ fn oversight_service_continues_to_keeper_after_an_observer_failure() {
         .filter_map(|line| line.strip_prefix("ExecStart="));
     assert_eq!(
         commands.next(),
-        Some("%h/.local/bin/plangraph oversight-check")
+        Some("/usr/bin/python3 -m plangraph.keeper.cli --config %h/.local/share/plangraph/keeper.json oversight-check --out-dir %h/.local/share/plangraph/oversight")
     );
     assert!(commands.next().is_none());
-    assert!(!unit.contains("WorkingDirectory="));
-    assert!(!unit.contains("PYTHONPATH"));
+    assert!(unit
+        .lines()
+        .any(|line| line == "Wants=pg-oversight.service"));
+    assert!(unit.lines().any(
+        |line| line.strip_prefix("After=").is_some_and(|targets| targets
+            .split_whitespace()
+            .any(|unit| unit == "pg-oversight.service"))
+    ));
+    assert!(unit.contains("WorkingDirectory=%h/code/plangraph"));
+    assert!(unit.contains("Environment=PYTHONPATH=%h/code/plangraph/src"));
+}
+
+/// A timer-started landing tick pulls network readiness into its start transaction.
+#[test]
+fn land_train_tick_waits_for_network_online() {
+    let unit = include_str!("../../../deploy/systemd/pg-land-train-tick.service");
+    assert!(unit
+        .lines()
+        .any(|line| line == "Wants=network-online.target"));
+    assert!(unit
+        .lines()
+        .any(|line| line == "After=network-online.target"));
 }

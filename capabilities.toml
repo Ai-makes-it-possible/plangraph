@@ -45,6 +45,9 @@ documentation = "docs/operations/spawner-disk-admission.md#native-writer-capacit
 ["pg-spawnd ps"]
 documentation = "docs/spawner-ps.md#cross-host-ps"
 
+["plangraph genconfig sources"]
+documentation = "docs/fleet-sync.md"
+
 ["pg-spawnd lane-admit"]
 documentation = "docs/native-writer-progress-admission.md#native-batch-ownership"
 
@@ -58,6 +61,9 @@ documentation = "docs/REVIEW-METHOD.md#review-a-landed-head"
 
 ["pg-spawnd review seat admission"]
 documentation = "docs/routing.md#review-seat-concurrency"
+
+["pg-spawnd render-review-order"]
+documentation = "docs/spawner-leg-state.md"
 
 ["pg-spawnd batch brief rendering"]
 documentation = "docs/writer-feeder.md#batch-brief-rendering"
