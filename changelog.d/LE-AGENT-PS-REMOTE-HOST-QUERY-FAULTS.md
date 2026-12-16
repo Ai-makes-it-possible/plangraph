@@ -8,3 +8,4 @@ The generated ps host entry now carries the registry's `state_dir`, and the remo
 query (ps, lifecycle and coverage forms, POSIX, WSL and Windows) runs with
 `PLANGRAPH_SPAWN_STATE` set to it, so runs launched into a nondefault state directory
 are no longer omitted.
+The Rust MCP service now includes the configured fleet query and preserves healthy hosts beside remote failure rows.

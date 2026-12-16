@@ -35,3 +35,7 @@ exposing configuration contents. A missing file or an empty hosts list remains
 local-only. Fan-out uses at most 16 workers; stdout is capped at 1 MiB and stderr
 is discarded. MCP performs the fan-out off the event loop. Only unknown rows
 expose reasons.
+
+The Rust MCP service uses the bounded CLI fleet query when the ps inventory
+exists. Its local records remain available if the fleet query fails entirely,
+along with an unknown row for the failed query.

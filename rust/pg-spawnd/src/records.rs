@@ -279,6 +279,46 @@ pub(crate) fn mcp_run_text(payload: Value, state: &Path, verbose: bool) -> Strin
     }
 }
 
+/// Present local records and the bounded fleet listing used by the CLI.
+pub(crate) fn list_fleet_runs(state: &Path) -> Vec<Value> {
+    let mut local = list_runs(state);
+    if std::fs::symlink_metadata(crate::doctor_sources::inventory_path())
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    {
+        return local;
+    }
+    let query = crate::adapter::Adapter(state).run(
+        &["ps".into(), "--all-hosts".into()],
+        std::time::Duration::from_secs(45),
+    );
+    let Some(listing) = query
+        .ok()
+        .filter(|(code, _, _)| *code == 0)
+        .and_then(|(_, bytes, _)| serde_json::from_slice::<Value>(&bytes).ok())
+    else {
+        local.push(serde_json::json!({
+            "host": "remote-query", "status": "unknown", "reason": "host query failed"
+        }));
+        return local;
+    };
+    if let Some(rows) = listing["runs"].as_array() {
+        let local_ids: std::collections::BTreeSet<_> = local
+            .iter()
+            .filter_map(|row| row["run_id"].as_str().map(str::to_owned))
+            .collect();
+        local.extend(
+            rows.iter()
+                .filter(|row| {
+                    row["run_id"]
+                        .as_str()
+                        .is_none_or(|id| !local_ids.contains(id))
+                })
+                .cloned(),
+        );
+    }
+    local
+}
+
 pub(crate) fn list_runs(state: &Path) -> Vec<Value> {
     let mut paths: Vec<_> = std::fs::read_dir(state.join("runs"))
         .into_iter()
