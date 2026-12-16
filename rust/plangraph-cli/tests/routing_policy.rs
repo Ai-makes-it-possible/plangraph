@@ -53,6 +53,94 @@ print(json.dumps({role: command('agy', '', 'agy/gemini-4-hydrogen-high', role=ro
 }
 
 #[test]
+fn agy_tools_command_uses_plan_only_for_review() {
+    let result = caller(
+        r#"
+import json
+from plangraph.routing_support.clients import build_standalone_fallback_command as command
+models = ['gemini-4-hydrogen-medium', 'Gemini-4-Hydrogen-medium', 'gemini-4-argon-low',
+          'agy/gemini-4-argon-medium', 'claude-sonnet-5-5-high', 'agy/claude-sonnet-5-5-high']
+print(json.dumps({role: [command('agy', '', model, role=role) for model in models]
+                  for role in ['review', 'implement']}))
+"#,
+    );
+    for (role, mode) in [("review", "plan"), ("implement", "accept-edits")] {
+        for row in result[role].as_array().unwrap() {
+            let argv = row.as_array().unwrap();
+            assert!(argv.windows(2).any(|pair| pair == ["--mode", mode]));
+            assert!(!argv
+                .iter()
+                .any(|arg| arg == "--dangerously-skip-permissions"));
+            let settings = argv
+                .windows(2)
+                .find(|pair| pair[0] == "--settings")
+                .unwrap();
+            let settings: Value = serde_json::from_str(settings[1].as_str().unwrap()).unwrap();
+            if role == "review" {
+                let allow = settings["permissions"]["allow"].as_array().unwrap();
+                assert!(allow.iter().any(|entry| entry == "command(*)"));
+                assert!(allow.iter().any(|entry| entry == "read_file(*)"));
+            } else {
+                assert!(argv.iter().any(|arg| arg == "--sandbox"));
+                assert_eq!(
+                    settings,
+                    serde_json::json!({"toolPermission": "proceed-in-sandbox"})
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn standalone_agy_review_legs_without_plan_mode_keep_the_read_allow_list() {
+    let result = caller(
+        r#"
+import json
+from plangraph.routing_support.clients import AGY_REVIEW_SETTINGS, build_standalone_fallback_command as command
+print(json.dumps(dict(settings=AGY_REVIEW_SETTINGS,
+    review=command('agy', '', 'claude-opus-5-5-high', role='review'),
+    writer=command('agy', '', 'claude-opus-5-5-high', role='implement'))))
+"#,
+    );
+    let review = result["review"].as_array().unwrap();
+    assert_eq!(review[..2], ["agy", "--settings"]);
+    assert_eq!(review[2], result["settings"]);
+    assert!(!review
+        .iter()
+        .any(|arg| arg == "--mode" || arg == "--dangerously-skip-permissions"));
+    let writer = result["writer"].as_array().unwrap();
+    assert_eq!(writer[0], "agy");
+    let settings = writer
+        .windows(2)
+        .find(|pair| pair[0] == "--settings")
+        .unwrap();
+    assert_eq!(settings[1], "{\"toolPermission\":\"proceed-in-sandbox\"}");
+}
+
+#[test]
+fn bare_agy_opus_uses_stored_quota_instead_of_gateway_discovery() {
+    let result = caller(
+        r#"
+import json
+from types import SimpleNamespace
+from plangraph.routing_support.leg_state import LegAdapter
+visits = []
+def snapshot():
+    visits.append('gateway')
+    return {}
+store = SimpleNamespace(leg_status=lambda *args, **kwargs: {'state': 'limited', 'reason': 'quota'})
+reader = LegAdapter(store, SimpleNamespace(snapshot=snapshot), [], enabled=True)
+states = [reader.leg_status(leg) for leg in ['claude-opus-5-5', 'claude-opus-5-5-high', 'agy/claude-opus-5-5-medium']]
+print(json.dumps(dict(states=states, visits=visits)))
+"#,
+    );
+    assert_eq!(result["visits"], serde_json::json!([]));
+    for state in result["states"].as_array().unwrap() {
+        assert_eq!(state["reason"], "quota");
+    }
+}
+
+#[test]
 fn agy_argv_unchanged_while_preparing_the_stdin_payload() {
     let result = caller(
         r#"

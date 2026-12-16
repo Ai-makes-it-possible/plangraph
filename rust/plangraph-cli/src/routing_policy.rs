@@ -64,6 +64,23 @@ fn selected_seats(slots: Vec<usize>) -> Vec<usize> {
     selected
 }
 
+#[derive(Deserialize)]
+struct QuotaLeg {
+    leg: String,
+    models: Vec<String>,
+}
+
+impl QuotaLeg {
+    /// Identify a bare native model or one of its effort variants.
+    fn is_agy(&self) -> bool {
+        self.models.iter().any(|model| {
+            self.leg
+                .strip_prefix(model)
+                .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('-'))
+        })
+    }
+}
+
 /// Read admitted routing facts from stdin and return the selected JSON argv or seat indexes.
 pub fn run(args: &[String]) -> i32 {
     let input = io::stdin().lock();
@@ -74,8 +91,11 @@ pub fn run(args: &[String]) -> i32 {
         Some("required-seats") => {
             serde_json::from_reader(input).map(|slots| json!(selected_seats(slots)))
         }
+        Some("agy-quota-leg") => {
+            serde_json::from_reader::<_, QuotaLeg>(input).map(|request| json!(request.is_agy()))
+        }
         _ => {
-            eprintln!("usage: plangraph routing-policy agy-argv|required-seats");
+            eprintln!("usage: plangraph routing-policy agy-argv|required-seats|agy-quota-leg");
             return 2;
         }
     };
