@@ -127,7 +127,7 @@ fn port(
             changed = Some(edit.path);
         }
     }
-    let Some(path) = changed.filter(|_| added == 1 && deleted > added) else {
+    let Some(path) = changed.filter(|_| added == 1 && deleted >= added) else {
         return Ok(false);
     };
     let patch = diff(commit, parents, "--patch", &[&format!(":(literal){path}")])?;

@@ -204,12 +204,6 @@ def affected_pytest():
                     temporary.cleanup()
 
 
-POSTGRES_TEST_NAMES = frozenset({
-    "test_keeper_pg_unit.py", "test_keeper_pg_parity.py", "test_keeper_pg_copy.py",
-    "test_projector_ddl.py", "test_worker_claim.py", "test_claim_parity_dispatch.py",
-})
-_KEEPER_TEST_IMPORT = re.compile(r"keeper_util|door_util|plangraph\.keeper|from plangraph import")
-KEEPER_TEST_RE = re.compile(r"^tests/test_keeper_[^/]+\.py$")
 POSTGRES_BIN_GLOBS = ("/usr/lib/postgresql/*/bin", "/usr/local/pgsql/bin", "/opt/homebrew/opt/postgresql@16/bin")
 POSTGRES_TEST_DSN = "PLANGRAPH_TEST_PG_DSN"
 KEEPER_POSTGRES_ENV = (POSTGRES_TEST_DSN, "PG_DSN", "PG_KEEPER_BACKEND")
@@ -217,12 +211,7 @@ KEEPER_POSTGRES_ENV = (POSTGRES_TEST_DSN, "PG_DSN", "PG_KEEPER_BACKEND")
 
 def postgres_test_source(path, source=""):
     """Classify the same contract and keeper paths in local and CI entry sets."""
-    path = Path(path)
-    if path.parts[:2] == ("tests", "contract"):
-        return True
-    return path.parent == Path("tests") and (
-        path.name in POSTGRES_TEST_NAMES or KEEPER_TEST_RE.fullmatch(path.as_posix()) is not None
-        or _KEEPER_TEST_IMPORT.search(source) is not None)
+    return json.loads(subprocess.run(["plangraph", "postgres-test-source", os.fspath(path)], input=source, encoding="utf-8", capture_output=True, check=True, timeout=10).stdout)
 
 
 def keeper_postgres_files(root, changed):

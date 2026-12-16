@@ -748,7 +748,7 @@ def remote_spawn(name, host, card, prompt, options, *, automatic=False, checkout
                         source_repo, dict(base_ref=checkout_head) if checkout_head else rewritten, Path(local))
                 except (OSError, ValueError, subprocess.SubprocessError):
                     raise RemoteRefusal('could not prepare the checkout commits') from None
-                if placement:
+                if placement := placement or (json.loads(subprocess.run(['plangraph', 'overflow-fallback-placement', checkout_head, PLACEMENT_BRANCHES], capture_output=True, check=True, timeout=10).stdout) if checkout_head else None):
                     rewritten['base_ref'] = placement['ref']
                 if checkout_head:
                     # A continuation must still begin from the supplied checkout's pinned HEAD.
@@ -810,7 +810,7 @@ def remote_spawn(name, host, card, prompt, options, *, automatic=False, checkout
                    PLANGRAPH_PLACED_HOST=name, PYTHONPATH=host['spawner_src'],
                    PLANGRAPH_PLACEMENT_REASON=host.get('placement_reason') or 'registry placement')
         if checkout_head:
-            env['PLANGRAPH_PLACED_BASE'] = placement['ref']
+            env['PLANGRAPH_PLACED_BASE'] = subprocess.run(['plangraph', 'overflow-placed-base', checkout_head], input=json.dumps(placement, default=str), capture_output=True, text=True, check=True, timeout=10).stdout.strip()
         if bundle_proof:
             env['PLANGRAPH_REVIEW_BUNDLE_INPUT'] = json.dumps(dict(
                 bundle_proof, directory=directory, repo=checkout,

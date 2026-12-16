@@ -238,7 +238,15 @@ rust/plangraph-cli/tests/ci_timing.rs -> docs/ci-watch.md
 rust/plangraph-cli/src/land/join_regressions.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/join_check/entry_set.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/join-regressions.toml -> docs/landing-train.md
-rust/pg-spawnd/src/windows_ci_commands.rs -> docs/landing-train.md
+rust/worker-core/src/windows_ci_commands.rs -> docs/landing-train.md
+rust/plangraph-cli/tests/windows_replay_bridge.rs -> docs/landing-train.md
+rust/plangraph-cli/src/pytest_postgres.rs -> docs/TESTING.md
+rust/plangraph-cli/tests/postgres_test_classification.rs -> docs/TESTING.md
+rust/worker-core/tests/keeper_placement_report.rs -> docs/placement-rules.md
+rust/plangraph-cli/src/standalone_agy.rs -> docs/lean-review-harness.md
+rust/plangraph-cli/tests/agy_standalone.rs -> docs/lean-review-harness.md
+rust/plangraph-cli/tests/cancel_cleanup_bridge.rs -> docs/SPAWNER.md
+rust/plangraph-cli/tests/overflow_placed_base.rs -> docs/SPAWNER.md
 rust/pg-spawnd/tests/ci_merge_policy/full_tier.rs -> docs/TESTING.md
 rust/pg-spawnd/tests/ci_merge_policy/draft_lane.rs -> docs/ci-gate.md
 rust/pg-spawnd/tests/native_writer_fixture/card.rs -> docs/native-codex-writer.md

@@ -401,3 +401,10 @@ Live acceptance remains a deployment obligation: demonstrate both hosts green,
 merge/CI success and a non-writer-family review seat. Hermetic tests do not claim
 that evidence. Named defect: configured source checkout deleted while remote ps
 continued using its stale configured path; the source probe now detects this.
+
+### Keeper report fixture
+
+The Rust report fixture runs the keeper projection with the Cargo-built placement
+helper and allocates a fresh PostgreSQL schema for each case. It drops the schema
+after the case finishes. It checks class defaults and host overrides using
+synthetic host IDs. The PostgreSQL CI job supplies the disposable database.

@@ -9,6 +9,8 @@ use plangraph_cli::{base_fresh, env, feeder, setup};
 use std::path::PathBuf;
 
 mod keeper_restart;
+mod pytest_postgres;
+mod standalone_agy;
 
 fn main() {
     std::process::exit(run());
@@ -379,4 +381,37 @@ fn run() -> i32 {
         println!("{row}");
     }
     code
+}
+
+/// Return the transferred checkout ref, or the pinned commit if no ref was transferred.
+fn overflow_placed_base(head: &str) -> i32 {
+    let placement: serde_json::Value = match serde_json::from_reader(std::io::stdin().lock()) {
+        Ok(placement) => placement,
+        Err(error) => {
+            eprintln!("overflow-placed-base: {error}");
+            return 2;
+        }
+    };
+    let base = placement["ref"].as_str().filter(|name| !name.is_empty());
+    println!("{}", base.unwrap_or(head));
+    0
+}
+
+/// Make a worker ref for an explicit checkout whose commit needs no local bundle.
+fn overflow_fallback_placement(head: &str, prefix: &str) -> i32 {
+    if !matches!(head.len(), 40 | 64) || !head.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        eprintln!("overflow-fallback-placement: invalid checkout head");
+        return 2;
+    }
+    let mut nonce = [0; 16];
+    if let Err(error) = getrandom::fill(&mut nonce) {
+        eprintln!("overflow-fallback-placement: {error}");
+        return 2;
+    }
+    let reference = format!("{prefix}{:032x}", u128::from_ne_bytes(nonce));
+    println!(
+        "{}",
+        serde_json::json!({"sha": head, "ref": reference, "staged": null})
+    );
+    0
 }

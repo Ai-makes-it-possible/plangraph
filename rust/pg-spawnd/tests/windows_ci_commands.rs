@@ -49,3 +49,16 @@ fn windows_replay_refuses_a_second_leg_without_cargo_tests() {
     assert!(!output.status.success(), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("zero tests"));
 }
+
+#[test]
+fn windows_replay_accepts_bare_cargo_test_and_ascii_spacing() {
+    let output = replay(
+        "jobs:\n  rust-windows:\n    steps:\n      - run: |\n          cargo testing\n          cargo test\n          cargo\t test --lib\n",
+    );
+    assert!(output.status.success(), "{output:?}");
+    let commands: Vec<Vec<String>> = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        commands,
+        [&["cargo", "test"][..], &["cargo", "test", "--lib"][..]]
+    );
+}

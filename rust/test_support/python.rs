@@ -75,6 +75,9 @@ pub fn use_cargo_binary(command: &mut Command, name: &str) -> bool {
     let Some(binary) = binary else {
         return false;
     };
+    if name == "plangraph" {
+        command.env("PLANGRAPH_KEEPER_PARSER", &binary);
+    }
     let path = command
         .get_envs()
         .find_map(|(key, value)| (key == "PATH").then_some(value).flatten())
