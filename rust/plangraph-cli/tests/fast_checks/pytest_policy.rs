@@ -1,6 +1,26 @@
 use super::{fast_checks_with_fixture_target, git, Fixture};
 use std::fs;
 
+#[test]
+fn affected_merge_build_tests_plan_the_spawner_launcher() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .current_dir(root)
+        .args([
+            "fast-checks",
+            "--plan",
+            "--files",
+            "tests/test_merge_batch_build.py",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let plan = String::from_utf8(output.stdout).unwrap();
+    let build = plan.find("fleet-spawnd: cargo build").expect(&plan);
+    assert!(build < plan.find("affected-tests:").expect(&plan), "{plan}");
+    assert!(plan.contains("--fleet-spawnd-prebuilt"), "{plan}");
+}
+
 /// Both previous and newly selected pytest steps must use the checkout's built policy.
 #[test]
 fn previous_pytest_uses_the_built_policy_with_or_without_a_new_pytest_step() {

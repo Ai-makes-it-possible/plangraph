@@ -1373,6 +1373,19 @@ jobs:
           # The dev profile lives in rust/Cargo.toml: a profile change must not reuse a target directory built with the old one.
           key: rust-dev-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
           restore-keys: rust-dev-${{ runner.os }}-
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Install pinned Python dependencies for Windows Rust tests
+        run: 'python -m pip install --quiet --require-hashes --only-binary=:all: -r ../requirements-ci.txt'
+      - name: Build the Windows CI policy
+        run: |
+          set -euo pipefail
+          cargo build --locked -p plangraph-cli --bin plangraph
+          target="$(cygpath -ua "${CARGO_TARGET_DIR:-target}")"
+          staged="$(cygpath -ua "$RUNNER_TEMP")/windows-ci-policy"
+          mkdir -p "$staged"
+          cp "$target/debug/plangraph.exe" "$staged/plangraph.exe"
+          printf 'PLANGRAPH_CI_BIN=%s\n' "$(cygpath -wa "$staged/plangraph.exe")" >> "$GITHUB_ENV"
       # The crate runs when the selection names it or names no crates (the whole workspace). pg-worker-core runs in the job
       # rust-windows-core beside this one.
       - name: cargo test -p pg-spawnd
@@ -1381,9 +1394,6 @@ jobs:
       - name: Setup contract on Windows
         if: ${{ !cancelled() && (needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' plangraph-cli ')) }}
         run: cargo test --locked -p plangraph-cli --test setup_contract --no-fail-fast
-      - uses: actions/setup-python@v5
-        if: needs.select.outputs.affected == 'true'
-        with: {python-version: "3.12"}
       - name: Build the disk test projection helper
         if: needs.select.outputs.affected == 'true' && (needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' pg-worker-core '))
         run: &windows-disk-test-helper |

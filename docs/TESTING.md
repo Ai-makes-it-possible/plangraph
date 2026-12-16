@@ -70,6 +70,8 @@ Pytest CI environment (read by `tests/conftest.py`, implemented in `tests/_split
   tests so `bounded-step` prints them when a shard hits `CI_STEP_SECONDS`. Pytest
   gives the serialized snapshot to `pg-spawnd ci-slowest-snapshot FILE` for atomic
   publication. An unavailable diagnostic destination leaves the test outcome intact.
+  The Windows spawner job installs the pinned pytest dependencies to exercise
+  this publication path.
 - `PYTEST_SHARD_TELEMETRY_OUT`: path where `bounded-step` writes per-shard wall duration, bound,
   and exit status JSON (uploaded from the `pytest` CI job as `pytest-shard-telemetry-<shard>`).
 - `PYTEST_QUARANTINE_FILE`: JSON ledger mapping a canonical test ID to

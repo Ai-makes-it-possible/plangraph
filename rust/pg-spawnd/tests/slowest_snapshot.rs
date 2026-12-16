@@ -23,7 +23,9 @@ fn pytest(dir: &Path, destination: &Path) -> Command {
         )
         .env("PYTEST_SHARD_SLOWEST_OUT", destination)
         .env("PYTEST_SHARD_SLOWEST_INTERVAL", "0.05")
+        .env("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
         .env_remove("PYTEST_ADDOPTS")
+        .env_remove("PYTEST_PLUGINS")
         .env_remove("PYTEST_SHARD")
         .current_dir(dir)
         .args([
@@ -52,8 +54,9 @@ fn unwritable_slowest_snapshot_does_not_fail_pytest() {
     let output = pytest(dir.path(), &destination).output().unwrap();
     assert!(
         output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stdout)
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
     assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
     assert!(destination.is_dir());

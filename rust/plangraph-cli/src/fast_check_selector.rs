@@ -10,6 +10,10 @@ use std::path::Path;
 mod affected_rust;
 
 const GUARD_TEST: &str = "tests/test_spawner_import_guard.py";
+const SPAWNER_TEST_INPUTS: &[&str] = &[
+    "tests/test_fleet_snapshot.py",
+    "tests/test_merge_batch_build.py",
+];
 
 /// fmt and clippy over `lint`, then the tests of `test`, in the workspace of `manifest`; the
 /// worker's tests run under the Temporal wrapper. A verb with no package is left out.
@@ -241,10 +245,14 @@ pub(super) fn plan(
     let rust = ["rust", "rust-worker", "rust-spike"]
         .iter()
         .any(|job| enabled(job));
-    // The selection decides the guard run and the pg-spawnd prebuild; a checkout without the
-    // fleet test and without Rust jobs needs neither.
+    // The selection decides the guard run and the pg-spawnd prebuild.
     let affected_tests: Vec<String> = match &affected {
-        Some(affected) if rust || root.join("tests/test_fleet_snapshot.py").is_file() => {
+        Some(affected)
+            if rust
+                || SPAWNER_TEST_INPUTS
+                    .iter()
+                    .any(|path| root.join(path).is_file()) =>
+        {
             let mut select = affected.args.clone();
             select.retain(|arg| arg != "--run");
             let selected = output(root, &select)?;
@@ -373,7 +381,7 @@ pub(super) fn plan(
     } else if let Some(mut affected) = affected {
         if affected_tests
             .iter()
-            .any(|path| path == "tests/test_fleet_snapshot.py")
+            .any(|path| SPAWNER_TEST_INPUTS.contains(&path.as_str()))
         {
             // Cargo verifies the sources even when another checkout built the cache last.
             steps.push(step(

@@ -178,6 +178,10 @@ pub(super) fn assert_dependency_installs(workflow: &str) {
             vec![format!("{install_options} ../requirements-ci.txt")],
         );
     }
+    expected.insert(
+        "rust-windows/steps/Install pinned Python dependencies for Windows Rust tests/run".into(),
+        vec![format!("{install_options} ../requirements-ci.txt")],
+    );
     assert_eq!(
         actual, expected,
         "Python dependency installs by workflow field"

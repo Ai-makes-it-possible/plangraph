@@ -1,4 +1,4 @@
-use super::{json, load, root, steps, Command, PathBuf, Regex, Value, SETUP};
+use super::{json, load, root, steps, workflow, Command, PathBuf, Regex, Value, SETUP};
 
 fn ci_files() -> Vec<PathBuf> {
     let mut out = vec![];
@@ -174,5 +174,35 @@ fn bounded_step_commands_cannot_select_a_different_toolchain() {
             std::panic::catch_unwind(|| check_steps(&[&step], "fixture", false)).is_err(),
             "accepted {command}"
         );
+    }
+}
+
+/// Both Windows spawner test modes need pytest and a CI executable Cargo can relink around.
+#[test]
+fn windows_spawner_tests_prepare_pytest_and_a_staged_policy() {
+    let workflow = workflow();
+    let list = steps(&workflow["jobs"]["rust-windows"]);
+    let index = |field: &str, value: &str| {
+        list.iter()
+            .position(|step| step[field] == json!(value))
+            .unwrap_or_else(|| panic!("missing Windows step {value}"))
+    };
+    let python = index("uses", "actions/setup-python@v5");
+    let packages = index(
+        "name",
+        "Install pinned Python dependencies for Windows Rust tests",
+    );
+    let policy = index("name", "Build the Windows CI policy");
+    assert!(list[python]["if"].is_null());
+    assert!(list[packages]["if"].is_null());
+    assert!(list[policy]["if"].is_null());
+    let install = list[packages]["run"].as_str().unwrap();
+    assert!(install.contains("--require-hashes") && install.contains("../requirements-ci.txt"));
+    let build = list[policy]["run"].as_str().unwrap();
+    assert!(build.contains("cargo build --locked -p plangraph-cli --bin plangraph"));
+    assert!(build.contains("cp ") && build.contains("PLANGRAPH_CI_BIN="));
+    for test in ["cargo test -p pg-spawnd", "Affected Windows Rust tests"] {
+        let test = index("name", test);
+        assert!(python < packages && packages < test && policy < test);
     }
 }

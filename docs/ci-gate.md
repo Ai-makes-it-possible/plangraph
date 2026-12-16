@@ -226,6 +226,10 @@ its isolated subprocesses. The command reports the running CLI when
 built by the shared fixture.
 Local fast checks build the checkout's policy CLI before retrying earlier pytest
 failures and pass that executable to both the retries and the affected tests.
+The Windows spawner job stages its policy executable outside Cargo's target
+directory so Rust and Python tests can use it during concurrent Cargo relinks.
+Affected merge-build tests use the same checkout-built spawner helper as fleet
+snapshot tests to launch the landing journal.
 
 ## Python dependencies
 
