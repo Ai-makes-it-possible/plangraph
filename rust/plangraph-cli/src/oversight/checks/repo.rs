@@ -78,7 +78,13 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
             );
         }
         let rows: Vec<_> = current.values().cloned().collect();
-        let signals = candidates(&repo, &rows, ctx.now, ctx.check.limit);
+        let signals = candidates(
+            &repo,
+            &rows,
+            ctx.now,
+            ctx.check.limit,
+            full::verify_recorded,
+        );
         (signals, json!(current))
     };
     Ok(Observation {
@@ -156,13 +162,19 @@ pub(super) fn red_signals(
 }
 
 /// Report aged integration heads without matching full-suite evidence.
-pub(super) fn candidates(repo: &Path, rows: &[Candidate], now: i64, limit: i64) -> Vec<Signal> {
+pub(super) fn candidates(
+    repo: &Path,
+    rows: &[Candidate],
+    now: i64,
+    limit: i64,
+    verify_full: impl Fn(&Path, &str, i64) -> Result<full::FullStamp, String>,
+) -> Vec<Signal> {
     let mut signals = Vec::new();
     for row in rows {
         if now.saturating_sub(row.seen) < limit {
             continue;
         }
-        let Err(reason) = verify_candidate(repo, row, now) else {
+        let Err(reason) = verify_candidate(row, verify_full(repo, &row.head, now)) else {
             continue;
         };
         let prefix: String = row.head.chars().take(8).collect();
@@ -185,9 +197,8 @@ pub(super) fn candidates(repo: &Path, rows: &[Candidate], now: i64, limit: i64) 
 }
 
 /// Match the published receipt to the tree observed for the candidate at the forge.
-fn verify_candidate(repo: &Path, row: &Candidate, now: i64) -> Result<(), String> {
-    let stamp = full::verify_recorded(repo, &row.head, now)?;
-    if stamp.tree != row.tree {
+fn verify_candidate(row: &Candidate, stamp: Result<full::FullStamp, String>) -> Result<(), String> {
+    if stamp?.tree != row.tree {
         return Err("full host-suite receipt tree differs from the observed candidate".into());
     }
     Ok(())

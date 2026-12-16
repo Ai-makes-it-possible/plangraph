@@ -138,19 +138,24 @@ impl Fixture {
     }
 
     fn run(&self) -> Value {
-        drive(self.fx.path(), &self.request, &self.main).unwrap()
+        drive(
+            self.fx.path(),
+            &self.request,
+            &self.main,
+            &self.data.path().join("hosts.json"),
+        )
+        .unwrap()
     }
 
     /// Publish a successful host report through the same verifier the coordinator uses.
     fn stamp(&self, head: &str) {
-        use pg_worker_core::{fast_check_stamp::full, hosts::HostRegistry};
+        use pg_worker_core::fast_check_stamp::full;
         let registry = self.data.path().join("hosts.json");
         std::fs::write(
             &registry,
             include_str!("../../../../docs/schemas/examples/hosts.example.json"),
         )
         .unwrap();
-        let registry = HostRegistry::load(&registry).unwrap();
         let tree = g(self.fx.path(), &["rev-parse", &format!("{head}^{{tree}}")]);
         let report = json!({
             "kind": "full", "version": 1, "source": "registered_host",
@@ -185,7 +190,13 @@ fn first_green_is_handed_to_landing_and_second_replays_main_with_its_original_re
     let mut fixture = Fixture::new();
     let first = fixture.add("first", &[1], Ci::Green);
     let second = fixture.add("second", &[2], Ci::Green);
-    let missing = drive(fixture.fx.path(), &fixture.request, &fixture.main).unwrap_err();
+    let missing = drive(
+        fixture.fx.path(),
+        &fixture.request,
+        &fixture.main,
+        &fixture.data.path().join("hosts.json"),
+    )
+    .unwrap_err();
     assert!(
         missing.contains(&first.train_sha) && missing.contains("full host-suite"),
         "{missing}"
@@ -213,7 +224,13 @@ fn first_green_is_handed_to_landing_and_second_replays_main_with_its_original_re
 
     // The runner reports the full run of the new head. The replay proof is recomputed.
     fixture.request.trains[1].ci = Ci::Green;
-    let missing = drive(fixture.fx.path(), &fixture.request, &fixture.main).unwrap_err();
+    let missing = drive(
+        fixture.fx.path(),
+        &fixture.request,
+        &fixture.main,
+        &fixture.data.path().join("hosts.json"),
+    )
+    .unwrap_err();
     assert!(missing.contains(next_head), "{missing}");
     fixture.stamp(next_head);
     let handoff = fixture.run();

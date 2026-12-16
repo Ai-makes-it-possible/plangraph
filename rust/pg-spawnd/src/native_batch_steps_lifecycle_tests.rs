@@ -33,8 +33,13 @@ fn worktree_start_checks_the_disk_floor_before_and_after_prepare() {
             "lane/fixture".into(),
         );
         let claim = actions.claim(&items).unwrap();
+        test_seam::check_disk_lock(Some(run.join("record.json")));
         actions.worktree(&claim.claim, &base).unwrap();
+        test_seam::check_disk_lock(None);
         assert!(worktree.is_dir());
+        let saved = crate::native_writer_host::commands::read_record(&run.join("record.json")).unwrap();
+        assert_eq!(saved["admitted_base_sha"], base);
+        assert_eq!(saved["base_admitted"], true);
         assert_eq!(test_seam::disk_samples_remaining(), Some(0));
         assert_eq!(actions.record["last_capacity_wait"]["phase"], "disk");
     }

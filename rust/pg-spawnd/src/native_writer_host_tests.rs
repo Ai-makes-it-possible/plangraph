@@ -275,7 +275,7 @@ fn stored_accept_with_changed_path_or_file_line_is_accepted() {
     }
 }
 
-/// A finding cites the reviewed diff even when the changed path has no extension.
+/// Acceptance needs diff evidence and weak entry-point diagnostics preserve the finding.
 #[test]
 fn native_verdict_requires_a_changed_path_and_surfaces_the_first_weak_finding() {
     let paths = ["router/bin/fleet-launch".to_owned()];
@@ -289,9 +289,11 @@ fn native_verdict_requires_a_changed_path_and_surfaces_the_first_weak_finding() 
         )
     };
     assert_eq!(verdict(cited)["verdict"], "REQUEST_CHANGES");
-    let weak = verdict(unrelated);
+    assert_eq!(verdict(unrelated)["verdict"], "REQUEST_CHANGES");
+    let bad_entry = "MED router/bin/unrelated:320 - stale role";
+    let weak = verdict(bad_entry);
     assert_eq!(weak["verdict"], "no_verdict");
-    assert_eq!(weak["first_finding"], unrelated);
+    assert_eq!(weak["first_finding"], bad_entry);
     let accepted = "FILES READ: router/bin/fleet-launch:320\nVERDICT: ACCEPT";
     assert_eq!(
         review_verdict(accepted, "head", &paths)["verdict"],

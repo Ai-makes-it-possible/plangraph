@@ -1,11 +1,29 @@
 //! Review the completed writer batch before running its affected checks.
 use super::{
-    fast_checks_through_infra, pre_review::final_gates, prompt_text, push, push_failure,
+    checks::run_checked_head, pre_review::final_gates, prompt_text, push, push_failure,
     record_head_acceptance, record_review, report, resume, resume_review_fix, review_round,
     round_cap, rounds, stage, timing, verify_round_head, Driver, FAST_CHECK_FIXES,
-    NO_COMMIT_RESUMES, PUSH_FIXES, REVIEW_DEFERRED, REVIEW_TRIES, REVIEW_UNSEATED_EXIT, STOPPED,
+    NO_COMMIT_RESUMES, PUSH_FIXES, REVIEW_DEFERRED, REVIEW_TRIES, STOPPED,
 };
 use serde_json::{json, Value};
+
+#[cfg(test)]
+#[test]
+fn previous_fast_check_failures_come_from_the_final_named_report() {
+    let failure = "FAILED test_fixture.py::unrelated\nfast-checks red tests:\n\
+                   pytest test_fixture.py::red\npytest-timeout test_fixture.py::timeout\n\
+                   rust pg-worker-core/lib unit::red\npytest test_fixture.py::red\n\
+                   stderr:\npytest test_fixture.py::not_in_the_report";
+    assert_eq!(
+        super::checks::named_fast_check_failures(failure)
+            .into_iter()
+            .collect::<Vec<_>>(),
+        [
+            "pytest test_fixture.py::red",
+            "rust pg-worker-core/lib unit::red"
+        ]
+    );
+}
 
 /// Use the host's positive review budget, defaulting to thirty minutes.
 pub(crate) fn review_budget_seconds() -> u32 {
@@ -19,82 +37,6 @@ pub(crate) fn review_budget_seconds() -> u32 {
 /// Recognize the language-policy diagnostic from a completed head or its writer report.
 fn python_freeze(failure: &str) -> bool {
     failure.contains("Python lines are frozen (D-7207).")
-}
-
-/// Run the exact-head affected checks after review and retain the full failure output for repairs.
-fn run_checked_head(
-    driver: &mut impl Driver,
-    record: &mut Value,
-    head: &str,
-) -> Result<Result<(), String>, (i32, String)> {
-    // Restore the previous red list from older run records before replacing their output.
-    if record["previous_fast_check_failures"].is_null() {
-        record["previous_fast_check_failures"] = json!(named_fast_check_failures(
-            record["fast_checks"]["output"].as_str().unwrap_or_default()
-        ));
-    }
-    record["fast_checks"] = json!({"head":head, "status":"running"});
-    driver.save(record).map_err(|e| (6, e))?;
-    let started = stage::now();
-    let checked = fast_checks_through_infra(driver, record, head);
-    let stamp_failure = (matches!(&checked, Ok(Ok(()))) && !driver.stamped(head))
-        .then(|| format!("fast checks exited successfully without a green stamp for {head}"));
-    stage::record(record, "fast_checks", head, started);
-    let checked = checked?;
-    let failure = checked.as_ref().err().or(stamp_failure.as_ref());
-    record["previous_fast_check_failures"] = json!(named_fast_check_failures(
-        failure.map_or("", String::as_str)
-    ));
-    record["fast_checks"] = match failure {
-        None => json!({"head":head, "status":"passed"}),
-        Some(failure) => json!({"head":head, "status":"failed", "output":failure}),
-    };
-    if failure.is_none()
-        && record["review_base"]["head"] == head
-        && record["review_base"]["upstream_floor"].is_string()
-    {
-        record["fast_checks"]["review_base"] = record["review_base"].clone();
-    }
-    driver.save(record).map_err(|e| (6, e))?;
-    if let Some(failure) = stamp_failure {
-        return Err((7, failure));
-    }
-    Ok(checked)
-}
-
-/// Recover the gate's distinct named failures from its final report, for the next check host.
-fn named_fast_check_failures(output: &str) -> std::collections::BTreeSet<&str> {
-    output
-        .rsplit_once("fast-checks red tests:\n")
-        .map(|(_, rows)| {
-            rows.lines()
-                .take_while(|row| {
-                    row.starts_with("pytest ")
-                        || row.starts_with("rust ")
-                        || row.starts_with("pytest-timeout ")
-                })
-                .filter(|row| !row.starts_with("pytest-timeout ") && row.len() <= 512)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-#[cfg(test)]
-#[test]
-fn previous_fast_check_failures_come_from_the_final_named_report() {
-    let failure = "FAILED test_fixture.py::unrelated\nfast-checks red tests:\n\
-                   pytest test_fixture.py::red\npytest-timeout test_fixture.py::timeout\n\
-                   rust pg-worker-core/lib unit::red\npytest test_fixture.py::red\n\
-                   stderr:\npytest test_fixture.py::not_in_the_report";
-    assert_eq!(
-        named_fast_check_failures(failure)
-            .into_iter()
-            .collect::<Vec<_>>(),
-        [
-            "pytest test_fixture.py::red",
-            "rust pg-worker-core/lib unit::red"
-        ]
-    );
 }
 
 /// Keep the writer and review sessions attached to a batch until its head is accepted and checked.
@@ -277,9 +219,12 @@ pub(super) fn writer_attempt(
         }
         gate_fixes = 0;
         let accepted = record["review"]["head"].as_str().unwrap_or_default();
-        let mut checks_only = false;
-        let accepted_exactly = record["review"]["verdict"] == "ACCEPT" && accepted == head;
-        let accepted_check_fix = record["review"]["verdict"] == "ACCEPT"
+        let deferred_head = super::review_record::deferred_head(record);
+        let deferred_route = deferred_head.is_some() || record["review_status"] == REVIEW_DEFERRED;
+        let mut checks_only = deferred_head == Some(head.as_str());
+        let seat_accepted = !deferred_route && record["review"]["verdict"] == "ACCEPT";
+        let accepted_exactly = seat_accepted && accepted == head;
+        let accepted_check_fix = seat_accepted
             && record["check_fix_from"].as_str() == Some(accepted)
             && driver.small_check_fix(accepted, &head);
         if accepted_check_fix {
@@ -287,7 +232,7 @@ pub(super) fn writer_attempt(
         } else {
             record.as_object_mut().unwrap().remove("accepted_check_fix");
         }
-        if !accepted_exactly && !accepted_check_fix {
+        if !checks_only && !accepted_exactly && !accepted_check_fix {
             verify_round_head(driver, record, &session, &head)?;
             record["review_ready"] = json!({
                 "head": head, "status": "passed", "review_base": record["review_base"],
@@ -330,7 +275,6 @@ pub(super) fn writer_attempt(
                 super::review_record::record_deferred_route(record, &review);
                 checks_only = true;
             } else {
-                record.as_object_mut().unwrap().remove("writer_checks_only");
                 record_review(record, review);
             }
         }
@@ -376,7 +320,9 @@ pub(super) fn writer_attempt(
                 if !rounds::tracked(record) && fixes > FAST_CHECK_FIXES {
                     return Err((7, format!("fast checks failed on {head}: {failure}")));
                 }
-                record["check_fix_from"] = record["review"]["head"].clone();
+                if !checks_only {
+                    record["check_fix_from"] = record["review"]["head"].clone();
+                }
                 resume(driver, record, &session, &format!("The fast checks failed on your head {head}:\n{failure}\nFix the cause, commit and end your turn; keep this session."))?;
                 continue;
             }
@@ -393,15 +339,7 @@ pub(super) fn writer_attempt(
             }
             driver.save(record).map_err(|error| (7, error))?;
             match push::accepted(driver, record, &head) {
-                Ok(()) if checks_only => {
-                    return Err((
-                        REVIEW_UNSEATED_EXIT,
-                        format!(
-                            "review route has no eligible seats: {}",
-                            record["review_causes"]
-                        ),
-                    ))
-                }
+                Ok(()) if checks_only => return Err(super::review_record::unseated_exit(record)),
                 Ok(()) => return Ok(0),
                 Err(failure) => {
                     let failures = push_failure(record, &head, &failure);

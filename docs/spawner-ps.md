@@ -5,6 +5,8 @@ the current host or `--state PATH` to select a different local state directory.
 The listing and feeder count a mirrored run once by run ID. When the owning
 host returns the run, its current status wins and the receipt can supply
 missing batch membership. A host error still has its own diagnostic row.
+The package probe can use the same local PID evidence for a run awaiting
+input. Reconciliation by `ps` still applies to records marked `running`.
 
 The Rust fleet listing uses the existing Python transport collector to query
 hosts. Without site configuration, ps retains its local-only behavior. An optional

@@ -153,7 +153,8 @@ command starts or resumes a writer. The label comes from the execution host.
 ## uv in WSL Windows checkouts
 
 The Rust fleet launcher, local seats and native writers set
-`UV_PROJECT_ENVIRONMENT` to `$HOME/.cache/uv-envs/<checkout>` for a working
+`UV_PROJECT_ENVIRONMENT` to a directory under `$HOME/.cache/uv-envs/` keyed by
+the SHA-256 of the full checkout path for a working
 directory under `/mnt/<drive>/`. A native writer's sandbox can write to its
 resolved environment directory.
 
@@ -162,3 +163,5 @@ project environment before invoking uv. For a Windows checkout,
 `uv_windows_project_environment` means the environment is missing or could
 write into the Windows checkout. `uv_windows_venv_home` means the existing
 `.venv/pyvenv.cfg` could not establish a Windows interpreter home.
+The guard checks uv's working directory and project overrides, including
+`-C`, as well as explicit virtual environment and pip installation targets.

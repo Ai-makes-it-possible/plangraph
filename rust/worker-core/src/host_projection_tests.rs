@@ -1,6 +1,43 @@
 use super::*;
 use serde_json::json;
 
+/// Invalid projected values are refused at the host registry field that provided them.
+#[test]
+fn alpha_regression_projection_validates_published_fields() {
+    for invalid in [
+        json!(1),
+        json!("/fixture; value"),
+        json!("/fixture'"),
+        json!("/fixture\n"),
+    ] {
+        let mut input = registry();
+        input["hosts"][1]["env"]["PATH"] = invalid;
+        assert!(generate(&input)
+            .unwrap_err()
+            .to_string()
+            .contains("hosts[1].env.PATH"));
+    }
+    for invalid in [json!(null), json!(-1), json!("6144"), json!(1.2)] {
+        let mut input = registry();
+        input["hosts"][1]["caps"]["mem_floor_mb"] = invalid;
+        assert!(generate(&input)
+            .unwrap_err()
+            .to_string()
+            .contains("hosts[1].caps.mem_floor_mb"));
+    }
+    for index in [0, 1] {
+        for invalid in [json!(null), json!("relative"), json!("/fixture'path")] {
+            let mut input = registry();
+            input["public_repos"] = json!(["other"]);
+            input["hosts"][index]["repos"]["other"]["root"] = invalid;
+            assert!(generate(&input)
+                .unwrap_err()
+                .to_string()
+                .contains(&format!("hosts[{index}].repos.other.root")));
+        }
+    }
+}
+
 fn registry() -> Value {
     json!({
         "self": "coordinator",

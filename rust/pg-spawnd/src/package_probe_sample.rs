@@ -117,6 +117,11 @@ fn status_summary(path: &Path) -> Option<Value> {
 
 /// Consult Herdr only when a launcher supplied its exact pane identity.
 fn agent_state(record: &Value, end: Instant) -> Option<String> {
+    if !matches!(record["status"].as_str(), Some("running" | "needs_input"))
+        || record["ended"].is_number()
+    {
+        return None;
+    }
     let pane = record["herdr_pane_id"].as_str().filter(|pane| {
         !pane.starts_with('-')
             && !pane.is_empty()
@@ -144,11 +149,11 @@ fn agent_state(record: &Value, end: Instant) -> Option<String> {
 
 /// Use launch-recorded process identity and only call a missing owner dead when proven.
 fn process_state(dir: &Path, record: &Value) -> &'static str {
-    if record["status"] != "running" {
+    if !matches!(record["status"].as_str(), Some("running" | "needs_input")) {
         return "unknown";
     }
     #[cfg(target_os = "linux")]
-    if crate::records::reap::dead(record, dir) {
+    if crate::records::reap::local_owner_gone(record, dir) {
         return "gone";
     }
     #[cfg(not(target_os = "linux"))]

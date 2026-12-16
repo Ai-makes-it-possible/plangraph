@@ -73,6 +73,9 @@ persistent breach records a `disk-hygiene.json` floor alarm (`alarm: true`).
 A refusal reports `disk_low` and measured GB and uses RAM's overflow
 or queue mechanism. Remote readiness uses `disk_floor_gb` (default 5) and
 optional `work_drives`; the receiving spawner also checks live disk before launching.
+Batch worktree creation keeps its writer-control lock through the second disk
+check and the saved admission record. The fast-check retry budget still applies
+after a capacity wait becomes unavailable.
 
 Writers, fixers, and reviews without a worker lease receive the admitted Cargo
 placement in `CARGO_TARGET_DIR`.

@@ -1,4 +1,13 @@
 use super::*;
+
+/// Both missing and explicitly null admission policy can receive usage evidence.
+#[test]
+fn alpha_regression_seat_usage_accepts_absent_policy() {
+    for mut plan in [json!({}), json!({"seat_admission": null})] {
+        report_usage(&mut plan, &[]);
+        assert_eq!(plan["seat_admission"]["in_use_by_provider"], json!({}));
+    }
+}
 use serde_json::json;
 use std::cell::RefCell;
 

@@ -12,12 +12,12 @@ pub(super) fn cargo_refusal(failure: &str) -> bool {
 
 /// Require a genuine ACCEPT for this head or a bounded check-fix descendant.
 fn accepted_review(record: &Value, head: &str) -> bool {
-    if record["review_status"] == super::REVIEW_DEFERRED
-        && record["writer_checks_only"]["head"] == head
-        && record["fast_checks"]["head"] == head
-        && record["fast_checks"]["status"] == "passed"
-    {
-        return true;
+    let deferred_head = super::review_record::deferred_head(record);
+    if record["review_status"] == super::REVIEW_DEFERRED || deferred_head.is_some() {
+        return deferred_head == Some(head)
+            && record["writer_checks_only"]["head"] == head
+            && record["fast_checks"]["head"] == head
+            && record["fast_checks"]["status"] == "passed";
     }
     let review = &record["review"];
     review["verdict"] == "ACCEPT"
@@ -79,6 +79,9 @@ pub(super) fn retry(
         if let Err(failure) = accepted(driver, record, &head) {
             push_failure(record, &head, &failure);
             return Err((7, format!("push deferred on {head}: {failure}")));
+        }
+        if record["writer_checks_only"]["head"] == head {
+            return Err(super::review_record::unseated_exit(record));
         }
         Ok(0)
     })())

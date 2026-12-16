@@ -1,5 +1,23 @@
 use super::*;
 
+/// Retrying publication keeps the checks-only result and its exact head.
+#[test]
+fn alpha_regression_push_retry_does_not_promote_a_deferred_head() {
+    let mut driver = Fake {
+        defer_review_on: Some(1),
+        push_failures: 1,
+        push_error: Some("cargo push preflight: fixture lease held"),
+        ..fake()
+    };
+    let blocked = run(&mut driver, json!({}), "brief");
+    assert_eq!(blocked["push_pending"], "final-head");
+    let resumed = run_resume(&mut driver, blocked, "same-session", "retry");
+    assert_eq!(resumed["status"], "review_unseated");
+    assert_eq!(resumed["writer_checks_only"]["head"], "final-head");
+    assert_eq!(resumed["pushed"], "refs/heads/lane/fixture");
+    assert_eq!(driver.reviews.len(), 1);
+}
+
 /// A seat verdict becomes head acceptance only when fast checks stamp that head.
 #[test]
 fn native_head_acceptance_requires_its_own_passing_stamp() {

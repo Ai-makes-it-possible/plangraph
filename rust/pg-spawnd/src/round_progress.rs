@@ -288,6 +288,17 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
         .iter()
         .position(|r| level != 0 && r["round_escalation"] == level)
         .unwrap_or(0);
+    let batched_pr = pr.as_str().filter(|_| batched);
+    if let Some(pr) = batched_pr {
+        match crate::round_replan::stall_status(state, batch, pr, level + 1)? {
+            Some(false) => return Err(refused("round_replan_pending")),
+            Some(true) => {
+                level += 1;
+                since = counts.len();
+            }
+            None => {}
+        }
+    }
     let churn = high_file_churn(summaries.iter().skip(since).map(|summary| {
         if summary["review_high_files"].is_array() {
             return summary["review_high_files"].clone();
@@ -303,35 +314,13 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
     if cause == REVIEW && churn {
         return Err(refused(HIGH_FILE_CHURN));
     }
-    let mut reason = stall_reason(&counts, since);
+    let reason = stall_reason(&counts, since);
     let narrow = card["narrow_fix"] == true;
-    if batched {
-        if let Some(pr) = pr.as_str() {
-            match crate::round_replan::stall_status(state, batch, pr, level + 1)? {
-                Some(false) => return Err(refused("round_replan_pending")),
-                Some(true) => {
-                    level += 1;
-                    since = counts.len();
-                    reason = None;
-                }
-                None if !narrow => {
-                    if let Some(reason) = reason {
-                        if args.get("dry_run") != Some(&json!(true)) {
-                            crate::round_replan::enqueue_stall(
-                                state,
-                                batch,
-                                item,
-                                pr,
-                                level + 1,
-                                reason,
-                            )?;
-                        }
-                        return Err(refused("round_replan_pending"));
-                    }
-                }
-                None => {}
-            }
+    if let (Some(pr), Some(reason)) = (batched_pr, reason.filter(|_| !narrow)) {
+        if args.get("dry_run") != Some(&json!(true)) {
+            crate::round_replan::enqueue_stall(state, batch, item, pr, level + 1, reason)?;
         }
+        return Err(refused("round_replan_pending"));
     }
     if narrow
         && (reason.is_none()

@@ -4,6 +4,42 @@ use crate::native_writer::RebaseReview;
 use pg_worker_core::lane_delete::valid_sha;
 use serde_json::Value;
 
+/// An ACCEPT without a cap cannot remove earlier work from a later review.
+#[cfg(all(test, unix))]
+#[test]
+fn alpha_regression_legacy_acceptance_does_not_shorten_review_scope() {
+    let temp = tempfile::tempdir().unwrap();
+    let (host, _, cwd) = crate::native_writer_host::sandbox_tests::fixture_host(&temp);
+    let revision = || host.git(&["rev-parse", "HEAD"]).unwrap().trim().to_owned();
+    let base = revision();
+    let commit = || {
+        assert!(pg_worker_core::git_test_support::command(&cwd)
+            .args(["commit", "--allow-empty", "-qm", "fixture"])
+            .status()
+            .unwrap()
+            .success())
+    };
+    commit();
+    let previous = revision();
+    commit();
+    let basis = ReviewBase {
+        head: revision(),
+        base: base.clone(),
+        main: base.clone(),
+        observed_main: base.clone(),
+        upstream_floor: base.clone(),
+        diff_base: base.clone(),
+        rebase_review: None,
+        mode: "fixture",
+        conflict_files: vec![],
+        already_on_main: false,
+    };
+    let mut history = serde_json::json!({"review":{"head":previous,"verdict":"REQUEST_CHANGES"}});
+    assert_eq!(host.bound_review_delta(&basis, &history).0, previous);
+    history["reviews"] = serde_json::json!([{"head":base,"verdict":"ACCEPT"}]);
+    assert_eq!(host.bound_review_delta(&basis, &history).0, base);
+}
+
 impl Host {
     /// Use a prior reviewed head or its proven rebase equivalent when it bounds the next review.
     pub(super) fn bound_review_delta(
@@ -83,7 +119,7 @@ impl Host {
             .flatten()
             .all(|row| {
                 let receipt = &row["head_acceptance"];
-                if row["verdict"] != "ACCEPT" || receipt.is_null() {
+                if row["verdict"] != "ACCEPT" {
                     return true;
                 }
                 receipt["head"].as_str().is_some_and(|cap| {

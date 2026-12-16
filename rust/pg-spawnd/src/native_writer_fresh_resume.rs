@@ -114,8 +114,7 @@ pub(super) fn run(state: &Path, source: &str, prompt: Option<&Path>) -> Result<V
         .map_err(|error| error.to_string())?;
     record["native_request_sha256"] =
         json!(crate::native_writer_scope::read_request(&request_path)?.1);
-    mark_process(&mut record);
-    host.save(&record)?;
+    activate_record(&mut host, &mut record)?;
     #[cfg(target_os = "linux")]
     drop(lane_lock);
 
@@ -130,4 +129,30 @@ pub(super) fn run(state: &Path, source: &str, prompt: Option<&Path>) -> Result<V
     Ok(native_writer::run_resume(
         &mut host, record, session, &prompt,
     ))
+}
+
+/// Bind the new run's artifact paths for both the in-memory writer and the saved record.
+fn activate_record(host: &mut Host, record: &mut Value) -> Result<(), String> {
+    mark_process(record);
+    host.bind_writer_artifact_paths(record);
+    host.save(record)
+}
+
+/// A fresh owner receives the same artifact paths that the supervisor persisted.
+#[cfg(all(test, unix))]
+#[test]
+fn alpha_regression_fresh_resume_binds_the_writer_artifacts() {
+    let fixture = tempfile::tempdir().unwrap();
+    let (mut host, _, _) = crate::native_writer_host::sandbox_tests::fixture_host(&fixture);
+    fs::create_dir_all(host.record_path.parent().unwrap()).unwrap();
+    let mut record = json!({"run_id":host.run_id,"status":"running"});
+    activate_record(&mut host, &mut record).unwrap();
+    let saved = read_record(&host.record_path).unwrap();
+    for (field, name) in [
+        ("writer_status_path", "status.txt"),
+        ("writer_slices_path", "slices.json"),
+    ] {
+        assert_eq!(record[field], json!(host.reviews.join(name)));
+        assert_eq!(saved[field], record[field]);
+    }
 }

@@ -148,12 +148,19 @@ pub(crate) fn record_sampled<'a>(
 ) -> io::Result<Vec<String>> {
     let mut roots = BTreeMap::new();
     let mut seen = HashSet::new();
+    let mut complete = true;
     for path in paths {
         let Ok(path) = path.canonicalize() else {
+            complete = false;
             continue;
         };
-        let Ok(meta) = path.metadata() else { continue };
-        if meta.is_dir() && seen.insert((meta.dev(), meta.ino())) {
+        let Ok(meta) = path.metadata() else {
+            complete = false;
+            continue;
+        };
+        if !meta.is_dir() {
+            complete = false;
+        } else if seen.insert((meta.dev(), meta.ino())) {
             roots.insert(path, meta.dev());
         }
     }
@@ -205,7 +212,7 @@ pub(crate) fn record_sampled<'a>(
             serde_json::to_string(&active[&device])?
         ));
     }
-    if !measured.is_empty() {
+    if complete && !measured.is_empty() && measured.len() == roots.len() {
         match crate::disk_growth::record(&state.join("disk-growth.json"), now, measured) {
             Ok(mut growth) => events.append(&mut growth),
             Err(error) => events.push(format!("disk growth unavailable: {error}")),
@@ -270,7 +277,7 @@ impl HygieneReport {
             .devices
             .values()
             .map(|row| row.freed_bytes)
-            .fold(0, u64::saturating_add);
+            .fold(self.summary.freed_bytes, u64::saturating_add);
         self.summary.skipped.extend(
             self.kept
                 .iter()

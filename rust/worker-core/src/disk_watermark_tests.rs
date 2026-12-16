@@ -1,4 +1,57 @@
 use super::*;
+
+/// Maintenance on an untracked device still contributes to persisted reclaimed bytes.
+#[test]
+fn alpha_regression_hygiene_persists_reclaimed_copy_bytes() {
+    let state = tempfile::tempdir().unwrap();
+    let mut report = HygieneReport::new(std::time::Duration::ZERO, false);
+    report.summary.freed_bytes = 2048;
+    let (row, queued) = report.persist(state.path(), || panic!("no pressure event"));
+    queued.unwrap();
+    let row: serde_json::Value = serde_json::from_slice(&row.unwrap()).unwrap();
+    assert_eq!(row["freed_bytes"], 2048);
+}
+
+/// A pass that runs out of room cannot erase another root's growth baseline.
+#[test]
+fn alpha_regression_partial_disk_pass_keeps_the_complete_growth_sample() {
+    let fixture = tempfile::tempdir().unwrap();
+    let state = fixture.path().join("state");
+    let a = fixture.path().join("a");
+    let b = fixture.path().join("b");
+    for path in [&a, &b] {
+        std::fs::create_dir(path).unwrap();
+    }
+    let paths = [a.as_path(), b.as_path()];
+    let sample = |_: &Path| Ok((80, 100));
+    record_sampled(&state, paths, 1, sample, &|| true, &[]).unwrap();
+    let file = state.join("disk-growth.json");
+    let before = std::fs::read(&file).unwrap();
+    let calls = std::cell::Cell::new(0);
+    let cached = KeptPath {
+        path: a.clone(),
+        device: Some(a.metadata().unwrap().dev()),
+        bytes: Some(0),
+        bytes_is_lower_bound: false,
+        reason: "fixture".into(),
+    };
+    record_sampled(
+        &state,
+        paths,
+        2,
+        sample,
+        &|| {
+            calls.set(calls.get() + 1);
+            calls.get() == 1
+        },
+        &[cached],
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    std::fs::remove_dir(&b).unwrap();
+    record_sampled(&state, paths, 3, sample, &|| true, &[]).unwrap();
+    assert_eq!(std::fs::read(file).unwrap(), before);
+}
 use std::cell::Cell;
 
 fn roots() -> BTreeMap<PathBuf, u64> {

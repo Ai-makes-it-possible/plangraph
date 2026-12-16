@@ -5,7 +5,9 @@ use std::fs;
 #[test]
 fn uv_wsl_launcher_isolates_the_project_environment() {
     let cache = tempfile::tempdir().unwrap();
-    let expected = cache.path().join(".cache/uv-envs/example");
+    let expected = cache
+        .path()
+        .join(".cache/uv-envs/9cf504fbe5f517d8c3a1dec822ca1d90d887cb6f94a3cc2e45ccc8e09086e33b");
     assert_eq!(
         project_environment(Path::new("/mnt/d/example"), cache.path()).unwrap(),
         Some(expected)
@@ -64,4 +66,45 @@ fn round_two_checks_a_project_selected_through_the_environment() {
         guard_args_with_project(std::path::Path::new("/tmp"), None, &args, None, Some(path)),
         Err("uv_windows_project_environment")
     );
+}
+
+/// Explicit output and interpreter paths cannot direct uv to a Windows environment.
+#[test]
+fn alpha_regression_uv_guards_explicit_windows_targets() {
+    for args in [
+        &["-C", "/mnt/d/demo", "sync"][..],
+        &["-C/mnt/d/demo", "sync"],
+        &["venv", "/mnt/d/demo/.venv"],
+        &["venv", "--", "/mnt/d/demo/.venv"],
+        &["pip", "install", "example", "--target=/mnt/d/demo/.venv"],
+        &[
+            "pip",
+            "install",
+            "example",
+            "--python",
+            "/mnt/d/demo/.venv/Scripts/python.exe",
+        ],
+    ] {
+        let args = args.iter().map(OsString::from).collect::<Vec<_>>();
+        assert_eq!(
+            guard_args_with_project(Path::new("/tmp"), None, &args, None, None),
+            Err(ENV_REFUSAL),
+            "{args:?}"
+        );
+    }
+}
+
+/// Drive roots are protected and repeated checkout names get independent environments.
+#[test]
+fn alpha_regression_uv_uses_the_full_checkout_identity() {
+    let home = tempfile::tempdir().unwrap();
+    assert!(windows_mount(Path::new("/mnt/d")));
+    assert_eq!(guard(Path::new("/mnt/d"), None), Err(ENV_REFUSAL));
+    let target = |path| {
+        project_environment(Path::new(path), home.path())
+            .unwrap()
+            .unwrap()
+    };
+    assert_ne!(target("/mnt/d/demo"), target("/mnt/e/demo"));
+    assert_ne!(target("/mnt/d/demo"), target("/mnt/d/sub/demo"));
 }

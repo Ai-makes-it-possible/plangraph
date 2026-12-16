@@ -24,18 +24,20 @@ pub(super) fn missing_verdict(record: &RunRecord, args: &Args, leg: &Value) -> b
     }
     let value = record.to_value();
     let reference = args.get("card").and_then(|card| card.get("diff_ref"));
-    let expected = value["head_sha"]
-        .as_str()
-        .or_else(|| value["review_shadow_for"].as_str())
-        .or_else(|| reference.and_then(|diff| diff["head_sha"].as_str().or(diff["head"].as_str())))
-        .filter(|head| pg_worker_core::lane_delete::valid_sha(head));
+    let expected = [
+        value.get("head_sha"),
+        value.get("review_shadow_for"),
+        reference.and_then(|diff| diff.get("head_sha")),
+        reference.and_then(|diff| diff.get("head")),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    .find(|head| pg_worker_core::lane_delete::valid_sha(head));
     let text = crate::review_artifacts::review_text(state_of(record), &value);
     !text.is_ok_and(|text| {
         parse_verdict_text(&text).is_some()
-            && parse_head_line_text(&text).is_some_and(|head| {
-                pg_worker_core::lane_delete::valid_sha(&head)
-                    && expected.is_none_or(|expected| expected == head)
-            })
+            && expected.is_some_and(|head| parse_head_line_text(&text).as_deref() == Some(head))
     })
 }
 

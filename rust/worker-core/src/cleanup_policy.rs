@@ -276,7 +276,7 @@ pub(crate) fn enclosing_repo(path: &Path) -> io::Result<Option<&Path>> {
 }
 
 /// Resolve the host state directory when a command does not accept an explicit state.
-pub(crate) fn site_state() -> io::Result<PathBuf> {
+pub fn site_state() -> io::Result<PathBuf> {
     env::var_os("PLANGRAPH_SPAWN_STATE")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)

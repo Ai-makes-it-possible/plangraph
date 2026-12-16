@@ -1,5 +1,18 @@
 use super::review_verdict;
 
+/// A valid change request reaches finding grouping even outside the changed paths.
+#[test]
+fn alpha_regression_native_change_requests_can_cite_an_unchanged_caller() {
+    let paths = ["src/lib.rs".to_owned()];
+    for verdict in ["REQUEST_CHANGES", "REJECT"] {
+        let text = format!("MED src/unchanged.rs:3 - broken - fix it - ENTRY POINT src/main.rs:9\nVERDICT: {verdict}\n");
+        assert_eq!(
+            review_verdict(&text, "head", &paths)["verdict"],
+            "REQUEST_CHANGES"
+        );
+    }
+}
+
 #[test]
 fn review_refuses_a_finding_missing_its_entry_point() {
     let paths = ["src/lib.rs".to_owned()];

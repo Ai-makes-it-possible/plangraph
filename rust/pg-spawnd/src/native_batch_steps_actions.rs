@@ -284,10 +284,9 @@ impl StepActions for Actions {
         self.renew()?;
         native_writer::admit_disk(&mut self.host, &mut self.record)
             .map_err(|(_, reason)| reason)?;
-        let guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
+        let _guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
         self.host.prepare_at(Some(base))?;
         // Worktree creation can consume disk after admission, exactly as in the native driver.
-        drop(guard);
         native_writer::admit_disk(&mut self.host, &mut self.record)
             .map_err(|(_, reason)| reason)?;
         self.record["base_admitted"] = json!(true);

@@ -106,8 +106,8 @@ and next level. The job uses the Keeper item for item details and the batch
 ledger for review findings. It plans slices and reports them while keeping the
 PR open. Admission refuses with `round_replan_pending` until the saved job has
 a plan and an acknowledged report, even if a retry reports fewer failing
-checks. The next admitted fix records the new level and starts its miss streak
-there. Refusals leave a run record. Dry runs skip enqueueing.
+checks. The next admitted fix records the new level and starts both its miss
+streak and HIGH file comparison there. Refusals leave a run record. Dry runs skip enqueueing.
 
 Terminal PR replans are queued by the same batch ledger and PR, so one batch
 has one terminal job per PR; the job keeps the triggering member as the Keeper
@@ -120,7 +120,8 @@ counts. The planner groups files by failing area and puts shared test selection,
 execution or setup changes in their own slices. The job rejects a plan with
 missing or duplicated files or a shared test path mixed into another
 slice. Lockfiles and generated files are excluded. An invalid response leaves
-the job pending. Saved steps let retries skip completed work.
+the job pending. A planner still running or queued at the wait limit is
+cancelled before the next attempt. Saved steps let retries skip completed work.
 The report uses one delivery ID per job and reaches `sent` only after a
 receiver receipt of the form `sent <id> seq=<n>`.
 

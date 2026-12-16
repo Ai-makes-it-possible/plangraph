@@ -432,8 +432,9 @@ registered run, or `{"run":"all"}` for registered implementer runs. A probe
 samples the owner over its fleet SSH route when the record is an origin receipt.
 It returns recorded process liveness, log size and modification time, writer
 status counts and last line, commits ahead of the admitted base, host load and
-memory, and free disk. When the launch card supplies an exact `herdr_pane_id`,
-the owner also queries that pane's agent state. Unavailable evidence is reported
+memory, and free disk. With an exact `herdr_pane_id`, the owner queries the
+pane only while the run is active. Ended runs, confirmed dead owners and
+explicit stalled states take priority over earlier blocked prompts. Unavailable evidence is reported
 as null, unknown, or a per-run error.
 
 The spawner saves each observation beside its run record. The next probe reports

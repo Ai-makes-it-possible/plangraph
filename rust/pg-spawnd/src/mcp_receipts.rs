@@ -285,6 +285,7 @@ pub(crate) fn mcp_run_text(payload: Value, state: &Path, verbose: bool) -> Strin
     ] {
         receipt.add(key, &run[key]);
     }
+    receipt.add("served_model_mismatch", &run["served_model_mismatch"]);
     for key in ["run_ids", "jobs"] {
         receipt.add_array_prefix(key, &run[key]);
     }

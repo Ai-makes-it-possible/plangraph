@@ -82,13 +82,12 @@ pub(crate) fn publish(
     allow_shas: &BTreeSet<String>,
 ) {
     let mut value = record.to_value();
-    if let Some(reviewer) =
-        review_run::gpt_reviewer(&value, pg_worker_core::review_text::review_leg(&value))
-    {
-        let reviewer = json!(reviewer);
-        record.set("reviewer", reviewer.clone());
-        value["reviewer"] = reviewer;
-    }
+    let reviewer = json!(review_run::gpt_reviewer(
+        &value,
+        pg_worker_core::review_text::review_leg(&value)
+    ));
+    record.set("reviewer", reviewer.clone());
+    value["reviewer"] = reviewer;
     let text = review_text(state, &value).unwrap_or_else(|_| DIAGNOSTIC_REVIEW_TEXT.into());
     if !matches!(status, Status::DryRun | Status::Cancelled) {
         let answer =

@@ -40,6 +40,8 @@ struct Fake {
     stamped: Vec<String>,
     reviews: Vec<Option<serde_json::Value>>,
     defer_review_on: Option<usize>,
+    steer_after_review: bool,
+    review_delay: std::time::Duration,
     fail_first_review: bool,
     review_refusal: Option<&'static str>,
     pushed: Vec<String>,
@@ -191,6 +193,9 @@ impl Driver for Fake {
         previous: Option<&serde_json::Value>,
     ) -> Result<serde_json::Value, String> {
         self.reviews.push(previous.cloned());
+        if !self.review_delay.is_zero() {
+            std::thread::sleep(self.review_delay);
+        }
         if let Some(reason) = self.review_refusal {
             return Err(reason.into());
         }
@@ -226,6 +231,12 @@ impl Driver for Fake {
     }
 
     fn pending_steer(&self, record: &Value) -> Result<Vec<crate::native_steer::Message>, String> {
+        if self.steer_after_review && self.reviews.len() == 1 && self.calls.len() == 1 {
+            return serde_json::from_value(json!([{
+                "id": 1, "message": "Check the fixture", "queued_at": "fixture"
+            }]))
+            .map_err(|error| error.to_string());
+        }
         if self.scope_addition
             && record["scope_admissions"].is_null()
             && record["pre_review_gate_failure"].is_object()

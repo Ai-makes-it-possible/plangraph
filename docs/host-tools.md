@@ -30,6 +30,10 @@ reclaims ignored `target/`, `rust/target/`, `node_modules/`, and nested
 idle over 24 hours. The timer can also remove clean linked worktrees from
 terminal native runs. Git probe failures keep the affected checkout. Freed
 bytes include caches and eligible worktrees actually removed.
+On Windows the command processes registered disposable clones and accepts
+`--state PATH`, `--apply`, and `--dry-run`. It writes the same hygiene
+report and journal to the specified state directory. Device pressure
+samples are unavailable in that report.
 The main checkout, locked trees, pinned paths, `plangraph-md-sync`, keeper
 `live-*` paths, active runs and process working directories are protected.
 The mandatory pins file is a JSON array of absolute paths exported by md-sync;

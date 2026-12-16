@@ -49,6 +49,7 @@ pub fn reap_disposable(
     end: Instant,
     apply: bool,
     can_remove: impl Fn(&Path) -> io::Result<bool>,
+    mut reclaimed: impl FnMut(&Path, u64),
 ) -> io::Result<Report> {
     let mut report = Report {
         dry_run: !apply,
@@ -78,19 +79,22 @@ pub fn reap_disposable(
         }
         let result = verify_disposable(row, &roots).and_then(|()| {
             if apply {
-                registry.reap_ended(&host, &row.path, |fresh| {
-                    remove_disposable(fresh, &roots, state, end, &can_remove)
+                let bytes = registry.reap_ended(&host, &row.path, |fresh| {
+                    remove_disposable(fresh, &roots, state, end, &can_remove)?;
+                    Ok(fresh.size_bytes)
                 })?;
-                report.freed_bytes = report.freed_bytes.saturating_add(row.size_bytes);
+                reclaimed(&row.path, bytes);
+                report.freed_bytes = report.freed_bytes.saturating_add(bytes);
+                return Ok(bytes);
             }
-            Ok(())
+            Ok(row.size_bytes)
         });
         match result {
-            Ok(()) => report.actions.push(format!(
+            Ok(bytes) => report.actions.push(format!(
                 "{} {} bytes={}",
                 if apply { "removed" } else { "would-remove" },
                 row.path.display(),
-                row.size_bytes,
+                bytes,
             )),
             Err(error) => report
                 .skipped
@@ -155,6 +159,7 @@ fn verify_disposable(row: &WorkCopy, roots: &[PathBuf]) -> io::Result<()> {
             "--max-count=1",
             "HEAD",
             "--all",
+            "--reflog",
             "--not",
             base,
         ],
@@ -172,16 +177,17 @@ fn verify_disposable(row: &WorkCopy, roots: &[PathBuf]) -> io::Result<()> {
     Ok(())
 }
 
-/// Require the source repository to retain every clone ref under a branch, tag or origin.
+/// Require the source repository to retain clone refs and reflog tips under a published ref.
 fn source_retains_refs(repo: &Path, clone: &Path, base: &str) -> io::Result<bool> {
     let tips = git(
         clone,
         &[
             "--no-replace-objects",
-            "rev-parse",
-            "--revs-only",
+            "rev-list",
+            "--no-walk",
             "HEAD",
             "--all",
+            "--reflog",
         ],
     )
     .map_err(io::Error::other)?;

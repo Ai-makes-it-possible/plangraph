@@ -122,6 +122,8 @@ impl Runner for Native {
 impl Native {
     /// Exercise both linked and independent, packed checkouts before admitting writers.
     fn probe_checkouts(&self, scratch: &Path, sandbox: &str) -> io::Result<()> {
+        let attempt = tempfile::tempdir_in(scratch)?;
+        let scratch = attempt.path();
         let repo = scratch.join("repository");
         let worktree = scratch.join("worktree");
         let clone = scratch.join("clone");
@@ -130,37 +132,26 @@ impl Native {
             &repo,
             &["init".as_ref(), "-q".as_ref(), "--template=".as_ref()],
         )?;
-        if git(
+        git(
             &repo,
-            &["rev-parse".as_ref(), "--verify".as_ref(), "HEAD".as_ref()],
-        )
-        .is_err()
-        {
-            git(
-                &repo,
-                &[
-                    "commit".as_ref(),
-                    "--allow-empty".as_ref(),
-                    "-qm".as_ref(),
-                    "initial".as_ref(),
-                ],
-            )?;
-        }
-        if !worktree.try_exists()? {
-            git(&repo, &["repack".as_ref(), "-ad".as_ref()])?;
-            git(
-                &repo,
-                &[
-                    "worktree".as_ref(),
-                    "add".as_ref(),
-                    "--detach".as_ref(),
-                    worktree.as_os_str(),
-                ],
-            )?;
-        }
-        if !clone.try_exists()? {
-            clone_writer_checkout(&repo, &clone)?;
-        }
+            &[
+                "commit".as_ref(),
+                "--allow-empty".as_ref(),
+                "-qm".as_ref(),
+                "initial".as_ref(),
+            ],
+        )?;
+        git(&repo, &["repack".as_ref(), "-ad".as_ref()])?;
+        git(
+            &repo,
+            &[
+                "worktree".as_ref(),
+                "add".as_ref(),
+                "--detach".as_ref(),
+                worktree.as_os_str(),
+            ],
+        )?;
+        clone_writer_checkout(&repo, &clone)?;
         for checkout in [worktree, clone] {
             let mut cmd = Command::new(&self.codex);
             if let Some(path) = &self.tool_path {
@@ -195,4 +186,26 @@ fn round_two_probe_can_retry_after_the_sandbox_fails() {
             .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::NotFound, "{error}");
     }
+}
+
+/// Scratch directories left by an interrupted setup cannot block later probes.
+#[cfg(test)]
+#[test]
+fn alpha_regression_readiness_recovers_from_partial_checkouts() {
+    let scratch = tempfile::tempdir().unwrap();
+    for name in ["worktree", "clone"] {
+        std::fs::create_dir(scratch.path().join(name)).unwrap();
+    }
+    let runner = Native {
+        codex: scratch.path().join("missing-executable"),
+        executable: scratch.path().join("missing-child"),
+        tool_path: None,
+    };
+    assert_eq!(
+        runner
+            .probe_checkouts(scratch.path(), WRITER_SANDBOX)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::NotFound
+    );
 }

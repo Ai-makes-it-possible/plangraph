@@ -41,13 +41,13 @@ pub(super) fn run(action: &str, args: &[String]) -> Result<()> {
     if let Some(flag) = options.keys().next() {
         return Err(format!("unexpected argument {flag}"));
     }
-    let registry = HostRegistry::load(Path::new(&registry_path))
-        .map_err(|error| format!("{registry_path}: {error}"))?;
+    let registry_path = Path::new(&registry_path);
     let repo = Path::new(".");
     if let Some(report) = report_path {
-        let path = full::publish(repo, &registry, &expected, Path::new(report))?;
+        let path = full::publish(repo, registry_path, &expected, Path::new(report))?;
         println!("{}", path.display());
     } else {
+        let registry = HostRegistry::load(registry_path).map_err(|error| error.to_string())?;
         let verified = full::verify(repo, &registry, &expected)?;
         println!(
             "{}",

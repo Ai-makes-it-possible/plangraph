@@ -14,6 +14,24 @@ use std::{
 pub(crate) const TIMEOUT: &str = "base_admission_timeout";
 const WINDOW: Duration = Duration::from_secs(120);
 
+/// A Git object error in ancestry verification is distinct from a stale base.
+#[cfg(all(test, unix))]
+#[test]
+fn alpha_regression_ancestry_object_errors_are_not_stale_alpha() {
+    let temp = tempfile::tempdir().unwrap();
+    let (host, repo, _) = super::sandbox_tests::fixture_host(&temp);
+    assert!(pg_worker_core::git_test_support::command(&repo)
+        .args(["update-ref", ORIGIN_MAIN, "HEAD"])
+        .status()
+        .unwrap()
+        .success());
+    let result = host
+        .admit_review_main(&Admission::new(None), &"a".repeat(40))
+        .unwrap_err();
+    assert!(result.contains("verify upstream ancestry"), "{result}");
+    assert!(!result.starts_with("stale base:"), "{result}");
+}
+
 pub(super) struct Admission(Instant);
 
 impl Admission {
@@ -30,6 +48,16 @@ impl Admission {
 
     /// Reap a stalled process group before reporting which admission step exceeded the budget.
     pub(super) fn git(&self, step: &str, command: &mut Command) -> Result<String, String> {
+        self.git_with_status(step, command, None)
+    }
+
+    /// Report the supplied false-ancestry diagnostic only for Git's distinct exit status 1.
+    fn git_with_status(
+        &self,
+        step: &str,
+        command: &mut Command,
+        not_ancestor: Option<&str>,
+    ) -> Result<String, String> {
         let remaining = self.0.saturating_duration_since(Instant::now());
         let expired = || format!("{TIMEOUT}: {step}");
         if remaining.is_zero() {
@@ -44,6 +72,9 @@ impl Admission {
                 }
             })?;
         if !result.status.success() {
+            if let Some(message) = not_ancestor.filter(|_| result.status.code() == Some(1)) {
+                return Err(message.to_owned());
+            }
             return Err(format!(
                 "command failed ({step}): {}",
                 String::from_utf8_lossy(&result.stderr).trim_end()
@@ -170,18 +201,16 @@ impl Host {
             &["rev-parse", "--verify", ORIGIN_MAIN],
         )?;
         let main = main.trim_end();
-        self.admission_git(
-            admission,
+        admission.git_with_status(
             "verify upstream ancestry",
-            &["merge-base", "--is-ancestor", main, base],
-        )
-        .map_err(|error| {
-            if error.starts_with(TIMEOUT) {
-                error
-            } else {
-                "stale base: pushed ref does not contain origin/main".to_owned()
-            }
-        })?;
+            self.command("git").arg("-C").arg(&self.repo).args([
+                "merge-base",
+                "--is-ancestor",
+                main,
+                base,
+            ]),
+            Some("stale base: pushed ref does not contain origin/main"),
+        )?;
         self.admission_git(
             admission,
             "pin review main",

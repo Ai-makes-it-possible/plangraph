@@ -14,6 +14,9 @@ checkout contains `src/plangraph`, that source is prepended to the child module
 path so an older editable installation cannot silently change adapter contracts;
 additional caller module paths are preserved.
 
+The batch input supplies Run controls through their dedicated fields.
+Commit trailer labels cannot reuse those controls in hyphenated form.
+
 `--dry-run` prints one JSON decision and never claims, spawns, writes a prompt,
 appends a live event. Manual dry runs without `--record-shadow` write no state.
 Live ticks append one JSON line to

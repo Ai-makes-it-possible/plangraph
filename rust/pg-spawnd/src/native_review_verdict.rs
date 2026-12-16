@@ -49,12 +49,7 @@ pub(crate) fn review_verdict(text: &str, head: &str, paths: &[String]) -> Value 
     if unquoted_lines(text).any(crate::pre_review::finding_lacks_entry_point) {
         return weak("finding missing entry point");
     }
-    let names_changed_path = if verdict == "ACCEPT" {
-        crate::review_artifacts::has_repository_evidence(text, paths)
-    } else {
-        unquoted_lines(text).any(|line| crate::review_citation::names_diff_file(line, paths))
-    };
-    if !names_changed_path {
+    if verdict == "ACCEPT" && !crate::review_artifacts::has_repository_evidence(text, paths) {
         return weak("weak_verdict");
     }
     let tested = crate::review_test_evidence::reported(text).is_some();

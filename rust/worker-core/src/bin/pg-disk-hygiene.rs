@@ -18,6 +18,17 @@ use std::{
 mod transient_units;
 
 #[cfg(target_os = "linux")]
+#[path = "pg_disk_hygiene/copies.rs"]
+mod copies;
+
+#[cfg(any(windows, test))]
+#[path = "pg_disk_hygiene/windows.rs"]
+mod windows_hygiene;
+
+#[cfg(windows)]
+use windows_hygiene::run;
+
+#[cfg(target_os = "linux")]
 fn execute(
     args: &[String],
     state: &Path,
@@ -355,14 +366,30 @@ fn execute_with(
         report.summary.skipped.extend(maintenance.skipped);
     }
     if usable.get() && (budget.clock)() < end {
-        let copies =
-            pg_worker_core::work_copies::reap_disposable(Some(state), end, apply, |path| {
-                Ok(!inventory(end)?.blocks(path))
-            })?;
+        use std::os::unix::fs::MetadataExt as _;
+        let mut attributed = 0_u64;
+        let mut removed = false;
+        let copies = pg_worker_core::work_copies::reap_disposable(
+            Some(state),
+            end,
+            apply,
+            copies::guard(end, budget.clock, inventory),
+            |path, bytes| {
+                removed = true;
+                let device = path.parent().and_then(|parent| parent.metadata().ok());
+                if let Some(row) = device.and_then(|meta| report.devices.get_mut(&meta.dev())) {
+                    row.freed_bytes = row.freed_bytes.saturating_add(bytes);
+                    attributed = attributed.saturating_add(bytes);
+                }
+            },
+        )?;
         report.summary.freed_bytes = report
             .summary
             .freed_bytes
-            .saturating_add(copies.freed_bytes);
+            .saturating_add(copies.freed_bytes.saturating_sub(attributed));
+        if removed {
+            report.sample_devices(free);
+        }
         report.summary.actions.extend(copies.actions);
         report.summary.skipped.extend(copies.skipped);
     }
@@ -443,15 +470,6 @@ fn run() -> io::Result<()> {
         .map_or(Ok(()), |error| Err(io::Error::other(error)))
 }
 fn main() -> std::process::ExitCode {
-    #[cfg(windows)]
-    fn run() -> std::io::Result<()> {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
-        let apply = std::env::args().any(|arg| arg == "--apply");
-        let report =
-            pg_worker_core::work_copies::reap_disposable(None, deadline, apply, |_| Ok(true))?;
-        println!("{}", serde_json::to_string(&report)?);
-        Ok(())
-    }
     #[cfg(not(any(target_os = "linux", windows)))]
     fn run() -> std::io::Result<()> {
         Err(std::io::Error::other("disk hygiene requires Linux"))

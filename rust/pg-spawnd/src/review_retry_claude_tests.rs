@@ -3,6 +3,24 @@ use pg_worker_core::run::record::new_run_id;
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
+/// Pinned Claude review output must name a known dispatch SHA.
+#[test]
+fn alpha_regression_claude_uses_the_first_valid_pinned_head() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut record, leg) = seat(temp.path(), 1);
+    record.set("head_sha", json!("invalid"));
+    record.set("review_shadow_for", json!("run-other"));
+    let answer = |head| format!("HEAD: {head}\nVERDICT: FAIL");
+    let other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let args = json!({"card":{"diff_ref":{"head_sha":"invalid", "head":HEAD}}});
+    let args = args.as_object().unwrap();
+    stream(&mut record, &answer(other), "claude-sonnet-5-5");
+    assert!(super::claude::missing_verdict(&record, args, &leg));
+    stream(&mut record, &answer(HEAD), "claude-sonnet-5-5");
+    assert!(!super::claude::missing_verdict(&record, args, &leg));
+    assert!(super::claude::missing_verdict(&record, &Args::new(), &leg));
+}
+
 /// Set up an explicitly pinned review record before the supervisor finalizes it.
 fn seat(state: &Path, attempt: usize) -> (RunRecord, Value) {
     let leg = json!({"id":"fixture-sonnet-high","harness":"claude",

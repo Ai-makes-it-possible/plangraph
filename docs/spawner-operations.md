@@ -103,7 +103,8 @@ review witnessing needs `PLANGRAPH_GATEWAY_LOG_TOKEN` in the MCP server environm
 the management token must not be forwarded to the reviewer child.
 
 A pinned Claude seat must report the dispatched `HEAD:` and a recognized
-`VERDICT:` in its final answer. A clean process exit without that pair records
+`VERDICT:` in its final answer. The dispatcher resolves the first valid
+commit ID from the saved binding and the card's diff reference. A clean process exit without that pair records
 `no_verdict` and retries the same leg once. The terminal status is `failed`
 with exit code 6 if the retry also returns without the pair.
 The status receipt shows `served_model_mismatch` when the reported Claude

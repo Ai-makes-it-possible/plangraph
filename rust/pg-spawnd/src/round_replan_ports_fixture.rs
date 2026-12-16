@@ -17,6 +17,7 @@ pub(crate) struct Recorder {
     pub(crate) expect_check_failures: bool,
     pub(crate) incomplete_plan: RefCell<bool>,
     pub(crate) group_runner_with_source: bool,
+    pub(crate) planner_wait_status: Option<&'static str>,
 }
 impl Recorder {
     pub(crate) fn count(&self, prefix: &str) -> usize {
@@ -60,6 +61,9 @@ impl Exec for Recorder {
                     assert!(prompt.contains("HIGH t") && prompt.contains("b/two.rs"));
                     assert!(prompt.contains(SHARED_RUNNER));
                 }
+                if let Some(status) = self.planner_wait_status {
+                    return Ok(json!({"status":status,"run_id":"run-planner"}).to_string());
+                }
                 let slices = if *self.incomplete_plan.borrow() {
                     json!([["a/one.rs"], [SHARED_RUNNER]])
                 } else if self.group_runner_with_source {
@@ -82,6 +86,7 @@ impl Exec for Recorder {
                     .to_string(),
                 )
             }
+            (Tool::Spawner, "cancel", "run-planner") => Ok(String::new()),
             (Tool::Gh, "pr", "view") if self.split_by_area => Ok(json!({"files":[
                 {"path":"a/one.rs", "additions":700, "deletions":200},
                 {"path":"b/two.rs", "additions":80, "deletions":0},

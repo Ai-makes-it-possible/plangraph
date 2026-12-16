@@ -153,22 +153,23 @@ impl Registry {
     }
 
     /// Delete only if the fresh registry row still authorizes scheduled cleanup.
-    pub(super) fn reap_ended(
+    pub(super) fn reap_ended<T>(
         &mut self,
         host: &str,
         path: &Path,
-        operation: impl FnOnce(&WorkCopy) -> io::Result<()>,
-    ) -> io::Result<()> {
+        operation: impl FnOnce(&WorkCopy) -> io::Result<T>,
+    ) -> io::Result<T> {
         let mut tx = self.0.transaction().map_err(db)?;
         lock(&mut tx, host)?;
         let mut row = get(&mut tx, host, path)?
             .filter(|row| row.present && matches!(row.state, CopyState::Ended | CopyState::Merged))
             .ok_or_else(|| io::Error::other("checkout is no longer eligible for cleanup"))?;
-        operation(&row)?;
+        let result = operation(&row)?;
         row.present = false;
         row.size_bytes = 0;
         put(&mut tx, &row)?;
-        tx.commit().map_err(db)
+        tx.commit().map_err(db)?;
+        Ok(result)
     }
 
     /// Record discovered and vanished copies, and refresh the head and size of known copies.
@@ -241,14 +242,28 @@ impl Registry {
     }
 }
 
-/// Serialize one host's mutations and scans without locking other hosts' checkout operations.
-fn lock(client: &mut impl GenericClient, host: &str) -> io::Result<()> {
-    client
+/// Queue behind a host's filesystem operation without timing out ordinary SQL elsewhere.
+fn lock(tx: &mut postgres::Transaction<'_>, host: &str) -> io::Result<()> {
+    let timeouts = tx
         .query_one(
-            "SELECT pg_advisory_xact_lock(hashtextextended('plangraph_work_copies:' || $1, 0))",
-            &[&host],
+            "SELECT current_setting('lock_timeout'), current_setting('statement_timeout')",
+            &[],
         )
         .map_err(db)?;
+    let lock_timeout: &str = timeouts.get(0);
+    let statement_timeout: &str = timeouts.get(1);
+    tx.batch_execute("SET LOCAL lock_timeout = 0; SET LOCAL statement_timeout = 0")
+        .map_err(db)?;
+    tx.query_one(
+        "SELECT pg_advisory_xact_lock(hashtextextended('plangraph_work_copies:' || $1, 0))",
+        &[&host],
+    )
+    .map_err(db)?;
+    tx.query_one(
+        "SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $2, true)",
+        &[&lock_timeout, &statement_timeout],
+    )
+    .map_err(db)?;
     Ok(())
 }
 
@@ -302,4 +317,42 @@ fn db(error: postgres::Error) -> io::Error {
         Some(code) => io::Error::other(format!("work-copy registry SQLSTATE {}", code.code())),
         None => io::Error::other("work-copy registry database operation failed"),
     }
+}
+
+/// A second connection waits for a host mutation even after its regular SQL timeouts.
+#[test]
+fn alpha_regression_registry_waits_past_sql_timeouts_for_checkout_lock() {
+    let Ok(dsn) = std::env::var("PLANGRAPH_TEST_WORK_COPY_DSN") else {
+        return;
+    };
+    let host = crate::run::record::new_run_id();
+    let mut first = Registry::connect(&dsn).unwrap();
+    let mut second = Registry::connect(&dsn).unwrap();
+    second
+        .0
+        .batch_execute("SET lock_timeout = '25ms'; SET statement_timeout = '50ms'")
+        .unwrap();
+    let mut tx = first.0.transaction().unwrap();
+    lock(&mut tx, &host).unwrap();
+    std::thread::scope(|scope| {
+        let (started, waiting) = std::sync::mpsc::channel();
+        let (done, result) = std::sync::mpsc::channel();
+        let host = &host;
+        scope.spawn(move || {
+            started.send(()).unwrap();
+            done.send(second.observe(host, Path::new("unused"), CopyState::Ended))
+                .unwrap();
+        });
+        waiting.recv().unwrap();
+        let early = result.recv_timeout(Duration::from_millis(200));
+        tx.commit().unwrap();
+        assert!(
+            matches!(early, Err(std::sync::mpsc::RecvTimeoutError::Timeout)),
+            "{early:?}"
+        );
+        result
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap()
+            .unwrap();
+    });
 }

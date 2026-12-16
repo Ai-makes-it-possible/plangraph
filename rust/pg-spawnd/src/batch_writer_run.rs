@@ -168,6 +168,23 @@ fn commit_trailer(trailer: &str) -> bool {
         && !value.trim().is_empty()
         && !matches!(
             label.as_str(),
-            "NAME" | "WORKTREE" | "BASE" | "PUSH" | "REVIEW" | "TRAILERS" | "CHECKS"
+            "NAME"
+                | "WORKTREE"
+                | "BASE"
+                | "PUSH"
+                | "REVIEW"
+                | "TRAILERS"
+                | "CHECKS"
+                | "WRITER-FAMILY"
+                | "TEST-AND-BUILD-HOST"
+                | "STATUS-FILE"
+                | "FAST-CHECKS"
+                | "REVIEW-CMD"
+                | "REVIEW-WAIT-SECONDS"
+                | "ROUND-CAP"
+                | "GATE-PATHS"
+                | "FIX-ROUND"
+                | "KEEPER-LOOKUP"
+                | "LANE-OVERRIDE"
         )
 }

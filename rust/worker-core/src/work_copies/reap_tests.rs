@@ -83,6 +83,24 @@ fn reap_checks_live_state_and_refuses_an_unpushed_commit() {
         .unwrap_err()
         .to_string()
         .contains("unpushed"));
+
+    // Removing the tag leaves the abandoned commit only in the clone's reflogs.
+    git(&row.path, &["tag", "-d", "draft"]).unwrap();
+    assert!(verify_disposable(&row, &[layout.path().into()])
+        .unwrap_err()
+        .to_string()
+        .contains("unpushed"));
+    git(
+        source.path(),
+        &[
+            "fetch",
+            "--",
+            row.path.to_str().unwrap(),
+            &format!("{unpublished}:refs/heads/draft"),
+        ],
+    )
+    .unwrap();
+    verify_disposable(&row, &[layout.path().into()]).unwrap();
 }
 
 #[test]

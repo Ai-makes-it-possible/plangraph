@@ -3,6 +3,33 @@ use super::*;
 
 const PR: &str = "https://forge/p/1";
 
+/// A same-session stop retains the original PR-less claims even after several fix rounds.
+#[test]
+fn prless_fix_round_stop_keeps_the_initial_native_claim_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    let mut driver = Fake {
+        round_state: Some(state.into()),
+        ..fake()
+    };
+    let mut record = initial(state, "run-claimowner");
+    record["round_pr"] = Value::Null;
+    for head in ["first", "second", "third"] {
+        rounds::observe(&mut driver, &mut record, head, "fast_check", 1, "fixture").unwrap();
+    }
+    let job = std::fs::read_dir(state.join("replans"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .unwrap();
+    let job = crate::round_progress::read_json(&job).ok().unwrap();
+    assert_eq!(job["kind"], "return");
+    assert_eq!(job["origin_run_id"], record["run_id"]);
+    assert_eq!(record["round_cause"], "initial");
+    assert_eq!(record["native_fix_rounds"][2]["round_cause"], "fast_check");
+}
+
 fn save_record(state: &std::path::Path, record: &Value) {
     let dir =
         pg_worker_core::run::record::run_dir(state, record["run_id"].as_str().unwrap()).unwrap();

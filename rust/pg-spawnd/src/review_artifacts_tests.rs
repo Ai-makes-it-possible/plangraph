@@ -3,6 +3,26 @@ use crate::test_python;
 use super::*;
 use std::fs;
 
+/// The final review artifact cannot inherit the prior GPT attempt's display identity.
+#[test]
+fn alpha_regression_review_artifacts_clear_stale_reviewer_attribution() {
+    let state = tempfile::tempdir().unwrap();
+    let mut record = crate::runs::create(
+        state.path(),
+        "run-attribution",
+        "fixture",
+        json!({
+            "role":"review", "reviewer":"previous-gpt", "served_model":"fixture-claude",
+            "chosen_leg":{"id":"fixture-leg", "family":"anthropic", "harness":"claude"}
+        }),
+        Status::Running,
+    )
+    .ok()
+    .unwrap();
+    publish(state.path(), &mut record, Status::Failed, &BTreeSet::new());
+    assert!(record.to_value()["reviewer"].is_null());
+}
+
 /// The evidence keeps the display identity separate from the model witness used to count a seat.
 #[test]
 fn gpt_reviewer_attribution_keeps_the_model_witness() {

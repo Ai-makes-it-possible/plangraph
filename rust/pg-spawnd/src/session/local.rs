@@ -81,7 +81,7 @@ pub(super) fn local(
     let prompt_path = Path::new(&args.prompt);
     let supplied = || {
         if args.respawn {
-            return external_run::read_writer_prompt(prompt_path, &args.role);
+            return external_run::read_writer_prompt(prompt_path, &args.role, Path::new(&args.cwd));
         }
         external_run::fresh_prompt(
             prompt_path,

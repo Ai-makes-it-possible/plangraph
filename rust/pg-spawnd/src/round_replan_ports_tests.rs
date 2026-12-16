@@ -3,6 +3,24 @@ use super::*;
 pub(crate) mod fixture;
 use fixture::{Recorder, SHARED_RUNNER};
 
+/// Timed-out planner attempts are cancelled before another pass can launch one.
+#[test]
+fn alpha_regression_replan_cancels_queued_planners() {
+    for status in ["running", "queued"] {
+        let dir = tempfile::tempdir().unwrap();
+        replan::tests::refused_run(dir.path());
+        let exec = Recorder {
+            planner_wait_status: Some(status),
+            ..Recorder::default()
+        };
+        assert!(pass(dir.path(), &exec)[0]
+            .1
+            .contains("selected leg did not complete"));
+        assert_eq!(exec.count("Spawner cancel run-planner"), 1, "{status}");
+        assert!(exec.defined.borrow().is_empty());
+    }
+}
+
 #[test]
 fn a_refusal_runs_to_completion_through_the_command_ports() {
     let dir = tempfile::tempdir().unwrap();
