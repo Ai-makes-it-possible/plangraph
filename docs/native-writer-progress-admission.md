@@ -66,6 +66,11 @@ submissions from the same state serialize overlapping scopes through the
 launch acknowledgement. An orchestration-only host has zero writer places,
 including when its profile sets a per-project limit.
 
+The native supervisor also holds a lock for the canonical checkout through
+the pipeline. A second run on the checkout receives `writer_clone_busy`
+even when its run record has a different ID. A cooperative stop reports
+`stopping` while the supervisor or a recorded survivor is still live.
+
 On Linux, the native supervisor publishes its PID and start token before
 checking the workspace. A launch already marked cancelled stays cancelled.
 The CLI's dedicated bootstrap supplies its identity until the native supervisor

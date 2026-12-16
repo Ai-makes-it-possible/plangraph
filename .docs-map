@@ -228,6 +228,7 @@ rust/pg-spawnd/src/native_writer_recovery.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_recovery_tests.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_outputs.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_batch_admission.rs -> docs/native-writer-progress-admission.md
+rust/pg-spawnd/src/writer_control_pipeline.rs -> docs/native-writer-progress-admission.md
 rust/pg-spawnd/src/records_ps.rs -> docs/spawner-ps.md
 rust/pg-spawnd/tests/native_writer_control.rs -> docs/spawner-ps.md
 rust/worker-core/src/run/roster.rs -> docs/spawner-ps.md

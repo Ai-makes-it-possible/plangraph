@@ -113,7 +113,7 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         return Err(outside.into());
     }
     let path = directory.join("record.json");
-    let owner = crate::writer_control::supervisor_guard(&path)?;
+    let mut owner = crate::writer_control::supervisor_guard(&path)?;
     let request = commands::read_record(&args.request)?;
     let mut record = commands::read_record(&path)?;
     validate_identity(&request, &record, id, args, &path)?;
@@ -194,6 +194,7 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         resume,
     )?;
     record["cargo_build"] = json!(placement);
+    owner.bind_worktree(&worktree)?;
     record["cwd"] = json!(worktree);
     record["review_dir"] = json!(directory.join("reviews"));
     pg_spawnd::lane_guard::publish_marker(&request, &mut record);
@@ -216,7 +217,9 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         train: args.train_join_command.clone(),
         adoption,
     };
-    let actions = Actions::new(host, record, services, args, format!("lane/{branch}"));
+    let (owner, checkout) = owner.into_locks();
+    let mut actions = Actions::new(host, record, services, args, format!("lane/{branch}"));
+    actions._checkout_owner = checkout;
     Ok((
         Admitted {
             repo_slug: repo,

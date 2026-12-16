@@ -47,6 +47,7 @@ impl CommandRunner for AdmittedTools {
 }
 
 pub(super) struct Actions {
+    pub(super) _checkout_owner: Option<pg_worker_core::lockfile::LockGuard>,
     host: Host,
     record: Value,
     services: Services,
@@ -89,6 +90,7 @@ impl Actions {
             runner: AdmittedTools(host.tool_path.clone()),
         };
         Self {
+            _checkout_owner: None,
             host,
             record,
             services,

@@ -156,7 +156,7 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
             .as_str()
             .ok_or("record_path missing")?,
     );
-    let _owner = crate::writer_control::supervisor_guard(&record_path)?;
+    let mut owner = crate::writer_control::supervisor_guard(&record_path)?;
     #[cfg(target_os = "linux")]
     super::batch_steps::refuse_legacy(&record_path)?;
     let mut record = request["record"].clone();
@@ -196,6 +196,9 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
             .map_err(|error| error.to_string());
         }
     };
+    if let Err(reason) = owner.bind_worktree(&cwd) {
+        return refuse_card(record, &record_path, reason);
+    }
     record["cwd"] = json!(cwd);
     record["cargo_build"] = json!(placement);
     execute_request(&request, record)

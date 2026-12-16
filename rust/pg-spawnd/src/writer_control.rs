@@ -3,6 +3,11 @@ use pg_worker_core::{lockfile, run::record_io::atomic_write_private};
 use serde_json::{json, Value};
 use std::{fs, path::Path, process::Command};
 
+#[path = "writer_control_pipeline.rs"]
+mod pipeline;
+pub(crate) use pipeline::supervisor_guard;
+use pipeline::{supervisor_lock, surviving_writer_processes};
+
 pub(crate) const STOPPED: &str = "writer stopped after landing";
 
 fn directory(record: &Path) -> Result<&Path, String> {
@@ -17,12 +22,6 @@ fn marker(record: &Path) -> Result<std::path::PathBuf, String> {
 
 fn lock(record: &Path) -> Result<Option<lockfile::LockGuard>, String> {
     lockfile::try_lock(&directory(record)?.join("writer-control.lock")).map_err(|e| e.to_string())
-}
-
-pub(crate) fn supervisor_guard(record: &Path) -> Result<lockfile::LockGuard, String> {
-    lockfile::try_lock(&directory(record)?.join("writer-supervisor.lock"))
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "writer supervisor is still active".into())
 }
 
 /// Identify the dedicated CLI bootstrap until its native child publishes its own PID.
@@ -191,16 +190,25 @@ fn proof(record: &Path, run: &Value, landed: &str) -> Result<Value, String> {
     )
 }
 
+/// A cooperative marker requests the stop. Completion requires the supervisor to be gone.
 fn stop(record: &Path, landed: &str) -> Result<Value, String> {
-    let _guard = lock(record)?.ok_or("writer has an active worktree operation")?;
-    let path = marker(record)?;
-    if path.is_file() {
-        return read(&path);
+    let mut receipt = {
+        let _guard = lock(record)?.ok_or("writer has an active worktree operation")?;
+        let path = marker(record)?;
+        if path.is_file() {
+            read(&path)?
+        } else {
+            let run = read(record)?;
+            let receipt = proof(record, &run, landed)?;
+            atomic_write_private(&path, receipt.to_string().as_bytes())
+                .map_err(|_| "cannot preserve writer stop receipt")?;
+            receipt
+        }
+    };
+    let quiescent = supervisor_lock(record)?;
+    if quiescent.is_none() || surviving_writer_processes(&read(record)?) {
+        receipt["status"] = json!("stopping");
     }
-    let run = read(record)?;
-    let receipt = proof(record, &run, landed)?;
-    atomic_write_private(&path, receipt.to_string().as_bytes())
-        .map_err(|_| "cannot preserve writer stop receipt")?;
     Ok(receipt)
 }
 
@@ -256,6 +264,53 @@ pub(crate) fn take_resume(record: &Path) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cooperative_stop_reports_stopping_until_the_supervisor_releases_the_run() {
+        let temp = tempfile::tempdir().unwrap();
+        let record = temp.path().join("record.json");
+        let landed = "a".repeat(40);
+        fs::write(&record, "{}").unwrap();
+        fs::write(
+            marker(&record).unwrap(),
+            json!({"status":"stopped", "landed":landed}).to_string(),
+        )
+        .unwrap();
+        let active = supervisor_guard(&record).unwrap();
+        assert_eq!(stop(&record, &landed).unwrap()["status"], "stopping");
+        drop(active);
+        assert_eq!(stop(&record, &landed).unwrap()["status"], "stopped");
+    }
+
+    #[test]
+    fn pipeline_lock_applies_across_runs_for_the_same_worktree() {
+        let temp = tempfile::tempdir().unwrap();
+        let cwd = temp.path().join("clone");
+        let other = temp.path().join("other-clone");
+        fs::create_dir(&cwd).unwrap();
+        fs::create_dir(&other).unwrap();
+        let record = |id: &str, cwd: &Path| {
+            let run = temp.path().join("runs").join(id);
+            fs::create_dir_all(&run).unwrap();
+            let path = run.join("record.json");
+            fs::write(
+                &path,
+                json!({"run_id": id, "run_kind": "native-codex", "cwd": cwd}).to_string(),
+            )
+            .unwrap();
+            path
+        };
+        let first = record("run-first", &cwd);
+        let duplicate = record("run-second", &cwd);
+        let independent = record("run-third", &other);
+        let held = supervisor_guard(&first).unwrap();
+        assert!(supervisor_guard(&duplicate)
+            .unwrap_err()
+            .contains("writer_clone_busy"));
+        let _independent = supervisor_guard(&independent).unwrap();
+        drop(held);
+        supervisor_guard(&duplicate).unwrap();
+    }
 
     #[test]
     fn resume_reuses_the_preserved_session_after_an_interrupted_handoff() {
