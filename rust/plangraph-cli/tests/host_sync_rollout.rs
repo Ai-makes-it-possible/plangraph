@@ -79,9 +79,13 @@ set -eu
 case "$*" in
   *required_status_checks*) printf '{"checks":[{"context":"ci","app_id":42}]}\n' ;;
   *check-runs*) cat "$HOME/checks" ;;
+  *'pulls?state=all&base=main'*) cat "$HOME/reverts" ;;
   *pulls\?*) printf '[{"number":19}]\n' ;;
   *pulls/19) if [ -e "$HOME/remove-gh" ]; then mv "$HOME/../tools/gh" "$HOME/../tools/gh.saved"; fi; cat "$HOME/pulls" ;;
-  'api graphql'*) printf 'revert\n' >> "$HOME/requests"; printf '{"data":{"revertPullRequest":{"revertPullRequest":{"number":19}}}}\n' ;;
+  'api graphql'*)
+    printf 'revert\n' >> "$HOME/requests"
+    if [ -e "$HOME/lose-response" ]; then exit 1; fi
+    printf '{"data":{"revertPullRequest":{"revertPullRequest":{"number":19}}}}\n' ;;
   *) exit 88 ;;
 esac
 "#,
@@ -100,6 +104,7 @@ esac
             fixture.home.join("pulls"),
             json!({
                 "merge_commit_sha": fixture.tip, "merged": true,
+                "merged_at": "2026-01-01T00:00:00Z",
                 "base": {"ref": "main", "repo": {"full_name": "example/fixture"}},
                 "node_id": "fixture-pull"
             })
@@ -226,6 +231,66 @@ fn failed_health_restores_checkout_binary_and_unit_and_requests_one_revert() {
         fs::read_to_string(fixture.home.join("requests")).unwrap(),
         "revert\n"
     );
+}
+
+/// A later cycle adopts a remotely created revert or retries an unfulfilled request.
+#[test]
+fn pending_revert_is_reconciled_before_retry() {
+    for existing in [true, false] {
+        let fixture = Fixture::new();
+        fixture.checks(Some("success"));
+        let unit = fixture.home.join(".config/systemd/user/fixture.service");
+        fs::create_dir_all(unit.parent().unwrap()).unwrap();
+        fs::write(&unit, "old installed unit").unwrap();
+        fs::write(fixture.home.join("broken"), "").unwrap();
+        let lose = fixture.home.join("lose-response");
+        fs::write(&lose, "").unwrap();
+        let failure = fixture.run();
+        assert!(
+            String::from_utf8_lossy(&failure.stderr).contains("fixture failure"),
+            "{failure:?}"
+        );
+        let marker = fixture
+            .shared
+            .join("example~fixture")
+            .join(format!("{}.revert-requested", fixture.tip));
+        assert_eq!(
+            fs::read_to_string(&marker).unwrap(),
+            "requested; response pending"
+        );
+        fs::File::options()
+            .write(true)
+            .open(&marker)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(120))
+            .unwrap();
+        fs::remove_file(lose).unwrap();
+        let requests = fixture.home.join("requests");
+        let unknown = fixture.run();
+        assert!(String::from_utf8_lossy(&unknown.stderr).contains("gh request failed"));
+        assert_eq!(fs::read_to_string(&requests).unwrap(), "revert\n");
+        let reverts = if existing {
+            json!([{
+                "number": 42,
+                "body": format!("Automatic host rollout failed for {}. A host restored the previous release.", fixture.tip),
+            }])
+        } else {
+            json!([])
+        };
+        fs::write(fixture.home.join("reverts"), reverts.to_string()).unwrap();
+        let again = fixture.run();
+        assert!(
+            String::from_utf8_lossy(&again.stderr).contains("marked this release bad"),
+            "{again:?}"
+        );
+        let (receipt, attempts) = if existing {
+            ("pull request #42\n", "revert\n")
+        } else {
+            ("pull request #19\n", "revert\nrevert\n")
+        };
+        assert_eq!(fs::read_to_string(&marker).unwrap(), receipt);
+        assert_eq!(fs::read_to_string(&requests).unwrap(), attempts);
+    }
 }
 
 #[test]

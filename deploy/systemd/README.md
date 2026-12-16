@@ -191,7 +191,9 @@ in `host-sync.env`.
 Only the exact main tip with green required checks can roll out. The canary
 publishes a shared receipt after health passes. Local activation errors restore
 the previous files and checkout for retry. A failed health probe also marks the
-SHA bad and requests a revert pull request. A Keeper schema change holds the release
+SHA bad and requests a revert pull request. After an unconfirmed request, a later
+cycle checks open and closed pull requests for the failed SHA before retrying.
+A Keeper schema change holds the release
 before activation. The rollout test exercises that hold with an executable Keeper
 migration registry. Read each host’s failures with
 `plangraph oversight inbox --role attended-impl`.
