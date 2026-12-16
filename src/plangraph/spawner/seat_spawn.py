@@ -449,7 +449,7 @@ def admit(service, options, *, card=None, preview=False):
         while True:
             if queued is not None and _queue_status(service, queued) != 'queued':
                 return service.result(queued['run_id'])
-            decision = overflow.decide(memory, role_mb, floor, rows, public,
+            decision = overflow.decide(memory, role_mb, floor, rows, public, local_host=local, explicit_host=None if placed or pinned_cwd else (card or {}).get('host'),
                                        remote_first=remote_first, local_refusal=health,
                                        host_order=tuple(config.get('hosts', {})), compare_local=compare_local,
                                        local_fallback=local_host.get('placement_fallback', False) or
