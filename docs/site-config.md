@@ -122,6 +122,7 @@ binary whose bytes changed). Installed means named with its digest in a release 
 `paths.checkout`. The last line is `site-check: unmanaged=N (...) installed=M allowed=K dirs=D missing_dirs=E`;
 exit 1 when N > 0. `host-sync --install-release` prints the same line after an install.
 A legacy receipt can omit its schema. An explicit schema must be the integer `1` or `2`.
+A receipt with an invalid schema contributes no binary digest evidence.
 Remote drive probes apply the host-run quoting rules before invoking the host shell.
 
 Every run of these commands (and of `plangraph landing verify-hosts` and the

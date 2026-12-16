@@ -131,47 +131,6 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
 
 type Incident = (String, Vec<String>);
 
-#[cfg(test)]
-mod run_record_tests {
-    use super::*;
-
-    /// A malformed run or push refusal leaves the other recorded incidents visible.
-    #[test]
-    fn review_followup_friction_keeps_valid_run_incidents() {
-        let root = tempfile::tempdir().unwrap();
-        for (name, row) in [
-            ("run-no-status", json!({})),
-            (
-                "run-no-time",
-                json!({"status":"failed","reason":"missing time"}),
-            ),
-            ("run-no-reason", json!({"status":"failed","ended":990})),
-            (
-                "run-good",
-                json!({"status":"failed","ended":990,"reason":"test failure"}),
-            ),
-            (
-                "run-pushes",
-                json!({"status":"completed","push_failures":[
-                    {"at":"invalid","output":"ignored malformed row"},
-                    {"at":"1970-01-01T00:16:35Z","output":"forge refused push"}
-                ]}),
-            ),
-        ] {
-            let dir = root.path().join(name);
-            fs::create_dir_all(&dir).unwrap();
-            fs::write(dir.join("record.json"), row.to_string()).unwrap();
-        }
-        let (incidents, gaps) = runs(root.path(), 1000).unwrap();
-        assert_eq!(gaps, 4);
-        let reasons: BTreeSet<_> = incidents.into_iter().map(|(reason, _)| reason).collect();
-        assert_eq!(
-            reasons,
-            ["forge refused push".into(), "test failure".into()].into()
-        );
-    }
-}
-
 enum Source {
     Incidents(Vec<Incident>),
     RunIncidents(Vec<Incident>, usize),
@@ -385,4 +344,45 @@ fn event_time(at: &Value) -> Result<i64, String> {
 /// Only a past incident inside the rolling day is evidence.
 fn recent(now: i64, at: i64) -> bool {
     (0..=DAY).contains(&now.saturating_sub(at))
+}
+
+#[cfg(test)]
+mod run_record_tests {
+    use super::*;
+
+    /// A malformed run or push refusal leaves the other recorded incidents visible.
+    #[test]
+    fn review_followup_friction_keeps_valid_run_incidents() {
+        let root = tempfile::tempdir().unwrap();
+        for (name, row) in [
+            ("run-no-status", json!({})),
+            (
+                "run-no-time",
+                json!({"status":"failed","reason":"missing time"}),
+            ),
+            ("run-no-reason", json!({"status":"failed","ended":990})),
+            (
+                "run-good",
+                json!({"status":"failed","ended":990,"reason":"test failure"}),
+            ),
+            (
+                "run-pushes",
+                json!({"status":"completed","push_failures":[
+                    {"at":"invalid","output":"ignored malformed row"},
+                    {"at":"1970-01-01T00:16:35Z","output":"forge refused push"}
+                ]}),
+            ),
+        ] {
+            let dir = root.path().join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("record.json"), row.to_string()).unwrap();
+        }
+        let (incidents, gaps) = runs(root.path(), 1000).unwrap();
+        assert_eq!(gaps, 4);
+        let reasons: BTreeSet<_> = incidents.into_iter().map(|(reason, _)| reason).collect();
+        assert_eq!(
+            reasons,
+            ["forge refused push".into(), "test failure".into()].into()
+        );
+    }
 }

@@ -109,6 +109,8 @@ without a worker registry entry if the host has enough disk and RAM and its
 placement policy allows worker runs. The diff card binds the exact commits.
 
 An automatic review group checks assigned families against the full writer-family set.
+When every seat lacks a parseable verdict, the group reports `NOREVIEW` and
+the supervisor records `no_verdict`.
 A group needs distinct reviewer families. Each seat counts by its witnessed
 served family when available and by its assignment otherwise.
 A completed seat with no served-family witness can count on its eligible assignment,
