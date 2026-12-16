@@ -110,3 +110,24 @@ fn beta_regression_controller_binary_filters() {
         assert!(whole_suite(command, 0).is_none(), "{command}");
     }
 }
+
+/// Route display options and all-test expressions remotely, while keeping named tests local.
+#[test]
+fn beta_regression_controller_cargo_option_values() {
+    for command in [
+        "cargo test --color always",
+        "cargo test --message-format json",
+        "cargo nextest run --filter-expr 'all()'",
+        "cargo nextest run -E 'test(named) | all()'",
+    ] {
+        assert!(whole_suite(command, 0).is_some(), "{command}");
+    }
+    for command in [
+        "cargo test --color always named_test",
+        "cargo nextest run -E 'test(named_test)'",
+        "cargo nextest run --filter-expr='test(=named_test)'",
+        "cargo nextest run -E'test(named_test)'",
+    ] {
+        assert!(whole_suite(command, 0).is_none(), "{command}");
+    }
+}

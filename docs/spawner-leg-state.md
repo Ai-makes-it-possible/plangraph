@@ -165,6 +165,9 @@ policy. After a catalog edit, use
 `pg-spawnd render-review-order catalog/ai-registry.json` to regenerate
 `src/plangraph/config/spawner-review-order.json`. The Rust projection test
 checks that the packaged copy matches the catalog.
+The projection orders each active probe candidate once at its review rank.
+The installed spawner recovers a missing or invalid projection using its
+compiled catalog and skips catalog seats with incomplete provider or model data.
 
 Scheduled review probes (`--all-reviewers`, `caller='review-probe'`, source `review-liveness-probe`) probe every active leg the review route can offer (`planner.legs.routed_review_legs`, in catalog order) with a tiny `OK` prompt under `role='review'`; one failed review probe immediately books the leg `down` for `PLANGRAPH_LEG_DOWN_S` in the shared SQLite store, and `LegAdapter.leg_status` lets a stored booking beat a healthy gateway snapshot only when it is a `down` booking whose `evidence.caller` is `review-probe`, so failed review legs are not offered by the route until a passing probe restores them; `limited`/`expired` bookings and `down` bookings by other callers do not override the snapshot. While the leg is serving, `record_probe_fail` books `probe_failed_leg_serving` with no down window, so a failed probe then books nothing down. `pg-spawnd check-manage-key` checks key presence (`len > 0` without reading key bytes) and records one `missing_manage_key` alert under `state/alerts/manage-key.json` at probe time.
 

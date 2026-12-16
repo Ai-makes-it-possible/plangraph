@@ -1,11 +1,14 @@
 //! Compile the registry's native review priorities for the source and packaged planner.
 use pg_worker_core::review_split::REQUIRED_LEGS;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Write,
     path::Path,
 };
+
+const BUILTIN_CATALOG: &str = include_str!("../../../catalog/ai-registry.json");
 
 #[derive(Deserialize)]
 struct Registry {
@@ -16,6 +19,8 @@ struct Registry {
 struct Policy {
     spawner_review_order: Vec<Seat>,
     spawner_review_late: Vec<String>,
+    #[serde(default)]
+    spawner_seats: BTreeMap<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -76,8 +81,10 @@ impl<'a> Order<'a> {
 struct Projection<'a> {
     native: Order<'a>,
     required: Order<'a>,
+    probe: Order<'a>,
 }
 
+/// Compile native priorities, protected priorities and the active probe candidate order.
 fn compile(policy: &Policy) -> Result<Projection<'_>, String> {
     let ids: Vec<&str> = policy.spawner_review_order.iter().map(Seat::key).collect();
     let late: BTreeSet<&str> = policy
@@ -103,24 +110,146 @@ fn compile(policy: &Policy) -> Result<Projection<'_>, String> {
     let required = slots
         .chain(ids.iter().copied().filter(|id| !reserved.contains(id)))
         .collect();
+    let native = Order::new(ids, &late);
+    let mut seen = BTreeSet::new();
+    let mut probe = native
+        .ids
+        .iter()
+        .copied()
+        .chain(
+            policy
+                .spawner_seats
+                .iter()
+                .filter(|(_, seat)| {
+                    seat["roles"]
+                        .as_array()
+                        .is_some_and(|roles| roles.iter().any(|role| role == "review"))
+                })
+                .map(|(id, _)| id.as_str()),
+        )
+        .filter(|id| seen.insert(*id))
+        .collect::<Vec<_>>();
+    probe.sort_by_key(|id| native.ranks.get(id).copied().unwrap_or(native.unlisted));
     Ok(Projection {
-        native: Order::new(ids, &late),
+        native,
         required: Order::new(required, &late),
+        probe: Order::new(probe, &BTreeSet::new()),
     })
 }
 
+/// Keep seats whose model, provider and routing fields can construct a planner candidate.
+fn usable_seat(registry: &Value, seat: &Value) -> bool {
+    let Some((provider, model)) = seat["model"]
+        .as_str()
+        .and_then(|model| model.split_once('/'))
+    else {
+        return false;
+    };
+    let provider = &registry["providers"][provider.replace('-', "_")];
+    let model = &registry["models"][model];
+    seat["harness"].is_string()
+        && seat["web_access"].is_boolean()
+        && seat["roles"]
+            .as_array()
+            .is_some_and(|roles| roles.iter().all(Value::is_string))
+        && provider["tier"].is_string()
+        && provider
+            .get("trains_on_prompts")
+            .is_some_and(|value| value.is_null() || value.is_boolean())
+        && model["family"].is_string()
+        && model["context_advertised"].as_u64().is_some()
+        && model["context_usable"]["tokens"]
+            .as_u64()
+            .is_some_and(|tokens| tokens > 0)
+}
+
+/// Drop unusable catalog seats while retaining their complete neighbors.
+fn filtered_catalog(source: &str) -> Result<Value, String> {
+    let mut registry: Value = serde_json::from_str(source).map_err(|error| error.to_string())?;
+    let Some(policy) = registry.get("policy").and_then(Value::as_object) else {
+        return Ok(json!({}));
+    };
+    if let Some(seats) = policy.get("spawner_seats") {
+        let usable: BTreeMap<_, _> = seats
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(_, seat)| usable_seat(&registry, seat))
+            .map(|(id, seat)| (id.clone(), seat.clone()))
+            .collect();
+        registry["policy"]["spawner_seats"] = json!(usable);
+    }
+    Ok(registry)
+}
+
+/// Render a validated source catalog to the shipped rank projection.
 fn render(source: &str) -> Result<String, String> {
-    let registry: Registry = serde_json::from_str(source).map_err(|error| error.to_string())?;
+    let registry: Registry =
+        serde_json::from_value(filtered_catalog(source)?).map_err(|error| error.to_string())?;
     let policy = compile(&registry.policy)?;
     serde_json::to_string_pretty(&policy).map_err(|error| error.to_string())
 }
 
-pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String> {
-    let [catalog] = args else {
-        return Err("usage: pg-spawnd render-review-order CATALOG".into());
+/// Verify that each rank order is usable by both review routing and probing.
+fn valid_order(order: &Value) -> bool {
+    let (Some(ids), Some(ranks), Some(_)) = (
+        order["ids"].as_array(),
+        order["ranks"].as_object(),
+        order["unlisted"].as_u64(),
+    ) else {
+        return false;
     };
-    let source = std::fs::read_to_string(Path::new(catalog)).map_err(|error| error.to_string())?;
-    writeln!(out, "{}", render(&source)?).map_err(|error| error.to_string())
+    let mut seen = BTreeSet::new();
+    !ids.is_empty()
+        && ids.len() == ranks.len()
+        && ids.iter().all(|id| {
+            id.as_str().is_some_and(|id| {
+                seen.insert(id) && ranks.get(id).and_then(Value::as_u64).is_some()
+            })
+        })
+}
+
+/// Prefer the deployed policy when readable and otherwise use this build's catalog.
+fn load(path: &Path) -> Result<String, String> {
+    if let Ok(source) = std::fs::read_to_string(path) {
+        if serde_json::from_str::<Value>(&source).is_ok_and(|value| {
+            ["native", "required", "probe"]
+                .into_iter()
+                .all(|order| valid_order(&value[order]))
+        }) {
+            return Ok(source);
+        }
+    }
+    render(BUILTIN_CATALOG)
+}
+
+/// Render, recover, or validate the catalog inputs consumed by the planner.
+pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String> {
+    let output = match args {
+        [flag, path] if flag == "--load" => load(Path::new(path))?,
+        [flag, path] if flag == "--catalog" => {
+            let data = std::fs::read_to_string(path)
+                .ok()
+                .and_then(|source| filtered_catalog(&source).ok())
+                .unwrap_or_else(|| json!({}));
+            serde_json::to_string(&data).map_err(|error| error.to_string())?
+        }
+        [flag, codex] if flag == "--probe" => {
+            let mut order: Value = serde_json::from_str(&render(BUILTIN_CATALOG)?)
+                .map_err(|error| error.to_string())?;
+            let ids = order["probe"]["ids"].as_array_mut().unwrap();
+            for id in ids.iter_mut().filter(|id| **id == "codex") {
+                *id = json!(codex);
+            }
+            serde_json::to_string(&order["probe"]).map_err(|error| error.to_string())?
+        }
+        [catalog] => {
+            let source = std::fs::read_to_string(Path::new(catalog)).map_err(|error| error.to_string())?;
+            render(&source)?
+        }
+        _ => return Err("usage: pg-spawnd render-review-order CATALOG | --load PROJECTION | --catalog CATALOG | --probe CODEX_ID".into()),
+    };
+    writeln!(out, "{}", output.trim_end()).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -132,6 +261,86 @@ mod tests {
         let catalog = include_str!("../../../catalog/ai-registry.json");
         let projection = include_str!("../../../src/plangraph/config/spawner-review-order.json");
         assert_eq!(render(catalog).unwrap(), projection.trim_end());
+    }
+
+    /// A missing or damaged packaged rank file falls back to the compiled catalog.
+    #[test]
+    fn review_order_load_recovers_unusable_package_data() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("review-order.json");
+        for data in [None, Some("{"), Some(r#"{"native":{"ids":[]}}"#)] {
+            if let Some(data) = data {
+                std::fs::write(&path, data).unwrap();
+            }
+            let mut output = Vec::new();
+            execute(&["--load".into(), path.display().to_string()], &mut output).unwrap();
+            let policy: serde_json::Value = serde_json::from_slice(&output).unwrap();
+            assert_eq!(policy["native"]["ids"][0], "agy-gemini-4-hydrogen-high");
+            assert_eq!(policy["required"]["ids"][0], "opencode-go-muse-ember");
+        }
+    }
+
+    /// Invalid catalog seats are omitted while complete neighbors stay available.
+    #[test]
+    fn review_catalog_omits_seats_with_missing_model_metadata() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("catalog.json");
+        let mut registry: serde_json::Value =
+            serde_json::from_str(include_str!("../../../catalog/ai-registry.json")).unwrap();
+        let complete = registry["policy"]["spawner_seats"]["opencode-go-kimi-k3.1-pro"].clone();
+        let mut broken = complete.clone();
+        broken["model"] = serde_json::json!("opencode-go/fixture-absent");
+        let mut malformed = complete.clone();
+        malformed["roles"] = serde_json::json!(false);
+        let mut provider = complete.clone();
+        provider["model"] = serde_json::json!("fixture-provider/kimi-k3.1-pro");
+        let mut incomplete = complete.clone();
+        incomplete["model"] = serde_json::json!("opencode-go/fixture-incomplete");
+        registry["models"]["fixture-incomplete"] = serde_json::json!({
+            "family": "fixture", "context_advertised": 128000, "context_usable": {}
+        });
+        registry["policy"]["spawner_seats"]["fixture-absent"] = broken;
+        registry["policy"]["spawner_seats"]["fixture-malformed"] = malformed;
+        registry["policy"]["spawner_seats"]["fixture-provider"] = provider;
+        registry["policy"]["spawner_seats"]["fixture-incomplete"] = incomplete;
+        std::fs::write(&path, serde_json::to_vec(&registry).unwrap()).unwrap();
+        let mut output = Vec::new();
+        execute(
+            &["--catalog".into(), path.display().to_string()],
+            &mut output,
+        )
+        .unwrap();
+        let filtered: serde_json::Value = serde_json::from_slice(&output).unwrap();
+        let seats = &filtered["policy"]["spawner_seats"];
+        assert_eq!(seats["opencode-go-kimi-k3.1-pro"], complete);
+        for id in [
+            "fixture-absent",
+            "fixture-malformed",
+            "fixture-provider",
+            "fixture-incomplete",
+        ] {
+            assert!(seats.get(id).is_none(), "{id}");
+        }
+    }
+
+    /// A catalog seat already present in the native policy retains its only probe position.
+    #[test]
+    fn review_probe_order_deduplicates_catalog_candidates() {
+        let mut registry: Registry = serde_json::from_str(BUILTIN_CATALOG).unwrap();
+        registry.policy.spawner_seats.insert(
+            "opencode-go-muse-ember".into(),
+            serde_json::json!({"roles": ["review"]}),
+        );
+        let projection = compile(&registry.policy).unwrap();
+        let ids = projection.probe.ids;
+        assert_eq!(
+            ids.iter()
+                .filter(|id| **id == "opencode-go-muse-ember")
+                .count(),
+            1
+        );
+        let position = |want| ids.iter().position(|id| *id == want).unwrap();
+        assert!(position("opencode-go-kimi-k3.1-pro") < position("agy-gemini-4-argon-low"));
     }
 
     #[test]

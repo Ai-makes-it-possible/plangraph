@@ -1,9 +1,12 @@
 [Unit]
 Description=Plangraph keeper oversight checks
+Wants=pg-oversight.service
 After=plangraph-keeper.service pg-oversight.service
 
 [Service]
 Type=oneshot
-ExecStart=%h/.local/bin/plangraph oversight-check
-TimeoutStartSec=90s
+WorkingDirectory=%h/code/plangraph
+Environment=PYTHONPATH=%h/code/plangraph/src
+ExecStart=/usr/bin/python3 -m plangraph.keeper.cli --config %h/.local/share/plangraph/keeper.json oversight-check --out-dir %h/.local/share/plangraph/oversight
+TimeoutStartSec=5min
 UMask=0077

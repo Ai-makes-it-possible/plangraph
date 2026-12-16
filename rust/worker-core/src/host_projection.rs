@@ -1,7 +1,7 @@
 //! Generate the spawner's remote routes and public repository paths from a host registry.
 
 use serde_json::{json, Map, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::{env, fs};
@@ -282,6 +282,47 @@ pub fn generate(registry: &Value) -> Result<Value, ProjectionError> {
         placements["public_repo_ids"] = Value::Object(paths);
     }
     Ok(json!({PS: {"hosts": ps}, OVERFLOW: placements}))
+}
+
+/// Index remote checkout routes by unique name or alias, and group routes sharing a target.
+pub fn remote_sources(registry: &Value) -> Result<Value, ProjectionError> {
+    let generated = generate(registry)?;
+    let hosts = generated[PS]["hosts"].as_array().unwrap();
+    let routes: BTreeMap<_, _> = hosts
+        .iter()
+        .filter_map(|route| Some((route["name"].as_str()?, route)))
+        .collect();
+    let mut names = BTreeMap::new();
+    let mut targets = BTreeMap::<_, Vec<&Value>>::new();
+    for (index, host) in registry["hosts"].as_array().unwrap().iter().enumerate() {
+        let id = host["id"].as_str().unwrap();
+        let Some(&route) = routes.get(id) else {
+            continue;
+        };
+        let aliases = match host.get("aliases") {
+            None => &[][..],
+            Some(aliases) => aliases
+                .as_array()
+                .map(Vec::as_slice)
+                .ok_or_else(|| rejected(format!("hosts[{index}].aliases"), aliases))?,
+        };
+        let field = format!("hosts[{index}].aliases");
+        for name in std::iter::once(Ok(id)).chain(aliases.iter().map(|v| string_field(v, &field))) {
+            names
+                .entry(name?.to_lowercase())
+                .and_modify(|entry: &mut Option<&Value>| {
+                    if entry.is_some_and(|found| !std::ptr::eq(found, route)) {
+                        *entry = None;
+                    }
+                })
+                .or_insert(Some(route));
+        }
+        targets
+            .entry(route["target"].as_str().unwrap().to_lowercase())
+            .or_default()
+            .push(route);
+    }
+    Ok(json!({"names": names, "targets": targets}))
 }
 
 /// List projection differences and optionally publish each changed file atomically.

@@ -25,7 +25,7 @@ fn execute(
     let mut args = args.into_iter();
     let mode = args
         .next()
-        .ok_or("genconfig requires check, write, or generate")?;
+        .ok_or("genconfig requires check, write, generate, or sources")?;
     let mode = mode.to_str().ok_or("invalid genconfig operation")?;
     if mode == "generate" {
         if args.next().is_some() {
@@ -35,8 +35,8 @@ fn execute(
         serde_json::to_writer(out, &projection::generate(&registry)?)?;
         return Ok(0);
     }
-    if !matches!(mode, "check" | "write") {
-        return Err("genconfig requires check, write, or generate".into());
+    if !matches!(mode, "check" | "write" | "sources") {
+        return Err("genconfig requires check, write, generate, or sources".into());
     }
     let mut directory = None;
     let mut registry = None;
@@ -59,6 +59,10 @@ fn execute(
     } else {
         projection::read_file(&registry)?
     };
+    if mode == "sources" {
+        serde_json::to_writer(out, &projection::remote_sources(&data)?)?;
+        return Ok(0);
+    }
     let write = mode == "write";
     let changed = projection::sync(&data, &directory, write)?;
     projection::report(&changed, out)?;

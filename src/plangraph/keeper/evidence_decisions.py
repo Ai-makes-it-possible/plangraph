@@ -31,7 +31,6 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
-import shutil
 import threading
 import os
 import re
@@ -527,8 +526,6 @@ class DecisionsAdapter:
 _BOOK_LOCK = threading.Lock()
 _BOOKS = {}
 _BOOK_SLOTS = 3
-_GO_ROWS_LOCK = threading.Lock()
-_GO_ROWS = {}
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_.:-]+")
 # Unkeyed prose after a confirmation could still amend the same item's scope.
 _UNCHANGED_PREMISE_RE = re.compile(
@@ -543,22 +540,9 @@ class DecisionsUnreadable(Exception):
 
 
 def _document_go_rows(text):
-    """Cache one Rust index per document SHA-256, shared by reads and enforcement."""
     if not text:
         return {}
-    stamp = hashlib.sha256(text.encode("utf-8")).digest()
-    with _GO_ROWS_LOCK:
-        if stamp not in _GO_ROWS:
-            binary = shutil.which("plangraph") or os.path.expanduser("~/.local/bin/plangraph")
-            result = subprocess.run([binary, "go-statement", "--document"], input=text,
-                                    encoding="utf-8", capture_output=True, check=True, timeout=10)
-            rows = json.loads(result.stdout)
-            if not isinstance(rows, dict):
-                raise ValueError("GO document parser did not return an index")
-            if len(_GO_ROWS) >= _BOOK_SLOTS:
-                del _GO_ROWS[next(iter(_GO_ROWS))]
-            _GO_ROWS[stamp] = rows
-        return _GO_ROWS[stamp]
+    return json.loads(output if os.path.isabs(parser := os.environ.get("PLANGRAPH_KEEPER_PARSER") or os.path.expanduser("~/.local/bin/plangraph" + (".exe" if os.name == "nt" else ""))) and (output := subprocess.run([parser, "go-statement", "--document"], input=text, encoding="utf-8", capture_output=True, check=True, timeout=10).stdout).lstrip().startswith("{") else "")
 
 
 def go_binding(row, *projects):
@@ -579,7 +563,6 @@ def decision_book(decisions, *, fresh=False):
     Built once per file version (path, inode, mtime, size) or, for an origin-backed
     adapter, per document content; up to three documents kept.
     An unreadable source is an empty book.
-    A failed GO parse leaves the other indexes readable and retries on the next read.
     ``fresh`` bypasses the cache for enforcement without replacing read books.
     """
     if decisions is None:
@@ -591,7 +574,7 @@ def decision_book(decisions, *, fresh=False):
                     rows, go_rows = decisions._rows_strict(), decisions.go_rows()
             else:
                 rows = getattr(decisions, "_rows_strict", getattr(decisions, "_rows", dict))()
-                go_rows = {}
+                go_rows = _document_go_rows("\n".join(line for lines in rows.values() for line in lines))
         except (OSError, ValueError, subprocess.SubprocessError):
             raise DecisionsUnreadable from None
         book = _build_book({did: tuple(lines) for did, lines in rows.items()})

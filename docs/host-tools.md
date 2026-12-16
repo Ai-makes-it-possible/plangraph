@@ -350,8 +350,8 @@ the three hosts and ensure noninteractive SSH can find them. Configure the
 registry on each host so `self` names that host. `host-sync --install-release`
 refreshes both projections during installation. After a registry-only edit,
 run `plangraph genconfig write` to refresh them immediately.
-Use `plangraph genconfig check` to check for differences
-without writing. See [Fleet code sync](fleet-sync.md) for registry diagnostics.
+Use `plangraph genconfig check` to inspect drift. See [Fleet code sync](fleet-sync.md) for registry diagnostics.
+Remote `ps` uses `genconfig sources` and falls back to `ps-hosts.json` if the projection is unavailable.
 Restart the affected spawner units. Run
 `python3 -m plangraph.spawner.host_ready --json` on each placement origin.
 Confirm each host reports a trusted checkout, matching main SHA, working

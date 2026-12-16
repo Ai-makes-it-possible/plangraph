@@ -78,6 +78,39 @@ fn pg_define_check_uses_the_guarded_preview() {
     assert_eq!(checked.stdout, b"{\"checked\":[\"demo:VALID\"]}\n");
 }
 
+/// The compatibility entry calls the configured native executable with a finite deadline.
+#[test]
+fn pg_define_check_bypasses_path_wrappers() {
+    let output = test_python::command()
+        .env("PLANGRAPH_KEEPER_PARSER", env!("CARGO_BIN_EXE_plangraph"))
+        .args([
+            "-c",
+            r#"
+from types import SimpleNamespace
+from unittest.mock import patch
+import os
+import subprocess
+from plangraph.keeper.cli_output_verbs import cmd_define
+
+args = SimpleNamespace(check=True, edit=False, file='fixture.json', tier='high')
+session = SimpleNamespace(_url='http://127.0.0.1:1', json_mode=True)
+with patch.object(subprocess, 'run', return_value=SimpleNamespace(returncode=2)) as run:
+    assert cmd_define(args, session) == 2
+argv, = run.call_args.args
+assert argv == [os.environ['PLANGRAPH_KEEPER_PARSER'], 'keeper', 'define', '--check',
+                '--file', 'fixture.json', '--tier', 'high', '--url', session._url, '--json']
+assert 0 < run.call_args.kwargs['timeout'] <= 30
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// Invoke the compiled standalone definition check.
 fn native_cli() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));

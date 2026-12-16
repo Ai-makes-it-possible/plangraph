@@ -496,6 +496,7 @@ class RunsMixin:
         Only the heads the row names after ``head``/``heads`` count, never the GO-HEAD itself (it would
         vouch for every key of the train); a commit with the exact trailer must be an ancestor of that part.
         """
+        text = __import__("plangraph.keeper.store_waiver", fromlist=["_go_statement"])._go_statement(text) or ""
         go_heads = {h.lower() for h in _GO_HEAD_TOKEN.findall(text)}
         tokens = list(dict.fromkeys(t for entry in go_part_entries(text) for t in go_part_tokens(entry)))
         if len(go_heads) != 1 or not tokens:

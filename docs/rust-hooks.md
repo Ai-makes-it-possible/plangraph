@@ -331,7 +331,9 @@ and skips configuration, exclusion, and report option values.
 
 Workspace-wide `cargo test` and `cargo nextest run` use the same controller
 rule. The guard applies workspace routing when `--workspace` and package
-arguments appear together.
+arguments appear together. Display option values such as `--color always`
+and `--message-format json` preserve workspace routing. A standalone nextest
+name expression such as `-E 'test(=checks::one_case)'` qualifies as a targeted run.
 
 ## Pre-push open PR check
 

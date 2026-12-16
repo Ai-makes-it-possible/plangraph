@@ -70,7 +70,13 @@ The destination parent must also support nonblocking directory locks.
 
 On Linux, `plangraph setup apply --component plangraph-oversight-check` installs
 the user service and timer, enables the timer, and starts the service to verify
-the installed release. The service runs `plangraph oversight-check` every half
-hour. The independent `pg-oversight.timer` checks whether that timer is enabled
-and whether the service succeeded. The watcher delivers urgent findings to
+the installed release. Every half hour the user service starts
+`pg-oversight.service` and waits for it to finish. The Keeper check then runs
+from the main checkout with `~/.local/share/plangraph/keeper.json` and publishes
+the digest in `~/.local/share/plangraph/oversight`. The independent
+`pg-oversight.timer` checks whether that timer is enabled and whether the
+service succeeded. The watcher delivers urgent findings to
 `routing` and `attended-impl` through the fleet inbox.
+
+The `pg define --check` compatibility entry uses the absolute native binary
+from `PLANGRAPH_KEEPER_PARSER` or the local installation, with a 30-second deadline.

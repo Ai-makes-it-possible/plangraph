@@ -134,13 +134,13 @@ def _catalog_registry():
         path = Path(sysconfig.get_path("data")) / "share/plangraph/ai-registry.json"
     if not path.is_file():
         return {}
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(result.stdout if (binary := __import__("shutil").which("pg-spawnd")) and (result := __import__("subprocess").run([binary, "render-review-order", "--catalog", str(path)], text=True, capture_output=True, timeout=10)).returncode == 0 else path.read_text(encoding="utf-8"))
 
 
 @lru_cache(maxsize=1)
 def _review_order_projection():
     path = Path(__file__).resolve().parents[1] / "config/spawner-review-order.json"
-    orders = json.loads(path.read_text(encoding="utf-8"))
+    orders = json.loads(result.stdout if (binary := __import__("shutil").which("pg-spawnd")) and (result := __import__("subprocess").run([binary, "render-review-order", "--load", str(path)], text=True, capture_output=True, timeout=10)).returncode == 0 else path.read_text(encoding="utf-8"))
     for order in orders.values():
         if "codex" in order["ranks"]:
             order["ids"] = [REVIEW_GPT if seat == "codex" else seat for seat in order["ids"]]
@@ -480,8 +480,7 @@ def routed_review_legs() -> list[Leg]:
     from .route_policy import load_route_policy
     denied = set(load_route_policy().review_tools_denied_legs)
     pool = {leg.id: leg for leg in review_route_pool()}
-    return [pool[leg_id] for leg_id in (*review_order(), *(leg.id for leg in CATALOG_SEATS
-                                                      if leg.id in CATALOG_REVIEW_IDS))
+    return [pool[leg_id] for leg_id in (_review_order_projection().get("probe") or json.loads(__import__("subprocess").run([__import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "render-review-order", "--probe", REVIEW_GPT], text=True, capture_output=True, check=True, timeout=10).stdout))["ids"]
             if leg_id not in denied and leg_id in pool and leg_active(pool[leg_id])
             and not credential_skip_reason(pool[leg_id])]
 

@@ -1,5 +1,8 @@
 use std::{fs, process::Command};
 
+#[path = "../../test_support/python.rs"]
+mod test_python;
+
 /// Check and publish projections through the native command with no Python on PATH.
 #[test]
 fn genconfig_command_checks_and_writes_registry_projections() {
@@ -38,4 +41,67 @@ fn genconfig_command_checks_and_writes_registry_projections() {
     let current = run("check");
     assert!(current.status.success(), "{current:?}");
     assert!(String::from_utf8_lossy(&current.stdout).contains("0 files differ"));
+}
+
+/// Keep projection diagnostics at the calling boundary and preserve configured paths on failure.
+#[test]
+fn genconfig_python_bridges_preserve_failures_and_remote_fallbacks() {
+    let root = tempfile::tempdir().unwrap();
+    let output = test_python::command()
+        .args([
+            "-c",
+            r#"
+import json
+import subprocess
+import sys
+from pathlib import Path
+from unittest.mock import patch
+from plangraph.fleet_sync import genconfig
+from plangraph import fleet_snapshot
+from plangraph.spawner.remote_ps import registry_sources, _registry_entry
+
+root, cli = Path(sys.argv[1]), sys.argv[2]
+first = dict(id='worker', aliases=['build', 'BUILD', 'shared'], ssh_target='shared-target',
+             os='linux', transport='ssh', repos={'plangraph': {'root': '/srv/worker'}},
+             caps={'mem_floor_mb': 4096})
+second = dict(id='guest', aliases=['shared'], ssh_target='shared-target',
+              os='linux', transport='ssh', repos={'plangraph': {'root': '/srv/guest'}},
+              wsl_distro='Fixture', caps={'mem_floor_mb': 4096})
+(root / 'hosts.json').write_text(json.dumps({'hosts': [first, second]}))
+
+with patch.object(fleet_snapshot, '_projection_binary', return_value=cli):
+    try:
+        genconfig.generate({'hosts': False})
+    except subprocess.CalledProcessError as exc:
+        assert exc.returncode == 1
+    else:
+        raise AssertionError('projection failure did not retain its exit status')
+    names, targets = registry_sources(root)
+    assert names['shared'] is None
+    assert names['build']['src'] == '/srv/worker/src'
+    assert len(targets['shared-target']) == 2
+    assert _registry_entry({'target': 'shared-target', 'wsl_distro': 'Fixture'},
+                           (names, targets))['src'] == '/srv/guest/src'
+    with patch.object(genconfig, 'sources', side_effect=subprocess.TimeoutExpired('fixture', 30)):
+        assert registry_sources(root) == ({}, {})
+    with patch.object(genconfig, 'sources', return_value=[]):
+        assert registry_sources(root) == ({}, {})
+    with patch.object(subprocess, 'run', side_effect=AssertionError('called doctor runner')):
+        assert registry_sources(root) == (names, targets)
+    (root / 'hosts.json').write_text('{')
+    assert registry_sources(root) == ({}, {})
+with patch.object(fleet_snapshot, '_projection_binary', side_effect=RuntimeError('missing')):
+    assert registry_sources(root) == ({}, {})
+"#,
+        ])
+        .arg(root.path())
+        .arg(env!("CARGO_BIN_EXE_plangraph"))
+        .output()
+        .unwrap();
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{diagnostic}");
+    assert!(
+        diagnostic.contains("invalid registry field hosts"),
+        "{diagnostic}"
+    );
 }
