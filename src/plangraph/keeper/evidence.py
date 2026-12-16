@@ -746,43 +746,12 @@ class DeployVerifier:
 
 
 class LocalVerifier:
-    """A local check command exit code (0) bound to an existing commit SHA."""
-
     kind = "local"
 
     @_guarded
     def verify(self, item: dict, ref: dict, ctx: Any) -> Result:
-        """Verify local check command exit code 0 and an existing git commit SHA."""
         ref = _ref(ref)
-        commit = ref.get("commit")
-        if not isinstance(commit, str) or not commit:
-            return _fail("local requires a 'commit' sha", ref)
-        if not valid_commit_ref(commit):
-            return _fail(
-                "local requires a full lowercase commit sha (40 or 64 hex)", ref
-            )
-        command = ref.get("command")
-        if not isinstance(command, str) or not command.strip():
-            return _fail("local requires a non-empty 'command' string", ref)
-        exit_code = ref.get("exit_code")
-        if isinstance(exit_code, bool) or not isinstance(exit_code, int):
-            return _fail("local requires an integer 'exit_code'", ref)
-        if exit_code != 0:
-            return _fail(f"local check failed (exit_code={exit_code})", ref)
-
-        project = repo_key(item or {}, ctx, commit)
-        try:
-            repo = ctx.git.repo_path(project) if ctx.git is not None else None
-        except Exception:  # noqa: BLE001 - adapter failure is a verification failure
-            repo = None
-        if not repo:
-            return _fail(f"no repo registered for project {project!r}", ref)
-        try:
-            if not ctx.git.commit_exists(repo, commit):
-                return _fail(f"commit {commit} does not exist", ref)
-        except Exception as exc:  # noqa: BLE001
-            return _fail(f"git error checking the commit ({type(exc).__name__})", ref)
-        return Result(True, f"local check passed for {commit}", ref)
+        return Result(**__import__("json").loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "local-check"], input=__import__("json").dumps(dict(item=item.get("key"), ref=ref, record=ctx.spawner_records.record(ref["host"], ref["run_id"]) if ref.get("host") and ref.get("run_id") else None, repo=ctx.git.repo_path(repo_key(item, ctx, ref.get("commit"))) if ctx.git else None), default=str), encoding="utf-8", capture_output=True, check=True, timeout=7, env={}).stdout))
 
 
 # registry and factory

@@ -236,4 +236,6 @@ rust/plangraph-cli/src/land/join_entry.rs -> docs/ci-gate.md
 rust/plangraph-cli/tests/ci_select_entry.rs -> docs/ci-gate.md
 rust/plangraph-cli/tests/preflight_failures.rs -> docs/ci-gate.md
 rust/plangraph-cli/src/keeper_policy.rs -> docs/keeper-operations.md
+rust/plangraph-cli/src/keeper_policy/local.rs -> docs/keeper-operations.md
 rust/plangraph-cli/tests/keeper_host_sync_evidence.rs -> docs/keeper-operations.md
+rust/plangraph-cli/tests/keeper_local_evidence.rs -> docs/keeper-operations.md

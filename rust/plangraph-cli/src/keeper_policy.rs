@@ -1,4 +1,6 @@
-//! Policy for verified deployment evidence assembled by Keeper.
+//! Policy for verified evidence assembled by Keeper.
+
+mod local;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -80,8 +82,10 @@ pub fn run(args: &[String]) -> i32 {
         }
         Some("host-sync-proof") => serde_json::from_reader::<_, Deployment>(input)
             .map(|deployment| json!(deployment.proof())),
+        Some("local-ref") => serde_json::from_reader(input).map(|input| local::reference(&input)),
+        Some("local-check") => serde_json::from_reader(input).map(|input| local::verify(&input)),
         _ => {
-            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof");
+            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check");
             return 2;
         }
     };
@@ -91,7 +95,7 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         Err(error) => {
-            eprintln!("keeper-policy: invalid deployment facts ({error})");
+            eprintln!("keeper-policy: invalid evidence facts ({error})");
             2
         }
     }
