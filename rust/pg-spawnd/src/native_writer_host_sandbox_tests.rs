@@ -428,5 +428,7 @@ fn lab_writer_wraps_the_native_command_in_the_worker_jail() {
                 "{key}"
             );
         }
+    }
+    #[cfg(not(target_os = "linux"))]
     assert_eq!(command.unwrap_err(), "lab writer requires Linux Landlock");
 }
