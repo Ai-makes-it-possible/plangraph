@@ -899,3 +899,5 @@ seat of a two-seat round appears as a seat outcome. The head appears when its
 round closes or a prepared train verifies a passing seat for every item on the
 part head. A response that reaches its receipt limit reports incomplete coverage.
 `schema_pg.registry_version` parses `MIGRATIONS` via AST (rejecting mutable lists and rebinds including `match` captures), and `pg go-row check` refuses a schema-raising train without `; MIGRATION <version>`.
+
+The PostgreSQL event contract test recalculates the chain from an independent database export, checks the claim actor and payload, and runs admin verification before and after payload tampering.

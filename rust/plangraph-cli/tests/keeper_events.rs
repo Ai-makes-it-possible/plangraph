@@ -4,6 +4,9 @@ use std::process::Command;
 use std::time::Duration;
 
 #[cfg(unix)]
+#[path = "keeper_events/contract.rs"]
+mod contract;
+#[cfg(unix)]
 #[path = "../../test_support/keeper_postgres.rs"]
 mod keeper_postgres;
 #[cfg(unix)]
