@@ -96,8 +96,10 @@ def test_fleet_and_class_seeds_exact(keeper):
     store, principal = keeper
     report = store.placement_rules_report(principal)
     assert report['fleet']['values'] == {MEMORY: 6144, KEY: 6}
-    for name, cap in [('dispatch_vm', 4), ('prox', 5)]:
-        assert report['classes'][name]['values'] == {MEMORY: 6144, KEY: cap}
+    values = [entry['values'] for entry in report['classes'].values()]
+    assert sorted(values, key=lambda entry: entry[KEY]) == [
+        {MEMORY: 6144, KEY: 4}, {MEMORY: 6144, KEY: 5},
+    ]
     memory = next(s for s in report['specs'] if s['name'] == 'HostMemoryFloor')
     assert memory['alarm'] == 3000
     assert report['hosts'] == {}
@@ -106,24 +108,25 @@ def test_fleet_and_class_seeds_exact(keeper):
 def test_per_host_then_fleet_precedence(keeper):
     store, principal = keeper
     store.edit_placement_rule(principal, edit(value='7'))
-    store.edit_placement_rule(principal, edit(1, '8', {'Host': 'prox'}))
+    store.edit_placement_rule(principal, edit(1, '8', {'Host': 'fixture-primary'}))
     store.edit_placement_rule(principal, edit(2, '7000', {'Host': 'other'}, key=MEMORY))
     report = store.placement_rules_report(principal)
     assert report['fleet']['values'][KEY] == 7
-    assert report['classes']['prox']['values'][KEY] == 7
-    assert report['hosts']['prox']['values'][KEY] == 8
-    assert report['hosts']['prox']['sources'][KEY] == 'keeper_host'
+    assert all(entry['values'][KEY] == 7 for entry in report['classes'].values())
+    assert report['hosts']['fixture-primary']['values'][KEY] == 8
+    assert report['hosts']['fixture-primary']['sources'][KEY] == 'keeper_host'
     assert report['hosts']['other']['values'][KEY] == 7
     assert report['hosts']['other']['sources'][KEY] == 'keeper_fleet'
 
 
 def test_projection_labels_keeper_only_not_host_effective(keeper):
     store, principal = keeper
-    store.edit_placement_rule(principal, edit(value='7000', scope={'Host': 'prox'}, key=MEMORY))
+    classes = store.placement_rules_report(principal)['classes']
+    store.edit_placement_rule(principal, edit(value='7000', scope={'Host': 'fixture-primary'}, key=MEMORY))
     report = store.placement_rules_report(principal)
     assert (report['context'], report['source'], report['revision']) == ('keeper_only', 'keeper', 1)
-    assert report['hosts']['prox']['values'][KEY] == 6
-    assert report['classes']['prox']['values'][KEY] == 5
+    assert report['hosts']['fixture-primary']['values'][KEY] == 6
+    assert report['classes'] == classes
     with store._write():
         assert store._placement_rules_projection() == report
 

@@ -397,4 +397,5 @@ continued using its stale configured path; the source probe now detects this.
 
 The Rust report fixture runs the keeper projection with the Cargo-built placement
 helper and allocates a fresh PostgreSQL schema for each case. It drops the schema
-after the case finishes. The PostgreSQL CI job supplies the disposable database.
+after the case finishes. It checks class defaults and host overrides using
+synthetic host IDs. The PostgreSQL CI job supplies the disposable database.
