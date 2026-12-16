@@ -56,8 +56,9 @@ gated apply — do not "fix" the drift by editing either side by hand.
   ```
 
   Run from the checkout, or put `--state PATH` before the subcommand to use
-  an explicit ledger. An unreadable or corrupt ledger exits with code 2 and
-  an error on stderr. Update commands preserve the existing bytes on refusal.
+  an explicit ledger. Options also accept `--flag=value`. An unreadable or
+  corrupt ledger exits with code 2 and an error on stderr. Update commands
+  preserve the existing bytes on refusal.
 
   State lives in `logs/routing/availability.json` — **git-ignored runtime
   state**. Recording is a live-host step; the repo carries the probe TSVs and

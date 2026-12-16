@@ -36,6 +36,33 @@ const SERVED: &[&str] = &[
 ];
 const CREDIT: &[&str] = &["credit", "--provider", "test", "--usd", "6"];
 
+/// The port accepts argparse-style equals options and retains equals within values.
+#[test]
+fn accepts_equals_options_in_the_ledger_cli() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("ledger=fixture.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .args(["probe-ledger", &format!("--state={}", path.display())])
+        .args([
+            "record",
+            "--leg=test/Model=fixture",
+            "--status",
+            "served",
+            "--reason=a=b",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let checked = run(
+        &path,
+        &["check", "--leg=test/Model=fixture", "--max-age-hours=1"],
+    );
+    assert!(checked.status.success(), "{checked:?}");
+    let row: Value = serde_json::from_slice(&checked.stdout).unwrap();
+    assert_eq!(row["reason"], "a=b");
+    assert_eq!(row["leg"], "test/Model=fixture");
+}
+
 /// Existing ledger bytes survive every operation when the state cannot be decoded.
 #[test]
 fn rejects_corrupt_ledgers_without_mutating_them() {

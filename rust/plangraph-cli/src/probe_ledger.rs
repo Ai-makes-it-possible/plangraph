@@ -54,7 +54,10 @@ fn execute(args: &[String]) -> Result<(Value, i32, bool), String> {
     const USAGE: &str =
         "usage: plangraph probe-ledger [--state PATH] record|check|credit|dump [OPTIONS]";
     let (state, args) = match args {
-        [flag, path, rest @ ..] if flag == "--state" => (Some(path), rest),
+        [flag, path, rest @ ..] if flag == "--state" => (Some(path.as_str()), rest),
+        [option, rest @ ..] if option.starts_with("--state=") => {
+            (option.strip_prefix("--state="), rest)
+        }
         _ => (None, args),
     };
     let [verb, options @ ..] = args else {
@@ -68,16 +71,15 @@ fn execute(args: &[String]) -> Result<(Value, i32, bool), String> {
         _ => return Err(USAGE.into()),
     };
     let mut flags = BTreeMap::new();
-    let (pairs, remainder) = options.as_chunks::<2>();
-    for pair in pairs {
-        if !allowed.contains(&pair[0].as_str())
-            || flags.insert(pair[0].as_str(), pair[1].as_str()).is_some()
-        {
-            return Err(format!("unexpected or repeated option {}", pair[0]));
+    let mut options = options.iter().map(String::as_str);
+    while let Some(option) = options.next() {
+        let (flag, value) = match option.split_once('=') {
+            Some(pair) => pair,
+            None => (option, options.next().ok_or(USAGE)?),
+        };
+        if !allowed.contains(&flag) || flags.insert(flag, value).is_some() {
+            return Err(format!("unexpected or repeated option {flag}"));
         }
-    }
-    if !remainder.is_empty() {
-        return Err(USAGE.into());
     }
     let required = |flag| {
         flags
