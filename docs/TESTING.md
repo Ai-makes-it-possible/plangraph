@@ -12,6 +12,9 @@ except for a change under `src/plangraph/spawner/`, `planner/` or `routing_suppo
 test that reaches it (the pre-push hook keeps the bound with `--keep-local-bound`).
 The Rust workflow test replays both pytest shard commands with a fixture runner to verify
 affected selection and the general and PostgreSQL test partition.
+It also checks that hosted suite selection uses `plangraph ci select` and that
+the verdict runs the policy from the comparison base. These jobs install the pinned
+Rust toolchain without loading compiler-cache settings from the PR checkout.
 The CI dependency test checks that both Linux Rust jobs use the shared hashed lockfile when
 running the fast-check integration tests.
 

@@ -139,7 +139,12 @@ impl Host {
     /// Run the format and lint steps from the shared affected plan in the writer's reserved slot.
     pub(super) fn pre_review_lints(&self) -> Result<(), String> {
         if !self.cwd.join("rust/Cargo.toml").is_file()
-            || !self.cwd.join("tools/ci_select.py").is_file()
+            || ![
+                "tools/ci_select.py",
+                pg_worker_core::check_role::CI_POLICY_SOURCE,
+            ]
+            .iter()
+            .any(|path| self.cwd.join(path).is_file())
         {
             return Ok(());
         }

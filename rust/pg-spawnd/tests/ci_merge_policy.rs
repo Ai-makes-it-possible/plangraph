@@ -71,39 +71,7 @@ with tempfile.TemporaryDirectory() as tmp:
 }
 
 #[test]
-fn browser_selection_and_failure_are_enforced() {
-    python(
-        r#"
-import sys
-sys.path.insert(0, 'tools')
-import ci_select as ci
-assert ci.select(['src/plangraph/keeper/store.py'])['browser'] is False
-workflow_selection = ci.select(['.github/workflows/tests.yml'])
-assert {job for job, selected in workflow_selection.items() if selected} == {'pytest', 'rust'}
-for path in ['src/plangraph/web/app.js', 'tests/browser/test_ui.py', 'requirements-ci.txt', 'vendor/htmx.js', 'tests/conftest.py', 'pyproject.toml', 'src/plangraph/render.py']:
-    assert ci.select([path])['browser'] is True, path
-needs = {'select': {'result': 'success', 'outputs': {s: 'true' for s in ci.SUITES}}}
-needs.update({s: {'result': 'success'} for s in ci.ALWAYS + ci.SUITES})
-needs['browser']['result'] = 'failure'
-assert 'browser: failure' in ci.gate(needs)
-"#,
-    );
-}
-
-#[test]
-fn full_tier_requires_windows_and_every_workflow_job() {
-    python(
-        r#"
-import sys
-sys.path.insert(0, 'tools')
-import ci_select as ci
-needs = {'select': {'result': 'success', 'outputs': {'full': 'true', **{s: 'false' for s in ci.SUITES}}}}
-needs.update({s: {'result': 'success'} for s in ci.ALWAYS + ci.SUITES})
-needs['rust-test'] = {'result': 'success'}
-needs['rust-windows'] = {'result': 'skipped'}
-assert ci.gate(needs) == ['rust-windows: skipped'], ci.gate(needs)
-"#,
-    );
+fn full_tier_needs_every_workflow_job() {
     // A Windows checkout may carry CRLF line ends; the job scan below splits on LF.
     let workflow = std::fs::read_to_string(root().join(".github/workflows/tests.yml"))
         .unwrap()

@@ -34,7 +34,7 @@ def assert_steps_use_pin(steps, name, shared_installer=False):
             r"|\brustup-init\b|\bsh\.rustup\.rs\b|--default-toolchain\b"
             r"|\bcargo\s+\+\S+|\bRUSTUP_TOOLCHAIN\b", step.get("run", ""), re.I), name
         if uses == SETUP:
-            assert set(step.get("with", {})) <= {"components", "targets"}, name
+            assert set(step.get("with", {})) <= {"components", "targets", "configure-cache"}, name
             installs = True
     return installs
 
@@ -67,7 +67,8 @@ def test_local_rust_toolchain_is_an_exact_release():
 
 def test_shared_installer_reads_pin_without_a_version_override(tmp_path):
     action = yaml.safe_load((ROOT / ".github/actions/setup-rust/action.yml").read_text())
-    assert set(action["inputs"]) == {"components", "targets"}
+    assert set(action["inputs"]) == {"components", "targets", "configure-cache"}
+    assert action["inputs"]["configure-cache"]["default"] == "true"
     parse, install, cache = action["runs"]["steps"]
     assert parse["id"] == "pin"
     assert parse["shell"] == "bash"
@@ -88,6 +89,7 @@ def test_shared_installer_reads_pin_without_a_version_override(tmp_path):
         "targets": "${{ inputs.targets }}",
     }
     assert cache["working-directory"] == "${{ github.workspace }}"
+    assert cache["if"] == "inputs.configure-cache == 'true'"
     assert "--cargo-cache-env \"$GITHUB_ENV\"" in cache["run"]
 
 

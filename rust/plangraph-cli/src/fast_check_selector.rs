@@ -136,23 +136,27 @@ pub(super) fn plan(
     paths: &[String],
     train: bool,
 ) -> Result<(String, Vec<Step>)> {
-    let mut selector = vec![
-        "python3".into(),
-        SELECTOR.into(),
-        "select".into(),
-        "--files".into(),
-    ];
-    selector.extend_from_slice(paths);
-    let raw = output(root, &selector)?;
+    let rust_policy = root
+        .join(pg_worker_core::check_role::CI_POLICY_SOURCE)
+        .is_file();
+    let select = |paths: &[String], full: bool, affected: bool| {
+        if rust_policy {
+            return Ok(crate::ci_select::local_selection(paths, full, affected));
+        }
+        let mut argv = vec!["python3".into(), SELECTOR.into(), "select".into()];
+        if full {
+            argv.push("--full".into());
+        } else if affected {
+            argv.push("--affected".into());
+        }
+        argv.push("--files".into());
+        argv.extend_from_slice(paths);
+        output(root, &argv)
+    };
+    let raw = select(paths, false, false)?;
     let requested_full = raw.lines().any(|line| line == "full=true");
     let selection = if train || requested_full {
-        let mut qualified = selector[..3].to_vec();
-        qualified.push(if train { "--full" } else { "--affected" }.into());
-        qualified.extend_from_slice(&selector[3..]);
-        if !train {
-            eprintln!("full run deferred to the train: shared inputs or unavailable diff");
-        }
-        output(root, &qualified)?
+        select(paths, train, !train)?
     } else {
         raw
     };
@@ -274,10 +278,13 @@ pub(super) fn plan(
                 ),
             );
         }
-        let mut external_selector = selector[..4].to_vec();
-        external_selector.extend(paths.iter().filter(|p| !p.starts_with("rust/")).cloned());
-        let external_rust = external_selector.len() > 4
-            && output(root, &external_selector)?
+        let external_paths: Vec<_> = paths
+            .iter()
+            .filter(|path| !path.starts_with("rust/"))
+            .cloned()
+            .collect();
+        let external_rust = !external_paths.is_empty()
+            && select(&external_paths, false, false)?
                 .lines()
                 .any(|line| line.trim() == "rust=true");
         let full = enabled("full");

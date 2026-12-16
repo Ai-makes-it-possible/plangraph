@@ -159,12 +159,9 @@ fn workflow_job(name: &str) -> &'static str {
 /// Keep the always-on jobs gated by select and preserve the file-size ratchet.
 #[test]
 fn test_workflow_gate_needs_every_always_job() {
-    let selector = include_str!("../../../tools/ci_select.py");
-    let constants = selector
-        .split_once("ALWAYS: tuple[str, ...] = (")
-        .unwrap()
-        .1;
-    let always = constants.split_once(')').unwrap().0;
+    let selector = include_str!("../../plangraph-cli/src/ci_select/gate.rs");
+    let constants = selector.split_once("ALWAYS: [&str; 4] = [").unwrap().1;
+    let always = constants.split_once(']').unwrap().0;
     let gate = workflow_job("ci-gate");
     let dependencies = gate
         .lines()

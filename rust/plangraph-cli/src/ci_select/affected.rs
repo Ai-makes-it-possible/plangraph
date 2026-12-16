@@ -2,7 +2,7 @@
 use std::io;
 use std::process::Command;
 
-use super::command::Args;
+use super::args::Args;
 
 /// Run the family of Cargo commands owned by a given workflow job.
 pub(super) fn run(argv: &[String]) -> Result<bool, String> {

@@ -21,14 +21,14 @@ from pathlib import Path
 
 import pytest
 
-from merge_batch_env import SHARED, ROOT, conflicting, env_fixture, first_parent, two
+from merge_batch_env import SHARED, ROOT, conflicting, env_fixture, first_parent, two, train_cli
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell stubs")
 
 
 @pytest.fixture
-def env(tmp_path):
-    yield from env_fixture(tmp_path)
+def env(tmp_path, train_cli):
+    yield from env_fixture(tmp_path, train_cli)
 
 
 def test_guard_real_gh_unreachable(env):
@@ -161,7 +161,7 @@ def test_plan_refuses_without_the_gate_file_even_with_high_paths(env, tmp_path):
     copy.mkdir()
     for path in (ROOT / "tools").glob("merge_batch*.py"):
         shutil.copy(path, copy)
-    for name in ("ci_select.py", "pgtest.py", "preflight.py"):
+    for name in ("pgtest.py", "preflight.py"):
         shutil.copy(ROOT / "tools" / name, copy)
     shutil.copytree(ROOT / "src/plangraph", tmp_path / "src/plangraph", ignore=shutil.ignore_patterns("__pycache__"))
     env.branch_pr(1, {"docs/a.md": "a\n"})

@@ -1,0 +1,152 @@
+//! Select Cargo test commands for part entry.
+use std::{collections::BTreeSet, path::Path, process::Command};
+
+/// Select explicit Cargo test commands for workspace and standalone crate changes.
+pub(super) fn rust_plan(root: &Path, paths: &[String]) -> Result<Vec<Vec<String>>, String> {
+    let rust_paths = paths
+        .iter()
+        .filter(|p| p.starts_with("rust/") || p.as_str() == "rust-toolchain.toml")
+        .cloned()
+        .collect::<Vec<_>>();
+    if rust_paths.is_empty() {
+        return referenced_tests(root, paths);
+    }
+    if rust_paths.iter().any(|p| p == "rust/.config/nextest.toml")
+        && !root.join("rust/.config/nextest.toml").is_file()
+    {
+        return Err("cannot remove the shared nextest deadline config".into());
+    }
+    let packages = crate::fast_check_packages::packages(root, &rust_paths, false, false)?;
+    let mut workspace = vec!["cargo".into(), "test".into(), "--no-fail-fast".into()];
+    let mut standalone = Vec::new();
+    for package in packages {
+        if package.manifest.starts_with("rust/worker/")
+            || package.manifest.starts_with("rust/spikes/")
+        {
+            let manifest = root.join(package.manifest).to_string_lossy().into_owned();
+            let mut args = vec![
+                "cargo".into(),
+                "test".into(),
+                "--no-fail-fast".into(),
+                "--manifest-path".into(),
+                manifest,
+            ];
+            if package.name == "pg-worker" {
+                args.extend(["--lib".into(), "--bins".into()]);
+            } else {
+                args.extend(["--test".into(), "replay".into()]);
+            }
+            standalone.push(args);
+        } else {
+            workspace.extend(["-p".into(), package.name]);
+        }
+    }
+    if workspace.len() > 3 {
+        standalone.insert(0, workspace);
+    }
+    Ok(standalone)
+}
+
+/// Find integration tests that read a changed Python tool.
+fn referenced_tests(root: &Path, paths: &[String]) -> Result<Vec<Vec<String>>, String> {
+    let patterns: BTreeSet<_> = paths
+        .iter()
+        .filter(|p| p.ends_with(".py"))
+        .flat_map(|p| {
+            [
+                p.as_str(),
+                Path::new(p)
+                    .file_stem()
+                    .and_then(|v| v.to_str())
+                    .unwrap_or(p),
+            ]
+        })
+        .collect();
+    if patterns.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut args = vec!["grep", "-lzF"];
+    args.extend(patterns.into_iter().flat_map(|pattern| ["-e", pattern]));
+    args.extend(["--", ":(glob)rust/**/tests/**/*.rs"]);
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if output.status.code() == Some(1) {
+        return Ok(vec![]);
+    }
+    if !output.status.success() {
+        return Err("cannot find test files naming the supplied paths".into());
+    }
+    let mut commands = BTreeSet::new();
+    for file in String::from_utf8_lossy(&output.stdout).split_terminator('\0') {
+        let (owner, test) = file.split_once("/tests/").ok_or("invalid Rust test path")?;
+        let manifest = root.join(owner).join("Cargo.toml");
+        let content = std::fs::read_to_string(&manifest).map_err(|e| e.to_string())?;
+        let cargo: toml::Value = content
+            .parse()
+            .map_err(|e: toml::de::Error| e.to_string())?;
+        let name = cargo["package"]["name"]
+            .as_str()
+            .ok_or("test package name missing")?;
+        let mut args = vec!["cargo".into(), "test".into(), "--no-fail-fast".into()];
+        if owner.starts_with("rust/worker/")
+            || owner == "rust/worker"
+            || owner.starts_with("rust/spikes/")
+        {
+            args.extend([
+                "--manifest-path".into(),
+                manifest.to_string_lossy().into_owned(),
+            ]);
+        } else {
+            args.extend(["-p".into(), name.to_owned()]);
+        }
+        if !test.contains('/') {
+            args.extend(["--test".into(), test.trim_end_matches(".rs").to_owned()]);
+        }
+        commands.insert(args);
+    }
+    Ok(commands.into_iter().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Keep full-workspace, Temporal worker and replay spike commands in their own Cargo roots.
+    #[test]
+    fn ci_select_entry_cargo_families() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for (path, text) in [
+            ("rust/Cargo.toml", "[workspace]\nmembers = ['pg-spawnd']\n"),
+            (
+                "rust/pg-spawnd/Cargo.toml",
+                "[package]\nname = 'pg-spawnd'\n",
+            ),
+            ("rust/worker/Cargo.toml", "[package]\nname = 'pg-worker'\n"),
+            (
+                "rust/spikes/temporal-spike/Cargo.toml",
+                "[package]\nname = 'temporal-spike'\n",
+            ),
+        ] {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let changed = [
+            "rust/pg-spawnd/src/lib.rs".into(),
+            "rust/worker/src/lib.rs".into(),
+            "rust/spikes/temporal-spike/tests/replay.rs".into(),
+        ];
+        let commands = rust_plan(root, &changed).unwrap();
+        assert_eq!(commands.len(), 3);
+        assert_eq!(
+            commands[0],
+            ["cargo", "test", "--no-fail-fast", "-p", "pg-spawnd"]
+        );
+        assert!(commands[1].ends_with(&["--lib".into(), "--bins".into()]));
+        assert!(commands[2].ends_with(&["--test".into(), "replay".into()]));
+    }
+}

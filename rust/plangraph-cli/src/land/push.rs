@@ -77,9 +77,15 @@ pub(super) fn run(repo: &Path, branch: &str) -> Result<(), String> {
     }
     let reference = format!("refs/heads/{branch}");
     let head = git::out(repo, &["rev-parse", "--verify", &reference])?;
-    if repo.join("tools/ci_select.py").is_file()
-        || git::out(repo, &["cat-file", "-t", "origin/main:tools/ci_select.py"]).is_ok()
-    {
+    if [
+        "tools/ci_select.py",
+        pg_worker_core::check_role::CI_POLICY_SOURCE,
+    ]
+    .into_iter()
+    .any(|path| {
+        repo.join(path).is_file()
+            || git::out(repo, &["cat-file", "-t", &format!("origin/main:{path}")]).is_ok()
+    }) {
         pg_worker_core::fast_check_stamp::landing_gate::require_green(repo, &head)?;
     }
     let local_env = git::out(repo, &["rev-parse", "--local-env-vars"])?;

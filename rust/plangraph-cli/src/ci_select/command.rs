@@ -7,84 +7,7 @@ use std::{env, fs};
 use pg_worker_core::git::{git, git_bytes};
 use serde_json::Value;
 
-use super::{affected, dispatch, evidence, gate, selection};
-
-#[derive(Default)]
-pub(super) struct Args<'a> {
-    map: BTreeMap<&'a str, &'a str>,
-    files: Option<Vec<String>>,
-}
-
-impl<'a> Args<'a> {
-    /// Parse flags shared by the workflow commands.
-    pub(super) fn parse(
-        args: &'a [String],
-        switches: &[&str],
-        values: &[&str],
-    ) -> Result<Self, String> {
-        let mut result = Self::default();
-        let mut args = args.iter().map(String::as_str).peekable();
-        while let Some(arg) = args.next() {
-            let name = arg
-                .strip_prefix("--")
-                .ok_or_else(|| format!("unexpected argument {arg}"))?;
-            if name == "files" && switches.contains(&name) {
-                let mut paths = Vec::new();
-                while args.peek().is_some_and(|arg| !arg.starts_with("--")) {
-                    paths.push(args.next().unwrap().into());
-                }
-                result.files = Some(paths);
-            } else if switches.contains(&name) {
-                result.map.insert(name, "");
-            } else if values.contains(&name) {
-                let value = args
-                    .next_if(|arg| !arg.starts_with("--"))
-                    .ok_or_else(|| format!("missing value for --{name}"))?;
-                result.map.insert(name, value);
-            } else {
-                return Err(format!("unexpected option --{name}"));
-            }
-        }
-        Ok(result)
-    }
-
-    /// Get a flag value or the command's default empty string.
-    fn get(&self, name: &str) -> &str {
-        self.map.get(name).copied().unwrap_or_default()
-    }
-
-    /// Require a named flag.
-    pub(super) fn required(&self, name: &str) -> Result<&str, String> {
-        self.map
-            .get(name)
-            .copied()
-            .ok_or_else(|| format!("missing --{name}"))
-    }
-
-    /// Parse an optional positive identifier, treating an absent value as zero.
-    fn id(&self, name: &str) -> Result<u64, String> {
-        self.map.get(name).map_or(Ok(0), |value| {
-            value.parse().map_err(|_| format!("invalid --{name}"))
-        })
-    }
-
-    /// Evaluate the full-coverage rule only for explicitly supplied events.
-    fn candidate(&self) -> Result<bool, String> {
-        if !self.map.contains_key("event") {
-            return Ok(false);
-        }
-        let labels = match self.get("labels") {
-            "" => Vec::<Value>::new(),
-            text => serde_json::from_str(text).map_err(|_| "--labels must be a JSON list")?,
-        };
-        Ok(gate::full_required(
-            self.get("event"),
-            self.get("base-ref"),
-            self.get("head-ref"),
-            &labels,
-        ))
-    }
-}
+use super::{affected, args::Args, dispatch, entry, evidence, facts, gate, selection};
 
 /// Append a GitHub Actions output or environment record.
 fn append(variable: &str, data: &str) -> Result<(), String> {
@@ -138,7 +61,7 @@ fn text_merge(root: &Path, head: &str) -> bool {
 }
 
 /// Record workflow selection in the same order as the job outputs.
-fn write_selection(
+pub(super) fn write_selection(
     selected: [bool; 7],
     affected: bool,
     packages: &[String],
@@ -347,7 +270,7 @@ fn reuse_full(root: &Path, argv: &[String]) -> Result<(), String> {
 /// Dispatch CI workflow commands and preserve their pass or fail exit status.
 pub(super) fn run(argv: &[String]) -> i32 {
     let Some((command, args)) = argv.split_first() else {
-        eprintln!("usage: plangraph ci select|gate|ci-full|reuse-full|run-affected-rust");
+        eprintln!("usage: plangraph ci select|gate|ci-full|reuse-full|run-affected-rust|entry-set|part-cost");
         return 1;
     };
     let root = Path::new(".");
@@ -356,6 +279,12 @@ pub(super) fn run(argv: &[String]) -> i32 {
         "gate" => gate(args),
         "ci-full" => ci_full(args),
         "reuse-full" => reuse_full(root, args),
+        "part-cost" => facts::record_cost(args),
+        "data" => facts::data(args),
+        "entry-set" => match entry::run(args) {
+            Ok(failed) => return i32::from(failed),
+            Err(error) => Err(error),
+        },
         "run-affected-rust" => match affected::run(args) {
             Ok(failed) => return i32::from(failed),
             Err(error) => Err(error),

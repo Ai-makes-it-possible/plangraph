@@ -25,7 +25,6 @@ import sys
 import tempfile
 from pathlib import Path
 sys.path.insert(0, 'tools')
-import ci_select
 import preflight
 
 with tempfile.TemporaryDirectory() as directory:
@@ -53,10 +52,6 @@ with tempfile.TemporaryDirectory() as directory:
     git('commit', '-qm', 'change tool')
     commands = preflight.rust_commands(root, 'HEAD^', 'HEAD')
     assert commands == [['cargo', 'test', '-p', 'worker-core', '--test', 'push_shared_target']], commands
-    entry = ci_select.entry_set(root, 'HEAD^', 'HEAD')
-    assert entry['windows'] and entry['rust_packages'] == ['worker-core'], entry
-    assert any(command[-2:] == ['--test', 'push_shared_target']
-               for command in entry['rust_tests']), entry
     brief_tests = preflight.brief_test_files(root, ['tools/preflight.py'])
     assert brief_tests == ['rust/worker-core/tests/push_shared_target.rs', 'tests/test_preflight.py']
     try:

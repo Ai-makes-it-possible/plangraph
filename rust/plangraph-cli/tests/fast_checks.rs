@@ -86,9 +86,9 @@ fn fast_checks_matches_ci_for_three_fixture_diffs() {
         "rust/worker/src/lib.rs",
         "rust/pg-spawnd/src/lib.rs",
     ] {
-        let expected = test_python::command()
+        let expected = Command::new(env!("CARGO_BIN_EXE_plangraph"))
             .current_dir(&root)
-            .args(["tools/ci_select.py", "select", "--files", path])
+            .args(["ci", "select", "--files", path])
             .output()
             .unwrap();
         assert!(expected.status.success());

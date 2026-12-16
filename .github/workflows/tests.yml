@@ -58,6 +58,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
+      - &ci-policy-toolchain
+        uses: ./.github/actions/setup-rust
+        if: *run-suites
+        with:
+          configure-cache: 'false'
       - &base-ci-policy
         name: Build the base CI policy
         if: *run-suites
@@ -1665,6 +1670,7 @@ jobs:
       - uses: actions/checkout@v4
         if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base) || (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
         with: {fetch-depth: 0, persist-credentials: false}
+      - *ci-policy-toolchain
       - *base-ci-policy
       - name: Reuse completed full PR gate
         if: ${{ needs.select.outputs.duplicate != '' }}

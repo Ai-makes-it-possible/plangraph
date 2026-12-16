@@ -176,3 +176,43 @@ fn ci_select_landing_and_duplicate_evidence() {
     assert_eq!(evidence::duplicate(&statuses, &tree, 37, 12), None);
     assert_eq!(evidence::duplicate(&statuses, &tree, 36, 15), None);
 }
+
+/// Replay the old gate's tests, with the approved removal of the Windows requirement.
+#[test]
+fn ci_select_gate_golden() {
+    let cases: Vec<(Value, bool, Vec<String>)> =
+        serde_json::from_str(include_str!("gate-golden.json")).unwrap();
+    assert!(cases.len() > 15);
+    for (needs, full, problems) in cases {
+        assert_eq!(gate::problems(&needs, full), problems, "{needs}");
+    }
+}
+
+/// Paths pinned by the toolchain and browser workflow tests continue to start their jobs.
+#[test]
+fn ci_select_temporal_and_browser_paths() {
+    for path in [
+        "rust/pg-spawnd/src/bin/ci-temporal.rs",
+        "rust/pg-spawnd/Cargo.toml",
+        "rust/Cargo.toml",
+        "rust/Cargo.lock",
+    ] {
+        assert!(selection::select(&[path.into()])[3], "{path}");
+    }
+    for path in [
+        "src/plangraph/web/app.js",
+        "tests/browser/test_ui.py",
+        "requirements-ci.txt",
+        "vendor/htmx.js",
+        "tests/conftest.py",
+        "pyproject.toml",
+        "src/plangraph/render.py",
+    ] {
+        assert!(selection::select(&[path.into()])[5], "{path}");
+    }
+    assert!(!selection::select(&["src/plangraph/keeper/store.py".into()])[5]);
+    let mut needs = needs(json!({"full": "true"}), &selection::SUITES);
+    needs["rust-test"] = json!({"result": "success"});
+    needs["browser"]["result"] = json!("failure");
+    assert_eq!(gate::problems(&needs, true), ["browser: failure"]);
+}

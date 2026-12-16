@@ -45,29 +45,6 @@ fn root_and_rust_use_the_pinned_release() {
 }
 
 #[test]
-fn ci_temporal_inputs_select_the_worker_job() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for path in [
-        "rust/pg-spawnd/src/bin/ci-temporal.rs",
-        "rust/pg-spawnd/Cargo.toml",
-        "rust/Cargo.toml",
-        "rust/Cargo.lock",
-    ] {
-        let output = test_python::command()
-            .args(["tools/ci_select.py", "select", "--files", path])
-            .current_dir(&root)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let selected = String::from_utf8(output.stdout).unwrap();
-        assert!(
-            selected.lines().any(|line| line == "rust-worker=true"),
-            "{path}: {selected}"
-        );
-    }
-}
-
-#[test]
 fn worker_and_temporal_helper_share_the_cached_target() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let workflow = std::fs::read_to_string(root.join(".github/workflows/tests.yml"))

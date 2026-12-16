@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import sys
 
-from merge_gate_core import Decision, REASON_CODES, decide
+from merge_gate_core import Decision, REASON_CODES, decide, required_policy
 
 
 def _unique_object(pairs):
@@ -24,7 +24,7 @@ def main(argv=None):
             raise ValueError
         facts = json.loads(Path(args[0]).read_text(encoding="utf-8"),
                            object_pairs_hook=_unique_object)
-        result = decide(facts)
+        result = decide(facts, required_policy(facts.get("changed_paths")))
         if not isinstance(result, Decision):
             raise ValueError
         if result.outcome == "GO":

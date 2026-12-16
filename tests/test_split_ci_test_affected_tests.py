@@ -23,15 +23,13 @@ def test_pytest_matrix_finishes_sibling_shards(job):
 @pytest.mark.parametrize('job', ['pytest', 'pytest-postgres'])
 def test_ci_gate_rejects_failed_pytest_matrix(job):
     import json
-    import sys
+    from preflight import ci_command
 
-    root = Path(__file__).resolve().parents[1]
     needs = {name: {'result': 'success'} for name in (
         'select', 'scrub', 'file-size', 'new-code-lang', 'changelog-docs', job)}
     needs['select']['outputs'] = {job: 'true'}
     needs[job]['result'] = 'failure'  # GitHub aggregates any failing shard as failure.
-    result = subprocess.run([sys.executable, str(root / 'tools/ci_select.py'),
-                             'gate', '--needs', json.dumps(needs)],
+    result = subprocess.run([*ci_command(), 'gate', '--needs', json.dumps(needs)],
                             capture_output=True, text=True)
     assert result.returncode == 1
     assert f'{job}: failure' in result.stdout + result.stderr

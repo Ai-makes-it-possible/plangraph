@@ -136,6 +136,11 @@ fn workflow_selects_with_rust_and_gates_from_base() {
     assert!(select.contains("ci select --event"));
     assert!(select.contains("ci reuse-full"));
     let gate = super::steps(&wf["jobs"]["ci-gate"]);
+    for job in ["select", "ci-gate"] {
+        assert!(super::steps(&wf["jobs"][job]).iter().any(|step| {
+            step["uses"] == super::SETUP && step["with"]["configure-cache"] == "false"
+        }));
+    }
     let base = gate
         .iter()
         .find(|step| step["name"] == "Build the base CI policy")

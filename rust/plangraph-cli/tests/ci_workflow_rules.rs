@@ -302,7 +302,8 @@ fn check_steps(list: &[&Value], name: &str, shared_installer: bool) -> bool {
         if uses == SETUP {
             let with = step["with"].as_object().cloned().unwrap_or_default();
             assert!(
-                with.keys().all(|k| k == "components" || k == "targets"),
+                with.keys()
+                    .all(|k| matches!(k.as_str(), "components" | "targets" | "configure-cache")),
                 "{name}"
             );
             installs = true;
@@ -334,13 +335,12 @@ fn every_ci_file_uses_the_shared_rust_toolchain_installer_and_every_cargo_job_in
                 let list = steps(job);
                 let installs = check_steps(&list, &label, false);
                 // A job that runs cargo, itself or through the action that builds the fleet helper, installs the pin.
-                // ci-gate runs only the migration and go-verify commands, which read rust-toolchain.toml.
                 let runs_cargo = list.iter().any(|s| {
                     cargo.is_match(s["run"].as_str().unwrap_or(""))
                         || cargo.is_match(s["with"]["command"].as_str().unwrap_or(""))
                         || s["uses"] == json!("./.github/actions/fleet-helper")
                 });
-                if runs_cargo && id != "ci-gate" {
+                if runs_cargo {
                     assert!(installs, "{label} runs cargo without the shared installer");
                 }
             }
