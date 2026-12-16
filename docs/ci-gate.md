@@ -224,6 +224,8 @@ landing-mode fixture uses `plangraph ci executable` to pass an absolute path to
 its isolated subprocesses. The command reports the running CLI when
 `PLANGRAPH_TEST_CLI` is set, then falls back to `PLANGRAPH_CI_BIN` or the CLI
 built by the shared fixture.
+Local fast checks build the checkout's policy CLI before retrying earlier pytest
+failures and pass that executable to both the retries and the affected tests.
 
 ## Python dependencies
 

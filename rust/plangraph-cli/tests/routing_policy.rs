@@ -127,17 +127,22 @@ from plangraph.routing_support.leg_state import LegAdapter
 visits = []
 def snapshot():
     visits.append('gateway')
-    return {}
+    return {'claude-haiku-5-5': SimpleNamespace(stale=False, available=True)}
 store = SimpleNamespace(leg_status=lambda *args, **kwargs: {'state': 'limited', 'reason': 'quota'})
-reader = LegAdapter(store, SimpleNamespace(snapshot=snapshot), [], enabled=True)
+reader = LegAdapter(store, SimpleNamespace(snapshot=snapshot), ['claude-haiku-5-5'], enabled=True)
 states = [reader.leg_status(leg) for leg in ['claude-opus-5-5', 'claude-opus-5-5-high', 'agy/claude-opus-5-5-medium']]
-print(json.dumps(dict(states=states, visits=visits)))
+visits_before_gateway = list(visits)
+gateway = reader.leg_status('claude-haiku-5-5')
+print(json.dumps(dict(states=states, visits_before_gateway=visits_before_gateway,
+                      gateway=gateway, visits=visits)))
 "#,
     );
-    assert_eq!(result["visits"], serde_json::json!([]));
+    assert_eq!(result["visits_before_gateway"], serde_json::json!([]));
     for state in result["states"].as_array().unwrap() {
         assert_eq!(state["reason"], "quota");
     }
+    assert_eq!(result["visits"], serde_json::json!(["gateway"]));
+    assert_eq!(result["gateway"]["reason"], "ok");
 }
 
 #[test]

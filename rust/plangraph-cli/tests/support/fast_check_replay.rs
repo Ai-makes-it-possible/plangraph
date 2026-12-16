@@ -2,6 +2,10 @@ use super::{fast_checks_with_fixture_target, fixture_pytest::install_pytest_fixt
 use std::{fs, path::Path, process::Output};
 use tempfile::TempDir;
 
+#[cfg(unix)]
+#[path = "../fast_checks/pytest_policy.rs"]
+mod pytest_policy;
+
 const NODE: &str = "test_example.py::test_example";
 
 /// Install a Cargo fixture at the policy command's production entry point.

@@ -362,25 +362,8 @@ pub(super) fn plan(
         }
         steps.extend(bounded_tests.into_iter().flatten());
     }
-    if (train && enabled("full") || !affected_tests.is_empty())
-        && root
-            .join("rust/plangraph-cli/src/keeper_policy.rs")
-            .is_file()
-    {
-        steps.push(step(
-            "pytest-policy-cli",
-            &[
-                "cargo",
-                "build",
-                "--locked",
-                "--manifest-path",
-                "rust/Cargo.toml",
-                "-p",
-                "plangraph-cli",
-                "--bin",
-                "plangraph",
-            ],
-        ));
+    if train && enabled("full") || !affected_tests.is_empty() {
+        steps.extend(pytest_policy_step(root));
     }
     if train && enabled("full") {
         steps.push(step(
@@ -413,6 +396,30 @@ pub(super) fn plan(
     }
     steps.sort_by_key(Step::is_test);
     Ok((selection, steps))
+}
+
+pub(super) const PYTEST_POLICY_CLI: &str = "pytest-policy-cli";
+
+/// Build the checkout's Keeper policy executable for pytest when its source is present.
+pub(super) fn pytest_policy_step(root: &Path) -> Option<Step> {
+    root.join("rust/plangraph-cli/src/keeper_policy.rs")
+        .is_file()
+        .then(|| {
+            step(
+                PYTEST_POLICY_CLI,
+                &[
+                    "cargo",
+                    "build",
+                    "--locked",
+                    "--manifest-path",
+                    "rust/Cargo.toml",
+                    "-p",
+                    "plangraph-cli",
+                    "--bin",
+                    "plangraph",
+                ],
+            )
+        })
 }
 
 #[cfg(test)]

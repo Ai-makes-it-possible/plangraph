@@ -47,7 +47,10 @@ pub(super) fn consume(chars: &[char], at: &mut usize) -> String {
                     bytes.extend([b'\\', escape as u8]);
                 }
             }
-            'c' if chars.get(*at).is_some_and(char::is_ascii) => {
+            'c' if chars
+                .get(*at)
+                .is_some_and(|ch| *ch != '\'' && ch.is_ascii()) =>
+            {
                 bytes.push((chars[*at] as u8).to_ascii_uppercase() ^ 64);
                 *at += 1;
             }
@@ -81,4 +84,19 @@ fn digits(chars: &[char], at: &mut usize, radix: u32, width: usize) -> Option<u3
         value = value * radix + digit;
     }
     (*at > start).then_some(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn control_escape_preserves_the_quote_boundary() {
+        for (quoted, decoded) in [(r"\c", r"\c"), (r"\cA", "\x01")] {
+            let chars: Vec<_> = format!("{quoted}'tail").chars().collect();
+            let mut at = 0;
+            assert_eq!(consume(&chars, &mut at), decoded);
+            assert_eq!(chars[at..].iter().collect::<String>(), "tail");
+        }
+    }
 }

@@ -100,8 +100,12 @@ impl Context {
     pub(super) fn chdir(&mut self, args: &[String]) {
         let mut args = args.iter().peekable();
         let mut physical = false;
-        while let Some(option) = args.next_if(|arg| matches!(arg.as_str(), "-L" | "-P")) {
-            physical = option == "-P";
+        while let Some(option) = args.next_if(|arg| {
+            arg.strip_prefix('-').is_some_and(|flags| {
+                !flags.is_empty() && flags.bytes().all(|flag| matches!(flag, b'L' | b'P'))
+            })
+        }) {
+            physical = option.ends_with('P');
         }
         let word = match args.next().map(String::as_str) {
             Some("--") => args.next().map_or("~", String::as_str),
@@ -308,6 +312,35 @@ fn normalize(path: &Path) -> PathBuf {
         }
     }
     out
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chdir_uses_the_last_directory_mode_in_option_clusters() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let physical = root.join("physical");
+        std::fs::create_dir_all(physical.join("child")).unwrap();
+        std::os::unix::fs::symlink(physical.join("child"), root.join("alias")).unwrap();
+        for (options, expected) in [
+            (&["-LP"][..], &physical),
+            (&["-PL"][..], &root),
+            (&["-PL", "-P"][..], &physical),
+        ] {
+            let mut context = Context::new(&root, None, &root);
+            let args = options
+                .iter()
+                .copied()
+                .chain(["alias/.."])
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            context.chdir(&args);
+            assert_eq!(&context.cwd, expected, "{options:?}");
+        }
+    }
 }
 
 /// Expand a glob against the file system, one component at a time, within a visit budget.

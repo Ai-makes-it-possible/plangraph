@@ -495,9 +495,24 @@ fn execute(args: &[String]) -> Result<()> {
     let admission = cargo
         .as_ref()
         .map_or(Duration::ZERO, |_| lease_started.elapsed());
+    let replay_policy = if matches!(gate, gate::Gate::Selector)
+        && previous
+            .iter()
+            .any(|(_, step)| step.label == "affected-tests")
+    {
+        steps
+            .iter()
+            .position(|step| step.label == selector::PYTEST_POLICY_CLI)
+            .map(|index| steps.remove(index))
+            .or_else(|| selector::pytest_policy_step(&root))
+    } else {
+        None
+    };
     let mut pytest_policy_cli = None;
-    for (prior, step) in previous
+    for (prior, step) in replay_policy
         .into_iter()
+        .map(|step| (None, step))
+        .chain(previous)
         .chain(steps.into_iter().map(|step| (None, step)))
     {
         if prior.is_none()
@@ -588,7 +603,7 @@ fn execute(args: &[String]) -> Result<()> {
             }
         }
         .map_err(|error| error.to_string())?;
-        if status.success() && step.label == "pytest-policy-cli" {
+        if status.success() && step.label == selector::PYTEST_POLICY_CLI {
             pytest_policy_cli = cargo.as_ref().map(|(_, _, _, target, _, _)| {
                 target
                     .path

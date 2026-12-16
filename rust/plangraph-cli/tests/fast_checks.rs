@@ -81,8 +81,9 @@ fn plan_line<'a>(plan: &'a str, label: &str) -> &'a str {
 #[test]
 fn fast_checks_matches_ci_for_three_fixture_diffs() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text_only_doc = "docs/fixture.md";
     for path in [
-        "README.md",
+        text_only_doc,
         "rust/worker/src/lib.rs",
         "rust/pg-spawnd/src/lib.rs",
     ] {
@@ -110,7 +111,7 @@ fn fast_checks_matches_ci_for_three_fixture_diffs() {
         if path.contains("worker/") {
             assert!(actual.contains("rust/worker/Cargo.toml"));
         }
-        if path == "README.md" {
+        if path == text_only_doc {
             // A text-only change runs the language gate and no Cargo test or lint.
             assert_eq!(
                 actual
