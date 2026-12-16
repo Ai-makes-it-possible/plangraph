@@ -23,6 +23,9 @@ use std::{
 };
 
 const HEDGE_SECONDS: u64 = 25 * 60;
+/// Consecutive launch failures after which a group stops dispatching: a broken launch path fails every
+/// part the same way, and retrying each part of a large manifest floods the host with launch processes.
+const LAUNCH_FAILURE_LIMIT: usize = 3;
 #[path = "review_part_attempt.rs"]
 mod attempt;
 use attempt::{inspect, needs_attempt};
@@ -72,6 +75,16 @@ impl Saved {
             &serde_json::to_vec(self).expect("review attempt state serializes"),
         )
         .map_err(|_| parameter("could not save review part attempts"))
+    }
+}
+
+/// Consecutive launch failures after one more launch: a start resets the count (`None`), a parameter
+/// refusal keeps it (it fails only its own part), any other launch error adds one.
+fn next_launch_failures(count: usize, failure_was_refusal: Option<bool>) -> usize {
+    match failure_was_refusal {
+        None => 0,
+        Some(true) => count,
+        Some(false) => count + 1,
     }
 }
 
@@ -136,6 +149,7 @@ pub(crate) fn run(
     let mut held = Vec::new();
     let mut admitted = 0;
     let mut first_pass = true;
+    let mut launch_failures = 0;
     let mut records;
     loop {
         records = Vec::with_capacity(total);
@@ -246,11 +260,19 @@ pub(crate) fn run(
                 eprintln!("review part {} attempt {id}: {message}", index + 1);
                 let attempt = saved.attempts[index].last_mut().expect("attempt was saved");
                 attempt.failure = Some(message);
-                attempt.parameter_refused = error.code == rmcp::model::ErrorCode::INVALID_PARAMS;
+                let refused = error.code == rmcp::model::ErrorCode::INVALID_PARAMS;
+                attempt.parameter_refused = refused;
                 saved.save(&path)?;
+                launch_failures = next_launch_failures(launch_failures, Some(refused));
+                if launch_failures >= LAUNCH_FAILURE_LIMIT {
+                    break;
+                }
+            } else {
+                launch_failures = next_launch_failures(launch_failures, None);
             }
         }
-        if dry || complete || Instant::now() >= deadline {
+        if dry || complete || launch_failures >= LAUNCH_FAILURE_LIMIT || Instant::now() >= deadline
+        {
             break;
         }
         first_pass = false;
@@ -375,6 +397,26 @@ fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launch_failure_count_resets_on_start_and_skips_refusals() {
+        let mut count = 0;
+        for outcome in [
+            Some(false),
+            Some(false),
+            None,
+            Some(false),
+            Some(true),
+            Some(false),
+        ] {
+            count = next_launch_failures(count, outcome);
+        }
+        assert_eq!(count, 2);
+        assert_eq!(
+            next_launch_failures(count, Some(false)),
+            LAUNCH_FAILURE_LIMIT
+        );
+    }
 
     #[test]
     fn missing_verdict_reseats_only_its_part() {

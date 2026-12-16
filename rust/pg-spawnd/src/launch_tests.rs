@@ -98,6 +98,10 @@ fn request_pipe_and_exits() {
             "SpawnRefused: nope",
         ),
         ("exit 1", "launch adapter failed (exit 1)"),
+        (
+            "echo 'Traceback (most recent call last):' >&2; echo 'KeyError: legs' >&2; exit 1",
+            "launch adapter failed (exit 1): KeyError: legs",
+        ),
         ("kill -9 $$", "launch adapter killed by a signal"),
         (
             "echo broken",

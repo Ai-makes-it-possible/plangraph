@@ -274,7 +274,23 @@ impl LaunchAdapter {
                     legs: vec![],
                 })
             }
-            n => Err(internal(&format!("launch adapter failed (exit {n})"))),
+            n => {
+                let text = String::from_utf8_lossy(&stderr);
+                let last = text.lines().rev().find(|line| !line.trim().is_empty());
+                let detail: String = last
+                    .map(|line| {
+                        pg_worker_core::redact::redact(line.trim())
+                            .chars()
+                            .take(300)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Err(internal(&if detail.is_empty() {
+                    format!("launch adapter failed (exit {n})")
+                } else {
+                    format!("launch adapter failed (exit {n}): {detail}")
+                }))
+            }
         }
     }
 }
