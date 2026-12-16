@@ -143,8 +143,12 @@ beat. A required local session with a live process, a pending tool call and
 no transcript record for 30 minutes raises a `STALLED` alert through the
 session-lifecycle inbox and owner notification path. The alert names the tool.
 The same transcript position alerts once.
+An unreadable transcript leaves other required roles eligible for stall checks.
+Boot recovery checks the deliberate stop marker again after taking the role lock.
 
 The numbered-session resume checks the command's permission mode, model,
 effort, MCP config, settings path and context caps against its launch record.
 Older records may lack some fields. The resume still requires the launcher
 flags and checks every available recorded setting.
+Each checked setting must appear once. Interactive roster entries require a live
+process identity before they can block a replacement session.

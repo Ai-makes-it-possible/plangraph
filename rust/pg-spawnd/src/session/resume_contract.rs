@@ -4,6 +4,10 @@ pub(super) const PERMISSION_MODE: &str = "bypassPermissions";
 
 /// Check the command that will actually resume the session against the saved launch settings.
 pub(super) fn check(argv: &[&str], saved: &Value, caps: &Value) -> Result<(), String> {
+    let flags = &argv[..argv
+        .iter()
+        .position(|arg| *arg == "--")
+        .unwrap_or(argv.len())];
     for (flag, key) in [
         ("--permission-mode", "permission_mode"),
         ("--model", "model"),
@@ -11,11 +15,22 @@ pub(super) fn check(argv: &[&str], saved: &Value, caps: &Value) -> Result<(), St
         ("--mcp-config", "mcp"),
         ("--settings", "settings_path"),
     ] {
-        let sent = argv
-            .windows(2)
-            .find_map(|pair| (pair[0] == flag).then_some(pair[1]))
-            .filter(|value| !value.is_empty() && !value.starts_with("--"))
+        let mut values = flags.iter().enumerate().filter_map(|(index, argument)| {
+            if *argument == flag {
+                Some(flags.get(index + 1).copied().unwrap_or_default())
+            } else {
+                argument.strip_prefix(flag)?.strip_prefix('=')
+            }
+        });
+        let sent = values
+            .next()
             .ok_or_else(|| format!("resume command missing {flag}"))?;
+        if values.next().is_some() {
+            return Err(format!("resume command repeats {flag}"));
+        }
+        if sent.is_empty() || sent.starts_with("--") {
+            return Err(format!("resume command missing {flag}"));
+        }
         // Old records omitted fields that the Rust launcher still supplied.
         let expected = match saved.get(key) {
             Some(value) => value
@@ -41,6 +56,26 @@ pub(super) fn check(argv: &[&str], saved: &Value, caps: &Value) -> Result<(), St
 mod tests {
     use super::check;
     use serde_json::json;
+
+    #[test]
+    fn batch_fix_repeated_resume_setting_is_refused() {
+        let argv = [
+            "claude",
+            "--permission-mode",
+            "bypassPermissions",
+            "--model",
+            "fixture",
+            "--effort",
+            "high",
+            "--mcp-config",
+            "mcp.json",
+            "--settings",
+            "settings.json",
+            "--model",
+            "different",
+        ];
+        assert!(check(&argv, &json!({"model":"fixture"}), &json!({})).is_err());
+    }
 
     #[test]
     fn resume_without_saved_permission_mode_is_refused_by_flag_name() {

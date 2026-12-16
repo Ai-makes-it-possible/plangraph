@@ -78,7 +78,13 @@ pub(super) fn check(
         let text = match fs::read_to_string(transcript_path_at(config, cwd, id)) {
             Ok(text) => text,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
+            Err(error) => {
+                eprintln!(
+                    "stall monitor: transcript unavailable for {role}: {}",
+                    error.kind()
+                );
+                continue;
+            }
         };
         let reader = Reader::read(id, &text);
         let Some((last, tool)) = stalled_tool(&reader, now) else {
