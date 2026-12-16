@@ -112,7 +112,8 @@ blockers and skipped families. Use `--plan-out FILE` to retain the proposal. Set
 the plan saved alongside the landed revision's state and report a missing plan when that state exists.
 The state and the plan digest are local records.
 
-The deploy CLI refuses apply until protected GO evidence binds the plan. The deploy runner reads every unit
+The deploy CLI refuses apply until protected GO evidence binds the plan and the
+landed commit is reachable from `origin/main`. The deploy runner reads every unit
 before the install (`{"is_active":"absent"}` for one not installed yet; a failed read stops that
 target first), installs it (printing the invocation it started), reads one run and writes the keeper `deploy`
 rows only after that run is proven. A oneshot needs `result=success`, an exit time (to the microsecond, written

@@ -4,6 +4,15 @@ use super::cut_check_tests::{
     args, fx_with_base_gate, python, real_gate, run_check, stub_gate, Fx,
 };
 
+#[test]
+fn fixround_cut_rejects_a_ref_with_control_characters_before_the_transaction() {
+    let fx = super::build_tests::Fx::new();
+    let error =
+        super::cut_ref::create(fx.path(), "refs/heads/sliced\ninvalid", &fx.base()).unwrap_err();
+    assert!(error.contains("invalid branch reference"), "{error}");
+    assert_eq!(g(fx.path(), &["for-each-ref", "refs/heads/sliced"]), "");
+}
+
 /// Cut the given sources into the fixture's output branch.
 fn cut(fx: &Fx, sources: &[&str]) -> Result<Vec<String>, String> {
     super::cli::run_inner(

@@ -94,42 +94,6 @@ fn decision_ledger_at(
     approvals(&text, observed)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::land::{build_tests::g, finish_row::DECISIONS_LOG};
-
-    /// Collection can read an approved decision committed after the local data checkout was cloned.
-    #[test]
-    fn review_followup_decision_collection_fetches_missing_main_object() {
-        let root = tempfile::tempdir().unwrap();
-        let source = root.path().join("origin");
-        let data = root.path().join("data");
-        std::fs::create_dir(&source).unwrap();
-        g(&source, &["init", "-qb", "main"]);
-        g(&source, &["commit", "--allow-empty", "-qm", "base"]);
-        g(root.path(), &["clone", "--no-local", "origin", "data"]);
-        let head = "a".repeat(40);
-        let path = source.join(DECISIONS_LOG);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, format!("| D-100 | repo | GO #9 GO-HEAD {head} |\n")).unwrap();
-        g(&source, &["add", DECISIONS_LOG]);
-        g(&source, &["commit", "-qm", "record approval"]);
-        let tip = g(&source, &["rev-parse", "HEAD"]);
-        assert!(git::out(&data, &["cat-file", "-t", &tip]).is_err());
-        let observed = Observed {
-            repo: "example/repo".into(),
-            pr: 9,
-            pr_head: head,
-            pr_base: "main".into(),
-            main_tip: "b".repeat(40),
-        };
-        let approvals = decision_ledger_at(&data, &observed, || Ok(tip.clone())).unwrap();
-        assert_eq!(approvals.len(), 1);
-        assert_eq!(approvals[0].d_id, "D-100");
-    }
-}
-
 /// Resolve the forge repository name from a local checkout.
 fn origin(repo: &Path) -> Result<String, String> {
     github::repository(&git::out(repo, &["remote", "get-url", "origin"])?)
@@ -226,4 +190,40 @@ pub(super) fn run(
         target.attempt,
         evidence.ci.jobs.len()
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::land::{build_tests::g, finish_row::DECISIONS_LOG};
+
+    /// Collection can read an approved decision committed after the local data checkout was cloned.
+    #[test]
+    fn review_followup_decision_collection_fetches_missing_main_object() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("origin");
+        let data = root.path().join("data");
+        std::fs::create_dir(&source).unwrap();
+        g(&source, &["init", "-qb", "main"]);
+        g(&source, &["commit", "--allow-empty", "-qm", "base"]);
+        g(root.path(), &["clone", "--no-local", "origin", "data"]);
+        let head = "a".repeat(40);
+        let path = source.join(DECISIONS_LOG);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, format!("| D-100 | repo | GO #9 GO-HEAD {head} |\n")).unwrap();
+        g(&source, &["add", DECISIONS_LOG]);
+        g(&source, &["commit", "-qm", "record approval"]);
+        let tip = g(&source, &["rev-parse", "HEAD"]);
+        assert!(git::out(&data, &["cat-file", "-t", &tip]).is_err());
+        let observed = Observed {
+            repo: "example/repo".into(),
+            pr: 9,
+            pr_head: head,
+            pr_base: "main".into(),
+            main_tip: "b".repeat(40),
+        };
+        let approvals = decision_ledger_at(&data, &observed, || Ok(tip.clone())).unwrap();
+        assert_eq!(approvals.len(), 1);
+        assert_eq!(approvals[0].d_id, "D-100");
+    }
 }

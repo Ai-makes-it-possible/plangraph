@@ -64,6 +64,14 @@ fn verify_landed_head(repo: &Path, landed_head: &str, ev: &Evidence) -> Result<(
             ev.tree
         )));
     }
+    let main = "refs/remotes/origin/main";
+    if !git::is_ancestor(repo, landed_head, main)
+        .map_err(|error| refuse(format!("cannot verify origin/main: {error}")))?
+    {
+        return Err(refuse(format!(
+            "landed head {landed_head} is outside origin/main history"
+        )));
+    }
     if landed_head == ev.head {
         return Ok(());
     }
