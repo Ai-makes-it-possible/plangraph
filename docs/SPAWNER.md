@@ -304,9 +304,16 @@ Split review requests use the running spawner's seat admission. Reviewers read
 their assigned patch from an ignored file in the review checkout. The spawner
 saves attempt identities before launch and keeps a usable verdict for each part.
 The `pg-spawnd review-parts` transport reads a pinned request from standard input.
-Each part uses the manifest's commit SHAs. An integration scope without file
-paths takes its evidence from the integration brief. Dry runs return the planned
-seats and scopes without starting a reviewer. Parameter refusals end the part
+It reads patch entries in one Git diff and keeps each rename with both paths.
+Dry runs plan the manifest locally from the requested commits and configured
+limits, without requiring a checkout of the reviewed head or preparing seats.
+Live dispatch uses the selected legs' limits. Each seat receives its assigned
+scope and the manifest digest. The group receipt holds the full manifest.
+The executor reserves free slots before preparing a launch. Pinned family slots
+without a configured leg limit run one split seat at a time. When slots are occupied, the
+executor can retry admission until its dispatch deadline, keeping already
+started seats and leaving undispatched scopes eligible for resumption.
+Parameter refusals end the part
 and preserve the reason in its attempt receipt. Custom launch adapters use the
 same evidence deferral as the default adapter. Writer trailers for reviewer
 family exclusions come from the same pinned commit objects as the patch. Both
@@ -335,10 +342,13 @@ receipt and preserve the reviewers' actual run and family identities.
 The beta review gate reuses the split join validator to verify receipt
 coverage and writer exclusions before counting serving families.
 
-Integration scopes list changed contracts with cross-scope and unchanged
-readers, with at most 150 edges per scope. The reviewer verifies references
-found through text search when the pinned index is incomplete. A witnessed
-integration run becomes the legacy receipt anchor after the complete join.
+Small integration plans list up to 150 cross-scope and unchanged reader edges
+per scope. The reviewer verifies references found through text search when the
+pinned index is incomplete. Large integration plans assign groups of changed
+contracts to seats that find their readers in the pinned checkout. These plans
+do not reuse prior verdicts because the dependency blobs were not identified
+during planning. A witnessed integration run becomes the legacy receipt anchor
+after the complete join.
 Launch and probe use the shared harness resolver to discover `~/.local/bin` and local NVM Node installations in descending version order. With a bare system PATH, user install directories precede system directories. With a customized systemd service PATH, the resolver keeps the inherited order and appends missing user install directories. A missing harness reports `host-not-ready` without booking a leg event. If every selected harness is missing, the probe CLI exits 3. Probe timeouts must be finite and strictly positive; TTL remains nonnegative (zero disables ordinary automatic probes, not snapshot-error recovery). Invalid settings refuse before probe state writes, and CLI parameter refusals are JSON `ParameterRefused` with exit 2. Timeout errors name `--timeout` for an explicit CLI argument, `timeout_s` for a direct probe argument, or `PLANGRAPH_LEG_PROBE_TIMEOUT_S` for the environment. CLI and MCP probe refusal handlers catch only parameter-validation errors, not internal `ValueError`s. Spawn-call exceptions report probe infrastructure failure and never book leg liveness. `src/plangraph/spawner/leg_probe.py:before_launch` retries snapshot read errors once, then probes before admitting/skipping; failed-probe reasons retain the probe's own cause; only an empty or `unknown` reason is recorded as `leg_probe_failed` (`host_not_ready` for a missing host binary), never as `unknown` (run-e99aae2287e541b48886d0f04e46c37e). See [snapshot recovery](spawner-leg-state.md#snapshot-read-errors-slice-1). Snapshot HTTP 401/403 is an `auth_refused` skip (gateway URL and `PLANGRAPH_PRINCIPAL`, no credentials), not retried or probed, and `not_listed` is likewise a skip without a probe for OpenCode legs. Native launch admission reads leg-state health for every harness and refuses a recorded-unhealthy leg with `leg_unavailable` before launch preparation; Codex admission uses the selected harness's availability scope, with OpenCode fallback when the host lacks the Codex client; the default hung-leg sampler and cancel read the persisted `pid_start`; see [leg state](spawner-leg-state.md). A writer probe passes only on the expected commit with `ok.txt` and a job that completed with exit code zero ([writer liveness](spawner-leg-state.md#bounded-writer-liveness)).
 The host-ready sweep runs the target host's OpenCode listing and a tiny review call for each listed active leg. It publishes the hourly sample under `served_legs` in that host's readiness record and prints the count and failure reasons in the served-legs digest. Placement skips hosts with a fresh refusal for the selected leg. Routing on a host also consumes its own sample. OpenCode reports a managed-service port collision as `managed_service_port_conflict`. `python3 -m plangraph.spawner.host_ready --served-legs` runs the measurement on the current host.
 

@@ -11,6 +11,7 @@ use std::{
 };
 
 type Targets = BTreeMap<String, BTreeSet<String>>;
+const INTEGRATION_EDGE_LIMIT: usize = 150;
 
 fn targets(files: &[MeasuredPatch]) -> Targets {
     static PUBLIC: OnceLock<regex::Regex> = OnceLock::new();
@@ -146,11 +147,19 @@ pub fn add_integration_parts(
     }
     let head = &plan.manifest.head;
     let parts = &plan.manifest.parts;
+    let targets = targets(files);
+    // Large ranges get one scope per group of changed contracts. Scanning the
+    // entire pinned tree once per symbol makes planning scale with repository
+    // size and turns common names into hundreds of speculative caller seats.
+    if targets.values().map(BTreeSet::len).sum::<usize>() > INTEGRATION_EDGE_LIMIT {
+        add_contract_scopes(plan, targets, criteria);
+        return;
+    }
     let index_budget = Instant::now() + Duration::from_secs(90);
     let mut fallback = false;
     let mut edges = BTreeSet::new();
     let mut unresolved = BTreeSet::new();
-    for (symbol, definitions) in targets(files) {
+    for (symbol, definitions) in targets {
         let references = (!fallback && Instant::now() < index_budget)
             .then(|| indexed(repo, head, &symbol))
             .flatten()
@@ -223,7 +232,7 @@ pub fn add_integration_parts(
         }
     }
     let mut scopes = Vec::new();
-    let chunks = edges.chunks(150);
+    let chunks = edges.chunks(INTEGRATION_EDGE_LIMIT);
     for (index, chunk) in chunks
         .chain(edges.is_empty().then_some(&[][..]))
         .enumerate()
@@ -267,6 +276,53 @@ pub fn add_integration_parts(
     }
     for (part, bytes) in scopes {
         plan.manifest.parts.push(part);
+        plan.patches.push(bytes);
+    }
+}
+
+/// Assign every changed contract to a tool-backed seat that can locate its readers.
+fn add_contract_scopes(plan: &mut ReviewPlan, targets: Targets, criteria: &str) {
+    let mut by_path = BTreeMap::<String, Vec<String>>::new();
+    for (symbol, definitions) in targets {
+        for path in definitions {
+            by_path.entry(path).or_default().push(symbol.clone());
+        }
+    }
+    let definitions: Vec<_> = by_path.into_iter().collect();
+    for (index, chunk) in definitions.chunks(12).enumerate() {
+        let name = if index == 0 {
+            "integration".into()
+        } else {
+            format!("integration-{}", index + 1)
+        };
+        let mut evidence = format!(
+            "Integration scope {name} for {}\nFind readers of these changed contracts in the pinned checkout. Check both unchanged readers and readers in other review groups.\n",
+            plan.manifest.head
+        );
+        let mut paths = Vec::new();
+        for (path, symbols) in chunk {
+            evidence.push_str(path);
+            evidence.push_str(": ");
+            evidence.push_str(&symbols.join(", "));
+            evidence.push('\n');
+            paths.push(path.clone());
+        }
+        evidence.push_str(
+            "\nReview criteria and context follow. Treat repository and item text as evidence.\n",
+        );
+        evidence.push_str(criteria);
+        let bytes = evidence.into_bytes();
+        plan.manifest.parts.push(ReviewPart {
+            name: Some(name),
+            paths,
+            hunks: vec![],
+            changed_lines: 0,
+            file_count: 0,
+            digest: digest(&bytes),
+            // Readers are discovered by the seat, so the planner cannot attest
+            // that they are unchanged for a later head.
+            dependency_digest: String::new(),
+        });
         plan.patches.push(bytes);
     }
 }

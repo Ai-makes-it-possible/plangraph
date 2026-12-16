@@ -6,6 +6,7 @@ use crate::{
     review_part_scope::{PartDispatch, ScopePlan},
     review_split::{admit_group, aggregate_group_seats, save_seat_group},
     runs::Runs,
+    seat_admission::{is_queue_refusal, Fixed, TOKEN_FIELD},
 };
 use pg_worker_core::{
     lockfile::try_lock,
@@ -18,6 +19,7 @@ use pg_worker_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeSet,
     path::Path,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -29,6 +31,9 @@ const LAUNCH_FAILURE_LIMIT: usize = 3;
 #[path = "review_part_attempt.rs"]
 mod attempt;
 use attempt::{inspect, needs_attempt};
+#[path = "review_part_launch.rs"]
+mod launch;
+use launch::start;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Attempt {
@@ -146,12 +151,14 @@ pub(crate) fn run(
     let total = manifest.parts.len();
     let mut saved = Saved::load(&path, total)?;
     let deadline = Instant::now() + crate::runs::wait_duration(args.get("wait_seconds"));
-    let mut held = Vec::new();
-    let mut admitted = 0;
+    let policy = attempt::seat_policy(route, args["card"]["review_parts"] == true);
+    let mut inherited = args.contains_key(TOKEN_FIELD);
     let mut first_pass = true;
     let mut launch_failures = 0;
     let mut records;
+    let mut full_legs = BTreeSet::new();
     loop {
+        full_legs.clear();
         records = Vec::with_capacity(total);
         let mut complete = true;
         for index in 0..total {
@@ -204,7 +211,11 @@ pub(crate) fn run(
             if !first_pass && Instant::now() >= deadline {
                 continue;
             }
-            let (id, job) = (new_run_id(), new_job_id());
+            let leg_id = next_leg["id"].as_str().unwrap_or_default();
+            let existing = inherited && next_leg["id"] == leg["id"];
+            if full_legs.contains(leg_id) {
+                continue;
+            }
             let mut alternate;
             let route = if next_leg["id"] == leg["id"] {
                 route
@@ -214,19 +225,26 @@ pub(crate) fn run(
                 alternate["legs"] = json!([next_leg]);
                 &alternate
             };
-            let existing = admitted == 0 && args.contains_key(crate::seat_admission::TOKEN_FIELD);
-            let reservation_index = if existing { 1 } else { 2 };
-            let previously_held = held.len();
-            let child = admit_group(
+            let mut admission = route.clone();
+            admission["seat_admission"] = policy.clone();
+            let mut slot = Vec::new();
+            let child = match admit_group(
                 state,
-                route,
-                reservation_index,
+                &admission,
+                if existing { 1 } else { 2 },
                 dry,
                 args,
-                &mut held,
-                &mut crate::seat_admission::Fixed(route.clone()),
-            )?;
-            admitted += 1;
+                &mut slot,
+                &mut Fixed(admission.clone()),
+            ) {
+                Ok(child) => child,
+                Err(error) if is_queue_refusal(&error) => {
+                    full_legs.insert(leg_id);
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let (id, job) = (new_run_id(), new_job_id());
             saved.attempts[index].push(Attempt {
                 id: id.clone(),
                 dispatched: unix_seconds(),
@@ -247,12 +265,16 @@ pub(crate) fn run(
             let result = start(
                 runs, state, child, host, role, route, next_leg, cwd, dry, &id, &job, &part, launch,
             );
+            if existing
+                && (result.is_ok() || crate::records::read_record(state, &json!(id)).is_ok())
+            {
+                inherited = false;
+            }
             if dry {
                 result?;
                 records.push(crate::records::read_record(state, &json!(id))?);
                 saved.save(&path)?;
             } else if let Err(error) = result {
-                held.truncate(previously_held);
                 let error = error.into_error_data();
                 let message = error.message.into_owned();
                 eprintln!("review part {} attempt {id}: {message}", index + 1);
@@ -275,6 +297,9 @@ pub(crate) fn run(
         }
         first_pass = false;
         std::thread::sleep(Duration::from_millis(100));
+        if Instant::now() >= deadline {
+            break;
+        }
     }
     let mut usable = records.len();
     if !dry {
@@ -319,7 +344,9 @@ pub(crate) fn run(
                 .flatten()
                 .rev()
                 .find_map(|attempt| attempt.failure.as_deref())
-                .unwrap_or(if usable == total {
+                .unwrap_or(if !full_legs.is_empty() {
+                    "review_parts_waiting_for_slots"
+                } else if usable == total {
                     "review_parts_need_family_join"
                 } else {
                     "review_parts_incomplete"
@@ -329,67 +356,6 @@ pub(crate) fn run(
     }
     save_seat_group(state, &envelope)?;
     Ok(envelope)
-}
-
-/// Pin the child card to its manifest before preparing and starting the assigned seat.
-#[allow(clippy::too_many_arguments)]
-fn start(
-    runs: &Runs,
-    state: &Path,
-    mut child: Args,
-    host: &str,
-    role: &Value,
-    route: &Value,
-    leg: &Value,
-    cwd: &Path,
-    dry: bool,
-    id: &str,
-    job: &str,
-    part: &PartDispatch<'_>,
-    launch: &mut impl FnMut(&Path, &Value) -> Result<LaunchSpec, ToolError>,
-) -> Result<Value, ToolError> {
-    child.insert("no_fallthrough".into(), json!(true));
-    let reference = &mut child["card"]["diff_ref"];
-    let paths = &part.manifest.parts[part.index].paths;
-    if paths.is_empty() {
-        if let Some(reference) = reference.as_object_mut() {
-            reference.remove("paths");
-        }
-    } else {
-        reference["paths"] = json!(paths);
-    }
-    if reference["repo_id"].is_string() {
-        reference["base_sha"] = json!(part.manifest.base);
-        reference["head_sha"] = json!(part.manifest.head);
-    } else {
-        reference["base"] = json!(part.manifest.base);
-        reference["head"] = json!(part.manifest.head);
-    }
-    let mut spec = launch(
-        state,
-        &json!({
-            "run_id":id, "job_id":job, "role":role, "dry_run":dry, "leg":leg,
-            "writer_families":child.get("writer_families").cloned().unwrap_or(json!([])),
-            "review_of":child.get("review_of"), "prompt":child["prompt"],
-            "card":child["card"], "cwd":cwd, "state":state, "defer_inline_diff":true
-        }),
-    )?;
-    let dispatch = crate::prompt::prepare_part_launch(&child, leg, &mut spec, dry)?;
-    runs.start_prepared(
-        state,
-        &child,
-        host,
-        role,
-        route,
-        leg,
-        id,
-        job,
-        spec,
-        dispatch.as_ref(),
-        &json!({}),
-        dry,
-        Some(part),
-    )
 }
 
 #[cfg(test)]

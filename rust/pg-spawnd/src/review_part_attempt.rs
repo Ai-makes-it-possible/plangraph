@@ -5,6 +5,28 @@ use pg_worker_core::review_split::ReviewLimits;
 use serde_json::{json, Value};
 use std::path::Path;
 
+/// Reserve configured capacity without waiting. Pinned family slots default to one seat.
+pub(super) fn seat_policy(route: &Value, pinned_families: bool) -> Value {
+    let mut policy = route["seat_admission"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    let mut limits = policy
+        .remove("legs")
+        .and_then(|limits| limits.as_object().cloned())
+        .unwrap_or_default();
+    if pinned_families {
+        for leg in route["legs"].as_array().into_iter().flatten() {
+            if let Some(id) = leg["id"].as_str() {
+                limits.entry(id).or_insert(json!(1));
+            }
+        }
+    }
+    policy.insert("legs".into(), Value::Object(limits));
+    policy.insert("queue_wait_seconds".into(), json!(0));
+    Value::Object(policy)
+}
+
 /// Recognize a reviewer that could not read its assigned evidence.
 pub(super) fn missing_scope(text: &str) -> bool {
     let text = text.to_ascii_lowercase();

@@ -125,3 +125,118 @@ fn large_review_moves_a_silent_part_to_the_next_leg() {
         );
     }
 }
+
+/// A full leg records work already started and keeps the remaining manifest resumable.
+#[cfg(unix)]
+#[test]
+fn large_review_starts_available_seats_and_defers_the_rest() {
+    use pg_worker_core::run::{group::Confinement, supervise::Config, supervisor::SupervisorCfg};
+
+    let work = tempfile::tempdir().unwrap();
+    let state = work.path().join("state");
+    let supervisor = pg_worker_core::run::supervisor::Supervisor::new(SupervisorCfg::new(Config {
+        state_dir: state.clone(),
+        confinement: Confinement::Plain,
+        ..Config::default()
+    }))
+    .unwrap();
+    let runs = crate::runs::Runs::new(std::sync::Arc::new(supervisor));
+    let mut scopes = fixture_scopes();
+    scopes.plan.manifest.parts.truncate(1);
+    scopes.plan.patches.truncate(1);
+    scopes
+        .plan
+        .manifest
+        .parts
+        .resize(1001, scopes.plan.manifest.parts[0].clone());
+    scopes
+        .plan
+        .patches
+        .resize(1001, scopes.plan.patches[0].clone());
+    let leg = json!({"id":"fixture","harness":"opencode","model":"m","family":"f"});
+    let route = json!({
+        "first_leg":leg, "legs":[leg],
+        "seat_admission":{"queue_wait_seconds":0,"legs":{"fixture":2}}
+    });
+    let args = json!({"role":"review","prompt":"review","wait_seconds":0,"card":{}})
+        .as_object()
+        .unwrap()
+        .clone();
+    let mut launched = Vec::new();
+    let result = crate::review_part_executor::run(
+        &runs,
+        &state,
+        &args,
+        "local",
+        &json!("review"),
+        &route,
+        &leg,
+        work.path(),
+        false,
+        &scopes,
+        &mut |_, request| {
+            let id = request["run_id"].as_str().unwrap();
+            launched.push(id.to_owned());
+            Ok(LaunchSpec {
+                argv: vec!["sleep".into(), "20".into()],
+                cwd: work.path().into(),
+                env: Default::default(),
+                stdin: Some("review".into()),
+                prompt: Some("review".into()),
+                warnings: None,
+                events: None,
+                max_request_tokens: None,
+                split_inline_diff: false,
+            })
+        },
+    );
+    for id in &launched {
+        runs.supervisor.cancel(id);
+        assert!(runs
+            .supervisor
+            .wait_finished(id, std::time::Duration::from_secs(5)));
+    }
+    let result = result.unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert_eq!(launched.len(), 2);
+    assert_eq!(result["seats"][0]["run_id"], launched[0]);
+    assert_eq!(result["seats"][1]["run_id"], launched[1]);
+    assert_eq!(result["unstarted_groups"], 999);
+    let attempts = result["part_attempts"].as_array().unwrap();
+    assert_eq!(attempts.len(), 1001);
+    assert!(attempts[2..].iter().all(|part| part == &json!([])));
+    assert_eq!(result["incomplete"], true);
+    assert_eq!(result["reason"], "review_parts_waiting_for_slots");
+}
+
+/// The seat's context budget depends on its scope, even with thousands of siblings.
+#[test]
+fn large_tool_review_attaches_only_the_assigned_scope() {
+    let scopes = fixture_scopes();
+    let mut manifest = scopes.plan.manifest;
+    manifest.parts.resize(1001, manifest.parts[1].clone());
+    let part = crate::review_part_scope::PartDispatch {
+        group: "fixture",
+        manifest: &manifest,
+        digest: "fixture-digest",
+        index: 0,
+        bytes: b"scoped patch",
+        inline: false,
+    };
+    let mut launch = LaunchSpec {
+        argv: vec!["fixture".into()],
+        cwd: std::path::PathBuf::new(),
+        env: Default::default(),
+        stdin: Some("Review the contract.".into()),
+        prompt: Some("Review the contract.".into()),
+        warnings: None,
+        events: None,
+        max_request_tokens: Some(400),
+        split_inline_diff: false,
+    };
+    crate::review_part_scope::attach(&part, &mut launch, &Value::Null, "run-fixture", true)
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    let prompt = launch.prompt.unwrap();
+    assert!(prompt.contains("1/1001") && prompt.contains("a/x"));
+    assert!(!prompt.contains("b/y"));
+    assert_eq!(launch.stdin.as_deref(), Some(prompt.as_str()));
+}

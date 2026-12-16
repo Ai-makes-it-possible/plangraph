@@ -321,3 +321,80 @@ fn review_parts_ignore_unrelated_blob_sizes() {
     assert!(String::from_utf8_lossy(&files[0].bytes)
         .contains("sub/blob.bin (8 bytes, formerly absent)"));
 }
+
+/// Replacing a file with a directory must not duplicate the nested patch.
+#[test]
+fn review_parts_measure_each_git_entry_once() {
+    let (repo, git) = git_fixture();
+    std::fs::write(repo.path().join("entry"), "original\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "base"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    std::fs::remove_file(repo.path().join("entry")).unwrap();
+    std::fs::create_dir(repo.path().join("entry")).unwrap();
+    std::fs::write(repo.path().join("entry/nested"), "replacement\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "head"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    let files = measure_review_patches(repo.path(), &base, &head, None).unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0].paths, ["entry"]);
+    assert_eq!(files[1].paths, ["entry/nested"]);
+    let patch = git(&["diff", "--find-renames", &base, &head]);
+    let combined: Vec<_> = files.into_iter().flat_map(|file| file.bytes).collect();
+    assert_eq!(std::str::from_utf8(&combined).unwrap().trim_end(), patch);
+    let scoped =
+        measure_review_patches(repo.path(), &base, &head, Some(&["entry".into()])).unwrap();
+    assert_eq!(scoped.len(), 1);
+    assert!(!String::from_utf8_lossy(&scoped[0].bytes).contains("replacement"));
+    #[cfg(unix)]
+    {
+        let nested = repo.path().join("entry/nested");
+        std::fs::remove_file(&nested).unwrap();
+        std::os::unix::fs::symlink("target", nested).unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "change file type"]);
+        let linked = git(&["rev-parse", "HEAD"]);
+        let files = measure_review_patches(repo.path(), &head, &linked, None).unwrap();
+        assert_eq!(files.len(), 1);
+        let patch = git(&["diff", "--find-renames", &head, &linked]);
+        assert_eq!(
+            std::str::from_utf8(&files[0].bytes).unwrap().trim_end(),
+            patch
+        );
+    }
+}
+
+/// Broad ranges assign each changed definition to a bounded tool discovery scope.
+#[test]
+fn large_integration_plan_covers_each_changed_contract() {
+    let files: Vec<_> = (0..13)
+        .map(|file| {
+            let patch = (0..12)
+                .map(|symbol| format!("+pub fn contract_{symbol}() {{}}\n"))
+                .collect::<String>();
+            source(
+                &format!("src/file_{file}.rs"),
+                format!("@@ -0,0 +1,12 @@\n{patch}"),
+            )
+        })
+        .collect();
+    let mut plan = plan(&files, Value::Null);
+    let changed_parts = plan.manifest.parts.len();
+    let repo = tempfile::tempdir().unwrap();
+    add_integration_parts(&mut plan, repo.path(), &files, "Check readers");
+    let integration = &plan.manifest.parts[changed_parts..];
+    assert_eq!(integration.len(), 2);
+    assert!(integration.iter().all(|part| part.paths.len() <= 12));
+    for (index, part) in integration.iter().enumerate() {
+        let evidence = std::str::from_utf8(&plan.patches[changed_parts + index]).unwrap();
+        assert!(evidence.contains("unchanged readers"));
+        for path in &part.paths {
+            assert!(evidence.contains(path));
+            for symbol in 0..12 {
+                assert!(evidence.contains(&format!("contract_{symbol}")));
+            }
+        }
+        assert!(part.dependency_digest.is_empty());
+    }
+}
