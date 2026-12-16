@@ -230,3 +230,4 @@ rust/pg-spawnd/src/review_check_receipt*.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/native_writer_review_group_tests.rs -> docs/native-codex-writer.md
 rust/pg-hook/src/secret_read_case.rs -> docs/rust-hooks.md
 rust/plangraph-cli/src/review_gate*.rs -> docs/REVIEW-METHOD.md
+rust/plangraph-cli/src/ci_select/** -> docs/ci-gate.md

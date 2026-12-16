@@ -1083,7 +1083,7 @@ jobs:
           cargo build --manifest-path rust/Cargo.toml -p pg-jail
           export PG_JAIL_BIN="${CARGO_TARGET_DIR:-$PWD/rust/target}/debug/pg-jail"
           cargo run --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- fast-checks --rust-test-plan --base "$BASE_SHA" |
-            python3 tools/ci_select.py run-affected-rust --family workspace
+            cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci run-affected-rust --family workspace
       - uses: ./.github/actions/cache-save
         if: ${{ success() && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && env.CI_SELF_HOSTED_RUN != '1' && steps.rust-cache.outputs.cache-hit != 'true' }}
         with:
@@ -1357,7 +1357,7 @@ jobs:
         run: |
           set -o pipefail
           cargo run --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- fast-checks --rust-test-plan --base "$BASE_SHA" |
-            python tools/ci_select.py run-affected-rust --family windows
+            cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci run-affected-rust --family windows
       - uses: ./.github/actions/cache-save
         if: ${{ success() && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.rust-cache.outputs.cache-hit != 'true' }}
         with:
@@ -1509,7 +1509,7 @@ jobs:
           cargo build --manifest-path rust/Cargo.toml -p pg-jail
           export PG_JAIL_BIN="${CARGO_TARGET_DIR:-$PWD/rust/target}/debug/pg-jail"
           cargo run --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- fast-checks --rust-test-plan --base "$BASE_SHA" |
-            python3 tools/ci_select.py run-affected-rust --family worker
+            cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci run-affected-rust --family worker
       - uses: ./.github/actions/cache-save
         if: ${{ success() && matrix.partition == 1 && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.rust-cache.outputs.cache-hit != 'true' && env.CI_SELF_HOSTED_RUN != '1' }}
         with:
@@ -1625,7 +1625,7 @@ jobs:
           cargo build --manifest-path rust/Cargo.toml -p pg-jail
           export PG_JAIL_BIN="${CARGO_TARGET_DIR:-$PWD/rust/target}/debug/pg-jail"
           cargo run --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- fast-checks --rust-test-plan --base "$BASE_SHA" |
-            python3 tools/ci_select.py run-affected-rust --family spike
+            cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci run-affected-rust --family spike
       - name: cargo test replay
         if: needs.select.outputs.affected != 'true'
         run: cargo test --manifest-path rust/spikes/temporal-spike/Cargo.toml --test replay

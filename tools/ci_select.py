@@ -748,17 +748,6 @@ def write_part_cost(path, record: dict) -> None:
         handle.write(json.dumps(record, sort_keys=True) + "\n")
 
 
-def run_affected_rust(family, commands):
-    """Execute the Cargo argv from the shared Rust planner for one hosted job."""
-    result = 0
-    for argv in commands:
-        kind = ("worker" if "--bin" in argv and "ci-temporal" in argv else
-                "spike" if any(p.startswith("rust/spikes/") for p in argv) else "workspace")
-        if kind == family or family == "windows" and kind == "workspace" and argv[5] in {"pg-spawnd", "pg-worker-core"}:
-            result |= subprocess.run(argv, check=False).returncode != 0
-    return result
-
-
 def budget_selection(paths, selection):
     """Keep path signals for an affected run and disable suites that require a train."""
     if selection["full"]:
@@ -793,8 +782,6 @@ def main(argv: list[str] | None = None) -> int:
     select_parser.add_argument("--base", type=str, default=None, help="Base commit SHA")
     select_parser.add_argument("--head", type=str, default=None, help="Head commit SHA")
     select_parser.add_argument("--files", nargs="*", default=None, help="Explicit list of files")
-    scoped = subparsers.add_parser("run-affected-rust")
-    scoped.add_argument("--family", choices=["workspace", "worker", "spike", "windows"], required=True)
     entry_parser = subparsers.add_parser("entry-set", help="the entry set of a part head; --run executes it")
     entry_parser.add_argument("--base", required=True)
     entry_parser.add_argument("--head", required=True)
@@ -877,9 +864,6 @@ def main(argv: list[str] | None = None) -> int:
             sys.stderr.write("ci_select: --labels must be a JSON list\n")
             return 1
         candidate = full_run_required(args.event, args.base_ref, args.head_ref, labels)
-
-    if args.command == "run-affected-rust":
-        return run_affected_rust(args.family, json.load(sys.stdin))
 
     if args.command == "select":
         paths = None

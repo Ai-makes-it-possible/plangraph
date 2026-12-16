@@ -37,6 +37,14 @@ On self-hosted Linux runners (`CI_SELF_HOSTED=1` with `CI_LINUX_RUNNER_LABELS`, 
 
 The `ci-gate` job fails if any selected suite failed, was skipped, or was cancelled.
 
+Run `plangraph ci select --files PATH...` from the repository root to inspect the Rust
+selector. Its Rust tests check the input registry against the live tree and compare
+the selector against a saved Python decision for each path in the pre-port tree.
+The Rust gate command accepts a GitHub Actions needs object through
+`plangraph ci gate --needs JSON`. The Rust workflow commands also support
+`run-affected-rust --family FAMILY`, which reads Cargo argv arrays on stdin,
+`ci-full` for matching-tree evidence, and `reuse-full` for a verified dispatch.
+
 A non-doc change satisfies the changelog check with a new or edited direct-child `changelog.d/<ITEM-KEY>.md` fragment that adds an entry line against the merge-base (excluding README.md). Ordinary PRs must not edit `CHANGELOG.md`, even for docs-only changes or with a skip trailer. `tools/changelog_fold.py` folds fragments in a release commit recognized by a nonempty `Release: <version or description>` trailer in its final trailer paragraph. CI and the Rust writer gate check each commit, including merge-resolution edits.
 
 Branch protection on `main` requires only the `ci-gate` check — no review requirement, admins not enforced. Rollback: delete the protection.

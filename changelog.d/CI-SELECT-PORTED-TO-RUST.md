@@ -1,0 +1,1 @@
+- Port CI selection, full-run evidence and the gate verdict to the Rust CLI. Check out-of-tree Rust inputs in Rust and register the OmniRoute GO script, client configuration and models page.
