@@ -110,6 +110,10 @@ fn preflight_scrub_uses_merged_main_and_keeps_new_branch_hits() {
         );
         let base: String = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(base, main);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr).trim(),
+            format!("preflight scrub base {main}")
+        );
         let scan = test_python::command()
             .current_dir(root)
             .arg(&scanner)

@@ -9,7 +9,11 @@ const MAIN: &str = "refs/remotes/origin/main";
 /// Format a failed family with the best available command context and a scrubbed error.
 pub(super) fn failure(input: &Value) -> String {
     let family = input["family"].as_str().unwrap_or("preflight");
-    let status = if input["status"] == "INFRA" { "INFRA" } else { "FAIL" };
+    let status = if input["status"] == "INFRA" {
+        "INFRA"
+    } else {
+        "FAIL"
+    };
     let error = input["error"].as_str().unwrap_or("missing error detail");
     let commands = match input["command"].as_array() {
         Some(argv) => vec![argv.as_slice()],
