@@ -148,6 +148,15 @@ fn review_env(name: &str) -> bool {
             | "TERM"
             | "META_API_KEY"
             | "MUSE_API_KEY"
+            | "CARGO_TARGET_DIR"
+            | "CARGO_BUILD_BUILD_DIR"
+            | "CARGO_HOME"
+            | "CARGO_INCREMENTAL"
+            | "RUSTUP_HOME"
+            | "RUSTC_WRAPPER"
+            | "SCCACHE_DIR"
+            | "SCCACHE_CACHE_SIZE"
+            | "SCCACHE_ALLOW_INCREMENTAL"
             | "SSL_CERT_FILE"
             | "SSL_CERT_DIR"
             | "HTTP_PROXY"
@@ -158,11 +167,11 @@ fn review_env(name: &str) -> bool {
 
 pub(crate) use pg_worker_core::muse::executable;
 
-/// Probe the same model and request transport used by a review seat.
-pub(crate) fn probe(timeout: Duration) -> Value {
+/// Probe the supplied executable using the regular Muse launch transport.
+pub(crate) fn probe_executable(executable: Option<PathBuf>, timeout: Duration) -> Value {
     let start = Instant::now();
     let outcome = (|| {
-        let executable = executable().ok_or("client_missing")?;
+        let executable = executable.ok_or("client_missing")?;
         let state = tempfile::tempdir().map_err(|_| "probe_directory_unavailable")?;
         let run = pg_worker_core::run::record::new_run_id();
         let cwd = std::env::current_dir().map_err(|_| "probe_checkout_unavailable")?;

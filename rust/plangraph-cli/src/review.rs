@@ -424,13 +424,18 @@ fn review_group(
     )
     .map_err(|e| format!("write route card: {e}"))?;
 
-    let route_json = if std::env::var_os("PLANGRAPH_SPAWNER_CMD").is_none()
+    let supervisor_route = if std::env::var_os("PLANGRAPH_SPAWNER_CMD").is_none()
         && pg_worker_core::muse::executable().is_some()
         && pg_worker_core::env_check::has_cli("pg-spawnd")
     {
         pg_worker_core::review_split::supervisor_review_route(&base_card, families)?
     } else {
-        run_route(&resolved.repo_root, state_dir, &route_card_path, families)?
+        None
+    };
+    let supervisor_selected = supervisor_route.is_some();
+    let route_json = match supervisor_route {
+        Some(route) => route,
+        None => run_route(&resolved.repo_root, state_dir, &route_card_path, families)?,
     };
     let first_leg = route_json
         .get("first_leg")
@@ -466,15 +471,16 @@ fn review_group(
 
     let route_legs = route_json["legs"].as_array().map_or(&[][..], Vec::as_slice);
     let first_leg_id = first_leg["id"].as_str();
-    let native = if args.seats {
-        route_json["review_seats"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|leg| leg["harness"] == "muse")
-    } else {
-        first_leg["harness"] == "muse"
-    };
+    let native = supervisor_selected
+        && if args.seats {
+            route_json["review_seats"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|leg| leg["harness"] == "muse")
+        } else {
+            first_leg["harness"] == "muse"
+        };
     let total = groups.len();
     let mut outcomes: Vec<SeatOutcome> = std::thread::scope(|scope| {
         let mut handles = Vec::with_capacity(total);
@@ -521,9 +527,10 @@ fn review_group(
                         args,
                         alternate,
                         alternate.map_or(native, |id| {
-                            route_legs
-                                .iter()
-                                .any(|leg| leg["id"] == id && leg["harness"] == "muse")
+                            supervisor_selected
+                                && route_legs
+                                    .iter()
+                                    .any(|leg| leg["id"] == id && leg["harness"] == "muse")
                         }),
                     )
                 };

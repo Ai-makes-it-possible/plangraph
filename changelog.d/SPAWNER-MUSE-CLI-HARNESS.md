@@ -3,3 +3,5 @@ Route Muse Ember reviews and writers through Muse Code on hosts where it is inst
 Give cold pre-review Clippy invocations a bounded nine-minute window and identify the Cargo command in timeout reports.
 
 Discover user-local Muse installations when the worker's service PATH omits them, and report missing clients in route previews.
+
+Preserve Muse pair receipts across split seats, try routed substitutes when a seat is full, and use the legacy review transport when the local supervisor is absent.

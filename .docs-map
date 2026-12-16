@@ -72,6 +72,8 @@ rust/pg-spawnd/src/native_writer_prompt.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/tests/mcp_run_receipts.rs -> docs/SPAWNER.md
 rust/pg-spawnd/muse-leg.json -> docs/SPAWNER.md
 rust/pg-spawnd/src/muse*.rs -> docs/SPAWNER.md
+rust/pg-spawnd/tests/review_quota/muse_receipts.rs -> docs/SPAWNER.md
+rust/plangraph-cli/tests/review_cmd/native_muse.rs -> docs/SPAWNER.md
 rust/worker-core/src/muse.rs -> docs/SPAWNER.md
 rust/plangraph-cli/src/review_dispatch.rs -> docs/SPAWNER.md
 rust/worker-core/src/bin/pg_disk_hygiene/transient_units.rs -> docs/host-tools.md

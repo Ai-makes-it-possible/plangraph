@@ -3,6 +3,18 @@ use super::Host;
 use serde_json::{json, Value};
 use std::{path::Path, process::Command};
 
+/// Select native dispatch only when the supervisor returned a usable Muse route.
+pub(super) fn selects_muse(preview: Option<&Value>, override_leg: Option<&str>) -> bool {
+    preview.is_some_and(|route| match override_leg {
+        Some(leg) => crate::muse::leg()["id"] == leg,
+        None => route["review_seats"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(crate::muse::is_muse),
+    })
+}
+
 impl Host {
     /// A structured empty route is eligible for deferral. Command and admission
     /// failures still enter the normal no-verdict retry path.
@@ -70,4 +82,20 @@ pub(super) fn review_override(card: &Value) -> Result<Option<(String, String)>, 
         .filter(|reason| reason.chars().count() >= 10)
         .ok_or("review_leg_needs_reason: card.review_override_reason must contain at least 10 characters")?;
     Ok(Some((leg.into(), reason.into())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn muse_native_writer_requires_a_supervisor_route_and_honors_pins() {
+        let native = json!({"review_seats":[crate::muse::leg()]});
+        let legacy = json!({"review_seats":[{"harness":"opencode","family":"muse"}]});
+        assert!(selects_muse(Some(&native), None));
+        assert!(!selects_muse(Some(&legacy), None));
+        assert!(!selects_muse(Some(&native), Some("other-leg")));
+        assert!(!selects_muse(None, Some("muse-ember-1.1")));
+        assert!(selects_muse(Some(&legacy), Some("muse-ember-1.1")));
+    }
 }

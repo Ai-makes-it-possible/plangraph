@@ -465,21 +465,14 @@ impl Host {
             && crate::muse::executable().is_some()
             && pg_worker_core::env_check::has_cli("pg-spawnd")
         {
-            Some(pg_worker_core::review_split::supervisor_review_route(
-                &card, &families,
-            )?)
+            pg_worker_core::review_split::supervisor_review_route(&card, &families)?
         } else {
             None
         };
-        let native = native_route.as_ref().is_some_and(|route| {
-            muse_pin.is_some()
-                || (self.review_override.is_none()
-                    && route["review_seats"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .any(crate::muse::is_muse))
-        });
+        let native = super::review_route::selects_muse(
+            native_route.as_ref(),
+            self.review_override.as_ref().map(|(id, _)| id.as_str()),
+        );
         if self.review_override.is_none() && !native {
             if let Some(deferred) = self.review_preflight(
                 &mut review_command(self),
@@ -717,6 +710,8 @@ pub(super) fn scoped_review_record_verdict(
     ) {
         json!({"verdict":"no_verdict","status":"no_verdict",
                "reason":"repository_review_tools_unavailable","head":head,"text":text})
+    } else if crate::muse::is_muse(chosen) {
+        crate::native_review_verdict::review_verdict_for_harness(&text, head, paths, true)
     } else {
         review_verdict(&text, head, paths)
     };

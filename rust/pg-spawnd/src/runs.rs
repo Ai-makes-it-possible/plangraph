@@ -85,11 +85,7 @@ impl Runs {
         {
             crate::cli_review::cwd(args, cwd)?
         } else if crate::muse::is_muse(&leg) {
-            args.get("cwd")
-                .or_else(|| args["card"].get("cwd"))
-                .or_else(|| args["card"].get("repo"))
-                .and_then(Value::as_str)
-                .map_or(cwd, PathBuf::from)
+            muse_writer_checkout(args, cwd)
         } else {
             cwd
         };
@@ -376,6 +372,15 @@ impl Runs {
             .insert(job_id.to_owned(), run_id.to_owned());
         Ok(json!({"run_id": run_id, "status": if dry { "dry_run" } else { "running" }}))
     }
+}
+
+/// Resolve the writer's explicit checkout before launching Muse.
+pub(crate) fn muse_writer_checkout(args: &Args, fallback: PathBuf) -> PathBuf {
+    args.get("cwd")
+        .and_then(Value::as_str)
+        .or_else(|| args["card"]["cwd"].as_str())
+        .or_else(|| args["card"]["repo"].as_str())
+        .map_or(fallback, PathBuf::from)
 }
 pub(crate) fn allow_shas(
     args: &Args,

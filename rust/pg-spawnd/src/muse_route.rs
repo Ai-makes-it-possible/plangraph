@@ -195,6 +195,18 @@ pub(crate) fn dispatch_seats(
     runs: &crate::runs::Runs,
     route: &Value,
 ) -> Result<Value, ToolError> {
+    dispatch_seats_with(state, args, route, |args, plan| {
+        runs.spawn(state, args, host, json!("review"), plan)
+    })
+}
+
+/// Admit each slot and dispatch it through the supplied run launcher.
+pub(super) fn dispatch_seats_with(
+    state: &Path,
+    args: &Args,
+    route: &Value,
+    spawn: impl Fn(&Args, Value) -> Result<Value, ToolError> + Sync,
+) -> Result<Value, ToolError> {
     let seats = route["review_seats"]
         .as_array()
         .ok_or_else(|| parameter("review route has no seats"))?;
@@ -207,58 +219,132 @@ pub(crate) fn dispatch_seats(
         .as_array()
         .ok_or_else(|| parameter("review route has no legs"))?;
     let dry = args.get("dry_run") == Some(&json!(true));
-    let reservations = seats
+    let admitted = seats
         .iter()
-        .map(|seat| {
-            if dry {
-                Ok(None)
-            } else {
-                crate::seat_admission::reserve_now(state, seat, &route["seat_admission"])
-            }
-        })
+        .map(|seat| admit_slot(state, args, route, seat, routed, dry))
         .collect::<Result<Vec<_>, _>>()?;
-    let records = std::thread::scope(|scope| {
-        let pending: Vec<_> = seats
-            .iter()
-            .zip(&reservations)
-            .map(|(seat, reservation)| {
-                let mut route = route.clone();
-                route["first_leg"] = seat.clone();
-                route["smart_review_candidates"] = Value::Null;
-                let mut legs = vec![seat];
-                legs.extend(routed.iter().filter(|candidate| {
-                    candidate["id"] != seat["id"]
-                        && (candidate["family"] == seat["family"]
-                            || (is_muse(seat)
-                                && LEG["before"].as_array().unwrap().contains(&candidate["id"])))
-                }));
-                route["legs"] = json!(legs);
+    let receipts = std::thread::scope(|scope| {
+        let pending: Vec<_> = admitted
+            .into_iter()
+            .map(|(route, reservation)| {
                 let mut seat_args = args.clone();
-                if let Some(slot) = reservation {
+                if let Some(slot) = &reservation {
                     seat_args.insert(
                         crate::seat_admission::TOKEN_FIELD.into(),
                         json!(slot.token()),
                     );
                 }
-                scope.spawn(move || runs.spawn(state, &seat_args, host, json!("review"), route))
+                let spawn = &spawn;
+                scope.spawn(move || {
+                    let _reservation = reservation;
+                    spawn(&seat_args, route)
+                })
             })
             .collect();
         pending
             .into_iter()
             .map(|seat| {
                 seat.join()
-                    .map_err(|_| parameter("review seat dispatch failed"))?
+                    .unwrap_or_else(|_| Err(parameter("review seat dispatch failed")))
             })
-            .collect::<Result<Vec<_>, _>>()
-    })?;
+            .collect::<Vec<_>>()
+    });
+    save_dispatched_group(state, receipts, dry)
+}
+
+/// Try the primary slot and the routed substitutes before running either seat.
+fn admit_slot(
+    state: &Path,
+    args: &Args,
+    route: &Value,
+    seat: &Value,
+    routed: &[Value],
+    dry: bool,
+) -> Result<(Value, Option<crate::seat_admission::Reservation>), ToolError> {
+    let substitutes = LEG["before"].as_array().expect("registered Muse fallbacks");
+    let mut candidates = vec![seat];
+    if args.get("no_fallthrough") != Some(&json!(true)) {
+        candidates.extend(routed.iter().filter(|candidate| {
+            candidate["id"] != seat["id"]
+                && (candidate["family"] == seat["family"]
+                    || (is_muse(seat) && substitutes.contains(&candidate["id"]))
+                    || (seat["id"] == "opencode-go-subq-savant"
+                        && candidate["id"] == "opencode-go-deepseek-v4-flash"))
+        }));
+    }
+    let mut refusal = None;
+    for (index, candidate) in candidates.iter().enumerate() {
+        let reservation = if dry {
+            Ok(None)
+        } else {
+            crate::seat_admission::reserve_now(state, candidate, &route["seat_admission"])
+        };
+        match reservation {
+            Ok(reservation) => {
+                let mut plan = route.clone();
+                plan["first_leg"] = (*candidate).clone();
+                plan["legs"] = json!(candidates[index..]);
+                plan["smart_review_candidates"] = Value::Null;
+                return Ok((plan, reservation));
+            }
+            Err(error) if crate::seat_admission::is_queue_refusal(&error) => {
+                refusal.get_or_insert(error);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(refusal.unwrap_or_else(|| parameter("review slot has no leg")))
+}
+
+/// Persist started runs even when a seat split into parts or its peer failed admission.
+fn save_dispatched_group(
+    state: &Path,
+    receipts: Vec<Result<Value, ToolError>>,
+    dry: bool,
+) -> Result<Value, ToolError> {
     let id = pg_worker_core::run::record::new_run_id();
     let group = format!("seats-{}", &id["run-".len()..]);
-    if records.iter().any(|record| !record["run_id"].is_string()) {
-        return Err(parameter(
-            "native Muse seats require individual review run receipts",
-        ));
+    let mut records = Vec::new();
+    let mut groups = Vec::new();
+    let mut failure = None;
+    let mut joined_review_required = false;
+    for receipt in receipts {
+        match receipt {
+            Ok(record) if record["run_id"].is_string() => records.push(record),
+            Ok(receipt) if receipt["seat_group"].is_string() && receipt["seats"].is_array() => {
+                let seats = receipt["seats"].as_array().unwrap();
+                if seats.is_empty()
+                    || seats.iter().any(|seat| !seat["run_id"].is_string())
+                    || receipt["incomplete"] == true
+                {
+                    failure.get_or_insert_with(|| parameter("review seat group is incomplete"));
+                }
+                joined_review_required |= receipt["manifest"].is_object();
+                records.extend(
+                    seats
+                        .iter()
+                        .filter(|seat| seat["run_id"].is_string())
+                        .cloned(),
+                );
+                groups.push(
+                    json!({"seat_group":receipt["seat_group"],"status":receipt["status"],
+                    "manifest_digest":receipt["manifest_digest"]}),
+                );
+            }
+            Ok(_) => {
+                failure.get_or_insert_with(|| parameter("review seat returned no run receipt"));
+            }
+            Err(error) => {
+                failure.get_or_insert(error);
+            }
+        }
     }
-    let status = if dry {
+    if records.is_empty() {
+        return Err(failure.unwrap_or_else(|| parameter("review pair returned no run receipts")));
+    }
+    let status = if failure.is_some() {
+        "failed"
+    } else if dry {
         "dry_run"
     } else if records.iter().all(|record| record["status"] == "completed") {
         "completed"
@@ -267,7 +353,15 @@ pub(crate) fn dispatch_seats(
     } else {
         "failed"
     };
-    let envelope = json!({"seat_group":group,"seats":records,"status":status});
+    let mut envelope = json!({"seat_group":group,"seats":records,"status":status});
+    if !groups.is_empty() {
+        envelope["groups"] = json!(groups);
+        envelope["joined_review_required"] = json!(joined_review_required);
+    }
+    if let Some(error) = failure {
+        envelope["incomplete"] = json!(true);
+        envelope["reason"] = json!(error.into_error_data().message);
+    }
     crate::review_split::save_seat_group(state, &envelope)?;
     Ok(envelope)
 }
