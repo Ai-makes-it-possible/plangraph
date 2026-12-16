@@ -8,6 +8,10 @@ pub use drive_policy::{reserve_drive_cursor, BUILD_POLICY, WORKTREE_POLICY};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+mod drive_drift;
+mod environment;
+pub use drive_drift::{Drift, WslDisk};
+
 /// What a drive is used for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -130,35 +134,6 @@ pub struct RustBuildOverride {
     pub debug_info: Option<String>,
 }
 
-/// Where a profile and its configured state disagree.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Drift {
-    Missing(String),
-    BelowMinFree {
-        path: String,
-        free_gb: u64,
-        min_gb: u64,
-    },
-}
-
-impl std::fmt::Display for Drift {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Missing(path) => write!(f, "drive missing: {path}"),
-            Self::BelowMinFree {
-                path,
-                free_gb,
-                min_gb,
-            } => {
-                write!(
-                    f,
-                    "drive below min_free_gb: {path}: free {free_gb} GB, need {min_gb} GB"
-                )
-            }
-        }
-    }
-}
-
 fn valid_host(id: &str) -> bool {
     let mut chars = id.chars();
     chars.next().is_some_and(|c| c.is_ascii_lowercase())
@@ -223,6 +198,14 @@ impl HostProfile {
         }
         if self.rust_build.min_jobs == Some(0) {
             return Err("host profile: rust_build.min_jobs must be at least 1".into());
+        }
+        if self
+            .rust_build
+            .debug_info
+            .as_ref()
+            .is_some_and(|mode| mode.chars().any(char::is_control))
+        {
+            return Err("host profile: rust_build.debug_info must be one line".into());
         }
         let (mut paths, mut orders) = (BTreeSet::new(), BTreeSet::new());
         let native = self

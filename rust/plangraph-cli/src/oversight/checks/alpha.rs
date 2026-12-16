@@ -6,7 +6,10 @@ use crate::oversight::{
     inbox::{entries, read_json},
 };
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
+
+#[path = "writer_balance.rs"]
+mod writer_balance;
 
 pub(in crate::oversight) const ID: &str = "alpha.intake";
 const FIFTEEN_MINUTES: i64 = 900;
@@ -29,10 +32,16 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     )
     .ok();
     let mut signals = Vec::new();
+    let mut starts = BTreeMap::<String, i64>::new();
     for path in entries(&state.join("runs"), true)? {
         let Some(record) = read_json::<Value>(&path.join("record.json"))? else {
             continue;
         };
+        if let (Some(host), Some(start)) = (record["host"].as_str(), record["started"].as_f64()) {
+            let start = start as i64;
+            let latest = starts.entry(host.to_owned()).or_default();
+            *latest = (*latest).max(start);
+        }
         let intake = &record["alpha"];
         if intake.is_null() {
             continue;
@@ -84,8 +93,17 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
             }
         }
     }
+    let idle = writer_balance::observe(
+        ctx.home,
+        repo,
+        &state.join("host-ready"),
+        &starts,
+        &ctx.prior["idle_hosts"],
+        ctx.now,
+    )?;
+    signals.extend(idle.values().filter_map(|row| idle_alarm(row, ctx.now)));
     Ok(Observation {
-        data: json!(signals.len()),
+        data: json!({"signals":signals.len(),"idle_hosts":idle}),
         signals,
         complete: true,
         blind: None,
@@ -113,7 +131,12 @@ pub(super) fn idle_alarm(row: &Value, now: i64) -> Option<Signal> {
     let age = now.saturating_sub(row["since"].as_i64()?);
     let freshness = now.saturating_sub(row["at"].as_i64()?);
     let free = row["free"].as_u64()?;
-    if age < FIFTEEN_MINUTES || !(0..=300).contains(&freshness) || row["ready"] != true || free == 0
+    let loaded = row["loaded_host"].as_str();
+    let (minimum_age, maximum_freshness) = loaded.map_or((FIFTEEN_MINUTES, 300), |_| (1800, 600));
+    if age < minimum_age
+        || !(0..=maximum_freshness).contains(&freshness)
+        || row["ready"] != true
+        || free == 0
     {
         return None;
     }
@@ -121,14 +144,12 @@ pub(super) fn idle_alarm(row: &Value, now: i64) -> Option<Signal> {
         || "writer-places".into(),
         |host| format!("writer-places:{host}"),
     );
-    let mut signal = Signal::new(
-        &subject,
-        Severity::Warn,
-        &format!(
-            "{free} writer places idle with ready work for {} min",
-            age / 60
-        ),
+    let minutes = age / 60;
+    let summary = loaded.map_or_else(
+        || format!("{free} writer places idle with ready work for {minutes} min"),
+        |host| format!("{free} writer places idle for {minutes} min while {host} is at capacity"),
     );
+    let mut signal = Signal::new(&subject, Severity::Warn, &summary);
     signal.evidence = row.clone();
     Some(signal)
 }

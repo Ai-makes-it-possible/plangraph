@@ -24,6 +24,7 @@ mod windows;
 pub use inventory::{outside_work_root, outside_work_roots};
 
 pub const WORKTREE_MOUNTS: &str = "PLANGRAPH_WORKTREE_MOUNTS";
+pub const WORKTREE_SELECTION: &str = "PLANGRAPH_WORKTREE_MOUNT_SELECTION";
 pub const MIN_FREE_BYTES: u64 = 5 << 30;
 
 pub fn select_with<'a>(

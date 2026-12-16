@@ -18,6 +18,7 @@ use std::{
 };
 
 pub const BUILD_MOUNTS: &str = "PLANGRAPH_BUILD_MOUNTS";
+pub const BUILD_SELECTION: &str = "PLANGRAPH_BUILD_MOUNT_SELECTION";
 pub const PIN_ENV: &str = "PLANGRAPH_ADMITTED_CARGO_TARGET";
 const FREE_PERCENT: &str = "PLANGRAPH_DISK_MIN_FREE_PERCENT";
 const PRIMARY: &str = "plangraph/cargo-target";
@@ -81,6 +82,7 @@ pub fn resolve(pin: Option<&Placement>) -> io::Result<Placement> {
         env::var_os(FREE_PERCENT).as_deref(),
         env::var_os(BUILD_POLICY).as_deref(),
         pin,
+        disks::ordered_rule(BUILD_SELECTION),
         || Ok(cargo_cache::shared_cache_roots()?.remove(0)),
         &crate::host_readiness::BuildMountProbe,
     )
@@ -277,6 +279,26 @@ fn resolve_with_policy(
     })
 }
 
+/// Check relocated legacy cache paths without imposing mounted-layout rules on normal directories.
+fn validate_legacy_links(primary: &Path, probe: &impl MountProbe) -> io::Result<()> {
+    let inspect = |path: &Path, directory| {
+        if directory && path.symlink_metadata().is_ok_and(|meta| meta.is_symlink()) {
+            crate::cargo_target_links::directory(path, &probe.mount_points()?, probe, true)
+                .map_err(|error| io::Error::other(format!("disk_low: {error}")))
+        } else {
+            Ok(path.to_owned())
+        }
+    };
+    inspect(primary, true)?;
+    let pool = inspect(&crate::cargo_pool::pool_root(primary)?, true)?;
+    crate::cargo_pool_trim::validate_mounted_slots(&pool, |path, directory| {
+        inspect(path, directory)
+            .map(drop)
+            .map_err(|error| error.to_string())
+    })
+    .map_err(io::Error::other)
+}
+
 pub(crate) fn configured_mounts(list: Option<&OsStr>) -> Option<Vec<PathBuf>> {
     let mut seen = HashSet::new();
     disks::configured_list(list).map(|mut paths| {
@@ -299,19 +321,19 @@ pub(crate) fn verify(
     points: &io::Result<Vec<PathBuf>>,
     probe: &impl MountProbe,
     writable: bool,
-) -> Result<(u64, u64), &'static str> {
+) -> Result<(u64, u64), String> {
     if !valid_path(mount) {
-        return Err("invalid mount path");
+        return Err("invalid mount path".into());
     }
     let canonical = mount.canonicalize().map_err(|_| UNAVAILABLE)?;
     if canonical.as_os_str() != mount.as_os_str() {
-        return Err("invalid mount path");
+        return Err("invalid mount path".into());
     }
     if !fs::symlink_metadata(mount)
         .map_err(|_| UNAVAILABLE)?
         .is_dir()
     {
-        return Err(UNAVAILABLE);
+        return Err(UNAVAILABLE.into());
     }
     let points = points.as_ref().map_err(|_| UNAVAILABLE)?;
     let (device, inode) = probe.identity(mount).map_err(|_| UNAVAILABLE)?;
@@ -323,23 +345,23 @@ pub(crate) fn verify(
         .any(|point| point.as_os_str() == mount.as_os_str())
         || parent_device == device
     {
-        return Err("work mount is not a separate filesystem");
+        return Err("work mount is not a separate filesystem".into());
     }
     if writable && !probe.writable(mount, true) {
-        return Err("work mount is not writable");
+        return Err("work mount is not writable".into());
     }
     validate_build_layout(&mount.join(PRIMARY), points, probe, device, writable)?;
     Ok((device, inode))
 }
 
-/// Inspect mounted Cargo paths and prospective slots without following their final components.
+/// Validate mounted Cargo directories, including the destination of relocated pool entries.
 fn validate_build_layout(
     primary: &Path,
     points: &[PathBuf],
     probe: &impl MountProbe,
     device: u64,
     writable: bool,
-) -> Result<(), &'static str> {
+) -> Result<(), String> {
     const UNSAFE: &str = "unsafe build cache layout";
     let parent = primary.parent().expect("mounted primary has parent");
     let pool = crate::cargo_pool::pool_root(primary).map_err(|_| UNSAFE)?;
@@ -348,9 +370,9 @@ fn validate_build_layout(
         .iter()
         .any(|p| p == parent || p.starts_with(primary) || p.starts_with(&pool) || p == &lock)
     {
-        return Err(UNSAFE);
+        return Err(UNSAFE.into());
     }
-    let check = |path: &Path, dir| match fs::symlink_metadata(path) {
+    let check = |path: &Path, dir: bool, device: u64| match fs::symlink_metadata(path) {
         Ok(meta)
             if (if dir { meta.is_dir() } else { meta.is_file() })
                 && probe.identity(path).map_err(|_| UNAVAILABLE)?.0 == device
@@ -359,12 +381,27 @@ fn validate_build_layout(
             Ok(())
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Ok(_) => Err(UNSAFE),
-        Err(_) => Err(UNAVAILABLE),
+        Ok(meta) if dir && meta.is_symlink() && path != parent => {
+            crate::cargo_target_links::directory(path, points, probe, writable)
+                .map(drop)
+                .map_err(|error| format!("{UNSAFE}: {error}"))
+        }
+        Ok(_) => Err(format!("{UNSAFE}: {}", path.display())),
+        Err(_) => Err(UNAVAILABLE.into()),
     };
-    for path in [parent, primary, &pool] {
-        check(path, true)?;
+    for path in [parent, primary] {
+        check(path, true, device)?;
     }
-    check(&lock, false)?;
-    crate::cargo_pool_trim::validate_mounted_slots(&pool, check)
+    check(&lock, false, device)?;
+    let real_pool = crate::cargo_target_links::directory(&pool, points, probe, writable)
+        .map_err(|error| format!("{UNSAFE}: {error}"))?;
+    let pool_device = if pool == real_pool {
+        check(&pool, true, device)?;
+        device
+    } else {
+        probe.identity(&real_pool).map_err(|_| UNAVAILABLE)?.0
+    };
+    crate::cargo_pool_trim::validate_mounted_slots(&real_pool, |path, dir| {
+        check(path, dir, pool_device)
+    })
 }

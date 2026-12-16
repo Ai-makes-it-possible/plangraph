@@ -73,17 +73,27 @@ impl Host {
         pin: &Placement,
     ) -> Result<&cargo_pool::SlotLease, String> {
         let checkout = self.cwd.canonicalize().map_err(|error| error.to_string())?;
-        let pool = cargo_pool::pool_root(&pin.primary).map_err(|error| error.to_string())?;
-        let target = cargo_run_target::run_target_path(&pin.primary, &self.run_id)
+        pin.revalidate().map_err(|error| error.to_string())?;
+        let original_pool =
+            cargo_pool::pool_root(&pin.primary).map_err(|error| error.to_string())?;
+        let pool = native_directory(&original_pool).map_err(|error| error.to_string())?;
+        let candidate = cargo_run_target::run_target_path(&pin.primary, &self.run_id)
+            .map_err(|error| error.to_string())?;
+        let target = native_directory(&pool.join(candidate.file_name().expect("run target name")))
             .map_err(|error| error.to_string())?;
         for path in [&target, &pool] {
-            cargo_cache::require_writer_target(&checkout, Some(path.as_os_str()), path)
-                .map_err(|error| error.to_string())?;
-            if path.is_symlink() {
-                return Err("native writer cargo target is a symlink".into());
+            let canonical =
+                cargo_cache::require_writer_target(&checkout, Some(path.as_os_str()), path)
+                    .map_err(|error| error.to_string())?;
+            if canonical != *path {
+                return Err("native writer Cargo directory has a symlink ancestor".into());
             }
         }
-        prepare_directory(&checkout, pin, &pin.primary).map_err(|error| {
+        let prepare_primary = || {
+            let primary = native_directory(&pin.primary)?;
+            prepare_directory(&checkout, pin, &primary)
+        };
+        prepare_primary().map_err(|error| {
             format!(
                 "cannot prepare primary Cargo target {}: {error}",
                 pin.primary.display()
@@ -114,8 +124,9 @@ impl Host {
                     .saturating_sub(super::native_writer::DISK_FLOOR_GB << 30)
             })
             .unwrap_or(0);
-        let lease = cargo_run_target::acquire_run_target(&pin.primary, &self.run_id, budget)
-            .map_err(|error| error.to_string())?;
+        let lease =
+            cargo_run_target::acquire_at(&pin.primary, &pool, &target, &self.run_id, budget)
+                .map_err(|error| error.to_string())?;
         eprintln!(
             "native writer {} took its Cargo target {}",
             self.run_id,
@@ -305,9 +316,26 @@ impl Host {
 /// Prepare a Cargo directory without following a replacement mount or overlapping the checkout.
 fn prepare_directory(checkout: &Path, pin: &Placement, path: &Path) -> std::io::Result<()> {
     let directory = cargo_cache::require_writer_target(checkout, Some(path.as_os_str()), path)?;
+    if directory != path {
+        return Err(std::io::Error::other(
+            "selected Cargo directory changed after admission",
+        ));
+    }
     #[cfg(target_os = "linux")]
     if let Some(mount) = cargo_cache::BuildMount::open(pin)? {
-        return mount.directory(path).map(drop);
+        if pin
+            .mount
+            .as_ref()
+            .is_some_and(|root| path.starts_with(root))
+        {
+            return mount.directory(path).map(drop);
+        }
+        if path.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+            return Ok(());
+        }
+        return Err(std::io::Error::other(
+            "relocated Cargo directory disappeared",
+        ));
     }
     #[cfg(not(target_os = "linux"))]
     pin.revalidate()?;

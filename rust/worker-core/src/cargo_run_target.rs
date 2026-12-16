@@ -83,30 +83,44 @@ pub fn run_targets(primary: &Path) -> Vec<PathBuf> {
 pub fn acquire_run_target(primary: &Path, run_id: &str, copy_budget: u64) -> io::Result<SlotLease> {
     let dir = run_target_path(primary, run_id)?;
     let root = dir.parent().expect("run target has a parent");
+    acquire_at(primary, root, &dir, run_id, copy_budget)
+}
+
+/// Take a writer's target using the admitted canonical pool and target paths.
+pub fn acquire_at(
+    primary: &Path,
+    root: &Path,
+    dir: &Path,
+    run_id: &str,
+    copy_budget: u64,
+) -> io::Result<SlotLease> {
     match fs::symlink_metadata(root) {
         Ok(meta) if !meta.is_dir() => return Err(io::Error::other("pool root is not a directory")),
         Ok(_) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => fs::create_dir_all(root)?,
         Err(e) => return Err(e),
     }
-    let lock = try_exclusive_lease(&dir)?.ok_or_else(|| {
+    let lock = try_exclusive_lease(dir)?.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::WouldBlock,
             "the run's cargo target is held by another process",
         )
     })?;
-    match fs::symlink_metadata(&dir) {
+    match fs::symlink_metadata(dir) {
         Ok(meta) if meta.is_dir() => {}
         Ok(_) => return Err(io::Error::other("run cargo target is not a directory")),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            if !seed(primary, &dir, copy_budget) {
-                fs::create_dir(&dir)?;
+            if dir.parent() != Some(root) {
+                return Err(io::Error::other("relocated run target disappeared"));
+            }
+            if !seed(primary, dir, copy_budget) {
+                fs::create_dir(dir)?;
             }
         }
         Err(e) => return Err(e),
     }
     fs::write(dir.join(STAMP), b"")?;
-    cargo_pool::run_lease(primary, &dir, run_id, lock)
+    cargo_pool::run_lease(primary, Some(root), dir, run_id, lock)
 }
 
 /// Mark a run's target as used now, so the sweep measures its idle time from this moment.
@@ -235,14 +249,19 @@ pub fn reclaim_run_target_for(
     repo: Option<&Path>,
     state: Option<&Path>,
 ) -> io::Result<bool> {
-    let root = cargo_pool::pool_root(&lease.primary)?;
+    let root = lease
+        .run_pool
+        .as_deref()
+        .ok_or_else(|| io::Error::other("lease is not for a private run target"))?;
     let path = &lease.path;
     let name = path.file_name().filter(|name| is_run_target_name(name));
     let Some(name) = name.and_then(|name| name.to_str()) else {
         return Err(io::Error::other("lease is not for a private run target"));
     };
-    if path.parent() != Some(&root) {
-        return Err(io::Error::other("lease is not for a private run target"));
+    if path.parent() != Some(root) {
+        return Err(io::Error::other(
+            "relocated target lies outside its pool cleanup boundary",
+        ));
     }
     let Some(_cargo_locks) = hold_cargo_locks(path) else {
         return Ok(false);
@@ -255,7 +274,7 @@ pub fn reclaim_run_target_for(
         return Err(crate::cleanup_policy::protected());
     }
     remove_guarded_if(
-        &root,
+        root,
         path,
         true,
         (
@@ -306,6 +325,7 @@ fn sweep_at(
             continue;
         };
         let Some(_lock) = try_exclusive_lease(&dir)? else {
+            report.skipped.push(format!("{} (busy)", dir.display()));
             continue;
         };
         let stamp = fs::metadata(dir.join(STAMP))
@@ -313,7 +333,11 @@ fn sweep_at(
             .and_then(|m| m.modified())
             .unwrap_or(now);
         let age = now.duration_since(stamp).unwrap_or_default();
-        if age < MISSING_GRACE {
+        let cancelled = age < TERMINAL_GRACE && crate::sweep_runs::cancelled_target(state, &name);
+        if age < MISSING_GRACE && !cancelled {
+            report
+                .skipped
+                .push(format!("{} (idle grace)", dir.display()));
             continue;
         }
         let policy = crate::cleanup_policy::Policy::load()?;
@@ -329,7 +353,21 @@ fn sweep_at(
         } else {
             MISSING_GRACE
         };
-        if owner.active || age < grace {
+        if owner.active {
+            report.skipped.push(format!("{} (live run)", dir.display()));
+            continue;
+        }
+        if age < grace && !cancelled {
+            report
+                .skipped
+                .push(format!("{} (idle grace)", dir.display()));
+            continue;
+        }
+        let cargo_locks = cancelled.then(|| hold_cargo_locks(&dir));
+        if matches!(cargo_locks, Some(None)) {
+            report
+                .skipped
+                .push(format!("{} (Cargo lock held)", dir.display()));
             continue;
         }
         let bytes = slot_size(&dir).unwrap_or(0);

@@ -98,6 +98,7 @@ fn run() -> io::Result<bool> {
         }
     };
     let build = cargo_build_target::resolve(None);
+    let worktree = pg_worker_core::work_disks::worktree_disk();
     let hook_allowlist = env::var_os("XDG_CONFIG_HOME")
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
@@ -112,9 +113,9 @@ fn run() -> io::Result<bool> {
             hook_allowlist.as_deref(),
         )
         .map_err(|_| "readiness configuration unavailable".into())
-    });
-    let mut report = match settings {
-        Ok(settings) => {
+    };
+    let mut report = match disk_errors.is_empty().then(settings) {
+        Some(Ok(settings)) => {
             let scratch = tempfile::tempdir_in(scratch_root)?;
             let mut runner = Native {
                 codex,
@@ -123,8 +124,12 @@ fn run() -> io::Result<bool> {
             };
             host_readiness::check(&settings, scratch.path(), &mut runner)
         }
-        Err(error) => Report {
+        Some(Err(error)) => Report {
             errors: vec![error],
+            ..Report::default()
+        },
+        None => Report {
+            errors: disk_errors,
             ..Report::default()
         },
     };

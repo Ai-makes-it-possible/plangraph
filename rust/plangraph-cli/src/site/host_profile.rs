@@ -46,10 +46,16 @@ pub fn run(home: &Path, cfg: &SiteConfig, args: &[String]) -> Result<i32, String
             for drift in &found {
                 println!("DRIFT {drift}");
             }
-            if found.is_empty() {
+            let rollout = crate::host_sync::host_profile::drift(home, &profile)
+                .unwrap_or_else(|error| vec![format!("worker environment readback: {error}")]);
+            for drift in &rollout {
+                println!("DRIFT {drift}");
+            }
+            let drift = !found.is_empty() || !rollout.is_empty();
+            if !drift {
                 println!("OK host={} no drift", profile.host);
             }
-            Ok(i32::from(!found.is_empty()))
+            Ok(i32::from(drift))
         }
         _ => Err(USAGE.into()),
     }

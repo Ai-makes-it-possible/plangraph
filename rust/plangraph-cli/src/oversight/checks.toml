@@ -62,7 +62,7 @@ clear_after = 1
 
 [[check]]
 id = "alpha.intake"
-signal = "writer head outside alpha or unused writer capacity"
+signal = "writer head outside alpha or a ready host idle for 30 minutes while another is at capacity"
 algorithm = "threshold"
 period = 120
 hosts = ["worker", "keeper"]

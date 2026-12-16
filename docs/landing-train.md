@@ -564,6 +564,10 @@ The same observation feeds the `pr.ready` oversight check.
 Use `--format count` to emit the number of accepted heads still awaiting landing.
 The count excludes receipts that the supplied seat policy no longer accepts.
 
+The `alpha.intake` check also uses fresh host readiness and configured writer
+caps. It reports a ready host with unused places after 30 minutes without a
+run while another host is at its writer cap.
+
 Provide `--accept-dir DIR` and optionally `--single-seat LEGS` to compare the
 historical receipt with the current train seat policy. The oversight runner
 takes the corresponding settings from `PG_LAND_ACCEPT_DIR` and

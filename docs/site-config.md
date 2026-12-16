@@ -78,6 +78,11 @@ allow = ["uv", "uvx", "gitleaks", "shellcheck", "protoc"]   # third-party tools 
 | `plangraph resume-digest --role ROLE [--card F] [--tree D]... [--since T] [--job D]` | `paths.keeper_snapshot`, `resume.*` | Keeper, Git and open oversight findings |
 | `plangraph doctor site [--limit N]` | `paths.checkout`, `site_check.*` | nothing: the gate that keeps site directories script-free |
 
+`host-profile drift` compares the profile with drive availability, the generated
+worker environment files and active services. A drive with `[drives.wsl]`
+must be mounted at its configured guest path. Drift names its scheduled
+logon task so the mount source can be checked.
+
 Each invocation owns a distinct remote worktree, bundle and temporary Git ref.
 Use `--run-key KEY` to label the worktree. Use `--full-output` to retain the complete command output, including
 fast-check diagnostics and receipt export.

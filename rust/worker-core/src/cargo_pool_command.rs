@@ -1,7 +1,7 @@
 //! Build resources shared by commands using a Cargo target pool.
-use super::try_pool_slots;
+use crate::cargo_build_target::native_directory;
 use crate::cargo_cache::try_exclusive_lease;
-use std::{io, path::Path, process::Command};
+use std::{fs, io, path::Path, process::Command};
 
 /// The effective CPU count of this process, including the host's affinity restrictions.
 pub fn host_cores() -> usize {
@@ -12,14 +12,26 @@ pub fn host_cores() -> usize {
 /// the primary. Take the sample at spawn time so newly acquired slots affect later commands.
 /// Builds running now on the pool of `primary`: its slots and run targets under an exclusive lease.
 pub fn busy_slots(primary: &Path) -> io::Result<usize> {
-    let mut busy = 0;
-    for slot in try_pool_slots(primary)? {
-        if try_exclusive_lease(&slot)?.is_none() {
-            busy += 1;
+    let mut busy = usize::from(try_exclusive_lease(&native_directory(primary)?)?.is_none());
+    let root = native_directory(&super::pool_root(primary)?)?;
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(busy),
+        Err(error) => return Err(error),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let slot = name
+            .to_str()
+            .is_some_and(|name| name.starts_with("slot-") && !name.contains('.'));
+        if !(slot || crate::cargo_run_target::is_run_target_name(&name)) {
+            continue;
         }
-    }
-    for run in crate::cargo_run_target::run_targets(primary) {
-        if try_exclusive_lease(&run)?.is_none() {
+        let kind = entry.file_type()?;
+        if (kind.is_dir() || kind.is_symlink())
+            && try_exclusive_lease(&native_directory(&entry.path())?)?.is_none()
+        {
             busy += 1;
         }
     }

@@ -9,8 +9,10 @@ canonical Linux mount point on a different device from its parent. Spaces in
 names are preserved. The launcher skips missing, read-only and unsafe mounts.
 It never creates the mount directory.
 
-Admission chooses the verified filesystem with the most free bytes. The first
-listed mount wins a tie. An eligible filesystem must have at least 5 GiB free
+Admission defaults to the verified filesystem with the most free bytes. The
+first listed mount wins a tie. A profile with `ordered` selects the first
+eligible mount, and `pinned` considers the first mount alone.
+An eligible filesystem must have at least 5 GiB free
 and meet `PLANGRAPH_DISK_MIN_FREE_PERCENT`, which defaults to 10 and accepts
 percentages from 1 through 99. A nonempty list with no eligible mounts refuses
 with `disk_low` and lists the bytes or rejection reason for each configured
@@ -34,10 +36,10 @@ reclaimed or removed during decommissioning.
 
 ### Per-worker rollout
 
-Install matching worker tools before setting the mount list. Add the assignment
-to the per-worker `plangraph.env` read by receiving readiness, the feeder and
-disk hygiene. Give the long-lived worker the same setting through its existing
-environment file or user-unit drop-in. In that effective environment, run
+Install matching worker tools before applying a host profile. Host-sync renders
+the per-worker mount lists in `plangraph.env` and the environment file referenced
+by the worker, feeder and disk hygiene drop-ins. It checks the profile-owned
+values of the running services. In that effective environment, run
 `pg-spawnd host build-target` before exporting its `primary` as `CARGO_TARGET_DIR`
 for `host-sync --install-release`.
 
