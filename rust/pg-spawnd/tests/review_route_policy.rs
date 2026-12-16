@@ -114,7 +114,8 @@ import asyncio, json
 from pathlib import Path
 from types import SimpleNamespace
 from plangraph.routing_support.leg_state import LegStateStore
-from plangraph.spawner import leg_probe
+from plangraph.spawner import leg_probe, probe_cleanup
+from plangraph.spawner.host_ready_source import CARGO_BUILD
 
 clock = 100.0
 def inventory(_):
@@ -123,17 +124,22 @@ def inventory(_):
     return {}
 
 leg_probe._run_logs = inventory
-leg_probe.time = SimpleNamespace(monotonic=lambda: clock)
+leg_probe.time = probe_cleanup.time = SimpleNamespace(monotonic=lambda: clock, time=lambda: 1000.0)
 leg_probe.resolve_harness_client = lambda _: ('/fixture/agy', 'fixture')
 leg_probe.caller_heads = lambda: {}
+CARGO_BUILD.set({'primary': str(Path.cwd() / 'target')})
+dispatched = []
 runner = SimpleNamespace()
-async def spawn(**_):
-    raise AssertionError('probe sent a request after inventory exhausted the deadline')
+async def spawn(**kwargs):
+    # Mirror the runner's final deadline fence before starting a process.
+    probe_cleanup.gate_dispatch(enter=True)
+    dispatched.append(kwargs['model_or_combo'])
+    return SimpleNamespace(status='completed', exit_code=0, stdout='OK')
 runner.spawn = spawn
 store = LegStateStore(Path('legs.sqlite'))
 leg = SimpleNamespace(harness='agy', model='fixture-model')
 result = asyncio.run(leg_probe.probe(runner, leg, timeout_s=17, store=store, role='review'))
-print(json.dumps({'result': result, 'state': store.leg_status('agy/fixture-model')}))
+print(json.dumps({'result': result, 'state': store.leg_status('agy/fixture-model'), 'dispatched': dispatched}))
 "#,
         ])
         .output()
@@ -148,6 +154,15 @@ print(json.dumps({'result': result, 'state': store.leg_status('agy/fixture-model
     assert_eq!(view["result"]["seconds"], 18.0);
     assert_eq!(view["result"]["infra"], true);
     assert_eq!(view["state"]["state"], "ok");
+    assert_eq!(view["dispatched"], json!([]));
+}
+
+#[test]
+fn python_cards_and_rust_run_records_hold_the_same_number_of_keys() {
+    let python_limit = planner(
+        "import json; from plangraph.card_paths import MAX_BATCH_KEYS; print(json.dumps(MAX_BATCH_KEYS))",
+    );
+    assert_eq!(python_limit, pg_worker_core::run::record::MAX_ITEM_KEYS);
 }
 
 #[test]

@@ -8,3 +8,6 @@ The model-less `--role check` (SPAWNER-CHECK-ROLE-WITH-ENV-PREFLIGHT); linked fr
 A check placed on another host is refreshed from that host like a native Codex run or a review (`remote_ps.refreshed_remotely`), so `spawner wait`/`result` on the placing host return the target's terminal record. On Windows the CLI lookup also tries each `PATHEXT` suffix, so `git` finds `git.exe`.
 
 The model-less check integration tests start with an isolated PATH and exercise Cargo discovery, shared target propagation, and refusal before commands on a failed preflight.
+
+The check-role integration fixture keeps its PATH and shared Cargo target
+inside its disposable checkout.

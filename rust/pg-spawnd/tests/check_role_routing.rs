@@ -4,7 +4,7 @@
 mod test_python;
 
 use pg_worker_core::{executable_test_support::write_ready_script, git_test_support};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{fs, path::Path};
 
 fn check(root: &Path, preflight: &str) -> (Value, PathMarker) {
