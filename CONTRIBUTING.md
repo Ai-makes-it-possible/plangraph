@@ -835,6 +835,10 @@ is filed as a LESSON-TO-GATE failure.
 
 ## Fast local CI (D-6054)
 
+Push preflight reports the revision used for its credential scrub and includes
+the command and exception detail when a check family fails to start or prepare.
+The [CI gate guide](docs/ci-gate.md) describes which upstream revision a main refresh uses.
+
 Run `cargo run --manifest-path rust/Cargo.toml -p plangraph-cli -- fast-checks`
 from a checkout. Use `--base <revision>` to override `origin/main`, or
 `--plan --files <paths...>` to inspect fixture selection without executing checks.
