@@ -95,7 +95,7 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
         Some("agy") => agy_sonnet.clone(),
         Some("claude") => claude_sonnet.clone(),
         None if retry => {
-            json!({"id":"agy-gemini-4-neon-high", "model":"gemini-4-neon-high", "harness":"agy", "family":"gemini"})
+            json!({"id":"agy-gemini-4-argon-low", "model":"gemini-4-argon-low", "harness":"agy", "family":"gemini"})
         }
         None => hydrogen.clone(),
         Some(harness) => panic!("unexpected Sonnet harness {harness}"),

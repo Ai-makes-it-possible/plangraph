@@ -89,9 +89,6 @@ the remaining review budget. Invalid, empty or oversized diffs still refuse.
 Gemini Flash models are retired by operator order (2026-11-14); requests fail
 with `gemini_flash_retired` and name `agy-gemini-4-hydrogen` as replacement.
 D-5903 enables Hydrogen high for implement and medium for read-only tools review (agy plan mode); both remain unwitnessed.
-The native `agy-cli` review selector accepts candidates for Hydrogen high,
-Neon medium, and Neon high (D-7215). It filters retired Argon and unused Carbon
-IDs from the plan before seat admission.
 After changing server source or configured environment forwarding, reconnect the
 MCP client before treating a live review as validation of the update. A fresh
 stdio test server and a previously connected client can be running different
