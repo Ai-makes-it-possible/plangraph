@@ -5,6 +5,11 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 pub(crate) struct Adapter<'a>(pub &'a Path);
+
+#[cfg(target_os = "linux")]
+#[path = "adapter_scope.rs"]
+mod scope;
+
 fn drain(mut reader: impl Read, cap: usize) -> Vec<u8> {
     let mut kept = Vec::new();
     let mut buf = [0; 8192];
@@ -45,6 +50,13 @@ impl Adapter<'_> {
             cmd
         };
         cmd.arg("--state").arg(self.0).args(args);
+        #[cfg(target_os = "linux")]
+        if args.first().is_some_and(|verb| verb == "spawn") {
+            let cgroups = std::fs::read_to_string("/proc/self/cgroup").map_err(|error| {
+                ToolError::Internal(format!("cannot determine spawn adapter cgroup: {error}"))
+            })?;
+            cmd = scope::scope_spawn(cmd, &cgroups);
+        }
         run_command_input(cmd, timeout, input)
     }
 }
@@ -150,6 +162,7 @@ mod tests {
 
     // PG_SPAWND_ADAPTER is process-global: the tests that set it run one at a time.
     static ADAPTER_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn timeout_kills_group_and_bounds_capture() {
         let _env = ADAPTER_ENV.lock().unwrap_or_else(|e| e.into_inner());

@@ -114,8 +114,7 @@ def _expire_queue(record, now):
         return record
     if record.get('supervisor_stderr_path'):
         # A live or unobservable supervisor owns the queue; expiry needs proof of death.
-        from .exit_outcome import orphaned
-        if orphaned(dict(record, status='running'), now) is None:
+        if os.name == 'nt' or not json.loads(__import__('plangraph.spawner.remote_ps', fromlist=['lifecycle_command']).lifecycle_command(Path(record['supervisor_stderr_path']).parent, 'reconcile-supervisors', '--probe', input=json.dumps(record), text=True, capture_output=True).stdout):
             return record
     return dict(record, status='failed', reason='queue_timeout', error='queue_timeout',
                 ended=now, exit_code=1)
@@ -152,6 +151,7 @@ def _read_runs(state, *, dry_run=False, sweep=False):
     from .item_key import valid_item
     from .notify import inbox_lock
     from .private_io import atomic_write_private, read_text_retry
+    if not dry_run and os.name == 'posix' and (Path(state) / 'runs').is_dir(): __import__('plangraph.spawner.remote_ps', fromlist=['lifecycle_command']).lifecycle_command(state, 'reconcile-supervisors')
     runs, bad = [], []
     for path in sorted((Path(state) / 'runs').glob('run-*/record.json')):
         try:

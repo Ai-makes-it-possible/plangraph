@@ -523,36 +523,6 @@ def terminal_reason(record, job=None):
                             or f"harness exit {record['exit_code']}")
 
 
-def orphaned(record, now):
-    """Q21/M14: a 'running' record whose supervisor process is gone and that recorded no exit ends
-    'failed', reason 'orphaned'; one that recorded its child's exit keeps that real exit and output."""
-    import os
-    path = record.get('supervisor_stderr_path')
-    # os.kill(pid, 0) is TerminateProcess on Windows: never probe there.
-    if record.get('status') != 'running' or record.get('ended') is not None or not path or os.name == 'nt':
-        return None
-    pid = None
-    try:
-        with open(str(path) + '.pid') as stream:
-            pid = int(stream.read())
-        from .proc_kill import _stat
-        current = _stat(pid) if record.get('supervisor_pid_start') is not None else None
-        if current is not None and current[4] != record['supervisor_pid_start']:
-            raise ProcessLookupError   # pid belongs to a replacement, not this supervisor
-        os.kill(pid, 0)
-        return None
-    except PermissionError:
-        return None   # alive, owned by another user
-    except (OSError, ValueError):
-        pass
-    if not os.path.exists(str(path) + '.pid'):
-        return None   # no pid evidence: not proof the supervisor died
-    if record.get('exit_code') is not None:
-        # The child's exit was recorded before the supervisor went away: keep its real outcome.
-        return dict(record, status='completed' if record['exit_code'] == 0 else 'failed', ended=now)
-    return dict(record, status='failed', exit_code=1, ended=now, reason='orphaned',
-                error=f'orphaned: supervisor pid {pid} is gone')
-
 
 def queue_stale_reason(record, *, ownerless=True):
     """Why a 'queued' record has no live owner, else None.

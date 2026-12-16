@@ -1,0 +1,1 @@
+- Reconcile abandoned supervisor records on the owning host before reporting live runs or admitting new work, preserve recorded child exits, and isolate detached seat supervisors from serve restarts.

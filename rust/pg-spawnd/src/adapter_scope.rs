@@ -1,0 +1,152 @@
+//! Linux scope for adapters that start detached seat supervisors.
+
+use std::process::Command;
+
+/// Move the spawning adapter before it can fork a supervisor inside the daemon's service cgroup.
+#[cfg(target_os = "linux")]
+pub(super) fn scope_spawn(command: Command, cgroups: &str) -> Command {
+    let in_serve = cgroups.lines().any(|line| {
+        line.splitn(3, ':').nth(2).is_some_and(|path| {
+            path.split('/')
+                .any(|component| component == "pg-spawnd-serve.service")
+        })
+    });
+    if !in_serve {
+        return command;
+    }
+    // A failed scope launch must fail the spawn. Detached sessions alone inherit the service cgroup.
+    let mut scoped = Command::new("systemd-run");
+    scoped
+        .args(["--user", "--scope", "--quiet", "--collect", "--"])
+        .arg(command.get_program())
+        .args(command.get_args());
+    scoped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        path::Path,
+        time::{Duration, Instant},
+    };
+
+    /// Render a cgroup v2 entry, whose controllers field is empty.
+    fn unified_cgroup(path: &str) -> String {
+        ["0", "", path].join(":")
+    }
+
+    /// Seats start in a sibling scope even when the adapter itself runs detached.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn spawn_adapter_leaves_the_serve_unit_cgroup() {
+        let command = || {
+            let mut command = Command::new("seat-adapter");
+            command.args(["spawn", "--", "prompt with spaces"]);
+            command
+        };
+        let wrapped = scope_spawn(
+            command(),
+            &unified_cgroup("/user.slice/app.slice/pg-spawnd-serve.service"),
+        );
+        assert_eq!(wrapped.get_program(), "systemd-run");
+        assert_eq!(
+            wrapped.get_args().collect::<Vec<_>>(),
+            [
+                "--user",
+                "--scope",
+                "--quiet",
+                "--collect",
+                "--",
+                "seat-adapter",
+                "spawn",
+                "--",
+                "prompt with spaces",
+            ]
+        );
+        let standalone = scope_spawn(command(), &unified_cgroup("/user.slice/session.scope"));
+        assert_eq!(standalone.get_program(), "seat-adapter");
+    }
+
+    /// Run explicitly on a host with a systemd user manager and delegated scopes.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a systemd user manager"]
+    fn seat_supervisor_survives_service_restart() {
+        const READY: &str = "PG_TEST_SCOPE_RESTART_PID_FILE";
+        const TEST: &str = "adapter::scope::tests::seat_supervisor_survives_service_restart";
+        if let Some(path) = std::env::var_os(READY) {
+            let path = Path::new(&path);
+            if path.exists() {
+                // The restarted fixture service does not launch another seat.
+                std::thread::park_timeout(Duration::from_secs(30));
+                return;
+            }
+            let mut seat = Command::new("sleep");
+            seat.arg("60");
+            let mut child = scope_spawn(seat, &unified_cgroup("/pg-spawnd-serve.service"))
+                .spawn()
+                .unwrap();
+            std::fs::write(path, child.id().to_string()).unwrap();
+            let _ = child.wait();
+            return;
+        }
+
+        struct Unit(String);
+        impl Drop for Unit {
+            fn drop(&mut self) {
+                let _ = Command::new("systemctl")
+                    .args(["--user", "stop", &self.0])
+                    .output();
+            }
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let ready = temp.path().join("scope.pid");
+        let unit = Unit(format!("pg-scope-test-{}.service", std::process::id()));
+        let output = Command::new("systemd-run")
+            .args(["--user", "--quiet", "--property=KillMode=control-group"])
+            .arg(format!("--unit={}", unit.0))
+            .arg(format!("--setenv={READY}={}", ready.display()))
+            .arg(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", TEST])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let (pid, scope) = loop {
+            if let Some((pid, scope)) = (|| {
+                let pid: u32 = std::fs::read_to_string(&ready).ok()?.parse().ok()?;
+                let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+                let scope = cgroup.lines().find_map(|line| {
+                    let unit = line.rsplit('/').next()?;
+                    unit.ends_with(".scope").then(|| Unit(unit.into()))
+                })?;
+                Some((pid, scope))
+            })() {
+                break (pid, scope);
+            }
+            assert!(
+                Instant::now() < deadline,
+                "seat did not enter its own scope"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let proc = Path::new("/proc");
+        let start = pg_worker_core::run::group_unix::proc_start_time(proc, pid).unwrap();
+        assert!(Command::new("systemctl")
+            .args(["--user", "restart", &unit.0])
+            .status()
+            .unwrap()
+            .success());
+        assert_eq!(
+            pg_worker_core::run::group_unix::proc_start_time(proc, pid),
+            Some(start)
+        );
+        drop(scope);
+    }
+}

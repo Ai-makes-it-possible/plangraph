@@ -252,6 +252,7 @@ class SpawnService(SeatSpawnMixin):
         next_refresh = 0
         while True:
             record = self.result(run_id)
+            if os.name != 'nt' and record.get('status') == 'running' and (record.get('supervisor_pid') or record.get('supervisor_stderr_path')) and not record.get('overflow_remote') and time.monotonic() >= next_refresh and (next_refresh := time.monotonic() + 1): record = json.loads((await asyncio.to_thread(__import__('plangraph.spawner.remote_ps', fromlist=['lifecycle_command']).lifecycle_command, self.state, 'reconcile-supervisors', run_id, capture_output=True)).stdout) or record
             if record.get('status') == 'completed' and record.get('child_run_id'):
                 run_id = record['child_run_id']
                 next_refresh = 0
@@ -265,11 +266,6 @@ class SpawnService(SeatSpawnMixin):
                 next_refresh = time.monotonic() + 1
             if record.get('ended') is not None and record['status'] != 'running':
                 return record
-            from .exit_outcome import orphaned
-            gone = orphaned(record, time.time())
-            if gone is not None:
-                self._save(gone)
-                return gone
             if deadline is not None and time.monotonic() >= deadline:
                 raise TimeoutError('run wait timed out: ' + run_id)
             await asyncio.sleep(.02)
