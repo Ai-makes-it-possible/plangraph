@@ -122,6 +122,7 @@ rust/plangraph-cli/tests/deploy_guard_core/** -> docs/landing-train.md
 rust/pg-policy/src/main.rs -> docs/ci-gate.md
 rust/pg-policy/src/known_plan_item_keys.rs -> docs/ci-gate.md
 rust/pg-policy/tests/known_plan_item_keys.rs -> docs/ci-gate.md
+rust/pg-policy/tests/repository_configuration.rs -> skills/batch-writer/references/procedures.md
 rust/pg-policy/src/lib.rs -> docs/ci-gate.md
 rust/pg-policy/src/line_policy.rs -> docs/ci-gate.md
 rust/pg-policy/src/line_policy/port_invocation.rs -> docs/ci-gate.md
@@ -423,4 +424,5 @@ rust/worker-core/src/host_profile/drive_drift.rs -> docs/host-tools.md
 rust/pg-spawnd/src/native_writer_cargo_tests.rs -> docs/host-tools.md
 rust/plangraph-cli/tests/host_sync_env/profile.rs -> docs/host-tools.md
 rust/plangraph-cli/src/port_commands.rs -> docs/ci-gate.md
+rust/plangraph-cli/src/port_commands.rs -> docs/stall-watchdog.md
 rust/worker-core/tests/work_disks/** -> docs/host-tools.md

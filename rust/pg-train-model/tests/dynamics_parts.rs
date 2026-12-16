@@ -58,6 +58,7 @@ fn dropping_the_root_of_a_three_part_stack_frees_every_part_above_it_from_the_re
     assert!(m.pending_groups().is_empty());
 }
 
+/// Reverting a landed ancestor removes all its descendants from queued retries.
 #[test]
 fn a_revert_frees_held_descendants_at_every_depth() {
     let specs = vec![
@@ -70,14 +71,40 @@ fn a_revert_frees_held_descendants_at_every_depth() {
     register_all(&mut m, 0..4);
     ok(&mut m, Event::Select);
     start(&mut m, 0);
-    red(&mut m, 0, 3);
+    ci(&mut m, 0, false);
+    assert_eq!(m.pending_groups(), [vec![0, 1], vec![2, 3]]);
     ok(&mut m, Event::StartRetry);
     ci(&mut m, 1, true);
     ok(&mut m, Event::Settle { train: 1 });
-    assert_eq!(m.landed(), 3);
+    assert_eq!(m.landed(), 2);
+    assert_eq!((m.status(2), m.status(3)), (Status::Held, Status::Held));
     ok(&mut m, Event::Revert { part: 0 });
     assert_eq!(m.landed(), 0);
+    assert_eq!((m.status(2), m.status(3)), (Status::Ready, Status::Ready));
     assert!(m.pending_groups().is_empty());
+}
+
+/// A legacy outcome can verify only the parts still landed from that train.
+#[test]
+fn a_relanded_part_requires_its_new_trains_outcome() {
+    let mut m = Model::new(Policy::every_ready_rides(Order::Oldest), disjoint(2));
+    register_all(&mut m, 0..2);
+    ok(&mut m, Event::Select);
+    start(&mut m, 0);
+    ci(&mut m, 0, true);
+    ok(&mut m, Event::SettleLegacy { train: 0 });
+    ok(&mut m, Event::Revert { part: 1 });
+    ok(&mut m, Event::Readmit { part: 1 });
+    ok(&mut m, Event::Select);
+    start(&mut m, 1);
+    ci(&mut m, 1, true);
+    ok(&mut m, Event::SettleLegacy { train: 1 });
+
+    assert_eq!(
+        denied(&mut m, Event::VerifyOutcome { train: 0 }),
+        Denied::Phase
+    );
+    ok(&mut m, Event::VerifyOutcome { train: 1 });
 }
 
 #[test]

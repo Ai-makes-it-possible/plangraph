@@ -47,9 +47,11 @@ impl Model {
         }
         let parts = t.parts.clone();
         self.release(&parts, Status::Landed);
-        parts
-            .iter()
-            .for_each(|&p| self.parts[p as usize].verified = verified);
+        for &part in &parts {
+            let part = &mut self.parts[part as usize];
+            part.landed_by = Some(train);
+            part.verified = verified;
+        }
         let paths = self.paths_of(&parts);
         self.moves.push(paths);
         self.main += 1;
@@ -130,6 +132,7 @@ impl Model {
         self.discard_specs(Some(train));
     }
 
+    /// Apply an event or refuse it without changing the model.
     pub fn apply(&mut self, event: Event) -> Result<Outcome, Denied> {
         match event {
             Event::Register { part } => self.register(part),
@@ -266,7 +269,7 @@ impl Model {
                 let parts = t.parts.clone();
                 if parts
                     .iter()
-                    .any(|&p| self.parts[p as usize].status != Status::Landed)
+                    .any(|&p| self.parts[p as usize].landed_by != Some(train))
                 {
                     return Err(Denied::Phase);
                 }

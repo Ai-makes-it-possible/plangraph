@@ -1,7 +1,7 @@
 #[path = "cargo_manifest.rs"]
 mod cargo_manifest;
 
-pub(super) use cargo_manifest::manifest_dir;
+use cargo_manifest::manifest_dir;
 use std::{env, path::Path, process::Command};
 
 /// Pick the checkout's venv or a system Python and replace inherited Python settings.

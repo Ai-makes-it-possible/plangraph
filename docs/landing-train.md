@@ -55,7 +55,7 @@ Pass `build --accept-dir DIR` the launcher's review answers. The build requires 
 one answer across the directory, including answers on older heads. Unreadable answers refuse the
 check. Single seats use the [train part rules](SPAWNER.md#train-part-single-seat-rules) in the
 review route policy. Set `PLANGRAPH_ROUTE_POLICY` to load a replacement policy at runtime.
-A missing file or entry triggers a logged fallback to the legacy Hydrogen leg. Use
+The gate refuses a missing file or a policy without `_train_part_single_seat`. Use
 `--single-seat LEGS` with an approved list of exact leg IDs to override the policy.
 The two required OpenCode legs can qualify together on distinct runs at the
 same head. The manifest's `review_rules` maps each merged part's PR number to its
@@ -309,6 +309,8 @@ The commands read the project's
 [imported commit map](KEEPER.md#audit-a-git-history-rewrite) to match recorded
 GO heads. Finish and keeper-schema also resolve the local Git range.
 Finish queries hosted CI using the head reported by the forge.
+Keep production history intact until the Keeper server's evidence and closure verifiers
+also resolve the project map. See [Keeper rewrite readiness](keeper-postgres.md#rehearse-a-history-rewrite).
 
 Without `--apply` it does every read and the `go-row check` and prints the row and what it would
 write. The keeper commands come from `--keeper-router` / `--keeper-l1` or `PG_LAND_KEEPER_ROUTER` /

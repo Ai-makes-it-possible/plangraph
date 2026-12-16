@@ -1,5 +1,5 @@
 {
-  "enabledMcpjsonServers": ["omnigraph", "plangraph-spawner"],
+  "enabledMcpjsonServers": ["omnigraph"],
   "hooks": {
     "PreToolUse": [
       {

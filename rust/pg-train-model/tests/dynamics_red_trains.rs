@@ -113,6 +113,7 @@ fn an_ordinary_part_waits_behind_a_red_train_for_at_most_two_n_minus_two_retry_r
     assert_eq!(m.train_parts(runs + 1), [4]);
 }
 
+/// A running train rejects an out-of-train culprit and retries after a valid red result.
 #[test]
 fn a_red_train_drops_the_failing_part_and_lands_the_rest() {
     // Part 1 fails; its child 2 drops with it; 0 and 3 land after one retry run, in a train of their own.
@@ -159,12 +160,13 @@ fn a_red_train_drops_the_failing_part_and_lands_the_rest() {
         ),
         Denied::Phase
     );
+    start(&mut m, 2);
     assert_eq!(
         denied(
             &mut m,
             Event::CiRed {
                 train: 2,
-                run: 0,
+                run: 1,
                 culprit: 0
             }
         ),

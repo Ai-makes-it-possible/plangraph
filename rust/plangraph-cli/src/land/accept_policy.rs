@@ -1,5 +1,4 @@
 //! The landing gate's single-seat entries in the shared review route policy.
-use super::accept::DEFAULT_SINGLE_SEAT;
 use chrono::{DateTime, Utc};
 use pg_worker_core::run::record::RunRecord;
 use serde::{Deserialize, Serialize};
@@ -55,51 +54,30 @@ impl SingleSeats {
     pub(super) fn configured() -> Result<Self, String> {
         let state = crate::review::resolve_state_dir(None);
         let now = Utc::now();
-        let (seats, fallback) =
-            match std::env::var_os("PLANGRAPH_ROUTE_POLICY").filter(|path| !path.is_empty()) {
-                Some(path) => Self::load(Path::new(&path), state, now)?,
-                None => Self::parse(SHIPPED_POLICY.as_bytes(), state, now)?,
-            };
-        if let Some(message) = fallback {
-            eprintln!("{message}");
+        match std::env::var_os("PLANGRAPH_ROUTE_POLICY").filter(|path| !path.is_empty()) {
+            Some(path) => Self::load(Path::new(&path), state, now),
+            None => Self::parse(SHIPPED_POLICY.as_bytes(), state, now),
         }
-        Ok(seats)
     }
 
     /// Evaluate expiry when loading one gate snapshot. A malformed policy refuses the gate.
-    fn load(
-        path: &Path,
-        state: Option<PathBuf>,
-        now: DateTime<Utc>,
-    ) -> Result<(Self, Option<&'static str>), String> {
-        match std::fs::read(path) {
-            Ok(bytes) => Self::parse(&bytes, state, now),
-            Err(error) => Err(format!("accept: review policy {}: {error}", path.display())),
-        }
-    }
-
-    /// Preserve the legacy exact Hydrogen leg when the policy has no single-seat entry.
-    fn fallback() -> (Self, Option<&'static str>) {
-        (
-            Self::exact(DEFAULT_SINGLE_SEAT, "fallback"),
-            Some("accept: missing train_part_single_seat policy; using legacy Hydrogen rule"),
-        )
+    fn load(path: &Path, state: Option<PathBuf>, now: DateTime<Utc>) -> Result<Self, String> {
+        std::fs::read(path)
+            .map_err(|error| error.to_string())
+            .and_then(|bytes| Self::parse(&bytes, state, now))
+            .map_err(|error| format!("accept: review policy {}: {error}", path.display()))
     }
 
     /// Validate the configured entries and keep the ones active at the gate's snapshot time.
-    fn parse(
-        bytes: &[u8],
-        state: Option<PathBuf>,
-        now: DateTime<Utc>,
-    ) -> Result<(Self, Option<&'static str>), String> {
+    fn parse(bytes: &[u8], state: Option<PathBuf>, now: DateTime<Utc>) -> Result<Self, String> {
         let value: Value = serde_json::from_slice(bytes)
             .map_err(|error| format!("accept: malformed review policy: {error}"))?;
         let policy = value
             .as_object()
             .ok_or("accept: review policy must be an object")?;
-        let Some(entries) = policy.get("_train_part_single_seat") else {
-            return Ok(Self::fallback());
-        };
+        let entries = policy
+            .get("_train_part_single_seat")
+            .ok_or("missing _train_part_single_seat policy")?;
         let mut rules: BTreeMap<String, Rule> = serde_json::from_value(entries.clone())
             .map_err(|e| format!("accept: train_part_single_seat: {e}"))?;
         for (id, rule) in &rules {
@@ -123,16 +101,12 @@ impl SingleSeats {
             }
         }
         rules.retain(|_, rule| rule.expires_at.is_none_or(|end| now < end));
-        Ok((Self { rules, state }, None))
+        Ok(Self { rules, state })
     }
 
     /// Key a queued review retry by the effective landing rule.
     pub(super) fn key(&self) -> String {
-        if self
-            .rules
-            .keys()
-            .all(|key| key.starts_with("override:") || key.starts_with("fallback:"))
-        {
+        if self.rules.keys().all(|key| key.starts_with("override:")) {
             let legs: Vec<_> = self
                 .rules
                 .values()
@@ -250,13 +224,24 @@ mod tests {
                 json!({"_train_part_single_seat":{"rule-v1":{"leg":leg}}}).to_string(),
             )
             .unwrap();
-            let (seats, fallback) = SingleSeats::load(&policy, None, now).unwrap();
-            assert!(fallback.is_none());
+            let seats = SingleSeats::load(&policy, None, now).unwrap();
             assert_eq!(
                 seats.admitting("fixture-review", "run-1", "head"),
                 (leg == "fixture-review").then_some("rule-v1")
             );
         }
+    }
+
+    /// An explicit policy without the train rule must refuse single-seat admission.
+    #[test]
+    fn a_replacement_policy_must_define_the_train_seat_rules() {
+        let directory = tempfile::tempdir().unwrap();
+        let policy = directory.path().join("route.json");
+        let now = "2026-12-14T00:00:00Z".parse().unwrap();
+        std::fs::write(&policy, "{}").unwrap();
+        let error = SingleSeats::load(&policy, None, now).unwrap_err();
+        assert!(error.contains("_train_part_single_seat"), "{error}");
+        assert!(error.contains("route.json"), "{error}");
     }
 
     /// Check that conditional admission binds the decision, effort, head, and expiry.
@@ -284,7 +269,6 @@ mod tests {
                 time.parse().unwrap(),
             )
             .unwrap()
-            .0
         };
         let before = gate("2026-12-14T23:59:59Z");
         assert_eq!(before.admitting(leg, run, &head), None);

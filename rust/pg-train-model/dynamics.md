@@ -30,7 +30,8 @@ Each has a verifier rule that accepts it only when its facts hold; `VerifyComple
 refuses a ready part with neither a place nor a reason, and CI and settlement need its result for the
 train as it stands (any later change to members, reasons or tree unverifies it). `Join` applies the
 selection rule, so a part deferred for overlap joins only once it is due, and a held child starts only on
-a parent whose outcome is verified. A legacy settled train (no included list) verifies nothing: its child
+a parent whose outcome is verified. A legacy outcome is valid only while all its parts are still landed
+from that train. A legacy settled train (no included list) verifies nothing on settlement: its child
 waits for `VerifyOutcome`. After two red rounds the builder stops fixing in place; a landing whose tree is
 not the tested tree is refused; a speculative candidate is discarded by any change to its predecessor or to
 main. It lands only when main is at the predecessor's verified merge and that merge has the tested

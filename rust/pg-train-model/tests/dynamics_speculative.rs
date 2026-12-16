@@ -104,16 +104,25 @@ fn a_pull_request_merge_can_promote_when_it_preserves_the_predecessor_tree() {
     assert_eq!((m.landed(), m.main()), (4, 2));
 }
 
+/// Neither kind of red result queues retries for a speculative train.
 #[test]
 fn a_red_candidate_is_discarded_and_changes_nothing_on_main() {
-    let mut m = pipeline(tested_ff());
-    ok(&mut m, Event::Speculate { pred: 0 });
-    assert_eq!(ci(&mut m, 1, false), Outcome::Discarded);
-    assert!(m.pending_groups().is_empty());
-    assert_eq!(
-        (m.status(2), m.status(3), m.main()),
-        (Status::Ready, Status::Ready, 0)
-    );
+    for names_culprit in [false, true] {
+        let mut m = pipeline(tested_ff());
+        ok(&mut m, Event::Speculate { pred: 0 });
+        let outcome = if names_culprit {
+            red(&mut m, 1, 2)
+        } else {
+            ci(&mut m, 1, false)
+        };
+        assert_eq!(outcome, Outcome::Discarded);
+        assert_eq!(m.train_ci(0), Ci::Running);
+        assert!(m.pending_groups().is_empty());
+        assert_eq!(
+            (m.status(2), m.status(3), m.main()),
+            (Status::Ready, Status::Ready, 0)
+        );
+    }
 }
 
 #[test]

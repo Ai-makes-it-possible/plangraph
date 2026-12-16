@@ -23,12 +23,14 @@ fn runs(m: &Model, train: TrainId) -> Vec<u8> {
     }
 }
 
+/// Enumerate callbacks and moves disjoint from or overlapping the model's parts.
 fn alphabet(m: &Model, trains: TrainId) -> Vec<Event> {
     let mut out = vec![
         Event::Tick,
         Event::Select,
         Event::StartRetry,
         Event::MainMove { paths: 0 },
+        Event::MainMove { paths: 0b111 },
         Event::Restart,
     ];
     for part in 0..PARTS {
@@ -160,6 +162,45 @@ fn busy(policy: Policy) -> Model {
         m.apply(e).unwrap();
     }
     m
+}
+
+/// Start inside the stale-bound case, which takes more than DEPTH events to reach.
+#[test]
+fn the_alphabet_exercises_both_stale_retry_paths() {
+    let mut green = busy(policy(2, 1, 1, Order::Oldest).with_stale_bound(2));
+    red(&mut green, 0, 3);
+    ok(&mut green, Event::StartRetry);
+    for _ in 0..2 {
+        ok(&mut green, Event::MainMove { paths: 0 });
+        ok(&mut green, Event::Rebuild { train: 1 });
+        start(&mut green, 1);
+    }
+    ci(&mut green, 1, true);
+
+    let mut reached = [false; 2];
+    for event in alphabet(&green, TRAINS) {
+        let Event::MainMove { paths } = event else {
+            continue;
+        };
+        let mut moved = green.clone();
+        ok(&mut moved, event);
+        let overlaps = paths & 1 != 0;
+        reached[usize::from(overlaps)] = true;
+        if overlaps {
+            assert_eq!(
+                denied(&mut moved, Event::Settle { train: 1 }),
+                Denied::Stale
+            );
+            ok(&mut moved, Event::Rebuild { train: 1 });
+        } else {
+            assert_eq!(
+                denied(&mut moved, Event::Rebuild { train: 1 }),
+                Denied::StaleBound
+            );
+            ok(&mut moved, Event::Settle { train: 1 });
+        }
+    }
+    assert_eq!(reached, [true, true]);
 }
 
 fn explore(policy: Policy) -> (usize, [bool; 5]) {
