@@ -130,6 +130,32 @@ families, findings by severity and part, and repeated seats. Select a head with
 show HIGH findings absent from the split review. Missing comparison results
 remain visible as incomplete evidence.
 
+## Review gate from alpha to beta
+
+Work enters beta, and through beta main, only after a review of the whole range
+(owner 2026-12-15, item `plangraph:LE-UNREVIEWED-WORK-REACHES-THE-TRAIN`). Review the
+whole alpha or beta head against main with `plangraph review`, so the seats see the
+overlaps between batches; per-batch reviews are not the default. A passing review
+writes `approval-<head>.txt` in the repository's `reviews` folder.
+`plangraph review --gate --repo <path> --head <sha>` passes a head when such an
+approval exists for it or for an ancestor. The recorded review base must lie on
+`--base` (default `origin/main`) and produce the same unique merge base with the
+reviewed head. The review must cover a range with a reviewed head beyond that
+merge base. The approval must name its writer families and have at least two
+passing reviewer families outside that set (`--families`).
+For split reviews, the gate counts the serving families in
+`approval-<head>.joined.json` after validating the join against the text
+approval's head, base and writer families.
+
+The gate counts at most 300 changed lines (`--max-fix-lines`) across the commits
+after the review and outside `--base`. For a two-parent merge, it counts changes
+relative to Git's automatic remerge, so a clean merge of main adds zero lines.
+Binary changes, submodule changes, and merges with more than two parents in the
+fix tail require a fresh review because the gate cannot measure them in lines.
+The command exits 0 on pass, 1 on refusal, and 2 on usage or Git errors.
+`--post-status <owner/repo>` sets the GitHub commit status `review-gate`, which the
+ruleset of `beta` requires before any push.
+
 The rollout targets 25 minutes for a large split review. Evaluate the first
 three completed heads against their full-diff comparison before drawing a
 quality conclusion. Inspect any additional HIGH against the pinned code.

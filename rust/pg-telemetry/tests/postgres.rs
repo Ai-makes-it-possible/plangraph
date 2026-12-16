@@ -6,6 +6,14 @@ use std::process::Stdio;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+/// The report must keep connection diagnostics private even when DSN parsing fails.
+#[test]
+fn a_malformed_reader_dsn_returns_a_redacted_connection_error() {
+    let error = pg_telemetry::report("port=invalid password=fixture-only", "keeper", None)
+        .expect_err("a nonnumeric PostgreSQL port must be rejected");
+    assert_eq!(error, "cannot connect to keeper PostgreSQL");
+}
+
 fn keeper_ready(fixture: &mut Client) -> serde_json::Value {
     let input: String = fixture.query_one(
         "SELECT json_agg(row_to_json(i))::text FROM

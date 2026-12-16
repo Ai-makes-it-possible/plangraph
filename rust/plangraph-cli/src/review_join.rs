@@ -4,9 +4,24 @@ use crate::{
     review::{format_approval, ReviewArgs},
     review_git::ResolvedRange,
 };
-use pg_worker_core::review_split::{compact_receipt, validate_review_join, SeatVerdict};
+use pg_worker_core::review_split::{
+    compact_receipt, validate_review_join_with_families, SeatVerdict,
+};
 use serde_json::Value;
-use std::{fs, path::Path};
+use std::{collections::BTreeSet, fs, path::Path};
+
+/// Bind a split approval to its comparison base and validate its exact-head witnesses.
+fn validate_approval(
+    group: &Value,
+    base: &str,
+    head: &str,
+    writers: &[String],
+) -> Result<(SeatVerdict, BTreeSet<String>), String> {
+    if group["manifest"]["base"] != base {
+        return Err("split review has a different comparison base".into());
+    }
+    validate_review_join_with_families(group, head, writers)
+}
 
 /// Preserve the batch approval footer and publish the joined witness beside it.
 pub(crate) fn write_approval(
@@ -22,10 +37,9 @@ pub(crate) fn write_approval(
         println!("{group}");
         return Ok(0);
     }
-    if group["manifest"]["base"] != resolved.base_sha {
-        return Err("split review has a different comparison base".into());
-    }
-    if validate_review_join(group, &resolved.head_sha, writers)? != SeatVerdict::Pass {
+    if validate_approval(group, &resolved.base_sha, &resolved.head_sha, writers)?.0
+        != SeatVerdict::Pass
+    {
         println!("{group}");
         return Ok(1);
     }
@@ -69,4 +83,51 @@ pub(crate) fn read_approval(path: &Path) -> Result<Value, String> {
     let bytes = fs::read(path).map_err(|error| error.to_string())?;
     serde_json::from_slice(&bytes)
         .map_err(|error| format!("invalid joined review receipt: {error}"))
+}
+
+/// Read reviewer families from ordinary approval seats or a validated split receipt.
+pub(crate) fn approval_families(
+    path: &Path,
+    text: &str,
+    base: &str,
+    head: &str,
+) -> Result<BTreeSet<String>, String> {
+    let field = |prefix: &str| {
+        text.lines()
+            .find_map(|line| line.strip_prefix(prefix).map(str::trim))
+    };
+    let writers: Vec<String> = field("WRITER_FAMILIES:")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|family| !family.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if field("HEAD:") != Some(head) || field("VERDICT:") != Some("PASS") || writers.is_empty() {
+        return Err("approval must record a PASS of that head and its writer families".into());
+    }
+
+    let mut seats = text
+        .lines()
+        .filter(|line| line.starts_with("SEAT "))
+        .peekable();
+    if seats.peek().is_none() {
+        let receipt = read_approval(&path.with_extension("joined.json"))
+            .map_err(|error| format!("joined review receipt: {error}"))?;
+        let (verdict, families) = validate_approval(&receipt, base, head, &writers)?;
+        return if verdict == SeatVerdict::Pass {
+            Ok(families)
+        } else {
+            Err("joined review receipt lacks independent acceptance".into())
+        };
+    }
+    let value = |line: &str, key: &str| {
+        line.split_whitespace()
+            .find_map(|word| word.strip_prefix(key).map(str::to_owned))
+    };
+    Ok(seats
+        .filter(|line| value(line, "verdict=").as_deref() == Some("PASS"))
+        .filter_map(|line| value(line, "family="))
+        .filter(|family| !family.is_empty() && family != "unknown" && !writers.contains(family))
+        .collect())
 }

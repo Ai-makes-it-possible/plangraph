@@ -16,6 +16,8 @@ use std::process::Command;
 
 #[path = "review_seat_completion.rs"]
 mod completion;
+#[path = "review_gate.rs"]
+mod gate;
 #[path = "review_outcome.rs"]
 mod outcome;
 #[path = "review_part_report.rs"]
@@ -858,6 +860,9 @@ pub fn execute(args: &ReviewArgs) -> Result<i32, String> {
 
 pub fn run(args: &[String]) -> i32 {
     if let Some((flag, rest)) = args.split_first() {
+        if flag == "--gate" {
+            return gate::run(rest);
+        }
         if flag == "--report" {
             return match part_report::run(rest) {
                 Ok(()) => 0,

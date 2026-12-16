@@ -275,6 +275,8 @@ printf '%s\n' 'test result: ok. 1 passed; 0 failed; 0 ignored'
     assert!(String::from_utf8_lossy(&output.stdout).contains("worker-fixture-command-verified"));
 }
 
+#[path = "support/fast_check_pytest.rs"]
+mod fixture_pytest;
 #[path = "support/fast_check_replay.rs"]
 mod replay;
 
@@ -393,6 +395,7 @@ fn owned_fast_checks_removes_checkout_and_keeps_exact_head_stamp() {
     let repo = tempfile::tempdir().unwrap();
     let root = repo.path();
     let cache = tempfile::tempdir().unwrap();
+    let pytest = fixture_pytest::install_pytest_fixture(cache.path());
     git(root, &["init", "-q"]);
     fs::write(root.join(".gitignore"), "/generated\n").unwrap();
     replay::install_policy_fixture(root);
@@ -419,6 +422,7 @@ fn owned_fast_checks_removes_checkout_and_keeps_exact_head_stamp() {
         fast_checks_with_fixture_target(&cache.path().join("cargo"))
             .current_dir(root)
             .args(["fast-checks", "--owned-worktree", "--base", &base])
+            .env("PLANGRAPH_PYTHON", &pytest)
             .env("HOME", home.path())
             .env("ORIGINAL_CHECKOUT", root)
             .env("FIXTURE_FAIL", fail)
