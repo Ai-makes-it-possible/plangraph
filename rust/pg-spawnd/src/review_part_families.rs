@@ -121,10 +121,15 @@ pub(crate) fn dispatch(
         "receipt_run_id":seats.iter().find(|seat| seat["review_group"]["name"] == "integration").map(|seat| &seat["run_id"]),
         "family_groups":groups, "seats":seats, "reused":reused,
         "status":"failed", "passed":false, "verdict":"FAIL",
-        "reason":"review_parts_incomplete"
+        "reason":groups.iter().filter(|group| group["incomplete"] == true)
+            .filter_map(|group| group["reason"].as_str())
+            .find(|reason| *reason != "review_parts_incomplete")
+            .unwrap_or("review_parts_incomplete")
     });
     if args.get("dry_run") == Some(&json!(true)) {
         result["status"] = json!("dry_run");
+        result["verdict"] = Value::Null;
+        result["reason"] = Value::Null;
         return Ok(result);
     }
     let writers: Vec<_> = args

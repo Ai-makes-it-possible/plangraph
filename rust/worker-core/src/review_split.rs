@@ -189,6 +189,7 @@ pub fn plan_groups_from_measured(
             bytes,
             item: None,
             generated: false,
+            omitted: false,
         })
         .collect();
     let plan = plan_review_parts(

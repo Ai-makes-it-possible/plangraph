@@ -11,6 +11,7 @@ use catalog::{catalog_bucket, provider, Bucket, Policy};
 
 /// A reservation covers the gap between admission and the run record; past this it is stale.
 const LOCK_NAME: &str = "admission.lock";
+const LOCK_WAIT_WITHOUT_QUEUE: Duration = Duration::from_secs(30);
 const RESERVATION_TTL: f64 = 120.0;
 /// The run-record field that names the reservation a seat was admitted under.
 pub(crate) const TOKEN_FIELD: &str = "seat_reservation";

@@ -109,8 +109,11 @@ pub(crate) fn route_card(args: &Args) -> Result<Value, ToolError> {
             .get(&diff.repo_id)
             .ok_or_else(|| parameter("unknown registered repository in diff_ref"))?;
         card["diff_ref"] = serde_json::json!({
-            "repo": repo.root, "base": diff.base_sha, "head": diff.head_sha, "paths": diff.paths,
+            "repo": repo.root, "base": diff.base_sha, "head": diff.head_sha,
         });
+        if let Some(paths) = diff.paths {
+            card["diff_ref"]["paths"] = serde_json::json!(paths);
+        }
     }
     Ok(card)
 }
