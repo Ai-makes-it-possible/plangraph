@@ -329,7 +329,13 @@ fn ci_select_registered_input_cases() {
         assert_eq!(selected, expected, "{path}");
     }
 
+    let checkout = root();
     for path in [
+        ".docs-map",
+        "docs/rust-hooks.md",
+        "tests/hooks/parity_payloads.json",
+        "tools/new_code_allowlist.txt",
+        "rust-toolchain.toml",
         "deploy/manifest.toml",
         "deploy/systemd/disk-hygiene.env.example",
         "deploy/systemd/keeper-backup.env.example",
@@ -339,13 +345,29 @@ fn ci_select_registered_input_cases() {
         "deploy/systemd/pg-throughput.service",
         "deploy/systemd/pg-worktree-sweep.service",
         "deploy/systemd/plangraph-state-shadow@.service",
-        "deploy/omniroute/clients/example.jsonc",
         "tools/merge_batch_build.py",
         "tools/pgtest.py",
         "tests/fixtures/operator_turns/valid/router/operator-turns.tsv",
         "tests/fixtures/operator_turns/relay-scope-mismatch/router/operator-turns.tsv",
     ] {
+        assert!(checkout.join(path).is_file(), "missing {path}");
         assert!(rust_input(path), "{path}");
         assert!(select(&[path.into()])[2]);
     }
+    assert!(rust_input("deploy/omniroute/clients/example.jsonc"));
+    assert!(select(&["deploy/omniroute/clients/example.jsonc".into()])[2]);
+
+    let payloads = checkout.join("tests/fixtures/operator_turns/valid/router/operator-turns");
+    let mut found_payload = false;
+    for entry in fs::read_dir(payloads).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "txt") {
+            found_payload = true;
+            let relative = path.strip_prefix(&checkout).unwrap().to_string_lossy();
+            let relative = relative.replace('\\', "/");
+            assert!(rust_input(&relative), "{relative}");
+            assert!(select(&[relative])[2]);
+        }
+    }
+    assert!(found_payload, "missing operator-turn text fixture");
 }

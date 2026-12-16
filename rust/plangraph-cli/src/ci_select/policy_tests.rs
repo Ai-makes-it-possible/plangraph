@@ -162,6 +162,32 @@ fn ci_select_landing_and_duplicate_evidence() {
     );
     assert!(evidence::landing(&[auth.clone(), built.clone()], &tree, 13).is_none());
     assert!(evidence::landing(&[auth.clone(), built.clone()], &"b".repeat(40), 12).is_none());
+    assert!(evidence::landing(&[auth.clone(), built.clone()], &tree, 0).is_none());
+    assert!(evidence::landing(&[], &tree, 12).is_none());
+    assert!(evidence::landing(std::slice::from_ref(&auth), &tree, 12).is_none());
+    for (status, field, value) in [
+        (
+            1,
+            "description",
+            json!(format!("run 101 attempt 2 tree {tree}")),
+        ),
+        (
+            1,
+            "description",
+            json!(format!("run 100 attempt 3 tree {tree}")),
+        ),
+        (1, "state", json!("failure")),
+        (0, "description", json!("approved")),
+        (0, "state", json!("pending")),
+        (0, "state", json!("failure")),
+    ] {
+        let mut statuses = [auth.clone(), built.clone()];
+        statuses[status][field] = value;
+        assert!(
+            evidence::landing(&statuses, &tree, 12).is_none(),
+            "{statuses:?}"
+        );
+    }
     assert!(evidence::describe("100", "2", &tree, "").is_none());
     let mut refused = auth.clone();
     refused["id"] = json!(5);

@@ -11,6 +11,8 @@ mod execute;
 mod inventory;
 #[path = "ci_select_entry/replay.rs"]
 mod replay;
+#[path = "ci_select_entry/selection.rs"]
+mod selection;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 

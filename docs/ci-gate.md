@@ -51,6 +51,9 @@ The Rust gate command accepts a GitHub Actions needs object through
 `plangraph ci gate --needs JSON`. The Rust workflow commands also support
 `run-affected-rust --family FAMILY`, which reads Cargo argv arrays on stdin,
 `ci-full` for matching-tree evidence, and `reuse-full` for a verified dispatch.
+The workflow command tests check that landing evidence selects only the fast jobs
+for a matching push, and that the dispatch workflow blob reported by GitHub
+matches the blob at the comparison base.
 
 A non-doc change satisfies the changelog check with a new or edited direct-child `changelog.d/<ITEM-KEY>.md` fragment that adds an entry line against the merge-base (excluding README.md). Ordinary PRs must not edit `CHANGELOG.md`, even for docs-only changes or with a skip trailer. `tools/changelog_fold.py` folds fragments in a release commit recognized by a nonempty `Release: <version or description>` trailer in its final trailer paragraph. CI and the Rust writer gate check each commit, including merge-resolution edits.
 

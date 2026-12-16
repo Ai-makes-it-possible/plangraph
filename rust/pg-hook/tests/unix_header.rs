@@ -1,6 +1,6 @@
 #![cfg(unix)]
-//! Every top-level pg-hook test file is Unix-only unless `portable.txt` lists it, because the
-//! Windows job builds only the portable ones (the Rust CI selector checks repository inputs).
+//! Every top-level pg-hook test file is Unix-only unless `portable.txt` lists it.
+//! The native Windows CI job targets the spawner and worker core packages.
 //! A new test file starts with the first line `#![cfg(unix)]`, as this file does.
 
 use std::{fs, path::Path};
