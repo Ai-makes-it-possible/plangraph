@@ -253,7 +253,7 @@ class SpawnService(SeatSpawnMixin):
         while True:
             record = self.result(run_id)
             if record.get('status') == 'completed' and record.get('child_run_id'):
-                run_id = record['child_run_id']
+                run_id = (await asyncio.to_thread(__import__('plangraph.spawner.remote_ps', fromlist=['lifecycle_command']).lifecycle_command, self.state, 'runs', '--follow-child', run_id, capture_output=True, text=True)).stdout.strip()
                 next_refresh = 0
                 continue
             if remote_native_running(record) and time.monotonic() >= next_refresh:

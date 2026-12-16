@@ -204,6 +204,43 @@ pub fn publish_recovered(
     publish_snapshot(state, path, after, Some(before))
 }
 
+/// Serialize cancellation updates for legacy producers without activating their journal.
+pub fn publish_cancellation_projection(path: &Path, record: &Value) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| invalid("record has no run directory"))?;
+    ensure_private_dir(parent)?;
+    let _guard = lock_with_retry(
+        &parent.join("cancel-projection.lock"),
+        Duration::from_secs(3),
+        &mut rand::rng(),
+    )
+    .map_err(io::Error::other)?;
+    let previous =
+        read_optional(path)?.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    if previous
+        .as_ref()
+        .is_some_and(|previous| settled_cancellation_wins(previous, record))
+    {
+        return Ok(());
+    }
+    let marker = parent.join("cancelled");
+    if record["status"] == "cancelled" && !marker.is_file() {
+        durable_write(&marker, b"")?;
+    }
+    durable_write(path, &serde_json::to_vec_pretty(record)?)
+}
+
+/// Bind a settled cancellation to its original outcome and exit status.
+fn settled_cancellation_wins(previous: &Value, record: &Value) -> bool {
+    previous["status"] == "cancelled"
+        && !previous["ended"].is_null()
+        && previous["run_kind"] != "native-codex"
+        && (record["status"] != previous["status"]
+            || record["exit_code"] != previous["exit_code"]
+            || record["ended"] != previous["ended"])
+}
+
 fn publish_snapshot(
     state: &Path,
     path: &Path,
@@ -225,14 +262,10 @@ fn publish_snapshot(
     }
     // The canceller owns the terminal outcome even if the original runner
     // publishes an exit based on its older running snapshot.
-    if previous.as_ref().is_some_and(|previous| {
-        previous["status"] == "cancelled"
-            && !previous["ended"].is_null()
-            && previous["run_kind"] != "native-codex"
-            && (record["status"] != previous["status"]
-                || record["exit_code"] != previous["exit_code"]
-                || record["ended"] != previous["ended"])
-    }) {
+    if previous
+        .as_ref()
+        .is_some_and(|previous| settled_cancellation_wins(previous, record))
+    {
         return Ok(());
     }
     if previous

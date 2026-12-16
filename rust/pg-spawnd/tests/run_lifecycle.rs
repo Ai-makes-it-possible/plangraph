@@ -137,7 +137,9 @@ fn batch_fix_cross_process_cancellation_remains_terminal_after_the_runner_saves(
 #[test]
 fn batch_fix_cancel_finishes_when_the_review_ownership_probe_is_unavailable() {
     let state = tempfile::tempdir().unwrap();
-    let output = test_python::command()
+    let mut python = test_python::command();
+    assert!(test_python::use_cargo_binary(&mut python, "pg-spawnd"));
+    let output = python
         .args([
             "-c",
             r#"
@@ -147,15 +149,20 @@ from plangraph.spawner.service import SpawnService
 
 async def run():
     service = SpawnService(state=sys.argv[1])
+    real_run = subprocess.run
     for run_id, failure in [('run-missing', RuntimeError('missing binary')),
                             ('run-timedout', subprocess.TimeoutExpired('fixture', 30))]:
         record = dict(run_id=run_id, role='review', status='running', review_checkout=True)
         service._save(record)
         task = asyncio.create_task(asyncio.Event().wait())
         service.tasks[run_id] = task
+        def check_owner(argv, **kwargs):
+            if 'review-cleanup-owner' in argv:
+                raise failure
+            return real_run(argv, **kwargs)
         with patch('plangraph.fleet_snapshot._projection_binary', side_effect=(
                 failure if run_id == 'run-missing' else None), return_value='fixture'), \
-             patch('subprocess.run', side_effect=failure):
+             patch('subprocess.run', side_effect=check_owner):
             cancelled = await service.cancel(run_id)
         assert task.cancelled()
         assert service.result(run_id) == cancelled
@@ -172,6 +179,73 @@ asyncio.run(run())
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[test]
+fn batch_fix_legacy_cancellation_survives_a_late_runner_write() {
+    let state = tempfile::tempdir().unwrap();
+    let path = state.path().join("runs/run-legacycancel/record.json");
+    for (status, exit, ended) in [
+        ("running", Value::Null, Value::Null),
+        ("cancelled", json!(1), json!(2)),
+        ("failed", json!(137), json!(3)),
+    ] {
+        let record = json!({
+            "run_id":"run-legacycancel","status":status,"exit_code":exit,"ended":ended,
+        });
+        let mut python = test_python::command();
+        assert!(test_python::use_cargo_binary(&mut python, "pg-spawnd"));
+        let output = python
+            .env_remove("PLANGRAPH_LIFECYCLE_PUBLISHER")
+            .args(["-c", "import sys; from pathlib import Path; from plangraph.spawner.remote_ps import publish_run_record; publish_run_record(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])"])
+            .arg(state.path())
+            .arg(&path)
+            .arg(record.to_string())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let record: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(record["status"], "cancelled");
+    assert_eq!(record["exit_code"], 1);
+    assert!(!state.path().join("run-lifecycle").exists());
+}
+
+#[test]
+fn follow_run_child_refuses_cycles_and_returns_the_leaf() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path();
+    for (run, child) in [
+        ("run-first", "run-second"),
+        ("run-second", "run-first"),
+        ("run-self", "run-self"),
+    ] {
+        publish_record(
+            state,
+            &json!({
+                "run_id":run,"status":"completed","child_run_id":child,
+            }),
+        );
+    }
+    for run in ["run-first", "run-self"] {
+        let output = command(state)
+            .args(["runs", "--follow-child", run])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("cyclic writer continuation"));
+    }
+    publish_record(state, &json!({"run_id":"run-second","status":"running"}));
+    let output = command(state)
+        .args(["runs", "--follow-child", "run-first"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "run-second");
 }
 
 #[test]

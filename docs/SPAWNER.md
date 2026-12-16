@@ -569,6 +569,8 @@ Cross-host ps: see [site configuration and transport](spawner-ps.md); [host read
 The SSH ps endpoint serializes only running and queued records, including `run_kind` so the feeder can read the item keys in a fleet-session card. Terminal history
 does not consume the 1 MiB transport budget. For durable transitions including terminal results, use `plangraph-spawn runs --changed-since CURSOR_JSON` with a separate cursor per host. On each legacy producer host, set `PLANGRAPH_LIFECYCLE_PUBLISHER` to the installed Rust `pg-spawnd` binary when activating the journal.
 The journal preserves a settled cancellation when the original runner submits a late result.
+Legacy producers use the same cancellation rule when `pg-spawnd` is on PATH.
+Waiting on a completed writer follows its recorded continuations and refuses a cycle.
 Malformed terminal fields do not hide live runs; malformed live or oversized replies name the queried host as unknown rather than silently omitting it.
 Rust source-filter tests and pytest's real `configured_hosts` checks consume
 `tests/fixtures/doctor_sources.json`, binding both validators and probe limits
