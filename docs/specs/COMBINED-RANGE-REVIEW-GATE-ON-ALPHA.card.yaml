@@ -5,28 +5,26 @@ cards:
     read_set:
       - skills/unattended-orchestration/cards/batch.md
       - rust/plangraph-cli/src/atomic.rs
-      - rust/plangraph-cli/src/land/accept.rs
-      - rust/plangraph-cli/src/land/accept_policy.rs
       - rust/plangraph-cli/src/land/cut_gate.rs
       - rust/plangraph-cli/src/land/git.rs
       - rust/plangraph-cli/src/land/own_replay.rs
       - rust/plangraph-cli/src/land/train.rs
       - rust/plangraph-cli/src/land/tick_forge.rs
-      - rust/plangraph-cli/src/review_handoff.rs
       - rust/plangraph-cli/src/keeper_events.rs
-      - rust/pg-spawnd/src/native_writer.rs
-      - rust/pg-spawnd/src/native_writer_host.rs
-      - rust/pg-spawnd/src/review_part_families.rs
       - rust/pg-spawnd/src/review_part_executor.rs
+      - rust/pg-spawnd/src/seat_fallback.rs
+      - rust/worker-core/src/fast_check_stamp.rs
+      - rust/worker-core/src/host_command.rs
       - rust/worker-core/src/review_part_client.rs
       - rust/worker-core/src/review_part_hunks.rs
-      - rust/worker-core/src/review_part_acceptance.rs
       - src/plangraph/spawner/service.py
       - src/plangraph/keeper/events.py
     write_set:
       - rust/plangraph-cli/src/land/mod.rs
+      - rust/plangraph-cli/src/land/accept.rs
       - rust/plangraph-cli/src/land/alpha.rs
       - rust/plangraph-cli/src/land/alpha_tests.rs
+      - rust/plangraph-cli/src/land/alpha_intake_wire.rs
       - rust/plangraph-cli/src/land/alpha_review.rs
       - rust/plangraph-cli/src/land/alpha_review_state.rs
       - rust/plangraph-cli/src/land/alpha_review_tests.rs
@@ -39,11 +37,21 @@ cards:
       - rust/plangraph-cli/src/review_git.rs
       - rust/plangraph-cli/src/review_gate.rs
       - rust/plangraph-cli/src/review_gate_tests.rs
+      - rust/plangraph-cli/src/review_handoff.rs
+      - rust/plangraph-cli/src/review_join.rs
+      - rust/pg-spawnd/src/native_writer.rs
+      - rust/pg-spawnd/src/native_writer_host.rs
+      - rust/pg-spawnd/src/native_writer_alpha_tests.rs
+      - rust/pg-spawnd/src/native_writer_test_driver.rs
       - rust/pg-spawnd/src/native_writer_round.rs
       - rust/pg-spawnd/src/native_writer_stop_tests.rs
+      - rust/pg-spawnd/src/review_part_families.rs
       - rust/pg-spawnd/src/review_part_scope.rs
       - rust/pg-spawnd/src/round_progress.rs
       - rust/pg-spawnd/src/round_progress_tests.rs
+      - rust/worker-core/src/review_part_acceptance.rs
+      - rust/worker-core/src/review_part_acceptance_tests.rs
+      - rust/worker-core/src/review_part_integration.rs
       - rust/worker-core/src/review_part_plan.rs
       - rust/worker-core/src/review_part_plan_tests.rs
       - docs/landing-train.md
@@ -54,10 +62,11 @@ cards:
       - .docs-map
       - changelog.d/COMBINED-RANGE-REVIEW-GATE-ON-ALPHA.md
     exports:
-      - plangraph land-train alpha
-      - plangraph review --combined-alpha
-      - plangraph review --gate
-      - plangraph review --gate --post-status
+      - rust/plangraph-cli/src/land/alpha.rs:run
+      - rust/plangraph-cli/src/land/alpha_intake_wire.rs:receive
+      - rust/plangraph-cli/src/land/alpha_review.rs:run_combined
+      - rust/plangraph-cli/src/land/alpha_review_state.rs:require_exact_acceptance
+      - rust/plangraph-cli/src/review_gate.rs:run
     forbid_paths:
       - src/plangraph/keeper/
       - src/plangraph/spawner/
@@ -65,18 +74,23 @@ cards:
     smoke_checks:
       - git diff --check
     check_cmd: >-
-      set -o pipefail && cd rust &&
-      (cargo test --locked -p pg-worker-core --lib review_split::plan_tests &&
+      bash -o pipefail -c 'cd rust &&
+      (cargo test --locked -p pg-worker-core --lib review_split &&
       cargo test --locked -p pg-spawnd --lib round_progress &&
+      cargo test --locked -p pg-spawnd --lib native_writer::tests::alpha &&
       cargo test --locked -p pg-spawnd --lib native_writer::tests::stop &&
       cargo test --locked -p plangraph-cli --lib alpha &&
       cargo test --locked -p plangraph-cli --lib review::gate) |
-      awk '{print} /^test .* \.\.\. ok$/ {
+      awk '"'"'{print} /^test .* \.\.\. ok$/ {
         sub(/^.*::/, "", $2); passed[$2] = 1
       } END {
-        n = split("alpha_refuses_third_batch_until_combined_acceptance alpha_review_plan_splits_at_artifact_byte_limit combined_alpha_parts_share_header_and_respect_byte_cap alpha_second_review_starts_at_previous_acceptance alpha_retries_only_missing_evidence_after_interruption alpha_repair_reviews_only_each_fix_delta alpha_gate_posts_only_for_the_current_accepted_sha alpha_tick_promotes_exact_ledger_head alpha_build_verifies_intake_inventory_without_replaying alpha_three_failed_fix_rounds_enqueue_replan_once", required, " ");
+        n = split("alpha_native_submits_to_canonical_owner alpha_refuses_third_batch_until_combined_acceptance alpha_review_plan_splits_at_artifact_byte_limit combined_alpha_parts_share_header_and_respect_byte_cap alpha_empty_net_patch_requires_both_review_scopes alpha_join_uses_two_routed_non_writer_families alpha_second_review_starts_at_previous_acceptance alpha_retries_only_missing_evidence_after_interruption alpha_repair_reviews_only_each_fix_delta alpha_gate_posts_only_for_the_current_accepted_sha alpha_tick_promotes_exact_ledger_head alpha_build_verifies_intake_inventory_without_replaying alpha_three_failed_fix_rounds_enqueue_replan_once", required, " ");
         for (i = 1; i <= n; i++) if (!passed[required[i]]) exit 1
-      }'
+      }'"'"''
+    check_reads:
+      - rust/Cargo.lock
+      - rust/plangraph-cli/tests/review_part.rs
+    heldout_check: cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test review_part
     window_class: 256k
     risk_tags: [migration, public-contract, live-step]
     estimate_tokens: 44000

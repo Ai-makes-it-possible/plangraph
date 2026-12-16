@@ -1,7 +1,9 @@
 path	disposition	budget_lines	entry_points	status
 rust/plangraph-cli/src/land/mod.rs	write	10	alpha review module registration	changed
+rust/plangraph-cli/src/land/accept.rs	write	65	strict witnessed pair policy for alpha intake	changed
 rust/plangraph-cli/src/land/alpha.rs	write	120	land-train alpha intake and publish	changed
 rust/plangraph-cli/src/land/alpha_tests.rs	write	150	land-train alpha CLI intake	changed
+rust/plangraph-cli/src/land/alpha_intake_wire.rs	write	320	receive and queue authenticated cross-clone intake	new
 rust/plangraph-cli/src/land/alpha_review.rs	write	370	review --combined-alpha and cut-triggered settlement	new
 rust/plangraph-cli/src/land/alpha_review_state.rs	write	380	alpha journal, recovery and exact-head ledger lookup	new
 rust/plangraph-cli/src/land/alpha_review_tests.rs	write	390	combined review, recovery, retries and fix cap	new
@@ -14,11 +16,21 @@ rust/plangraph-cli/src/review.rs	write	85	combined review CLI and split dispatch
 rust/plangraph-cli/src/review_git.rs	write	45	pinned combined comparison and complete file inventory	changed
 rust/plangraph-cli/src/review_gate.rs	write	65	review --gate and --post-status	changed
 rust/plangraph-cli/src/review_gate_tests.rs	write	170	review --gate status and exact-head tests	changed
+rust/plangraph-cli/src/review_handoff.rs	write	45	fix comparison pins and carried finding identities	changed
+rust/plangraph-cli/src/review_join.rs	write	45	pin and verify managed review joins	changed
+rust/pg-spawnd/src/native_writer.rs	write	45	terminal run record and alpha submission order	changed
+rust/pg-spawnd/src/native_writer_host.rs	write	90	writer-host outbox and landing service transport	changed
+rust/pg-spawnd/src/native_writer_alpha_tests.rs	write	115	cross-clone submission and retry fixture	changed
+rust/pg-spawnd/src/native_writer_test_driver.rs	write	30	record local pin and authenticated submission calls	changed
 rust/pg-spawnd/src/native_writer_round.rs	write	60	native fix observation and replan queue	changed
 rust/pg-spawnd/src/native_writer_stop_tests.rs	write	85	combined fix writer stop and retry	changed
+rust/pg-spawnd/src/review_part_families.rs	write	75	two pinned eligible families for managed reviews	changed
 rust/pg-spawnd/src/review_part_scope.rs	write	70	shared review-part manifest and prompt	changed
 rust/pg-spawnd/src/round_progress.rs	write	40	parameterized combined round ceiling	changed
 rust/pg-spawnd/src/round_progress_tests.rs	write	65	round-cap and stall discrimination	changed
+rust/worker-core/src/review_part_acceptance.rs	write	100	managed family slots and empty-tree evidence	changed
+rust/worker-core/src/review_part_acceptance_tests.rs	write	125	two independent witnessed families for exact managed scopes	changed
+rust/worker-core/src/review_part_integration.rs	write	80	integration scope for single and empty patch plans	changed
 rust/worker-core/src/review_part_plan.rs	write	55	area split and patch-byte budget	changed
 rust/worker-core/src/review_part_plan_tests.rs	write	145	review-part planner byte and coverage fixtures	changed
 docs/landing-train.md	write	55	alpha intake, rollout and beta cut	changed
