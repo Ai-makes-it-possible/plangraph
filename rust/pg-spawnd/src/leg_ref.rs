@@ -259,10 +259,13 @@ impl LegCatalog for AdapterCatalog<'_> {
         }
         let (code, bytes, _) = crate::adapter::Adapter(self.state)
             .run(&["catalog".into()], Duration::from_secs(30))?;
-        let rows: Vec<LegRef> = serde_json::from_slice(&bytes)
+        let mut rows: Vec<LegRef> = serde_json::from_slice(&bytes)
             .ok()
             .filter(|_| code == 0)
             .ok_or_else(|| crate::placement::parameter("catalog unavailable"))?;
+        rows.push(
+            serde_json::from_value(crate::muse::leg().clone()).expect("valid Muse leg reference"),
+        );
         *cached = Some((self.state.into(), Instant::now(), rows.clone()));
         Ok(rows)
     }

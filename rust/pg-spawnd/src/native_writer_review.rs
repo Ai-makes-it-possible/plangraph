@@ -477,6 +477,7 @@ impl Host {
         let mut card = json!({"estimate_tokens":300000, "max_min":max_min, "stall_min":20,
             "repository_review_required":true, "review_workspace":true,
             "native_writer_run":self.run_id,
+            "native_review_deadline_unix":deadline,
             "required_review_pair":self.review_override.is_none(),
             "diff_ref":{"repo":self.repo, "base":diff_base, "head":head}});
         if let Some(item) = item {
@@ -514,7 +515,31 @@ impl Host {
             }
             command
         };
-        if self.review_override.is_none() {
+        let muse_pin = self
+            .review_override
+            .as_ref()
+            .and_then(|(id, _)| (crate::muse::leg()["id"] == id.as_str()).then(|| id.clone()));
+        let native_route = if (self.review_override.is_none() || muse_pin.is_some())
+            && std::env::var_os("PLANGRAPH_NATIVE_REVIEW_CLI").is_none()
+            && crate::muse::executable().is_some()
+            && pg_worker_core::env_check::has_cli("pg-spawnd")
+        {
+            Some(pg_worker_core::review_split::supervisor_review_route(
+                &card, &families,
+            )?)
+        } else {
+            None
+        };
+        let native = native_route.as_ref().is_some_and(|route| {
+            muse_pin.is_some()
+                || (self.review_override.is_none()
+                    && route["review_seats"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(crate::muse::is_muse))
+        });
+        if self.review_override.is_none() && !native {
             if let Some(deferred) = self.review_preflight(
                 &mut review_command(self),
                 &self.repo,
@@ -548,7 +573,6 @@ impl Host {
         atomic_write_private(&prompt_path, prompt.as_bytes()).map_err(|e| e.to_string())?;
         if pg_worker_core::review_split::needs_review_parts(&self.cwd, base, head)? {
             card["diff_ref"]["base"] = json!(base);
-            card["native_review_deadline_unix"] = json!(deadline);
             card["review_criteria_digest"] =
                 json!(pg_worker_core::review_split::digest(self.brief.as_bytes()));
             if let Some(previous) = previous {
@@ -580,69 +604,83 @@ impl Host {
                 self.python_src.as_deref(),
             );
         }
-        let serialized_card = card.to_string();
-        let mut command = review_command(self);
-        command
-            .args(&self.review_cli[1..])
-            .arg("--state")
-            .arg(&self.state)
-            .args(["spawn", "--card", &serialized_card, "--role", "review"])
-            .args(families.iter().flat_map(|f| ["--exclude-family", f]));
-        if let Some((leg, reason)) = &self.review_override {
-            command.args([
-                "--leg",
-                leg,
-                "--override-reason",
-                reason,
-                "--no-fallthrough",
-            ]);
+        let (record, stderr) = if native {
+            let record = pg_worker_core::review_split::dispatch_review_seats(
+                &card,
+                &prompt,
+                &families,
+                super::review_route::remaining(deadline)?.as_secs().max(1),
+                false,
+                muse_pin.as_deref(),
+                self.review_override.is_none(),
+            )?;
+            (record, String::new())
         } else {
-            command.arg("--seats");
-        }
-        let wait = super::review_route::remaining(deadline)?
-            .as_secs()
-            .saturating_sub(1);
-        let printed = super::review_route::capture(
+            let serialized_card = card.to_string();
+            let mut command = review_command(self);
             command
-                .arg("--prompt-file")
-                .arg(&prompt_path)
-                .args(["--wait", &wait.to_string(), "--json"])
-                .current_dir(&self.repo),
-            deadline,
-        )?;
-        let stderr = String::from_utf8_lossy(&printed.stderr);
-        let record = printed_record(&String::from_utf8_lossy(&printed.stdout));
-        if printed.status.code() == Some(10) {
-            let stderr_tail = record
-                .as_ref()
-                .and_then(|row| {
-                    let seat = review_group::seats(row)
-                        .ok()
-                        .and_then(|seats| seats.first());
-                    seat.unwrap_or(row)["stderr_tail"].as_str()
-                })
-                .unwrap_or_default();
-            let diagnostic = stderr_tail.lines().chain(stderr.lines()).find(|line| {
-                line.strip_prefix("REVIEW ")
-                    .and_then(|line| line.split_once(" FAIL client_missing "))
-                    .is_some_and(|(tag, path)| {
-                        !tag.is_empty()
-                            && !tag.contains(char::is_whitespace)
-                            && !path.trim().is_empty()
-                    })
-            });
-            if let Some(line) = diagnostic {
-                return Ok(json!({"status":"client_missing","head":head,"reason":line}));
-            }
-            let detail = if stderr.trim().is_empty() {
-                stderr_tail.trim()
+                .args(&self.review_cli[1..])
+                .arg("--state")
+                .arg(&self.state)
+                .args(["spawn", "--card", &serialized_card, "--role", "review"])
+                .args(families.iter().flat_map(|f| ["--exclude-family", f]));
+            if let Some((leg, reason)) = &self.review_override {
+                command.args([
+                    "--leg",
+                    leg,
+                    "--override-reason",
+                    reason,
+                    "--no-fallthrough",
+                ]);
             } else {
-                stderr.trim()
-            };
-            return Err(format!("review CLI failed with exit code 10: {detail}"));
-        }
-        let record =
-            record.ok_or_else(|| format!("review run returned no record: {}", stderr.trim()))?;
+                command.arg("--seats");
+            }
+            let wait = super::review_route::remaining(deadline)?
+                .as_secs()
+                .saturating_sub(1);
+            let printed = super::review_route::capture(
+                command
+                    .arg("--prompt-file")
+                    .arg(&prompt_path)
+                    .args(["--wait", &wait.to_string(), "--json"])
+                    .current_dir(&self.repo),
+                deadline,
+            )?;
+            let stderr = String::from_utf8_lossy(&printed.stderr);
+            let record = printed_record(&String::from_utf8_lossy(&printed.stdout));
+            if printed.status.code() == Some(10) {
+                let stderr_tail = record
+                    .as_ref()
+                    .and_then(|row| {
+                        let seat = review_group::seats(row)
+                            .ok()
+                            .and_then(|seats| seats.first());
+                        seat.unwrap_or(row)["stderr_tail"].as_str()
+                    })
+                    .unwrap_or_default();
+                let diagnostic = stderr_tail.lines().chain(stderr.lines()).find(|line| {
+                    line.strip_prefix("REVIEW ")
+                        .and_then(|line| line.split_once(" FAIL client_missing "))
+                        .is_some_and(|(tag, path)| {
+                            !tag.is_empty()
+                                && !tag.contains(char::is_whitespace)
+                                && !path.trim().is_empty()
+                        })
+                });
+                if let Some(line) = diagnostic {
+                    return Ok(json!({"status":"client_missing","head":head,"reason":line}));
+                }
+                let detail = if stderr.trim().is_empty() {
+                    stderr_tail.trim()
+                } else {
+                    stderr.trim()
+                };
+                return Err(format!("review CLI failed with exit code 10: {detail}"));
+            }
+            let record = record
+                .ok_or_else(|| format!("review run returned no record: {}", stderr.trim()))?;
+            (record, stderr.into_owned())
+        };
         let paths = crate::review_citation::diff_paths(&self.cwd, Some(&self.base_pin()), head);
         let group = if record["seat_group"].is_string() {
             Some(record.clone())

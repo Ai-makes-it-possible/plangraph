@@ -203,7 +203,10 @@ ledger before starting a fix. The progress rule in `round_progress.rs` uses that
 ledger and caps it at
 `MAX_ROUNDS` (exit 3 with `round_stop` `round_cap`, `no_progress` or
 `slow_progress`; `no_session` when Codex
-reported no session ID to resume). ACCEPT starts the affected tests and lints.
+reported no session ID to resume). Before review, each planned Clippy command
+has nine minutes to lint its targets in the writer's reserved Cargo slot. A
+timeout names the Cargo command and its limit. ACCEPT starts the affected
+tests and lints.
 The exact-head receipt at `<git-dir>/fast-checks/<head>` keeps check timings and
 results. Read it with `plangraph fast-checks --stamp-green <head>`. The worker
 records passing fast checks only after validating the receipt for that head.

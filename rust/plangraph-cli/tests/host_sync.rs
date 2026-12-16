@@ -33,6 +33,32 @@ fn stdout(output: &Output) -> String {
 }
 
 #[test]
+fn host_sync_reports_muse_cli_installation() {
+    let home = tempfile::tempdir().unwrap();
+    for tool in ["handoff-check", "resume-digest", "fleet-name"] {
+        make_exec(&home.path().join(tool));
+    }
+    let run = || {
+        run_bin(
+            env!("CARGO_BIN_EXE_host-sync"),
+            home.path(),
+            home.path(),
+            &[],
+            &[],
+        )
+    };
+    assert!(stdout(&run()).contains("WARN muse: missing from PATH"));
+    let executable = if cfg!(windows) { "muse.cmd" } else { "muse" };
+    let user_install = home.path().join(".local/bin").join(executable);
+    make_exec(&user_install);
+    assert!(stdout(&run()).contains(&format!("OK muse: {}", user_install.display())));
+
+    let on_path = home.path().join(executable);
+    make_exec(&on_path);
+    assert!(stdout(&run()).contains(&format!("OK muse: {}", on_path.display())));
+}
+
+#[test]
 fn wsl_guard_install_skips_non_windows_placement() {
     let root = tempfile::tempdir().unwrap();
     let policy = root.path().join("placement.json");

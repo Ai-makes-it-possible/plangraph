@@ -14,45 +14,14 @@ pub(crate) fn isolate(
     run_id: Option<&str>,
     item_keys: &[String],
 ) -> Result<Option<Disposable>, ToolError> {
-    let Some(head) = head.filter(|_| leg["harness"] == "agy") else {
+    let muse = crate::muse::is_muse(leg);
+    let Some(head) = head.filter(|_| muse || leg["harness"] == "agy") else {
         return Ok(None);
     };
-    let source = launch.cwd.to_string_lossy().into_owned();
-    let clone = Disposable::create(
-        &launch.cwd,
-        Owner {
-            kind: CheckoutKind::Review,
-            run_id,
-            item_keys,
-        },
-        "plangraph-agy-review-",
-        |path| {
-            let step = |cwd: &Path, args: &[&str]| {
-                git(cwd, args).map_err(|error| {
-                    std::io::Error::other(error.into_error_data().message.into_owned())
-                })
-            };
-            step(
-                &launch.cwd,
-                &[
-                    "clone",
-                    "--shared",
-                    "--no-checkout",
-                    "--",
-                    &source,
-                    &path.to_string_lossy(),
-                ],
-            )?;
-            step(path, &["checkout", "--detach", head])?;
-            step(path, &["remote", "remove", "origin"])?;
-            Ok(())
-        },
-    )
-    .map_err(|error| parameter(format!("could not create review checkout: {error}")))?;
-    if pg_worker_core::seat_pool::verify_review_head(clone.path(), head).is_err()
-        || !git(clone.path(), &["remote"])?.is_empty()
-    {
-        return Err(parameter("review clone does not match stamped HEAD"));
+    let clone = pinned_clone(&launch.cwd, head, run_id, item_keys)?;
+    if muse {
+        launch.cwd = clone.path().into();
+        return Ok(Some(clone));
     }
     // D-6054: headless permission globs cannot reliably constrain commands.
     // Allow commands only after switching to a remote-free disposable clone.
@@ -82,7 +51,54 @@ pub(crate) fn isolate(
     Ok(Some(clone))
 }
 
-pub(super) fn verify_completion(
+/// Materialize a pinned review head without an origin remote or a shared worktree.
+pub(crate) fn pinned_clone(
+    source: &Path,
+    head: &str,
+    run_id: Option<&str>,
+    item_keys: &[String],
+) -> Result<Disposable, ToolError> {
+    let clone = Disposable::create(
+        source,
+        Owner {
+            kind: CheckoutKind::Review,
+            run_id,
+            item_keys,
+        },
+        "plangraph-cli-review-",
+        |path| {
+            let step = |cwd: &Path, args: &[&str]| {
+                git(cwd, args).map_err(|error| {
+                    std::io::Error::other(error.into_error_data().message.into_owned())
+                })
+            };
+            step(
+                source,
+                &[
+                    "clone",
+                    "--shared",
+                    "--no-checkout",
+                    "--",
+                    &source.to_string_lossy(),
+                    &path.to_string_lossy(),
+                ],
+            )?;
+            step(path, &["checkout", "--detach", head])?;
+            step(path, &["remote", "remove", "origin"])?;
+            Ok(())
+        },
+    )
+    .map_err(|error| parameter(format!("could not create review checkout: {error}")))?;
+    if pg_worker_core::seat_pool::verify_review_head(clone.path(), head).is_err()
+        || !git(clone.path(), &["remote"])?.is_empty()
+    {
+        return Err(parameter("review clone does not match stamped HEAD"));
+    }
+    Ok(clone)
+}
+
+/// Verify the checkout and the diff binding after a reviewer exits.
+pub(crate) fn verify_completion(
     cwd: &Path,
     checkout: Option<&Path>,
     head: &str,

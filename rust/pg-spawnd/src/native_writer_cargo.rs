@@ -292,6 +292,14 @@ impl Host {
 
     /// Run the committed head's format and lint steps in the writer's reserved slot.
     pub(super) fn pre_review_lints(&self) -> Result<(), String> {
+        self.pre_review_lints_with(pg_worker_core::host_command::capture)
+    }
+
+    /// Run each planned Cargo step with the admitted target and a bounded subprocess.
+    fn pre_review_lints_with(
+        &self,
+        mut run_lint: impl FnMut(&mut Command, Duration) -> io::Result<Output>,
+    ) -> Result<(), String> {
         if !self.cwd.join("rust/Cargo.toml").is_file()
             || !self.cwd.join("tools/ci_select.py").is_file()
         {
@@ -323,11 +331,7 @@ impl Host {
             if place.is_none() {
                 place = Some(self.claim_build_place(&self.cargo_build()?)?);
             }
-            run_pre_review_lint(
-                &mut lint,
-                &args.join(" "),
-                pg_worker_core::host_command::capture,
-            )?;
+            run_pre_review_lint(&mut lint, &args.join(" "), &mut run_lint)?;
         }
         Ok(())
     }

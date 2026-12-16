@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use std::io::{Read, Write};
 
 /// Read a scoped dispatch request on stdin and print the durable seat envelope.
-pub(crate) fn run(out: &mut dyn Write) -> Result<(), String> {
+pub(crate) fn run(out: &mut dyn Write, tool: &str) -> Result<(), String> {
     let mut input = Vec::new();
     std::io::stdin()
         .take(8 * 1024 * 1024)
@@ -11,14 +11,14 @@ pub(crate) fn run(out: &mut dyn Write) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let args: serde_json::Map<String, Value> =
         serde_json::from_slice(&input).map_err(|e| e.to_string())?;
-    let response = dispatch(args)?;
+    let response = dispatch(args, tool)?;
     serde_json::to_writer(&mut *out, &response).map_err(|e| e.to_string())?;
     writeln!(out).map_err(|e| e.to_string())
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 /// Keep an attached native writer's review wait within its phase budget.
-fn dispatch(args: serde_json::Map<String, Value>) -> Result<Value, String> {
+fn dispatch(args: serde_json::Map<String, Value>, tool: &str) -> Result<Value, String> {
     let deadline = args
         .get("card")
         .and_then(|card| card["native_review_deadline_unix"].as_f64());
@@ -29,21 +29,29 @@ fn dispatch(args: serde_json::Map<String, Value>) -> Result<Value, String> {
         .map_err(|e| e.to_string())?;
     runtime.block_on(async {
         let Some(deadline) = deadline else {
-            return request(args).await;
+            return request(args, tool).await;
         };
         let remaining = (deadline - pg_worker_core::run::finalize::now()).clamp(0.0, 86400.0);
-        tokio::time::timeout(std::time::Duration::from_secs_f64(remaining), request(args))
-            .await
-            .map_err(|_| "review_deadline: split review family coverage still outstanding")?
+        tokio::time::timeout(
+            std::time::Duration::from_secs_f64(remaining),
+            request(args, tool),
+        )
+        .await
+        .map_err(|_| "review_deadline: split review family coverage still outstanding")?
     })
 }
 
-/// Submit the split request and wait for the matching supervisor response.
-#[cfg(unix)]
-async fn request(args: serde_json::Map<String, Value>) -> Result<Value, String> {
+/// Submit the review request and wait for the matching supervisor response.
+#[cfg(any(unix, windows))]
+async fn request(args: serde_json::Map<String, Value>, tool: &str) -> Result<Value, String> {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-    let path = crate::transport_unix::resolve_socket_path(None)?;
-    let stream = crate::transport_unix::connect(&path).await?;
+    #[cfg(unix)]
+    let stream = {
+        let path = crate::transport_unix::resolve_socket_path(None)?;
+        crate::transport_unix::connect(&path).await?
+    };
+    #[cfg(windows)]
+    let stream = crate::transport_windows::connect().await?;
     let mut stream = BufReader::new(stream);
     let initialize = json!({"jsonrpc":"2.0","id":1,"method":"initialize",
             "params":{"protocolVersion":"2025-03-26","capabilities":{},
@@ -63,7 +71,7 @@ async fn request(args: serde_json::Map<String, Value>) -> Result<Value, String> 
     }
     let notify = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
     let call = json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
-            "params":{"name":"plangraph_agent_spawn","arguments":args}});
+            "params":{"name":tool,"arguments":args}});
     stream
         .write_all(format!("{notify}\n{call}\n").as_bytes())
         .await
@@ -92,7 +100,7 @@ async fn request(args: serde_json::Map<String, Value>) -> Result<Value, String> 
     }
 }
 
-#[cfg(not(unix))]
-fn dispatch(_args: serde_json::Map<String, Value>) -> Result<Value, String> {
-    Err("split review dispatch requires a Unix review supervisor".into())
+#[cfg(not(any(unix, windows)))]
+fn dispatch(_args: serde_json::Map<String, Value>, _tool: &str) -> Result<Value, String> {
+    Err("review dispatch requires a local review supervisor".into())
 }

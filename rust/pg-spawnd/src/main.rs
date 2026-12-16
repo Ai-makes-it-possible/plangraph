@@ -48,6 +48,7 @@ mod mcp_helpers;
 mod mcp_owned;
 mod mcp_receipts;
 mod memory_legs;
+mod muse;
 #[cfg(all(test, unix))]
 mod named_host_spawn_tests;
 mod native_batch_admission;

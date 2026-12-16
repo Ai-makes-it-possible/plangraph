@@ -295,3 +295,31 @@ fn pre_review_clippy_runs_each_planned_package_separately() {
         ),
     );
 }
+
+/// A cold Clippy compile gets the Rust check budget and reports its identity on timeout.
+#[test]
+fn pre_review_clippy_uses_the_cold_build_budget_and_names_its_timeout() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut host, _, cwd) = fixture_host(&dir);
+    let git = |args: &[&str]| {
+        super::super::output(pg_worker_core::git_test_support::command(&cwd).args(args)).unwrap()
+    };
+    git(&["update-ref", &host.base_pin(), "HEAD"]);
+    for path in ["rust/Cargo.toml", "tools/ci_select.py"] {
+        fs::create_dir_all(cwd.join(path).parent().unwrap()).unwrap();
+        fs::write(cwd.join(path), "").unwrap();
+    }
+    pg_worker_core::executable_test_support::write_private_executable(
+        dir.path().join("plangraph"),
+        "#!/bin/sh\nprintf '%s\\n' 'rust/clippy: cargo clippy -p fixture'\n",
+    );
+    host.tool_path = format!("{}:{}", dir.path().display(), host.tool_path);
+    let error = host
+        .pre_review_lints_with(|command, timeout| {
+            assert!(command.get_args().any(|arg| arg == "clippy"));
+            assert_eq!(timeout, Duration::from_secs(900));
+            Err(io::Error::new(io::ErrorKind::TimedOut, "command timed out"))
+        })
+        .unwrap_err();
+    assert_eq!(error, "cargo clippy -p fixture timed out after 900 seconds");
+}

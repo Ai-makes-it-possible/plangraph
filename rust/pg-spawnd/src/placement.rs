@@ -180,7 +180,19 @@ pub(crate) fn route(state: &Path, args: &Args) -> Result<String, ToolError> {
 fn route_plan(state: &Path, args: &Args) -> Result<String, ToolError> {
     crate::card_sandbox::check(args)?;
     let args = &crate::leg_ref::admit(&crate::leg_ref::AdapterCatalog::new(state), args)?;
-    let mut argv = route_args(args)?;
+    let native_muse = std::env::var_os("PG_SPAWND_ADAPTER").is_none();
+    let installed = native_muse && crate::muse::executable().is_some();
+    let native_pair = installed
+        && args.get("role") == Some(&Value::from("review"))
+        && args["card"]["required_review_pair"] == true
+        && args["card"]["review_parts"] != true;
+    let mut card = route_card(args)?;
+    if native_pair {
+        // The legacy planner supplies admitted candidates for the native pair.
+        card["required_review_pair"] = Value::Bool(false);
+        card["repository_review_required"] = Value::Bool(true);
+    }
+    let mut argv = route_args_for_card(args, card)?;
     let fallback = std::env::current_dir().map_err(|e| ToolError::Internal(e.to_string()))?;
     let repo = args["card"]
         .get("repo")
@@ -199,7 +211,40 @@ fn route_plan(state: &Path, args: &Args) -> Result<String, ToolError> {
             .and_then(Value::as_str)
             .unwrap_or("implement"),
     );
-    let text = crate::cli_review::select(args, run(state, argv, Duration::from_secs(30), false)?)?;
+    let prepared = run(state, argv, Duration::from_secs(30), false)?;
+    let text = if native_muse || crate::muse::pinned(args) {
+        let mut plan: Value =
+            serde_json::from_str(&prepared).map_err(|_| parameter("invalid route plan"))?;
+        let request = Value::Object(args.clone());
+        let request = if installed {
+            crate::launch::with_head_writers(&request, &crate::prompt::repos())?
+        } else {
+            request
+        };
+        crate::muse::extend_route(&mut plan, request.as_object().unwrap(), installed);
+        if crate::muse::pinned(args) && !crate::muse::is_muse(&plan["first_leg"]) {
+            return Err(parameter("pinned Muse leg is unavailable"));
+        }
+        if native_pair
+            && !plan["review_seats"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(crate::muse::is_muse)
+        {
+            // Reapply the legacy pair policy when native Muse was ineligible.
+            let mut legacy = route_args(args)?;
+            if mode == pg_worker_core::work_mode::WorkMode::Auto {
+                legacy.push("--writer-snapshot".into());
+            }
+            run(state, legacy, Duration::from_secs(30), false)?
+        } else {
+            plan.to_string()
+        }
+    } else {
+        prepared
+    };
+    let text = crate::cli_review::select(args, text)?;
     let lab = crate::lab::Lab::load().map_err(parameter)?;
     let text = if lab.enabled {
         let repos = crate::prompt::repos();
@@ -258,7 +303,16 @@ fn resolve_work_mode(
 pub(crate) fn probe(state: &Path, args: &Args) -> Result<String, ToolError> {
     crate::leg_ref::check_review_role(args)?;
     let mut argv = vec!["probe".into()];
-    strings(args, "leg", "--leg", &mut argv)?;
+    let mut legacy = args.clone();
+    let explicit = legacy
+        .get_mut("leg")
+        .and_then(Value::as_array_mut)
+        .map(|ids| {
+            let before = ids.len();
+            ids.retain(|id| id != &crate::muse::leg()["id"]);
+            (ids.len() < before, ids.is_empty())
+        });
+    strings(&legacy, "leg", "--leg", &mut argv)?;
     boolean(args, "all_writers", "--all-writers", &mut argv)?;
     let mut timeout = 30.0;
     if let Some(value) = args.get("timeout") {
@@ -270,7 +324,34 @@ pub(crate) fn probe(state: &Path, args: &Args) -> Result<String, ToolError> {
         argv.extend(["--timeout".into(), value.to_string()]);
     }
     argv.push("--json".into());
-    run(state, argv, Duration::from_secs_f64(timeout), true)
+    let requested = explicit.is_some_and(|(native, _)| native)
+        || args.get("all_writers") == Some(&Value::Bool(true))
+        || (args
+            .get("leg")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty)
+            && crate::muse::executable().is_some());
+    let mut result: Value =
+        if explicit == Some((true, true)) && args.get("all_writers") != Some(&Value::Bool(true)) {
+            serde_json::json!({"ok":true,"probes":[]})
+        } else {
+            serde_json::from_str(&run(state, argv, Duration::from_secs_f64(timeout), true)?)
+                .map_err(|_| parameter("invalid probe response"))?
+        };
+    if requested {
+        let probe = crate::muse::probe(Duration::from_secs_f64(
+            args.get("timeout")
+                .and_then(Value::as_f64)
+                .unwrap_or(15.0)
+                .min(585.0),
+        ));
+        result["ok"] = Value::Bool(result["ok"] == true && probe["ok"] == true);
+        result["probes"]
+            .as_array_mut()
+            .ok_or_else(|| parameter("invalid probe rows"))?
+            .push(probe);
+    }
+    Ok(result.to_string())
 }
 
 /// Validate and check the native card's whole scope before entering RAM/SSH placement.

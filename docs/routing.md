@@ -310,7 +310,9 @@ When both are unavailable, Antigravity Sonnet and Opus precede the direct Claude
 subscription. For hard implementation cards, the direct subscription tries
 Sonnet xhigh before Sonnet high. A booked Codex quota remains visible as
 `codex_limited` when a Claude writer enters the plan. Reviews exclude every
-writer family regardless of the serving subscription. The D-6652 / D-7190 review path serves the two
+writer family regardless of the serving subscription. A host with Muse Code
+offers `muse-ember-1.1` in the native spawner ahead of the OpenCode Muse legs for
+review and implementation. The D-6652 / D-7190 review path serves the two
 required OpenCode seats (`opencode-go-muse-ember`, `opencode-go-deepseek-v4-flash`,
 with checkout reads) outside every writer family, with `opencode-meta-muse-ember`
 (`meta/muse-ember-1.1`) ranked directly after as the Meta API fallback (skipped with

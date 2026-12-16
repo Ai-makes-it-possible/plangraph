@@ -14,7 +14,7 @@ pub(crate) fn timeout(record: &Value) -> bool {
         || record["exit_code"] == 124
         || matches!(
             record["reason"].as_str(),
-            Some("timeout" | "max_time" | "max_s")
+            Some("timeout" | "max_time" | "max_s" | "muse_timeout")
         )
 }
 

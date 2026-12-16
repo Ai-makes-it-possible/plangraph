@@ -182,6 +182,10 @@ It re-verifies resolution on `PATH` and prints `LINKED <tool>: ...` on success
 or a named `FAIL <tool>: ...` line (exiting `1`) when the tool cannot be linked
 or still does not resolve on `PATH`.
 
+The Rust host-sync command and release installer look for Muse Code in the
+service PATH and then the user's `~/.local/bin`, including `muse.cmd` on Windows.
+A missing installation prints `WARN muse`.
+
 ## Keeper lazy-import review disposition
 
 The admin import LOW does not apply: `src/plangraph/keeper/cli.py:308`

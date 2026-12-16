@@ -7,7 +7,6 @@ use crate::review_git::{
 use pg_worker_core::review_split::{
     group_banner, plan_groups_from_measured, SeatVerdict, TestGaming,
 };
-use pg_worker_core::run::record::run_dir;
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,6 +17,8 @@ mod args;
 pub use args::{parse_args, usage};
 #[path = "review_seat_completion.rs"]
 mod completion;
+#[path = "review_dispatch.rs"]
+mod dispatch;
 #[path = "review_gate.rs"]
 mod gate;
 #[path = "review_no_verdict.rs"]
@@ -26,6 +27,7 @@ mod no_verdict;
 mod outcome;
 #[path = "review_part_report.rs"]
 mod part_report;
+use dispatch::spawn_one_seat;
 use outcome::{evaluate_seat_record, print_seat};
 
 #[derive(Debug, Clone)]
@@ -258,139 +260,6 @@ fn run_route(
         .map_err(|e| format!("invalid JSON from spawner route: {e}"))
 }
 
-fn extract_records(raw: &Value) -> Result<Vec<Value>, String> {
-    if let Some(arr) = raw.as_array() {
-        return Ok(arr.clone());
-    }
-    if let Some(arr) = raw.get("runs").and_then(Value::as_array) {
-        return Ok(arr.clone());
-    }
-    if let Some(arr) = raw.get("seats").and_then(Value::as_array) {
-        return Ok(arr.clone());
-    }
-    if raw.is_object() {
-        return Ok(vec![raw.clone()]);
-    }
-    Err("spawner spawn JSON was neither an object nor a list".to_owned())
-}
-
-fn load_authoritative_record(rec: Value, state_dir: Option<&Path>) -> (Value, Option<PathBuf>) {
-    let run_id = rec["run_id"].as_str().unwrap_or("").to_owned();
-    let run_dir = state_dir.and_then(|state| run_dir(state, &run_id).ok());
-    let on_disk = run_dir
-        .as_ref()
-        .map(|d| d.join("record.json"))
-        .filter(|p| p.is_file())
-        .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok());
-    (on_disk.unwrap_or(rec), run_dir)
-}
-
-/// Spawn a review slot or its one pinned replacement.
-#[allow(clippy::too_many_arguments)]
-fn spawn_one_seat(
-    repo_root: &Path,
-    state_dir: Option<&Path>,
-    work_dir: &Path,
-    slot: usize,
-    total: usize,
-    expected_head: &str,
-    card: &Value,
-    prompt: &str,
-    families: &[String],
-    paths: &[String],
-    args: &ReviewArgs,
-    alternate: Option<&str>,
-) -> Result<Vec<SeatOutcome>, String> {
-    let card_path = work_dir.join(format!("card-{slot}.json"));
-    let prompt_path = work_dir.join(format!("prompt-{slot}.txt"));
-    fs::write(
-        &card_path,
-        serde_json::to_string_pretty(card).map_err(|e| format!("serialize card: {e}"))?,
-    )
-    .map_err(|e| format!("write {}: {e}", card_path.display()))?;
-    fs::write(&prompt_path, prompt).map_err(|e| format!("write {}: {e}", prompt_path.display()))?;
-
-    let mut cmd = spawner_command(repo_root);
-    if let Some(st) = state_dir {
-        cmd.arg("--state").arg(st);
-    }
-    cmd.current_dir(repo_root);
-    cmd.args(["spawn", "--card", &format!("@{}", card_path.display())]);
-    cmd.args(["--role", "review"]);
-    for fam in families {
-        cmd.args(["--exclude-family", fam]);
-    }
-    cmd.args(["--prompt-file", &prompt_path.display().to_string()]);
-    // A workspace review names no cwd: an explicit checkout would pin the seat to this host.
-    if card["review_workspace"] != true {
-        cmd.args(["--cwd", &repo_root.display().to_string()]);
-    }
-    cmd.args(["--wait", &args.wait_s.to_string()]);
-    if args.dry_run {
-        cmd.arg("--dry-run");
-    }
-    if let Some(leg) = alternate {
-        cmd.args(["--leg", leg, "--leg-only"]);
-    } else if args.seats {
-        cmd.arg("--seats");
-    }
-    cmd.arg("--json");
-
-    let out = cmd
-        .output()
-        .map_err(|e| format!("failed to run spawner spawn: {e}"))?;
-    let raw: Value = serde_json::from_slice(&out.stdout).map_err(|e| {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-        format!("spawner spawn returned non-JSON ({e}): stderr={stderr} stdout={stdout}")
-    })?;
-    let records = extract_records(&raw)?;
-    let outcomes: Vec<SeatOutcome> = records
-        .into_iter()
-        .map(|rec| {
-            let (record, run_dir) = load_authoritative_record(rec, state_dir);
-            let seat = evaluate_seat_record(
-                slot,
-                total,
-                expected_head,
-                paths,
-                &record,
-                run_dir.as_deref(),
-            );
-            if !args.dry_run {
-                if let Some(state) = state_dir {
-                    no_verdict::book(state, &seat, &record);
-                }
-            }
-            if !args.dry_run && seat.verdict == Some(SeatVerdict::Pending) {
-                let state = state_dir.ok_or("review state directory unavailable")?;
-                let (path, expected_end) =
-                    completion::defer(state, expected_head, &seat.run_id, &record)?;
-                println!(
-                    "PENDING run={} expected_end={} review_file={}",
-                    seat.run_id,
-                    expected_end,
-                    path.display()
-                );
-            }
-            Ok(seat)
-        })
-        .collect::<Result<_, String>>()?;
-    if requires_distinct_families(args.seats, alternate)
-        && outcomes
-            .iter()
-            .filter(|seat| !seat.family.is_empty() && seat.family != "unknown")
-            .map(|seat| seat.family.as_str())
-            .collect::<std::collections::BTreeSet<_>>()
-            .len()
-            < 2
-    {
-        return Err(format!("SEAT {slot}/{total} verdict=MISSING second family"));
-    }
-    Ok(outcomes)
-}
-
 /// Determine whether this spawn has to return a pair of different model families.
 fn requires_distinct_families(seats: bool, alternate: Option<&str>) -> bool {
     seats && alternate.is_none()
@@ -489,7 +358,14 @@ fn review_group(
     )
     .map_err(|e| format!("write route card: {e}"))?;
 
-    let route_json = run_route(&resolved.repo_root, state_dir, &route_card_path, families)?;
+    let route_json = if std::env::var_os("PLANGRAPH_SPAWNER_CMD").is_none()
+        && pg_worker_core::muse::executable().is_some()
+        && pg_worker_core::env_check::has_cli("pg-spawnd")
+    {
+        pg_worker_core::review_split::supervisor_review_route(&base_card, families)?
+    } else {
+        run_route(&resolved.repo_root, state_dir, &route_card_path, families)?
+    };
     let first_leg = route_json
         .get("first_leg")
         .filter(|v| !v.is_null())
@@ -524,6 +400,15 @@ fn review_group(
 
     let route_legs = route_json["legs"].as_array().map_or(&[][..], Vec::as_slice);
     let first_leg_id = first_leg["id"].as_str();
+    let native = if args.seats {
+        route_json["review_seats"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|leg| leg["harness"] == "muse")
+    } else {
+        first_leg["harness"] == "muse"
+    };
     let total = groups.len();
     let mut outcomes: Vec<SeatOutcome> = std::thread::scope(|scope| {
         let mut handles = Vec::with_capacity(total);
@@ -569,6 +454,11 @@ fn review_group(
                         group_paths,
                         args,
                         alternate,
+                        alternate.map_or(native, |id| {
+                            route_legs
+                                .iter()
+                                .any(|leg| leg["id"] == id && leg["harness"] == "muse")
+                        }),
                     )
                 };
                 let mut seats = spawn(&card, None)?;

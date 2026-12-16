@@ -229,6 +229,10 @@ pub(super) fn run(args: &[OsString]) -> i32 {
             // Informational: unmanaged site executables show up in every host-sync log; the
             // failing gate is `plangraph doctor site`.
             if let Some(home) = home {
+                println!(
+                    "{}",
+                    super::muse_check(std::env::var_os("PATH").as_deref(), Some(&home))
+                );
                 // The host's Rust build settings come with every release: a fresh host has them
                 // after its first sync, an existing host keeps the keys it set itself.
                 let (code, rows) = crate::setup::run_selected(

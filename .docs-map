@@ -451,3 +451,7 @@ rust/pg-spawnd/src/session/placement_capacity.rs -> docs/spawner-sessions.md
 rust/pg-spawnd/tests/fleet_launch/cpu_placement.rs -> docs/spawner-sessions.md
 rust/pg-spawnd/tests/fleet_launch/remote_mirror.rs -> docs/spawner-sessions.md
 rust/pg-spawnd/tests/fleet_ps.rs -> docs/spawner-ps.md
+rust/pg-spawnd/muse-leg.json -> docs/SPAWNER.md
+rust/pg-spawnd/src/muse*.rs -> docs/SPAWNER.md
+rust/worker-core/src/muse.rs -> docs/SPAWNER.md
+rust/plangraph-cli/src/review_dispatch.rs -> docs/SPAWNER.md
