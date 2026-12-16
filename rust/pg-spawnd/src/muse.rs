@@ -156,10 +156,7 @@ fn review_env(name: &str) -> bool {
     )
 }
 
-/// Resolve the owner-installed CLI on the launching host.
-pub(crate) fn executable() -> Option<PathBuf> {
-    pg_worker_core::env_check::find_cli("muse", std::env::var_os("PATH").as_deref())
-}
+pub(crate) use pg_worker_core::muse::executable;
 
 /// Probe the same model and request transport used by a review seat.
 pub(crate) fn probe(timeout: Duration) -> Value {

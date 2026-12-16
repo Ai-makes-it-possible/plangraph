@@ -178,9 +178,9 @@ It re-verifies resolution on `PATH` and prints `LINKED <tool>: ...` on success
 or a named `FAIL <tool>: ...` line (exiting `1`) when the tool cannot be linked
 or still does not resolve on `PATH`.
 
-The Rust host-sync command and release installer report whether Muse Code
-resolves on PATH on that host, including `muse.cmd` on Windows. A missing Muse
-installation prints `WARN muse` and makes the Muse leg unavailable on that host.
+The Rust host-sync command and release installer look for Muse Code in the
+service PATH and then the user's `~/.local/bin`, including `muse.cmd` on Windows.
+A missing installation prints `WARN muse`.
 
 ## Keeper lazy-import review disposition
 

@@ -169,8 +169,8 @@ fn route_args_with_pair(args: &Args, native_pair: bool) -> Result<Vec<String>, T
 pub(crate) fn route(state: &Path, args: &Args) -> Result<String, ToolError> {
     crate::card_sandbox::check(args)?;
     let args = &crate::leg_ref::admit(&crate::leg_ref::AdapterCatalog::new(state), args)?;
-    let installed =
-        crate::muse::executable().is_some() && std::env::var_os("PG_SPAWND_ADAPTER").is_none();
+    let native_muse = std::env::var_os("PG_SPAWND_ADAPTER").is_none();
+    let installed = native_muse && crate::muse::executable().is_some();
     let native_pair = installed
         && args.get("role") == Some(&Value::from("review"))
         && args["card"]["required_review_pair"] == true
@@ -195,13 +195,15 @@ pub(crate) fn route(state: &Path, args: &Args) -> Result<String, ToolError> {
             .unwrap_or("implement"),
     );
     let prepared = run(state, argv, Duration::from_secs(30), false)?;
-    let text = if installed || crate::muse::pinned(args) {
+    let text = if native_muse || crate::muse::pinned(args) {
         let mut plan: Value =
             serde_json::from_str(&prepared).map_err(|_| parameter("invalid route plan"))?;
-        let request = crate::launch::with_head_writers(
-            &Value::Object(args.clone()),
-            &crate::prompt::repos(),
-        )?;
+        let request = Value::Object(args.clone());
+        let request = if installed {
+            crate::launch::with_head_writers(&request, &crate::prompt::repos())?
+        } else {
+            request
+        };
         crate::muse::extend_route(&mut plan, request.as_object().unwrap(), installed);
         if crate::muse::pinned(args) && !crate::muse::is_muse(&plan["first_leg"]) {
             return Err(parameter("pinned Muse leg is unavailable"));

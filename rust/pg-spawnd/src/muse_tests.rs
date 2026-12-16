@@ -31,6 +31,10 @@ fn muse_routes_ahead_of_both_opencode_paths_only_when_available() {
     let mut missing = plan.clone();
     extend_route(&mut missing, request.as_object().unwrap(), false);
     assert_eq!(missing["legs"], plan["legs"]);
+    assert_eq!(
+        missing["skipped"],
+        json!([{"leg":"muse-ember-1.1","reason":"client_missing"}])
+    );
     for alias in ["meta", "muse"] {
         let request =
             json!({"role":"review","card":{"estimate_tokens":1000},"writer_families":[alias]});

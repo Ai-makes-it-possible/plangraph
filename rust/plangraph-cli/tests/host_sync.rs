@@ -49,8 +49,13 @@ fn host_sync_reports_muse_cli_installation() {
     };
     assert!(stdout(&run()).contains("WARN muse: missing from PATH"));
     let executable = if cfg!(windows) { "muse.cmd" } else { "muse" };
-    make_exec(&home.path().join(executable));
-    assert!(stdout(&run()).contains("OK muse:"));
+    let user_install = home.path().join(".local/bin").join(executable);
+    make_exec(&user_install);
+    assert!(stdout(&run()).contains(&format!("OK muse: {}", user_install.display())));
+
+    let on_path = home.path().join(executable);
+    make_exec(&on_path);
+    assert!(stdout(&run()).contains(&format!("OK muse: {}", on_path.display())));
 }
 
 #[test]

@@ -328,7 +328,9 @@ next eligible leg in its required review slot.
 ### Muse Code CLI
 
 The native spawner offers `muse-ember-1.1` for review and implementation on
-hosts with `muse` on PATH. The Meta-family leg is configured in
+hosts with Muse Code in the service PATH or the user's `~/.local/bin`.
+An unavailable CLI appears as `client_missing` in the worker's route.
+The Meta-family leg is configured in
 `rust/pg-spawnd/muse-leg.json` and precedes the OpenCode Muse Ember legs.
 `plangraph review --seats` and the native writer supervisor dispatch the Muse
 seat through the worker's review supervisor. The Muse and Meta family names

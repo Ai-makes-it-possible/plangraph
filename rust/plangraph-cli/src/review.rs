@@ -425,7 +425,7 @@ fn review_group(
     .map_err(|e| format!("write route card: {e}"))?;
 
     let route_json = if std::env::var_os("PLANGRAPH_SPAWNER_CMD").is_none()
-        && pg_worker_core::env_check::has_cli("muse")
+        && pg_worker_core::muse::executable().is_some()
         && pg_worker_core::env_check::has_cli("pg-spawnd")
     {
         pg_worker_core::review_split::supervisor_review_route(&base_card, families)?

@@ -1,5 +1,28 @@
-//! Muse Code headless terminal events and stable refusal categories.
+//! Muse Code discovery, terminal events and stable refusal categories.
 use serde_json::Value;
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
+
+/// Prefer the service PATH, then check the owner installation under the user's home.
+pub fn find_executable(path: Option<&OsStr>, home: Option<&Path>) -> Option<PathBuf> {
+    crate::env_check::find_cli("muse", path).or_else(|| {
+        let home = home.filter(|path| !path.as_os_str().is_empty())?;
+        let user_path = std::env::join_paths([home.join(".local/bin")]).ok()?;
+        crate::env_check::find_cli("muse", Some(&user_path))
+    })
+}
+
+/// Find the Muse CLI for the current host and service environment.
+pub fn executable() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH");
+    let home = ["HOME", "USERPROFILE"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .find(|value| !value.is_empty());
+    find_executable(path.as_deref(), home.as_deref().map(Path::new))
+}
 
 /// Return the terminal frame; prompt echoes, tool results and text deltas carry no verdict.
 fn terminal(log: &str) -> Option<Value> {
@@ -77,6 +100,25 @@ pub fn refusal(stdout: &str, stderr: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn muse_finds_the_user_install_and_prefers_the_service_path() {
+        let home = tempfile::tempdir().unwrap();
+        let service_bin = tempfile::tempdir().unwrap();
+        let user_bin = home.path().join(".local/bin");
+        std::fs::create_dir_all(&user_bin).unwrap();
+        let name = if cfg!(windows) { "muse.cmd" } else { "muse" };
+        let user_muse = user_bin.join(name);
+        let service_muse = service_bin.path().join(name);
+        let find = || find_executable(Some(service_bin.path().as_os_str()), Some(home.path()));
+        assert!(find().is_none());
+
+        crate::executable_test_support::write_executable(&user_muse, "");
+        assert_eq!(find(), Some(user_muse));
+
+        crate::executable_test_support::write_executable(&service_muse, "");
+        assert_eq!(find(), Some(service_muse));
+    }
 
     #[test]
     fn muse_refusals_read_provider_errors_and_ignore_verdict_prose() {
