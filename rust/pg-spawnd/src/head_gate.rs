@@ -9,6 +9,9 @@ use std::{
 
 #[path = "head_gate_policy.rs"]
 mod policy_binary;
+#[path = "head_gate_remote.rs"]
+mod remote;
+use remote::remote_head;
 
 /// The inputs pinned by the writer's run record.
 pub struct Gate<'a> {
@@ -283,56 +286,6 @@ pub fn run_for_push_with(
         return Err("HEAD changed during head gate".into());
     }
     Ok((log, ran))
-}
-
-/// Read the advertised push tip and fetch its object from that same endpoint when needed.
-fn remote_head(
-    cwd: &Path,
-    target: &str,
-    command: &impl Fn(&str) -> Command,
-) -> Result<Option<String>, String> {
-    git(cwd, &["check-ref-format", target])?;
-    let output = |args: &[&str]| {
-        pg_worker_core::host_command::output(
-            command("git")
-                .current_dir(cwd)
-                .env("GIT_TERMINAL_PROMPT", "0")
-                .args(args),
-            std::time::Duration::from_secs(30),
-        )
-        .map_err(|_| format!("could not inspect origin's destination for {target}"))
-        .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()))
-    };
-    let endpoint = output(&["remote", "get-url", "--push", "--all", "origin"])?;
-    let urls: Vec<_> = endpoint.lines().collect();
-    let [url] = urls.as_slice() else {
-        return Err("head gate requires one origin push destination".into());
-    };
-    let response = output(&["ls-remote", "--refs", "--", url, target])?;
-    let rows: Vec<_> = response.lines().collect();
-    let head = match rows.as_slice() {
-        [] => return Ok(None),
-        [line] => line
-            .strip_suffix(&format!("\t{target}"))
-            .filter(|head| {
-                matches!(head.len(), 40 | 64) && head.bytes().all(|byte| byte.is_ascii_hexdigit())
-            })
-            .ok_or("head gate received an invalid origin tip")?,
-        _ => return Err("head gate received multiple origin tips".into()),
-    };
-    let exists = || git(cwd, &["cat-file", "-e", &format!("{head}^{{commit}}")]);
-    if exists().is_err() {
-        output(&[
-            "fetch",
-            "--no-tags",
-            "--no-write-fetch-head",
-            "--",
-            url,
-            target,
-        ])?;
-        exists()?;
-    }
-    Ok(Some(head.into()))
 }
 
 /// Bind all writer-owned commits to admitted keys, excluding upstream refresh imports.

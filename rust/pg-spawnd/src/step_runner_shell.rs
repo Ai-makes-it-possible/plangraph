@@ -1,7 +1,7 @@
-//! The deterministic steps that are plain commands: worktree, fast checks and push. The
-//! steps that need an agent or a service are supplied by `Composite`'s `rest`.
+//! Shell-backed worktree and fast checks, plus draft lookup for a verified publication.
 
-use crate::step_runner::StepActions;
+use crate::step_runner::{StageSink, StepActions};
+use pg_worker_core::batch_steps::BatchSteps;
 use pg_worker_core::batch_steps::{
     CiClass, Claim, FastChecks, Fix, Push, Review, TrainJoin, Worktree, Write,
 };
@@ -82,12 +82,6 @@ impl<R: CommandRunner> ShellSteps<R> {
         )
     }
 
-    /// The stamp the review gate reads: the shared receipt of the worktree for this head.
-    fn stamp_path(&self, head: &str) -> Result<PathBuf, String> {
-        pg_worker_core::worktree::fast_check_stamp(&self.config.worktree_dir, head)
-            .map_err(|err| err.to_string())
-    }
-
     /// Create the worktree on a new lane branch at `base`. A failed add can leave a registered
     /// worktree (a failing post-checkout hook does), so it is removed and the branch is dropped
     /// when it still sits at `base`; the retry then starts clean.
@@ -166,47 +160,6 @@ impl<R: CommandRunner> ShellSteps<R> {
             stamp: stamp.to_string_lossy().into_owned(),
         })
     }
-
-    /// Push the accepted head as a fast-forward and return the draft pull request of the branch.
-    pub fn push(&mut self, head: &str, stamp: &str) -> Result<Push, String> {
-        let expected = self.stamp_path(head)?;
-        let green = std::fs::read_to_string(&expected)
-            .is_ok_and(|text| pg_worker_core::fast_check_stamp::text_is_green(&text, head));
-        if !green || Path::new(stamp) != expected {
-            return Err(format!("no fast-checks stamp for {head}"));
-        }
-        let dir = self.config.worktree_dir.clone();
-        let branch = self.config.branch.clone();
-        pg_worker_core::fast_check_stamp::push_with_receipt(
-            &dir,
-            head,
-            &format!("refs/heads/{branch}"),
-            |args| {
-                let mut command = argv(&["git"]);
-                command.extend(argv(args));
-                self.runner.run(&dir, &command)
-            },
-        )?;
-        let pr = draft_pr(
-            &branch,
-            None,
-            &self.config.pr_title,
-            &self.config.pr_body,
-            |args| self.runner.run(&dir, args),
-        )?;
-        Ok(Push { pr })
-    }
-}
-
-/// Find the existing lane PR or create a draft for human review.
-pub fn draft_pr(
-    branch: &str,
-    base: Option<&str>,
-    title: &str,
-    body: &str,
-    run: impl FnMut(&[String]) -> Result<String, String>,
-) -> Result<u64, String> {
-    bound_draft_pr(branch, None, None, base, title, body, run)
 }
 
 /// Verify an existing draft by repository, branch and head, or create on verified absence.
@@ -219,60 +172,55 @@ pub fn bound_draft_pr(
     body: &str,
     mut run: impl FnMut(&[String]) -> Result<String, String>,
 ) -> Result<u64, String> {
-    if let (Some(head), Some(repository)) = (head, repository) {
-        let list = argv(&[
-            "gh",
-            "pr",
-            "list",
-            "--repo",
-            repository,
-            "--head",
-            branch,
-            "--state",
-            "all",
-            "--json",
-            "number,headRefName,headRefOid,isCrossRepository,isDraft,baseRefName",
-        ]);
-        let verify = |run: &mut dyn FnMut(&[String]) -> Result<String, String>| -> Result<Option<u64>, String> {
+    let (Some(head), Some(repository)) = (head, repository) else {
+        return Err("draft pull request requires both head and repository".into());
+    };
+    let list = argv(&[
+        "gh",
+        "pr",
+        "list",
+        "--repo",
+        repository,
+        "--head",
+        branch,
+        "--state",
+        "all",
+        "--json",
+        "number,headRefName,headRefOid,isCrossRepository,isDraft,baseRefName",
+    ]);
+    let verify =
+        |run: &mut dyn FnMut(&[String]) -> Result<String, String>| -> Result<Option<u64>, String> {
             let rows: Vec<serde_json::Value> = serde_json::from_str(&run(&list)?)
                 .map_err(|_| "invalid pull request lookup for the accepted publication")?;
             match rows.as_slice() {
                 [] => Ok(None),
-                [row] if row["headRefName"] == branch && row["headRefOid"] == head
-                    && row["isCrossRepository"] == false && row["isDraft"] == true
-                    && base.is_none_or(|base| row["baseRefName"] == base) => {
-                        row["number"].as_u64().filter(|number| *number > 0).map(Some)
-                            .ok_or_else(|| "missing draft pull request number".into())
-                    }
+                [row]
+                    if row["headRefName"] == branch
+                        && row["headRefOid"] == head
+                        && row["isCrossRepository"] == false
+                        && row["isDraft"] == true
+                        && base.is_none_or(|base| row["baseRefName"] == base) =>
+                {
+                    row["number"]
+                        .as_u64()
+                        .filter(|number| *number > 0)
+                        .map(Some)
+                        .ok_or_else(|| "missing draft pull request number".into())
+                }
                 _ => Err("draft pull request differs from the accepted publication".into()),
             }
         };
-        if let Some(number) = verify(&mut run)? {
-            return Ok(number);
-        }
-        let mut create = draft_args(branch, base, title, body);
-        create.extend(argv(&["--repo", repository]));
-        let reply = run(&create);
-        return verify(&mut run)?.ok_or_else(|| {
-            reply
-                .err()
-                .unwrap_or_else(|| "draft pull request creation is unconfirmed".into())
-        });
+    if let Some(number) = verify(&mut run)? {
+        return Ok(number);
     }
-    let view = argv(&[
-        "gh", "pr", "view", branch, "--json", "number", "-q", ".number",
-    ]);
-    let number = match run(&view) {
-        Ok(found) => found,
-        Err(_) => {
-            run(&draft_args(branch, base, title, body))?;
-            run(&view)?
-        }
-    };
-    number
-        .trim()
-        .parse()
-        .map_err(|_| "no pull request number in forge response".into())
+    let mut create = draft_args(branch, base, title, body);
+    create.extend(argv(&["--repo", repository]));
+    let reply = run(&create);
+    verify(&mut run)?.ok_or_else(|| {
+        reply
+            .err()
+            .unwrap_or_else(|| "draft pull request creation is unconfirmed".into())
+    })
 }
 
 /// Assemble the normal forge draft creation command.
@@ -293,6 +241,14 @@ pub struct Composite<R: CommandRunner, A: StepActions> {
 }
 
 impl<R: CommandRunner, A: StepActions> StepActions for Composite<R, A> {
+    fn restore(&mut self, steps: &BatchSteps) -> Result<(), String> {
+        self.rest.restore(steps)
+    }
+
+    fn finish(&mut self, code: i32) -> Result<(), String> {
+        self.rest.finish(code)
+    }
+
     fn claim(&mut self, items: &[String]) -> Result<Claim, String> {
         self.rest.claim(items)
     }
@@ -311,8 +267,14 @@ impl<R: CommandRunner, A: StepActions> StepActions for Composite<R, A> {
     fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String> {
         self.rest.fix(head, session, review)
     }
-    fn push(&mut self, head: &str, stamp: &str, _review: &str) -> Result<Push, String> {
-        self.shell.push(head, stamp)
+    fn push_attempt(
+        &mut self,
+        head: &str,
+        stamp: &str,
+        review: &str,
+        sink: &mut dyn StageSink,
+    ) -> Result<Result<Push, String>, String> {
+        self.rest.push_attempt(head, stamp, review, sink)
     }
     fn ci_class(&mut self, head: &str, pr: u64) -> Result<CiClass, String> {
         self.rest.ci_class(head, pr)
@@ -361,3 +323,7 @@ mod tests {
         assert_eq!(lookups, 1);
     }
 }
+
+#[cfg(test)]
+#[path = "step_runner_publication_tests.rs"]
+mod publication_tests;

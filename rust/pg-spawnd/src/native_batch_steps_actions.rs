@@ -393,11 +393,6 @@ impl StepActions for Actions {
         Ok(Fix { head: fixed })
     }
 
-    fn push(&mut self, head: &str, stamp: &str, review: &str) -> Result<Push, String> {
-        let _guard = self.accept_push(head, stamp, review, true)?;
-        self.shell.push(head, stamp)
-    }
-
     fn push_attempt(
         &mut self,
         head: &str,
@@ -452,6 +447,10 @@ impl StepActions for Actions {
 }
 
 #[cfg(test)]
+#[path = "native_batch_publication_tests.rs"]
+mod publication_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::native_writer_host::{test_seam, Host};
@@ -463,10 +462,10 @@ mod tests {
     use serde_json::json;
     use std::{fs, path::Path};
 
-    const ITEMS: [&str; 1] = ["demo:ONE"];
+    pub(super) const ITEMS: [&str; 1] = ["demo:ONE"];
     const SESSION: &str = "writer-session";
 
-    fn git(dir: &Path, args: &[&str]) -> String {
+    pub(super) fn git(dir: &Path, args: &[&str]) -> String {
         let mut command = pg_worker_core::git_test_support::command(dir);
         command
             .args([
@@ -487,7 +486,7 @@ mod tests {
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     }
 
-    fn node(name: &str) -> Vec<String> {
+    pub(super) fn node(name: &str) -> Vec<String> {
         vec![
             std::env::current_exe()
                 .unwrap()
@@ -499,7 +498,7 @@ mod tests {
         ]
     }
 
-    fn services(root: &Path, run: &Path, tools: &Path, base: &str) -> Services {
+    pub(super) fn services(root: &Path, run: &Path, tools: &Path, base: &str) -> Services {
         Services {
             repo: "demo/repo".into(),
             batch: "fixture".into(),
@@ -514,7 +513,7 @@ mod tests {
         }
     }
 
-    fn args(run: &Path, repo: &Path, brief: &Path, provider: &Path, base: &str) -> Args {
+    pub(super) fn args(run: &Path, repo: &Path, brief: &Path, provider: &Path, base: &str) -> Args {
         Args {
             repo: repo.into(),
             batch_key: "fixture".into(),
@@ -532,7 +531,7 @@ mod tests {
         json!({"prompt":"fixture prompt\n","card":{}})
     }
 
-    fn host(root: &Path, run: &Path, repo: &Path, tools: &Path) -> Host {
+    pub(super) fn host(root: &Path, run: &Path, repo: &Path, tools: &Path) -> Host {
         let record = json!({
             "run_id":"run-fixture","run_kind":"native-codex","host":"fixture","status":"running",
             "repo":repo,"cwd":repo,"review_dir":run.join("reviews"),
@@ -665,7 +664,7 @@ mod tests {
         );
     }
 
-    fn fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    pub(super) fn fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
         let root = tempfile::tempdir().unwrap();
         let run = root.path().join("runs/run-fixture");
         fs::create_dir_all(&run).unwrap();
@@ -795,54 +794,7 @@ mod tests {
 
     #[test]
     fn accepted_review_reaches_the_lane_push() {
-        let (root, run, tools) = fixture();
-        let repo = root.path().join("repo");
-        let brief = root.path().join("brief.md");
-        fs::write(&brief, "fixture prompt\n").unwrap();
-        let provider = tools.join("provider");
-        write_private_executable(&provider, "#!/bin/sh\nexit 0\n");
-        write_private_executable(tools.join("gh"), "#!/bin/sh\nprintf '7\\n'\n");
-        let head = git(&repo, &["rev-parse", "HEAD"]);
-        fs::create_dir_all(run.join("cargo")).unwrap();
-        let record = json!({
-            "run_id":"run-fixture","run_kind":"native-codex","host":"fixture","status":"running",
-            "repo":repo,"cwd":repo,"review_dir":run.join("reviews"),
-            "tool_path":format!("{}:/usr/bin:/bin", tools.display()),
-            "base_ref":"refs/heads/main",
-            "cargo_build": Placement::legacy(run.join("cargo")),
-        });
-        fs::write(run.join("record.json"), record.to_string()).unwrap();
-        let args = args(&run, &repo, &brief, &provider, &head);
-        let items: Vec<String> = ITEMS.map(str::to_owned).into();
-        test_seam::install(None, Some(node("accept_review_stand_in")));
-        let mut actions = Actions::new(
-            host(root.path(), &run, &repo, &tools),
-            record.clone(),
-            services(root.path(), &run, &tools, &head),
-            &args,
-            "lane/fixture".into(),
-        );
-        actions.claim(&items).unwrap();
-        let checks = actions.fast_checks(&head).unwrap();
-        let accepted = actions.review(&head, &checks.stamp).unwrap();
-        assert!(matches!(accepted.verdict, Verdict::Accept));
-        let pushed = actions
-            .push(&head, &checks.stamp, &accepted.review)
-            .unwrap();
-        assert_eq!(pushed.pr, 7);
-        assert_eq!(
-            git(
-                &root.path().join("origin.git"),
-                &["rev-parse", "refs/heads/lane/fixture"]
-            ),
-            head
-        );
-        assert_eq!(actions.record["review"]["verdict"], "ACCEPT");
-        assert_eq!(
-            actions.record["reviews"][0]["head_acceptance"]["head"],
-            head
-        );
-        test_seam::install(None, None);
+        publication_tests::check_accepted_review_publication();
     }
 
     #[test]

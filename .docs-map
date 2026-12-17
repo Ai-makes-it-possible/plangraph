@@ -17,6 +17,7 @@ rust/plangraph-cli/src/fast_check_compile_baseline.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/fast_check_python.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/fast_check_lane_gate.rs -> CONTRIBUTING.md
 rust/worker-core/src/fast_check_stamp/landing_gate.rs -> CONTRIBUTING.md
+rust/worker-core/src/fast_check_stamp/push_with_receipt*.rs -> docs/native-codex-writer.md
 rust/pg-mcp/** -> docs/keeper/mcp-rust.md
 rust/pg-probe/** -> docs/context-probes.md
 rust/pg-reap/** -> docs/pg-reap.md
@@ -65,6 +66,9 @@ rust/pg-spawnd/src/native_writer_test_driver.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/tests/native_writer_fixture/card.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_push.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_preflight*.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/native_writer_publication.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/native_batch_publication_tests.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/step_runner_publication_tests.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/tests/native_writer_preflight.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_base_push_tests.rs -> docs/native-codex-writer.md
 rust/pg-keeper-backup/** -> docs/keeper-backup.md

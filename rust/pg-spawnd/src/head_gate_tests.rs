@@ -44,6 +44,16 @@ fn resumed_push_checks_new_trailers_above_the_remote_destination() {
         )
     };
 
+    // Git reports a ref that only shares the requested suffix, even before the lane exists.
+    git(
+        &cwd,
+        &[
+            "push",
+            "-q",
+            "origin",
+            &format!("{base}:refs/heads/other/{target}"),
+        ],
+    );
     let published = commit("demo:OTHER");
     assert!(check(&published)
         .unwrap_err()

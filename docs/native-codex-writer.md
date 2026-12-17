@@ -326,6 +326,20 @@ accepted head. On resume the worker verifies the same HEAD, ACCEPT and green
 stamp, reruns final gates and retries publication without another writer turn
 or review.
 
+The native record pins the admitted destination ref. Before calling Git, native
+and batch publication save the endpoint identity and the previous exact refs.
+An unavailable endpoint, a changed bound stamp or a moved ref keeps the intent
+pending. A confirmed local pre-push hook decline records that Git sent no update.
+A later retry verifies the original refs before running the hooks again. A
+verified update proceeds directly to draft verification where a draft is required.
+
+Quota-stop publication uses the same saved endpoint and ref checks for its clean
+committed head. A lane quota handoff still requires a green receipt.
+
+On lab resume, the write probe enters the same lab scope as the writer. It checks
+the linked Git metadata, the shared object directory and the admitted Cargo
+target under the lab policy.
+
 For a numbered fleet writer, `fleet-launch --respawn --session writer-NNNN`
 uses the saved session on the selected host. See the [fleet launcher contract](SPAWNER.md).
 

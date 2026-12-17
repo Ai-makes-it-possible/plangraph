@@ -55,6 +55,7 @@ impl Host {
         mut roots: Vec<PathBuf>,
         directory: &Path,
         cargo_target: &Path,
+        probe: Option<&Path>,
     ) -> Result<Command, String> {
         let jail = self.lab.jail()?;
         let tmp = directory.join("lab-tmp");
@@ -85,6 +86,9 @@ impl Host {
             scope::binary_ro(binary.to_str().ok_or("invalid lab writer executable")?)
                 .map_err(|e| e.to_string())?,
         );
+        if let Some(probe) = probe {
+            ro.push(probe.canonicalize().map_err(|error| error.to_string())?);
+        }
         let git_dirs = crate::native_writer_sandbox::git_dirs(&self.cwd, Some(&self.tool_path))
             .map_err(|e| e.to_string())?;
         let common = &git_dirs[0];

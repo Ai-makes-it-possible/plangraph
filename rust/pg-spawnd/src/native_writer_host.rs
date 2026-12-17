@@ -19,6 +19,11 @@ use std::{
 /// Native Codex writer model (operator D-7223).
 const WRITER_MODEL: &str = "gpt-6.2-sol";
 const WRITER_EFFORT: &str = "high";
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PublicationPurpose {
+    Accepted,
+    QuotaStop,
+}
 /// Use high effort unless the card carries an operator decision for a different effort.
 pub(crate) fn writer_effort(card: &Value) -> Result<String, String> {
     let Some(effort) = card.get("effort").filter(|v| !v.is_null()) else {
@@ -201,70 +206,6 @@ impl Host {
     }
     fn git(&self, args: &[&str]) -> Result<String, String> {
         output(self.command("git").arg("-C").arg(&self.cwd).args(args))
-    }
-    /// The Codex command line and environment of one writer turn: `workspace-write` with network
-    /// access and the named writable roots, and only the allowlisted environment.
-    fn writer_command(
-        &self,
-        codex: impl AsRef<std::ffi::OsStr>,
-        session: Option<&str>,
-        directory: &Path,
-    ) -> Result<Command, String> {
-        let pin = self.cargo_build()?;
-        let cargo_target = self.prepare_turn_target(&pin)?;
-        let git_dirs = crate::native_writer_sandbox::git_dirs(&self.cwd, Some(&self.tool_path))
-            .map_err(|e| e.to_string())?;
-        let roots = crate::native_writer_sandbox::writable_roots(
-            cargo_target,
-            &self.reviews,
-            directory,
-            &git_dirs,
-        );
-        let mut command = self.command(codex);
-        crate::native_writer_sandbox::apply_env(&mut command, std::env::vars_os(), &self.tool_path);
-        command.env(
-            "PG_WRITER_PLAN_ITEMS",
-            serde_json::to_string(&context::item_keys(&self.brief)).map_err(|e| e.to_string())?,
-        );
-        if let Some(words) = review::scrub_words() {
-            command.env("PLANGRAPH_SCRUB_WORDS", words);
-        }
-
-        // Exec-level flags apply to fresh and resumed turns, including saved sessions
-        // whose sandbox permissions were built from an earlier invocation.
-        command
-            .arg("exec")
-            .arg("--cd")
-            .arg(&self.cwd)
-            .arg("--add-dir")
-            .arg(&git_dirs[1]);
-        if let Some(id) = session {
-            command.args(["resume", id]);
-        }
-        let settings = pg_worker_core::rust_build::RustBuild::current();
-        let running = pg_worker_core::cargo_pool::busy_slots(&pin.primary).unwrap_or(1);
-        let jobs = settings.jobs(pg_worker_core::cargo_pool::host_cores(), running);
-        settings.apply(&mut command, jobs);
-        command
-            .env("PLANGRAPH_CARGO_TARGET_DIR", &pin.primary)
-            .env("CARGO_TARGET_DIR", cargo_target)
-            .env("CARGO_BUILD_BUILD_DIR", cargo_target)
-            .args(["--json"])
-            .args(model_args(&self.effort))
-            .args(["-c", "approval_policy=never"])
-            .args(crate::native_writer_sandbox::sandbox_args(&roots).map_err(|e| e.to_string())?)
-            .arg("-o")
-            .arg(directory.join(if self.lab.enabled {
-                "lab-tmp/native.last"
-            } else {
-                "native.last"
-            }))
-            .arg("-")
-            .current_dir(&self.cwd);
-        if self.lab.enabled {
-            return self.lab_writer_command(command, roots, directory, cargo_target);
-        }
-        Ok(command)
     }
     fn ledger_row(&self, record: &Value) -> Result<Value, String> {
         let directory = self
@@ -797,59 +738,10 @@ impl Driver for Host {
         Ok(())
     }
     fn push(&mut self, head: &str) -> Result<Option<String>, String> {
-        let _guard = crate::writer_control::mutation_guard(&self.record_path)?;
-        let record = if self.record_path.exists() {
-            commands::read_record(&self.record_path)?
-        } else {
-            Value::Null
-        };
-        let Some(target) = self.push_ref.clone() else {
-            if self.lab.enabled
-                || record["admitted_push_ref"].is_string()
-                || record["push_publication"].is_object()
-                || (record["push_publication_request"]["retry"] == true
-                    && record["push_publication_request"]["may_bind"] == false)
-            {
-                return Err("publication pending: admitted push ref is missing".into());
-            }
-            return Ok(None);
-        };
-        if record["admitted_push_ref"]
-            .as_str()
-            .is_some_and(|saved| saved != target)
-        {
-            return Err("publication pending: admitted push ref changed".into());
-        }
-        self.publish_native(head, &target, record)?;
-        if self.lab.enabled {
-            let branch = target
-                .strip_prefix("refs/heads/")
-                .ok_or("invalid lab lane ref")?;
-            let base = self
-                .base_ref
-                .strip_prefix("refs/heads/")
-                .ok_or("invalid lab base ref")?;
-            let repository = pg_worker_core::lane_repo::destination(&self.cwd, "origin")
-                .map_err(|error| format!("publication pending: draft repository: {error}"))?
-                .gh_target();
-            pg_spawnd::step_runner_shell::bound_draft_pr(
-                branch,
-                Some(head),
-                Some(&repository),
-                Some(base),
-                &format!("Lab writer {}", self.run_id),
-                "Held-out checks passed. Human review and merge required.",
-                |args| {
-                    output(
-                        self.command(&args[0])
-                            .current_dir(&self.cwd)
-                            .args(&args[1..]),
-                    )
-                },
-            )
-            .map_err(|error| format!("publication pending: draft pull request: {error}"))?;
-        }
-        Ok(Some(target))
+        self.push_owned(head, PublicationPurpose::Accepted)
+    }
+    fn push_at_quota(&mut self, head: &str) -> Result<Option<String>, String> {
+        self.push_owned(head, PublicationPurpose::QuotaStop)
     }
     fn record_quota(&mut self, limit: &crate::native_writer::quota::Limit) -> Result<(), String> {
         let mut argv = vec![
@@ -883,8 +775,8 @@ impl Driver for Host {
     fn save(&mut self, record: &Value) -> Result<(), String> {
         let mut record = record.clone();
         if let Ok(saved) = commands::read_record(&self.record_path) {
-            if saved["admitted_push_ref"].is_string() {
-                record["admitted_push_ref"] = saved["admitted_push_ref"].clone();
+            if let Some(target) = publication::admitted_push_ref(&saved) {
+                record["admitted_push_ref"] = json!(target);
             }
             let publication = &saved["push_publication"];
             if publication.is_object()
@@ -894,6 +786,13 @@ impl Driver for Host {
             {
                 record["push_publication"] = publication.clone();
             }
+        }
+        if let Some(target) = self
+            .push_ref
+            .as_deref()
+            .filter(|_| record["admitted_push_ref"].is_null())
+        {
+            record["admitted_push_ref"] = json!(target);
         }
         if let Some(directory) = self.record_path.parent() {
             crate::native_steer::project_admissions(directory, &mut record)?;
@@ -953,6 +852,8 @@ mod context;
 mod drops;
 #[path = "native_writer_preflight.rs"]
 pub(crate) mod preflight;
+#[path = "native_writer_publication.rs"]
+mod publication;
 #[path = "native_writer_review.rs"]
 mod review;
 #[path = "native_writer_review_group.rs"]
@@ -971,6 +872,8 @@ use review::{review_run_text, review_verdict};
 #[cfg(test)]
 #[path = "native_writer_base_tests.rs"]
 mod base_tests;
+#[cfg(all(test, unix))]
+pub(crate) use base_tests::check_host_publication_retry;
 #[cfg(test)]
 #[path = "native_writer_review_range_tests.rs"]
 mod review_range_tests;

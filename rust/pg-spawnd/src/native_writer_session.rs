@@ -48,7 +48,6 @@ pub(super) fn execute(host: &Host, session: Option<&str>, prompt: &str) -> Resul
                 super::preflight::probe_writes(
                     host,
                     codex,
-                    writer,
                     &mut pg_worker_core::host_command::capture,
                 )?;
             }

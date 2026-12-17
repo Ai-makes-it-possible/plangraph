@@ -345,18 +345,6 @@ impl StepActions for Actions {
             head: head(u32::from_str_radix(&commit[32..], 16).unwrap() + 1),
         })
     }
-    fn push(&mut self, head: &str, stamp: &str, review: &str) -> Result<Push, String> {
-        self.step("push");
-        assert_eq!(stamp, format!("stamp-{head}"));
-        assert_eq!(review, format!("review-{head}"));
-        if self.mode == "after-push" {
-            fs::write(self.root.join("remote-effect"), "7").unwrap();
-            eprintln!("{PAUSED}{}", std::process::id());
-            unsafe { libc::raise(libc::SIGSTOP) };
-            panic!("fixture barrier was released");
-        }
-        Ok(Push { pr: 7 })
-    }
     fn push_attempt(
         &mut self,
         head: &str,
@@ -379,7 +367,16 @@ impl StepActions for Actions {
         if self.mode == "after-push" {
             sink.publication(Some(&proof))?;
         }
-        Ok(self.push(head, stamp, review))
+        self.step("push");
+        assert_eq!(stamp, format!("stamp-{head}"));
+        assert_eq!(review, format!("review-{head}"));
+        if self.mode == "after-push" {
+            fs::write(self.root.join("remote-effect"), "7").unwrap();
+            eprintln!("{PAUSED}{}", std::process::id());
+            unsafe { libc::raise(libc::SIGSTOP) };
+            panic!("fixture barrier was released");
+        }
+        Ok(Ok(Push { pr: 7 }))
     }
     fn ci_class(&mut self, commit: &str, pr: u64) -> Result<CiClass, String> {
         self.step("ci_class");

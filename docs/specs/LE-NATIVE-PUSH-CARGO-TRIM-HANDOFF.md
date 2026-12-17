@@ -2,8 +2,8 @@
 
 - plan_source. PLAN-pipeline-2026-12-17.v1.1.md, A6 and sections 2 and 7. Keeper batch phase 1 v1, A6.
 - base commit. 1eaad4bb1ff9ed9d524e24729c76f12787fb6336
-- card SHA-256. 7bce6715a6ae96704d288e0f1e8418b685014100de618ba68a29a2123f43974f
-- tree SHA-256. 42c2b12d04b518ac95d5b4a28df93934f817bbe43e4ed2719710a5c2a8de82e4
+- card SHA-256. 681cbbb5110201bfe69cf9c9e9f5a6bdfedbdfc6bfccbfe929e820843282c606
+- tree SHA-256. a55875782d16a0aa575c125aec3487dcd145edd3f203be747a04a89c24d149fe
 - evidence_after_deploy. Capture the red command, hook subprocess, effective mount, errno and destination class in the admitted sandbox. Retain the host preflight result, hook count, destination read-back and successful post-resume commit with redacted worktree and mount identities.
 
 ## Objective

@@ -23,7 +23,6 @@ pub trait StepActions {
     fn fast_checks(&mut self, head: &str) -> Result<FastChecks, String>;
     fn review(&mut self, head: &str, stamp: &str) -> Result<Review, String>;
     fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String>;
-    fn push(&mut self, head: &str, stamp: &str, review: &str) -> Result<Push, String>;
     /// Recover the exact push attempt before allowing any further step.
     /// The outer error parks the intent, the inner error is a completed refusal.
     fn push_attempt(
@@ -31,10 +30,8 @@ pub trait StepActions {
         head: &str,
         stamp: &str,
         review: &str,
-        _sink: &mut dyn StageSink,
-    ) -> Result<Result<Push, String>, String> {
-        Ok(self.push(head, stamp, review))
-    }
+        sink: &mut dyn StageSink,
+    ) -> Result<Result<Push, String>, String>;
     fn ci_class(&mut self, head: &str, pr: u64) -> Result<CiClass, String>;
     fn train_join(
         &mut self,

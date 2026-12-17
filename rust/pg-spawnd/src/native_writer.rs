@@ -90,6 +90,10 @@ pub(crate) trait Driver {
     fn push(&mut self, _head: &str) -> Result<Option<String>, String> {
         Ok(None)
     }
+    /// Hand off the current committed head after a quota stop through the ordinary push hooks.
+    fn push_at_quota(&mut self, head: &str) -> Result<Option<String>, String> {
+        self.push(head)
+    }
     /// Book a usage-limit stop of the writer leg in the leg state the route reads.
     fn record_quota(&mut self, _limit: &quota::Limit) -> Result<(), String> {
         Ok(())
@@ -560,7 +564,7 @@ fn quota_stop(
     if !driver.has_commits_beyond(&base, &head).unwrap_or(false) {
         return Err(failure);
     }
-    match driver.push(&head) {
+    match driver.push_at_quota(&head) {
         Ok(target) => {
             record["pushed"] = json!(target);
             Err(failure)
