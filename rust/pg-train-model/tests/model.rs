@@ -33,6 +33,7 @@ fn attempt(run: u64, number: u32) -> Attempt {
 fn pushed() -> (Model, Evidence) {
     let mut model = Model::new(main_run(1, 10, true));
     ready(&mut model, part(1, 11), None, 1);
+    // Generic mode freezes and pushes on exact reviewed parts and a green main.
     assert_eq!(model.freeze(1, 4).unwrap(), vec![part(1, 11)]);
     let train = binding(1, 10, 20);
     model.push(train).unwrap();

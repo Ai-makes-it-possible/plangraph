@@ -3,7 +3,7 @@
 plan_source: PLAN-pipeline-2026-12-17.v1.1.md, LP and section 7
 base commit: 1eaad4bb1ff9ed9d524e24729c76f12787fb6336
 card SHA-256: 88e21b27fd73b7c56a6d0d9196d04406691b70cae5fcf475abc9203aa98f943c
-tree SHA-256: ca6a46d67a4d43856fa861b24ed6b134cdb36092757ed5fcbccb345082df539c
+tree SHA-256: 3b5decf978862a2b222adcaf3424bcead966583cf2bc40e8e62cb58a425aff57
 evidence_after_deploy: After L1 and the R2 authoritative planner are deployed, record the candidate reuse report against the current authoritative manifest, including positive reuse on unchanged scopes and a reason for every gap (plan L1 and §7).
 
 ## Objective
@@ -34,7 +34,7 @@ Record the latest full CI attempt through `Model::observe_attempt` after cut. A 
 
 Bind the revised prefix to a rebuilt authoritative manifest. Compatible per-scope votes may carry over under L1. The replacement needs fresh integration coverage, gate status, beta cut and its own full CI in that order. Diagnostic results cannot authorize landing. A repair catch-up changing the pin likewise requires a fresh authoritative binding and gate before any cut or land on a revised candidate.
 
-`Model::publish_go` and `Model::land` recheck the current binding and live audit blockers. An unresolved linked `REQUEST_CHANGES` before cut refuses the cut. After cut and before main it holds the affected SHA and prevents GO publication or consumption pending attended disposition. After landing, only a valid linked `REQUEST_CHANGES` opens a repair, once for the affected landed SHA and scope. A valid linked `PASS` records one clean audit on the current assignment and seat version, with zero repairs or escalations from that receipt. Receipt replay keeps the original outcome across restart. Recorded event order decides the race. A confirmed HIGH escalates the original sampled path class in every arrival window, even if its original candidate was replaced. Recheck coverage under the new protected revision, retaining compatible evidence and requiring a second distinct family for the newly strict scope when only one is covered. Pending audits alone leave promotion and landing available. Plan T2 (§3.4) assigns the repair outcome to `REQUEST_CHANGES`. Main distinguishes `RequestChanges` from `Pass` in `rust/worker-core/src/review_part_acceptance.rs:87`.
+`Model::publish_go` and `Model::land` recheck the current binding and live audit blockers. An unresolved linked `REQUEST_CHANGES` before cut refuses the cut. After cut and before main it holds the affected SHA and prevents GO publication or consumption pending attended disposition. After landing, only a valid linked `REQUEST_CHANGES` opens a repair, once for the affected landed SHA and scope. A valid linked `PASS` records one clean audit on the current assignment and seat version, with zero repairs or escalations from that receipt. Receipt replay keeps the original outcome across restart. Recorded event order decides the race. A confirmed HIGH escalates the original sampled path class in every arrival window, even if its original candidate was replaced. Recheck live coverage after escalation, retaining compatible evidence and requiring a second distinct family for a newly strict scope with only one. Explicit policy updates advance the numbered revision bound by manifests and gates. Pending audits alone leave promotion and landing available. Plan T2 (§3.4) assigns the repair outcome to `REQUEST_CHANGES`. Main distinguishes `RequestChanges` from `Pass` in `rust/worker-core/src/review_part_acceptance.rs:87`.
 
 ## Reuse
 

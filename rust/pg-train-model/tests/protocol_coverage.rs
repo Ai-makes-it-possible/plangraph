@@ -256,8 +256,10 @@ fn import_replay() {
     let mut model = campaign();
     install(&mut model, batch(1, vec![input(1, 11, None)]));
     let a = build(&mut model, 1, 10, 300, vec![scope(1), scope(9)]);
-    let binding = a.candidate.binding;
+    let beta = a.candidate.clone();
+    let binding = beta.binding;
     model.bind_manifest(a).unwrap();
+    gate(&mut model, &beta);
     let good = vote(&model, binding, 1, 1, 1);
     let row = |id, vote| ImportRow {
         id,
@@ -302,22 +304,38 @@ fn import_replay() {
         model.import_vote(binding, row(7, good.clone())),
         Ok(ImportOutcome::Held(ImportGap::Duplicate))
     );
+    let mut conflicting = good.clone();
+    conflicting.verdict = Verdict::RequestChanges;
+    for (id, duplicate) in [(9, vote(&model, binding, 1, 2, 1)), (10, conflicting)] {
+        assert_eq!(
+            model.import_vote(binding, row(id, duplicate)),
+            Ok(ImportOutcome::Held(ImportGap::Duplicate))
+        );
+    }
+    assert_eq!(model.reuse_report(binding).unwrap()[1].missing, 2);
+    for family in [1, 2] {
+        model
+            .record_vote(vote(&model, binding, 9, family, 10 + family))
+            .unwrap();
+    }
+    model.clone().push(binding).unwrap();
     let mut negative = vote(&model, binding, 1, 2, 8);
     negative.verdict = Verdict::RequestChanges;
     assert_eq!(
         model.import_vote(binding, row(8, negative.clone())),
         Ok(ImportOutcome::Negative)
     );
+    assert_eq!(model.push(binding), Err(Refusal::Coverage));
     model.restart().unwrap();
     assert_eq!(
         model.import_vote(binding, row(8, negative)),
         Ok(ImportOutcome::Negative)
     );
-    assert_eq!(model.import_count().unwrap(), 8);
+    assert_eq!(model.import_count().unwrap(), 10);
     let report = model.reuse_report(binding).unwrap();
     assert_eq!(report[0].current, [Family(1)].into());
     assert!(report[0].negative);
-    assert_eq!(report[1].missing, 2);
+    assert!(report.iter().all(|row| row.missing == 0));
 }
 
 #[test]
@@ -384,15 +402,9 @@ fn campaign_refuses_skipped_intake() {
     );
     let chosen = model.freeze(1, 1).unwrap();
     assert_eq!(chosen, vec![part(1, 11), part(2, 12)]);
-    let mut beta = candidate(&model, 1, 10, 300, chosen);
-    beta.parts.pop();
-    assert_eq!(
-        model.bind_manifest(ManifestInput {
-            candidate: beta,
-            scopes: vec![],
-            classified: [].into(),
-            blobs: vec![]
-        }),
-        Err(Refusal::Manifest)
-    );
+    let complete = manifest_input(candidate(&model, 1, 10, 300, chosen), vec![scope(1)]);
+    let mut partial = complete.clone();
+    partial.candidate.parts.pop();
+    assert_eq!(model.bind_manifest(partial), Err(Refusal::Manifest));
+    model.bind_manifest(complete).unwrap();
 }

@@ -219,10 +219,8 @@ impl Model {
         };
         let linked_active = active.filter(linked);
         let linked_landed: BTreeSet<_> = c.landed.keys().copied().filter(linked).collect();
+        // Promotion rechecks these tiers against the existing manifest and gate.
         let escalated = receipt.high && audit.strict.insert(current.class);
-        if escalated {
-            c.config.policy += 1;
-        }
         if receipt.verdict == Verdict::Pass {
             *audit.clean.entry(current.class).or_default() += 1;
         } else {

@@ -278,7 +278,10 @@ impl Model {
             None => match self.record_vote(row.vote.clone()) {
                 Ok(()) if verdict == Verdict::Pass => ImportOutcome::Credited,
                 Ok(()) => ImportOutcome::Negative,
-                Err(_) => ImportOutcome::Held(ImportGap::Witness),
+                Err(Refusal::Slot | Refusal::ReplayConflict) => {
+                    ImportOutcome::Held(ImportGap::Duplicate)
+                }
+                Err(error) => return Err(error),
             },
         };
         self.campaign_mut()?

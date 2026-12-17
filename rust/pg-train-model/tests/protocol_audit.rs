@@ -189,7 +189,6 @@ fn tier_audit_arrival_order() {
         }
         let result = model.observe_audit(negative).unwrap();
         assert_eq!(model.escalations().unwrap(), 1);
-        assert_eq!(model.policy_revision().unwrap(), 2);
         assert_eq!(model.reuse_report(binding).unwrap()[0].missing, 1);
         match when {
             0 => assert_eq!(model.push(binding), Err(Refusal::AuditBlocked)),
@@ -221,12 +220,64 @@ fn tier_audit_arrival_order() {
                     .unwrap();
             }
             if when == 0 {
-                assert_eq!(model.push(binding), Err(Refusal::Manifest));
+                assert_eq!(model.push(binding), Err(Refusal::Coverage));
+                let mut revised = model.clone();
+                revised
+                    .set_review_policy(
+                        2,
+                        Reviewers {
+                            writers: [Family(9)].into(),
+                            excluded: [Family(1)].into(),
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(revised.reuse_report(binding).unwrap()[0].missing, 2);
+                assert_eq!(revised.push(binding), Err(Refusal::Manifest));
             } else {
-                assert_eq!(model.land(binding), Err(Refusal::Manifest));
+                assert_eq!(model.publish_go(go.unwrap()), Err(Refusal::Coverage));
+                assert_eq!(model.land(binding), Err(Refusal::Coverage));
             }
+            for row in model.reuse_report(binding).unwrap() {
+                if row.missing != 0 {
+                    model
+                        .record_vote(vote(&model, binding, row.scope.0, 2, row.scope.0))
+                        .unwrap();
+                }
+            }
+            let evidence = if let Some(evidence) = go {
+                evidence
+            } else {
+                model.push(binding).unwrap();
+                green(&mut model, &beta, 2)
+            };
+            model.publish_go(evidence).unwrap();
+            model.land(binding).unwrap();
         }
+        assert_eq!(model.policy_revision().unwrap(), 1);
     }
+}
+
+#[test]
+fn audit_escalates_at_maximum_policy_revision() {
+    let mut model = campaign();
+    model
+        .set_review_policy(
+            u64::MAX,
+            Reviewers {
+                writers: [Family(9)].into(),
+                excluded: [Family(8)].into(),
+            },
+        )
+        .unwrap();
+    let (beta, assigned) = setup(&mut model, 1, 300, false);
+    cover(&mut model, &beta);
+    let negative = receipt(assigned[0], Verdict::RequestChanges, true, 3);
+    let effect = model.observe_audit(negative).unwrap();
+    assert!(effect.escalated);
+    assert_eq!(model.observe_audit(negative), Ok(effect));
+    assert_eq!(model.policy_revision().unwrap(), u64::MAX);
+    assert_eq!(model.reuse_report(beta.binding).unwrap()[0].missing, 1);
+    assert_eq!(model.push(beta.binding), Err(Refusal::AuditBlocked));
 }
 
 #[test]
