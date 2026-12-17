@@ -1,0 +1,46 @@
+path	disposition	budget	entry points	new or changed
+.docs-map	write	12	E1 E2	changed
+capabilities.toml	write	12	E1 E2	changed
+changelog.d/LE-UNSEATABLE-REVIEW-HOLDS-A-WRITER-PLACE-FOR-HOURS.md	write	12	E1	new
+changelog.d/le-native-resume-unit-runs-in-worker-review-on-system-python.md	write	12	E1 E2	new
+docs/native-codex-writer.md	write	32	E1 E2	changed
+rust/pg-spawnd/src/adapter.rs	write	85	E1 E2	changed
+rust/pg-spawnd/src/batch_steps_cli.rs	write	55	E3	changed
+rust/pg-spawnd/src/batch_steps_state.rs	write	100	E3	changed
+rust/pg-spawnd/src/errors.rs	write	72	E1 E2	changed
+rust/pg-spawnd/src/late_review.rs	write	65	E1 E2	changed
+rust/pg-spawnd/src/launch.rs	write	60	E1 E2	changed
+rust/pg-spawnd/src/native_batch_steps.rs	write	50	E1 E3	changed
+rust/pg-spawnd/src/native_batch_steps_actions.rs	write	110	E3	changed
+rust/pg-spawnd/src/native_batch_steps_replay.rs	write	85	E3	changed
+rust/pg-spawnd/src/native_review_verdict.rs	write	105	E1 E2	changed
+rust/pg-spawnd/src/native_writer.rs	write	105	E1 E2	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	95	E1	changed
+rust/pg-spawnd/src/native_writer_deferral_tests.rs	write	105	E1 E2	changed
+rust/pg-spawnd/src/native_writer_flow.rs	write	105	E1 E2	changed
+rust/pg-spawnd/src/native_writer_host.rs	write	105	E1 E2	changed
+rust/pg-spawnd/src/native_writer_push_tests.rs	write	65	E2	changed
+rust/pg-spawnd/src/native_writer_review.rs	write	135	E1 E2	changed
+rust/pg-spawnd/src/native_writer_review_group.rs	write	105	E1 E2	changed
+rust/pg-spawnd/src/native_writer_review_record.rs	write	105	E1 E2	changed
+rust/pg-spawnd/src/native_writer_review_route.rs	write	105	E1 E2	changed
+rust/pg-spawnd/src/native_writer_session.rs	write	25	E1	changed
+rust/pg-spawnd/src/native_writer_test_driver.rs	write	105	E1 E2	changed
+rust/pg-spawnd/src/placement.rs	write	105	E1 E2	changed
+rust/pg-spawnd/src/review_part_cli.rs	write	150	E1 E2	changed
+rust/pg-spawnd/src/review_part_families.rs	write	42	E2	changed
+rust/pg-spawnd/src/step_runner.rs	write	95	E3	changed
+rust/pg-spawnd/src/step_runner_ports.rs	write	25	E3	changed
+rust/pg-spawnd/src/step_runner_shell.rs	write	35	E3	changed
+rust/pg-spawnd/src/step_runner_state.rs	write	45	E3	changed
+rust/pg-spawnd/src/step_runner_tests.rs	write	55	E3	changed
+rust/pg-spawnd/tests/batch_steps_cli.rs	write	150	E3	changed
+rust/pg-spawnd/tests/batch_steps_cli_fixture/mod.rs	write	95	E3	changed
+rust/pg-spawnd/tests/native_resume_route.rs	write	270	E1 E2	changed
+rust/pg-spawnd/tests/native_writer_fixture/review_transport.rs	write	195	E1 E2 E3	new
+rust/pg-spawnd/tests/step_runner_agent_resume.rs	write	20	E3	changed
+rust/worker-core/src/batch_steps.rs	write	100	E3	changed
+rust/worker-core/src/review_part_client.rs	write	82	E2	changed
+rust/worker-core/src/review_split.rs	write	7	E2	changed
+rust/worker-core/src/run/record.rs	write	45	E1	changed
+rust/worker-core/src/writer_families.rs	write	60	E1	changed
