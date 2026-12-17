@@ -49,6 +49,8 @@ after the whole process is confirmed gone through the pidfd (10 s; a survivor lo
 and the record stays unmarked). A zombie leader whose other threads still run is a running
 process, not a gone one: a zombie leader counts as gone only when the kernel reports through
 the pidfd that every thread has exited, never from a scan of `/proc`.
+This process inspection and termination require Linux. Other hosts report the process
+identity as unknown and keep the session.
 
 A kept session logs its reason once per cause (`stop_refused` in the record, set only after the
 log line was appended, so a failed append is retried by the next tick): `no-job-state`,
