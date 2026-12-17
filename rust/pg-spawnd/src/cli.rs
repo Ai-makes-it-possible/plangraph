@@ -168,6 +168,10 @@ pub(crate) fn execute(
         }
         return Ok(());
     }
+
+    if verb.as_deref() == Some("ci-slowest-snapshot") {
+        return publish_slowest_snapshot(&rest, std::io::stdin().lock());
+    }
     if verb.as_deref() == Some("head-gate") {
         let code = pg_spawnd::head_gate::execute(&rest, out)?;
         out.flush().map_err(|e| e.to_string())?;
@@ -249,6 +253,12 @@ pub(crate) fn execute(
     if verb.as_deref() == Some("context-usage") {
         return crate::context_usage::execute(&rest, out);
     }
+    if verb.as_deref() == Some("openhands-profile") {
+        return crate::openhands_profiles::execute(&rest, std::io::stdin().lock(), out);
+    }
+    if verb.as_deref() == Some("postgres-keeper-source") && rest.is_empty() {
+        return crate::postgres_test_source::execute(std::io::stdin().lock(), out);
+    }
     if verb.as_deref() == Some("worker-liveness") {
         return crate::worker_liveness::execute(&rest, out);
     }
@@ -273,6 +283,18 @@ pub(crate) fn execute(
     if verb.as_deref() == Some("native-writer-policy") {
         return crate::native_writer_policy::execute(&rest, std::io::stdin(), out);
     }
+    if verb.as_deref() == Some("overflow-placed-base") {
+        let [head] = rest.as_slice() else {
+            return Err("overflow-placed-base requires the pinned checkout head".into());
+        };
+        let reference: Option<String> = serde_json::from_reader(std::io::stdin().lock())
+            .map_err(|_| "invalid overflow base ref")?;
+        let base = reference
+            .as_deref()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(head);
+        return writeln!(out, "{base}").map_err(|error| error.to_string());
+    }
     if verb.as_deref() == Some("codex-approval") {
         let [home] = rest.as_slice() else {
             return Err("codex-approval requires the Codex home".into());
@@ -283,6 +305,17 @@ pub(crate) fn execute(
             pg_worker_core::host_readiness::unattended_codex_approval(std::path::Path::new(home))
         )
         .map_err(|error| error.to_string());
+    }
+    if verb.as_deref() == Some("codex-start-delay") {
+        let [state, now, loaded] = rest.as_slice() else {
+            return Err("codex-start-delay requires the state path, time and load flag".into());
+        };
+        let now = now.parse().map_err(|_| "invalid Codex start time")?;
+        let loaded = loaded.parse().map_err(|_| "invalid Codex load flag")?;
+        let delay =
+            pg_worker_core::codex_start_window::reserve(std::path::Path::new(state), now, loaded)
+                .map_err(|error| error.to_string())?;
+        return writeln!(out, "{delay}").map_err(|error| error.to_string());
     }
     if verb.as_deref() == Some("review-cleanup-owner") {
         let [role, status, cancelled] = rest.as_slice() else {
@@ -364,6 +397,25 @@ pub(crate) fn execute(
         Some("shim") => parse_shim(rest),
         _ => Err(USAGE.into()),
     }
+}
+
+/// Publish optional pytest diagnostics using the shared private atomic writer.
+fn publish_slowest_snapshot(args: &[String], input: impl std::io::Read) -> Result<(), String> {
+    use std::io::Read as _;
+    let [path] = args else {
+        return Err("usage: pg-spawnd ci-slowest-snapshot FILE < snapshot.txt".into());
+    };
+    const MAX_BYTES: u64 = 1024 * 1024;
+    let mut bytes = Vec::new();
+    input
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err("slowest snapshot exceeds one MiB".into());
+    }
+    pg_worker_core::run::record_io::atomic_write_private(std::path::Path::new(path), &bytes)
+        .map_err(|error| format!("publish slowest snapshot: {error}"))
 }
 
 pub(crate) fn run(

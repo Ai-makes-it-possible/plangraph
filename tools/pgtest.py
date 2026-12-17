@@ -172,7 +172,7 @@ def test_environment(root, env, *, timeout=30):
 
 def postgres_test_source(path, source=""):
     """Classify the same contract and keeper paths in local and CI entry sets."""
-    return json.loads(subprocess.run(["plangraph", "postgres-test-source", os.fspath(path)], input=source, encoding="utf-8", capture_output=True, check=True, timeout=10).stdout)
+    return json.loads(subprocess.run([os.environ.get("PLANGRAPH_BIN") or "plangraph", "postgres-test-source", os.fspath(path)], input=source, encoding="utf-8", capture_output=True, check=True, timeout=10).stdout)
 
 
 def keeper_postgres_files(root, changed):

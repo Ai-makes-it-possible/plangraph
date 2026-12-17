@@ -33,9 +33,15 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     .ok();
     let mut signals = Vec::new();
     let mut starts = BTreeMap::<String, i64>::new();
+    let mut invalid = 0;
     for path in entries(&state.join("runs"), true)? {
-        let Some(record) = read_json::<Value>(&path.join("record.json"))? else {
-            continue;
+        let record = match read_json::<Value>(&path.join("record.json")) {
+            Ok(Some(record)) => record,
+            Ok(None) => continue,
+            Err(_) => {
+                invalid += 1;
+                continue;
+            }
         };
         if let (Some(host), Some(start)) = (record["host"].as_str(), record["started"].as_f64()) {
             let start = start as i64;
@@ -46,22 +52,22 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         if intake.is_null() {
             continue;
         }
-        let mut event = intake.clone();
-        event["at"] = json!(record["ended"].as_f64().unwrap_or(0.0) as i64);
-        let head = event["writer"]
-            .as_str()
-            .ok_or("alpha intake missing writer head")?;
-        let verified = &event["verification"];
+        let Some(head) = intake["writer"].as_str() else {
+            invalid += 1;
+            continue;
+        };
+        let verified = &intake["verification"];
         if verified["state"] == "red" {
-            let check_head = verified["head"]
-                .as_str()
-                .ok_or("alpha verification missing head")?;
-            let mut signal =
-                Signal::new(check_head, Severity::Warn, "joined alpha checks regressed");
-            signal.evidence = verified.clone();
-            signals.push(signal);
+            if let Some(check_head) = verified["head"].as_str() {
+                let mut signal =
+                    Signal::new(check_head, Severity::Warn, "joined alpha checks regressed");
+                signal.evidence = verified.clone();
+                signals.push(signal);
+            } else {
+                invalid += 1;
+            }
         }
-        let alpha = if event["publication_error"].is_null() {
+        let alpha = if intake["publication_error"].is_null() {
             remote_alpha.as_ref().or(local_alpha.as_ref())
         } else {
             remote_alpha.as_ref()
@@ -69,6 +75,8 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         if alpha.is_some_and(|tip| git::is_ancestor(repo, head, tip).unwrap_or(false)) {
             continue;
         }
+        let mut event = intake.clone();
+        event["at"] = json!(record["ended"].as_f64().unwrap_or(0.0) as i64);
         if event["state"] != "conflict" {
             event["state"] = json!("pending");
         }
@@ -81,7 +89,14 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
             continue;
         }
-        if let Some(row) = read_json::<Value>(&path)? {
+        let row = match read_json::<Value>(&path) {
+            Ok(row) => row,
+            Err(_) => {
+                invalid += 1;
+                continue;
+            }
+        };
+        if let Some(row) = row {
             if row["state"] == "conflict" {
                 let already_integrated = row["writer"]
                     .as_str()
@@ -105,18 +120,21 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     Ok(Observation {
         data: json!({"signals":signals.len(),"idle_hosts":idle}),
         signals,
-        complete: true,
-        blind: None,
+        complete: invalid == 0,
+        blind: (invalid > 0).then(|| format!("{invalid} malformed alpha intake observations")),
     })
 }
 
 /// Conflicts are immediate findings. Other pending writer heads get fifteen minutes.
 fn head_alarm(row: &Value, now: i64) -> Option<Signal> {
     let writer = row["writer"].as_str()?;
-    let age = now.saturating_sub(row["at"].as_i64().filter(|at| *at > 0)?);
     let reason = match row["state"].as_str()? {
         "conflict" => format!("writer {writer} conflicts with alpha {}", row["before"]),
-        "pending" if age >= FIFTEEN_MINUTES => {
+        "pending" => {
+            let age = now.saturating_sub(row["at"].as_i64().filter(|at| *at > 0)?);
+            if age < FIFTEEN_MINUTES {
+                return None;
+            }
             format!("writer {writer} has spent {} min outside alpha", age / 60)
         }
         _ => return None,

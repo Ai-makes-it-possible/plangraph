@@ -42,7 +42,11 @@ pub(crate) fn capture(command: &mut Command, deadline: f64) -> Result<Output, St
 /// Pin the head before invoking the shared alpha intake on the owning repository.
 pub(super) fn alpha_command(host: &Host, head: &str) -> Result<Command, String> {
     let reference = format!("refs/plangraph/alpha-outbox/{head}");
-    host.git(&["update-ref", &reference, head])?;
+    if host.merge_other.is_some() {
+        host.mirror_merge_head(head, &reference)?;
+    } else {
+        host.git(&["update-ref", &reference, head])?;
+    }
     let mut command = host.command("plangraph");
     command
         .args(["land-train", "alpha", "--repo"])

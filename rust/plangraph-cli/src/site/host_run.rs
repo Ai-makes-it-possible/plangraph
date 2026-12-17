@@ -203,10 +203,8 @@ fn feed(mut command: Command, input: &[u8], end: InputEnd) -> Result<i32, String
 
 /// GiB free on `path` of the host, measured there; `None` when the path is absent or unreadable.
 fn remote_free_gb(prefix: &[String], path: &str) -> Option<u64> {
-    let script = format!(
-        "df -Pk -- \"{}\" 2>/dev/null | tail -n 1\n",
-        home_form(path)
-    );
+    let drive = script::remote_value("drive", &home_form(path)).ok()?;
+    let script = format!("df -Pk -- {drive} 2>/dev/null | tail -n 1\n");
     let mut child = command(prefix, &["bash", "-s"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

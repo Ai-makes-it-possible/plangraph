@@ -5,301 +5,357 @@ mod keeper_postgres;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
-use std::path::{Path, PathBuf};
+use serde_json::{json, Value};
+use std::process::Command;
 
-/// Run the projection's authorization and serialized size checks without a database.
-#[test]
-fn keeper_placement_report_offline_contract() {
-    let output = test_python::command()
-        .args(["-c", CASES])
-        .arg(root())
-        .args(["", ""])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
+const CAP: &str = "PG_RULE_HOST_WORKER_CAP_COUNT";
+const MEMORY: &str = "PG_RULE_HOST_MEMORY_FLOOR_MIB";
 
-/// Run the keeper projection through the real placement helper and isolated schemas.
-#[test]
-fn keeper_placement_report_postgres_contract() {
-    let fixture = tempfile::tempdir().unwrap();
-    let schema = fixture.path().file_name().unwrap().to_str().unwrap();
-    let Some(mut python) = keeper_postgres::command() else {
-        return;
-    };
-    let output = python
-        .arg(CASES)
-        .arg(root())
-        .arg(env!("CARGO_BIN_EXE_pg-placement-rules"))
-        .arg(schema.replace('.', "").to_ascii_lowercase())
-        .output()
-        .unwrap();
-    if output.status.code() == Some(77) {
-        eprintln!("{}", String::from_utf8_lossy(&output.stderr));
-        return;
-    }
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-/// Locate the repository for the authorization gate's path comparison.
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap()
-}
-
-const CASES: &str = r#"
-import json
-import os
-import sys
-from contextlib import closing, contextmanager
-from pathlib import Path
-
-root, helper, schema_id = sys.argv[1:]
-sys.path.insert(0, root)
-from plangraph.keeper import auth, db, placement_rules_bridge as bridge
-from plangraph.keeper import placement_rules_report as projection
+// The Python door remains the entry point for the store. Rust owns the fixture
+// inputs and assertions, and each invocation gets an explicit disposable schema.
+const STORE: &str = r#"
+import contextlib, json, os, sys
+import psycopg
+from psycopg import sql
+from plangraph.keeper import auth, db, placement_rules_bridge, placement_rules_report
+from plangraph.keeper import store_placement_rules
 from plangraph.keeper.errors import Refused
 from plangraph.keeper.store import Store
 
-KEY = 'PG_RULE_HOST_WORKER_CAP_COUNT'
-MEMORY = 'PG_RULE_HOST_MEMORY_FLOOR_MIB'
-
-def edit(revision=0, value='4', scope='Fleet', **extra):
-    return dict(key=KEY, value=value, scope=scope, expected_revision=revision, rollback_of=None) | extra
-
-@contextmanager
-def rejected(code=None):
-    try:
-        yield
-    except Refused as exc:
-        assert code is None or exc.code == code, exc
-    else:
-        raise AssertionError('expected keeper refusal')
-def test_projection_is_auth_door():
-    import fnmatch
-    import inspect
-    from tools.ci_commit_gate import AUTH_DOOR_PATHS
-    root = Path(sys.argv[1])
-    for entrypoint in (projection.bounded_snapshot, projection.build_report):
-        path = Path(inspect.getsourcefile(entrypoint)).resolve().relative_to(root).as_posix()
-        assert any(fnmatch.fnmatchcase(path, p) for p in AUTH_DOOR_PATHS)
-
-
-def test_fleet_and_class_seeds_exact(keeper):
-    store, principal = keeper
-    report = store.placement_rules_report(principal)
-    assert report['fleet']['values'] == {MEMORY: 6144, KEY: 6}
-    values = [entry['values'] for entry in report['classes'].values()]
-    assert sorted(values, key=lambda entry: entry[KEY]) == [
-        {MEMORY: 6144, KEY: 4}, {MEMORY: 6144, KEY: 5},
-    ]
-    memory = next(s for s in report['specs'] if s['name'] == 'HostMemoryFloor')
-    assert memory['alarm'] == 3000
-    assert report['hosts'] == {}
-
-
-def test_per_host_then_fleet_precedence(keeper):
-    store, principal = keeper
-    store.edit_placement_rule(principal, edit(value='7'))
-    store.edit_placement_rule(principal, edit(1, '8', {'Host': 'fixture-primary'}))
-    store.edit_placement_rule(principal, edit(2, '7000', {'Host': 'other'}, key=MEMORY))
-    report = store.placement_rules_report(principal)
-    assert report['fleet']['values'][KEY] == 7
-    assert all(entry['values'][KEY] == 7 for entry in report['classes'].values())
-    assert report['hosts']['fixture-primary']['values'][KEY] == 8
-    assert report['hosts']['fixture-primary']['sources'][KEY] == 'keeper_host'
-    assert report['hosts']['other']['values'][KEY] == 7
-    assert report['hosts']['other']['sources'][KEY] == 'keeper_fleet'
-
-
-def test_projection_labels_keeper_only_not_host_effective(keeper):
-    store, principal = keeper
-    classes = store.placement_rules_report(principal)['classes']
-    store.edit_placement_rule(principal, edit(value='7000', scope={'Host': 'fixture-primary'}, key=MEMORY))
-    report = store.placement_rules_report(principal)
-    assert (report['context'], report['source'], report['revision']) == ('keeper_only', 'keeper', 1)
-    assert report['hosts']['fixture-primary']['values'][KEY] == 6
-    assert report['classes'] == classes
-    with store._write():
-        assert store._placement_rules_projection() == report
-
-
-def test_invalid_stored_override_fails_closed(keeper, scope, host, key, value):
-    store, principal = keeper
-    store.conn.execute('INSERT INTO placement_rule_values(scope,host,key,value) VALUES(?,?,?,?)',
-                       (scope, host, key, value))
-    with rejected('rules_invalid'):
-        store.placement_rules_report(principal)
-
-
-def test_prospective_host_and_size_limits_atomic(keeper, monkeypatch):
-    store, principal = keeper
-    for i in range(128):
-        store.edit_placement_rule(principal, edit(i, '4', {'Host': f'fixture-{i}'}))
-    before = store.placement_rules(principal)
-    with rejected('rules_invalid'):
-        store.edit_placement_rule(principal, edit(128, '4', {'Host': 'overflow'}))
-    assert store.placement_rules(principal) == before
-    assert store.placement_rule_audit(principal, since=128)['events'] == []
-    # Exercise the exact serialized byte boundary without generating enormous valid values.
-    prospective = json.loads(json.dumps(before))
-    prospective['revision'] += 1
-    prospective['fleet'][KEY] = '4'
-    size = len(json.dumps(prospective, separators=(',', ':')).encode())
-    monkeypatch.setattr(projection, 'MAX_SNAPSHOT_BYTES', size - 1)
-    with rejected('rules_invalid'):
-        store.edit_placement_rule(principal, edit(128))
-    assert store.placement_rules(principal) == before
-    monkeypatch.setattr(projection, 'MAX_SNAPSHOT_BYTES', size)
-    assert store.edit_placement_rule(principal, edit(128))['revision'] == 129
-
-
-def test_non_ascii_host_envelope_boundary():
-    host = 'é' * 32
-    assert len(host.encode()) == 64
-    snapshot = dict(revision=0, fleet={}, hosts={host: {}}, padding='')
-    request = dict(op='report', snapshot=snapshot, host_class='dispatch_vm',
-                   host_id=host, process={}, env_file={})
-
-    def request_size():
-        return len(json.dumps(request, separators=(',', ':')).encode()) + 1
-
-    snapshot['padding'] = 'x' * (1024 * 1024 - request_size())
-    assert request_size() == 1024 * 1024
-    assert projection.bounded_snapshot(snapshot) == snapshot
-    snapshot['padding'] += 'x'
-    assert len(json.dumps(snapshot, separators=(',', ':')).encode()) < 1024 * 1024
-    assert request_size() == 1024 * 1024 + 1
-    with rejected('rules_invalid'):
-        projection.bounded_snapshot(snapshot)
-
-
-def test_invalid_host_ids_atomic(keeper, host):
-    store, principal = keeper
-    with rejected('rules_invalid'):
-        store.edit_placement_rule(principal, edit(scope={'Host': host}))
-    assert store.placement_rules(principal)['revision'] == 0
-
-
-def test_specs_equal_rust_schema(keeper):
-    store, principal = keeper
-    specs = bridge.call_rules({'op': 'specs'})['specs']
-    assert store.placement_rule_specs(principal) == specs
-    assert store.placement_rules_report(principal)['specs'] == specs
-
-
-def test_no_process_environment_disclosed(keeper, monkeypatch):
-    store, principal = keeper
-    secret = 'private' + '-fixture'
-    binary = bridge._bin_env()['PG_PLACEMENT_RULES_BIN']
-    monkeypatch.setattr(bridge, '_bin_env', lambda: {
-        'PG_PLACEMENT_RULES_BIN': binary, KEY: '99', 'TOKEN': secret})
-    original = projection.call_rules
-    requests = []
-
-    def call(request):
-        requests.append(request)
-        assert request['process'] == request['env_file'] == {}
-        return original(request)
-
-    monkeypatch.setattr(projection, 'call_rules', call)
-    report = store.placement_rules_report(principal)
-    assert len(requests) == 3
-    assert report['fleet']['values'][KEY] == 6
-    assert secret not in json.dumps(report)
-
-
-def test_read_auth_and_snapshot_materialized_before_helper(keeper, monkeypatch):
-    store, principal = keeper
-    reader = auth.Principal('reader', 'worker', ['project'])
-    assert store.placement_rule_specs(reader)
-    assert store.placement_rules_report(reader)['revision'] == 0
-    for denied in [auth.RunPrincipal('run:fixture', 'worker'),
-                   auth.OversightPrincipal('reader', 'worker', ['project']),
-                   auth.Principal('system', 'system')]:
-        for method in [store.placement_rules_report, store.placement_rule_specs]:
-            with rejected():
-                method(denied)
-    original = store._write
-    active = []
-
-    @contextmanager
-    def write():
-        active.append(True)
-        with original():
-            yield
-        active.pop()
-
-    build = projection.build_report
-
-    def project(snapshot):
-        assert not active
-        store.edit_placement_rule(principal, edit())
-        assert snapshot['revision'] == 0
-        return build(snapshot)
-
-    monkeypatch.setattr(store, '_write', write)
-    monkeypatch.setattr('plangraph.keeper.store_placement_rules.build_report', project)
-    assert store.placement_rules_report(principal)['revision'] == 0
-
-if not schema_id:
-    test_projection_is_auth_door()
-    test_non_ascii_host_envelope_boundary()
-else:
-    import psycopg
-    from psycopg import sql
-    from pytest import MonkeyPatch
-
-    def check(case, *args, patch_case=False):
-        schema = f't_placement_report_{schema_id}_{check.serial}'
-        check.serial += 1
-        dsn = os.environ['PG_DSN']
-        try:
-            with MonkeyPatch.context() as patch, closing(db.open_db(
-                'keeper.db', create=True, backend='postgres', dsn=dsn, schema=schema
-            )) as conn:
-                patch.setenv('PG_PLACEMENT_RULES_BIN', helper)
-                auth.add_principal(conn, 'router', 'router', ['project'])
-                auth.add_principal(conn, 'reader', 'worker', ['project'])
-                assert conn.schema == schema
-                keeper = (Store(conn), auth.Principal('router', 'router', ['project']))
-                if patch_case:
-                    case(keeper, patch)
-                else:
-                    case(keeper, *args)
-        finally:
-            with psycopg.connect(dsn, autocommit=True) as admin:
-                admin.execute(sql.SQL('DROP SCHEMA IF EXISTS {} CASCADE').format(sql.Identifier(schema)))
-
-    check.serial = 0
-    for case in [
-        test_fleet_and_class_seeds_exact,
-        test_per_host_then_fleet_precedence,
-        test_projection_labels_keeper_only_not_host_effective,
-        test_specs_equal_rust_schema,
-    ]:
-        check(case)
-    for case in [
-        test_prospective_host_and_size_limits_atomic,
-        test_no_process_environment_disclosed,
-        test_read_auth_and_snapshot_materialized_before_helper,
-    ]:
-        check(case, patch_case=True)
-    for scope, host, key, value in [
-        ('fleet', '', KEY, 'bad'), ('host', 'fixture', KEY, 'bad'),
-        ('host', 'fixture', 'UNKNOWN', '4'), ('host', '\x7f', KEY, '4'),
-    ]:
-        check(test_invalid_stored_override_fails_closed, scope, host, key, value)
-    for host in ['', '   ', '\x00', '\x85', 'a' * 65, 'é' * 33]:
-        check(test_invalid_host_ids_atomic, host)
+schema, operations = sys.argv[1], json.loads(sys.argv[2])
+dsn = os.environ['PG_DSN']
+result = []
+try:
+    with contextlib.closing(db.open_db('unused', backend='postgres', dsn=dsn, schema=schema, create=True)) as conn:
+        store = Store(conn)
+        auth.add_principal(conn, 'router', 'router', ['project'])
+        auth.add_principal(conn, 'reader', 'worker', ['project'])
+        router = auth.Principal('router', 'router', ['project'])
+        reader = auth.Principal('reader', 'worker', ['project'])
+        in_write = []
+        original_write = store._write
+        @contextlib.contextmanager
+        def tracked_write():
+            in_write.append(True)
+            try:
+                with original_write():
+                    yield
+            finally:
+                in_write.pop()
+        for op, arg in operations:
+            try:
+                if op == 'report':
+                    result.append(store.placement_rules_report(router))
+                elif op == 'raw':
+                    result.append(store.placement_rules(router))
+                elif op == 'edit':
+                    result.append(store.edit_placement_rule(router, arg))
+                elif op == 'specs':
+                    result.append([store.placement_rule_specs(reader), placement_rules_bridge.call_rules({'op': 'specs'})['specs']])
+                elif op == 'audit':
+                    result.append(store.placement_rule_audit(router, since=arg))
+                elif op == 'insert':
+                    conn.execute('INSERT INTO placement_rule_values(scope,host,key,value) VALUES(?,?,?,?)', arg)
+                    result.append(None)
+                elif op == 'max_bytes':
+                    placement_rules_report.MAX_SNAPSHOT_BYTES = arg
+                    result.append(None)
+                elif op == 'internal':
+                    with store._write():
+                        result.append(store._placement_rules_projection())
+                elif op == 'principals':
+                    for principal in [reader, auth.RunPrincipal('run:fixture', 'worker'),
+                                      auth.OversightPrincipal('reader', 'worker', ['project']),
+                                      auth.Principal('system', 'system')]:
+                        for method in [store.placement_rule_specs, store.placement_rules_report]:
+                            try:
+                                method(principal)
+                                result.append(True)
+                            except Refused:
+                                result.append(False)
+                elif op == 'observe':
+                    requests = []
+                    call = placement_rules_report.call_rules
+                    def observe(request):
+                        requests.append([bool(in_write), request['process'], request['env_file']])
+                        return call(request)
+                    store._write = tracked_write
+                    placement_rules_report.call_rules = observe
+                    build = store_placement_rules.build_report
+                    def update_after_snapshot(snapshot):
+                        store.edit_placement_rule(router, arg)
+                        return build(snapshot)
+                    store_placement_rules.build_report = update_after_snapshot
+                    result.append([store.placement_rules_report(router), requests, store.placement_rules(router)])
+            except Refused as error:
+                result.append({'refused': str(error)})
+    print(json.dumps(result))
+finally:
+    with psycopg.connect(dsn, autocommit=True) as admin:
+        admin.execute(sql.SQL('DROP SCHEMA IF EXISTS {} CASCADE').format(sql.Identifier(schema)))
 "#;
+
+fn run(command: &mut Command) -> Option<Value> {
+    let output = command.output().unwrap();
+    if output.status.code() == Some(77) {
+        eprintln!("{}", String::from_utf8_lossy(&output.stderr));
+        return None;
+    }
+    assert!(
+        output.status.success(),
+        "fixture failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Some(serde_json::from_slice(&output.stdout).unwrap())
+}
+
+fn fixture(operations: Value) -> Option<Value> {
+    let dir = tempfile::Builder::new()
+        .prefix("placement_report_")
+        .tempdir()
+        .unwrap();
+    let schema = dir
+        .path()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_ascii_lowercase();
+    let binary = std::env::var_os("NEXTEST_BIN_EXE_pg-placement-rules")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_pg-placement-rules").into());
+    let mut command = keeper_postgres::command()?;
+    command
+        .args([STORE, &schema, &operations.to_string()])
+        .env("PG_PLACEMENT_RULES_BIN", binary)
+        .env(CAP, "99")
+        .env("PLACEMENT_REPORT_TEST_SECRET", "private-fixture-data");
+    run(&mut command)
+}
+
+fn edit(revision: usize, key: &str, value: &str, scope: Value) -> Value {
+    json!({"key":key, "value":value, "scope":scope, "expected_revision":revision, "rollback_of":null})
+}
+
+/// Exercise the authorization and exact serialized-size contracts without PostgreSQL.
+#[test]
+fn keeper_placement_report_offline_contract() {
+    placement_report_auth_door_is_registered();
+    non_ascii_host_fits_the_exact_projection_request_limit();
+}
+
+/// Exercise the projection across edits, observations, refusals and the audit log.
+#[test]
+fn keeper_placement_report_postgres_contract() {
+    keeper_placement_report_reads_seeded_and_overridden_values();
+    keeper_placement_reports_observe_auth_transactions_and_empty_host_env();
+    keeper_placement_report_refuses_malformed_stored_or_submitted_values();
+    keeper_placement_report_edit_boundaries_are_atomic();
+}
+
+/// Check every class cap independently of the order of the report's keys.
+fn assert_class_caps(report: &Value, expected: [i64; 2]) {
+    let mut caps: Vec<_> = report["classes"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|class| class["values"][CAP].as_i64().unwrap())
+        .collect();
+    caps.sort_unstable();
+    assert_eq!(caps, expected);
+}
+
+#[test]
+fn keeper_placement_report_reads_seeded_and_overridden_values() {
+    let Some(rows) = fixture(json!([
+        ["report", null],
+        ["edit", edit(0, CAP, "7", json!("Fleet"))],
+        ["edit", edit(1, CAP, "8", json!({"Host":"dispatch_vm"}))],
+        ["edit", edit(2, MEMORY, "7000", json!({"Host":"other"}))],
+        ["report", null],
+        ["internal", null],
+        ["specs", null],
+    ])) else {
+        return;
+    };
+    let defaults = &rows[0];
+    assert_eq!(defaults["fleet"]["values"], json!({(MEMORY):6144, (CAP):6}));
+    assert_eq!(defaults["classes"]["dispatch_vm"]["values"][CAP], 4);
+    assert_class_caps(defaults, [4, 5]);
+    assert_eq!(defaults["hosts"], json!({}));
+    assert!(defaults["specs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|spec| spec["name"] == "HostMemoryFloor" && spec["alarm"] == 3000));
+    let report = &rows[4];
+    assert_eq!(report["context"], "keeper_only");
+    assert_eq!(report["source"], "keeper");
+    assert_eq!(report["revision"], 3);
+    assert_eq!(report["fleet"]["values"][CAP], 7);
+    assert_class_caps(report, [7, 7]);
+    assert_eq!(report["hosts"]["dispatch_vm"]["values"][CAP], 8);
+    assert_eq!(
+        report["hosts"]["dispatch_vm"]["sources"][CAP],
+        "keeper_host"
+    );
+    assert_eq!(report["hosts"]["other"]["values"][CAP], 7);
+    assert_eq!(report["hosts"]["other"]["sources"][CAP], "keeper_fleet");
+    assert_eq!(report, &rows[5]);
+    assert_eq!(report["specs"], rows[6][0]);
+    assert_eq!(report["specs"], rows[6][1]);
+}
+
+#[test]
+fn keeper_placement_report_refuses_malformed_stored_or_submitted_values() {
+    let mut inputs = vec![];
+    for host in ["", "   ", "\0", "\u{85}", &"a".repeat(65), &"é".repeat(33)] {
+        inputs.push(json!(["edit", edit(0, CAP, "4", json!({"Host":host}))]));
+        inputs.push(json!(["raw", null]));
+    }
+    let Some(rows) = fixture(json!(inputs)) else {
+        return;
+    };
+    for pair in rows.as_array().unwrap().as_chunks::<2>().0 {
+        assert!(pair[0]["refused"]
+            .as_str()
+            .unwrap()
+            .contains("rules_invalid"));
+        assert_eq!(pair[1]["revision"], 0);
+    }
+    for (scope, host, key, value) in [
+        ("fleet", "", CAP, "bad"),
+        ("host", "fixture", CAP, "bad"),
+        ("host", "fixture", "UNKNOWN", "4"),
+        ("host", "\u{7f}", CAP, "4"),
+    ] {
+        let rows = fixture(json!([
+            ["insert", [scope, host, key, value]],
+            ["report", null]
+        ]))
+        .unwrap();
+        assert!(rows[1]["refused"]
+            .as_str()
+            .unwrap()
+            .contains("rules_invalid"));
+    }
+}
+
+#[test]
+fn keeper_placement_reports_observe_auth_transactions_and_empty_host_env() {
+    let Some(rows) = fixture(json!([
+        ["principals", null],
+        [
+            "observe",
+            edit(0, MEMORY, "7000", json!({"Host":"dispatch_vm"}))
+        ]
+    ])) else {
+        return;
+    };
+    assert_eq!(
+        &rows.as_array().unwrap()[..8],
+        &[true, true, false, false, false, false, false, false].map(Value::from)
+    );
+    let observed = &rows[8];
+    assert_eq!(observed[0]["revision"], 0);
+    assert_eq!(observed[0]["fleet"]["values"][CAP], 6);
+    assert_class_caps(&observed[0], [4, 5]);
+    assert_eq!(
+        observed[1],
+        json!([[false, {}, {}], [false, {}, {}], [false, {}, {}]])
+    );
+    assert_eq!(observed[2]["revision"], 1);
+    assert!(!rows.to_string().contains("private-fixture-data"));
+}
+
+#[test]
+fn keeper_placement_report_edit_boundaries_are_atomic() {
+    let mut operations: Vec<_> = (0..128)
+        .map(|index| {
+            json!([
+                "edit",
+                edit(index, CAP, "4", json!({"Host":format!("fixture-{index}")}))
+            ])
+        })
+        .collect();
+    let hosts = (0..128)
+        .map(|index| (format!("fixture-{index}"), json!({(CAP):"4"})))
+        .collect::<serde_json::Map<_, _>>();
+    let exact = json!({"revision":129,"fleet":{(CAP):"4"},"hosts":hosts})
+        .to_string()
+        .len();
+    operations.extend([
+        json!(["raw", null]),
+        json!(["edit", edit(128, CAP, "4", json!({"Host":"overflow"}))]),
+        json!(["raw", null]),
+        json!(["audit", 128]),
+        json!(["max_bytes", exact - 1]),
+        json!(["edit", edit(128, CAP, "4", json!("Fleet"))]),
+        json!(["raw", null]),
+        json!(["max_bytes", exact]),
+        json!(["edit", edit(128, CAP, "4", json!("Fleet"))]),
+    ]);
+    let Some(rows) = fixture(json!(operations)) else {
+        return;
+    };
+    assert!(rows[129]["refused"]
+        .as_str()
+        .unwrap()
+        .contains("rules_invalid"));
+    assert_eq!(rows[128], rows[130]);
+    assert_eq!(rows[131]["events"], json!([]));
+    assert!(rows[133]["refused"]
+        .as_str()
+        .unwrap()
+        .contains("rules_invalid"));
+    assert_eq!(rows[128], rows[134]);
+    assert_eq!(rows[136]["revision"], 129);
+}
+
+#[test]
+fn placement_report_auth_door_is_registered() {
+    let mut command = test_python::command();
+    command.current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).args([
+        "-c", "import json; from tools.ci_commit_gate import AUTH_DOOR_PATHS; print(json.dumps(AUTH_DOOR_PATHS))",
+    ]);
+    let paths = run(&mut command).unwrap();
+    assert!(paths.as_array().unwrap().iter().any(|path| path
+        .as_str()
+        .is_some_and(|pattern| pattern.trim_end_matches('*')
+            == "src/plangraph/keeper/placement_rules_report.py"
+            || pattern == "src/plangraph/keeper/*")));
+}
+
+#[test]
+fn non_ascii_host_fits_the_exact_projection_request_limit() {
+    use std::process::Stdio;
+
+    let host = "é".repeat(32);
+    let mut snapshot = json!({"revision":0,"fleet":{},"hosts":{(&host):{}},"padding":""});
+    let request = json!({"op":"report","snapshot":snapshot,"host_class":"dispatch_vm",
+        "host_id":host,"process":{},"env_file":{}});
+    // Python's ASCII JSON expands each é from two to six bytes. It appears
+    // in the host map and in the report envelope's host_id.
+    let escaped = request.to_string().len() + 2 * 32 * 4 + 1;
+    snapshot["padding"] = json!("x".repeat(1024 * 1024 - escaped));
+    for expected in [0, 2] {
+        let mut child = test_python::command()
+            .args([
+                "-c",
+                r#"
+import json, sys
+from plangraph.keeper.placement_rules_report import bounded_snapshot
+from plangraph.keeper.errors import Refused
+try:
+    bounded_snapshot(json.load(sys.stdin))
+except Refused:
+    raise SystemExit(2)
+"#,
+            ])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        serde_json::to_writer(child.stdin.take().unwrap(), &snapshot).unwrap();
+        assert_eq!(child.wait().unwrap().code(), Some(expected));
+        snapshot["padding"] = json!(format!("{}x", snapshot["padding"].as_str().unwrap()));
+    }
+}

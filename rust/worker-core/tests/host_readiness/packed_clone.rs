@@ -13,6 +13,7 @@ fn workspace_write_probe_commits_in_an_independent_packed_clone() {
         &codex,
         r#"#!/bin/sh
 set -eu
+fixture=${0%/*}
 case "$PWD" in
     */worktree) ;;
     */clone)
@@ -20,8 +21,9 @@ case "$PWD" in
             sandbox_workspace_write.writable_roots=*'/clone/.git"'*) ;;
             *) exit 3 ;;
         esac
-        if [ -f ../../deny-clone ]; then
+        if [ -f "$fixture/deny-clone" ]; then
             mv .git/objects/pack .git/objects/hidden-packs
+            touch "$fixture/hidden-packs"
         fi
         ;;
     *) exit 2 ;;
@@ -29,7 +31,16 @@ esac
 shift 7
 [ "$1" = -- ]
 shift
-exec "$@"
+"$@"
+if [ "${PWD##*/}" = clone ]; then
+    test -f ready.txt
+    test ! -e .git/objects/info/alternates
+    set -- .git/objects/pack/*.idx
+    test "$#" = 1
+    test "$(stat -c %h "$1")" = 1
+    mkdir "$fixture/captured-clone"
+    cp -a . "$fixture/captured-clone"
+fi
 "#,
     );
     let mut runner = Native {
@@ -42,7 +53,7 @@ exec "$@"
     runner
         .probe(Probe::Commit, &scratch, "workspace-write")
         .unwrap();
-    let clone = scratch.join("clone");
+    let clone = temp.path().join("captured-clone");
     assert!(clone.join("ready.txt").is_file());
     assert!(!clone.join(".git/objects/info/alternates").exists());
     let indexes: Vec<_> = std::fs::read_dir(clone.join(".git/objects/pack"))
@@ -69,5 +80,5 @@ exec "$@"
     assert!(runner
         .probe(Probe::Commit, &scratch, "workspace-write")
         .is_err());
-    assert!(scratch.join("clone/.git/objects/hidden-packs").is_dir());
+    assert!(temp.path().join("hidden-packs").is_file());
 }

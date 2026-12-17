@@ -1,5 +1,11 @@
 # Review method
 
+A seat without a parseable verdict supplies no approval. Transport resets get
+three bounded retries before recovery tries an unattempted admitted leg.
+Recovery defers MiMo Pro until the other eligible legs have been tried,
+including when the route lists MiMo Pro before those legs. A review with no
+valid answers reports `NOREVIEW`.
+
 Review policy lives in `plangraph.settings`, never in the keeper database.
 Defaults: `mode = "batch"`, seats `{standard: 1, high: 2}`,
 `distinct_families = true`, `family_source = "D-1704"`, `max_rounds = 8` (the ceiling of the writer round stop rule, owned by `rust/pg-spawnd/src/round_progress.rs`)

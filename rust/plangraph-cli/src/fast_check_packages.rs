@@ -1,6 +1,6 @@
 use super::fast_checks::Result;
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// One crate the fast checks build: its manifest, package name, and whether its own sources
 /// changed (fmt and clippy run only on those; tests also run on every dependent).
@@ -9,6 +9,23 @@ pub(super) struct Package {
     pub(super) manifest: String,
     pub(super) name: String,
     pub(super) lint: bool,
+    pub(super) standalone: bool,
+}
+
+/// List Cargo manifests without descending into generated targets.
+pub(crate) fn manifests(root: &Path, owners: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if let Ok(kind) = entry.file_type() {
+            if kind.is_dir() && entry.file_name() != "target" {
+                manifests(&entry.path(), owners);
+            } else if kind.is_file() && entry.file_name() == "Cargo.toml" {
+                owners.push(entry.path());
+            }
+        }
+    }
 }
 
 fn read_manifest(path: &Path) -> Result<toml::Value> {
@@ -41,21 +58,57 @@ pub(super) fn packages(
     lint_all: bool,
 ) -> Result<Vec<Package>> {
     let workspace = read_manifest(&root.join("rust/Cargo.toml"))?;
-    let mut manifests: Vec<String> = workspace["workspace"]["members"]
-        .as_array()
-        .ok_or("workspace members missing")?
-        .iter()
+    let members: Vec<String> = workspace
+        .get("workspace")
+        .and_then(|ws| ws.get("members"))
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
         .map(|m| format!("rust/{}/Cargo.toml", m.as_str().unwrap_or_default()))
         .collect();
-    manifests.extend([
-        "rust/worker/Cargo.toml".into(),
-        "rust/spikes/temporal-spike/Cargo.toml".into(),
-    ]);
+    let mut discovered = Vec::new();
+    manifests(&root.join("rust"), &mut discovered);
+    discovered.sort_by_key(|path| {
+        let rank = match path
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+        {
+            Some("worker") => 0,
+            Some("temporal-spike") => 1,
+            _ => 2,
+        };
+        (rank, path.clone())
+    });
+    let standalone = discovered
+        .iter()
+        .map(|manifest| {
+            manifest
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .filter(|manifest| manifest != "rust/Cargo.toml" && !members.contains(manifest));
+    let inventory = members
+        .iter()
+        .cloned()
+        .map(|manifest| (manifest, false))
+        .chain(standalone.map(|manifest| (manifest, true)))
+        .chain(
+            workspace
+                .get("package")
+                .map(|_| ("rust/Cargo.toml".into(), false)),
+        );
     let mut crates = Vec::new();
-    for manifest in manifests {
+    for (manifest, standalone) in inventory {
         let doc = read_manifest(&root.join(&manifest))?;
-        let name = doc["package"]["name"]
-            .as_str()
+        let Some(package) = doc.get("package") else {
+            continue;
+        };
+        let name = package
+            .get("name")
+            .and_then(toml::Value::as_str)
             .ok_or("package name missing")?
             .to_string();
         let mut deps = BTreeSet::new();
@@ -82,23 +135,30 @@ pub(super) fn packages(
                 }
             }
         }
-        crates.push((manifest, name, deps));
+        crates.push((manifest, name, deps, standalone));
     }
     let wide = paths.iter().any(|p| workspace_wide(p));
     let lint_all = lint_all || wide;
     let test_all = test_all || wide || !paths.iter().any(|p| p.starts_with("rust/"));
-    let changed = |manifest: &str| {
-        let dir = manifest.trim_end_matches("Cargo.toml");
-        paths.iter().any(|p| p.starts_with(dir))
-    };
+    let owners: BTreeSet<_> = paths
+        .iter()
+        .filter_map(|path| {
+            crates
+                .iter()
+                .map(|(manifest, _, _, _)| manifest.as_str())
+                .filter(|manifest| path.starts_with(manifest.trim_end_matches("Cargo.toml")))
+                .max_by_key(|manifest| manifest.len())
+        })
+        .collect();
+    let changed = |manifest: &str| owners.contains(manifest);
     let mut selected: BTreeSet<String> = crates
         .iter()
-        .filter(|(m, _, _)| test_all || changed(m))
-        .map(|(_, name, _)| name.clone())
+        .filter(|(m, _, _, _)| test_all || changed(m))
+        .map(|(_, name, _, _)| name.clone())
         .collect();
     loop {
         let before = selected.len();
-        for (_, name, deps) in &crates {
+        for (_, name, deps, _) in &crates {
             if !deps.is_disjoint(&selected) {
                 selected.insert(name.clone());
             }
@@ -108,12 +168,13 @@ pub(super) fn packages(
         }
     }
     Ok(crates
-        .into_iter()
-        .filter(|(_, name, _)| selected.contains(name))
-        .map(|(manifest, name, _)| Package {
-            lint: lint_all || changed(&manifest),
-            manifest,
-            name,
+        .iter()
+        .filter(|(_, name, _, _)| selected.contains(name))
+        .map(|(manifest, name, _, standalone)| Package {
+            lint: lint_all || changed(manifest),
+            manifest: manifest.clone(),
+            name: name.clone(),
+            standalone: *standalone,
         })
         .collect())
 }

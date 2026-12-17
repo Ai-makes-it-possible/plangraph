@@ -25,9 +25,15 @@ Cargo tracks changes in local dependencies, including retirement rules in
 worker-core. The command runs the test-source guard, language and retirement
 policy, and Class-Search validation for the supplied range.
 
-For affected CI, the `select` job (`tools/ci_select.py`) maps changed paths to the suites `pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike` and `browser`; `scrub`, `file-size`, `new-code-lang` and `changelog-docs` run on every selected change. `rust` also starts the native Windows job. Unknown paths, or a change under `.github/`, `requirements-ci.txt`, or `tools/ci_select.py`, run every suite; a docs-only change runs only those four fast jobs, `early-policy`, and `ci-gate`, except a Rust input under `docs/` (`RUST_INPUTS`, for example `docs/flow-watchdog.md`), which also selects `rust`. A change only under `.github/workflows/` selects `pytest` and `rust`. The selector's condition controls whether a draft shortcut or a title or body edit skips those jobs.
+The `select` job (`plangraph ci select`) maps changed paths to the suites `pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike` and `browser`; `scrub`, `file-size`, `new-code-lang` and `changelog-docs` run on every change. The hosted workflow runs Windows legs only for historical bases whose Python gate requires them. Unknown paths, or a change under `.github/`, `requirements-ci.txt`, or the legacy selector path, run every suite; a docs-only change runs only those four fast jobs and `ci-gate`, except a Rust input under `docs/` (`RUST_INPUTS`, for example `docs/flow-watchdog.md`), which also selects `rust`. A change only under `.github/workflows/` selects `pytest` and `rust`. An explicit `--full` selects every suite even with an event such as `workflow_dispatch`. The CI Rust command owns the repository input list. A draft `lane/*` pull request, and a title or body edit, skip `select` through the `if:` at `tests.yml:36`.
 
-Pull requests use the affected tier, including train branches and PRs labelled `ci-full`. That tier runs `tools/affected_tests.py --base <select base>` and the selected Rust packages and dependents. PRs to `main` also check the migration declaration when the Keeper schema rises. A green `ci-gate` on the PR satisfies its required check for admission to the merge queue.
+D-7203 runs the full suite on merge groups and manual dispatches. Pull requests run
+the affected suites regardless of branch name or labels. Pushes to main run the fast
+gates. The required gate checks the declared tier and verifies the job results with the
+Rust policy built from the comparison base. Historical bases can supply their pinned
+Python policy. The Python jobs use `tools/affected_tests.py --base` with the selected
+base. Rust lints and affected replays use the selected Cargo packages and test targets.
+Full runs build and replay the nextest archive.
 
 The GitHub merge queue runs the full suite against the merge group candidate and requires its own green `ci-gate` before landing. A manual `workflow_dispatch` also runs the full suite. Pushes to `main` run the fast gates, including the commit-trailer check against the pushed-over base.
 
@@ -38,9 +44,39 @@ hosted result for each event.
 
 In the affected tier, skill text (`skills/**/*.md` and `skills/<name>/evals/evals.json`) selects only `pytest`, whose affected run picks the skill tests. Skills that Rust embeds keep their Rust jobs, and a skill eval file beside any non-text path runs the full suite.
 
+A rerun replaces the general Python shard telemetry and PostgreSQL fixture
+artifacts so downstream jobs can download them by the published names.
+
 On self-hosted Linux runners (`CI_SELF_HOSTED=1` with `CI_LINUX_RUNNER_LABELS`, same condition as `runs-on`), the `rust`, `rust-worker` and `rust-spike` jobs set `CARGO_BUILD_JOBS` to the runner CPU count, build into a `CARGO_TARGET_DIR` and skip the `actions/cache` restore and save. Only a `push` to the default branch uses the persistent dir `$HOME/cargo-target/<repository>/<job>/<hash of the job's Cargo.lock and Cargo.toml files>` (keyed by the slot's OS user, since runners are single-use and the runner name changes every job); every other run, including same-repo pull requests, builds into an empty per-run dir under `RUNNER_TEMP`, so a pull request cannot plant artifacts that later main builds execute. The job's `CARGO_BUILD_JOBS` and `CARGO_TARGET_DIR` come only from `$GITHUB_ENV` steps (self-hosted or hosted), never from job-level `env`. The fork exclusion in the gate is expression-only and a fork pull request runs the workflow from its own merge commit, so it relies on the repository setting "Require approval for all outside collaborators' workflow runs" being on. `RUST_TEST_THREADS` is set to 8 there to avoid launch-test flakes on many-CPU runners. Directories of older hashes are deleted first, then the job's directory is deleted when it exceeds `vars.CI_CARGO_TARGET_CAP_GB` (default 40 GB; a non-numeric value counts as 40). `PG_JAIL_BIN` and the admission-guard target follow `CARGO_TARGET_DIR`. Hosted runners keep `CARGO_BUILD_JOBS=4` and the cache unchanged.
 
 The `ci-gate` job fails if any selected suite failed, was skipped, or was cancelled.
+
+The verdict and dispatch reuse proof use the comparison base’s CI policy.
+Bases containing the Rust port build the pinned CLI in a separate directory.
+For an older base the job extracts its historical Python policy from Git.
+Local preflight and landing callers pass facts to the Rust CI CLI. The part
+entry command uses the test interpreter selected by the caller and reads
+the affected Python inventory through the existing affected-test tool.
+The affected-test runner exports the checkout-built policy CLI for Keeper and
+standalone routing tests. The clean-container README job uses the same fleet
+helper binaries to run the documented check before it attaches evidence.
+Push preflight reports the commit used for its scrub. When the pushed range merges
+known upstream history, the scrub compares with the merge base of the proposed
+head and `origin/main`. A family that fails to prepare or run reports its command
+context and the scrubbed exception text.
+
+Run `plangraph ci select --files PATH...` from the repository root to inspect the Rust
+selector. Its Rust tests check the input registry against the live tree and compare
+the selector against a saved Python decision for each path in the pre-port tree.
+The Rust gate command accepts a GitHub Actions needs object through
+`plangraph ci gate --needs JSON`. The Rust workflow commands also support
+`run-affected-rust --family FAMILY`, which reads Cargo argv arrays on stdin,
+`ci-full` for matching-tree evidence, and `reuse-full` for a verified dispatch.
+The workflow command tests check that landing evidence selects only the fast jobs
+for a matching push, and that the dispatch workflow blob reported by GitHub
+matches the blob at the comparison base.
+The workflow's `rust-packages` output contains workspace members. Part-entry
+checks address standalone crates through their own Cargo manifests.
 
 A non-doc change satisfies the changelog check with a new or edited direct-child `changelog.d/<ITEM-KEY>.md` fragment that adds an entry line against the merge-base (excluding README.md). Ordinary PRs must not edit `CHANGELOG.md`, even for docs-only changes or with a skip trailer. `tools/changelog_fold.py` folds fragments in a release commit recognized by a nonempty `Release: <version or description>` trailer in its final trailer paragraph. CI and the Rust writer gate check each commit, including merge-resolution edits.
 
@@ -96,6 +132,8 @@ Duplicate and wasted work:
 
 Selection check (`python3 tools/ci_select.py select --files ...`): `docs/` and `*.md` select nothing, except the Rust inputs in `RUST_INPUTS` (`docs/flow-watchdog.md` selects `rust`); `skills/*/SKILL.md` selects `pytest`, plus `rust` for a skill that Rust embeds (`skills/batch-writer/SKILL.md`); `skills/*/evals/evals.json` alone selects `pytest`, and every suite with `full=true` beside a non-text path (D-7122); `tools/ci_select.py` selects every suite; `rust/plangraph-cli/**` selects `pytest`, `pytest-postgres` and `rust` (and Windows); `src/plangraph/**` or `tests/**` selects `pytest` and `pytest-postgres`.
 
+The fleet snapshot test also selects Rust because the fast-checks fixture uses
+its path to exercise the spawner prebuild selection.
 ### Closing note for CI-CANCELLED-RUNS-BY-CAUSE
 
 GitHub Actions returned 42 cancelled `land/*` runs across 13 branches for the
@@ -228,10 +266,12 @@ Audit of what a full run executes (no job was merged or re-wired; that needs a r
 | `pytest` | Python tests, general (shard N of M) | General Python tests across four full-run shards. Browser and keeper storage tests have separate jobs. | none |
 | `pytest-postgres` | Python tests, Postgres keeper: contract and storage (shard N of M) | Keeper contracts and storage tests, including `test_keeper_pg_*`, `test_projector_ddl` and `test_worker_claim`, on PostgreSQL. | none |
 | `browser` | UI tests in headless Chromium | `tests/browser` (excluded from `pytest`) | none |
-| `rust` | Rust workspace on Linux: fmt, clippy, tests | builds the shared nextest archive on full runs | none |
+| `rust` | Rust workspace on Linux: fmt, clippy, tests | replays affected Rust tests or builds the shared nextest archive for the full run | none |
+| `rust-lint` | Rust lint: fmt and clippy | runs formatting and Clippy when Rust is selected, including affected runs | none |
+| `rust-cross` | Rust cross check and doc tests | runs cross-target checks and doctests alongside the archive and lint jobs | none |
 | `rust-test` | Rust workspace tests (shard N of 3) | nextest hash partitions for the full workspace, slices for package-scoped runs, and `native_writer` under Python 3.14 on the first leg | Fast-check integration tests use the pinned pytest environment. `pg-spawnd --test native_writer` runs in the workspace test (Python 3.12) and again (Python 3.14). |
 | `rust-windows` | Rust spawner and worker core tests on Windows | `cargo test -p pg-spawnd`, `-p pg-worker-core` | runs crates also tested by `rust`, on Windows: different platform |
-| `rust-worker` | Rust worker crate: fmt, clippy, tests · Rust worker crate: tests (shard 2 of 2) | standalone `rust/worker` crate in two nextest hash partitions on full runs | none |
+| `rust-worker` | Rust worker crate (two matrix jobs) | partition 1 runs fmt, Clippy and tests. Partition 2 runs tests on full runs. Affected runs replay the selected worker tests in partition 1. | none |
 | `rust-spike` | Rust replay spike tests | `rust/spikes/temporal-spike` replay test | none |
 | `ci-gate` | ci-gate | aggregates the jobs above | none |
 
@@ -283,7 +323,7 @@ replayed again before it enters a train. Generate separate receipts on the hosts
 the environments selected by the part's changes.
 
 ```sh
-python3 tools/ci_select.py entry-set --base BASE_SHA --head PART_SHA --replay --environment default
+plangraph ci entry-set --base BASE_SHA --head PART_SHA --replay --environment default
 ```
 
 The replay uses a detached checkout of `PART_SHA`. It runs changed Python test files and Rust test functions whose
@@ -300,8 +340,25 @@ and separate stdout and stderr files. Their paths in the receipt are relative to
 An empty applicable inventory
 needs no replay. The ordinary `entry-set --run` and hosted CI checks remain required where already selected.
 
-This is the documented Python entry point. Train 68 used manual readiness. Active-train adoption and a live
-receipt with the ordinary required CI result are still pending.
+`plangraph ci entry-set --run` selects Cargo packages by their owning manifest,
+including standalone crates nested under workspace members. A Python tool change
+can also select the Rust integration tests that reference it. Changes to
+`tools/merge_batch_plan.py` select Rust because the entry replay calls that tool.
+The selector also tracks the documentation and routing data checked by Rust
+integration tests.
+
+Python CI callers use a configured CLI when one is supplied. Otherwise Cargo
+validates the CLI for the current checkout before serving policy requests. The
+landing-mode fixture uses `plangraph ci executable` to pass an absolute path to
+its isolated subprocesses. The command reports the running CLI when
+`PLANGRAPH_TEST_CLI` is set, then falls back to `PLANGRAPH_CI_BIN` or the CLI
+built by the shared fixture.
+Local fast checks build the checkout's policy CLI before retrying earlier pytest
+failures and pass that executable to both the retries and the affected tests.
+The Windows spawner job stages its policy executable outside Cargo's target
+directory so Rust and Python tests can use it during concurrent Cargo relinks.
+Affected merge-build tests use the same checkout-built spawner helper as fleet
+snapshot tests to launch the landing journal.
 
 ## Python dependencies
 
@@ -329,6 +386,14 @@ and the corresponding allowances reduced. The PostgreSQL keeper collection
 hook may name individual tests with reasons. The policy refuses new hooks that
 read test source to decide whether to skip an entire file.
 
+The Rust workflow rules exercise the setup action's pin extraction with
+alternate checkout pins and examine shell commands passed to bounded-step.
+
+### Pytest collection policy
+
+The policy check rejects new whole-file content reads by `pytest_ignore_collect`,
+including hooks defined conditionally and reads delegated to module-level helpers.
+Use individually named skips with reasons for tests that need an exception.
 ### Python port cleanup
 
 A Rust port declares each legacy module with a `Ported-From: path/to/module.py`

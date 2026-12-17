@@ -469,7 +469,8 @@ when using a replacement review policy.
 A green PR remains pending while the forge computes mergeability.
 
 `alpha.intake` reports writer heads that have waited 15 minutes outside alpha,
-merge conflicts, and red joined checks. The feeder check reports writer places
+merge conflicts immediately, and red joined checks. Malformed rows make the
+observation incomplete while valid rows still produce findings. The feeder check reports writer places
 that have sat idle alongside ready work for 15 minutes.
 
 Fast checks use a warm check slot or a private temporary target. When a caller
@@ -485,6 +486,8 @@ The scheduled oversight observer runs independently of the Keeper service
 check. Friction sources have independent deadlines and an unreadable source
 adds a blind report alongside the available evidence. A missing tracking
 source labels observed failures with unknown link status.
+Malformed history rows count as gaps while valid run and push incidents remain
+available to the friction check.
 
 The feeder's `codex-pool-underuse` oversight finding reports a Codex window
 below 70% of its observed usage pace when implementation or review work is
@@ -499,7 +502,7 @@ a `By` column, and the same `PG_URL` and `PG_TOKEN_FILE` used for keeper reads.
 `PG_ALPHA_REPO` selects the checkout whose committed `configuration/retired.toml`
 and source are inspected. The check reports remaining matches after seven UTC
 days and items with a verified operator decision and no recorded start after
-48 hours.
+48 hours. If either source fails, the other source still contributes its findings.
 
 ### Host work root
 

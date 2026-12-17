@@ -67,16 +67,14 @@ pub(super) fn record_and_close(
         failed |= evidence.is_err();
         lines.push(evidence.unwrap_or_else(|e| format!("FAIL {key}: {e}")));
     }
-    match close_project(host, project) {
-        Ok(output) => lines.extend(output.lines().map(str::to_owned)),
-        Err(error) => {
-            failed = true;
-            lines.push(format!("FAIL merge-close {project}: {error}"));
-        }
-    }
     if failed {
         return Err(lines.join("\n"));
     }
+    let output = close_project(host, project).map_err(|error| {
+        lines.push(format!("FAIL merge-close {project}: {error}"));
+        lines.join("\n")
+    })?;
+    lines.extend(output.lines().map(str::to_owned));
     Ok(lines)
 }
 

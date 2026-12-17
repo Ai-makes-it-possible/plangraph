@@ -11,9 +11,7 @@ marker assertion fails.
 """
 import json
 import os
-import sys
 import threading
-from pathlib import Path
 
 import pytest
 
@@ -248,22 +246,6 @@ def test_mcp_create_reports_the_warning(live):
 
 
 # ------------------------------------------------------------------ stats
-
-def test_brief_stats_reports_median_and_p90(w, tmp_path, capsys):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-    import brief_stats
-    cfg_path = tmp_path / "keeper.json"
-    cfg_path.write_text(json.dumps({
-        "db": str(w.path),
-        "snapshot": str(tmp_path / "plan.snapshot.json")}),
-        encoding="utf-8")
-    os.chmod(cfg_path, 0o600)
-    assert brief_stats.main(["--keeper-config", str(cfg_path)]) == 0
-    out = capsys.readouterr().out
-    assert "open items: 3" in out
-    assert "median brief:" in out and "chars" in out and "tokens" in out
-    assert "p90 brief:" in out
-
 
 def test_fmt_brief_text_is_the_capped_text(w):
     info = w.store.show(w.p("reader"), "demo:A", brief=True)

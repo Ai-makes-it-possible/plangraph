@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::{
     collections::BTreeSet,
     ffi::OsStr,
-    os::unix::{ffi::OsStrExt, fs::MetadataExt},
+    os::unix::ffi::OsStrExt,
     time::{Duration, Instant},
 };
 
@@ -267,12 +267,6 @@ fn process_access(pid: &Path, uid: u32) -> io::Result<Option<ProcessAccess>> {
     let status = match fs::read_to_string(pid.join("status")) {
         Ok(status) => status,
         Err(error) if vanished(&error) => return Ok(None),
-        Err(error)
-            if error.kind() == io::ErrorKind::PermissionDenied
-                && fs::metadata(pid).is_ok_and(|meta| meta.uid() == uid) =>
-        {
-            return Ok(Some(ProcessAccess::OwnUser));
-        }
         Err(error) => return Err(error),
     };
     let uids = status
@@ -283,9 +277,6 @@ fn process_access(pid: &Path, uid: u32) -> io::Result<Option<ProcessAccess>> {
     let uids = uids
         .filter(|uids| uids.len() == 4)
         .ok_or_else(invalid_inventory)?;
-    if uids.contains(&uid) {
-        return Ok(Some(ProcessAccess::OwnUser));
-    }
     let permitted = status
         .lines()
         .find_map(|line| line.strip_prefix("CapPrm:"))
@@ -296,6 +287,8 @@ fn process_access(pid: &Path, uid: u32) -> io::Result<Option<ProcessAccess>> {
     Ok(Some(
         if uids.contains(&0) || permitted & (override_access | setuid) != 0 {
             ProcessAccess::Privileged
+        } else if uids.contains(&uid) {
+            ProcessAccess::OwnUser
         } else {
             ProcessAccess::ForeignUser
         },

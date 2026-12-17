@@ -67,7 +67,7 @@ $Root = Split-Path -Parent (Split-Path -Parent $Here)
 # exact code applied. -DryRun needs none and is unchanged; a -Go there is
 # echoed only. The gate runs before the module import or any gateway contact.
 # The reference's shape and its EXISTENCE are decided by one implementation —
-# deploy/omniroute/lib/_go_gate.py, reached through invoke-go-gate.ps1 —
+# plangraph omniroute-go verify-ref, reached through invoke-go-gate.ps1 —
 # never re-derived here: `--go D-1` used to clear this gate while no D-1
 # decision existed anywhere, because a regex was the only check.
 if (-not $DryRun) {

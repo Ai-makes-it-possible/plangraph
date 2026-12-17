@@ -9,11 +9,12 @@ pub(super) fn go_row_command(
     args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
 ) -> Command {
     let mut python = test_python::command();
-    assert!(
-        test_python::use_cargo_binary(&mut python, "plangraph"),
-        "the keeper GO-row check needs the plangraph binary from this Cargo test run"
-    );
-    python.args(["-m", "plangraph.keeper.cli"]).args(args);
+    let policy = test_python::cargo_binary("plangraph")
+        .expect("the keeper GO-row check needs the plangraph binary from this Cargo test run");
+    python
+        .env("PG_KEEPER_POLICY_BIN", policy)
+        .args(["-m", "plangraph.keeper.cli"])
+        .args(args);
     python
 }
 

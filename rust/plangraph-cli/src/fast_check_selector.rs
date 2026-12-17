@@ -11,6 +11,10 @@ use std::path::Path;
 mod affected_rust;
 
 const GUARD_TEST: &str = "tests/test_spawner_import_guard.py";
+const SPAWNER_TEST_INPUTS: &[&str] = &[
+    "tests/test_fleet_snapshot.py",
+    "tests/test_merge_batch_build.py",
+];
 
 /// fmt and clippy over `lint`, then the tests of `test`, in the workspace of `manifest`; the
 /// worker's tests run under the Temporal wrapper. A verb with no package is left out.
@@ -75,9 +79,7 @@ fn affected_cargo_steps(
     let mut steps = Vec::new();
     for package in packages {
         let owner = package.manifest.trim_end_matches("/Cargo.toml");
-        let manifest = if owner.starts_with("rust/worker") && package.name == "pg-worker"
-            || owner.starts_with("rust/spikes/")
-        {
+        let manifest = if package.standalone {
             package.manifest.as_str()
         } else {
             "rust/Cargo.toml"
@@ -104,7 +106,7 @@ fn affected_cargo_steps(
             );
             steps.push(Step {
                 label: format!("{}/integration/test", package.name),
-                args: test_command(manifest, integration),
+                args: test_command(&package.manifest, integration),
             });
         }
         if !selection.unit.is_empty() {
@@ -115,7 +117,7 @@ fn affected_cargo_steps(
             cargo.extend(selection.unit);
             steps.push(Step {
                 label: format!("{}/unit/test", package.name),
-                args: test_command(manifest, cargo),
+                args: test_command(&package.manifest, cargo),
             });
         }
     }
@@ -142,23 +144,27 @@ pub(super) fn plan(
     paths: &[String],
     train: bool,
 ) -> Result<(String, Vec<Step>)> {
-    let mut selector = vec![
-        "python3".into(),
-        SELECTOR.into(),
-        "select".into(),
-        "--files".into(),
-    ];
-    selector.extend_from_slice(paths);
-    let raw = output(root, &selector)?;
+    let rust_policy = root
+        .join(pg_worker_core::check_role::CI_POLICY_SOURCE)
+        .is_file();
+    let select = |paths: &[String], full: bool, affected: bool| {
+        if rust_policy {
+            return Ok(crate::ci_select::local_selection(paths, full, affected));
+        }
+        let mut argv = vec!["python3".into(), SELECTOR.into(), "select".into()];
+        if full {
+            argv.push("--full".into());
+        } else if affected {
+            argv.push("--affected".into());
+        }
+        argv.push("--files".into());
+        argv.extend_from_slice(paths);
+        output(root, &argv)
+    };
+    let raw = select(paths, false, false)?;
     let requested_full = raw.lines().any(|line| line == "full=true");
     let selection = if train || requested_full {
-        let mut qualified = selector[..3].to_vec();
-        qualified.push(if train { "--full" } else { "--affected" }.into());
-        qualified.extend_from_slice(&selector[3..]);
-        if !train {
-            eprintln!("full run deferred to the train: shared inputs or unavailable diff");
-        }
-        output(root, &qualified)?
+        select(paths, train, !train)?
     } else {
         raw
     };
@@ -253,7 +259,12 @@ pub(super) fn plan(
     let rust = rust || !references.is_empty();
     // The selection decides both the guard run and the pg-spawnd prebuild.
     let affected_tests: Vec<String> = match &affected {
-        Some(affected) if rust || root.join("tests/test_fleet_snapshot.py").is_file() => {
+        Some(affected)
+            if rust
+                || SPAWNER_TEST_INPUTS
+                    .iter()
+                    .any(|path| root.join(path).is_file()) =>
+        {
             let mut select = affected.args.clone();
             select.retain(|arg| arg != "--run");
             let selected = output(root, &select)?;
@@ -284,10 +295,13 @@ pub(super) fn plan(
                 ),
             );
         }
-        let mut external_selector = selector[..4].to_vec();
-        external_selector.extend(paths.iter().filter(|p| !p.starts_with("rust/")).cloned());
-        let external_rust = external_selector.len() > 4
-            && output(root, &external_selector)?
+        let external_paths: Vec<_> = paths
+            .iter()
+            .filter(|path| !path.starts_with("rust/"))
+            .cloned()
+            .collect();
+        let external_rust = !external_paths.is_empty()
+            && select(&external_paths, false, false)?
                 .lines()
                 .any(|line| line.trim() == "rust=true");
         let full = enabled("full");
@@ -302,6 +316,7 @@ pub(super) fn plan(
                 manifest: "rust/worker/Cargo.toml".into(),
                 name: "pg-worker".into(),
                 lint: false,
+                standalone: true,
             });
         }
         if train {
@@ -312,9 +327,8 @@ pub(super) fn plan(
         }
         let bounded_tests =
             (!train).then(|| affected_cargo_steps(root, paths, &references, &selected));
-        let (main, own): (Vec<Package>, Vec<Package>) = selected.into_iter().partition(|p| {
-            !p.manifest.starts_with("rust/worker/") && !p.manifest.starts_with("rust/spikes/")
-        });
+        let (main, own): (Vec<Package>, Vec<Package>) =
+            selected.into_iter().partition(|p| !p.standalone);
         if main.iter().any(|p| p.lint)
             || bounded_tests
                 .as_ref()
@@ -366,6 +380,9 @@ pub(super) fn plan(
         }
         steps.extend(bounded_tests.into_iter().flatten());
     }
+    if train && enabled("full") || !affected_tests.is_empty() {
+        steps.extend(pytest_policy_step(root));
+    }
     if train && enabled("full") {
         steps.push(step(
             "affected-tests",
@@ -374,7 +391,7 @@ pub(super) fn plan(
     } else if let Some(mut affected) = affected {
         if affected_tests
             .iter()
-            .any(|path| path == "tests/test_fleet_snapshot.py")
+            .any(|path| SPAWNER_TEST_INPUTS.contains(&path.as_str()))
         {
             // Cargo verifies the sources even when another checkout built the cache last.
             steps.push(step(
@@ -397,4 +414,58 @@ pub(super) fn plan(
     }
     steps.sort_by_key(Step::is_test);
     Ok((selection, steps))
+}
+
+pub(super) const PYTEST_POLICY_CLI: &str = "pytest-policy-cli";
+
+/// Build the checkout's Keeper policy executable for pytest when its source is present.
+pub(super) fn pytest_policy_step(root: &Path) -> Option<Step> {
+    root.join("rust/plangraph-cli/src/keeper_policy.rs")
+        .is_file()
+        .then(|| {
+            step(
+                PYTEST_POLICY_CLI,
+                &[
+                    "cargo",
+                    "build",
+                    "--locked",
+                    "--manifest-path",
+                    "rust/Cargo.toml",
+                    "-p",
+                    "plangraph-cli",
+                    "--bin",
+                    "plangraph",
+                ],
+            )
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The workspace manifest and the package's fixture wrapper are independent choices.
+    #[test]
+    fn review_regression_affected_worker_package_uses_temporal() {
+        let root = tempfile::tempdir().unwrap();
+        let package = Package {
+            name: "fixture-worker".into(),
+            manifest: "rust/worker/fixture/Cargo.toml".into(),
+            lint: true,
+            standalone: false,
+        };
+        let path = "rust/worker/fixture/tests/example.rs";
+        let fixture = root.path().join(path);
+        std::fs::create_dir_all(fixture.parent().unwrap()).unwrap();
+        std::fs::write(fixture, "#[test]\nfn fixture() {}\n").unwrap();
+        let steps = affected_cargo_steps(root.path(), &[path.into()], &BTreeSet::new(), &[package]);
+        let [step] = steps.as_slice() else {
+            panic!("expected one integration target");
+        };
+        assert!(step.args.iter().any(|arg| arg == "ci-temporal"));
+        assert!(step
+            .args
+            .windows(4)
+            .any(|args| args == ["--manifest-path", "rust/Cargo.toml", "-p", "fixture-worker"]));
+    }
 }

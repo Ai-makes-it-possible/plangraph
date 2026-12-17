@@ -1,6 +1,29 @@
-use super::build::{build, verify_manifest, verify_result};
+use super::build::{build, check_combined_parts, verify_manifest, verify_result};
 use super::git;
 use crate::land::build_tests::{part, Fx};
+
+/// Reuse a waiting train whose writer range was replayed onto its integration base.
+#[test]
+fn extend_accepts_a_waiting_train_with_a_replayed_part() {
+    let fixture = Fx::new();
+    let main = fixture.base();
+    let dependency = fixture.commit(&main, "shared", "unaccepted change\n");
+    let head = fixture.commit(&dependency, "independent", "writer change\n");
+    let mut row = part(2, &head, Some((1, &dependency)));
+    row.own_base = Some(dependency);
+    let input = fixture.input(vec![row], "", Some(1));
+    let manifest = build(&input).unwrap().manifest.unwrap();
+    assert!(!git::is_ancestor(fixture.path(), &head, &manifest.train_sha).unwrap());
+    check_combined_parts(
+        fixture.path(),
+        &main,
+        "extended",
+        &[manifest],
+        &input.parts,
+        true,
+    )
+    .unwrap();
+}
 
 #[test]
 fn replays_only_the_selected_writers_commits() {

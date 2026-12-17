@@ -146,11 +146,8 @@ fn state_shadow_stages_both_instances_and_registers_measurement_once() {
     fs::create_dir_all(&bin).unwrap();
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_plangraph"), bin.join("plangraph")).unwrap();
     std::os::unix::fs::symlink("/bin/true", bin.join("turn-budget-hook")).unwrap();
-    fs::write(
-        &shared,
-        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"existing"}]}]}}"#,
-    )
-    .unwrap();
+    let settings = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"existing"}]}]},"permissions":{"allow":["Read"]}}"#;
+    fs::write(&shared, settings).unwrap();
     let run = |extra: &[&Path]| {
         Command::new(env!("CARGO_BIN_EXE_host-sync"))
             .env_clear()
@@ -170,6 +167,7 @@ fn state_shadow_stages_both_instances_and_registers_measurement_once() {
     assert!(!fs::read_to_string(&shared)
         .unwrap()
         .contains("measure-only"));
+    assert_eq!(fs::read_to_string(&shared).unwrap(), settings);
     let config = home.join(".config/plangraph/state-shadow");
     for role in ["plan-order", "routing"] {
         let content = fs::read_to_string(config.join(format!("{role}.env"))).unwrap();

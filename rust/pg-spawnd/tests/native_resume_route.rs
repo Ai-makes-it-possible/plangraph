@@ -53,6 +53,7 @@ impl Fixture {
 
         let bin = root.path().join("bin");
         fs::create_dir(&bin).unwrap();
+        std::os::unix::fs::symlink(binary::spawnd(), bin.join("pg-spawnd")).unwrap();
         write_executable(bin.join("codex"), codex_fixture::CODEX);
         write_executable(
             bin.join("df"),
@@ -85,7 +86,8 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
             directory,
         };
         let record = json!({
-            "run_id": RUN, "host": "fixture-host", "status": "running", "started": 1.0,
+            "run_id": RUN, "host": "fixture-host", "status": "running",
+            "started": chrono::Utc::now().timestamp_millis() as f64 / 1000.0,
             "run_kind": "native-codex", "role": "implement", "repo": fixture.repo,
             "item_key": "demo:FIXTURE",
             "base_ref": "refs/heads/main", "tool_path": fixture.tool_path(),
@@ -96,6 +98,8 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
             "record": record, "prompt": "brief marker",
             "card": {
                 "item_key": "demo:FIXTURE",
+                "item_keys": ["demo:FIXTURE"],
+                "lane_admitted": true,
                 "base_reason": "Exercise resume from the fixture's main branch",
                 "review_leg": "claude-sonnet-5-5-high",
                 "review_override_reason": "D-6550 fixture review",
@@ -117,6 +121,11 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
         let admitted = fixture.record();
         assert_eq!(admitted["status"], "completed", "{admitted:#}");
         assert_eq!(admitted["session_id"], "fixture-session", "{admitted:#}");
+        // Model a resume after the host's start window has elapsed.
+        let stamp = fixture.root.path().join("state/last-codex-writer-start");
+        if stamp.exists() {
+            fs::remove_file(stamp).unwrap();
+        }
         fixture
     }
 
@@ -196,7 +205,12 @@ fn assert_resumed(fixture: &Fixture, prior: &Value) {
         assert!(Instant::now() < deadline, "{row:#}");
         std::thread::sleep(Duration::from_millis(50));
     };
-    assert_eq!(end["status"], "completed", "{end:#}");
+    assert_eq!(
+        end["status"],
+        "completed",
+        "{end:#}\n{}",
+        fs::read_to_string(fixture.directory.join("native.log")).unwrap_or_default()
+    );
     for key in ["run_id", "host", "session_id", "cwd"] {
         assert_eq!(end[key], prior[key], "{key}");
     }
@@ -335,7 +349,7 @@ fn resume_disk_stopped_head_starts_a_distinct_run() {
     fs::write(fixture.directory.join("record.json"), prior.to_string()).unwrap();
     write_executable(
         fixture.root.path().join("bin/codex"),
-        "#!/bin/sh\ncase \"$1\" in\n  sandbox) shift; while [ \"$1\" != '--' ]; do shift; done; shift; exec \"$@\";;\n  --version) echo 'codex-cli 0.169.0'; exit 0;;\nesac\ngit rev-parse HEAD > resumed-from.txt\ncat >/dev/null\ngit add resumed-from.txt\ngit commit -qm continued\necho '{\"type\":\"thread.started\",\"thread_id\":\"fixture-session\"}'\necho '{\"type\":\"turn.completed\",\"usage\":{}}'\n",
+        "#!/bin/sh\ncase \"$1\" in\n  sandbox) shift; while [ \"$1\" != '--' ]; do shift; done; shift; exec \"$@\";;\n  --version) echo 'codex-cli 0.169.0'; exit 0;;\nesac\ngit rev-parse HEAD > resumed-from.txt\ncat >/dev/null\ngit add resumed-from.txt\ngit commit -q -m continued -m 'Plan-Item: demo:FIXTURE'\necho '{\"type\":\"thread.started\",\"thread_id\":\"fixture-session\"}'\necho '{\"type\":\"turn.completed\",\"usage\":{}}'\n",
     );
     let output = fixture
         .command()

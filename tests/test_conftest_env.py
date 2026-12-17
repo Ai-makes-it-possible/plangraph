@@ -670,42 +670,6 @@ def test_pytest_shard_split_tool_enforces_70_percent_bound(tmp_path, monkeypatch
     assert '70%' in bad.stderr
 
 
-def test_pytest_records_slowest_tests_incrementally_for_timed_out_run(tmp_path):
-    import time
-    (tmp_path / 'test_slow_log.py').write_text(
-        'import time\n'
-        'def test_fast():\n    pass\n'
-        'def test_slow():\n    time.sleep(0.35)\n'
-        'def test_hang():\n    time.sleep(30)\n'
-    )
-    slowest = tmp_path / 'slowest.txt'
-    root = Path(__file__).resolve().parents[1]
-    run_env = dict(_nested_pytest_env(),
-                   PYTHONPATH=os.pathsep.join(str(root / part) for part in ('tests', 'src')),
-                   PYTEST_SHARD_SLOWEST_OUT=str(slowest),
-                   PYTEST_SHARD_SLOWEST_INTERVAL='0.05')
-    proc = subprocess.Popen(
-        [sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider',
-         '-p', '_split_ci_environment', 'test_slow_log.py'],
-        cwd=tmp_path, env=run_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-    )
-    try:
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline:
-            text = slowest.read_text(encoding='utf-8') if slowest.exists() else ''
-            if 'test_slow_log.py::test_slow' in text and 'test_slow_log.py::test_hang' in text:
-                break
-            time.sleep(0.05)
-        else:
-            pytest.fail(f'slowest output never recorded completed + in-flight tests: {slowest.read_text() if slowest.exists() else "<missing>"}')
-    finally:
-        proc.kill()
-        proc.communicate(timeout=5)
-    recorded = slowest.read_text(encoding='utf-8')
-    assert 'test_slow_log.py::test_slow' in recorded
-    assert 'test_slow_log.py::test_hang' in recorded
-
-
 def test_slowest_flusher_is_one_thread_started_at_configure_and_stopped_at_finish(tmp_path, monkeypatch):
     import threading
     from types import SimpleNamespace

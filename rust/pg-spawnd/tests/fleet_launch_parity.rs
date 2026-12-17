@@ -3,6 +3,9 @@
 #[path = "../../test_support/keeper_postgres.rs"]
 mod keeper_postgres;
 #[cfg(target_os = "linux")]
+#[path = "common/spawnd_env.rs"]
+mod spawnd_env;
+#[cfg(target_os = "linux")]
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
@@ -76,6 +79,7 @@ fn main() {
             println!("fleet_launch_shadow: test");
             println!("fleet_launch_worker_liveness: test");
             println!("fleet_launch_disk_admission: test");
+            println!("fleet_launch_unresolved_job: test");
         }
         return;
     }
@@ -88,6 +92,11 @@ fn main() {
     if !flag("--exact") || flag("fleet_launch_disk_admission") {
         cpu_placement::check_disk_admission(&rust);
         println!("fleet_launch_disk_admission passed");
+    }
+
+    if !flag("--exact") || flag("fleet_launch_unresolved_job") {
+        records::check_unresolved_background_job(&rust);
+        println!("fleet_launch_unresolved_job passed");
     }
     if !flag("--exact") || flag("fleet_launch_shadow") {
         shadow::check_missing_seed(&rust);
@@ -256,7 +265,7 @@ fn check_destination_preview(s: &sandbox::Sandbox, wire: &serde_json::Value) {
 
     let prompt = fs::read_to_string(s.path("prompt")).unwrap();
     fs::remove_file(s.path("prompt")).unwrap();
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"));
+    let mut cmd = Command::new(spawnd_env::spawnd_binary());
     s.isolate(&mut cmd);
     let mut child = cmd
         .args(["session", "--forwarded-dry-run"])

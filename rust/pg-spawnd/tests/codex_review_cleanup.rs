@@ -1,6 +1,8 @@
 //! Run the local Codex review launcher and reaper with a fake shell client.
 #![cfg(target_os = "linux")]
 
+#[path = "common/spawnd_env.rs"]
+mod spawnd_env;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
@@ -8,7 +10,7 @@ mod test_python;
 fn codex_review_reaps_hung_tests_before_discarding_its_checkout() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let fixture = tempfile::tempdir().unwrap();
-    let unfenced = std::process::Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+    let unfenced = std::process::Command::new(spawnd_env::spawnd_binary())
         .args(["review-cleanup-owner", "review", "completed"])
         .arg(fixture.path().join("cancelled"))
         .output()
@@ -56,7 +58,7 @@ else:
         .env("XDG_CONFIG_HOME", fixture.path())
         .env("XDG_STATE_HOME", fixture.path())
         .env("CODEX_HOME", fixture.path())
-        .env("FIXTURE_SPAWND", env!("CARGO_BIN_EXE_pg-spawnd"))
+        .env("FIXTURE_SPAWND", spawnd_env::spawnd_binary())
         .env_remove("PLANGRAPH_PLACED_HOST")
         .env_remove("PLANGRAPH_SPAWN_NOTIFY_CMD")
         .env_remove("PG_URL")

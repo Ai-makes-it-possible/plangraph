@@ -96,8 +96,35 @@ fn repo_fixture() -> (Fx, String, String) {
     g(fx.path(), &["add", "-A"]);
     g(fx.path(), &["commit", "-qm", "seed"]);
     let head = g(fx.path(), &["rev-parse", "HEAD"]);
+    g(
+        fx.path(),
+        &["update-ref", "refs/remotes/origin/main", &head],
+    );
     let tree = g(fx.path(), &["rev-parse", "HEAD^{tree}"]);
     (fx, head, tree)
+}
+
+#[test]
+fn fixround_protected_deploy_requires_a_landing_reachable_from_main() {
+    let (fx, base, _) = repo_fixture();
+    let repo = fx.path();
+    let head = fx.commit(&base, "train.txt", "train\n");
+    let main = fx.commit(&head, "later.txt", "later\n");
+    let tree = g(repo, &["rev-parse", &format!("{head}^{{tree}}")]);
+    let plan = sample_plan();
+    let evidence = valid_evidence(&head, &tree);
+    let mut doc = serde_json::to_value(evidence).unwrap();
+    doc["deploy"] = json!({
+        "plan_sha256": plan.sha256().unwrap(),
+        "targets": ["pg-x.service@alpha"]
+    });
+    let path = repo.join("go.json");
+    std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+    let flags = BTreeMap::from([("go-evidence".into(), path.display().to_string())]);
+    let verify = || verify_bound_go(&plan, &plan.run_targets(), repo, &head, &flags);
+    assert!(verify().unwrap_err().contains("origin/main"));
+    g(repo, &["update-ref", "refs/remotes/origin/main", &main]);
+    verify().unwrap();
 }
 
 #[test]
@@ -287,6 +314,7 @@ fn deploy_accepts_a_landed_remerge_bound_to_the_observed_main() {
         &["merge", "--no-ff", "-m", "Land second train", &head],
     );
     let landed = g(repo, &["rev-parse", "HEAD"]);
+    g(repo, &["update-ref", "refs/remotes/origin/main", &main]);
     let tree = g(repo, &["rev-parse", "HEAD^{tree}"]);
     let mut evidence = valid_evidence(&head, &tree);
     evidence.base = base.clone();
@@ -303,5 +331,8 @@ fn deploy_accepts_a_landed_remerge_bound_to_the_observed_main() {
     let path = repo.join("go.json");
     std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
     let flags = BTreeMap::from([("go-evidence".into(), path.display().to_string())]);
-    verify_bound_go(&plan, &plan.run_targets(), repo, &landed, &flags).unwrap();
+    let verify = || verify_bound_go(&plan, &plan.run_targets(), repo, &landed, &flags);
+    assert!(verify().unwrap_err().contains("origin/main"));
+    g(repo, &["update-ref", "refs/remotes/origin/main", &landed]);
+    verify().unwrap();
 }

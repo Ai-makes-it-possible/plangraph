@@ -60,10 +60,14 @@ The gate refuses a missing file or a policy without `_train_part_single_seat`. U
 The two required OpenCode legs can qualify together on distinct runs at the
 same head. The manifest's `review_rules` maps each merged part's PR number to its
 admitting entry. The build prints each review run and answer filename.
+The train orders a replayed part after its registered parent when both are selected.
+Joined checks fetch only a valid alpha or train branch ref, and push checks inspect
+the pinned candidate tree for the lane gate policy.
 
 To combine waiting trains, pass `build --combine MANIFESTS.json` with a JSON array of their manifests
 and `--parts` with the current READY selection. The selection must match the union of source parts,
-including their heads, parents, and review receipts. The builder replays the union on current main
+including their heads, parents, and review receipts. Source membership follows each part's
+actual merge parent, including a replayed head recorded by the source train. The builder replays the union on current main
 and publishes a fresh branch only if every part fits. The build reserves its own artifacts and hold
 ref. A failed build leaves other builds' refs and artifacts in place. Push the combined branch through the regular
 train push and CI path.
@@ -96,6 +100,11 @@ and identifies the affected trailer. It reads local Git objects and seat records
 
 ## Deploy table and computed GO
 
+The lander and Keeper use the same Rust GO parser. Keeper requires a verifiable
+statement from the configured local binary before using a GO row to authorize
+a close. See [Keeper merge refresh readback](keeper-operations.md#merge-refresh-readback).
+The fleet helper sets that parser path to the binary built for the CI checkout.
+
 `plangraph land-train deploy-plan --repo DIR --manifest FILE --authorized-hosts A,B --probe-cmd CMD
 [--declared FILE] [--blockers-out FILE]` classifies paths across the train and assigns each family to the
 parts that touch it, including replay commits and merge resolutions. The accepted writer range supplies
@@ -112,7 +121,8 @@ blockers and skipped families. Use `--plan-out FILE` to retain the proposal. Set
 the plan saved alongside the landed revision's state and report a missing plan when that state exists.
 The state and the plan digest are local records.
 
-The deploy CLI refuses apply until protected GO evidence binds the plan. The deploy runner reads every unit
+The deploy CLI refuses apply until protected GO evidence binds the plan and the
+landed commit is reachable from `origin/main`. The deploy runner reads every unit
 before the install (`{"is_active":"absent"}` for one not installed yet; a failed read stops that
 target first), installs it (printing the invocation it started), reads one run and writes the keeper `deploy`
 rows only after that run is proven. A oneshot needs `result=success`, an exit time (to the microsecond, written
@@ -185,7 +195,8 @@ enforcement still requires a valid parse.
 Run `plangraph land-train go-collect` with the proof arguments from `land-train verify` and
 `--pr N --ci-run ID --attempt N --data-repo DIR --evidence-out FILE`. The repository comes from the
 train checkout's origin. The data checkout supplies the decisions log at its forge's current main
-commit, which must be present in that checkout. With `--item KEY --review-run ID`, the collector
+commit. The collector fetches the pinned object if the local checkout lacks it and rechecks the
+forge tip after reading. With `--item KEY --review-run ID`, the collector
 checks the delta seat with the same verifier as `land-train admit`. Without a review run it records
 the missing admission so failed or pending CI can still be inspected.
 
@@ -300,7 +311,8 @@ admission. Retry a suspected flake with `gh run rerun RUN_ID --failed`.
 4. It writes one deploy evidence row per key and `--deploy` (l1 role). It then runs
    `plangraph merge-close --project <project>` once with the system Keeper credentials.
    The pass reports closed and outstanding items using the standing merge-close decision.
-   A failed evidence write is reported and the other writes go on.
+   A failed evidence write is reported and the other writes go on. The close
+   pass waits until every train key has its deployment evidence.
 
 Run it again after any failure: it resumes and never writes a second row or decision id. A GO row
 for the same PR and head already on the data main is reused (its cell is checked again); a pushed
@@ -332,6 +344,8 @@ GitHub's merge queue selects the automatic full run through its `merge_group` ev
 The batch commands use the installed `plangraph` on PATH for Keeper and rollout commands, with
 `PLANGRAPH_BIN` as a fallback. A push can record the branch and PR when the journal CLI is
 unavailable and prints a warning. Keeper-backed settlement still requires the journal.
+The journal launch reports a missing landing CLI before interpreting the Keeper
+reply. Base freshness and migration checks still run in that case.
 
 With keeper landing configured, pass `merge_batch.py build --review-runs FILE` a JSON map of PR
 numbers to item keys and keeper-bound run IDs, such as `{"42":{"demo:A":"run-aaa"}}`. Build checks
@@ -449,7 +463,9 @@ B6 journals the timer hold and backups under the train head before landing.
 After settlement, bind the rollout to the verified landed revision. The verify
 step checks the actual merge parents or the fast-forward ancestry and compares
 `origin/main` with that revision. Post-merge authorization names the landed
-revision while the journal continues to use the train head.
+revision while the journal continues to use the train head. On resume, legacy
+post-merge rows are bound only after checking the settled main tip and the
+landed revision's run token.
 Set `PG_LAND_ROLLOUT_HANDOFF` or pass `--rollout-handoff FILE` to
 `land-train deploy-train` to run B6 merge verification before deployment.
 The JSON handoff names the absolute `journal` path and the three `hosts` in
@@ -638,3 +654,4 @@ The inventory includes the Rust and Temporal setup fixtures and a Windows cross-
 
 `land-train fold-docs` prepares its disposable checkout in the repository's
 managed `trains` directory on hosts with a configured work root.
+The CI selector's Rust input scan runs as part of the Rust tests.

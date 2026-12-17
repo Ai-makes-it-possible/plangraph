@@ -4,6 +4,81 @@ use regex::Regex;
 use saphyr::{LoadableYamlNode, Yaml};
 use std::collections::BTreeMap;
 
+#[test]
+fn fixround_python_artifact_uploads_can_be_retried() {
+    let workflow = include_str!("../../../../.github/workflows/tests.yml");
+    let documents = Yaml::load_from_str(workflow).unwrap();
+    let jobs = documents[0].as_mapping_get("jobs").unwrap();
+    for (job, artifact) in [
+        ("pytest", "pytest-shard-telemetry-${{ matrix.shard }}"),
+        ("postgres-fixtures", "postgres-fixtures"),
+    ] {
+        let steps = jobs
+            .as_mapping_get(job)
+            .unwrap()
+            .as_mapping_get("steps")
+            .unwrap();
+        let conf = steps
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .filter(|step| {
+                step.as_mapping_get("uses").and_then(Yaml::as_str)
+                    == Some("actions/upload-artifact@v4")
+            })
+            .filter_map(|step| step.as_mapping_get("with"))
+            .find(|conf| conf.as_mapping_get("name").and_then(Yaml::as_str) == Some(artifact))
+            .unwrap();
+        assert_eq!(
+            conf.as_mapping_get("overwrite").and_then(Yaml::as_bool),
+            Some(true),
+            "{artifact}"
+        );
+    }
+}
+
+#[test]
+fn fixround_postgres_entry_selection_excludes_sqlite_only_imports() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    std::fs::create_dir(root.join("tests")).unwrap();
+    for (name, source) in [
+        ("test_sqlite.py", "import sqlite3\nimport keeper_util\n"),
+        ("test_postgres.py", "import keeper_util\n"),
+    ] {
+        std::fs::write(root.join("tests").join(name), source).unwrap();
+    }
+    let git = |args: &[&str]| {
+        let output = pg_worker_core::git_test_support::command(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&["commit", "-qm", "test inputs"]);
+    let script = super::root().join("tools/merge_batch_plan.py");
+    let output = super::test_python::command()
+        .arg(&script)
+        .args(["postgres-tests", &git(&["rev-parse", "HEAD"])])
+        .current_dir(root)
+        .env(
+            "PLANGRAPH_TEST_FLEET_SPAWND",
+            env!("CARGO_BIN_EXE_pg-spawnd"),
+        )
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let selected: Vec<String> = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(selected, ["tests/test_postgres.py"]);
+}
+
 /// Visit scalar fields with their job and step names.
 fn visit_fields(node: &Yaml<'_>, path: &str, visit: &mut impl FnMut(&str, &str)) {
     if let Some(fields) = node.as_mapping() {
@@ -121,6 +196,10 @@ pub(super) fn assert_dependency_installs(workflow: &str) {
             vec![format!("{install_options} ../requirements-ci.txt")],
         );
     }
+    expected.insert(
+        "rust-windows/steps/Install pinned Python dependencies for Windows Rust tests/run".into(),
+        vec![format!("{install_options} ../requirements-ci.txt")],
+    );
     assert_eq!(
         actual, expected,
         "Python dependency installs by workflow field"

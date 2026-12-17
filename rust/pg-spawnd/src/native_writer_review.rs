@@ -105,13 +105,23 @@ impl Host {
         if !oid(accepted) || !oid(fixed) {
             return Ok(false);
         }
-        self.git(&[
+        let ancestry = self.git_output(&[
             "--no-replace-objects",
             "merge-base",
             "--is-ancestor",
             accepted,
             fixed,
         ])?;
+        match ancestry.status.code() {
+            Some(0) => {}
+            Some(1) => return Ok(false),
+            _ => {
+                return Err(format!(
+                    "git merge-base: {}",
+                    String::from_utf8_lossy(&ancestry.stderr).trim()
+                ))
+            }
+        }
         let source = self.git(&[
             "--no-replace-objects",
             "show",
@@ -178,10 +188,9 @@ impl Host {
         &self,
         words: Option<&Path>,
     ) -> Result<(String, Vec<pg_worker_core::fast_check_stamp::Check>), String> {
-        if let Ok(record) = super::commands::read_record(&self.record_path) {
-            if let Some(failure) = record["gitconfig_gate_failure"].as_str() {
-                return Err(failure.into());
-            }
+        let record = super::commands::read_record(&self.record_path).unwrap_or(Value::Null);
+        if let Some(failure) = record["gitconfig_gate_failure"].as_str() {
+            return Err(failure.into());
         }
         let pin = self.base_pin();
         let head = self.git(&["rev-parse", "HEAD"])?;
@@ -193,9 +202,18 @@ impl Host {
             keys: &keys,
             words,
         };
-        pg_spawnd::head_gate::run_for_push_with(
+        let admitted_base = self.git(&["rev-parse", "--verify", &pin])?;
+        let commit_floor = self
+            .clean_ledger_main(&record, &admitted_base, &head)
+            .filter(|main| {
+                self.git(&["rev-parse", "--verify", &self.review_main_pin()])
+                    .as_deref()
+                    == Ok(*main)
+            });
+        pg_spawnd::head_gate::run_with_commit_floor(
             &gate,
             self.push_ref.as_deref(),
+            commit_floor,
             |program| self.command(program),
             |command| {
                 #[cfg(target_os = "linux")]
@@ -218,7 +236,7 @@ impl Host {
     }
 
     /// Collect the brief's keys and the typed steering admissions for this run.
-    fn gate_item_keys(&self) -> Result<Vec<String>, String> {
+    pub(super) fn gate_item_keys(&self) -> Result<Vec<String>, String> {
         let mut assigned = context::item_keys(&self.brief);
         if self.record_path.is_file() {
             let mut writer = crate::records::read_record_file(&self.record_path)
@@ -359,6 +377,27 @@ impl Host {
             prompt.push_str("Writer-reported skipped items from the committed range:\n");
             prompt.push_str(&skipped.join("\n"));
             prompt.push_str("\n\n");
+        }
+        if let Some((previous, _)) = previous.filter(|(previous, _)| {
+            *previous != head
+                && self.review_delta_base(base, head, Some((previous, ""))) == *previous
+        }) {
+            let fixes = self.git(&[
+                "--no-replace-objects",
+                "rev-list",
+                "--first-parent",
+                "--no-merges",
+                "--reverse",
+                "--end-of-options",
+                &format!("{previous}..{head}"),
+            ])?;
+            if !fixes.is_empty() {
+                prompt.push_str("Writer fix commits in first-parent order\n");
+                for commit in fixes.lines() {
+                    prompt.push_str(&format!("- {commit}\n"));
+                }
+                prompt.push_str("\nUse these commits to identify the writer's fixes. The comparison diff also supplies context for those fixes.\n\n");
+            }
         }
         match rebase["mode"].as_str() {
             Some("delta") => prompt.push_str(&format!(

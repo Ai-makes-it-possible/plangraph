@@ -7,7 +7,6 @@ use serde_json::{json, Value};
 use std::{
     fs,
     io::Write,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     time::{Duration, Instant},
@@ -16,8 +15,7 @@ use std::{
 const CLI: &str = env!("CARGO_BIN_EXE_plangraph");
 
 fn executable(path: &Path, script: &str) {
-    fs::write(path, script).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    pg_worker_core::executable_test_support::write_private_executable(path, script);
 }
 
 struct Fixture {

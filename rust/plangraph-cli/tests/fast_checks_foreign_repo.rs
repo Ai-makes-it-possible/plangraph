@@ -192,7 +192,7 @@ fn the_plangraph_checkout_keeps_the_selector_plan() {
 fn plangraph_checkout_plan() -> Output {
     Command::new(runtime_paths::plangraph_binary())
         .current_dir(cargo_manifest::manifest_dir().join("../.."))
-        .args(["fast-checks", "--plan", "--files", "README.md"])
+        .args(["fast-checks", "--plan", "--files", "docs/fixture.md"])
         .output()
         .unwrap()
 }

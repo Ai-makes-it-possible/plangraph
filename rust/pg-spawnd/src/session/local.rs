@@ -5,7 +5,7 @@ use super::{
     cargo_env, external_run, identity,
     placement::Host,
     policy::Admission,
-    remote,
+    process, remote,
     request::{Request, ResumeIdentity},
     resume_contract, role_of, settings, storage,
 };
@@ -14,7 +14,7 @@ use std::{
     borrow::Cow,
     io::{self, Write},
     path::Path,
-    process::Stdio,
+    process::{Command, Stdio},
 };
 
 /// Admit and launch a Claude session on this host.
@@ -353,6 +353,20 @@ pub(super) fn local(
         }) {
         Ok(sid) => sid,
         Err(detail) => {
+            if let Some(job) = identity::background_job_id(&stdout) {
+                let stopped = process::capture(
+                    Command::new(argv[0])
+                        .args(["stop", job])
+                        .current_dir(&args.cwd)
+                        .env("PATH", settings::tool_path(&paths.home))
+                        .env_remove("FLEET_FORWARDED"),
+                    None,
+                    std::time::Duration::from_secs(5),
+                )
+                .is_ok_and(|output| output.status.success());
+                lifecycle.save("background_job_id", json!(job))?;
+                lifecycle.save("background_stop_acknowledged", json!(stopped))?;
+            }
             let reason = format!("FAILED no session for {name}: {detail}");
             log("failed", Some(&name));
             lifecycle.finish("failed", 2, Some(&reason))?;

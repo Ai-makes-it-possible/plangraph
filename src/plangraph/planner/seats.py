@@ -35,21 +35,9 @@ def complete_weak_review_pair(legs):
 
 def required_review_pair(legs, skipped, writers):
     """Choose the required pair and keep only the alternates belonging to those two slots."""
-    from .legs import REVIEW_SUBQ
-
-    seats = []
     slots = weak_review_slots(legs)
     ordered = [leg for slot in slots for leg in slot]
-    subq_blocked = any(row.get('leg') == REVIEW_SUBQ and
-                       any(marker in str(row.get('reason', '')).lower()
-                           for marker in ('limit', 'quota', 'cap', 'timeout', 'timed out'))
-                       for row in skipped)
-    for slot in slots:
-        if not slot:
-            continue
-        if slot[0].family == 'deepseek' and not subq_blocked:
-            continue
-        seats.append(slot[0])
+    seats = [ordered[i] for i in __import__("json").loads(__import__("subprocess").run([os.environ.get("PLANGRAPH_BIN") or "plangraph", "routing-policy", "required-seats"], input=__import__("json").dumps([len(slot) for slot in slots]), encoding="utf-8", capture_output=True, check=True, timeout=5).stdout)]
     coverage = tuple({'leg': seat.id, 'covers': sorted(writers)} for seat in seats)
     return ordered, seats, coverage
 

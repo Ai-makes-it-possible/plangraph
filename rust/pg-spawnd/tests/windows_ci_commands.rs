@@ -62,3 +62,27 @@ fn windows_replay_accepts_bare_cargo_test_and_ascii_spacing() {
         [&["cargo", "test"][..], &["cargo", "test", "--lib"][..]]
     );
 }
+
+/// Reject malformed workflow structures and arguments before producing remote command vectors.
+#[test]
+fn windows_replay_refuses_malformed_steps_and_unsupported_arguments() {
+    for (workflow, reason) in [
+        ("jobs: [", "cannot parse tests.yml"),
+        (
+            "jobs:\n  rust-windows:\n    steps:\n      - run: cargo test -p fixture\n      - invalid-step\n",
+            "invalid step",
+        ),
+        (
+            "jobs:\n  rust-windows:\n    steps:\n      - run: cargo test --test 'two words'\n",
+            "unsafe Windows Cargo argument",
+        ),
+    ] {
+        let output = replay(workflow);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(reason),
+            "{output:?}"
+        );
+    }
+}

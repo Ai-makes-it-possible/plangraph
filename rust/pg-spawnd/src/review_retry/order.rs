@@ -40,7 +40,10 @@ impl<'a> Candidates<'a> {
         self.remaining
             .iter()
             .filter(|leg| self.preferred(leg))
-            .chain(self.remaining.iter().filter(|leg| !self.preferred(leg)))
+            .chain(
+                pg_worker_core::review_run::fallback_legs(self.remaining)
+                    .filter(|leg| !self.preferred(leg)),
+            )
     }
 
     /// Prefer an exact upstream model at another provider or a known Go free alias.

@@ -123,8 +123,6 @@ DOC_SUFFIXES = {".md", ".rst", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp",
 SMOKE_LIMIT = 12
 LOCAL_TEST_LIMIT = 39
 WORKFLOW_TESTS = {
-    "tests/test_ci_select.py",
-    "tests/test_ci_select_rust_inputs.py",
     "tests/test_workflow_archive.py",
     "tests/test_split_ci_test_affected_tests.py",
     "tests/test_ci_ui_browser_deps.py",

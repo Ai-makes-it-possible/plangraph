@@ -256,16 +256,18 @@ pub fn define(
     let ledger = tasks.with_file_name("create-refusals.json");
     let _lock = crate::atomic::lock(&ledger).map_err(|error| error.to_string())?;
     let mut refusals: BTreeMap<String, String> = super::read(&ledger)?;
-    if refusals.contains_key(&task.key) {
-        return Ok(false);
+    if let Some(reason) = refusals.get(&task.key) {
+        return Err(format!("keeper create refused: {}: {reason}", task.key));
     }
     match deliver_with(&mut http(env)?, task, &mut |task| persist_row(tasks, task)) {
         Ok(delivered) => Ok(delivered),
         Err(failure) if failure.permanent => {
             refusals.insert(task.key.clone(), failure.message.clone());
             super::save(&ledger, &refusals)?;
-            println!("keeper create refused: {}: {}", task.key, failure.message);
-            Ok(false)
+            Err(format!(
+                "keeper create refused: {}: {}",
+                task.key, failure.message
+            ))
         }
         Err(failure) => Err(failure.message),
     }

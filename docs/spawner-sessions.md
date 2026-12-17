@@ -102,6 +102,8 @@ newer than the last successful launch, `launched_ts` - stamped only by a launch 
 id) and path containment always apply, and the
 record's old handoff is never reused.
 The stored launch spec is re-validated before the old session is stopped.
+The restart prompt takes its handoff and card from the launcher selection.
+A different path in old prompt text produces a warning and leaves that pair intact.
 The previous session id is excluded when resolving the new one (UUID in launcher
 stdout, else a short id on a `background` row of the same name, else the newest `background` row by
 name + startedAt near launch), and a post-stop launch failure keeps the record and marker for a
@@ -153,11 +155,17 @@ beat. A required local session with a live process, a pending tool call and
 no transcript record for 30 minutes raises a `STALLED` alert through the
 session-lifecycle inbox and owner notification path. The alert names the tool.
 The same transcript position alerts once.
+An unreadable transcript leaves other required roles eligible for stall checks.
+Boot recovery checks the deliberate stop marker again after taking the role lock.
 
 The numbered-session resume checks the command's permission mode, model,
 effort, MCP config, settings path and context caps against its launch record.
 Older records may lack some fields. The resume still requires the launcher
 flags and checks every available recorded setting.
+Each checked setting must appear once. Interactive roster entries require a live
+process identity before they can block a replacement session.
+If a background launch acknowledges a short job ID and session resolution fails,
+the launcher records that ID and asks Claude to stop the job.
 
 Worker session placement measures CPU load and pressure along with memory and
 available disk. It prefers a host under its `cpu_load_threshold` when there is

@@ -261,9 +261,29 @@ pub(crate) fn resume(args: Vec<String>, output: &mut dyn Write) -> Result<(), St
     }
     let prompt = prompt_path.map(Path::new);
     let directory = run_dir(&state, id).map_err(|_| "unknown run id")?;
-    if !directory.join("record.json").exists() {
+    let path = directory.join("record.json");
+    if !path.exists() {
         return Err("unknown run id".into());
     }
+    #[cfg(unix)]
+    let record = {
+        let prior = read_record(&path)?;
+        if let Some(prompt) = prompt.filter(|_| {
+            prior["reason"] != "disk_low"
+                && prior["session_id"]
+                    .as_str()
+                    .is_some_and(|session| !session.is_empty())
+                && prior["cwd"]
+                    .as_str()
+                    .is_some_and(|cwd| Path::new(cwd).is_dir())
+        }) {
+            let request = remote_resume::Request::for_local(&prior, read_prompt(prompt)?)?;
+            reopen(&state, id, &request, &mut std::io::sink())?
+        } else {
+            fresh_resume::run(&state, id, prompt)?
+        }
+    };
+    #[cfg(not(unix))]
     let record = fresh_resume::run(&state, id, prompt)?;
     writeln!(output, "{record}").map_err(|e| e.to_string())?;
     if record["status"] != "completed" {

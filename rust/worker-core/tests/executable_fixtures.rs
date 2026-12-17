@@ -85,6 +85,13 @@ fn mode_is_not_a_fixture_write(path: &str, line: &str) -> bool {
         "pg-spawnd/src/session/storage.rs" => line.trim() == ".mode(0o700)",
         // The oversight inbox creates private directories, not executables.
         "plangraph-cli/src/oversight/inbox.rs" => line.trim() == "builder.mode(0o700);",
+        // OpenHands repairs directory permissions and exercises that repair on an exposed directory.
+        "pg-spawnd/src/openhands_profiles.rs" => {
+            line.trim() == "fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;"
+        }
+        "pg-spawnd/tests/openhands_profiles.rs" => {
+            line.trim() == "fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();"
+        }
         // A private scratch directory for the repository check binary, not a file the test executes.
         "plangraph-cli/src/fast_check_gate.rs" => {
             line.trim() == ".permissions(fs::Permissions::from_mode(0o700))"
@@ -139,6 +146,9 @@ fn mode_is_not_a_fixture_write(path: &str, line: &str) -> bool {
                 || line.contains("DirBuilder::new().mode(0o700).create(")
                 || line.contains("set_permissions(base,")
                 || line.contains("set_permissions(&dir,")
+                || line.contains(
+                    "set_permissions(temp.path(), std::fs::Permissions::from_mode(0o755))",
+                )
         }
         "pg-spawnd/tests/native_evidence.rs" => line.contains("directory.chmod("),
         "worker-core/src/fleet_foundation_tick_state_tests.rs" => {
@@ -168,6 +178,27 @@ fn mode_is_not_a_fixture_write(path: &str, line: &str) -> bool {
             line.contains(".permissions(fs::Permissions::from_mode(")
         }
         _ => false,
+    }
+}
+
+/// Directory mode exceptions must leave adjacent executable file writes covered.
+#[test]
+fn openhands_directory_modes_keep_file_modes_covered() {
+    for (path, directory, file) in [
+        (
+            "pg-spawnd/src/openhands_profiles.rs",
+            "fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;",
+            "fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;",
+        ),
+        (
+            "pg-spawnd/tests/openhands_profiles.rs",
+            "fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();",
+            "fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();",
+        ),
+    ] {
+        assert!(writes_executable_mode(directory) && mode_is_not_a_fixture_write(path, directory));
+        assert!(writes_executable_mode(file));
+        assert!(!mode_is_not_a_fixture_write(path, file));
     }
 }
 

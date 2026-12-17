@@ -283,7 +283,9 @@ esac
 shift 7
 [ "$1" = -- ]
 shift
-exec "$@"
+"$@"
+test -f ready.txt
+printf '%s\n' "${PWD##*/}" >> "${0%/*}/probe-checkouts"
 "#,
     );
     let mut runner = Native {
@@ -294,7 +296,10 @@ exec "$@"
     runner
         .probe(Probe::Commit, tmp.path(), "workspace-write")
         .unwrap();
-    assert!(tmp.path().join("worktree/ready.txt").is_file());
+    assert_eq!(
+        std::fs::read_to_string(tmp.path().join("probe-checkouts")).unwrap(),
+        "worktree\nclone\n"
+    );
 }
 
 #[cfg(unix)]

@@ -1,0 +1,1 @@
+- Block SendMessage when the registered routing hook is missing or fails.

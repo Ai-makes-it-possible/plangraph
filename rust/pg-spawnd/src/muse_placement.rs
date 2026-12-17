@@ -71,14 +71,21 @@ fn probe_with(
                     .get("leg")
                     .and_then(Value::as_array)
                     .is_none_or(Vec::is_empty)));
-    let mut result: Value =
+    let printed =
         if explicit == Some((true, true)) && args.get("all_writers") != Some(&Value::Bool(true)) {
-            serde_json::json!({"ok":true,"probes":[]})
+            r#"{"ok":true,"probes":[]}"#.to_owned()
         } else {
-            serde_json::from_str(&legacy_probe(argv, Duration::from_secs_f64(timeout))?)
-                .map_err(|_| parameter("invalid probe response"))?
+            legacy_probe(argv, Duration::from_secs_f64(timeout))?
         };
-    if requested {
+    if !requested {
+        return Ok(printed);
+    }
+    let mut result: Value =
+        serde_json::from_str(&printed).map_err(|_| parameter("invalid probe response"))?;
+    if !result["probes"].is_array() && !explicit.is_some_and(|(native, _)| native) {
+        return Ok(printed);
+    }
+    {
         let probe = crate::muse::probe_executable(
             muse,
             Duration::from_secs_f64(

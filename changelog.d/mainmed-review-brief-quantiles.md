@@ -1,0 +1,1 @@
+- Test brief size statistics for an empty collection, even-count medians and p90 rank boundaries without requiring a Keeper service.

@@ -1,7 +1,7 @@
 //! Resolve the gate from the checkout selector and the committed merge-base tree.
 
 use super::{owned, selector, step, Result, Step};
-use pg_worker_core::git::git;
+use pg_worker_core::{check_role::CI_POLICY_SOURCE, git::git};
 use std::{fs, io::ErrorKind, path::Path};
 use tempfile::TempDir;
 
@@ -48,9 +48,19 @@ pub(super) fn inputs(
 
 /// Whether `head` carries the selector, so its check builds with cargo and needs a pool slot.
 pub(super) fn selector_at(root: &Path, head: &str) -> Result<bool> {
-    git(root, &["ls-tree", "--name-only", head, "--", SELECTOR])
-        .map(|listed| !listed.trim().is_empty())
-        .map_err(|error| error.to_string())
+    git(
+        root,
+        &[
+            "ls-tree",
+            "--name-only",
+            head,
+            "--",
+            SELECTOR,
+            CI_POLICY_SOURCE,
+        ],
+    )
+    .map(|listed| !listed.trim().is_empty())
+    .map_err(|error| error.to_string())
 }
 
 fn merge_base(root: &Path, base: &str) -> Result<String> {
@@ -58,10 +68,13 @@ fn merge_base(root: &Path, base: &str) -> Result<String> {
 }
 
 fn resolve(root: &Path, base: &str) -> Result<(Gate, Option<String>)> {
-    match fs::symlink_metadata(root.join(SELECTOR)) {
-        Ok(_) => return Ok((Gate::Selector, None)),
-        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
-        Err(error) => return Err(format!("cannot inspect {SELECTOR}: {error}")),
+    for path in [CI_POLICY_SOURCE, SELECTOR] {
+        match fs::symlink_metadata(root.join(path)) {
+            Ok(_) => return Ok((Gate::Selector, None)),
+            Err(error)
+                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
+            Err(error) => return Err(format!("cannot inspect {path}: {error}")),
+        }
     }
 
     let merge_base = merge_base(root, base)
@@ -74,6 +87,7 @@ fn resolve(root: &Path, base: &str) -> Result<(Gate, Option<String>)> {
             &merge_base,
             "--",
             SELECTOR,
+            CI_POLICY_SOURCE,
             DECLARATION,
         ],
     )
@@ -85,7 +99,7 @@ fn resolve(root: &Path, base: &str) -> Result<(Gate, Option<String>)> {
             (name == path).then_some(object)
         })
     };
-    let gate = if entry(SELECTOR).is_some() {
+    let gate = if entry(SELECTOR).is_some() || entry(CI_POLICY_SOURCE).is_some() {
         Gate::Selector
     } else if let Some(object) = entry(DECLARATION) {
         let oid = object.strip_prefix("100755 blob ").ok_or_else(|| {

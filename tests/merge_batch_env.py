@@ -351,9 +351,10 @@ class Env:
 SHARED = "".join(f"line {i}\n" for i in range(1, 7))
 
 
-def env_fixture(tmp_path):
+def env_fixture(tmp_path, train_cli):
     """The body of every module's ``env`` fixture: an Env, checked for stub calls nobody expected."""
     env = Env(tmp_path)
+    env.env["PLANGRAPH_CI_BIN"] = str(train_cli)
     yield env
     assert not (env.stubs / "UNEXPECTED").exists(), "the tool called a gh command the stub lacks"
 

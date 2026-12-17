@@ -45,6 +45,7 @@ pub(super) fn fixture_host(dir: &tempfile::TempDir) -> (Host, PathBuf, PathBuf) 
         reviews: dir.path().join("reviews"),
         record_path: dir.path().join("run/record.json"),
         base_ref: "refs/heads/main".into(),
+        merge_other: None,
         tool_path: std::env::var("PATH").unwrap(),
         effort: WRITER_EFFORT.into(),
         state: dir.path().to_path_buf(),
@@ -87,6 +88,7 @@ fn writer_and_fast_checks_use_admitted_build_target() {
             assert!(!vars.contains_key(std::ffi::OsStr::new(key)));
         }
         let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy()).collect();
+        assert!(args.iter().any(|arg| arg == "model_reasoning_effort=high"));
         let roots = args
             .iter()
             .find_map(|arg| arg.strip_prefix("sandbox_workspace_write.writable_roots="))
@@ -422,6 +424,13 @@ fn lab_writer_wraps_the_native_command_in_the_worker_jail() {
         let args = command.get_args().collect::<Vec<_>>();
         assert!(args.contains(&std::ffi::OsStr::new("--proc-self")));
         assert!(args.contains(&std::ffi::OsStr::new("--rw")));
+        for key in ["PG_WRITER_PLAN_ITEMS", "CARGO_INCREMENTAL"] {
+            assert!(
+                args.iter()
+                    .any(|arg| arg.to_string_lossy().starts_with(&format!("{key}="))),
+                "{key}"
+            );
+        }
     }
     #[cfg(not(target_os = "linux"))]
     assert_eq!(command.unwrap_err(), "lab writer requires Linux Landlock");

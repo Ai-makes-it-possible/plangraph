@@ -2,6 +2,10 @@ use super::{fast_checks_with_fixture_target, fixture_pytest::install_pytest_fixt
 use std::{fs, path::Path, process::Output};
 use tempfile::TempDir;
 
+#[cfg(unix)]
+#[path = "../fast_checks/pytest_policy.rs"]
+mod pytest_policy;
+
 const NODE: &str = "test_example.py::test_example";
 
 /// Install a Cargo fixture at the policy command's production entry point.
@@ -177,7 +181,7 @@ fn fast_checks_refuses_stacked_claims_when_the_integration_base_passes() {
     let fixture = Fixture::new();
     let base = fixture.claim_three_historical_pins("pass");
     let output = fixture.run(&base);
-    assert!(output.status.success(), "{output:?}");
+    assert!(!output.status.success(), "{output:?}");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains(&format!("{NODE} passed at base {base}")),
@@ -204,7 +208,7 @@ fn fast_checks_refuses_a_trailer_for_a_non_ancestor_base() {
     fixture.claim(&outsider);
 
     let output = fixture.run(&base);
-    assert!(output.status.success(), "{output:?}");
+    assert!(!output.status.success(), "{output:?}");
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
         stderr.contains(&format!(
@@ -252,13 +256,14 @@ fn invalid_claims_warn_once_and_do_not_stop_stacked_fast_checks() {
     let malformed_claim = git(root, &["rev-parse", "HEAD"]);
 
     let output = fixture.run(&train_base);
-    assert!(output.status.success(), "{output:?}");
+    assert!(!output.status.success(), "{output:?}");
     let stderr = String::from_utf8(output.stderr).unwrap();
     let warnings: Vec<_> = stderr
         .lines()
         .filter(|line| line.starts_with("warning: Fails-at-Base"))
         .collect();
     assert_eq!(warnings.len(), 3, "{stderr}");
+    assert!(stderr.contains("failed: base-replay"), "{stderr}");
     for claim in [passing_claim, foreign_claim, malformed_claim] {
         assert!(
             warnings

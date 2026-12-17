@@ -37,6 +37,10 @@ pub(crate) fn write_approval(
         println!("{group}");
         return Ok(0);
     }
+    if group["verdict"] == "NOREVIEW" {
+        println!("{group}");
+        return Ok(1);
+    }
     if validate_approval(group, &resolved.base_sha, &resolved.head_sha, writers)?.0
         != SeatVerdict::Pass
     {

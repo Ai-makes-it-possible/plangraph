@@ -35,6 +35,15 @@ fn the_stack_order_puts_every_part_after_its_parent_and_leaves_cycles_last() {
     assert_eq!(cyc.iter().map(|p| p.pr).collect::<Vec<_>>(), vec![5, 1, 2]);
 }
 
+/// An independently replayed branch still follows its parent if both are selected.
+#[test]
+fn review_regression_replayed_child_follows_selected_parent() {
+    let mut child = part(2, Some(1));
+    child.own_base = Some("h1".into());
+    let order = stack_order(&[child, part(1, None)]);
+    assert_eq!(order.iter().map(|part| part.pr).collect::<Vec<_>>(), [1, 2]);
+}
+
 #[test]
 fn a_part_is_includable_only_after_its_parent_with_exactly_the_registered_head() {
     let child = part(2, Some(1));

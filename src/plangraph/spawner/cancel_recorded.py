@@ -29,7 +29,7 @@ async def cancel_recorded(service, run_id):
         survivors = await service.runner.kill_recorded(record['pid'], record.get('pid_start'), record.get('job_name'), record.get('escapees', ()))
     task = service.tasks.get(run_id)
     if task and not task.done():
-        if not record.get('review_checkout') or getattr((await asyncio.gather(asyncio.to_thread(__import__('subprocess').run, ['plangraph', 'review-cleanup-owner', record.get('role') or '', getattr(service.runner.jobs.get(record.get('job_id')), 'status', ''), str(service._path(run_id).with_name('cancelled'))], timeout=30, capture_output=True), return_exceptions=True))[0], 'returncode', 1) != 0: task.cancel()
+        if not record.get('review_checkout') or (getattr((await asyncio.gather(asyncio.to_thread(__import__('plangraph.spawner.remote_ps', fromlist=['lifecycle_command']).lifecycle_command, service.state, 'review-cleanup-owner', record.get('role') or '', getattr(service.runner.jobs.get(record.get('job_id')), 'status', ''), str(service._path(run_id).with_name('cancelled')), timeout=30, capture_output=True), return_exceptions=True))[0], 'stdout', None) or b'').strip() != b'true': task.cancel()
         await asyncio.gather(task, return_exceptions=True)
     record.update(status='failed' if survivors else 'cancelled', exit_code=1, ended=time.time())
     if survivors:   # unprovable ownership or survivors: terminal kill_incomplete, never 'cancelled'

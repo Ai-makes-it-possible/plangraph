@@ -264,12 +264,16 @@ fn take_related(rest: &mut Vec<Task>, limit: usize) -> Vec<Task> {
 /// sharing files), in launch order, up to `policy.batch_max_items`. Items of a batch share
 /// one writer; two batches never share a file because every other item is claimed on its own.
 pub fn pick_batch(ready: &Value, runs: &[Run], policy: &Policy) -> Vec<Task> {
+    use super::batch_admission::{MAX_ITEMS, MIN_ITEMS};
     let mut rest = eligible(ready, runs).unwrap_or_default();
     if rest.is_empty() {
         return Vec::new();
     }
     let order: Vec<String> = rest.iter().map(|t| t.key.clone()).collect();
-    let mut batch = take_related(&mut rest, policy.batch_max_items.max(1));
+    let mut batch = take_related(&mut rest, policy.batch_max_items.clamp(1, MAX_ITEMS));
+    if batch.len() < MIN_ITEMS && rest.iter().any(|item| related(item, &batch)) {
+        batch.truncate(1);
+    }
     batch.sort_by_key(|t| order.iter().position(|k| *k == t.key));
     batch
 }
@@ -323,6 +327,33 @@ pub(super) fn form_batches(
 #[cfg(test)]
 mod form_tests {
     use super::*;
+
+    #[test]
+    fn feeder_respects_the_spawn_cap_and_short_batch_admission() {
+        assert_eq!(super::super::MAX_BATCH_ITEMS, 20);
+        assert_eq!(pg_worker_core::run::record::MAX_ITEM_KEYS, 50);
+        let items: Vec<_> = (0..22).map(|index| serde_json::json!({
+            "key": format!("demo:ALPHA-{index}"), "description": "Fixture", "state": "open",
+            "kind": "lane", "priority": 5, "effective_priority": 5, "merged_on_default": false,
+            "context": {"stale": null}
+        })).collect();
+        let ready = serde_json::json!({"items": items});
+        let policy = Policy {
+            batch_max_items: 50,
+            ..Policy::default()
+        };
+        assert_eq!(pick_batch(&ready, &[], &policy).len(), 20);
+        let policy = Policy {
+            batch_max_items: 3,
+            ..policy
+        };
+        assert_eq!(pick_batch(&ready, &[], &policy).len(), 1);
+        let ready = serde_json::json!({"items": &items[..3]});
+        let batch = pick_batch(&ready, &[], &policy);
+        let card = super::super::workflow::spawn_card(&batch, ".", "reviews", &policy);
+        assert_eq!(card["item_keys"].as_array().unwrap().len(), 3);
+        assert_eq!(card["batch_reason"], "no-related-ready-item");
+    }
 
     /// Forty related items form valid priority-ordered batches without held or built work.
     #[test]

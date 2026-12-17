@@ -23,7 +23,7 @@ run = subprocess.run
 
 for diff, placement, expected in [
     ({'repo': '/fixture/source', 'base': 'c' * 40, 'head': head}, None, head),
-    (None, None, overflow.PLACEMENT_BRANCHES),
+    (None, None, head),
     (None, {'ref': ref, 'sha': head, 'staged': None}, ref),
 ]:
     def transport(argv, **kwargs):

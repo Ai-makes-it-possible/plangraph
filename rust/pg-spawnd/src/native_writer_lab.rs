@@ -111,8 +111,27 @@ impl Host {
                 return Err("lab heldout_gate must be outside the writer's readable roots".into());
             }
         }
+        // Retain the supervisor's build and gate settings without forwarding its credentials.
+        let build_and_gate: Vec<_> = command
+            .get_envs()
+            .filter(|(key, _)| {
+                matches!(
+                    key.to_str(),
+                    Some(
+                        "PG_WRITER_PLAN_ITEMS"
+                            | "PLANGRAPH_SCRUB_WORDS"
+                            | "CARGO_INCREMENTAL"
+                            | "CARGO_BUILD_JOBS"
+                            | "RUST_TEST_THREADS"
+                            | "CARGO_PROFILE_DEV_DEBUG"
+                    )
+                )
+            })
+            .filter_map(|(key, value)| value.map(|value| (key.to_owned(), value.to_owned())))
+            .collect();
         command
             .env_clear()
+            .envs(build_and_gate)
             .env("PATH", &self.tool_path)
             .env("HOME", &home)
             .env("CODEX_HOME", codex_home)

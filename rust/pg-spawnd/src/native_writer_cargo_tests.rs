@@ -123,6 +123,37 @@ fn pre_review_lint_reports_the_cargo_operation_and_budget() {
     );
 }
 
+/// A format success followed by a cold Clippy timeout names the package that timed out.
+#[test]
+fn pre_review_clippy_uses_the_build_limit_and_labels_a_timeout() {
+    let commands = [("fmt -- --check", false), ("clippy -p fixture", true)];
+    for (args, times_out) in commands {
+        let mut cargo = Command::new("cargo");
+        cargo.args(args.split_ascii_whitespace());
+        let result = run_pre_review_lint(&mut cargo, args, |command, budget| {
+            assert_eq!(command.get_program(), "cargo");
+            assert_eq!(budget, Duration::from_secs(900));
+            if times_out {
+                Err(io::Error::new(io::ErrorKind::TimedOut, "command timed out"))
+            } else {
+                Ok(Output {
+                    status: std::process::ExitStatus::default(),
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                })
+            }
+        });
+        if times_out {
+            assert_eq!(
+                result.unwrap_err(),
+                "cargo clippy -p fixture timed out after 900 seconds"
+            );
+        } else {
+            result.unwrap();
+        }
+    }
+}
+
 #[test]
 fn two_runs_get_two_targets_for_turns_and_checks_without_waiting() {
     let pool = tempfile::tempdir().unwrap();

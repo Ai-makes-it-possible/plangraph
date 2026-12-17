@@ -379,7 +379,10 @@ fn spawn_validation_records() {
         "card.findings",
     ] {
         let mut a = json!({"prompt":"p","card":{"x":1},"role":"review"});
-        if option == "card.findings" {
+        if option == "seats" {
+            a["seats"] = json!(true);
+            a["role"] = json!("implement");
+        } else if option == "card.findings" {
             a["card"]["findings"] = json!([1]);
             a["role"] = json!("implement");
         } else {

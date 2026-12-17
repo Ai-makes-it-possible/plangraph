@@ -30,10 +30,10 @@ for role in ['implement', 'research']:
     allow = json.loads(argv[argv.index('--settings') + 1])['permissions']['allow']
     assert 'read_file(*)' in allow and 'command(*)' in allow
     assert ('write_to_file(*)' in allow) == (role == 'implement')
-    assert '--mode' not in argv
+    assert argv[argv.index('--mode') + 1] == 'accept-edits' and '--sandbox' in argv
 
 writer = command('implement', 'test')
-assert writer[3:5] == ['--model', 'test']
+assert writer[writer.index('--model') + 1] == 'test'
 before = list(writer)
 for windows, prompt in [(True, 'short'), (False, 'x' * 40000)]:
     payload = launch_stdin_payload(writer, prompt, 'agy.exe', is_nt=windows)
@@ -62,6 +62,8 @@ fn remote_review_preserves_prompt_bytes_with_the_rust_helper() {
         let scratch = tempfile::tempdir().unwrap();
         let mut python = test_python::command();
         pg_worker_core::git_test_support::configure(&mut python, scratch.path());
+        write_remote_prompt_helpers(scratch.path(), &root.join("src"), python.get_program());
+
         let output = python
             .args(["-c", REMOTE_PROMPT, case, env!("CARGO_BIN_EXE_plangraph")])
             .arg(root.join("src"))
@@ -73,6 +75,52 @@ fn remote_review_preserves_prompt_bytes_with_the_rust_helper() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+}
+
+/// Keep both remote shell fixtures owner-executable inside the disposable checkout.
+#[cfg(unix)]
+fn write_remote_prompt_helpers(
+    scratch: &std::path::Path,
+    source: &std::path::Path,
+    python: &std::ffi::OsStr,
+) {
+    use pg_worker_core::executable_test_support::write_private_executable;
+
+    let bin = scratch.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let python = python.to_str().unwrap();
+    let target = serde_json::json!(scratch.join("cargo-target"));
+    let source_dir = serde_json::json!(source);
+    let module = serde_json::json!(source.join("plangraph/spawner/overflow.py"));
+    let python_path = serde_json::json!(python);
+    write_private_executable(
+        bin.join("pg-spawnd"),
+        format!(
+            r#"#!{python} -S
+import json, sys
+if sys.argv[1:3] == ['host', 'build-target']:
+    print(json.dumps(dict(schema=1, primary={target}, skipped=[], mount=None,
+        device=1, inode=1, samples=[], free_bytes=1 << 40, total_bytes=1 << 40)))
+else:
+    sys.exit(2)
+"#
+        ),
+    );
+    write_private_executable(
+        bin.join("python3"),
+        format!(
+            r#"#!{python} -S
+import os, runpy, sys
+assert sys.executable == {python_path}
+assert os.environ["PYTHONPATH"] == {source_dir}
+import plangraph.spawner.overflow as module
+assert module.__file__ == {module}
+assert sys.argv[1:3] == ["-m", "plangraph.spawner.cli"]
+sys.argv = sys.argv[2:]
+runpy.run_module("plangraph.spawner.cli", run_name="__main__")
+"#
+        ),
+    );
 }
 
 #[cfg(unix)]
@@ -99,22 +147,8 @@ prompt = {
 stage = tmp_path / 'stage with spaces'
 stage.mkdir()
 binary_dir = tmp_path / 'bin'
-binary_dir.mkdir()
 (binary_dir / 'git').symlink_to(shutil.which('git'))
 (binary_dir / 'plangraph').symlink_to(helper)
-# The dry-run CLI answers its build-target probe from PATH; a stub keeps the
-# test off a release build or an installed pg-spawnd on the host.
-spawnd = binary_dir / 'pg-spawnd'
-spawnd.write_text(
-    f'#!{sys.executable} -S\n'
-    'import json, sys\n'
-    "if sys.argv[1:3] == ['host', 'build-target']:\n"
-    '    print(json.dumps(dict(schema=1, '
-    f'primary={str(tmp_path / "cargo-target")!r}, skipped=[], mount=None, '
-    'device=1, inode=1, samples=[], free_bytes=1 << 40, total_bytes=1 << 40)))\n'
-    'else:\n'
-    '    sys.exit(2)\n')
-spawnd.chmod(0o700)
 origin, repo = tmp_path / 'origin', tmp_path / 'repo'
 def git(cwd, *args):
     subprocess.run(['git', '-C', str(cwd), '-c', 'user.name=Test', '-c',
@@ -131,18 +165,6 @@ env = dict(PATH=str(binary_dir), HOME=str(tmp_path), AUTOOS_ROOT=str(tmp_path),
 from plangraph.spawner.prompt_input import compose
 sent = compose(prompt, 'review', 'agy', str(repo), 'agy-gemini-4-argon')  # before subprocess.run is faked
 real_run = subprocess.run
-# A source-only interpreter cannot fall back to an ambient site installation.
-(binary_dir / 'python3').write_text(
-    f'#!{sys.executable} -S\n'
-    'import os, runpy, sys\n'
-    f'assert sys.executable == {sys.executable!r}\n'
-    f'assert os.environ["PYTHONPATH"] == {str(source)!r}\n'
-    'import plangraph.spawner.overflow as module\n'
-    f'assert module.__file__ == {str(source / "plangraph/spawner/overflow.py")!r}\n'
-    'assert sys.argv[1:3] == ["-m", "plangraph.spawner.cli"]\n'
-    'sys.argv = sys.argv[2:]\n'
-    'runpy.run_module("plangraph.spawner.cli", run_name="__main__")\n')
-(binary_dir / 'python3').chmod(0o700)
 received = []
 def run(argv, **kwargs):
     if argv[0] == 'scp':

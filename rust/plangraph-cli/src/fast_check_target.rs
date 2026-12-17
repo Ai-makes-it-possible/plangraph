@@ -8,7 +8,9 @@ use pg_worker_core::stall::spawn_retrying;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+#[cfg(any(target_os = "linux", all(test, unix)))]
+use std::time::Duration;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub(super) const POOL_BUSY: &str = "cargo pool busy";
 #[path = "fast_check_queue.rs"]
@@ -164,9 +166,13 @@ impl Held {
             Ok(held)
         }
         #[cfg(not(unix))]
-        Err(format!("{LEASED_SLOT_ENV} needs a unix host"))
+        {
+            let _ = (primary, named);
+            Err(format!("{LEASED_SLOT_ENV} needs a unix host"))
+        }
     }
 
+    #[cfg(unix)]
     fn inherited_from(primary: &Path, named: &Path, parent: u32) -> Result<Self> {
         let held = cargo_pool::slot_lease(primary, named).map_err(|e| e.to_string())?;
         let Some((slot_index, record)) = held else {
@@ -499,7 +505,7 @@ fn observe_stderr(
     (tracker, binaries)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 const TEST_WAIT: Duration = Duration::from_secs(30);
 
 #[cfg(unix)]

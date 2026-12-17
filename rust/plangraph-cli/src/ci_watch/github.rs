@@ -23,7 +23,7 @@ pub trait Github {
     fn run_verb(&mut self, _run: u64, _verb: &str) -> Result<(), String> {
         Err("run verbs are not supported here".into())
     }
-    /// One JSON object (not a row list), one REST call.
+    /// Decode the JSON response from one REST call.
     fn value(&mut self, _endpoint: &str) -> Result<Value, String> {
         Err("single-object reads are not supported here".into())
     }

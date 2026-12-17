@@ -21,17 +21,19 @@ fn exact_tree_reuse_or_full_ci() {
     let fixture = tempfile::tempdir().unwrap();
     let output = fixture.path().join("output");
     let script = r#"
-        python3() {
+        cargo() {
           case "$*" in
-            'tools/ci_select.py select --affected --base base --head head --event pull_request')
+            *'ci select --affected --base base --head head --event pull_request')
               printf '%s\n' full=false affected=true pytest=true >> "$GITHUB_OUTPUT" ;;
-            'tools/ci_select.py select')
+            *'ci select --full')
               printf '%s\n' full=true pytest=true pytest-postgres=true rust=true rust-worker=true rust-spike=true browser=true >> "$GITHUB_OUTPUT" ;;
-            "tools/ci_select.py gate --needs fixture --event $EVENT")
-              echo gate=checked >> "$GITHUB_OUTPUT"
-              return "$GATE_STATUS" ;;
             *) return 22 ;;
           esac
+        }
+        fixture_policy() {
+          [ "$*" = "ci gate --needs fixture --event $EVENT" ] || return 23
+          echo gate=checked >> "$GITHUB_OUTPUT"
+          return "$GATE_STATUS"
         }
     "#;
     for (event, action, full, pytest) in [
@@ -65,6 +67,7 @@ fn exact_tree_reuse_or_full_ci() {
             .env("PR_HEAD_REF", "land/train-fixture")
             .env("PR_LABELS", r#"["ci-full"]"#)
             .env("PR_ACTION", action)
+            .env("CI_BASE_POLICY", "fixture_policy")
             .env("NEEDS_JSON", "fixture")
             .env("GATE_STATUS", "0")
             .output()
@@ -123,10 +126,11 @@ fn only_eligible_checkouts_record_a_tested_tree() {
                 "-euo",
                 "pipefail",
                 "-c",
-                &format!("python3() {{ return $GATE_STATUS; }}\n{gate}"),
+                &format!("fixture_policy() {{ return $GATE_STATUS; }}\n{gate}"),
             ])
             .env("EVENT", event)
             .env("SELECT_FULL", full)
+            .env("CI_BASE_POLICY", "fixture_policy")
             .env("NEEDS_JSON", "fixture")
             .env("GATE_STATUS", gate_status)
             .output()

@@ -21,10 +21,11 @@ if 'resume' in sys.argv:
                 'brief marker client marker' if 'client marker' in original else
                 'brief marker reject marker\nWhy: fixture item\n# Run values\nNAME: fixture-batch\n')
     record = json.loads((pathlib.Path.cwd().parent/'record.json').read_text())
-    assert heading and original == expected + '\n\nTEST_AND_BUILD_HOST: ' + record['host'] + '\n', original
+    assert heading and original == record['manifest']['brief'], original
+    assert original.startswith(expected + '\n\nTEST_AND_BUILD_HOST: ' + record['host'] + '\n'), original
     typed = '### demo:FIXTURE' in original
-# A typed batch assigns items, and a commit must name one; a plain brief assigns none.
-trailer = ['-m', 'Plan-Item: demo:FIXTURE'] if typed else []
+# Both launch formats admit the fixture item before the turn.
+trailer = ['-m', 'Plan-Item: demo:FIXTURE']
 if 'kill marker' in prompt or 'fail marker' in prompt or 'missing marker' in prompt:
     import os, signal
     attempts = pathlib.Path('attempts')
@@ -51,7 +52,6 @@ if 'kill marker' in prompt or 'fail marker' in prompt or 'missing marker' in pro
         assert pathlib.Path('partial.txt').read_text() == 'preserved writer work'
 
 assert any(marker in prompt for marker in ('brief marker', 'requests changes', 'external fix')), prompt
-assert 'model_reasoning_effort=medium' in sys.argv
 assert sys.argv[sys.argv.index('-m') + 1] == 'gpt-6.2-sol'
 if 'hold marker' in prompt:
     import os, time
@@ -83,7 +83,7 @@ if 'resume' in sys.argv:
             run = pathlib.Path.cwd().parent
             record = json.loads((run / 'record.json').read_text())
             rows = [json.loads(path.read_text()) for path in run.parent.glob('*/record.json')]
-            reply = subprocess.check_output(['fixture-spawnd','native-writer-policy','capacity'],
+            reply = subprocess.check_output(['pg-spawnd','native-writer-policy','capacity'],
                 input=json.dumps(dict(profile={},places=record['writer_places'],card=record,runs=rows)), text=True)
             assert record['status'] == 'running' and json.loads(reply) == [1, 1], (record['status'], reply)
     # The fix turn commits its fix: a turn that leaves HEAD unchanged is resumed on its items.
@@ -94,7 +94,7 @@ else:
     import os
     if 'reject marker' in prompt:
         run = pathlib.Path.cwd().parent
-        queued = subprocess.run(['fixture-spawnd', 'steer-local', run.name,
+        queued = subprocess.run(['pg-spawnd', 'steer-local', run.name,
             '--state', str(run.parent.parent)], input='drop the fixture scope', text=True, capture_output=True)
         assert json.loads(queued.stdout)['steered'], (queued.stdout, queued.stderr)
     pathlib.Path('writer-path').write_text(os.environ['PATH'])

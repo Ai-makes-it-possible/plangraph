@@ -14,7 +14,10 @@ fn registered_commands() -> Vec<String> {
         .iter()
         .filter(|group| group["matcher"] == "SendMessage")
         .flat_map(|group| group["hooks"].as_array().unwrap())
-        .inspect(|hook| assert_eq!(hook["type"], "command"))
+        .inspect(|hook| {
+            assert_eq!(hook["type"], "command");
+            assert_eq!(hook["onFailure"], "block");
+        })
         .map(|hook| hook["command"].as_str().unwrap().to_owned())
         .collect()
 }

@@ -307,8 +307,7 @@ impl<'a> Sequence<'a> {
             ));
         }
         let mut journal = Journal::load(self.path)?;
-        self.check_landing(request.step)?;
-        journal.check_landing(self.revision, request.step, self.landed_for(request.step))?;
+        let legacy_landing = self.legacy_landing_for(&journal, request.step)?;
         let order = journal.order(self.revision, request);
         let order_refusal = if request.mode == Mode::DryRun {
             order.err()
@@ -324,6 +323,9 @@ impl<'a> Sequence<'a> {
             .scope
             .ok_or_else(|| Fault::Refused("rollout requires explicit host scope".into()))?;
         scope.validate()?;
+        if let (Mode::Apply, Some(landed)) = (request.mode, legacy_landing) {
+            journal.bind_landing(self.path, self.revision, landed)?;
+        }
         let since = journal
             .since(self.revision, request.step, request.direction)
             .unwrap_or_else(self.clock);

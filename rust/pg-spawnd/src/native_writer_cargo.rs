@@ -301,7 +301,12 @@ impl Host {
         mut run_lint: impl FnMut(&mut Command, Duration) -> io::Result<Output>,
     ) -> Result<(), String> {
         if !self.cwd.join("rust/Cargo.toml").is_file()
-            || !self.cwd.join("tools/ci_select.py").is_file()
+            || ![
+                "tools/ci_select.py",
+                pg_worker_core::check_role::CI_POLICY_SOURCE,
+            ]
+            .iter()
+            .any(|path| self.cwd.join(path).is_file())
         {
             return Ok(());
         }

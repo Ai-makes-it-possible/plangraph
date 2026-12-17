@@ -231,7 +231,10 @@ fn failed_dirty_writer_retains_a_patch_and_recovers_only_tracked_edits() {
         .unwrap();
     let log = String::from_utf8(log.stdout).unwrap();
     assert!(log.contains("Plan-Item: demo:RECOVER"));
-    assert!(log.contains("Writer: codex/gpt-6.2-sol-medium run-recover"));
+    assert!(log.contains(&format!(
+        "Writer: codex/gpt-6.2-sol-{} run-recover",
+        super::WRITER_EFFORT
+    )));
     assert!(log.lines().any(|line| line == "tracked"));
     assert!(log.lines().any(|line| line == "added"));
     assert!(!log.lines().any(|line| line == "scratch"));

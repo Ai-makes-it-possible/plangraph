@@ -24,7 +24,17 @@ pub(crate) fn writer_effort(card: &Value) -> Result<String, String> {
         ))
         .expect("checked-in native writer effort configuration")
     });
-    policy.select(WRITER_MODEL, card).map(str::to_owned)
+    let effort = policy.select(WRITER_MODEL, card)?;
+    if effort != WRITER_EFFORT
+        && !card["effort_decision"]
+            .as_str()
+            .is_some_and(pg_spawnd::host_policy::valid_decision)
+    {
+        return Err(format!(
+            "effort_needs_decision: card.effort {effort} requires card.effort_decision D-<n>"
+        ));
+    }
+    Ok(effort.to_owned())
 }
 
 impl Policy {
@@ -71,7 +81,7 @@ mod tests {
     fn writer_effort_applies_the_configured_allowlist_per_model() {
         let policy: Policy = serde_json::from_value(json!({
             "models": {
-                "limited": {"supported":["medium","high","xhigh","max"], "allowed_efforts":["high","max"]},
+                "limited": {"supported":["medium","high","xhigh","max"], "allowed_efforts":["medium","max"]},
                 "open": {"supported":["medium","high","xhigh","max"]},
                 "disabled": {"supported":["medium"], "allowed_efforts":[]}
             }
@@ -87,13 +97,13 @@ mod tests {
                 reason.starts_with("effort_not_allowed: limited"),
                 "{reason}"
             );
-            assert!(reason.ends_with("Allowed efforts: high, max"), "{reason}");
+            assert!(reason.ends_with("Allowed efforts: medium, max"), "{reason}");
         }
         assert_eq!(
             policy
                 .select("limited", &json!({"effort":"unknown"}))
                 .unwrap_err(),
-            "effort_invalid: limited. Allowed efforts: high, max"
+            "effort_invalid: limited. Allowed efforts: medium, max"
         );
         assert_eq!(
             policy.select("open", &json!({"effort":"xhigh"})).unwrap(),

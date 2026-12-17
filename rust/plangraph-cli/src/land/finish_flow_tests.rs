@@ -99,6 +99,8 @@ struct Fake {
     done: Vec<&'static str>,
     /// Whether the automatic merge-close pass fails.
     close_fails: bool,
+    /// A key whose deployment evidence submission is refused.
+    deploy_refused: Option<&'static str>,
     /// Raised keeper Postgres schema version returned by `train_migration_rise`.
     migration: Option<u32>,
     #[cfg(unix)]
@@ -124,6 +126,7 @@ impl Fake {
             open_pr: None,
             done: Vec::new(),
             close_fails: false,
+            deploy_refused: None,
             migration: None,
             #[cfg(unix)]
             rewrite: Vec::new(),
@@ -177,7 +180,13 @@ impl Host for Fake {
                 };
                 Ok(format!("{} | title\nstate {state} | kind lane\n", call[2]))
             }
-            "keeper-l1" if has("evidence") => Ok("evidence recorded\n".into()),
+            "keeper-l1" if has("evidence") => {
+                if self.deploy_refused.is_some_and(has) {
+                    Err("deploy receipt rejected".into())
+                } else {
+                    Ok("evidence recorded\n".into())
+                }
+            }
             _ if has("merge-close") && self.close_fails => Err("keeper unavailable".into()),
             _ if has("merge-close") => Ok("merged-not-done=0\n".into()),
             _ if has("-c") && call.iter().any(|a| a.contains("train_migration_rise")) => {

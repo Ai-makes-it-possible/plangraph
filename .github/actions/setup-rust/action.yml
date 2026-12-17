@@ -5,6 +5,10 @@ inputs:
     description: Rustup components, defaulting to those required by rust-toolchain.toml
     required: false
     default: rustfmt, clippy
+  configure-cache:
+    description: Load the checkout's compiler cache settings
+    required: false
+    default: 'true'
   targets:
     description: Additional rustup targets
     required: false
@@ -24,6 +28,7 @@ runs:
         components: ${{ inputs.components }}
         targets: ${{ inputs.targets }}
     - name: Configure host compiler cache
+      if: inputs.configure-cache == 'true'
       shell: bash
       working-directory: ${{ github.workspace }}
       env:

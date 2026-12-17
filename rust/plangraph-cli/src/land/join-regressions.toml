@@ -1,5 +1,4 @@
 tests = [
-    "tests/test_ci_select_rust_inputs.py",
     "tests/test_check_push_gate.py",
     "tests/test_hooks_prepush.py",
     "tests/test_skill_evals.py",

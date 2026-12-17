@@ -30,6 +30,20 @@ pub(crate) struct Request {
 }
 
 impl Request {
+    /// Pin a local prompt-file resume to the current saved session.
+    pub(crate) fn for_local(record: &Value, prompt: String) -> Result<Self, String> {
+        let input = serde_json::to_vec(&json!({
+            "host": record["host"],
+            "session_id": record["session_id"],
+            "cwd": record["cwd"],
+            "final_head": record["final_head"],
+            "resume_number": record["resume_number"].as_u64().unwrap_or(0),
+            "prompt": prompt,
+        }))
+        .map_err(|error| error.to_string())?;
+        Self::read(input.as_slice())
+    }
+
     pub(crate) fn read(input: impl Read) -> Result<Self, String> {
         // A single decoded prompt byte may need six bytes of JSON escaping.
         const MAX_BODY: u64 = (6 * MAX_PROMPT + 32 * 1024) as u64;

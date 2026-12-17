@@ -85,7 +85,7 @@ fn write(path: &Path, ticket: &Ticket) -> Result<(), String> {
 fn dispatch<T>(
     path: &Path,
     prepare: impl FnOnce(&Ticket) -> Result<T, String>,
-    submit: impl FnOnce(T) -> Result<i32, String>,
+    submit: impl FnOnce(T, &mut dyn FnMut() -> Result<(), String>) -> Result<i32, String>,
 ) -> Result<QueueState, String> {
     let _lock = atomic::try_lock(path).map_err(|error| error.to_string())?;
     let mut ticket = read(path)?;
@@ -97,9 +97,14 @@ fn dispatch<T>(
         QueueState::Queued => (),
     }
     let prepared = prepare(&ticket)?;
-    ticket.status = QueueState::Submitting;
-    write(path, &ticket)?;
-    match submit(prepared) {
+    let result = submit(prepared, &mut || {
+        if ticket.status == QueueState::Queued {
+            ticket.status = QueueState::Submitting;
+            write(path, &ticket)?;
+        }
+        Ok(())
+    });
+    match result {
         Ok(exit) => ticket.status = QueueState::Submitted { exit },
         Err(error) => {
             if error.starts_with("refused: base_stale: ") {
@@ -152,7 +157,7 @@ pub(super) fn run(
             let base = git::out(&repo, &["merge-base", "refs/remotes/origin/main", &head])?;
             Ok(review_args(home, repo, &head, base, accept_dir))
         },
-        |args| review::execute_counted(&args),
+        |args, reserve| review::execute_counted(&args, reserve),
     )?;
     Ok(vec![
         serde_json::json!({"head":head, "review_queue":state}).to_string()

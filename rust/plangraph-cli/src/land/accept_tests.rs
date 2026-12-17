@@ -176,6 +176,86 @@ fn the_required_pair_is_muse_and_subq_with_deepseek_for_a_capped_subq() {
     }
 }
 
+/// Independently dispatched passes for the same slot preserve a complete pair.
+#[test]
+fn review_regression_duplicate_slot_passes_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let gate = AcceptGate::new(dir.path().to_owned(), DEFAULT_SINGLE_SEAT);
+    for (index, leg) in [REQUIRED_PAIR[0], REQUIRED_PAIR[1], REQUIRED_PAIR[1]]
+        .into_iter()
+        .enumerate()
+    {
+        let run = format!("run-{}", index + 1);
+        answer(dir.path(), &run, leg, &run, HEAD, "ACCEPT");
+    }
+    assert!(require(&gate, &[part(1, HEAD, None)]).is_ok());
+}
+
+/// An unanchored joined record cannot supersede a valid standalone answer.
+#[test]
+fn review_regression_invalid_join_keeps_standalone_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let parts = [part(1, HEAD, None)];
+    let gate = fixture_gate(dir.path(), &parts);
+    let invalid = serde_json::json!({
+        "manifest": {"head": HEAD},
+        "receipt_run_id": "missing-anchor",
+        "seats": [{"run_id": parts[0].receipt.run_id}],
+    });
+    std::fs::write(dir.path().join("bad.joined.json"), invalid.to_string()).unwrap();
+    assert!(require(&gate, &parts).is_ok());
+}
+
+/// A joined review counts in the filter used by replayed train parts.
+#[test]
+fn review_regression_counts_valid_joined_review_in_selection() {
+    use pg_worker_core::review_split::{ReviewManifest, ReviewPart, REQUIRED_PART_FAMILIES};
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let gate = AcceptGate::new(dir.path().into(), DEFAULT_SINGLE_SEAT);
+    let manifest = ReviewManifest {
+        base: OLD.into(),
+        head: HEAD.into(),
+        criteria_digest: String::new(),
+        parts: [None, Some("integration".into())]
+            .into_iter()
+            .map(|name| ReviewPart {
+                name,
+                dependency_digest: String::new(),
+                paths: vec!["src/lib.rs".into()],
+                hunks: vec![],
+                changed_lines: 1,
+                file_count: 1,
+                digest: "fixture-patch".into(),
+            })
+            .collect(),
+    };
+    let seats: Vec<_> = (0..manifest.parts.len())
+        .flat_map(|part| REQUIRED_PART_FAMILIES.into_iter().map(move |family| (part, family)))
+        .enumerate()
+        .map(|(index, (part, family))| json!({
+            "run_id": format!("run-{}", index + 1), "role": "review", "status": "completed",
+            "exit_code": 0, "head_sha": HEAD, "chosen_leg": {"family": family},
+            "served_model": "fixture-reviewer", "served_family": family,
+            "witness_kind": "response-side-gateway-call-log",
+            "review_group": {"head": HEAD, "index": part + 1, "manifest_digest": manifest.digest(),
+                "patch_digest": manifest.parts[part].digest},
+            "stdout_tail": format!("HEAD: {HEAD}\nFILES READ: src/lib.rs\nTEST-GAMING: no\nVERDICT: ACCEPT\n"),
+        }))
+        .collect();
+    let receipt = json!({"manifest":manifest,"manifest_digest":manifest.digest(),"seats":seats,
+        "receipt_run_id":"run-3"});
+    std::fs::write(dir.path().join("valid.joined.json"), receipt.to_string()).unwrap();
+    let mut parts = [part(1, HEAD, None)];
+    parts[0].receipt.run_id = "run-3".into();
+    require(&gate, &parts).unwrap();
+    assert_eq!(
+        super::accept::counted_parts(&gate, &parts).unwrap(),
+        [1].into()
+    );
+}
+
 #[test]
 fn a_historical_answer_is_reported_only_when_the_current_policy_no_longer_counts_it() {
     use super::accept::uncounted_heads;

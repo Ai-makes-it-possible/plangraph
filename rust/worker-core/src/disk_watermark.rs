@@ -195,7 +195,18 @@ pub(crate) fn record_sampled<'a>(
         }
     }
     // The cheap capacity probe is independent of the optional directory scan.
-    let crossed = observe(&mut active, &roots, now, sample, |path, _| {
+    let capacity = |path: &Path| {
+        let within_budget = room();
+        let measurement = sample(path)?;
+        if within_budget && !room() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "capacity sample exceeded the disk measurement budget",
+            ));
+        }
+        Ok(measurement)
+    };
+    let crossed = observe(&mut active, &roots, now, capacity, |path, _| {
         measured.get(path).map(|row| row.1)
     });
     let updated = serde_json::to_vec(&active)?;

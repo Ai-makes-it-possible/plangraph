@@ -4,8 +4,9 @@ The native writer hands its last committed head to
 `plangraph land-train alpha --repo DIR --head SHA --publish yes` on terminal
 success or failure. Intake pins the head under `refs/plangraph/alpha-outbox/`,
 serializes integration in the repository's Git common directory, and merges in
-a detached scratch clone. A lone `.docs-map` conflict keeps the lines from both
-sides. Other conflicts leave alpha in place and record the two heads and paths
+a detached scratch clone. A lone `.docs-map` conflict can combine additions to
+distinct mappings. Remaps or deletions through conflicted lines require a
+resolution. Unresolved conflicts leave alpha in place and record the two heads and paths
 under `plangraph/alpha` in the Git common directory. Omit `--publish yes` to
 integrate locally. Publication uses Git's regular push hooks.
 

@@ -12,6 +12,11 @@ use muse_placement::project_muse_plan;
 pub(crate) type Args = Map<String, Value>;
 /// Budget for the spawn adapter to return a placement receipt before any caller wait.
 pub(crate) const SPAWN_ADMISSION_TIMEOUT_SECS: f64 = 380.0;
+
+#[cfg(test)]
+#[path = "placement_validation_tests.rs"]
+mod validation_tests;
+
 pub(crate) fn parameter(message: impl Into<String>) -> ToolError {
     ToolError::Refused {
         kind: RefusalKind::Parameter,
@@ -101,7 +106,10 @@ pub(crate) fn route_card(args: &Args) -> Result<Value, ToolError> {
         .get("card")
         .ok_or_else(|| ToolError::Key("card".into()))?
         .clone();
-    let lab = crate::lab::Lab::load_or_warn();
+    let lab = crate::lab::Lab::load().map_err(parameter)?;
+    if lab.enabled {
+        crate::lab::guard_prompt_with(&lab, &card, &crate::prompt::repos())?;
+    }
     crate::lab::protect_card(&mut card, &lab)?;
     let reference = &card["diff_ref"];
     if reference.get("repo_id").is_some() {
@@ -260,6 +268,9 @@ fn route_plan(state: &Path, args: &Args) -> Result<String, ToolError> {
     }
     let mut plan: Value = serde_json::from_str(&text)
         .map_err(|_| ToolError::Internal("invalid review plan".into()))?;
+    if !plan["legs"].is_array() {
+        return Ok(text);
+    }
     let records = crate::records::list_runs(state);
     crate::seat_admission::report_usage(&mut plan, &records);
     if args.contains_key("leg") {
@@ -362,8 +373,13 @@ pub(crate) fn checkout_spawn(state: &Path, args: &Args) -> Result<Value, ToolErr
                 .into(),
         ]);
     }
-    if let Some(leg) = args.get("leg").and_then(Value::as_str) {
-        flags.extend(["--leg".into(), leg.into()]);
+    if let Some(leg) = args.get("leg").filter(|leg| !leg.is_null()) {
+        flags.extend([
+            "--leg".into(),
+            leg.as_str()
+                .ok_or_else(|| parameter("leg must be a string"))?
+                .into(),
+        ]);
     }
     for (key, flag) in [
         ("dry_run", "--dry-run"),

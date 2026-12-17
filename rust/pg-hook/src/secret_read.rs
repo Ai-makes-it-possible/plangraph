@@ -242,21 +242,24 @@ fn check_depth(command: &str, ctx: &Context, depth: usize) -> Option<String> {
     None
 }
 
-/// The refusal for one tool call, or `None` to allow. `Read` and a `Grep` path print content;
+/// The refusal for one tool call, or `None` to allow. `Grep` defaults to the hook's directory;
 /// `Glob` lists names and stays allowed.
 pub fn check_tool(tool: &str, input: &Value, ctx: &Context) -> Option<String> {
-    let key = match tool {
+    let path = match tool {
         "Bash" | "exec_command" => {
             let command = input["command"]
                 .as_str()
                 .or_else(|| input["cmd"].as_str())?;
             return check_command(command, ctx);
         }
-        "Read" => "file_path",
-        "Grep" => "path",
+        "Read" => input["file_path"].as_str()?,
+        "Grep" => {
+            return ctx
+                .secret_in_search(input["path"].as_str().unwrap_or("."))
+                .map(|file| refusal(tool, &file, ctx))
+        }
         _ => return None,
     };
-    let path = input[key].as_str()?;
     ctx.secret_in(path).map(|file| refusal(tool, &file, ctx))
 }
 

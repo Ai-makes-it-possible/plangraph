@@ -83,6 +83,13 @@ fn run() -> i32 {
     if args.first().is_some_and(|arg| arg == "pre-push-open-pr") {
         return plangraph_cli::land::beta_push::gate(&args[1..]);
     }
+
+    if args.first().map(String::as_str) == Some("omniroute-go") {
+        return plangraph_cli::omniroute_go::run(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("ci") {
+        return plangraph_cli::ci_select::run(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("fast-checks") {
         return plangraph_cli::fast_checks::run(&args[1..]);
     }
@@ -106,6 +113,9 @@ fn run() -> i32 {
     }
     if args.first().is_some_and(|arg| arg == "test-vacuity") {
         return plangraph_cli::test_vacuity::run(&args[1..]);
+    }
+    if args.first().is_some_and(|arg| arg == "probe-ledger") {
+        return plangraph_cli::probe_ledger::run(&args[1..]);
     }
     if args == ["review", "missing", "--input"] {
         return plangraph_cli::land::review_missing::run();
@@ -165,6 +175,18 @@ fn run() -> i32 {
         .is_some_and(|command| command == "go-statement")
     {
         return plangraph_cli::land::go_statement_cli(&args[1..]);
+    }
+    if args
+        .first()
+        .is_some_and(|command| command == "keeper-policy")
+    {
+        return plangraph_cli::keeper_policy::run(&args[1..]);
+    }
+    if args
+        .first()
+        .is_some_and(|command| command == "routing-policy")
+    {
+        return plangraph_cli::routing_policy::run(&args[1..]);
     }
     if args.first().map(String::as_str) == Some("lane-cleanup") {
         return plangraph_cli::land::lane_cleanup::run(&args[1..]);
@@ -271,6 +293,18 @@ fn run() -> i32 {
     }
     if matches!(args.as_slice(), [keeper, define, ..] if keeper == "keeper" && define == "define") {
         return plangraph_cli::keeper_define::run(&effective, &args[2..]);
+    }
+    if args == ["keeper", "brief-stats"] {
+        return match plangraph_cli::keeper_events::brief_stats(&effective) {
+            Ok(report) => {
+                print!("{report}");
+                0
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                2
+            }
+        };
     }
     if matches!(args.as_slice(), [keeper, events, ..] if keeper == "keeper" && events == "events") {
         return match plangraph_cli::keeper_events::cli(&effective, &args[2..]) {

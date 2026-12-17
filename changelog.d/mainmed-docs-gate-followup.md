@@ -1,0 +1,1 @@
+- Document the retired GO script exception and the phase-specific CI and writer routing rules.

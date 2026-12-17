@@ -11,7 +11,7 @@ use serde_json::Value;
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Legacy preflight timeout threshold, kept in sync with `tools/ci_select.py`.
+/// Load per CPU at or above this value marks a host busy.
 pub const MAX_LOAD_PER_CPU: f64 = 0.7;
 /// The machine-readable reason a busy-host timeout prints as a JSON line.
 pub const HOST_BUSY: &str = "host_busy";

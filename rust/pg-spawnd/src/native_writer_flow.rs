@@ -54,7 +54,7 @@ pub(super) fn writer_attempt(
     };
     // A head whose gate could not run still needs to be checked on resume.
     let mut checked_head = match record["fast_checks"]["status"].as_str() {
-        Some("busy" | "unavailable") => None,
+        Some("busy" | "running" | "unavailable") => None,
         _ => record["fast_checks"]["head"]
             .as_str()
             .or_else(|| {
@@ -183,6 +183,8 @@ pub(super) fn writer_attempt(
         }
         idle = 0;
         checked_head = Some(head.clone());
+        // Host gates read the verified review range from the run record.
+        driver.save(record).map_err(|error| (7, error))?;
         if let Err((code, failure)) = final_gates(driver, record, &base, &head) {
             if code == 4 || failure == STOPPED || session.is_empty() {
                 return Err((code, failure));

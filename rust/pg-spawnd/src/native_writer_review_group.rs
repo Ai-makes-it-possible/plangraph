@@ -2,7 +2,7 @@
 use super::review::review_record_verdict;
 use pg_worker_core::{
     run::record::valid_run_id,
-    writer_families::{keeper_families, python_command},
+    writer_families::{keeper_family_table, python_command},
 };
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path};
@@ -167,6 +167,12 @@ pub(crate) fn verdict(
     writers: &[String],
     python_src: Option<&Path>,
 ) -> Result<Value, String> {
+    if group["verdict"] == "NOREVIEW" {
+        return Ok(
+            json!({"head":head,"verdict":"no_verdict","status":"no_verdict",
+            "reason":"NOREVIEW","text":"VERDICT: NOREVIEW\n"}),
+        );
+    }
     if group["manifest"].is_object() {
         return super::review_part_join::verdict(state, group, head, writers);
     }
@@ -213,7 +219,8 @@ pub(crate) fn verdict(
         .chain(writers.iter().map(String::as_str))
         .map(str::to_owned)
         .collect::<Vec<_>>();
-    let canonical = keeper_families(&names, &|| python_command(python_src))?;
+    let table = keeper_family_table(&names, &|| python_command(python_src))?;
+    let canonical = &table.canonical;
     let writers: BTreeSet<_> = writers
         .iter()
         .filter_map(|family| canonical.get(family))
@@ -258,21 +265,36 @@ pub(crate) fn verdict(
         {
             return Err("review seat belongs to a different group".into());
         }
-        let served = seat["served_family"]
+        let served = seat["served_family"].as_str().filter(|name| {
+            !name.trim().is_empty() && !name.trim().eq_ignore_ascii_case("unwitnessed")
+        });
+        let served = served
+            .map(|name| {
+                canonical
+                    .get(name)
+                    .filter(|family| table.registered.contains(*family))
+                    .ok_or("review seat has an unknown served family")
+            })
+            .transpose()?;
+        let served_model = seat["served_model"]
             .as_str()
             .and_then(|name| canonical.get(name))
             .filter(|family| !family.is_empty() && family.as_str() != "unwitnessed");
-        let served_model = seat["served_model"]
-            .as_str()
-            .and_then(|name| canonical.get(name));
         if served.is_some_and(|served| writers.contains(served)) {
             return Err("review seat served family is a writer family".into());
         }
         if served_model.is_some_and(|model| writers.contains(model)) {
             return Err("review seat served model belongs to a writer family".into());
         }
-        // Coverage counts the witnessed reviewer, or the assignment if the seat is unwitnessed.
-        let reviewer = served.unwrap_or(family);
+        if let (Some(served), Some(model)) = (served, served_model) {
+            if served != model {
+                return Err(
+                    "review seat served family differs from its served model family".into(),
+                );
+            }
+        }
+        // A model witness also identifies the reviewer when the family field is absent.
+        let reviewer = served.or(served_model).unwrap_or(family);
         if !seen_reviewers.insert(reviewer) {
             return Err(format!("review seats share reviewer family {reviewer}"));
         }

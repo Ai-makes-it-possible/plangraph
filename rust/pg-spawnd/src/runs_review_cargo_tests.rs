@@ -41,7 +41,7 @@ fn native_review_reclaims_its_private_cargo_target_on_success_and_failure() {
                         argv: vec![
                             "/bin/sh".into(),
                             "-c".into(),
-                            format!("dd if=/dev/zero of=\"$CARGO_TARGET_DIR/output\" bs=4096 count=4 2>/dev/null && stat -c '%b' \"$CARGO_TARGET_DIR/output\" && exit {exit}"),
+                            format!("dd if=/dev/zero of=\"$CARGO_TARGET_DIR/output\" bs=4096 count=4 2>/dev/null && stat -c '%b' \"$CARGO_TARGET_DIR/output\" && printf 'VERDICT: PASS\\n' && exit {exit}"),
                         ],
                         cwd: dir.path().into(),
                         env: [
@@ -63,7 +63,9 @@ fn native_review_reclaims_its_private_cargo_target_on_success_and_failure() {
         let before = result["stdout_tail"]
             .as_str()
             .unwrap()
-            .trim()
+            .lines()
+            .next()
+            .unwrap()
             .parse::<u64>()
             .unwrap()
             * 512;

@@ -81,7 +81,7 @@ fn skip_wrapper_options(words: &[String], mut at: usize, wrapper: &str) -> usize
 }
 
 /// Words that start a command without being it.
-const RESERVED: &[&str] = &["if", "then", "do", "elif", "else", "while", "until", "!"];
+pub(crate) const RESERVED: &[&str] = &["if", "then", "do", "elif", "else", "while", "until", "!"];
 
 /// The index of the verb: past assignments, redirections with their targets, reserved words and
 /// wrappers with their options. A bare digits word is the descriptor of `2>&1`, whose operator
@@ -108,9 +108,8 @@ pub fn verb_index(words: &[String]) -> (usize, bool) {
 }
 
 /// Candidate scripts of a shell's arguments, read as a shell reads them: a `c` anywhere in a
-/// short-option cluster marks command mode, `-o`/`-O` and `--rcfile`/`--init-file` take the next
-/// word, `-` or `--` end the options, and the script is the first operand. The word right after
-/// the cluster with `c` is tried too, as dash-style shells take it (`sh -c -- 'cmd'`).
+/// short-option cluster marks command mode. Options can consume the rest of the cluster or the
+/// next word. Check both command spellings because the supported shells parse clusters differently.
 pub fn shell_scripts(args: &[String]) -> Vec<&str> {
     let (mut out, mut command_mode, mut at) = (Vec::new(), false, 0);
     while let Some(arg) = args.get(at) {
@@ -126,12 +125,17 @@ pub fn shell_scripts(args: &[String]) -> Vec<&str> {
             };
         } else if arg.starts_with(['-', '+']) {
             let mut next = at + 1;
-            for flag in arg[1..].chars() {
+            for (index, flag) in arg.char_indices().skip(1) {
+                let rest = &arg[index + flag.len_utf8()..];
                 if flag == 'c' {
                     command_mode = true;
                     out.extend(args.get(next).map(String::as_str));
+                    if !rest.is_empty() {
+                        out.push(rest);
+                    }
                 } else if matches!(flag, 'o' | 'O') {
-                    next += 1;
+                    next += usize::from(rest.is_empty());
+                    break;
                 }
             }
             at = next;

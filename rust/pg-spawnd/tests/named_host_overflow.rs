@@ -10,6 +10,41 @@ use std::collections::BTreeSet;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+fn placed_host_names<'a>(
+    overflow: BTreeSet<&'a str>,
+    native: BTreeSet<&'a str>,
+) -> Result<BTreeSet<&'a str>, &'static str> {
+    let mut scrubbed = BTreeSet::new();
+    for (source, names) in [
+        ("Python overflow", overflow),
+        ("Rust native launch", native),
+    ] {
+        if !names.contains("PLANGRAPH_PLACED_HOST") {
+            return Err(source);
+        }
+        // The per-transfer proofs have a separate lifecycle from host identity.
+        scrubbed.extend(names.into_iter().filter(|name| {
+            !matches!(
+                *name,
+                "PLANGRAPH_PLACED_BASE" | "PLANGRAPH_REVIEW_BUNDLE_INPUT"
+            )
+        }));
+    }
+    Ok(scrubbed)
+}
+
+#[test]
+fn placed_host_sources_are_checked_and_transfer_proofs_are_exempt() {
+    let overflow = BTreeSet::from(["PLANGRAPH_PLACED_HOST", "PLANGRAPH_PLACED_BASE"]);
+    assert_eq!(
+        placed_host_names(overflow.clone(), BTreeSet::new()).unwrap_err(),
+        "Rust native launch"
+    );
+    let native = BTreeSet::from(["PLANGRAPH_PLACED_HOST", "PLANGRAPH_REVIEW_BUNDLE_INPUT"]);
+    let names = placed_host_names(overflow, native).unwrap();
+    assert_eq!(names, BTreeSet::from(["PLANGRAPH_PLACED_HOST"]));
+}
+
 /// Both launch paths publish host identity that the Python test entry points must scrub.
 #[test]
 fn placed_host_identity_is_scrubbed_by_both_test_entry_points() {
@@ -17,26 +52,20 @@ fn placed_host_identity_is_scrubbed_by_both_test_entry_points() {
     let (_, envelope) = overflow.split_once("\n        env = dict(").unwrap();
     let (envelope, _) = envelope.split_once("\n        assignments = ").unwrap();
     let export = Regex::new(r#"\b(PLANGRAPH_[A-Z0-9_]+)(?:\s*=|['"]\]\s*=)"#).unwrap();
-    let mut names: BTreeSet<_> = export
+    let overflow: BTreeSet<_> = export
         .captures_iter(envelope)
         .map(|capture| capture.get(1).unwrap().as_str())
         .collect();
-    assert!(names.contains("PLANGRAPH_PLACED_HOST"));
-    // These fields carry proof for an individual Git transfer. The host fixture
-    // scrubs identity metadata, which can influence routing for any request.
-    for proof_input in ["PLANGRAPH_PLACED_BASE", "PLANGRAPH_REVIEW_BUNDLE_INPUT"] {
-        names.remove(proof_input);
-    }
-
     let native = include_str!("../src/native_writer_review.rs");
     let (_, launch) = native.split_once("let review_command = ").unwrap();
     let (launch, _) = launch.split_once("if self.review_override").unwrap();
     let export = Regex::new(r#"\.env\(\s*"(PLANGRAPH_[A-Z0-9_]+)""#).unwrap();
-    names.extend(
-        export
-            .captures_iter(launch)
-            .map(|capture| capture.get(1).unwrap().as_str()),
-    );
+    let native = export
+        .captures_iter(launch)
+        .map(|capture| capture.get(1).unwrap().as_str())
+        .collect();
+    let names = placed_host_names(overflow, native)
+        .unwrap_or_else(|source| panic!("{source} does not export PLANGRAPH_PLACED_HOST"));
 
     let conftest = include_str!("../../../tests/conftest.py");
     let (_, fixture) = conftest.split_once("def hermetic_spawner_host(").unwrap();
@@ -136,13 +165,24 @@ with tempfile.TemporaryDirectory() as directory:
 }
 
 fn run_entry_fixture(case: &str) {
+    let native = binary::spawnd();
+    let path = std::env::join_paths(
+        std::iter::once(
+            std::path::PathBuf::from(native)
+                .parent()
+                .unwrap()
+                .to_owned(),
+        )
+        .chain(std::env::split_paths("/usr/bin:/bin")),
+    )
+    .unwrap();
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
     let work = tempfile::tempdir().unwrap();
     let output = test_python::command()
         .env_clear()
         .current_dir(work.path())
         .env("HOME", work.path())
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", path)
         .env("PYTHONPATH", source)
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .args(["-c", ENTRY_FIXTURE, binary::spawnd(), case])
@@ -202,7 +242,7 @@ def transport(argv, **kwargs):
         return subprocess.CompletedProcess(argv, 0, '')
     if argv[0] != 'ssh':
         if Path(argv[0]).name == 'pg-spawnd':
-            assert case != 'automatic', argv
+            assert case != 'automatic' or argv[1:3] != ['host', 'check-spawn-host'], argv
         return real_run(argv, **kwargs)
     name, command = argv[-2:]
     if command == 'mktemp -d':

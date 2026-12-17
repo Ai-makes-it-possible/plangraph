@@ -153,6 +153,18 @@ mod tests {
     }
 
     #[test]
+    fn batch_fix_mcp_receipt_does_not_report_base_as_output() {
+        let state = Path::new("fixture-state");
+        for record in [
+            json!({"base_sha":"base"}),
+            json!({"run_worktree":{"base_sha":"base"}}),
+        ] {
+            let receipt: Value = serde_json::from_str(&mcp_run_text(record, state, false)).unwrap();
+            assert!(receipt.get("head_sha").is_none(), "{receipt}");
+        }
+    }
+
+    #[test]
     fn mcp_status_list_stays_within_receipt_line_limit() {
         let job_ids: Vec<_> = (0..24).map(|index| format!("job-{index}")).collect();
         let jobs: Vec<_> = job_ids

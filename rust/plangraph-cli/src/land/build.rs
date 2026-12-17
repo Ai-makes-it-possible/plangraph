@@ -187,8 +187,11 @@ pub(super) fn check_combined_parts(
             ));
         }
         for part in &manifest.parts {
+            let merge_head = part.merge_head();
             if !super::chain::full_sha(&part.head)
-                || !git::is_ancestor(repo, &part.head, &manifest.train_sha)?
+                || !super::chain::full_sha(merge_head)
+                || !git::is_ancestor(repo, merge_head, &manifest.train_sha)?
+                || git::is_ancestor(repo, merge_head, base)?
                 || git::is_ancestor(repo, &part.head, base)?
             {
                 return Err(format!(

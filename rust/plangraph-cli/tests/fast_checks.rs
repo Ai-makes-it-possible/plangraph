@@ -92,14 +92,15 @@ fn plan_line<'a>(plan: &'a str, label: &str) -> &'a str {
 #[test]
 fn fast_checks_matches_ci_for_three_fixture_diffs() {
     let root = repo_root();
+    let text_only_doc = "docs/fixture.md";
     for path in [
-        "README.md",
+        text_only_doc,
         "rust/worker/src/lib.rs",
         "rust/pg-spawnd/src/lib.rs",
     ] {
-        let expected = test_python::command()
+        let expected = Command::new(env!("CARGO_BIN_EXE_plangraph"))
             .current_dir(&root)
-            .args(["tools/ci_select.py", "select", "--files", path])
+            .args(["ci", "select", "--files", path])
             .output()
             .unwrap();
         assert!(expected.status.success());
@@ -121,7 +122,7 @@ fn fast_checks_matches_ci_for_three_fixture_diffs() {
         if path.contains("worker/") {
             assert!(actual.contains("rust/worker/Cargo.toml"));
         }
-        if path == "README.md" {
+        if path == text_only_doc {
             // A text-only change runs the language gate and no Cargo test or lint.
             assert_eq!(
                 actual
@@ -313,10 +314,11 @@ fn fast_checks_scrubs_affected_tests_and_refuses_a_passing_base_replay() {
         &["commit", "-qm", "claimed base failure", "-m", &note],
     );
     let output = fixture.run(&base);
-    assert!(output.status.success(), "{output:?}");
+    assert!(!output.status.success(), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("passed at base"));
     assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 
+    git(root, &["commit", "--amend", "-qm", "remove false claim"]);
     fs::write(root.join("outcome.txt"), "fail\n").unwrap();
     git(root, &["add", "outcome.txt"]);
     git(root, &["commit", "-qm", "base with failure"]);
@@ -386,6 +388,15 @@ fn fast_checks_builds_spawnd_before_affected_tests() {
         .find("cargo build --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd")
         .expect(&plan);
     assert!(build < plan.find("affected-tests:").expect(&plan), "{plan}");
+    let policy = plan
+        .find(
+            "cargo build --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph",
+        )
+        .expect(&plan);
+    assert!(
+        policy < plan.find("affected-tests:").expect(&plan),
+        "{plan}"
+    );
     assert!(plan.contains("--fleet-spawnd-prebuilt"), "{plan}");
 }
 

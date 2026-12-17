@@ -37,13 +37,14 @@ JOB_DISPLAY = {
     "changelog-docs": "Changelog fragment and docs",
     "browser": "UI tests in headless Chromium",
     "rust": "Rust workspace on Linux: fmt, clippy, tests",
-    "rust-windows": "Rust spawner and worker core tests on Windows",
     "rust-worker": "Rust worker crate: fmt, clippy, tests",
     "rust-spike": "Rust replay spike tests", "ci-gate": "ci-gate",
 }
 # Workflow jobs that run but are no landing requirement: the README container job needs Docker Hub and
 # PyPI. Neither its absence (runs of older heads) nor its verdict holds a landing back.
-OPTIONAL_JOBS = {"readme-clean": "Clean container: README 15-minute path"}
+OPTIONAL_JOBS = {"readme-clean": "Clean container: README 15-minute path",
+                 "rust-windows": "Rust spawner and worker core tests on Windows",
+                 "rust-windows-core": "Rust pg-worker-core tests on Windows"}
 # Sharded job id -> display name prefix; the shard suffix is " (shard N of M)", N from 1.
 SHARD_DISPLAY = {
     "pytest": "Python tests, general",

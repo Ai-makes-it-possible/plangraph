@@ -6,6 +6,8 @@ use std::process::Stdio;
 
 /// Prepare a create-only transaction, check for a symref while Git holds the lock, and commit.
 pub(super) fn create(repo: &Path, reference: &str, head: &str) -> Result<(), String> {
+    git::out(repo, &["check-ref-format", reference])
+        .map_err(|error| format!("cut: invalid branch reference: {error}"))?;
     let describe = |error: &dyn std::fmt::Display| format!("cut: publish {reference}: {error}");
     let mut child = git::command(repo, None)
         .args(["update-ref", "--no-deref", "--stdin"])

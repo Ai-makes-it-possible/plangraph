@@ -184,12 +184,15 @@ pub(super) fn spawn_card(items: &[Task], repo: &str, reviews: &str, policy: &Pol
         files.dedup();
         c["files"] = json!(files);
         c["item_keys"] = json!(items.iter().map(|t| &t.key).collect::<Vec<_>>());
+        if items.len() < super::batch_admission::MIN_ITEMS {
+            c["batch_reason"] = json!("no-related-ready-item");
+        }
     }
     c
 }
 /// The native-codex identity every commit of a feeder run carries (deploy/feeder/house-rules.md);
 /// the commit gate refuses a commit without a Writer trailer.
-const WRITER_TRAILER: &str = "Writer: codex/gpt-6.2-sol-medium (native-codex spawner run)";
+const WRITER_TRAILER: &str = "Writer: codex/gpt-6.2-sol-high (native-codex spawner run)";
 /// The shared batch writer input (`PLANGRAPH-BATCH-INPUT-V1`) that pg-spawnd renders into the
 /// `# Items` and `# Run values` sections, so a batch gets the batch-writer skill. The native
 /// worker enforces its own fast-check and review policy; the values here are the brief's text.

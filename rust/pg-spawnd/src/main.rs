@@ -35,6 +35,7 @@ mod land_go;
 mod land_go_shell;
 #[cfg(test)]
 mod land_go_tests;
+mod landing_journal_cli;
 mod lane_admit;
 mod late_review;
 mod launch;
@@ -63,11 +64,13 @@ mod native_writer_sandbox;
 mod native_writer_scope;
 mod native_writer_tool;
 mod native_writer_tools;
+mod openhands_profiles;
 mod overflow_placement;
 mod place;
 mod placement;
 mod placement_admission;
 mod plan_start;
+mod postgres_test_source;
 mod pre_review;
 mod prompt;
 mod prompt_git;
@@ -155,6 +158,12 @@ fn main() {
     }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("uv-guard")) {
         std::process::exit(pg_spawnd::uv_guard::run(
+            std::env::args_os().skip(2).collect(),
+        ));
+    }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("launch-landing-journal"))
+    {
+        std::process::exit(landing_journal_cli::run(
             std::env::args_os().skip(2).collect(),
         ));
     }

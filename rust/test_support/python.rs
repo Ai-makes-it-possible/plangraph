@@ -59,20 +59,25 @@ pub fn command() -> Command {
     command
 }
 
-/// Put the CLI built for this test run ahead of installed copies in the Python subprocess.
+/// Find a CLI in the active test archive or Cargo build directory.
 #[allow(dead_code)] // Only tests that invoke a Rust CLI from Python need this.
-pub fn use_cargo_binary(command: &mut Command, name: &str) -> bool {
+pub fn cargo_binary(name: &str) -> Option<std::path::PathBuf> {
     let test_exe = env::current_exe().expect("locate the test executable");
     let filename = format!("{name}{}", env::consts::EXE_SUFFIX);
     let staged = env::var_os(format!("NEXTEST_BIN_EXE_{name}")).map(std::path::PathBuf::from);
-    let binary = staged.filter(|path| path.is_file()).or_else(|| {
+    staged.filter(|path| path.is_file()).or_else(|| {
         test_exe
             .ancestors()
             .skip(1)
             .map(|directory| directory.join(&filename))
             .find(|path| path.is_file() && path != &test_exe)
-    });
-    let Some(binary) = binary else {
+    })
+}
+
+/// Put the CLI built for this test run ahead of installed copies in the Python subprocess.
+#[allow(dead_code)] // Only tests whose Python subprocess looks up a CLI on PATH need this.
+pub fn use_cargo_binary(command: &mut Command, name: &str) -> bool {
+    let Some(binary) = cargo_binary(name) else {
         return false;
     };
     if name == "plangraph" {

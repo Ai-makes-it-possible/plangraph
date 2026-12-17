@@ -284,10 +284,9 @@ _node_apply() {
     shift
     local -a go=()
     [[ " $* " == *" --dry-run "* ]] || go=(--go OS-0 --go-sha "$(git -C "$ROOT" rev-parse HEAD)" --go-offline)
-    PATH="$d/bin:$d/hstub:$PATH" AUTOOS_OMNIROUTE_URL="http://127.0.0.1:1" AUTOOS_KEYS_FILE="$d/keys.yml" \
-        AUTOOS_REGISTRY_FILE="$d/registry.json" \
-        OMNIROUTE_API_KEY="fake-manage-key-MUSEREG" \
-        bash "$ROOT/deploy/omniroute/apply.sh" "$@" ${go[@]+"${go[@]}"} 2>&1
+    PATH="$d/bin:$d/hstub:${PLANGRAPH_CI_BIN:+$(dirname -- "$PLANGRAPH_CI_BIN"):}$PATH" \
+        AUTOOS_OMNIROUTE_URL="http://127.0.0.1:1" AUTOOS_KEYS_FILE="$d/keys.yml" AUTOOS_REGISTRY_FILE="$d/registry.json" \
+        OMNIROUTE_API_KEY="fake-manage-key-MUSEREG" bash "$ROOT/deploy/omniroute/apply.sh" "$@" ${go[@]+"${go[@]}"} 2>&1
 }
 _node_post_count() {
     grep -c '^POST .*/api/provider-nodes' "$1/curl.log"

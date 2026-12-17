@@ -13,6 +13,8 @@ pub(crate) mod outputs;
 #[path = "native_writer_recovery.rs"]
 pub(crate) mod recovery;
 pub(crate) use effort::writer_effort;
+#[path = "native_writer_merge.rs"]
+mod merge;
 use pg_worker_core::cargo_build_target::{Placement, PIN_ENV};
 use pg_worker_core::run::lifecycle;
 use serde_json::{json, Value};
@@ -25,7 +27,7 @@ use std::{
 
 /// Lead native Codex writer model and its default effort.
 const WRITER_MODEL: &str = "gpt-6.2-sol";
-const WRITER_EFFORT: &str = "medium";
+const WRITER_EFFORT: &str = "high";
 /// A push target must be a branch ref.
 fn check_push_ref(card: &Value) -> Result<(), String> {
     match card["push_ref"].as_str() {
@@ -39,6 +41,7 @@ fn check_push_ref(card: &Value) -> Result<(), String> {
 /// them after the run is registered, so a dispatch checks them before it admits or registers.
 pub(crate) fn check_launch_card(card: &Value) -> Result<(), String> {
     check_push_ref(card)?;
+    merge::request(card)?;
     writer_effort(card)?;
     review_route::review_override(card)?;
     Ok(())
@@ -66,6 +69,7 @@ struct Host {
     reviews: PathBuf,
     record_path: PathBuf,
     base_ref: String,
+    merge_other: Option<String>,
     tool_path: String,
     /// Tests only: runs in place of `plangraph fast-checks --owned-worktree` (a build without
     /// `cfg(test)` has no way to replace the required command).
@@ -282,9 +286,9 @@ impl Host {
         // Exec-level flags apply to fresh and resumed turns, including saved sessions
         // whose sandbox permissions were built from an earlier invocation.
         command.arg("exec").arg("--cd").arg(&self.cwd);
-        command.arg("--add-dir").arg(&git_dirs[0]);
-        if git_dirs[1] != git_dirs[0] {
-            command.arg("--add-dir").arg(&git_dirs[1]);
+        command.arg("--add-dir").arg(&git_dirs[1]);
+        if git_dirs[0] != git_dirs[1] {
+            command.arg("--add-dir").arg(&git_dirs[0]);
         }
         if let Some(id) = session {
             command.args(["resume", id]);
@@ -538,8 +542,16 @@ impl Driver for Host {
             "origin",
             "+refs/heads/main:refs/remotes/origin/main",
         ])?;
-        // Preserve writer commits and dirty files: conflicts fail closed for the orchestrator.
-        self.git(&["merge", "--no-edit", "origin/main"])?;
+        // Preserve writer commits and bind a supervisor-created merge to the admitted items.
+        let mut message = String::from("Merge origin/main into the native writer worktree\n\n");
+        for key in self.gate_item_keys()? {
+            message.push_str(&format!("Plan-Item: {key}\n"));
+        }
+        message.push_str(&format!(
+            "Writer: codex/{WRITER_MODEL}-{} {}",
+            self.effort, self.run_id
+        ));
+        self.git(&["merge", "--no-edit", "-m", &message, "origin/main"])?;
         self.git(&["rev-parse", "origin/main"])
     }
     fn prepare_review(&mut self, head: &str) -> Result<Option<native_writer::ReviewBase>, String> {
@@ -937,6 +949,9 @@ use review::{review_run_text, review_verdict};
 #[cfg(test)]
 #[path = "native_writer_base_tests.rs"]
 mod base_tests;
+#[cfg(test)]
+#[path = "native_writer_review_range_tests.rs"]
+mod review_range_tests;
 #[cfg(test)]
 #[path = "native_writer_host_review_tests.rs"]
 mod review_tests;

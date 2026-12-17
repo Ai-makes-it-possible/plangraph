@@ -185,6 +185,28 @@ fn two_runs_get_two_targets_and_a_resume_reuses_its_own() {
 }
 
 #[test]
+fn sweep_reclaims_abandoned_seed_copies_and_keeps_the_held_one() {
+    let temp = tempfile::tempdir().unwrap();
+    let primary = temp.path().join("target");
+    let pool = cargo_pool::pool_root(&primary).unwrap();
+    let abandoned = pool.join(".seed-123.tmp");
+    let busy = pool.join(".seed-fixture.tmp");
+    warm(&abandoned);
+    warm(&busy);
+    let active = try_exclusive_lease(&busy).unwrap().unwrap();
+    let state = temp.path().join("state");
+    fs::create_dir(&state).unwrap();
+    let later = SystemTime::now() + Duration::from_secs(2 * 3600);
+    let mut report = Report::default();
+    sweep_at_for_tests(&primary, Some(&state), true, later, &mut report).unwrap();
+    assert!(!abandoned.exists(), "{report:?}");
+    assert!(busy.exists());
+    drop(active);
+    sweep_at_for_tests(&primary, Some(&state), true, later, &mut report).unwrap();
+    assert!(!busy.exists(), "{report:?}");
+}
+
+#[test]
 fn the_sweep_keeps_a_live_runs_target_and_removes_a_dead_ones() {
     let tmp = tempfile::tempdir().unwrap();
     let primary = tmp.path().join("target");

@@ -10,7 +10,10 @@ fn fast_checks_stop_before_tests_when_nextest_cannot_list_the_harness() {
     git(root, &["init", "-q"]);
     fs::create_dir_all(root.join("tools")).unwrap();
     fs::write(root.join("tools/ci_select.py"), "").unwrap();
-    fs::create_dir_all(root.join("rust/demo")).unwrap();
+    fs::create_dir_all(root.join("rust/demo/src")).unwrap();
+    fs::create_dir_all(root.join("rust/demo/tests")).unwrap();
+    fs::write(root.join("rust/demo/src/lib.rs"), "").unwrap();
+    fs::write(root.join("rust/demo/tests/custom.rs"), "fn main() {}\n").unwrap();
     fs::write(
         root.join("rust/Cargo.toml"),
         "[workspace]\nmembers = ['demo']\n",

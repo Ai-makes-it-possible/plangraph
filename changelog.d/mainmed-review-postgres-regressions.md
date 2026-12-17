@@ -1,0 +1,1 @@
+- Exercise Keeper integrity, anchoring, claim metadata, and brief statistics against PostgreSQL. Use `plangraph keeper brief-stats` to measure rendered briefs through the authenticated Keeper API.

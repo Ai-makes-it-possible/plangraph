@@ -15,6 +15,11 @@ rust/plangraph-cli/tests/fast_checks/paths.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/support/fast_check_paths.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/support/fast_check_remap.rs -> docs/TESTING.md
 rust/test_support/cargo_manifest.rs -> docs/TESTING.md
+rust/plangraph-cli/tests/omniroute_models_doc.rs -> deploy/omniroute/clients/models.md
+rust/plangraph-cli/tests/omniroute_leaf_permissions.rs -> deploy/omniroute/clients/opencode.jsonc
+rust/plangraph-cli/tests/omniroute_go_gate.rs -> deploy/omniroute/README.md
+rust/plangraph-cli/src/probe_ledger.rs -> skills/routing-registry/references/live-state.md
+rust/plangraph-cli/tests/probe_ledger.rs -> skills/routing-registry/references/live-state.md
 rust/plangraph-cli/src/fast_check_compile_baseline.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/fast_check_python.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/fast_check_lane_gate.rs -> CONTRIBUTING.md
@@ -79,6 +84,7 @@ rust/pg-spawnd/src/native_writer_cargo.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_effort.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_worktree.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_session_preflight.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/native_writer_review_range_tests.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/head_gate*.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/external_run_gate_tests.rs -> docs/operations/spawner-prompt-rules.md
 rust/pg-spawnd/src/native_writer_test_driver.rs -> docs/native-codex-writer.md
@@ -104,6 +110,7 @@ rust/plangraph-cli/src/ci_watch/open_heads.rs -> docs/host-tools.md
 rust/plangraph-cli/tests/oversight_ready.rs -> docs/host-tools.md
 rust/plangraph-cli/src/fast_check_queue.rs -> docs/host-tools.md
 src/plangraph/config/improve_protected_paths.json -> docs/routing.md
+rust/plangraph-cli/tests/improve_protected_paths.rs -> docs/routing.md
 rust/pg-spawnd/src/native_writer_prompt.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/tests/mcp_run_receipts.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/mcp_receipts.rs -> docs/SPAWNER.md
@@ -147,6 +154,10 @@ rust/plangraph-cli/src/throughput/weekly* -> docs/weekly-five-numbers.md
 rust/plangraph-cli/tests/weekly_numbers.rs -> docs/weekly-five-numbers.md
 rust/pg-spawnd/src/lab*.rs -> docs/site-config.md
 rust/pg-spawnd/src/native_writer_lab.rs -> docs/site-config.md
+rust/pg-spawnd/src/native_writer_merge.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/placement_validation_tests.rs -> docs/SPAWNER.md
+rust/pg-spawnd/tests/overflow_placed_base.rs -> docs/SPAWNER.md
+rust/worker-core/src/codex_start_window.rs -> docs/native-codex-writer.md
 rust/worker-core/src/lab_profile.rs -> docs/site-config.md
 rust/plangraph-cli/src/keeper_define.rs -> docs/KEEPER.md
 rust/plangraph-cli/src/keeper_commit_map.rs -> docs/KEEPER.md
@@ -154,7 +165,6 @@ rust/plangraph-cli/src/keeper_commit_map/storage.rs -> docs/KEEPER.md
 rust/plangraph-cli/tests/keeper_commit_map.rs -> docs/KEEPER.md
 rust/plangraph-cli/src/ci_watch/keeper/definition_preview.rs -> docs/KEEPER.md
 rust/plangraph-cli/tests/keeper_define_check.rs -> docs/KEEPER.md
-rust/plangraph-cli/tests/inbox_watermark.rs -> docs/TESTING.md
 rust/plangraph-cli/src/brief_tests.rs -> CONTRIBUTING.md
 rust/pg-spawnd/src/batch_writer_brief_tests.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/batch_writer_run.rs -> docs/writer-feeder.md, docs/operations/spawner-prompt-rules.md
@@ -211,6 +221,7 @@ skills/experiment-pages/** -> AGENTS.md
 rust/pg-spawnd/src/session/restart/stalled.rs -> docs/spawner-sessions.md
 rust/pg-spawnd/src/session/resume_contract.rs -> docs/spawner-sessions.md
 rust/pg-spawnd/src/session/process.rs -> docs/spawner-sessions.md
+rust/pg-spawnd/src/session/restart/lifecycle_recovery_tests.rs -> docs/spawner-sessions.md
 rust/plangraph-cli/src/land/failure_attribution.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/deploy_guard*.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/alpha*.rs -> docs/landing-train.md
@@ -322,6 +333,7 @@ rust/plangraph-cli/tests/review_cmd_paths.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/tests/review_support/mod.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/review_handoff.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/tests/review_handoff.rs -> docs/REVIEW-METHOD.md
+rust/plangraph-cli/src/review_fallback.rs -> docs/REVIEW-METHOD.md
 rust/pg-spawnd/src/native_review_verdict.rs -> docs/REVIEW-METHOD.md
 rust/pg-spawnd/src/native_writer_review_entry_point_tests.rs -> docs/REVIEW-METHOD.md
 rust/worker-core/src/cleanup_policy.rs -> docs/host-tools.md
@@ -467,3 +479,31 @@ rust/pg-spawnd/muse-leg.json -> docs/SPAWNER.md
 rust/pg-spawnd/src/muse*.rs -> docs/SPAWNER.md
 rust/worker-core/src/muse.rs -> docs/SPAWNER.md
 rust/plangraph-cli/src/review_dispatch.rs -> docs/SPAWNER.md
+rust/pg-hook/src/secret_read_case.rs -> docs/rust-hooks.md
+rust/plangraph-cli/src/review_gate*.rs -> docs/REVIEW-METHOD.md
+rust/plangraph-cli/src/ci_select/** -> docs/ci-gate.md
+rust/plangraph-cli/src/land/join_entry.rs -> docs/ci-gate.md
+rust/plangraph-cli/tests/ci_select_entry.rs -> docs/ci-gate.md
+rust/plangraph-cli/tests/ci_select_entry/** -> docs/ci-gate.md
+rust/plangraph-cli/tests/fast_checks/pytest_policy.rs -> docs/ci-gate.md
+rust/plangraph-cli/tests/preflight_failures.rs -> docs/ci-gate.md
+rust/plangraph-cli/src/keeper_policy.rs -> docs/keeper-operations.md
+rust/plangraph-cli/src/keeper_policy/local.rs -> docs/keeper-operations.md
+rust/plangraph-cli/tests/keeper_host_sync_evidence.rs -> docs/keeper-operations.md
+rust/plangraph-cli/tests/keeper_local_evidence.rs -> docs/keeper-operations.md
+rust/plangraph-cli/src/routing_policy.rs -> docs/routing.md
+rust/plangraph-cli/tests/routing_policy.rs -> docs/routing.md
+rust/plangraph-cli/tests/maintained_docs.rs -> docs/ci-gate.md
+rust/worker-core/tests/keeper_placement_report.rs -> docs/placement-rules.md
+rust/plangraph-cli/src/omniroute_go.rs -> deploy/omniroute/README.md
+rust/plangraph-cli/tests/ci_workflow_rules/toolchain.rs -> docs/ci-gate.md
+rust/plangraph-cli/tests/omniroute_litellm.rs -> deploy/omniroute/clients/models.md
+rust/plangraph-cli/tests/keeper_events/contract.rs -> docs/KEEPER.md
+rust/plangraph-cli/tests/keeper_storage_schema/locking.rs -> docs/keeper-postgres.md
+rust/pg-spawnd/tests/review_route_policy.rs -> docs/spawner-leg-state.md
+rust/pg-spawnd/tests/check_role_routing.rs -> docs/operations/spawner-check-role.md
+rust/pg-spawnd/tests/slowest_snapshot.rs -> docs/TESTING.md
+rust/plangraph-cli/tests/keeper_events/close_local.rs -> docs/KEEPER.md
+rust/plangraph-cli/tests/handoff_ready_fixture.rs -> docs/rust-hooks.md
+rust/plangraph-cli/tests/keeper_events/postgres_regressions.rs -> docs/keeper-postgres.md
+rust/plangraph-cli/src/keeper_events/brief_stats.rs -> docs/KEEPER.md

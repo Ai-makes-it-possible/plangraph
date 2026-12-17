@@ -125,13 +125,28 @@ impl Host {
     /// place is refused by name; an unreachable `origin` stays an error.
     pub(super) fn pin_base(&self, admission: &Admission, pin: &str) -> Result<(), String> {
         self.refresh_main(admission)?;
+        self.pin_ref_at(admission, &self.base_ref, pin)
+    }
+
+    /// Resolve the same exact branch or tag for either operand of an admitted merge.
+    pub(super) fn pin_ref_at(
+        &self,
+        admission: &Admission,
+        source: &str,
+        pin: &str,
+    ) -> Result<(), String> {
+        self.admission_git(
+            admission,
+            "validate source ref",
+            &["check-ref-format", source],
+        )?;
         let remote = self.admission_git(
             admission,
             "look up base on origin",
-            &["ls-remote", "origin", &self.base_ref],
+            &["ls-remote", "origin", source],
         )?;
-        if let Some(remote_sha) = exact_ref(&remote, &self.base_ref) {
-            if self.base_ref == DEFAULT_WRITER_BASE {
+        if let Some(remote_sha) = exact_ref(&remote, source) {
+            if source == DEFAULT_WRITER_BASE {
                 if let Ok(local_sha) = self.admission_git(
                     admission,
                     "resolve local alpha",
@@ -153,12 +168,12 @@ impl Host {
                         "fetch",
                         "--no-write-fetch-head",
                         "origin",
-                        &format!("+{}:{pin}", self.base_ref),
+                        &format!("+{}:{pin}", source),
                     ],
                 )
                 .map(drop);
         }
-        if self.base_ref == DEFAULT_WRITER_BASE {
+        if source == DEFAULT_WRITER_BASE {
             return Err("writer base: origin/alpha is unavailable".into());
         }
         let local = self.admission_git(
@@ -167,13 +182,13 @@ impl Host {
             &[
                 "for-each-ref",
                 "--format=%(objectname)%09%(refname)",
-                &self.base_ref,
+                source,
             ],
         )?;
-        let sha = exact_ref(&local, &self.base_ref).ok_or_else(|| {
+        let sha = exact_ref(&local, source).ok_or_else(|| {
             format!(
                 "base_ref {} exists neither on origin nor in the host repository",
-                self.base_ref
+                source
             )
         })?;
         let commit = self.admission_git(
@@ -251,7 +266,9 @@ impl Host {
                     "resolve pinned base",
                     &["rev-parse", &format!("{pin}^{{commit}}")],
                 )?;
-                self.admit_review_main(&admission, base.trim_end())?;
+                if self.merge_other.is_none() {
+                    self.admit_review_main(&admission, base.trim_end())?;
+                }
                 Ok(base)
             },
             || {
@@ -269,7 +286,12 @@ impl Host {
         if expected.is_some_and(|expected| expected != base) {
             return Err("native worktree base differs from the admitted batch base".into());
         }
-        self.create_checkout_with(&admission, base)?;
+        if let Some(other) = &self.merge_other {
+            self.prepare_merge_clone(&admission, base, other)?;
+            fs::create_dir_all(&self.reviews).map_err(|error| error.to_string())?;
+        } else {
+            self.create_checkout_with(&admission, base)?;
+        }
         Ok(base.to_owned())
     }
 

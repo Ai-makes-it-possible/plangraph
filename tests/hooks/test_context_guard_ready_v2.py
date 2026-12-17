@@ -17,7 +17,7 @@ SCRIPT = HOOKS / "context_guard.py"
 
 def make_ready_fixture(tmp):
     handoff = tmp / "handoff.md"
-    handoff.write_bytes(subprocess.check_output(["plangraph", "handoff-form", "template"], timeout=15).replace(b"\n", b"\r\n"))
+    handoff.write_bytes(subprocess.check_output(([os.environ['PLANGRAPH_CI_BIN']] if os.environ.get('PLANGRAPH_CI_BIN') else ['cargo', 'run', '--quiet', '--locked', '-p', 'plangraph-cli', '--bin', 'plangraph', '--']) + ['handoff-form', 'template'], cwd=Path(__file__).resolve().parents[2] / 'rust', timeout=120).replace(b'\n', b'\r\n'))
     card = handoff.with_suffix(".card.md")
     card.write_bytes(b"# worker card\n")
     checker = tmp / "handoff-check"

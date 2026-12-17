@@ -1,5 +1,5 @@
 //! Compare the native writer's pinned base and exact head against upstream main.
-use super::Host;
+use super::{output, Host};
 use crate::native_writer::ReviewBase;
 #[path = "native_writer_git_paths.rs"]
 mod git_paths;
@@ -29,7 +29,9 @@ pub(super) fn exact_ref(listing: &str, name: &str) -> Option<String> {
 }
 
 impl Host {
-    /// Git's own output with no trimming because a ref name may end in whitespace.
+    pub(super) fn repo_git(&self, args: &[&str]) -> Result<String, String> {
+        output(self.command("git").arg("-C").arg(&self.repo).args(args))
+    }
     pub(super) fn listing_in(command: &mut std::process::Command) -> Result<String, String> {
         Self::bytes_in(command).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
     }
@@ -45,7 +47,6 @@ impl Host {
         }
         Ok(result.stdout)
     }
-    /// Keep the review baseline isolated from concurrent fetches.
     pub(super) fn review_main_pin(&self) -> String {
         format!("refs/plangraph/native/{}/review-main", self.run_id)
     }
@@ -98,6 +99,7 @@ impl Host {
         ])?;
         let observed_main = self.git(&["rev-parse", "--verify", ORIGIN_MAIN])?;
         let base = self.git(&["rev-parse", "--verify", &self.base_pin()])?;
+        self.require_merge_resolution(head)?;
         let pin = self.review_main_pin();
         let package_fork = self.unique_merge_base(&base, &observed_main)?;
         let pinned_main = match self
@@ -148,7 +150,7 @@ impl Host {
         Ok(basis)
     }
 
-    fn git_output(&self, args: &[&str]) -> Result<std::process::Output, String> {
+    pub(super) fn git_output(&self, args: &[&str]) -> Result<std::process::Output, String> {
         self.command("git")
             .arg("-C")
             .arg(&self.cwd)

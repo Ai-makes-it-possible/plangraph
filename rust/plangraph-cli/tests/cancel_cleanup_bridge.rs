@@ -40,6 +40,7 @@ async def cancel(failure, job_status, mark):
     async def cancel_job(_):
         pass
     service = SimpleNamespace(
+        state=Path.cwd(),
         result=lambda *args, **kwargs: {'status': 'running', 'job_id': 'job',
             'role': 'review', 'review_checkout': 'fixture'},
         runner=SimpleNamespace(jobs={'job': job}, cancel=cancel_job), tasks={run_id: task},
@@ -51,7 +52,7 @@ async def cancel(failure, job_status, mark):
         if failure is not None:
             raise failure
         result = run(argv, **kwargs)
-        if result.returncode == 0:
+        if result.returncode == 0 and result.stdout.strip() == b'true':
             loop.call_soon_threadsafe(probe_finished.set)
         return result
     with patch.object(fleet_snapshot, '_projection_binary', return_value='pg-spawnd'), \

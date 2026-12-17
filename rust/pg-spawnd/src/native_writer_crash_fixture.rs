@@ -53,6 +53,7 @@ impl Driver for CrashOnSecond<'_> {
     fn gates(&mut self) -> Result<(), String> {
         self.inner.gates()
     }
+    /// Keep publication observable through the crash fixture.
     fn push(&mut self, head: &str) -> Result<Option<String>, String> {
         self.inner.push(head)
     }

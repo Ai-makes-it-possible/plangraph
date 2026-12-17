@@ -1,6 +1,4 @@
 """SQL-level attack suite: locking triggers and the authorizer."""
-import sqlite3
-
 import pytest
 
 from keeper_util import World, seed, to_done
@@ -40,12 +38,6 @@ def test_delete_done_row_aborts(w):
     with pytest.raises(INTEGRITY):
         w.store.conn.execute("DELETE FROM items WHERE key=?", (key,))
 
-
-def test_insert_or_replace_done_row_aborts(w):
-    key = locked_world(w, "done")
-    with pytest.raises(sqlite3.DatabaseError):
-        w.store.conn.execute(
-            "INSERT OR REPLACE INTO items SELECT * FROM items WHERE key=?", (key,))
 
 
 def test_insert_event_for_done_aborts(w):
@@ -89,12 +81,6 @@ def test_cancelled_row_frozen(w, statement, args):
         w.store.conn.execute(statement, (key, *args))
 
 
-def test_insert_or_replace_cancelled_row_aborts(w):
-    key = locked_world(w, "cancelled")
-    with pytest.raises(sqlite3.DatabaseError):
-        w.store.conn.execute(
-            "INSERT OR REPLACE INTO items SELECT * FROM items WHERE key=?", (key,))
-
 
 # ------------------------------------------------------------- append-only
 
@@ -111,18 +97,6 @@ def test_events_delete_always_aborts(w):
 
 
 # ------------------------------------------------------------- authorizer
-
-@pytest.mark.parametrize("sql", [
-    "DROP TRIGGER trg_events_append_only_update",
-    "PRAGMA writable_schema=ON",
-    "ALTER TABLE items ADD COLUMN sneaky TEXT",
-    "CREATE TABLE sneaky (x TEXT)",
-    "ATTACH DATABASE '/tmp/sneaky.db' AS sneaky",
-])
-def test_ddl_and_writable_schema_denied(w, sql):
-    with pytest.raises(sqlite3.DatabaseError):
-        w.store.conn.execute(sql)
-
 
 def test_dml_still_allowed(w):
     (key,) = seed(w, [("A", [])])

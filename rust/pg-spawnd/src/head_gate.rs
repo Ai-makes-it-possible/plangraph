@@ -7,6 +7,9 @@ use std::{
     process::Command,
 };
 
+#[path = "head_gate_policy.rs"]
+mod policy_binary;
+
 /// The inputs pinned by the writer's run record.
 pub struct Gate<'a> {
     pub cwd: &'a Path,
@@ -18,6 +21,45 @@ pub struct Gate<'a> {
 
 pub type Checks = (String, Vec<Check>);
 pub type Lease = Option<Box<dyn std::any::Any>>;
+
+#[cfg(test)]
+#[test]
+fn batch_fix_head_gate_refuses_removed_tracked_script() {
+    let directory = tempfile::tempdir().unwrap();
+    let cwd = directory.path();
+    let fixture_git = |args: &[&str]| {
+        assert!(pg_worker_core::git_test_support::command(cwd)
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
+    };
+    fixture_git(&["init", "-q"]);
+    std::fs::create_dir(cwd.join("tools")).unwrap();
+    let script = cwd.join("tools/check_file_size.py");
+    std::fs::write(&script, "").unwrap();
+    fixture_git(&["add", "."]);
+    fixture_git(&["commit", "-qm", "base"]);
+    let base = git(cwd, &["rev-parse", "HEAD"]).unwrap();
+    for delete in [false, true] {
+        std::fs::remove_file(&script).unwrap();
+        if delete {
+            fixture_git(&["commit", "-qam", "remove gate"]);
+        }
+        let head = git(cwd, &["rev-parse", "HEAD"]).unwrap();
+        let result = run(&Gate {
+            cwd,
+            base: &base,
+            head: &head,
+            keys: &[],
+            words: None,
+        });
+        assert!(result.unwrap_err().contains("check_file_size.py"));
+        if !delete {
+            std::fs::write(&script, "").unwrap();
+        }
+    }
+}
 
 /// Return the configured private vocabulary on hosts that have one.
 pub fn scrub_words() -> Option<PathBuf> {
@@ -84,6 +126,17 @@ pub fn run_for_push_with(
     command: impl Fn(&str) -> Command,
     prepare_policy: impl Fn(&mut Command) -> Result<Lease, String>,
 ) -> Result<Checks, String> {
+    run_with_commit_floor(gate, target, None, command, prepare_policy)
+}
+
+/// Keep the full package diff for file gates and use a verified ancestry floor for commit gates.
+pub fn run_with_commit_floor(
+    gate: &Gate<'_>,
+    target: Option<&str>,
+    commit_floor: Option<&str>,
+    command: impl Fn(&str) -> Command,
+    prepare_policy: impl Fn(&mut Command) -> Result<Lease, String>,
+) -> Result<Checks, String> {
     if gate.base.starts_with('-') {
         return Err("base must be a commit or ref".into());
     }
@@ -103,7 +156,7 @@ pub fn run_for_push_with(
         Some(target) => remote_head(gate.cwd, target, &command)?,
         None => None,
     };
-    let commit_base = commit_base.as_deref().unwrap_or(gate.base);
+    let commit_base = commit_base.as_deref().or(commit_floor).unwrap_or(gate.base);
     check_item_trailers(gate, commit_base)?;
     let range = |base, extra: &[&str]| -> Vec<String> {
         extra
@@ -142,9 +195,32 @@ pub fn run_for_push_with(
         gates.push(("preflight_private_scrub.py", args));
     }
     gates.push(("check_new_code_lang.py", vec![]));
+    let gate_paths: Vec<_> = gates
+        .iter()
+        .map(|(name, _)| format!("tools/{name}"))
+        .collect();
+    let tracked = |revision: &str| {
+        let mut args = vec!["ls-tree", "-r", "--name-only", revision, "--"];
+        args.extend(gate_paths.iter().map(String::as_str));
+        git(gate.cwd, &args)
+    };
+    let base_gates = tracked(gate.base)?;
+    let head_gates = tracked(gate.head)?;
     let mut log = String::new();
     let mut ran = Vec::new();
-    for (name, args) in gates {
+    for ((name, args), relative) in gates.into_iter().zip(gate_paths) {
+        let path = gate.cwd.join(&relative);
+        let at_head = head_gates.lines().any(|gate| gate == relative);
+        // Foreign repositories may supply none of these gates. Once a gate is
+        // tracked, its absence on the checked head or in a sparse checkout is a refusal.
+        if (at_head && !path.is_file())
+            || (!at_head && base_gates.lines().any(|gate| gate == relative))
+        {
+            return Err(format!("{relative}: required gate script is missing"));
+        }
+        if !path.is_file() {
+            continue;
+        }
         let policy = name == "check_new_code_lang.py";
         if policy
             && gate.cwd.join("rust/Cargo.toml").is_file()
@@ -167,10 +243,6 @@ pub fn run_for_push_with(
                 ));
             }
         }
-        let path = gate.cwd.join("tools").join(name);
-        if !path.is_file() {
-            continue;
-        }
         let mut child = command(if cfg!(windows) { "python" } else { "python3" });
         child.arg(path).args(args).current_dir(gate.cwd);
         let _lease = if policy {
@@ -182,6 +254,21 @@ pub fn run_for_push_with(
             None
         };
         let started = std::time::Instant::now();
+        let staged = if policy && gate.cwd.join(policy_binary::MANIFEST).is_file() {
+            let mut cargo = command("cargo");
+            for (key, value) in child.get_envs() {
+                match value {
+                    Some(value) => cargo.env(key, value),
+                    None => cargo.env_remove(key),
+                };
+            }
+            Some(policy_binary::build(&mut cargo, gate.cwd).map_err(|e| format!("{name}: {e}"))?)
+        } else {
+            None
+        };
+        if let Some(policy) = &staged {
+            child.env("PG_POLICY_BIN", policy.as_os_str());
+        }
         let output = child.output().map_err(|e| format!("{name}: {e}"))?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);

@@ -55,6 +55,7 @@ pub struct Context {
     home: PathBuf,
     xdg: PathBuf,
     cwd: PathBuf,
+    previous_cwd: Option<PathBuf>,
     pub(super) deny: Vec<PathBuf>,
     public: Vec<PathBuf>,
 }
@@ -74,6 +75,7 @@ impl Context {
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| home.join(".config")),
             cwd: cwd.to_path_buf(),
+            previous_cwd: None,
             deny,
             public,
         }
@@ -94,20 +96,38 @@ impl Context {
         text
     }
 
-    /// Follow a literal shell directory change when its destination exists.
+    /// Follow a successful literal directory change and retain its previous directory for `cd -`.
     pub(super) fn chdir(&mut self, args: &[String]) {
-        let mut args = args
-            .iter()
-            .skip_while(|arg| matches!(arg.as_str(), "-L" | "-P"));
+        let mut args = args.iter().peekable();
+        let mut physical = false;
+        while let Some(option) = args.next_if(|arg| {
+            arg.strip_prefix('-').is_some_and(|flags| {
+                !flags.is_empty() && flags.bytes().all(|flag| matches!(flag, b'L' | b'P'))
+            })
+        }) {
+            physical = option.ends_with('P');
+        }
         let word = match args.next().map(String::as_str) {
             Some("--") => args.next().map_or("~", String::as_str),
-            Some(word) if !word.starts_with('-') => word,
+            Some(word) if word == "-" || !word.starts_with('-') => word,
             None => "~",
             _ => return,
         };
-        let path = self.cwd.join(self.expand(word));
-        if args.next().is_none() && path.is_dir() {
-            self.cwd = normalize(&path);
+        let path = if word == "-" {
+            let Some(previous) = &self.previous_cwd else {
+                return;
+            };
+            previous.clone()
+        } else {
+            self.cwd.join(self.expand(word))
+        };
+        let destination = if physical {
+            std::fs::canonicalize(&path).ok()
+        } else {
+            Some(normalize(&path))
+        };
+        if let Some(destination) = destination.filter(|dir| args.next().is_none() && dir.is_dir()) {
+            self.previous_cwd = Some(std::mem::replace(&mut self.cwd, destination));
         }
     }
 
@@ -120,11 +140,21 @@ impl Context {
         {
             return false;
         }
+        let lexical = normalize(path);
         self.deny.iter().any(|denied| {
-            path.starts_with(denied)
+            lexical.starts_with(denied)
                 || resolved
                     .as_ref()
                     .is_some_and(|real| real.starts_with(denied))
+        })
+    }
+
+    /// A recursive search includes a credential directory even when its root is higher up.
+    pub(super) fn secret_in_search(&self, word: &str) -> Option<PathBuf> {
+        self.secret_in(word).or_else(|| {
+            let root = self.cwd.join(self.expand(word));
+            let root = std::fs::canonicalize(root).ok()?;
+            self.deny.iter().find(|dir| dir.starts_with(&root)).cloned()
         })
     }
 
@@ -134,12 +164,33 @@ impl Context {
             .split_once('=')
             .filter(|_| word.starts_with('-'))
             .map_or(word, |(_, v)| v);
-        let text = self.expand(word);
-        if text.is_empty() || text.starts_with('-') {
+        if word.is_empty() || word.starts_with('-') {
             return None;
         }
-        let path = normalize(&self.cwd.join(&text));
-        if has_glob(&text) {
+        let mut pending = vec![word.to_owned()];
+        for _ in 0..MAX_WALK {
+            let pattern = pending.pop()?;
+            if let Some((before, alternatives, after)) = brace_alternatives(&pattern) {
+                if pending.len() + alternatives.len() > MAX_WALK {
+                    return Some(self.cwd.join(&pattern));
+                }
+                pending.extend(
+                    alternatives
+                        .into_iter()
+                        .map(|part| format!("{before}{part}{after}")),
+                );
+            } else if let Some(path) = self.secret_pattern(&self.expand(&pattern)) {
+                return Some(path);
+            }
+        }
+        // Excessive expansion cannot be checked within the guard's budget.
+        pending.last().map(|pattern| self.cwd.join(pattern))
+    }
+
+    /// Check a single pathname or glob after expanding shell alternatives.
+    fn secret_pattern(&self, pattern: &str) -> Option<PathBuf> {
+        let path = self.cwd.join(pattern);
+        if has_glob(pattern) {
             let hits = expand_glob(&path);
             if let Some(hit) = hits.iter().find(|hit| self.denied(hit)) {
                 return Some(hit.clone());
@@ -153,6 +204,95 @@ impl Context {
         }
         self.denied(&path).then_some(path)
     }
+}
+
+/// Split the first expandable brace group, preserving its surrounding and nested content.
+fn brace_alternatives(pattern: &str) -> Option<(&str, Vec<String>, &str)> {
+    let mut groups = Vec::new();
+    for (at, ch) in pattern.char_indices() {
+        match ch {
+            '{' => groups.push((at, Vec::new())),
+            ',' => {
+                if let Some((_, separators)) = groups.last_mut() {
+                    separators.push(at);
+                }
+            }
+            '}' => {
+                let Some((start, mut separators)) = groups.pop() else {
+                    continue;
+                };
+                let parts = if separators.is_empty() {
+                    let Some(range) = brace_range(&pattern[start + 1..at]) else {
+                        continue;
+                    };
+                    range
+                } else {
+                    separators.push(at);
+                    let mut part_start = start + 1;
+                    separators
+                        .into_iter()
+                        .map(|end| {
+                            let part = pattern[part_start..end].to_owned();
+                            part_start = end + 1;
+                            part
+                        })
+                        .collect()
+                };
+                return Some((&pattern[..start], parts, &pattern[at + 1..]));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Expand a shell's integer or ASCII-letter range with optional stride and numeric padding.
+fn brace_range(group: &str) -> Option<Vec<String>> {
+    let mut parts = group.split("..");
+    let first = parts.next()?;
+    let last = parts.next()?;
+    let step = match parts.next() {
+        Some(step) => i128::from(step.parse::<i64>().ok()?).abs().max(1),
+        None => 1,
+    };
+    if parts.next().is_some() {
+        return None;
+    }
+    let letter = |end: &str| {
+        (end.len() == 1 && end.as_bytes()[0].is_ascii_alphabetic())
+            .then(|| i128::from(end.as_bytes()[0]))
+    };
+    let letters = letter(first).zip(letter(last));
+    let (start, end) = match letters {
+        Some(bounds) => bounds,
+        None => (
+            first.parse::<i64>().ok()?.into(),
+            last.parse::<i64>().ok()?.into(),
+        ),
+    };
+    let padded = [first, last].into_iter().any(|end| {
+        let digits = end.trim_start_matches(['-', '+']);
+        digits.len() > 1 && digits.starts_with('0')
+    });
+    let width = if padded {
+        first.len().max(last.len())
+    } else {
+        0
+    };
+    let count = (((end - start).abs() / step) + 1).min((MAX_WALK + 1) as i128);
+    let step = if start <= end { step } else { -step };
+    Some(
+        (0..count)
+            .map(|offset| {
+                let value = start + offset * step;
+                if letters.is_some() {
+                    char::from(value as u8).to_string()
+                } else {
+                    format!("{value:0width$}")
+                }
+            })
+            .collect(),
+    )
 }
 
 fn has_glob(text: &str) -> bool {
@@ -172,6 +312,35 @@ fn normalize(path: &Path) -> PathBuf {
         }
     }
     out
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chdir_uses_the_last_directory_mode_in_option_clusters() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let physical = root.join("physical");
+        std::fs::create_dir_all(physical.join("child")).unwrap();
+        std::os::unix::fs::symlink(physical.join("child"), root.join("alias")).unwrap();
+        for (options, expected) in [
+            (&["-LP"][..], &physical),
+            (&["-PL"][..], &root),
+            (&["-PL", "-P"][..], &physical),
+        ] {
+            let mut context = Context::new(&root, None, &root);
+            let args = options
+                .iter()
+                .copied()
+                .chain(["alias/.."])
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            context.chdir(&args);
+            assert_eq!(&context.cwd, expected, "{options:?}");
+        }
+    }
 }
 
 /// Expand a glob against the file system, one component at a time, within a visit budget.

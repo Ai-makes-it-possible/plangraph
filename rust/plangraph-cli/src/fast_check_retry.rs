@@ -29,6 +29,14 @@ pub(super) fn previous_steps(root: &Path) -> Result<Vec<(Option<String>, Step)>>
     };
     let selectors: BTreeSet<String> = serde_json::from_str(&payload.to_string_lossy())
         .map_err(|error| format!("invalid previous fast-check failures: {error}"))?;
+    previous_steps_for(root, selectors)
+}
+
+/// Resolve previous selectors against the package manifests present in this checkout.
+fn previous_steps_for(
+    root: &Path,
+    selectors: BTreeSet<String>,
+) -> Result<Vec<(Option<String>, Step)>> {
     let packages = if selectors
         .iter()
         .any(|row| previous_rust_case(row).is_some())
@@ -51,10 +59,7 @@ pub(super) fn previous_steps(root: &Path) -> Result<Vec<(Option<String>, Step)>>
             }
         } else if let Some(case) = previous_rust_case(&selector) {
             let Some(package) = packages.iter().find(|package| package.name == case.package) else {
-                return Err(format!(
-                    "previous fast check: missing package {}",
-                    case.package
-                ));
+                continue;
             };
             let mut args = [
                 "cargo",
@@ -274,6 +279,24 @@ pub(super) fn replay(
 mod tests {
     use super::*;
     use pg_worker_core::executable_test_support::write_script;
+
+    /// A removed package leaves other previous failures eligible for exact replay.
+    #[test]
+    fn review_regression_stale_package_keeps_other_previous_steps() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let remaining = "pytest tests/test_fixture.py::test_previous";
+        let steps = previous_steps_for(
+            &root,
+            [
+                "rust removed-archive/lib tests::red".into(),
+                remaining.into(),
+            ]
+            .into(),
+        )
+        .unwrap();
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].0.as_deref(), Some(remaining));
+    }
 
     /// Cargo failure rows preserve the exact target and test, including for binaries.
     #[test]

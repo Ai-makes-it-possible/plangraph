@@ -15,6 +15,7 @@ pub(crate) fn cargo_target(path: &Path) -> bool {
             .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
 }
 
+#[cfg(target_os = "linux")]
 pub(crate) fn is_preflight_target(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())

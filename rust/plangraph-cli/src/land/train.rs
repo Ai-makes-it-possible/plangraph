@@ -243,10 +243,10 @@ pub fn stack_order(parts: &[PartIn]) -> Vec<PartIn> {
             if done.contains(&p.pr) {
                 continue;
             }
-            let ready = p.own_base.is_some()
-                || p.parent
-                    .as_ref()
-                    .is_none_or(|q| !prs.contains(&q.pr) || done.contains(&q.pr));
+            let ready = p
+                .parent
+                .as_ref()
+                .is_none_or(|q| !prs.contains(&q.pr) || done.contains(&q.pr));
             if ready {
                 done.insert(p.pr);
                 out.push(p.clone());

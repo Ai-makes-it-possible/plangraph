@@ -53,6 +53,7 @@ fn local_base_fixture(dir: &Path) -> Host {
         reviews: dir.join("reviews"),
         record_path: dir.join("record.json"),
         base_ref: "refs/heads/lane/local".into(),
+        merge_other: None,
         tool_path: std::env::var("PATH").unwrap(),
         effort: WRITER_EFFORT.into(),
         state: dir.to_path_buf(),
@@ -110,16 +111,22 @@ fn host_reaps_a_writer_when_disk_crosses_the_stop_floor() {
     .into_string()
     .unwrap();
 
-    let refusal = session::execute_with_disk_guard(&host, None, "brief", || {
-        if !host.cwd.join("writer.pid").is_file() {
-            return Ok(());
-        }
-        DiskSample {
-            path: host.cwd.clone(),
-            bytes: 0,
-        }
-        .require(2)
-    })
+    let refusal = session::execute_with_disk_guard(
+        &host,
+        None,
+        "brief",
+        || {
+            if !host.cwd.join("writer.pid").is_file() {
+                return Ok(());
+            }
+            DiskSample {
+                path: host.cwd.clone(),
+                bytes: 0,
+            }
+            .require(2)
+        },
+        |_, _, _| Ok(()),
+    )
     .unwrap_err();
     assert_eq!(
         refusal,
@@ -179,6 +186,63 @@ fn base_ref_that_exists_only_in_the_host_repo_starts_and_pushes_its_result() {
 #[cfg(target_os = "linux")]
 #[path = "native_writer_base_push_tests.rs"]
 mod push_tests;
+
+#[test]
+fn batch_fix_merge_card_starts_conflicting_merge_from_an_older_base() {
+    const FIXTURE: &str = "PG_MERGE_CARD_FIXTURE";
+    let Some(root) = std::env::var_os(FIXTURE) else {
+        let root = tempfile::tempdir().unwrap();
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        pg_worker_core::git_test_support::configure(&mut command, root.path());
+        let output = command
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env(FIXTURE, root.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    };
+
+    let mut host = local_base_fixture(Path::new(&root));
+    let path = host.repo.join("conflict.txt");
+    fs::write(&path, "writer side\n").unwrap();
+    git_in(&host.repo, &["add", "conflict.txt"]);
+    git_in(&host.repo, &["commit", "-qm", "writer side"]);
+    let base = git_in(&host.repo, &["rev-parse", "HEAD"]);
+    git_in(&host.repo, &["checkout", "--detach", "origin/main"]);
+    fs::write(&path, "upstream side\n").unwrap();
+    git_in(&host.repo, &["add", "conflict.txt"]);
+    git_in(&host.repo, &["commit", "-qm", "upstream side"]);
+    git_in(&host.repo, &["push", "origin", "HEAD:refs/heads/main"]);
+    let other = git_in(&host.repo, &["rev-parse", "HEAD"]);
+    host.configure(&json!({"prompt":"Resolve this merge", "card":{"merge":{
+        "base":"refs/heads/lane/local","other":"refs/heads/main"
+    }}}))
+    .unwrap();
+    assert_eq!(host.prepare().unwrap(), base);
+    assert_eq!(git_in(&host.cwd, &["rev-parse", "HEAD"]), base);
+    assert_eq!(git_in(&host.cwd, &["rev-parse", "MERGE_HEAD"]), other);
+    assert_eq!(
+        git_in(&host.cwd, &["diff", "--name-only", "--diff-filter=U"]),
+        "conflict.txt"
+    );
+    fs::write(host.cwd.join("conflict.txt"), "resolution\n").unwrap();
+    git_in(&host.cwd, &["add", "conflict.txt"]);
+    git_in(&host.cwd, &["commit", "-qm", "resolve merge"]);
+    assert_eq!(git_in(&host.cwd, &["rev-parse", "HEAD^2"]), other);
+    let head = git_in(&host.cwd, &["rev-parse", "HEAD"]);
+    host.require_merge_resolution(&head).unwrap();
+    assert_eq!(git_in(&host.repo, &["cat-file", "-t", &head]), "commit");
+}
 
 #[test]
 fn base_ref_on_neither_remote_nor_host_repo_is_refused_by_name_before_a_worktree() {

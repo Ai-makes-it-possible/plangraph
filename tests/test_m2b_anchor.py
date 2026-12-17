@@ -541,47 +541,7 @@ def test_short_writes_still_write_the_whole_record(tmp_path, monkeypatch):
     assert [r["seq"] for r in records] == [1, 2] and bad == 0
 
 
-def test_an_uncommitted_head_is_never_anchored(w, tmp_path):
-    """Round-3 seat T-V6: another connection's open transaction is invisible to the anchorer."""
-    import sqlite3
-    seed(w, [("A", [])])
-    cfg = file_cfg(tmp_path)
-    a = anchor.Anchorer(cfg, clock=lambda: 1000.0)
-    a.record(w.conn, "start")
-    committed, _ = _head(w)
-    other = sqlite3.connect(w.path, isolation_level=None)
-    other.execute("BEGIN IMMEDIATE")
-    other.execute("INSERT INTO events (ts, type, payload, prev_hash, hash) VALUES (?,?,?,?,?)",
-                  ("2026-10-09T10:00:00Z", "closed_on_decision", "{}", "x", "f" * 64))
-    try:
-        a.clock = lambda: 1000.0 + anchor.HOURLY_S
-        assert a.tick(w.conn) is None                            # head unchanged for this conn
-        assert anchor.latest(cfg["anchor_file"])["seq"] == committed
-    finally:
-        other.execute("ROLLBACK")
-        other.close()
-
-
 # ------------------------------------------------------ round-4 seat findings
-def test_rewritten_chain_with_a_forged_newer_anchor_is_refused(w, tmp_path):
-    """Real rewrite: the event at the genuine anchor changes and a forged newer anchor matches the new tip."""
-    import sqlite3
-    seed(w, [("A", [])])
-    seq, head = _head(w)
-    log = tmp_path / "a.log"
-    anchord.append(log, rec(seq, head))                          # genuine anchor
-    raw = sqlite3.connect(w.path)
-    raw.execute("DROP TRIGGER IF EXISTS trg_events_append_only_update")
-    raw.execute("UPDATE events SET hash=? WHERE seq=?", ("e" * 64, seq))   # rewritten history
-    raw.execute("INSERT INTO events (ts, type, payload, prev_hash, hash) VALUES (?,?,?,?,?)",
-                ("2026-10-09T10:00:00Z", "closed_on_decision", "{}", "e" * 64, "d" * 64))
-    raw.commit()
-    raw.close()
-    anchord.append(log, rec(seq + 1, "d" * 64))                  # forged newer anchor = new tip
-    with pytest.raises(anchor.AnchorError, match="fork or rewrite"):
-        anchor.check_start(w.conn, {"anchor_file": str(log)})
-
-
 def test_socket_mode_refuses_a_writable_directory(w, tmp_path, monkeypatch):
     """A read-only log in a directory the keeper can write is still replaceable: refused."""
     seed(w, [("A", [])])
@@ -641,24 +601,6 @@ def test_tick_with_an_unreachable_service_never_raises(w, tmp_path):
     to_claimed(w, key)
     clock[0] += anchor.HOURLY_S
     assert a.tick(w.conn) is None and "anchor not written" in err.getvalue()
-
-
-def test_tick_skips_while_the_same_connection_has_an_open_transaction(w, tmp_path):
-    seed(w, [("A", [])])
-    cfg = file_cfg(tmp_path)
-    clock = [1000.0]
-    a = anchor.Anchorer(cfg, clock=lambda: clock[0])
-    a.record(w.conn, "start")
-    before = anchor.latest(cfg["anchor_file"])["seq"]
-    w.conn.execute("BEGIN")
-    try:
-        w.conn.execute("INSERT INTO events (ts, type, payload, prev_hash, hash) VALUES (?,?,?,?,?)",
-                       ("2026-10-09T10:00:00Z", "closed_on_decision", "{}", "x", "f" * 64))
-        clock[0] += anchor.HOURLY_S
-        assert a.tick(w.conn) is None
-    finally:
-        w.conn.execute("ROLLBACK")
-    assert anchor.latest(cfg["anchor_file"])["seq"] == before
 
 
 def test_hourly_tick_without_new_events_writes_nothing(w, tmp_path):

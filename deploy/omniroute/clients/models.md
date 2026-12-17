@@ -28,16 +28,9 @@ internal-use-only clause — paid/user keys are the clean legs.
 
 ## Tier mapping (config lives in `deploy/omniroute/combos.json`)
 
-Free models are rarely autonomous-grade, so tiers map to **roles**, not just
-models — one smart driver + one fast looper + provider-of-last-resort. The
-combos are priority chains: try in order, hop on 429/error, in operator order
-trial → free → credits → paid, with the paid tail billing only sanctioned
-sources (deepseek direct, `meta_api` contributor) after the metered credit
-grant (Vertex free tier). MUSEAPI
-2026-09-27 changed Meta: its contributor model now bills through the gateway
-as the `meta_api` provider (`meta-api/muse-spark-1.3-contributor`) and heads t1;
-the direct opencode `meta` provider is still how the plain `muse-spark` model
-answers. `meta_api` trains on prompts, so it is never a `*-clean` leg.
+The generated tier table lists declared legs in fallback order. The gateway
+tries eligible legs in order and advances on 429, 5xx, or quota exhaustion.
+A route with zero eligible legs is omitted from the apply plan.
 
 <!-- AUTOOS-MANAGED-START models-doc -->
 _Generated from `catalog/ai-registry.json` — do not edit by hand. Run `python3 tools/registry.py render models-doc --check` after a registry change; if it fails, run `python3 tools/registry.py render models-doc` and replace the text between the two `AUTOOS-MANAGED-START/END models-doc` markers below with its output._
@@ -114,103 +107,8 @@ On `l1-orchestrator` the clamp is honest since TORDER: the route keeps only
 
 ### Notes per route
 
-The dated, probe-verified prose the old hand-written "Chain" column used to carry —
-spec 3.1 has no registry field for an ack time or a probe date — lives here now,
-deduplicated to one mention per fact and corrected against the current registry
-where something has since changed (an unavailable leg is not repeated here; the
-generated table above already shows it):
-
-- **`l1-orchestrator`**: plain `muse-spark-1.3` is blocked by operator policy
-  2026-09-21 — no combo may reference it. The `#high` effort variant (ack-proven
-  2026-09-20) is **gone as of D657-CHAIN 2026-10-08**: rule (b) forces a free head and
-  the only free leg that keeps the 1M band and passes the cache gate is
-  `deepseek/deepseek-v4-flash-0731free:free`, whose `effort_ladder` is empty — so no
-  rung is declared, `omniroute/l1-orchestrator` is called bare, and `#high` now answers
-  `Variant unavailable`. The rung is dropped rather than inherited from DSAMEND's vendor
-  enum, which was measured against `api.deepseek.com` and not this mirror. The leg keeps
-  its `low`/`medium`/`high` ladder on `l1-orchestrator-clean`, which still heads
-  `vertex/gemini-3.8-flash`. No `gemini-3.1-pro` leg: it reasons worse than
-  `gemini-3.8-flash` while costing a 1M slot.
-- **`l1-orchestrator-clean`**: contributor legs train by contract, so "clean" here
-  means paid-only, not trains-nothing — the plain paid spark leg was removed with
-  the contributor-only block (2026-09-21).
-- **`l1-orchestrator-free-only`**: a single-leg route (`gemini/gemini-3.8-flash`,
-  1M) — zero spend, and it never degrades to paid by design; step up to
-  `l1-orchestrator` instead when the free pool is exhausted. An effort/context
-  mismatch against any other leg is answered with a 400, not a degradation.
-- **`l2-worker`**: headed by the free `gemini/gemini-3.8-flash` pool, then the
-  probe-passed free grants (groq, OpenRouter `:free`, free-ai stopgap,
-  scaleway); `deepseek/deepseek-flash` is the paid fallback leg.
-  OVHLEGS 2026-09-30 / OVHCODER-DROP 2026-10-08 (history): three OVH credit-tier
-  legs were once inserted between the free legs and the paid legs (operator
-  order: trial → free → credits → paid) — `ovh/gpt-oss-120b` (agentic),
-  `ovh/Qwen3-Coder-30B-A3B-Instruct` (cheap code) and `ovh/Qwen3.8-27B` (fast),
-  all probed ACK+TOOL+RT at max_tokens=512 through the gateway; the
-  `Qwen3-Coder-30B-A3B-Instruct` leg was dropped first when OVH withdrew the id
-  upstream (HTTP 404 'does not exist'). All removed 2026-10-18 (D-1816(12)): OVH
-  credits ran empty and the `ovhcloud` provider is out of the registry, so no
-  `ovh/*` leg rides this route.
-  ORQWEN-DEAD 2026-10-06: the `openrouter/qwen/qwen3.8-27b:free` slug was
-  withdrawn upstream (live 404) and dropped from every band.
-- **`l2-worker-free-only`**: the same free band as `l2-worker` with no
-  credit or paid tail — zero spend by construction.
-- **`l2-orchestrator`**: for small-scope orchestration only; `l1-orchestrator`
-  stays the long-horizon owner. Current legs (operator 2026-10-05):
-  `antigravity/claude-sonnet-5-5-medium` → `vertex/gemini-3.8-flash` →
-  `deepseek/deepseek-flash`, declared 1M; the privacy-sensitive set is narrowed
-  to the `-clean` worker routes.
-- **`l3-driver-clean`**: no qwen free legs by design — paid review duty only, not
-  a downgrade path.
-- **`l3-driver`**: `deepseek/deepseek-flash` is the paid fallback.
-  OVHLEGS 2026-09-30 / OVHCODER-DROP 2026-10-08 (history): the same three OVH
-  credit-tier legs as `l2-worker` (`ovh/gpt-oss-120b`,
-  `ovh/Qwen3-Coder-30B-A3B-Instruct`, `ovh/Qwen3.8-27B`) were once inserted after
-  the free legs and before the paid legs; `Qwen3-Coder-30B-A3B-Instruct` was
-  dropped first (OVH withdrew the id upstream, HTTP 404). Since L1-CLEAN
-  (2026-10-05) the `-clean` twins also carried them. All removed 2026-10-18
-  (D-1816(12)): OVH credits ran empty and the `ovhcloud` provider is out of the
-  registry, so no `ovh/*` leg rides this route or its `-clean` twin.
-- **`l3-driver-free-only`**: the only true-free qwen legs; `mistral-code-latest`
-  is keyed (paid) and deliberately stays out.
-- **`gemini-3.8-flash`**: probe-falsified 2026-09-22 — the bare
-  `openrouter/gemini-3.8-flash` spelling 400s ("not available in the active live
-  catalog"), so only the google-scoped twin (`openrouter/google/gemini-3.8-flash`)
-  ever shipped; as of 2026-09-25 that twin is also unavailable (OpenRouter credits
-  exhausted). VTXLEG 2026-09-30: `vertex/gemini-3.8-flash` added as the second
-  leg — a Vertex AI free-tier leg (separate quota pool from the `gemini/` AI
-  Studio free head) at 1048576 context, so the combo now declares 1M (was 128k,
-  a stale registry clamp; the gateway already had this leg live before this
-  combos.json update). No 3.7 legs in this pinned route or the native gemini
-  head — version mixing is a defect here.
-- **`deepseek-v4.1-flash`**: BACK ON since 2026-09-28T07:4xZ (DSBACK: the
-  operator topped the balance up and the router's `GET /user/balance` measured
-  `is_available=true` at 19.99 USD, so `providers.deepseek` is
-  `available: true` and the managed combo is regenerated, not hand-restored).
-  Before that it FAILS CLOSED 2026-09-27T16:4xZ (`providers.deepseek` 402
-  Insufficient Balance, `available: false`) and the combo was omitted until the
-  top-up. (`t1`/spark failed closed the same way on 2026-09-27 and came back the
-  same day: MUSEAPI gave `meta_api` a paid contributor leg, which is a servable
-  head again. DeepSeek has no such second leg — the `opencode-zen` leg keeps its
-  own 402/429 gate and openrouter stays off at the provider level — so this
-  route's servability is the direct leg alone.)
-  History:
-  the direct `deepseek/deepseek-flash` head was the operator-restored lead
-  (L0 2026-09-27T12:55:16Z; measured 200 through the gateway
-  2026-09-27T14:5xZ), withdrawing the 2026-09-22 "400 / unknown to the live
-  catalog" note. Exact model only (no `v4-flash` suffix leg — different
-  snapshot). The `opencode-zen` leg 402s until the Zen balance is topped up,
-  and the OpenRouter leg is gone entirely (DSMAX 2026-09-27: no OpenRouter
-  credit). The route carries the native
-  `#low`/`#high`/`#max` effort aliases again (the served head leg's
-  `deepseek-flash` ladder, `none` stripped); since DSBACK the spawner stamps
-  the rung the resolver scored on the opencode model id itself, so the aliases
-  are no longer only a caller-side choice.
-- **`opus-5-5`** (replaces the retired `opus-4-6`): pinned on purpose —
-  `l1-orchestrator` never carries Opus, it is the meta_api contributor head with
-  a free gemini fallback; Opus is addressable directly rather than smuggled into
-  the orchestrator chain. Single leg `antigravity/claude-opus-5-5-medium`
-  (CLAUDE55 2026-10-05: the agy CLI model list carries only the 5-5 generation),
-  declared 1M.
+The generated table above carries current route declarations, including gated
+legs. For runtime availability, use the read-only probes in [Verify it](#verify-it-probe-every-combo).
 
 ### Per-model fallback chains (single-model routes, cheapest-first)
 
@@ -243,13 +141,11 @@ degrades along its own chain, cheapest leg first, exactly:
   exhausted balances automatically, so deliberate burn chains are redundant.
   Delete the live combos after applying.
 
-**LiteLLM-skip rule:** everything except `l2-worker`/`l3-driver` skips the
-`:4000` proxy mirror and the global-litellm tiers entirely — pinned
-single-model routes need no static fallback, and the proxy adds nothing for
-gemini-free heads, zen-free legs, or the cheaperinference reseller pool.
-`tools/sync-router-tiers.py` ignores them by design (it mirrors
-`l2-worker`/`l3-driver` only), so `--check` stays green without any
-exclusion list.
+**LiteLLM coverage:** Managed proxy groups require at least one transportable registry leg.
+The OpenCode fallback picker uses the registered LiteLLM surfaces. Its paid
+entries select hand-curated direct deployments explicitly.
+The deployments sharing `l1-orchestrator-paid` use the configured
+`simple-shuffle` strategy.
 
 Every other model in a tier already has its paid twin further down the same
 combo (see the mermaid below), so a single-model route for it is the tier
@@ -371,6 +267,12 @@ Under D-284, `gemini-3.8-flash` and `openrouter/google/` spawn pins were held ba
   `tools/sync-openhands-profiles.py` resolve keys per `gateway`, and the
   suites assert the direct profile gets the right key.
 
+The sync tool uses `pg-spawnd` to publish key-bearing profiles atomically.
+On Unix, the profile directory is private and profile files have mode
+`0600`, including when a repeat sync repairs an existing file.
+For LiteLLM, the sync tool looks for `configuration/litellm/.env` first
+and falls back to `deploy/omniroute/clients/litellm/.env`.
+
 ## Role labels (display names — the `t*-*` ids are the contract)
 
 The ids are a contract: saved selections, `--only` flags, `opencode.jsonc`
@@ -381,12 +283,8 @@ What was missing was a self-explanatory name per tier. The role
 label is display only and appears identically in `combos.json` (`$comment`),
 `opencode.jsonc` model names, and the web UI router-tiers card:
 
-| Tier id | Role label | Capability requirement |
-|---|---|---|
-| `l1-orchestrator` | cheap | 1M | gemini `gemini-3.8-flash` → antigravity `claude-sonnet-5-5-medium` → free_ai `google/gemini-3.8-flash` → vertex `gemini-3.8-flash` → meta_api `muse-spark-1.3-contributor` → deepseek `deepseek-flash` |
-| `l2-worker` | mid | 128k | ~~opencode_gateway `glm-5.3-flash`~~ (unavailable) → ainative `llama-4-maverick` → gemini `gemini-3.8-flash` → groq `qwen/qwen3.8-27b` → openrouter `nvidia/nemotron-3-super-120b-a12b:free` → groq `openai/gpt-oss-20b` → openrouter `cohere/north-mini-code:free` → groq `openai/gpt-oss-120b` → openrouter `poolside/laguna-s-2.1:free` → free_ai `qwen7b` → vertex `gemini-3.8-flash` → meta_api `muse-spark-1.3-contributor` → deepseek `deepseek-flash` → ~~cerebras `gpt-oss-120b`~~ (unavailable) → ~~sambanova `gpt-oss-120b`~~ (unavailable) → ~~cheaperinference `deepseek-v4-flash`~~ (unavailable) → ~~cheaperinference `glm-4.5-air`~~ (unavailable) → ~~cheaperinference `kimi-k3`~~ (unavailable) → ~~opencode-zen `deepseek-v4.1-flash`~~ (unavailable) → ~~morph `morph-dsv4flash`~~ (unavailable) → ~~deepinfra `google/gemini-3.1-flash-lite`~~ (unavailable) |
-| `l3-driver` | cheap | 128k | ~~opencode_gateway `glm-5.3-flash`~~ (unavailable) → ainative `llama-4-maverick` → gemini `gemini-3.8-flash` → groq `qwen/qwen3.8-27b` → openrouter `nvidia/nemotron-3-super-120b-a12b:free` → groq `openai/gpt-oss-20b` → openrouter `cohere/north-mini-code:free` → groq `openai/gpt-oss-120b` → openrouter `poolside/laguna-s-2.1:free` → free_ai `qwen7b` → vertex `gemini-3.8-flash` → mistral `mistral-code-latest` → meta_api `muse-spark-1.3-contributor` → deepseek `deepseek-flash` → ~~samba `gpt-oss-120b`~~ (unavailable) → ~~cheaperinference `glm-5.2`~~ (unavailable) → ~~cheaperinference `kimi-k3`~~ (unavailable) → ~~samba `MiniMax-M3`~~ (unavailable) → ~~cerebras `qwen-3.8-27b`~~ (unavailable) → ~~cheaperinference `glm-4.5-air`~~ (unavailable) → ~~cheaperinference `minimax-m2.7`~~ (unavailable) → ~~opencode-zen `deepseek-v4.1-flash`~~ (unavailable) → ~~morph `morph-glm52-744b`~~ (unavailable) → ~~deepinfra `google/gemini-3.7-flash`~~ (unavailable) |
-| `t4-rag` | cheap | 128k | cohere `command-a-03-2025` → cohere `command-r-plus-08-2024` |
+See the [generated tier mapping](#tier-mapping-config-lives-in-deployomniroutecombosjson)
+for the role labels, context declarations, and ordered legs.
 
 ## Proven effort ladders & costs (measured 2026-09-23 via provider catalogs)
 
@@ -398,8 +296,6 @@ registry's `effort_ladder` (A6a). Ladders are **non-contiguous** — never assum
 | Model | Direct ref | Proven efforts | Marginal cost | Privacy |
 |---|---|---|---|---|
 | `muse-spark-1.3-contributor` | `openrouter/meta/muse-spark-1.3-contributor` | minimal, low, medium, high, xhigh, max (advertised; `max` = heaviest) | $0.10/$0.20 per 1M | **Trains** (contributor contract) |
-| `gemini-3.8-flash` | cheap | 1M | gemini `gemini-3.8-flash` → vertex `gemini-3.8-flash` → ~~deepinfra `google/gemini-3.5-flash`~~ (unavailable) |
-| `deepseek-v4.1-flash` | cheap | 1M | deepseek `deepseek-flash` → ~~opencode-zen `deepseek-v4.1-flash`~~ (unavailable) |
 | Claude family | CLI subscription only | n/a (no API legs anywhere — audit-enforced) | $0 marginal (seat-metered) | subscription terms, never API-logged |
 
 Claude models deliberately have no direct/API row: the subscription session
@@ -436,26 +332,10 @@ round, that is the separate `qoder` oauth provider (`omniroute providers
 available --search qoder`: free, alias `if`) — it needs an interactive
 `omniroute oauth` login and is not registered by `apply.*`.
 
-**Context rule (why the user-visible limit is honest):** a route's declared window is a
-promise every leg it can fall to has to keep, so the render clamps it to the smallest
-advertised window among the route's servable legs (`clamp_route_context()` in
-`tools/registry.py` — PROVFIX3). `l1-orchestrator` was curated to 1M-context models only,
-which is why it declared 1M; T1FREE added a free `gemini-3.8-flash` leg (1048576 live)
-to keep the default tier answering while credit is out.
-The 128k routes are clamped by the 128k legs in their band (scaleway, groq,
-free-ai) regardless of any 1M leg elsewhere in the chain. Pick
-`spark-1.3-contributor` or `l1-orchestrator-paid` (1M, meta_api direct) when the window
-itself is the requirement. `l2-worker` has **no
-context gate**: 128k is a conservative display/compaction default, not a
-curation rule, so cost and quality decide which models sit there and
-`gemini-3.8-flash`-class models are welcome regardless of window.
-`catalog/ide-models.json` declares the clamped window (`128000` for `l1-orchestrator`,
-`128000` for l2-worker/l3-driver as the conservative minimum across each chain — since
-D-141 the free band is part of what those routes can fall to, and it advertises 128k) and
-every client surface projects it — `opencode.jsonc` `limit.context`,
-OpenHands `max_input_tokens` — so compaction and the picker's context
-display agree with what actually answers, in every client alike.
-`auto/*` remains as a zero-setup bootstrap with the same conservative limit.
+**Context limits:** `clamp_route_context()` in `tools/registry.py` bases the
+advertised window on the eligible legs. The generated table shows the route
+declarations. The client limits in `catalog/ide-models.json` feed OpenCode
+and OpenHands context and compaction settings.
 
 **Direct provider models are also the effort-control surface** (see the
 effort table below): `openrouter/meta/muse-spark-1.3-contributor#minimal`
@@ -463,16 +343,11 @@ through `#xhigh` are ack-proven, while the gateway combos resolve only
 `low/medium/high`. Reach for a direct model when you need the ladder; reach
 for a combo when you need fallback routing.
 
-**Sensitive data work:** `*-clean` never routes a model or plan with a
-published prompt-training policy — no Zen promo `-free` models, no Gemini free
-tier, no Meta/openrouter *contributor* tiers, no Kilo Free. Assumption:
-**any big free model may train on prompts**, so `*-clean` chains use
-**metered legs only** (Vertex free tier, deepseek direct —
-no free pools, no resellers). Contributor tiers are paid but train by
-contract ($0.10 pricing is the tell) — they stay in `l1-orchestrator`, never `*-clean`.
-OmniRoute's own free-tier catalog flags the known trainers; we additionally
-curate them out. If in doubt, use `tierN-clean` and check the provider's
-current policy.
+**Sensitive data work:** Verify the prompt-training policy of every eligible
+leg before choosing a route. The declared OpenRouter Muse Spark contributor
+leg of `l1-orchestrator-clean` trains by contract and is currently unavailable
+in the generated table. Keep sensitive prompts off that route even if a
+future configuration makes the contributor leg available.
 
 **Meta direct:** unregistered since 2026-09-23 (openrouter-first decision):
 `apply.*` no longer maps the Meta key to `muse-code` — the installed
@@ -531,11 +406,8 @@ The browser UI shows the same state without ever showing a key value:
   reasoning first; `max_tokens` under ~100 produces an empty response
   (`upstream_empty_response`). OpenCode always sends a real budget, so this
   only bites hand-rolled curl probes.
-- **Zen paid legs return 402** ("requires an opencode API key"): top up the
-  Zen balance / finish key setup in the Zen console. The free promo leg
-  (`muse-spark-1.3-contributor-free`) currently answers 500 at peak and the
-  OpenRouter twin is off, so as of MUSEAPI 2026-09-27 `l1-orchestrator` works
-  because its head leg is `meta_api` — direct Meta, which answers.
+- **Zen paid legs can return 402** ("requires an opencode API key"): check
+  the balance and key setup in the Zen console.
 - **"All credentials for model gemini-3.7-flash are cooling down" inside
   opencode is a HAND-PICKED model, not a combo.** Corrected diagnosis
   2026-09-22 (the first pass wrongly called these synthetic self-tests — the
@@ -711,134 +583,13 @@ bill private prompts to a training pool.
     { "action": "shell", "resource": "sudo *", "effect": "ask" } ] }
   ```
 
-## Routing map (default settings)
+## Routing map
 
-Each tier below is one `priority` combo from
-`deploy/omniroute/combos.json`: the gateway tries legs **top to bottom**
-and hops to the next on 429 / 5xx / `quota_exhausted`. `FREE` and `PAID` are
-per-leg flags; the cost note is what that leg bills when it answers.
-
-```mermaid
-flowchart TB
-    subgraph clients["Agents — one client key (AUTOOS_OMNIROUTE_KEY)"]
-        OC["opencode CLI/TUI\ndefault omniroute/l1-orchestrator\npins l1-orchestrator / l2-worker / t3-reviewer agents"]
-        LB["OpenHands · Neovim · scripts\nbase URL → :<port>/v1"]
-        AUTO["auto/smart · auto · auto/cheap\nzero-setup bootstrap, live 16-factor scoring"]
-    end
-
-    subgraph t1["l1-orchestrator \u00b7 orchestrator-1M \u00b7 free gemini head, credit middle, paid tail \u2014 SERVICABLE"]
-        direction TB
-        T1G["1 \u00b7 gemini gemini-3.8-flash\nFREE AI Studio \u00b7 1M"]
-        T1S["2 \u00b7 antigravity claude-sonnet-5-5-medium\nOAuth seat \u00b7 1M"]
-        T1F["3 \u00b7 free_ai google/gemini-3.8-flash\nFREE pool \u00b7 1M"]
-        T1V["4 \u00b7 vertex gemini-3.8-flash\ncredit \u00b7 1M"]
-        T1Z["5 \u00b7 meta_api muse-spark-1.3-contributor\nPAID Meta direct \u00b7 1M \u00b7 trains by contract"]
-        T1D["6 \u00b7 deepseek deepseek-flash\nPAID direct \u00b7 last resort"]
-        T1G --> T1S --> T1F --> T1V --> T1Z --> T1D
-    end
-
-    subgraph t1c["l1-orchestrator-clean \u00b7 1M \u00b7 paid legs only (trains: contributor-only block) \u2014 omitted (leg gated)"]
-        direction TB
-        T1CA["1 \u00b7 openrouter meta/muse-spark-1.3-contributor\nPAID \u00b7 1M \u00b7 trains by contract \u00b7 UNAVAILABLE (gated)"]
-    end
-
-    subgraph t2["l2-worker \u00b7 smart-reasoning-128k \u00b7 free band \u2192 paid tail"]
-        direction TB
-        T2A["1 \u00b7 gemini gemini-3.8-flash\nFREE pooled"]
-        T2B["2 \u00b7 groq + openrouter-free + free-ai + scaleway\nFREE band"]
-        T2D["3 \u00b7 vertex gemini-3.8-flash\ncredit"]
-        T2E["4 \u00b7 meta_api muse-spark-1.3-contributor\nPAID"]
-        T2F["5 \u00b7 deepseek deepseek-flash\nPAID direct \u00b7 last resort"]
-        T2A --> T2B --> T2D --> T2E --> T2F
-    end
-
-    subgraph t2c["l2-worker-clean \u00b7 metered legs only, no training"]
-        direction TB
-        T2CB["1 \u00b7 vertex gemini-3.8-flash\ncredit"]
-        T2CC["2 \u00b7 deepseek deepseek-flash\nPAID direct"]
-        T2CB --> T2CC
-    end
-
-    subgraph t3["l3-driver \u00b7 cheap-driver-128k \u00b7 cheapest capable loop"]
-        direction TB
-        T3A["1 \u00b7 gemini gemini-3.8-flash\nFREE pooled"]
-        T3B["2 \u00b7 groq + openrouter-free + free-ai + scaleway\nFREE band"]
-        T3D["3 \u00b7 mistral mistral-code-latest\nPAID direct \u00b7 measured 125 rpm / 625k tpm"]
-        T3E["4 \u00b7 meta_api + deepseek\nPAID tail"]
-        T3A --> T3B --> T3D --> T3E
-    end
-
-    subgraph t3c["l3-driver-clean \u00b7 metered legs only, no training"]
-        direction TB
-        T3CB["1 \u00b7 vertex gemini-3.8-flash\ncredit"]
-        T3CC["2 \u00b7 deepseek deepseek-flash\nPAID direct"]
-        T3CB --> T3CC
-    end
-
-    subgraph freeonly["*-free-only \u00b7 zero spend, never degrade to paid"]
-        direction TB
-        F1["l1-orchestrator-free-only:\nsingle gemini gemini-3.8-flash leg (1M)"]
-        F2["l2-worker-free-only:\nthe t2 free band, no credit or paid tail"]
-        F3["l3-driver-free-only:\nthe t3 free band, no credit or paid tail"]
-    end
-
-    subgraph t2o["l2-orchestrator \u00b7 small-scope orchestration \u00b7 1M"]
-        direction TB
-        T2O["agy claude-sonnet-5-5-medium\nOAuth seat"]
-        T2O2["vertex gemini-3.8-flash\ncredit"]
-        T2O3["deepseek deepseek-flash\nPAID direct"]
-        T2O --> T2O2 --> T2O3
-    end
-
-    subgraph t4["t4-rag · grounded QA, not reasoning"]
-        direction TB
-        R1["cohere command-a → command-r-plus\ntrial keys"]
-    end
-
-    subgraph single["Pinned single-model routes"]
-        SP["spark-1.3-contributor:\nmeta_api paid direct → zen (client-bound)\nSERVED since MUSEAPI"]
-        OP["opus-5-5 (1M):\nagy claude-opus-5-5-medium\nt1 is a separate route"]
-        GM["gemini-3.8-flash (1M):\ngemini free → vertex credit"]
-        DK["deepseek-v4.1-flash (1M):\ndeepseek direct → zen (client-bound)"]
-    end
-
-    subgraph fb["Fallback client path — user picks litellm/*"]
-        LT["LiteLLM :4000 static mirror\nt1-orchestrator · l2-worker · l3-driver\n(+ -clean / -free-only twins)"]
-    end
-
-    OC --> t1 & t1c & t2 & t2c & t3 & t3c & t2o & single
-    LB --> t1 & t1c & t2 & t2c & t3 & t3c & t2o
-    AUTO -. "bootstrap only" .-> t2
-    OC -. "model litellm/*" .-> LT
-```
-
-Reading the diagram: each arrow is the fallback hop — top leg first, next on
-429/5xx/quota, so a weaker leg *below* a stronger one is a defect, not a
-fallback. `*-clean` means paid-only; since the 2026-09-21 contributor-only
-block, l1-orchestrator-clean trains by contract (its legs are contributor). Leg order
-in this diagram is the leg order `combos.json` must satisfy; see the sync
-contract below.
-
-### Paid-overflow coverage (funded providers and their current gates)
-
-The routes still name every funded provider's legs, but several are gated
-`unavailable` by a route-level `unavailable_legs` entry or a provider-level
-`available: false`. Verify with `omniroute simulate --combo tierN --explain`:
-
-| Funded provider | Legs it answers through |
-|---|---|
-| cerebras ($10 credit) | `l2-worker` gpt-oss-120b · `l3-driver` qwen-3.8-27b — both UNAVAILABLE (402/401 credits exhausted 2026-09-26) |
-| sambanova ($10 credit) | `l2-worker` gpt-oss-120b (UNAVAILABLE — policy) |
-| deepseek ($13 bulk) | `l2-worker`/`l3-driver`/`l3-driver-clean`/`l2-worker-clean` `deepseek-flash` direct — AVAILABLE again (DSBACK 2026-09-28T07:4xZ: operator top-up, router balance 19.99 USD, `providers.deepseek.available: true`, reversing the 402 Insufficient Balance of 2026-09-27T16:4xZ) · the pinned `deepseek-v4.1-flash` combo is back in every render |
-| cheap-inference ($15 partner pool) | allows only `kimi-k3`, `glm-5.2`, `minimax-m2.7`: `l2-worker` kimi-k3 · `l3-driver` glm-5.2/minimax-m2.7. `deepseek-v4-flash`/`glm-4.5-air` are DENIED by `deny-cheaperinference` |
-| meta ($10) | `meta_api` direct (OpenAI-compatible, `providers.meta_api`) at the `l1-orchestrator` / `l1-orchestrator-paid` / `spark-1.3-contributor` heads and the `l2-worker` / `l3-driver` tails (MUSEAPI 2026-09-27) · the openrouter contributor leg at `l1-orchestrator-clean` is UNAVAILABLE (openrouter off, DSMAX 2026-09-27) · also reachable outside the gateway, via the opencode `meta` provider |
-| openrouter ($1, last resort) | ON for `:free` ids only (providers.openrouter.available: true; TORDER-OR: paid legs removed everywhere except the gated `l1-orchestrator-clean` contributor declaration). Serves the `:free` band in `l2-worker`/`l3-driver` and the free-only twins: nemotron, laguna, north-mini. The withdrawn `qwen/qwen3.8-27b:free` slug (ORQWEN-DEAD 2026-10-06) is dropped and gated. |
-| zen (promo + paid) | Zen legs live only in the `spark-1.3-contributor` and `deepseek-v4.1-flash` singles — UNAVAILABLE *through the gateway* (client-bound: they answer the opencode client only) · paid `deepseek-v4.1-flash` at the tier tail — UNAVAILABLE (402) |
-
-`providers test-all` 2026-09-22: 12/13 OK (muse-code SKIP inactive by
-design at the time — unregistered since 2026-09-23, openrouter-first;
-cheaperinference FAIL = its `/v1/models` endpoint timing out at 8s —
-legs still resolve in `simulate --explain`, so routing is unaffected).
+Use the generated tier table above for provider order and gating. A struck-through
+leg or an empty chain can appear in the registry while the gateway omits it.
+Billing and prompt-training policy follow the eligible provider and plan for
+each leg. Check current terms before sending sensitive prompts or starting a
+metered run.
 
 ## OmniRoute ↔ LiteLLM sync contract
 
@@ -848,7 +599,7 @@ job. **Where they disagree, `combos.json` is right.**
 | Surface | Owns | Must not do |
 |---|---|---|
 | `deploy/omniroute/combos.json` | **The truth for tier leg order.** Every `tierN` / `tierN-clean` combo, in `priority` order, free legs before the paid overflow order. This is what `apply.*` pushes to `:<port>` and what the agents actually call. | List providers without keys (apply skips them with a warning) or a model ID the live catalog does not know. |
-| `configuration/litellm/config.yaml` | **A static mirror of `l2-worker` and `l3-driver`** (plus `l1-orchestrator` spark), used only when the user deliberately types `litellm/tierN`. LiteLLM resolves its own `model_list` order, so the mirror is a fallback, never a second source of truth. | Introduce a leg that is not in `combos.json` for the same tier, or promise a window/limit `opencode.jsonc` does not declare. |
+| `deploy/omniroute/clients/litellm/config.yaml` | Managed groups mirror registry routes whose legs LiteLLM can address. The paid LiteLLM groups are curated separately for direct manual escalation. | Keep managed groups aligned with the registry and expose only client aliases with a configured deployment. |
 | `catalog/ide-models.json` | **The client-facing model list**: which gateway model ids every surface offers (opencode, OpenHands), their display names and token windows. The 1M tier is `1000000` everywhere. | Decide which model answers, or carry leg order. |
 | `opencode.jsonc` | The agent→tier pinning with spawn fences. Its `providers.omniroute/litellm.models` are a **generated copy** of the catalog between `// AUTOOS-MANAGED` markers. | Hand-edit inside the markers, or decide which model answers. |
 
@@ -871,8 +622,8 @@ contract it must satisfy):
    Cheap-inference sits *before* deepseek-direct: resale is ~30% under list.
    `meta` is out (unregistered 2026-09-23). The script checks rules 1–2;
    this ranking is checked by review until a price feed exists.
-4. **Clean tiers stay clean.** No leg of a `*-clean` tier may appear in a
-   `-contributor`, `-free`, or free-tier-pool form anywhere in either file.
+4. **Preserve route gating.** A mirror must exclude unavailable legs. Confirm
+   the training terms of every mirrored leg before routing sensitive data.
 5. **`context` is not cross-checked.** `combos.json`'s `"context"` keys and
    LiteLLM's `rpm` hints are conservative display values; the script must not
    fail a tier whose models exceed them (l2-worker is deliberately ungated — see
@@ -884,7 +635,7 @@ contract it must satisfy):
 ## Change the defaults
 
 Tier ids, display names and windows in `catalog/ide-models.json`, combos in
-the OmniRoute dashboard, static chains in `configuration/litellm/config.yaml`.
+the OmniRoute dashboard, static chains in `deploy/omniroute/clients/litellm/config.yaml`.
 Per-user overrides go in `~/.config/opencode/opencode.jsonc` (global merges
 under project).
 
@@ -898,8 +649,7 @@ then run `python3 tools/sync-ide-models.py`: it regenerates the
 writers read the catalog at install time. The OpenHands spec keeps its own
 profile **order** — the app holds at most 10 profiles, pushed in that order.
 
-Edit tier order in `deploy/omniroute/combos.json` — that file is the
-single source of truth. `configuration/litellm/config.yaml` mirrors it inside
+Edit tier order in `catalog/ai-registry.json`. `deploy/omniroute/clients/litellm/config.yaml` mirrors it inside
 its `# AUTOOS-MANAGED-START/END` blocks; run
 `python3 tools/sync-router-tiers.py` to re-mirror, or `--check` to see drift
 (exit 1). Hand-editing inside those markers is overwritten. Never hand-order

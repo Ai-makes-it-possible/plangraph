@@ -344,9 +344,11 @@ fn execute(args: &[String]) -> Result<()> {
     let retry_paths = retry_base
         .map(|base| gate::inputs(&root, base, None, true).map(|(_, paths)| paths))
         .transpose()?;
-    if !lane {
-        replay::verify(&root, &base)?;
-    }
+    let base_replay = if lane {
+        None
+    } else {
+        replay::failed_check(&root, &base)
+    };
     // Git's diff guard does not report CRLF consistently across core.whitespace settings.
     for path in &paths {
         if path.ends_with(".rs") {
@@ -360,7 +362,8 @@ fn execute(args: &[String]) -> Result<()> {
         }
     }
     let results = std::env::var_os(owned::RESULTS_ENV).map(PathBuf::from);
-    let mut checks = Vec::new();
+    let mut checks: Vec<_> = base_replay.into_iter().collect();
+    let base_replay_failed = !checks.is_empty();
     if let Some(index) = steps.iter().position(|step| step.label == "file-size") {
         let step = steps.remove(index);
         let tick = Instant::now();
@@ -512,8 +515,24 @@ fn execute(args: &[String]) -> Result<()> {
     let admission = cargo
         .as_ref()
         .map_or(Duration::ZERO, |_| lease_started.elapsed());
-    for (prior, step) in previous
+    let replay_policy = if matches!(gate, gate::Gate::Selector)
+        && previous
+            .iter()
+            .any(|(_, step)| step.label == "affected-tests")
+    {
+        steps
+            .iter()
+            .position(|step| step.label == selector::PYTEST_POLICY_CLI)
+            .map(|index| steps.remove(index))
+            .or_else(|| selector::pytest_policy_step(&root))
+    } else {
+        None
+    };
+    let mut pytest_policy_cli = None;
+    for (prior, step) in replay_policy
         .into_iter()
+        .map(|step| (None, step))
+        .chain(previous)
         .chain(steps.into_iter().map(|step| (None, step)))
     {
         if prior.is_none()
@@ -547,6 +566,13 @@ fn execute(args: &[String]) -> Result<()> {
         }
         if prior.is_some() && step.label == "affected-tests" {
             command.env("PYTHONPATH", root.join("src"));
+        }
+        if step.label == "affected-tests" {
+            if let Some(binary) = &pytest_policy_cli {
+                command
+                    .env("PG_KEEPER_POLICY_BIN", binary)
+                    .env("PLANGRAPH_BIN", binary);
+            }
         }
         if step.label.starts_with("pg-worker/") && step.label.ends_with("/test") {
             command
@@ -603,6 +629,14 @@ fn execute(args: &[String]) -> Result<()> {
             }
         }
         .map_err(|error| error.to_string())?;
+        if status.success() && step.label == selector::PYTEST_POLICY_CLI {
+            pytest_policy_cli = cargo.as_ref().map(|(_, _, _, target, _, _)| {
+                target
+                    .path
+                    .join("debug")
+                    .join(format!("plangraph{}", std::env::consts::EXE_SUFFIX))
+            });
+        }
         let mut success = status.success();
         if prior.is_none()
             && retry_unchanged
@@ -657,6 +691,9 @@ fn execute(args: &[String]) -> Result<()> {
                 break;
             }
         }
+    }
+    if base_replay_failed {
+        failures.push("base-replay".into());
     }
     let result = finish(
         start.elapsed().saturating_sub(admission),

@@ -201,30 +201,67 @@ fn write(path: &Path, value: &impl Serialize) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-/// Union the two sides of a .docs-map content conflict and preserve every other conflict.
+/// Combine independent additions to a conflicted .docs-map without discarding edits.
 fn resolve_docs_map(checkout: &Path, conflicts: &[String]) -> Result<bool, String> {
     if conflicts != [".docs-map"] {
         return Ok(false);
     }
-    let ours = git::bytes(checkout, &["show", ":2:.docs-map"]);
-    let theirs = git::bytes(checkout, &["show", ":3:.docs-map"]);
-    let (Ok(ours), Ok(theirs)) = (ours, theirs) else {
+    let read = |stage| {
+        String::from_utf8(git::bytes(
+            checkout,
+            &["show", &format!(":{stage}:.docs-map")],
+        )?)
+        .map_err(|error| error.to_string())
+    };
+    let (Ok(base), Ok(ours), Ok(theirs)) = (read(1), read(2), read(3)) else {
         return Ok(false);
     };
+    let base: BTreeSet<_> = base.lines().filter(|line| !line.is_empty()).collect();
+    let ours_lines: BTreeSet<_> = ours.lines().collect();
+    let theirs_lines: BTreeSet<_> = theirs.lines().collect();
+    if !base.is_subset(&ours_lines) || !base.is_subset(&theirs_lines) {
+        return Ok(false);
+    }
+    let ours_additions = added_mappings(&ours_lines, &base);
+    let theirs_additions = added_mappings(&theirs_lines, &base);
+    if ours_additions.iter().any(|(path, ours)| {
+        theirs_additions
+            .get(path)
+            .is_some_and(|theirs| ours != theirs)
+    }) {
+        return Ok(false);
+    }
     let mut seen = BTreeSet::new();
-    let mut union = Vec::new();
-    for line in ours
-        .split(|b| *b == b'\n')
-        .chain(theirs.split(|b| *b == b'\n'))
-    {
-        if seen.insert(line) && !line.is_empty() {
-            union.extend_from_slice(line);
-            union.push(b'\n');
+    let mut union = String::new();
+    for line in ours.lines().chain(theirs.lines()) {
+        if !line.is_empty() && seen.insert(line) {
+            union.push_str(line);
+            union.push('\n');
         }
     }
     std::fs::write(checkout.join(".docs-map"), union).map_err(|error| error.to_string())?;
     git::out(checkout, &["add", "--", ".docs-map"])?;
     Ok(true)
+}
+
+/// Identify which source mappings a side added, retaining multiple deliberate destinations.
+fn added_mappings<'a>(
+    side: &BTreeSet<&'a str>,
+    base: &BTreeSet<&'a str>,
+) -> BTreeMap<&'a str, BTreeSet<&'a str>> {
+    let mut mappings = BTreeMap::<_, BTreeSet<_>>::new();
+    for line in side.difference(base) {
+        if let Some((source, target)) = line
+            .split_once("->")
+            .filter(|(source, _)| !source.trim_start().starts_with('#'))
+        {
+            mappings
+                .entry(source.trim())
+                .or_default()
+                .insert(target.trim());
+        }
+    }
+    mappings
 }
 
 /// Integrate a named writer head and return its recorded outcome.

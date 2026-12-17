@@ -325,7 +325,10 @@ asyncio.run(check())
 #[test]
 fn native_remote_reads_are_local_and_explicit_refresh_does_not_block_loop() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let output = test_python::command().current_dir(&root).env("PYTHONPATH", root.join("src"))
+    let mut python = test_python::command();
+    assert!(test_python::use_cargo_binary(&mut python, "pg-spawnd"));
+    let output = python.current_dir(&root).env("PYTHONPATH", root.join("src"))
+        .env_remove("PLANGRAPH_LIFECYCLE_PUBLISHER")
         .args(["-c", r#"
 import asyncio, pathlib, tempfile, threading
 from unittest.mock import patch
@@ -513,6 +516,20 @@ fn final_gates_are_booked_as_a_stage_after_the_writer_turn() {
         .unwrap();
     assert!(gates["ended_at_ms"].as_i64() >= gates["started_at_ms"].as_i64());
 }
+
+#[test]
+fn fix_bhxe_publication_refusal_blocks_push_after_pre_review_passes() {
+    let mut driver = Fake {
+        gates: false,
+        pre_review_passes: true,
+        ..fake()
+    };
+    let record = run(&mut driver, json!({}), "brief");
+    assert_eq!(record["exit_code"], 7, "{record}");
+    assert_eq!(record["reason"], "gate failed");
+    assert_eq!(driver.reviews.len(), 1);
+    assert!(driver.pushed.is_empty());
+}
 #[path = "native_writer_deferral_tests.rs"]
 mod deferral;
 
@@ -592,6 +609,24 @@ fn typed_steer_resolves_a_trailer_refusal_without_another_commit() {
         json!(["demo:ADMITTED"])
     );
     assert_eq!(driver.pushed, ["final-head"]);
+}
+
+#[test]
+fn batch_fix_interrupted_checks_are_retried_with_the_same_head() {
+    let mut driver = Fake {
+        head_script: vec!["final-head"],
+        ..fake()
+    };
+    let mut record = json!({
+        "base_sha":"base", "final_head":"final-head",
+        "review":{"verdict":"ACCEPT","head":"final-head"},
+        "fast_checks":{"status":"running","head":"final-head"}
+    });
+    assert_eq!(
+        super::flow::writer_attempt(&mut driver, &mut record, "", None, true).unwrap(),
+        0,
+    );
+    assert_eq!(driver.stamped, ["final-head"]);
 }
 
 #[test]

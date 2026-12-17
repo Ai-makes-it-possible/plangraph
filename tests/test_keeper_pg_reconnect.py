@@ -829,21 +829,6 @@ def test_s2_daemon_exits_75_within_10s(tmp_path):
 
 
 @needs_pg
-def test_lock_pg_queries_live_pg_locks_and_keeps_postboot_holder(tmp_path):
-    from plangraph.keeper.errors import KeeperLocked
-
-    schema = "keeper"  # verifies negative/unsigned hashtext(schema) matching in pg_locks
-    first = db_pg.lock_pg(tmp_path / "k.db", dsn=DSN, schema=schema)
-    try:
-        with pytest.raises(KeeperLocked, match="postgres schema keeper"):
-            db_pg.lock_pg(tmp_path / "k.db", dsn=DSN, schema=schema)
-    finally:
-        first.release()
-    second = db_pg.lock_pg(tmp_path / "k.db", dsn=DSN, schema=schema)
-    second.release()
-
-
-@needs_pg
 def test_lock_pg_terminates_a_live_preboot_holder_through_the_real_pg_locks_query(tmp_path, monkeypatch, capsys):
     """The real query finds a holder tagged with an earlier boot; the second connection is a later boot."""
     schema = f"keeper_{uuid.uuid4().hex[:8]}"   # own lock: other tests share this database

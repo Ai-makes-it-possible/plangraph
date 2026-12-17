@@ -17,7 +17,7 @@ fn the_matrix_file_names_every_job_of_the_workflow() {
         .captures_iter(&workflow)
         .map(|c| c[1].to_owned())
         // The README container job is not required: no tier lists it.
-        .filter(|name| name != README_JOB)
+        .filter(|name| name != README_JOB && !matrix.optional.contains(name))
         .collect();
     assert!(names.len() >= 10, "{names:?}");
     for tier in ["self", "hosted"] {
@@ -27,6 +27,13 @@ fn the_matrix_file_names_every_job_of_the_workflow() {
                 "{name} missing from tier {tier}"
             );
         }
+    }
+    for name in [
+        "Rust spawner and worker core tests on Windows",
+        "Rust pg-worker-core tests on Windows",
+    ] {
+        assert!(matrix.optional.contains(name));
+        assert!(matrix.tiers.values().all(|tier| !tier.contains_key(name)));
     }
     for tier in ["self", "hosted", "fast"] {
         assert!(

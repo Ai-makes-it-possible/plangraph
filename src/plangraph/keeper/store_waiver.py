@@ -49,7 +49,8 @@ _GO_HEAD = re.compile(r"(?<![\w-])GO-HEAD\s+`?([0-9a-fA-F]{40})(?![\w])")
 
 
 def _go_statement(text):
-    with __import__("contextlib").suppress(OSError, ValueError, __import__("subprocess").SubprocessError): return statement if isinstance(text, str) and os.path.isabs(parser := os.environ.get("PLANGRAPH_KEEPER_PARSER") or os.path.expanduser("~/.local/bin/plangraph" + (".exe" if os.name == "nt" else ""))) and isinstance(statement := json.loads(__import__("subprocess").run([parser, "go-statement"], input=text, encoding="utf-8", capture_output=True, check=True, timeout=10).stdout), str) else None
+    """The text of the GO verdict, or ``None`` when the row holds no single GO."""
+    with __import__("contextlib").suppress(OSError, ValueError, __import__("subprocess").SubprocessError): return statement if isinstance(text, str) and os.path.isabs(binary := os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))) and isinstance(statement := json.loads(__import__("subprocess").run([binary, "go-statement"], input=text, encoding="utf-8", capture_output=True, check=True, timeout=10, env={}).stdout), str) else None
 
 
 def _go_binding(statement, project):

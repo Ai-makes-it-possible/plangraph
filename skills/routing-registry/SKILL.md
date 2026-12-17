@@ -33,7 +33,7 @@ to start every selected review seat. Read the procedures below when changing the
 | `deploy/omniroute/live/server-combos.json` | drift snapshot read by `apply.sh --drift` |
 | `deploy/omniroute/probes/` | recorded probe TSVs + leg measurements |
 | `tools/sync-ide-models.py`, `tools/sync-openhands-profiles.py` | population scripts for the opencode / OpenHands surfaces |
-| `tools/probe-ledger.py` | availability ledger (state: `logs/routing/availability.json`, git-ignored) |
+| `plangraph probe-ledger` | availability ledger (state: `logs/routing/availability.json`, git-ignored) |
 
 ## ADD / MODIFY (details: [add-modify](references/add-modify.md))
 
@@ -89,8 +89,7 @@ GO (operator/router) -> apply**. Never reorder these steps.
   after paid; `-free-only` twins take no credit/paid leg.
 - openrouter: every servable leg ends `:free`; declared paid legs are gated in
   `unavailable_legs` and the provider stays `available`.
-- Every leg add/remove is reasoned and dated: `$comment` + `python
-  tools/probe-ledger.py record --leg <provider/model> --status
+- Every leg add/remove is reasoned and dated: `$comment` + `plangraph probe-ledger record --leg <provider/model> --status
   <served|failed|limited> --reason <text>`.
 
 ## Gate (fail-closed, details: [tier-order](references/tier-order.md#gate-fail-closed))

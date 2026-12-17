@@ -284,7 +284,7 @@ fn brief_is_deterministic_and_preserves_every_house_rule_and_item_field() {
         "role\nreview",
         "writer_families listing the family of every Writer trailer",
         "Plan-Item: plangraph:PATCH-PR",
-        "Writer: codex/gpt-6.2-sol-medium",
+        "Writer: codex/gpt-6.2-sol-high",
         "Changelog:",
         "ONE final paragraph",
     ] {
@@ -294,7 +294,7 @@ fn brief_is_deterministic_and_preserves_every_house_rule_and_item_field() {
     let c = card(&item, "/repo", "/reviews", &Policy::default());
     assert_eq!(
         c,
-        json!({"run_kind":"native-codex","repo":"/repo","base_ref":"refs/heads/alpha-good",
+        json!({"run_kind":"native-codex","repo":"/repo",
         "item_key":item.key,"review_dir":"/reviews","estimate_tokens":100000,"files":item.files})
     );
 }

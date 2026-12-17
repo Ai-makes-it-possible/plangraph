@@ -22,8 +22,20 @@ pub(crate) fn list_fleet_runs(state: &Path) -> Vec<Value> {
         .map(|mut listing| listing["runs"].take())
     {
         Ok(Value::Array(rows)) => {
-            local.extend(rows);
-            pg_worker_core::run::roster::deduplicate(&mut local);
+            let remote: Vec<_> = rows
+                .into_iter()
+                .filter(|row| row["host"].as_str().is_some_and(|host| !host.is_empty()))
+                .filter(|row| {
+                    row["run_id"]
+                        .as_str()
+                        .is_some_and(pg_worker_core::run::record::valid_run_id)
+                        || row["status"] == "unknown"
+                })
+                .collect();
+            if !remote.is_empty() {
+                local.extend(remote);
+                pg_worker_core::run::roster::deduplicate(&mut local);
+            }
         }
         _ => local.push(serde_json::json!({
             "host": "remote-query", "status": "unknown", "reason": "host query failed"

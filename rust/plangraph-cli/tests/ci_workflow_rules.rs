@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 #[path = "ci_workflow_rules/pytest_selection.rs"]
 mod pytest_selection;
+#[path = "ci_workflow_rules/toolchain.rs"]
+mod toolchain;
+const SETUP: &str = "./.github/actions/setup-rust";
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -142,6 +145,30 @@ fn every_job_is_in_the_needs_of_ci_gate_except_the_optional_one() {
     }
 }
 
+#[test]
+fn ci_gate_needs_every_always_job_and_passes_the_ratchet_bases() {
+    let wf = workflow();
+    let gate = needs(&wf, "ci-gate");
+    for name in ["scrub", "file-size", "new-code-lang", "changelog-docs"] {
+        assert!(gate.iter().any(|id| id == name), "{name}");
+        let job = &jobs(&wf)[name];
+        assert_eq!(job["needs"], "select");
+        assert_eq!(
+            job["if"],
+            "${{ !cancelled() && needs.select.result != 'skipped' }}"
+        );
+    }
+    for (job, var, base) in [
+        ("file-size", "FILESIZE_REQUIRE_BASE", "github.event.before || github.event_name == 'pull_request' && 'origin/main' || 'HEAD~1'"),
+        ("changelog-docs", "CHANGELOG_BASE", "github.event.before || github.event.merge_group.base_sha || ''"),
+    ] {
+        let steps = steps(&jobs(&wf)[job]);
+        assert_eq!(steps[0]["with"]["fetch-depth"], 0);
+        let env = steps.iter().find_map(|step| step["env"][var].as_str()).unwrap();
+        assert_eq!(env, format!("${{{{ github.event_name == 'push' && github.event.before != '{}' && {base} }}}}", "0".repeat(40)));
+    }
+}
+
 fn packages_of(script: &str, listed: &str) -> String {
     let first = script.lines().next().unwrap();
     let out = Command::new("bash")
@@ -241,111 +268,6 @@ fn the_windows_legs_together_run_the_two_crates_of_the_windows_selection() {
             "cargo test -p pg-worker-core --no-fail-fast"
         ]
     );
-}
-
-fn ci_files() -> Vec<PathBuf> {
-    let mut out = vec![];
-    for dir in [".github/workflows", ".github/actions"] {
-        let mut stack = vec![root().join(dir)];
-        while let Some(d) = stack.pop() {
-            for entry in std::fs::read_dir(&d).unwrap() {
-                let p = entry.unwrap().path();
-                if p.is_dir() {
-                    stack.push(p);
-                } else if matches!(p.extension().and_then(|e| e.to_str()), Some("yml" | "yaml")) {
-                    out.push(p);
-                }
-            }
-        }
-    }
-    out
-}
-
-fn check_no_toolchain_env(owner: &Value, name: &str) {
-    if let Some(env) = owner["env"].as_object() {
-        assert!(
-            env.keys()
-                .all(|k| !k.eq_ignore_ascii_case("RUSTUP_TOOLCHAIN")),
-            "{name}"
-        );
-    }
-}
-
-const SETUP: &str = "./.github/actions/setup-rust";
-
-/// One step list: only the shared installer installs Rust, no step selects a toolchain by hand.
-fn check_steps(list: &[&Value], name: &str, shared_installer: bool) -> bool {
-    let bypass = Regex::new(
-        r"(?i)\brustup\s+(?:toolchain|install|update|default|override|run)\b|\brustup-init\b|\bsh\.rustup\.rs\b|--default-toolchain\b|\bcargo\s+\+\S+|\bRUSTUP_TOOLCHAIN\b",
-    )
-    .unwrap();
-    let pinned = Regex::new(r"^dtolnay/rust-toolchain@[0-9a-f]{40}$").unwrap();
-    let installer = Regex::new(r"(?i)rust|toolchain").unwrap();
-    let mut installs = false;
-    for step in list {
-        check_no_toolchain_env(step, name);
-        let uses = step["uses"].as_str().unwrap_or("");
-        if installer.is_match(uses) {
-            assert!(
-                uses == SETUP || (shared_installer && pinned.is_match(uses)),
-                "{name}: {uses}"
-            );
-        }
-        assert!(
-            !bypass.is_match(step["run"].as_str().unwrap_or("")),
-            "{name}: {step}"
-        );
-        if uses == SETUP {
-            let with = step["with"].as_object().cloned().unwrap_or_default();
-            assert!(
-                with.keys().all(|k| k == "components" || k == "targets"),
-                "{name}"
-            );
-            installs = true;
-        }
-    }
-    installs
-}
-
-#[test]
-fn every_ci_file_uses_the_shared_rust_toolchain_installer_and_every_cargo_job_installs_it() {
-    let cargo = Regex::new(r"\bcargo\b").unwrap();
-    for path in ci_files() {
-        let name = path.strip_prefix(root()).unwrap().display().to_string();
-        let doc = load(&name);
-        check_no_toolchain_env(&doc, &name);
-        if let Some(all) = doc["jobs"].as_object() {
-            for (id, job) in all {
-                let label = format!("{name}:{id}");
-                check_no_toolchain_env(job, &label);
-                for key in ["container", "services"] {
-                    if let Some(map) = job[key].as_object() {
-                        if key == "container" {
-                            check_no_toolchain_env(&job[key], &label);
-                        } else {
-                            map.values().for_each(|s| check_no_toolchain_env(s, &label));
-                        }
-                    }
-                }
-                let list = steps(job);
-                let installs = check_steps(&list, &label, false);
-                // A job that runs cargo, itself or through the action that builds the fleet helper, installs the pin.
-                // ci-gate runs only the migration and go-verify commands, which read rust-toolchain.toml.
-                let runs_cargo = list.iter().any(|s| {
-                    cargo.is_match(s["run"].as_str().unwrap_or(""))
-                        || cargo.is_match(s["with"]["command"].as_str().unwrap_or(""))
-                        || s["uses"] == json!("./.github/actions/fleet-helper")
-                });
-                if runs_cargo && id != "ci-gate" {
-                    assert!(installs, "{label} runs cargo without the shared installer");
-                }
-            }
-        } else if doc["runs"]["steps"].is_array() {
-            let list = steps(&doc["runs"]);
-            let shared = path.parent().unwrap() == root().join(".github/actions/setup-rust");
-            check_steps(&list, &name, shared);
-        }
-    }
 }
 
 const FORK_GUARD: &str = "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)";

@@ -1,0 +1,1 @@
+- Publish pytest slowest snapshots atomically through the native helper without failing tests when the optional destination is unavailable.

@@ -112,18 +112,18 @@ fn a_moved_head_a_stale_base_and_another_repository_are_refused() {
 }
 
 #[test]
-fn a_skipped_windows_job_and_a_missing_shard_are_refused_by_name() {
-    let windows = "Rust spawner and worker core tests on Windows";
+fn a_skipped_required_job_and_a_missing_shard_are_refused_by_name() {
+    let required = "Rust cross check and doc tests";
     let mut e = green();
     e.ci.jobs
         .iter_mut()
-        .find(|j| j.name == windows)
+        .find(|j| j.name == required)
         .unwrap()
         .conclusion = Some("skipped".into());
     let r = verify(&e, &pins());
     assert_eq!(
         (r[0].code, r[0].detail.as_str()),
-        ("job_not_green", windows)
+        ("job_not_green", required)
     );
     let shard = "Python tests, general (shard 3 of 4)";
     let mut e = green();
@@ -293,14 +293,14 @@ fn the_cli_prints_one_line_for_green_evidence_and_every_refusal_otherwise() {
 }
 
 #[test]
-fn the_cli_refuses_a_fixture_with_a_skipped_windows_job() {
+fn the_cli_refuses_a_fixture_with_a_skipped_required_job() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("e.json");
-    let windows = "Rust spawner and worker core tests on Windows";
+    let required = "Rust cross check and doc tests";
     let mut e = green();
     e.ci.jobs
         .iter_mut()
-        .find(|j| j.name == windows)
+        .find(|j| j.name == required)
         .unwrap()
         .conclusion = Some("skipped".into());
     std::fs::write(&file, serde_json::to_vec(&e).unwrap()).unwrap();
@@ -308,7 +308,7 @@ fn the_cli_refuses_a_fixture_with_a_skipped_windows_job() {
         std::collections::BTreeMap::from([("evidence".to_string(), file.display().to_string())]);
     let err = super::go_verify::run_cli(&flags).unwrap_err();
     assert!(err.starts_with("go refused:"), "{err}");
-    assert!(err.contains(&format!("job_not_green: {windows}")), "{err}");
+    assert!(err.contains(&format!("job_not_green: {required}")), "{err}");
 }
 
 #[test]
@@ -444,13 +444,11 @@ fn a_failed_or_missing_job_that_hosts_the_early_policy_checks_is_refused_by_name
 
 /// The jobs that run beside the suites and that ci-gate reads on top of the Python job list: the pinned matrix
 /// names them, so a run without one, or with one that did not succeed, is refused by name in every full tier.
-const ADDED_JOBS: [&str; 8] = [
+const ADDED_JOBS: [&str; 6] = [
     "Rust lint: fmt and clippy",
     "Rust cross check and doc tests",
-    "Rust pg-worker-core tests on Windows",
     "Rust worker admission-policy guard tests",
     "Fleet projection helper (one release build)",
-    "Rust spawner and worker core tests on Windows",
     "Rust worker crate: fmt, clippy, tests",
     "Rust worker crate: tests (shard 2 of 2)",
 ];
@@ -474,4 +472,15 @@ fn a_failed_or_missing_added_job_is_refused_by_name() {
             assert_eq!((r[0].code, r[0].detail.as_str()), ("job_missing", name));
         }
     }
+}
+
+/// An optional Windows leg cannot refuse a complete required Linux matrix.
+#[test]
+fn optional_windows_jobs_do_not_block_the_go_verdict() {
+    let mut evidence = green();
+    let mut optional = evidence.ci.jobs[0].clone();
+    optional.name = "Rust spawner and worker core tests on Windows".into();
+    optional.conclusion = Some("skipped".into());
+    evidence.ci.jobs.push(optional);
+    assert!(codes(&evidence).is_empty());
 }

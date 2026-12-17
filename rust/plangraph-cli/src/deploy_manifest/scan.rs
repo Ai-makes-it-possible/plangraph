@@ -6,8 +6,8 @@ use std::path::Path;
 use std::process::Command;
 
 /// Every systemd unit type; a file of any of them under `deploy/` must be placed or excluded, and so
-/// must its template form (`<name>.in`, rendered by an installer). `tools/ci_select.py` selects Rust CI
-/// for the same suffixes; `tests/test_ci_select_rust_inputs.py` compares the two lists.
+/// must its template form (`<name>.in`, rendered by an installer). The CI selector uses
+/// the same suffixes to select Rust checks for these inputs.
 pub const UNIT_EXTENSIONS: [&str; 11] = [
     ".service",
     ".timer",
