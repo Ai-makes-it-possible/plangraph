@@ -88,7 +88,6 @@ print(json.dumps({
         assert!(output[stage]["error"].is_null(), "{stage}");
     }
     assert_eq!(output["hydrogen"]["claude"], json!([]));
-    assert_eq!(output["pair"]["claude"], json!([]));
     assert_eq!(
         output["both"]["claude"],
         json!([
@@ -97,11 +96,12 @@ print(json.dumps({
             "claude-sonnet-5-5-high"
         ])
     );
-    assert_eq!(output["required_out"]["seats"], json!([]));
+    assert_eq!(output["pair"]["claude"], output["both"]["claude"]);
     assert_eq!(
-        output["required_out"]["error"],
-        "two distinct review families unavailable"
+        output["required_out"]["seats"],
+        json!(["agy-gemini-4-hydrogen-high", "mimo-v2.6-pro"])
     );
+    assert!(output["required_out"]["error"].is_null());
 }
 
 #[test]
