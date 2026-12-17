@@ -64,6 +64,10 @@ The owner (Keeper leaf
 credential in that file and out of the arguments, spawner environment and
 receipts.
 
+The central gateway integration test requires the same CLI and Node runtime on
+PATH. It runs the documented block against a loopback gateway with a temporary
+CLI data directory.
+
 Set `AUTOOS_DRIFT_SNAPSHOT` to the read-only export approved through
 RT-P0-OR-DRIFT. Take `APPROVED_EXPORT_SHA256`, `APPROVED_EXPORT_TIME`,
 `APPROVED_EXPORT_REF`, `APPROVED_DEPLOYMENT_REV` and `APPROVED_INVENTORY_REV`

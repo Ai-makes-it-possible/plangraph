@@ -4,6 +4,7 @@ mod rollout_policy;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+use pg_worker_core::executable_test_support::write_private_executable;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -119,7 +120,6 @@ impl Host {
         fs::write(&policy, POLICY).unwrap();
         let overlay = r#"{"providers":{"omniroute":{"settings":{"baseURL":"{env:PLANGRAPH_REVIEW_URL}"}}}}"#;
         fs::write(config.join("providers.json"), overlay).unwrap();
-        let probe = root.path().join("opencode");
         let console = if console_meta { "console-meta/muse-spark-1.3-contributor" } else { "" };
         let placement = json!({
             "schema": 1, "primary": root.path().join("build"), "skipped": [],
@@ -132,9 +132,8 @@ impl Host {
              omniroute/deepseek-v4.1-flash opencode-go/muse-ember-1.1-free \
              opencode-go/subq-savant-1.4-free meta/muse-ember-1.1 {console} ;;\n*) exit 91 ;;\nesac\n"
         );
-        fs::write(&probe, listing).unwrap();
-        fs::hard_link(&probe, root.path().join("pg-spawnd")).unwrap();
-        fs::set_permissions(&probe, fs::Permissions::from_mode(0o700)).unwrap();
+        write_private_executable(root.path().join("opencode"), &listing);
+        write_private_executable(root.path().join("pg-spawnd"), &listing);
         let host = Self { root, policy, endpoint, child };
         host.point(edge, edge);
         host
@@ -337,14 +336,16 @@ fn central_drift_refuses_missing_management_file() {
     let file = home.path().join("data/.env");
     fs::create_dir(file.parent().unwrap()).unwrap();
     let edge = Edge::start(COMBO_LIST, "fixture-unused", 200, json!({}));
-    for (entry, mode) in [(None, 0), (Some(""), 0o600), (Some("OMNIROUTE_API_KEY=''"), 0o600),
-        (Some("OMNIROUTE_API_KEY= # comment\n"), 0o600),
-        (Some("OMNIROUTE_API_KEY=\t  # comment\n"), 0o600),
-        (Some("OMNIROUTE_API_KEY=\" \t \" # comment\n"), 0o600),
-        (Some("OMNIROUTE_API_KEY=fixture-unused"), 0o644)] {
-        if let Some(entry) = entry {
+    let private = fs::Permissions::from_mode(0o600);
+    let world_readable = fs::Permissions::from_mode(0o644);
+    for fixture in [None, Some(("", &private)), Some(("OMNIROUTE_API_KEY=''", &private)),
+        Some(("OMNIROUTE_API_KEY= # comment\n", &private)),
+        Some(("OMNIROUTE_API_KEY=\t  # comment\n", &private)),
+        Some(("OMNIROUTE_API_KEY=\" \t \" # comment\n", &private)),
+        Some(("OMNIROUTE_API_KEY=fixture-unused", &world_readable))] {
+        if let Some((entry, permissions)) = fixture {
             fs::write(&file, entry).unwrap();
-            fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+            fs::set_permissions(&file, permissions.clone()).unwrap();
         }
         let output = drift(home.path(), &edge).output().unwrap();
         let error = String::from_utf8(output.stderr).unwrap();
@@ -352,7 +353,7 @@ fn central_drift_refuses_missing_management_file() {
         assert!(error.contains(file.to_str().unwrap()));
         assert!(error.contains("OP-GATEWAY-MANAGE-CREDENTIAL-PER-HOST"));
     }
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::set_permissions(&file, private).unwrap();
     for (setting, value) in [
         ("CENTRAL_INVENTORY_REV", "new"),
         ("CENTRAL_DEPLOYMENT_REV", "other"),
