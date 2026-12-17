@@ -1,0 +1,1 @@
+- Planning skill: a plan row records what already exists before an item, spec or writer is proposed (keeper items open and done, code on main and on branches not yet on main, running timers and services); oversight skill: one message per beat to a running session.
