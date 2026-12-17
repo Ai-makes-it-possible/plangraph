@@ -32,6 +32,7 @@ src/plangraph/fleet_sync/** -> docs/fleet-sync.md
 src/plangraph/keeper/** -> docs/KEEPER.md
 src/plangraph/routing_support/clients.py -> docs/lean-review-harness.md
 src/plangraph/routing_support/review_mode.py -> docs/lean-review-harness.md
+src/plangraph/routing_support/risk.py -> docs/operations/spawner-risk-assessment.md
 src/plangraph/spawner/** -> docs/SPAWNER.md
 rust/pg-spawnd/src/reconcile_supervisors.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/native_writer_resume_supervisor_tests.rs -> docs/native-codex-writer.md
