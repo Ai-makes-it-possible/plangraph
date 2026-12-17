@@ -51,9 +51,11 @@ One set of names for every agent (owner, 2026-12-11). Work moves
 - `alpha` holds all finished work, reviewed or not.
 - Until the tier gate is enforced, require passing review of the whole alpha range against main,
   including integration, by two reviewer families outside the writer families. Preserve existing
-  reviews and wait for the deployed tier gate before cutting this alpha. In force when item T2
-  lands. Require one non-writer family per normal part and two distinct non-writer families per
-  strict part, with tiers set by protected-base policy. Require a delta vote for a strict fix tail.
+  reviews. Hold this alpha cut until T2, L1, L4 and G5 are deployed, reviews are imported against
+  the current tranche manifest, coverage is complete and all blockers are disposed. Once the T2
+  gate is enforced, require one non-writer family per normal part and two distinct non-writer
+  families per strict part, with tiers set by protected-base policy. Require a delta vote for a
+  strict fix tail.
 - Before cutting beta, run the full gate command in `skills/attended-implementer/references/landing.md`.
   Require exit 0 and successful `review-gate` status on the still-current managed SHA. Run full CI
   on beta at that SHA. Under the existing gate, beta takes small fixes of at most 300 changed lines

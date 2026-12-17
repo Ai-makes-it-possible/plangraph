@@ -6,7 +6,9 @@ For each fix of a failing test or review finding, verify the whole-class regress
 On an equipped seat use `pg-policy --class-search FIX_SHA` to check its
 `Class-Search: <pattern> -> <n> hits, <m> changed` line. If the tool is unavailable,
 record that, inspect the cited search within scope and request the mandatory check
-from the driver. Report the check as pending until it runs.
+from the driver. Report the check as pending and withhold approval until the driver
+supplies a passing result for the fix. If a verdict is due while pending, use the seat's
+negative verdict.
 On a checkout of the branch under review, a descendant commit can record
 `Class-Search: <fix-sha8> <pattern> -> <n> hits, <m> changed` in its body.
 Use `pg-policy --class-search --train-delta FIX_SHA` only for a train delta review

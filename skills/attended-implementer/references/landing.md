@@ -49,7 +49,11 @@ Read before a landing, a close, or a keeper verb.
   REQUEST_CHANGES. Keep T2 out of repair admission.
 - Until the deployed tool proves a split-size PASS from two actually served outside families,
   the attended session launches both seats by hand for every repair. Then switch to the tool.
-  Require G1 for direct seats from the tool. Manual seats must meet all four hand checks.
+  Put the ordinary CLI seat grammar from `skills/review/references/seat-output.md` in each
+  hand-launch brief, including M0's dry run. End with the full `HEAD:` SHA,
+  `TEST-GAMING: no` or `TEST-GAMING: yes`, then `VERDICT: PASS` or
+  `VERDICT: REQUEST_CHANGES`, each on its own line. Require G1 for direct seats from the tool.
+  Manual seats must meet all four hand checks.
   R1 expiry ends both paths. Follow the alpha catch-up and expiry rules in the operating model.
 - Verify the repair guards' conditions by hand until R1g is deployed. Once deployed, R1g
   replaces only the manual guard checks. Use the guards and check their bound verdict and

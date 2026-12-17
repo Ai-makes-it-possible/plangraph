@@ -18,8 +18,8 @@ indexed revision. If unavailable or stale, search permitted files for the defini
 Use text search for text that is not a symbol.
 Use `skills/structured-memory/SKILL.md` for recall.
 Read [the procedures](references/procedures.md) before checks, resolver commits, fix rounds or PUSH.
-For isolated seats the launcher supplies the relevant open and done lesson extracts before work.
-Read those extracts without fetching keeper data.
+On isolated seats, use the launcher's relevant open and done lesson extracts for the Learn
+section's pre-work reading without fetching keeper data.
 
 ## Per item, in the order given
 
@@ -75,10 +75,12 @@ Read those extracts without fetching keeper data.
    go back to step 7. If no leg answered or the verdict was weak, retry at once at most
    twice, then write `BLOCKED review <its last line>` and end.
 10. On REQUEST_CHANGES: fix every confirmed HIGH and MED finding with a test that fails
-    without the fix, or refute it with evidence in the next prompt file (nothing to commit:
-    see "Fix round"). Commit fixes and return to step 7. Stop by the one stop rule in
-    `rust/pg-spawnd/src/round_progress.rs` and `R-batch-04` when progress stops or the
-    configured ceiling is reached (ROUND_CAP is at most 8). After ACCEPT make no further commit.
+    without the fix or refute it with evidence in the next prompt (see "Fix round").
+    Commit fixes, then repeat step 7. Stop by the one stop rule in
+    `rust/pg-spawnd/src/round_progress.rs` (`R-batch-04`). Count confirmed HIGH+MED plus native failing
+    checks. Stop after 3 consecutive rounds without a new best (round 1 is a miss), above half the
+    initial count from round 3 of the initial loop, or at ROUND_CAP (at most 8). Only the driver
+    grants one eligible narrow fix within the cap. After ACCEPT make no further commit.
 
 ## Never
 
