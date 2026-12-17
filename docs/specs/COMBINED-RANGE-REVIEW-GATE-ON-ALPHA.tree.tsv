@@ -1,0 +1,44 @@
+path	disposition	budget	entry points	new or changed
+rust/worker-core/src/review_part_acceptance.rs	write	210	shared record validation, managed OpenCode session binding, and default gateway-witness wrapper	changed
+rust/worker-core/src/review_part_receipt.rs	write	16	retain supervisor session binding and OpenCode serving record in compact scoped receipts	changed
+rust/worker-core/src/review_part_landing.rs	write	370	typed landing input, hunk union, per-attempt dissent, dispositions and coverage report	new
+rust/worker-core/src/review_part_landing_hunks.rs	write	235	pinned Git hunk identity and archive projection	new
+rust/worker-core/src/review_part_archive.rs	write	380	frozen-checksum reader and Sonnet and OpenCode terminal evidence adapters	new
+rust/worker-core/src/review_part_acceptance_tests.rs	write	390	managed harness tests, complete legacy matrix witness control, archive deduplication, historic family and omission regressions	changed
+rust/worker-core/src/review_split.rs	write	25	managed validator and planner exports	changed
+rust/worker-core/src/review_part_hunks.rs	write	50	share original hunk coordinates and fragment parsing	changed
+rust/worker-core/src/review_part_plan.rs	write	90	render and verify frozen fragments with the existing fragmenter	changed
+rust/worker-core/src/review_part_dependencies.rs	write	290	managed pinned target and related path proof derivation	new
+rust/worker-core/src/review_part_integration.rs	write	60	share target predicate and assign managed digests before cutoff	changed
+rust/worker-core/src/review_part_plan_tests.rs	write	105	156-pair planner fixture and catch-up, growth and dependency controls	changed
+rust/worker-core/src/review_part_frozen.rs	write	185	typed range and slot binding, attempt reconciliation and delta evidence shared by CLI and spawner	new
+rust/worker-core/src/review_part_client.rs	write	57	shared review-parts transport for scoped seat and collection requests	changed
+rust/worker-core/src/writer_families.rs	write	8	expose the existing model-family reader for archived records	changed
+rust/pg-spawnd/src/spawn.rs	write	25	route validated scoped collection before placement and admission	changed
+rust/pg-spawnd/src/runs.rs	write	30	bind managed OpenCode launch state and job to supervisor completion	changed
+rust/pg-spawnd/src/review_retry.rs	write	55	capture OpenCode session-store evidence before terminal save and refresh binding per transport retry	changed
+rust/pg-spawnd/src/review_part_opencode.rs	write	120	read bound OpenCode assistant session metadata from the isolated store and derive canonical family	new
+rust/pg-spawnd/Cargo.toml	write	1	reuse workspace bundled rusqlite version	changed
+rust/Cargo.lock	write	1	record pg-spawnd dependency on the existing rusqlite package	changed
+rust/pg-spawnd/src/review_part_families.rs	write	100	select requested admitted family, collect scoped attempts and bypass legacy publication	changed
+rust/pg-spawnd/src/review_part_scope.rs	write	104	rebuild frozen manifest and exact delta evidence on pinned Git and carry the verified managed binding	changed
+rust/pg-spawnd/src/review_part_executor.rs	write	125	scope execution and reconcile all saved attempt IDs while retaining source index	changed
+rust/pg-spawnd/src/review_part_frozen_tests.rs	write	350	scoped dispatcher and supervisor completion with OpenCode SQLite fixtures, restart and late hedged dissent regressions	new
+rust/pg-spawnd/src/prompt_git_boundary_tests.rs	write	1	keep the standalone part fixture on the legacy route	changed
+rust/pg-spawnd/src/review_large_input_tests.rs	write	1	keep the large-input part fixture on the legacy route	changed
+rust/plangraph-cli/src/review.rs	write	28	dispatch --alpha-freeze and --alpha-coverage	changed
+rust/plangraph-cli/src/review_join.rs	write	87	save and recover digest-bound scoped receipts and attempt reconciliation through existing storage	changed
+rust/plangraph-cli/src/review_gate.rs	write	203	use trusted R2 candidate and verified origin and refs before decision and pre-post recheck	changed
+rust/plangraph-cli/src/review_gate_landing.rs	write	325	current R2 intake and freeze binding, criteria, evidence and managed check inputs	new
+rust/plangraph-cli/src/review_gate_scope.rs	write	340	protected policy, exact Git partition and part attribution	new
+rust/plangraph-cli/src/review_gate_delta.rs	write	238	verify bounded fix tail, unmatched tail fallback, delta scope and dispositions	new
+rust/plangraph-cli/src/review_gate_seat.rs	write	216	managed preview, seating and read-only scoped attempt reconciliation	new
+rust/plangraph-cli/src/review_gate_tiers.toml	write	125	protected normal and strict path selectors	new
+rust/plangraph-cli/tests/review_alpha_coverage.rs	write	435	compiled managed CLI regressions for OpenCode strict integration replay, session mismatch, R2 prefix and replacement status, late dissent and strict revert	new
+rust/plangraph-cli/tests/review_alpha_coverage/support.rs	write	320	local Git, status publisher, split transport and sealed evidence fixtures including scoped OpenCode receipts	new
+.docs-map	write	8	map changed entry points and new sources not covered by existing rules	changed
+docs/SPAWNER.md	write	52	archived and scoped live joins, managed OpenCode completion, all-attempt collection and receipt handling	changed
+docs/REVIEW-METHOD.md	write	93	managed CLI, archive counts, frozen harness-mode output and tier policy	changed
+docs/landing-train.md	write	55	R2 candidate freeze, replay, current-SHA gate and beta cut	changed
+skills/attended-implementer/references/landing.md	write	35	managed R2 freeze, preview, scoped seating and status invocations	changed
+changelog.d/COMBINED-RANGE-REVIEW-GATE-ON-ALPHA.md	write	12	change and precedence	new
