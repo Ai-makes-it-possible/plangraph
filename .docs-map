@@ -271,3 +271,5 @@ rust/plangraph-cli/tests/keeper_events/close_local.rs -> docs/KEEPER.md
 rust/plangraph-cli/tests/handoff_ready_fixture.rs -> docs/rust-hooks.md
 rust/plangraph-cli/tests/keeper_events/postgres_regressions.rs -> docs/keeper-postgres.md
 rust/plangraph-cli/src/keeper_events/brief_stats.rs -> docs/KEEPER.md
+rust/pg-train-model/src/** -> rust/pg-train-model/README.md
+rust/pg-train-model/tests/protocol*.rs -> rust/pg-train-model/README.md

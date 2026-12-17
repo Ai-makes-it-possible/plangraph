@@ -101,6 +101,7 @@ fn a_run_cannot_be_reassigned_to_a_different_part_or_delta() {
 }
 
 #[test]
+// Generic mode can bypass an ineligible child and keep reviewing its moved parent.
 fn closure_requires_exact_reviewed_heads_and_preserves_stack_order() {
     let mut model = Model::new(main_run(1, 10, true));
     let parent = part(1, 11);
@@ -188,6 +189,7 @@ fn a_new_attempt_invalidates_old_suite_evidence_and_the_published_row() {
 }
 
 #[test]
+// Generic mode selects eligible parents independently of arrival order.
 fn cap_takes_a_parent_prefix_even_if_the_child_arrived_first() {
     let mut model = Model::new(main_run(1, 10, true));
     let parent = part(1, 11);
