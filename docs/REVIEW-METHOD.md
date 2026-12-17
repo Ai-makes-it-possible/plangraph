@@ -136,6 +136,22 @@ families, findings by severity and part, and repeated seats. Select a head with
 show HIGH findings absent from the split review. Missing comparison results
 remain visible as incomplete evidence.
 
+## Native writer review outcomes
+
+An in-worker routing failure with a typed cause records
+`deferred_to_batch_seat` for the exact head and leaves it unreviewed. The record
+keeps the routing stage and the cause, which can be a policy refusal, a quota
+limit with reset evidence, or an infrastructure failure. The deferral consumes
+no weak-verdict attempt and supplies no review credit. The native writer
+runbook explains how the writer releases its place and how a batch retries the
+deferred review. [Native writer runs](native-codex-writer.md#writer-lifecycle)
+
+A launched seat that completes with invalid verdict evidence can consume a
+weak-verdict attempt. A finalized seat recorded as `no_verdict` with exit code 6
+still counts as a completed weak review when its run identity, completion, and
+head match. Acceptance continues to require validated evidence for that head
+and the required independent reviewer families.
+
 ## Review gate from alpha to beta
 
 Work enters beta, and through beta main, only after a review of the whole range
