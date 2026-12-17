@@ -183,7 +183,7 @@ impl Model {
     }
 }
 
-/// Deployed actors required to turn early inventory into live import.
+/// Deployment milestones for live import and for quota reseating (G2b and U3).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Milestone {
     R2,

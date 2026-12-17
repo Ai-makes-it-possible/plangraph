@@ -386,10 +386,10 @@ fn catchup_preserves_both_sides() {
     assert!(model.publication_pending().unwrap());
     publish(&mut model, 100);
     assert!(!model.publication_pending().unwrap());
-
     model.observe_main(main_run(2, 12));
     assert_eq!(model.push(stale.binding), Err(Refusal::StaleBase));
-    model.abandon(1).unwrap();
+    model.restart().unwrap();
+    assert_eq!(model.push(stale.binding), Err(Refusal::TrainMissing));
     let picked = model.freeze(2, 1).unwrap();
     let current = candidate(&model, 2, 12, 301, picked);
     assert_eq!(model.push(current.binding), Err(Refusal::Manifest));
