@@ -1,0 +1,74 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-NATIVE-PUSH-CARGO-TRIM-HANDOFF": {
+      "outcome": "Recover publication of the same accepted writer head through the existing host publisher after the sandbox refuses Git push, and verify that an admitted resumed writer can commit.",
+      "read_set": [
+        "rust/pg-spawnd/src/native_batch_steps.rs",
+        "rust/pg-spawnd/src/native_batch_steps_replay.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/native_writer_review_record.rs",
+        "rust/pg-spawnd/src/native_writer_sandbox.rs",
+        "rust/pg-spawnd/src/writer_control.rs",
+        "rust/pg-spawnd/tests/native_writer_fixture/codex.rs",
+        "rust/worker-core/src/batch_steps.rs",
+        "rust/worker-core/src/cargo_cache.rs",
+        "rust/worker-core/src/disk_runtime.rs",
+        "rust/worker-core/src/fast_check_stamp.rs",
+        "tools/hooks/pre-push"
+      ],
+      "write_set": [
+        ".docs-map",
+        "capabilities.toml",
+        "changelog.d/LE-NATIVE-WRITER-GATE-SCANS-FROM-RUN-BASE-NOT-REMOTE-HEAD.md",
+        "changelog.d/le-native-push-cargo-trim-handoff.md",
+        "changelog.d/native-writer-write-preflight.md",
+        "docs/ci-gate.md",
+        "docs/native-codex-writer.md",
+        "rust/pg-spawnd/src/batch_steps_cli.rs",
+        "rust/pg-spawnd/src/batch_steps_state.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/head_gate.rs",
+        "rust/pg-spawnd/src/head_gate_tests.rs",
+        "rust/pg-spawnd/src/native_batch_steps_actions.rs",
+        "rust/pg-spawnd/src/native_writer_flow.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/native_writer_preflight.rs",
+        "rust/pg-spawnd/src/native_writer_preflight_tests.rs",
+        "rust/pg-spawnd/src/native_writer_push.rs",
+        "rust/pg-spawnd/src/native_writer_push_tests.rs",
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/native_writer_session.rs",
+        "rust/pg-spawnd/src/native_writer_timing.rs",
+        "rust/pg-spawnd/src/step_runner.rs",
+        "rust/pg-spawnd/src/step_runner_ports.rs",
+        "rust/pg-spawnd/src/step_runner_shell.rs",
+        "rust/pg-spawnd/tests/batch_steps_cli.rs",
+        "rust/pg-spawnd/tests/batch_steps_cli_fixture/mod.rs",
+        "rust/pg-spawnd/tests/native_resume_route.rs",
+        "rust/pg-spawnd/tests/native_writer_preflight.rs",
+        "rust/worker-core/src/fast_check_stamp/lane.rs"
+      ],
+      "exports": [
+        "native_writer_push::accepted",
+        "native_writer_push::retry",
+        "push_with_receipt",
+        "BatchSteps"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer::tests::push:: && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test batch_steps_cli && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test native_resume_route && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test native_writer_preflight writable_after_resume_can_commit -- --ignored",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract"
+      ],
+      "estimate_tokens": 36000
+    }
+  }
+}
