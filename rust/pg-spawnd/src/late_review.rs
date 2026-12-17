@@ -7,6 +7,7 @@ use pg_worker_core::{
         record::valid_run_id,
         record_io::{atomic_write_private, ensure_private_dir},
     },
+    writer_families::ReviewPython,
 };
 use serde_json::{json, Value};
 use std::{fs, path::Path, time::Duration};
@@ -52,7 +53,18 @@ fn remove(path: &Path) -> Result<(), String> {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn recover(state: &Path, pending: &Path, head: &str) -> Result<Option<Value>, String> {
+    recover_with_python(state, pending, head, None)
+}
+
+/// Recover a pending review with the current writer's checked interpreter pin.
+pub(crate) fn recover_with_python(
+    state: &Path,
+    pending: &Path,
+    head: &str,
+    python: Option<&ReviewPython>,
+) -> Result<Option<Value>, String> {
     let _lock = receipt_lock(pending)?;
     let ready = pending.with_extension("ready.json");
     if let Some(result) = read_pending(&ready)? {
@@ -63,11 +75,18 @@ pub(crate) fn recover(state: &Path, pending: &Path, head: &str) -> Result<Option
         remove(&ready)?;
         return Ok(Some(result));
     }
-    let Some(request) = read_pending(pending)? else {
+    let Some(mut request) = read_pending(pending)? else {
         return Ok(None);
     };
     if request["head"] != head {
         return Err("late review head mismatch".into());
+    }
+    request
+        .as_object_mut()
+        .ok_or("invalid late review request")?
+        .remove("review_python");
+    if let Some(python) = python {
+        request["review_python"] = json!(python);
     }
     let record = match read_run(state, &request) {
         Ok(record) => record,
@@ -92,11 +111,12 @@ fn response_live(record: &Value) -> bool {
 
 fn read_run(state: &Path, request: &Value) -> Result<Value, String> {
     if !request["group"].is_null() {
+        let python = pending_python(request)?;
         return review_group::reload(
             state,
             &request["group"],
             request["head"].as_str().ok_or("late review head missing")?,
-            request["python_src"].as_str().map(Path::new),
+            &python,
         );
     }
     let record = crate::records::read_record(state, &request["run_id"])
@@ -105,6 +125,31 @@ fn read_run(state: &Path, request: &Value) -> Result<Value, String> {
         return Err("late review run id mismatch".into());
     }
     Ok(record)
+}
+
+/// Reuse the private interpreter pin from a saved late review request.
+fn pending_python(request: &Value) -> Result<impl Fn() -> std::process::Command + '_, String> {
+    let python = match request.get("review_python") {
+        Some(value) => {
+            let pin: ReviewPython = serde_json::from_value(value.clone())
+                .map_err(|_| "review_interpreter_unavailable: invalid late review pin")?;
+            pin.revalidate()
+                .map_err(|reason| format!("review_interpreter_unavailable: {reason}"))?;
+            Some(pin)
+        }
+        None if cfg!(test) => None,
+        None => return Err("review_interpreter_unavailable: late review pin missing".into()),
+    };
+    Ok(move || {
+        python.as_ref().map_or_else(
+            || {
+                pg_worker_core::writer_families::python_command(
+                    request["python_src"].as_str().map(Path::new),
+                )
+            },
+            ReviewPython::command,
+        )
+    })
 }
 
 pub(crate) fn pending_result(request: &Value) -> Value {
@@ -131,20 +176,22 @@ fn publish(
         }
         let writers = serde_json::from_value::<Vec<String>>(request["writer_families"].clone())
             .map_err(|e| e.to_string())?;
-        review_group::verdict(
+        review_group::verdict_with_python(
             state,
             record,
             head,
             &paths,
             &writers,
-            request["python_src"].as_str().map(Path::new),
+            &pending_python(request)?,
         )?
     } else {
         if request["run_id"] != record["run_id"] {
             return Err("late review run id mismatch".into());
         }
         if record["status"] != "completed" {
-            return Ok(None);
+            return Ok(crate::native_review_verdict::finalized_weak_review(
+                record, head,
+            ));
         }
         crate::native_writer_host::review_record_verdict(
             state,
@@ -214,9 +261,17 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         return Err("finish-late-review needs a state path and pending receipt".into());
     };
     let (state, pending) = (Path::new(state), Path::new(pending));
-    let Some(request) = read_pending(pending)? else {
+    let Some(saved) = read_pending(pending)? else {
         return Ok(());
     };
+    let mut request = saved.clone();
+    request
+        .as_object_mut()
+        .ok_or("invalid late review request")?
+        .remove("review_python");
+    if request["group"].is_object() {
+        bind_finisher_interpreter(state, &mut request)?;
+    }
     if !request["run_id"].as_str().is_some_and(valid_run_id) {
         return Err("invalid late review run id".into());
     }
@@ -227,7 +282,7 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     loop {
         {
             let _lock = receipt_lock(pending)?;
-            if read_pending(pending)?.as_ref() != Some(&request) {
+            if read_pending(pending)?.as_ref() != Some(&saved) {
                 return Ok(());
             }
             let record = match read_run(state, &request) {
@@ -249,6 +304,40 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_secs(2));
     }
+}
+
+/// Bind a finisher to the private writer record instead of executing a path from its request.
+fn bind_finisher_interpreter(state: &Path, request: &mut Value) -> Result<(), String> {
+    let id = request["writer_run_id"]
+        .as_str()
+        .filter(|id| valid_run_id(id));
+    let Some(id) = id else {
+        return if cfg!(test) {
+            Ok(())
+        } else {
+            Err("review_interpreter_unavailable: late review writer is missing".into())
+        };
+    };
+    let directory = pg_worker_core::run::record::run_dir(state, id)
+        .map_err(|_| "review_interpreter_unavailable: invalid late review writer")?;
+    let writer = crate::records::read_record_file(&directory.join("record.json"))
+        .map_err(|error| error.into_error_data().message.into_owned())?;
+    if writer["run_kind"] != "native-codex"
+        || writer["run_id"] != id
+        || [
+            &writer["review_ready"]["head"],
+            &writer["fast_checks"]["head"],
+            &writer["final_head"],
+        ]
+        .iter()
+        .all(|head| *head != &request["head"])
+    {
+        return Err(
+            "review_interpreter_unavailable: late review differs from the writer record".into(),
+        );
+    }
+    request["review_python"] = writer["review_python"].clone();
+    Ok(())
 }
 
 #[cfg(test)]

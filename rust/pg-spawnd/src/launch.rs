@@ -227,18 +227,30 @@ impl LaunchAdapter {
                 "launch adapter request exceeds the 16 MiB JSON limit",
             ));
         }
+        let python = crate::placement::split_review_python(state, &request["card"])?;
         let mut cmd = if let Some(program) = &self.program {
             if !Path::new(program).is_absolute() {
                 return Err(internal("launch adapter could not start"));
             }
             Command::new(program)
         } else {
-            let mut cmd = Command::new(&self.python);
+            let program = python
+                .as_ref()
+                .map_or(self.python.as_os_str(), |pin| pin.program.as_os_str());
+            let mut cmd = Command::new(program);
+            if python.is_some()
+                || pg_worker_core::writer_families::inherited_python_env(&mut cmd, program)
+            {
+                cmd.args(["-P", "-s"]);
+            }
             cmd.args(["-m", "plangraph.spawner.cli", "--state"])
                 .arg(state)
                 .arg("launch-spec");
             cmd
         };
+        if let Some(python) = &python {
+            python.apply(&mut cmd);
+        }
         admit_review_build(&mut cmd, &request, self.resolve_review_build)?;
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())

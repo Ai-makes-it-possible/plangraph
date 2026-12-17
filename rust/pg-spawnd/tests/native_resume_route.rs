@@ -5,6 +5,8 @@
 mod binary;
 #[path = "native_writer_fixture/codex.rs"]
 mod codex_fixture;
+#[path = "native_writer_fixture/review_transport.rs"]
+mod review_transport;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
@@ -20,6 +22,28 @@ use std::{
 
 const RUN: &str = "run-fixround";
 
+/// Register the managed review interpreter for the fixture's owning host.
+fn write_review_registry(home: &Path, repo: &Path, interpreter: &Path) {
+    let config = home.join(".config/plangraph");
+    fs::create_dir_all(&config).unwrap();
+    fs::create_dir_all(repo.join("src")).unwrap();
+    let data = json!({
+        "version":1, "self":"fixture-host",
+        "hosts":[{
+            "id":"fixture-host", "aliases":[], "transport":"local", "os":"linux",
+            "state_dir":home.join("state"), "roles":["implement","review"],
+            "caps":{"max_runs":10,"max_writers":1,"max_seats":2,"max_sessions":1,"mem_floor_mb":1000},
+            "warmup":{"warmup_s":1,"ramp_mb":{}}, "session_mb":1000,
+            "repos":{"plangraph":{
+                "root":repo,"remote":"origin","worktrees_root":home.join("trees"),
+                "python":interpreter,"import_roots":["src"],"cache_env":{},
+            }},
+        }],
+    });
+    pg_worker_core::hosts::HostRegistry::from_json_str(&data.to_string()).unwrap();
+    fs::write(config.join("hosts.json"), data.to_string()).unwrap();
+}
+
 fn git(path: &Path, args: &[&str]) -> String {
     let output = git_test_support::command(path).args(args).output().unwrap();
     assert!(
@@ -34,10 +58,44 @@ struct Fixture {
     root: tempfile::TempDir,
     repo: PathBuf,
     directory: PathBuf,
+    spawnd: &'static str,
 }
 
 impl Fixture {
     fn new() -> Self {
+        let output = env!("CARGO_BIN_EXE_pg-spawnd");
+        let run_target = std::env::var_os("CARGO_TARGET_DIR").is_some_and(|target| {
+            let target = Path::new(&target);
+            target
+                .file_name()
+                .and_then(std::ffi::OsStr::to_str)
+                .is_some_and(pg_worker_core::run::record::valid_run_id)
+                && Path::new(output).starts_with(target)
+        });
+        let fixture = Self::prepare(if run_target { output } else { binary::spawnd() });
+        let output = fixture.fresh(fixture.command(), true);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let admitted = fixture.record();
+        assert_eq!(admitted["status"], "completed", "{admitted:#}");
+        assert_eq!(admitted["session_id"], "fixture-session", "{admitted:#}");
+        fixture.expire_start_window();
+        fixture
+    }
+
+    /// Model a resume after any fixture start window has elapsed.
+    fn expire_start_window(&self) {
+        let stamp = self.root.path().join("state/last-codex-writer-start");
+        if stamp.exists() {
+            fs::remove_file(stamp).unwrap();
+        }
+    }
+
+    /// Set up the repository and host before the first native writer turn.
+    fn prepare(spawnd: &'static str) -> Self {
         let root = tempfile::tempdir().unwrap();
         let repo = root.path().join("repo");
         let remote = root.path().join("remote.git");
@@ -53,7 +111,7 @@ impl Fixture {
 
         let bin = root.path().join("bin");
         fs::create_dir(&bin).unwrap();
-        std::os::unix::fs::symlink(binary::spawnd(), bin.join("pg-spawnd")).unwrap();
+        std::os::unix::fs::symlink(spawnd, bin.join("pg-spawnd")).unwrap();
         write_executable(bin.join("codex"), codex_fixture::CODEX);
         write_executable(
             bin.join("df"),
@@ -80,47 +138,40 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
         .unwrap();
         let directory = root.path().join("state/runs").join(RUN);
         fs::create_dir_all(&directory).unwrap();
-        let fixture = Self {
+        let interpreter = review_transport::install(root.path());
+        write_review_registry(root.path(), &repo, &interpreter);
+        Self {
             root,
             repo,
             directory,
-        };
+            spawnd,
+        }
+    }
+
+    /// Launch the writer with either the explicit legacy pin or ordinary route preview.
+    fn fresh(&self, mut command: Command, pinned: bool) -> std::process::Output {
         let record = json!({
             "run_id": RUN, "host": "fixture-host", "status": "running", "started": 1.0,
-            "run_kind": "native-codex", "role": "implement", "repo": fixture.repo,
+            "run_kind": "native-codex", "role": "implement", "repo": self.repo,
             "item_key": "demo:FIXTURE",
-            "base_ref": "refs/heads/main", "tool_path": fixture.tool_path(),
-            "review_dir": fixture.directory.join("reviews"),
+            "base_ref": "refs/heads/main", "tool_path": self.tool_path(),
+            "review_dir": self.directory.join("reviews"),
         });
-        let saved = json!({
-            "record_path": fixture.directory.join("record.json"),
+        let mut saved = json!({
+            "record_path": self.directory.join("record.json"),
             "record": record, "prompt": "brief marker",
             "card": {
                 "item_key": "demo:FIXTURE",
                 "base_reason": "Exercise resume from the fixture's main branch",
-                "review_leg": "claude-sonnet-5-5-high",
-                "review_override_reason": "D-6550 fixture review",
             },
         });
-        let request = fixture.directory.join("native-request.json");
+        if pinned {
+            saved["card"]["review_leg"] = json!("claude-sonnet-5-5-high");
+            saved["card"]["review_override_reason"] = json!("D-6550 fixture review");
+        }
+        let request = self.directory.join("native-request.json");
         fs::write(&request, saved.to_string()).unwrap();
-        let output = fixture
-            .command()
-            .arg("native-writer")
-            .arg(request)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let admitted = fixture.record();
-        assert_eq!(admitted["status"], "completed", "{admitted:#}");
-        assert_eq!(admitted["session_id"], "fixture-session", "{admitted:#}");
-        // Model a resume after the host's start window has elapsed.
-        fs::remove_file(fixture.root.path().join("state/last-codex-writer-start")).unwrap();
-        fixture
+        command.arg("native-writer").arg(request).output().unwrap()
     }
 
     fn tool_path(&self) -> String {
@@ -128,7 +179,7 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
     }
 
     fn command(&self) -> Command {
-        let mut cmd = Command::new(binary::spawnd());
+        let mut cmd = Command::new(self.spawnd);
         cmd.env_clear()
             .env("PATH", self.tool_path())
             .env("HOME", self.root.path())
@@ -159,8 +210,12 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
     }
 
     fn resume(&self, body: &Value) -> Value {
-        let mut child = self
-            .command()
+        self.resume_with(self.command(), body)
+    }
+
+    /// Send resume pins through the real target-host control route.
+    fn resume_with(&self, mut command: Command, body: &Value) -> Value {
+        let mut child = command
             .args(["resume-local", RUN, "--state"])
             .arg(self.root.path().join("state"))
             .stdin(Stdio::piped())
@@ -190,15 +245,7 @@ fn resumes_same_session_and_produces_new_commit() {
 
 /// Check that the saved session continued from the worktree's previous head.
 fn assert_resumed(fixture: &Fixture, prior: &Value) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let end = loop {
-        let row = fixture.record();
-        if row["ended"].is_number() && row["resume_number"] == 1 {
-            break row;
-        }
-        assert!(Instant::now() < deadline, "{row:#}");
-        std::thread::sleep(Duration::from_millis(50));
-    };
+    let end = finished_resume(fixture);
     assert_eq!(end["status"], "completed", "{end:#}");
     for key in ["run_id", "host", "session_id", "cwd"] {
         assert_eq!(end[key], prior[key], "{key}");
@@ -210,6 +257,19 @@ fn assert_resumed(fixture: &Fixture, prior: &Value) {
     assert_eq!(git(cwd, &["rev-parse", "HEAD^"]), prior["final_head"]);
     assert_eq!(git(cwd, &["rev-parse", "HEAD"]), end["final_head"]);
     assert_eq!(git(cwd, &["log", "-1", "--format=%s"]), "fix");
+}
+
+/// Wait at the fixture boundary for the resumed native writer to settle.
+fn finished_resume(fixture: &Fixture) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let row = fixture.record();
+        if row["ended"].is_number() && row["resume_number"] == 1 {
+            return row;
+        }
+        assert!(Instant::now() < deadline, "{row:#}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]
@@ -263,7 +323,7 @@ result = resume_run(SpawnService(state=sys.argv[2]), sys.argv[3], 'brief marker 
 assert result['resume_number'] == 1, result
 "#,
         )
-        .arg(binary::spawnd())
+        .arg(fixture.spawnd)
         .arg(fixture.root.path().join("state"))
         .arg(RUN)
         .output()

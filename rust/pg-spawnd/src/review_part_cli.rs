@@ -76,6 +76,20 @@ fn dispatch(args: serde_json::Map<String, Value>) -> Result<Value, String> {
                 continue;
             }
             if let Some(error) = response["error"]["message"].as_str() {
+                use pg_worker_core::batch_steps::{
+                    ReviewRouteCause, ReviewRouteKind, ReviewRouteStage,
+                };
+                if let Ok(cause) = serde_json::from_value::<ReviewRouteCause>(
+                    response["error"]["data"]["review_route_cause"].clone(),
+                ) {
+                    if response["error"]["code"] == -32602
+                        && cause.kind == ReviewRouteKind::Policy
+                        && cause.stage == ReviewRouteStage::SplitDispatch
+                        && cause.reason == "required_review_family_unavailable"
+                    {
+                        return Ok(json!({"status":"review_route_refusal","cause":cause}));
+                    }
+                }
                 return Err(error.to_owned());
             }
             let body = response["result"]["content"][0]["text"]

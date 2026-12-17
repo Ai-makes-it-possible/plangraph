@@ -397,6 +397,7 @@ impl Host {
         let prev =
             previous.and_then(|review| Some((review["head"].as_str()?, review["text"].as_str()?)));
         let writer = crate::records::read_record_file(&self.record_path).unwrap_or(Value::Null);
+        let python = self.review_python(&writer)?;
         let readiness = &writer["review_ready"];
         let admitted = if readiness["head"] == head && readiness["status"] == "passed" {
             readiness
@@ -431,18 +432,27 @@ impl Host {
                         .join(format!("late-review-{head}-{digest:x}.json")),
                 )
             };
-        if let Some(result) = late_review::recover(&self.state, &pending, head)? {
+        if let Some(result) =
+            late_review::recover_with_python(&self.state, &pending, head, python.as_ref())?
+        {
             return Ok(result);
+        }
+        if self.review_cli.is_empty() {
+            return Err("review_interpreter_unavailable: no admitted review command".into());
         }
         self.reviews_started += 1;
         let tag = format!("{}-{}", &head[..8.min(head.len())], self.reviews_started);
         fs::create_dir_all(&self.reviews).map_err(|e| e.to_string())?;
         let skill = self.skill("review").unwrap_or_default();
+        let python_src = self.python_src.clone();
+        let tool_path = self.tool_path.clone();
         let trusted_python = || {
-            let mut python =
-                pg_worker_core::writer_families::python_command(self.python_src.as_deref());
-            python.env("PATH", &self.tool_path);
-            python
+            let mut command = python.as_ref().map_or_else(
+                || pg_worker_core::writer_families::python_command(python_src.as_deref()),
+                pg_worker_core::writer_families::ReviewPython::command,
+            );
+            command.env("PATH", &tool_path);
+            command
         };
         // Every writer family of base..head (trailers, plus the served writer model) is excluded.
         let families = pg_worker_core::writer_families::writer_families(
@@ -470,6 +480,9 @@ impl Host {
             self.lab_review_card(&mut card, diff_base, head)?;
         }
         let review_command = |mut command: std::process::Command| {
+            if let Some(python) = &python {
+                python.apply(&mut command);
+            }
             if let Some(host) = writer["host"].as_str().filter(|host| !host.is_empty()) {
                 command
                     .env("PLANGRAPH_HOST_NAME", host)
@@ -487,14 +500,13 @@ impl Host {
             command
         };
         if self.review_override.is_none() {
-            if let Some(deferred) = self.review_preflight(
-                &mut review_command(self.command(&self.review_cli[0])),
+            if let super::review_route::ReviewPreflight::Deferred(cause) = self.review_preflight(
+                review_command(self.command(&self.review_cli[0])),
                 &self.repo,
                 &card,
                 &families,
-                head,
-            )? {
-                return Ok(deferred);
+            ) {
+                return Ok(super::review_route::deferred(head, cause));
             }
         }
         // Fixed prefix, the review skill as rules and the item context of the versioned
@@ -520,29 +532,48 @@ impl Host {
             }
             let prompt =
                 self.review_prompt((base, base), head, prev, &families, &versioned, &skill)?;
-            let group = pg_worker_core::review_split::dispatch_review_parts(
+            use pg_worker_core::review_split::{dispatch_review_parts_typed, ReviewPartsError};
+            let group = match dispatch_review_parts_typed(
                 &self.cwd,
                 card,
                 &prompt,
                 &families,
                 u64::from(max_min) * 60,
                 false,
-            )?;
+            ) {
+                Ok(group) => group,
+                Err(ReviewPartsError::Refused(cause)) => {
+                    return Ok(super::review_route::deferred(head, cause));
+                }
+                Err(error) => return Err(error.into()),
+            };
             let paths = crate::review_citation::diff_paths(&self.cwd, Some(base), head);
-            return review_group::verdict(
+            return review_group::verdict_with_python(
                 &self.state,
                 &group,
                 head,
                 &paths,
                 &families,
-                self.python_src.as_deref(),
+                &trusted_python,
             );
         }
+        use pg_worker_core::batch_steps::ReviewRouteStage::SeatLaunch;
+        let launch_failure = |reason, diagnostic: &str| {
+            Ok(super::review_route::deferred(
+                head,
+                super::review_route::infrastructure(SeatLaunch, reason, diagnostic),
+            ))
+        };
         let serialized_card = card.to_string();
-        let scoped = crate::adapter::scoped_spawn_command(self.review_cli[0].as_ref(), |program| {
-            self.command(program)
-        })
-        .map_err(|error| format!("cannot determine review spawn cgroup: {error}"))?;
+        let scoped =
+            match crate::adapter::scoped_spawn_command(self.review_cli[0].as_ref(), |program| {
+                self.command(program)
+            }) {
+                Ok(command) => command,
+                Err(error) => {
+                    return launch_failure("review_launch_transport_failed", &error.to_string())
+                }
+            };
         let mut command = review_command(scoped);
         command
             .args(&self.review_cli[1..])
@@ -561,15 +592,29 @@ impl Host {
         } else {
             command.arg("--seats");
         }
-        let printed = command
+        let printed = match command
             .arg("--prompt-file")
             .arg(&prompt_path)
             .args(["--wait", &(max_min * 60).to_string(), "--json"])
             .current_dir(&self.repo)
             .output()
-            .map_err(|e| e.to_string())?;
+        {
+            Ok(printed) => printed,
+            Err(error) => {
+                return launch_failure("review_launch_transport_failed", &error.to_string())
+            }
+        };
         let stderr = String::from_utf8_lossy(&printed.stderr);
-        let record = printed_record(&String::from_utf8_lossy(&printed.stdout));
+        let stdout = String::from_utf8_lossy(&printed.stdout);
+        let payload = printed_payload(&stdout);
+        if let Some(cause) = payload
+            .as_ref()
+            .filter(|row| !is_seat_record(row))
+            .and_then(|row| super::review_route::refusal(row, SeatLaunch))
+        {
+            return Ok(super::review_route::deferred(head, cause));
+        }
+        let record = payload.filter(is_seat_record);
         if printed.status.code() == Some(10) {
             let stderr_tail = record
                 .as_ref()
@@ -599,8 +644,12 @@ impl Host {
             };
             return Err(format!("review CLI failed with exit code 10: {detail}"));
         }
-        let record =
-            record.ok_or_else(|| format!("review run returned no record: {}", stderr.trim()))?;
+        let Some(record) = record else {
+            return Err(format!(
+                "review launch returned no receipt: {}",
+                pg_worker_core::redact::redact(stderr.trim())
+            ));
+        };
         let paths = crate::review_citation::diff_paths(&self.cwd, Some(&self.base_pin()), head);
         let group = if record["seat_group"].is_string() {
             Some(record.clone())
@@ -633,7 +682,7 @@ impl Host {
                     "seats":ids.iter().map(|id| json!({"run_id":id})).collect::<Vec<_>>(),
                     "replaced_run":group["replaced_run"]});
                 request["writer_families"] = json!(families);
-                request["python_src"] = json!(self.python_src);
+                request["writer_run_id"] = json!(self.run_id);
             }
             late_review::save_pending(&pending, &request)?;
             let mut result = late_review::pending_result(&request);
@@ -644,6 +693,20 @@ impl Host {
                 ));
             }
             return Ok(result);
+        }
+        if let Some(cause) = super::review_route::refusal(&record, SeatLaunch) {
+            let settled = group.as_ref().map_or_else(
+                || settled_seat(&record),
+                |group| {
+                    review_group::seats(group).is_ok_and(|seats| seats.iter().all(settled_seat))
+                },
+            );
+            if settled {
+                return Ok(super::review_route::deferred(head, cause));
+            }
+        }
+        if let Some(weak) = crate::native_review_verdict::finalized_weak_review(primary, head) {
+            return Ok(weak);
         }
         if primary["status"] != "completed"
             && group
@@ -659,13 +722,13 @@ impl Host {
             return Err(format!("review run incomplete: {}", primary["reason"]));
         }
         let mut verdict = match group {
-            Some(group) => review_group::verdict(
+            Some(group) => review_group::verdict_with_python(
                 &self.state,
                 &group,
                 head,
                 &paths,
                 &families,
-                self.python_src.as_deref(),
+                &trusted_python,
             )?,
             None => review_record_verdict(&self.state, &record, head, &paths, expected_leg)?,
         };
@@ -744,8 +807,7 @@ pub(super) fn scoped_review_record_verdict(
     Ok(verdict)
 }
 
-/// Spawner CLI argv prefix for review runs; PLANGRAPH_NATIVE_REVIEW_CLI (a JSON string
-/// array) replaces the default `python3 -m plangraph.spawner.cli`.
+/// Read the supervisor's optional explicit review transport before interpreter admission.
 pub(super) fn review_cli() -> Result<Vec<String>, String> {
     match std::env::var("PLANGRAPH_NATIVE_REVIEW_CLI") {
         Ok(text) => serde_json::from_str::<Vec<String>>(&text)
@@ -754,22 +816,33 @@ pub(super) fn review_cli() -> Result<Vec<String>, String> {
             .ok_or_else(|| {
                 "PLANGRAPH_NATIVE_REVIEW_CLI must be a non-empty JSON string array".into()
             }),
-        Err(_) => Ok(vec![
-            if cfg!(windows) { "python" } else { "python3" }.into(),
-            "-m".into(),
-            "plangraph.spawner.cli".into(),
-        ]),
+        Err(std::env::VarError::NotPresent) => Ok(Vec::new()),
+        Err(error) => Err(format!("invalid PLANGRAPH_NATIVE_REVIEW_CLI: {error}")),
     }
 }
-/// The run record a spawner CLI printed: the whole output, or its last top-level object.
-pub(super) fn printed_record(stdout: &str) -> Option<Value> {
+/// Read the top-level JSON payload emitted by the review transport.
+fn printed_payload(stdout: &str) -> Option<Value> {
     serde_json::from_str::<Value>(stdout.trim())
         .ok()
         .or_else(|| {
             let start = stdout.rfind("\n{")? + 1;
             serde_json::from_str::<Value>(stdout[start..].trim()).ok()
         })
-        .filter(|record| record["run_id"].is_string() || record["seat_group"].is_string())
+}
+
+/// Distinguish a launched seat receipt from a route or supervisor message.
+fn is_seat_record(record: &Value) -> bool {
+    record["run_id"].is_string() || record["seat_group"].is_string()
+}
+
+/// Require evidence that a seat attached to a launch refusal has already released ownership.
+fn settled_seat(record: &Value) -> bool {
+    let receipt = if record["status"] == "review_route_refusal" {
+        &record["seat"]
+    } else {
+        record
+    };
+    pg_worker_core::run_finished(receipt).unwrap_or(false)
 }
 /// Review text of a review run record: the rendered result of its live log, else the
 /// record's `stdout_tail` (OpenCode legs keep their answer text there).

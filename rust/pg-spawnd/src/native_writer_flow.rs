@@ -1,9 +1,9 @@
 //! Review the completed writer batch before running its affected checks.
 use super::{
     fast_checks_through_infra, final_gates, high_med, prompt_text, push, push_failure,
-    record_head_acceptance, record_review, resume, resume_review_fix, review_round, round_cap,
-    round_stop, stage, timing, verify_round_head, Driver, FAST_CHECK_FIXES, NO_COMMIT_RESUMES,
-    PUSH_FIXES, REVIEW_DEFERRED, REVIEW_TRIES, STOPPED,
+    record_head_acceptance, record_review, resume, resume_review_fix, review_record, review_round,
+    round_cap, round_stop, stage, timing, verify_round_head, Driver, ReviewRound, FAST_CHECK_FIXES,
+    NO_COMMIT_RESUMES, PUSH_FIXES, REVIEW_TRIES, STOPPED,
 };
 use serde_json::{json, Value};
 use std::{io::Read, path::Path};
@@ -327,8 +327,11 @@ pub(super) fn writer_attempt(
         }
         gate_fixes = 0;
         let accepted = record["review"]["head"].as_str().unwrap_or_default();
-        let accepted_exactly = record["review"]["verdict"] == "ACCEPT" && accepted == head;
-        let accepted_check_fix = record["review"]["verdict"] == "ACCEPT"
+        let eligible = review_record::deferred_head(record) != Some(head.as_str());
+        let accepted_exactly =
+            eligible && record["review"]["verdict"] == "ACCEPT" && accepted == head;
+        let accepted_check_fix = eligible
+            && record["review"]["verdict"] == "ACCEPT"
             && record["check_fix_from"].as_str() == Some(accepted)
             && driver.small_check_fix(accepted, &head);
         if accepted_check_fix {
@@ -349,29 +352,37 @@ pub(super) fn writer_attempt(
             let started = stage::now();
             let review = review_round(driver, &head, previous.as_ref());
             stage::record(record, "review", &head, started);
-            let review = review?;
-            if review["status"] == "base_stale" {
-                base_retries += 1;
-                record["review_base_retry"] = review;
-                if base_retries >= REVIEW_TRIES {
+            match review? {
+                ReviewRound::BaseStale(review) => {
+                    base_retries += 1;
+                    record["review_base_retry"] = review;
+                    if base_retries >= REVIEW_TRIES {
+                        return Err((
+                            7,
+                            record["review_base_retry"]["reason"]
+                                .as_str()
+                                .unwrap_or("base_stale")
+                                .to_owned(),
+                        ));
+                    }
+                    continue;
+                }
+                ReviewRound::Deferred {
+                    cause,
+                    prior_attempt,
+                } => {
+                    review_record::record_deferral(record, &head, &cause);
+                    record["review_prior_attempt"] = json!(prior_attempt);
                     return Err((
-                        7,
-                        record["review_base_retry"]["reason"]
-                            .as_str()
-                            .unwrap_or("base_stale")
-                            .to_owned(),
+                        pg_worker_core::run::record::REVIEW_UNSEATED_EXIT,
+                        format!("review deferred for {head}: {}", cause.reason),
                     ));
                 }
-                continue;
+                ReviewRound::Verdict(review) => {
+                    base_retries = 0;
+                    record_review(record, review);
+                }
             }
-            base_retries = 0;
-            if review["status"] == REVIEW_DEFERRED {
-                record["review_status"] = json!(REVIEW_DEFERRED);
-                record["review_causes"] = review["causes"].clone();
-                record["status_line"] = json!("DEFERRED");
-                return Ok(0);
-            }
-            record_review(record, review);
         }
         if record["review"]["verdict"] == "REQUEST_CHANGES" {
             let text = record["review"]["text"].as_str().unwrap_or("").to_owned();

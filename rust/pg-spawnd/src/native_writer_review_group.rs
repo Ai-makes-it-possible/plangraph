@@ -1,11 +1,8 @@
 //! Receipt handling for the seat group returned by an unpinned native review.
 use super::review::review_record_verdict;
-use pg_worker_core::{
-    run::record::valid_run_id,
-    writer_families::{keeper_family_table, python_command},
-};
+use pg_worker_core::{run::record::valid_run_id, writer_families::keeper_family_table};
 use serde_json::{json, Value};
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::BTreeSet, path::Path, process::Command};
 
 pub(crate) fn seats(group: &Value) -> Result<&[Value], String> {
     group["seats"]
@@ -55,7 +52,7 @@ pub(crate) fn reload(
     state: &Path,
     group: &Value,
     head: &str,
-    python_src: Option<&Path>,
+    python: &dyn Fn() -> Command,
 ) -> Result<Value, String> {
     let id = group_id(group)?;
     let path = state.join("seat-groups").join(format!("{id}.json"));
@@ -70,7 +67,7 @@ pub(crate) fn reload(
     {
         let code = "import sys; from pathlib import Path; from plangraph.spawner.seat_artifact import refresh_saved_review_group; refresh_saved_review_group(Path(sys.argv[1]), sys.argv[2], sys.argv[3])";
         // An unavailable worker leaves the origin's last receipt, which can still be pending.
-        let _ = python_command(python_src)
+        let _ = python()
             .args(["-c", code])
             .arg(state)
             .args([id, head])
@@ -150,6 +147,7 @@ pub(crate) fn attached(state: &Path, record: &Value) -> Result<Option<Value>, St
 }
 
 /// Combine exact-head seat verdicts after checking the route and excluding writer families.
+#[cfg(test)]
 pub(crate) fn verdict(
     state: &Path,
     group: &Value,
@@ -157,6 +155,20 @@ pub(crate) fn verdict(
     paths: &[String],
     writers: &[String],
     python_src: Option<&Path>,
+) -> Result<Value, String> {
+    verdict_with_python(state, group, head, paths, writers, &|| {
+        pg_worker_core::writer_families::python_command(python_src)
+    })
+}
+
+/// Verify the seat group using the owning writer's admitted interpreter.
+pub(crate) fn verdict_with_python(
+    state: &Path,
+    group: &Value,
+    head: &str,
+    paths: &[String],
+    writers: &[String],
+    python: &dyn Fn() -> Command,
 ) -> Result<Value, String> {
     if group["verdict"] == "NOREVIEW" {
         return Ok(
@@ -185,6 +197,12 @@ pub(crate) fn verdict(
     {
         return Err("review seat group did not return complete coverage".into());
     }
+    if let Some(weak) = seats
+        .iter()
+        .find_map(|seat| crate::native_review_verdict::finalized_weak_review(seat, head))
+    {
+        return Ok(weak);
+    }
 
     // Check each seat's reservation and verdict independently of the aggregate verdict.
     let multiple = seats.len() > 1;
@@ -201,7 +219,7 @@ pub(crate) fn verdict(
         .chain(writers.iter().map(String::as_str))
         .map(str::to_owned)
         .collect::<Vec<_>>();
-    let table = keeper_family_table(&names, &|| python_command(python_src))?;
+    let table = keeper_family_table(&names, python)?;
     let canonical = &table.canonical;
     let writers: BTreeSet<_> = writers
         .iter()

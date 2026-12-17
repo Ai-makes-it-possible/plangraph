@@ -198,7 +198,13 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     record["review_dir"] = json!(directory.join("reviews"));
     pg_spawnd::lane_guard::publish_marker(&request, &mut record);
     let mut host = Host::from_request(&request, &record, path)?;
-    host.configure(&request)?;
+    if !resume {
+        record
+            .as_object_mut()
+            .expect("native batch record")
+            .remove("review_python");
+    }
+    host.configure_for_run(&request, &mut record)?;
     let adoption = request
         .get("batch_claims")
         .map(|value| serde_json::from_value(value.clone()))

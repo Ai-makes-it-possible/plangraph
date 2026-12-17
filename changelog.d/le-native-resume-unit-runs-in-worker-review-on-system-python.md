@@ -1,0 +1,1 @@
+- Native writers reuse their admitted review interpreter on resume and leave a typed deferral for an exact head when its route cannot seat. An explicit batch restart can retry the deferred review.

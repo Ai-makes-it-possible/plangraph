@@ -287,6 +287,15 @@ impl Actions {
     }
 }
 
+/// Fixture policy refusal carried without a review seat ID.
+fn defer_cause() -> ReviewRouteCause {
+    ReviewRouteCause::new(
+        ReviewRouteKind::Policy,
+        ReviewRouteStage::SplitDispatch,
+        "required_review_family_unavailable",
+    )
+}
+
 fn head(number: u32) -> String {
     format!("{number:040x}")
 }
@@ -336,6 +345,52 @@ impl StepActions for Actions {
             verdict,
             review: format!("review-{commit}"),
         })
+    }
+    /// Model a native deferral saved immediately before a process interruption.
+    fn review_outcome(
+        &mut self,
+        head: &str,
+        stamp: &str,
+        index: usize,
+        attempt: u32,
+    ) -> Result<ReviewOutcome, String> {
+        if !matches!(self.mode.as_str(), "defer" | "interrupt-deferred") {
+            return self.review(head, stamp).map(ReviewOutcome::Verdict);
+        }
+        self.step("review");
+        fs::write(
+            self.root.join("native-deferral"),
+            json!({
+                "head":head,"stamp":stamp,"step_index":index,"attempt":attempt,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        if self.mode == "interrupt-deferred" {
+            eprintln!("{PAUSED}{}", std::process::id());
+            unsafe { libc::raise(libc::SIGSTOP) };
+            panic!("fixture barrier was released");
+        }
+        Ok(ReviewOutcome::deferred(defer_cause()))
+    }
+
+    /// Return only the fixture's matching saved native deferral.
+    fn recover_review_deferral(
+        &mut self,
+        _: &BatchSteps,
+        head: &str,
+        stamp: &str,
+        index: usize,
+        attempt: u32,
+    ) -> Result<Option<ReviewRouteCause>, String> {
+        let Ok(saved) = fs::read(self.root.join("native-deferral")) else {
+            return Ok(None);
+        };
+        let saved: Value = serde_json::from_slice(&saved).map_err(|error| error.to_string())?;
+        Ok(
+            (saved == json!({"head":head,"stamp":stamp,"step_index":index,"attempt":attempt}))
+                .then(defer_cause),
+        )
     }
     fn fix(&mut self, commit: &str, session: &str, review: &str) -> Result<Fix, String> {
         assert_eq!(session, SESSION);

@@ -127,6 +127,22 @@ fn shared_check_error(status: &ExitStatus, output: &str) -> Option<String> {
 }
 
 impl Host {
+    /// Read the private interpreter binding from the writer's saved admission.
+    fn review_python(
+        &self,
+        record: &Value,
+    ) -> Result<Option<pg_worker_core::writer_families::ReviewPython>, String> {
+        match record.get("review_python") {
+            Some(value) => serde_json::from_value(value.clone())
+                .map(Some)
+                .map_err(|_| {
+                    "review_interpreter_unavailable: malformed saved interpreter pin".into()
+                }),
+            None if cfg!(test) => Ok(None),
+            None => Err("review_interpreter_unavailable: no saved interpreter pin".into()),
+        }
+    }
+
     fn cargo_build(&self) -> Result<Placement, String> {
         if let Ok(record) = fs::read(&self.record_path) {
             let record: Value =

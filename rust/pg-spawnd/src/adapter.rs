@@ -55,12 +55,23 @@ impl Adapter<'_> {
         timeout: Duration,
         input: Option<&str>,
     ) -> Result<(i32, Vec<u8>, String), ToolError> {
+        let card = args
+            .windows(2)
+            .find(|pair| pair[0] == "--card")
+            .and_then(|pair| serde_json::from_str(&pair[1]).ok());
+        let python = card
+            .as_ref()
+            .map(|card| crate::placement::split_review_python(self.0, card))
+            .transpose()?
+            .flatten();
         let (program, python_adapter) = if let Some(program) = std::env::var_os("PG_SPAWND_ADAPTER")
         {
             if !Path::new(&program).is_absolute() {
                 return Err(ToolError::Internal("route adapter could not start".into()));
             }
             (program, false)
+        } else if let Some(python) = &python {
+            (python.program.clone().into_os_string(), true)
         } else {
             (
                 std::env::var_os("PG_SPAWND_PYTHON")
@@ -73,9 +84,17 @@ impl Adapter<'_> {
                 ToolError::Internal(format!("cannot determine spawn adapter cgroup: {error}"))
             })?
         } else {
-            Command::new(program)
+            Command::new(&program)
         };
+        if let Some(python) = &python {
+            python.apply(&mut cmd);
+        }
         if python_adapter {
+            if python.is_some()
+                || pg_worker_core::writer_families::inherited_python_env(&mut cmd, &program)
+            {
+                cmd.args(["-P", "-s"]);
+            }
             cmd.args(["-m", "plangraph.spawner.cli"]);
         }
         cmd.arg("--state").arg(self.0).args(args);

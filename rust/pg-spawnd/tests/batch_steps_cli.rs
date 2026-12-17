@@ -62,6 +62,59 @@ fn native_batch_steps_registers_and_honors_the_feeder_hold() {
         .exists());
 }
 
+/// A persisted deferral must keep the review step eligible for an explicit retry.
+#[test]
+fn batch_review_deferral_retries_review_without_push() {
+    for interrupted in [false, true] {
+        let fixture = Fixture::new();
+        let receipt = if interrupted {
+            fixture.interrupt("interrupt-deferred");
+            assert_eq!(fixture.rows().len(), 4);
+            // A restart recovers the first attempt and reports it before any live review.
+            fixture.run("accept")
+        } else {
+            fixture.run("defer")
+        };
+        assert_eq!(receipt.code, Some(12), "{receipt:?}");
+        let receipt = receipt.json();
+        assert_eq!(receipt["outcome"], "review_deferred");
+        assert_eq!(receipt["attempt"], 1);
+        assert_eq!(receipt["step_index"], 4);
+        assert_eq!(receipt["cause"]["kind"], "policy");
+        assert_eq!(receipt["cause"]["stage"], "split_dispatch");
+        assert_eq!(
+            receipt["cause"]["reason"],
+            "required_review_family_unavailable"
+        );
+        let before_retry = fixture.calls();
+        assert_eq!(
+            before_retry,
+            ["claim", "worktree", "write", "fast_checks", "review"]
+        );
+        let prefix = fixture.rows();
+        let saved = &prefix[4]["step"];
+        assert_eq!(saved["head"], receipt["head"]);
+        assert_eq!(saved["stamp"], receipt["stamp"]);
+        assert!(saved["result"]["output"]["review"].is_null());
+        assert!(saved["result"]["output"]["verdict"].is_null());
+        assert_eq!(fixture.run("accept").code, Some(0));
+        let rows = fixture.rows();
+        assert_eq!(&rows[..prefix.len()], prefix);
+        assert_eq!(rows[5]["stage"]["attempt"], 2);
+        assert_eq!(rows[5]["step"]["head"], saved["head"]);
+        assert_eq!(rows[5]["step"]["stamp"], saved["stamp"]);
+        assert_eq!(fixture.calls()[before_retry.len()], "review");
+        assert_eq!(
+            fixture
+                .calls()
+                .iter()
+                .filter(|call| *call == "write")
+                .count(),
+            1
+        );
+    }
+}
+
 #[test]
 fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
     use pg_worker_core::{
@@ -111,6 +164,19 @@ exit 2
     );
     let provider = tools.join("provider");
     write_private_executable(&provider, "#!/bin/sh\ntouch provider-called\nexit 99\n");
+    let interpreter = root.join("managed/bin/python");
+    fs::create_dir_all(interpreter.parent().unwrap()).unwrap();
+    fs::write(root.join("managed/pyvenv.cfg"), "").unwrap();
+    let compiled = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+        .arg(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/native_writer_fixture/review_transport.rs"),
+        )
+        .args(["--edition=2021", "-o"])
+        .arg(&interpreter)
+        .output()
+        .unwrap();
+    assert!(compiled.status.success(), "{compiled:?}");
     let record_path = fixture.request().with_file_name("record.json");
     let record = json!({"run_id":"run-fixture", "run_kind":"native-codex", "host":"fixture",
         "status":"running", "repo":repo, "role":"implement", "started":1, "tool_path":path, "base_ref":"refs/heads/main"});
@@ -148,6 +214,7 @@ exit 2
             .env("PLANGRAPH_SPAWN_STATE", root)
             .env("PLANGRAPH_HOST_NAME", "fixture")
             .env("B27_FIXTURE_DAEMON", &daemon)
+            .env("PG_SPAWND_PYTHON", &interpreter)
             .env("PATH", &path)
             .arg("batch-steps")
             .args(&args)

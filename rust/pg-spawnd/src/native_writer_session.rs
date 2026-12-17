@@ -197,7 +197,12 @@ fn preflight(host: &Host, codex: &Path, writer: &Command) -> Result<(), String> 
             "preflight_approval: the unattended writer requires approval_policy=never".into(),
         );
     }
-    let mut command = pg_worker_core::writer_families::python_command(host.python_src.as_deref());
+    let record = super::commands::read_record(&host.record_path)?;
+    let python = host.review_python(&record)?;
+    let mut command = python.as_ref().map_or_else(
+        || pg_worker_core::writer_families::python_command(host.python_src.as_deref()),
+        pg_worker_core::writer_families::ReviewPython::command,
+    );
     command
         .current_dir(&host.cwd)
         .env("PATH", &host.tool_path)

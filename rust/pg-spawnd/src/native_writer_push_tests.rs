@@ -1,5 +1,38 @@
 use super::*;
 
+/// Stale acceptance and checks-only receipts confer no authority on a deferred head.
+#[test]
+fn deferred_green_head_cannot_publish() {
+    let mut writer = fake();
+    let mut saved = run(&mut writer, json!({}), "brief");
+    saved["review_status"] = json!("deferred_to_batch_seat");
+    saved["review_deferred_head"] = json!("final-head");
+    saved["writer_checks_only"] = json!({"head":"final-head"});
+    saved["push_pending"] = json!("final-head");
+    let saved: Value = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+    writer.pushed.clear();
+    let refused = run_resume(&mut writer, saved.clone(), "same-session", "retry push");
+    assert_eq!(refused["exit_code"], 7, "{refused:#}");
+    assert!(writer.pushed.is_empty());
+
+    writer.defer_review_on = Some(2);
+    let parked = run_recheck(&mut writer, saved);
+    assert_eq!(
+        parked["review_status"], "deferred_to_batch_seat",
+        "{parked:#}"
+    );
+    assert!(parked["push_pending"].is_null());
+    assert!(parked["review"].is_null());
+    assert!(parked["reviews"][0]["head_acceptance"].is_null());
+    assert!(writer.pushed.is_empty());
+
+    writer.defer_review_on = None;
+    let reviewed = run_recheck(&mut writer, parked);
+    assert_eq!(reviewed["review"]["verdict"], "ACCEPT", "{reviewed:#}");
+    assert!(reviewed["review_deferred_head"].is_null());
+    assert_eq!(writer.pushed, ["final-head"]);
+}
+
 /// Acceptance releases the writer slot and keeps the exact session and checkout for a fix.
 #[test]
 fn accepted_batch_releases_capacity_and_preserves_its_resume_identity() {

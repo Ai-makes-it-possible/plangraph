@@ -3,6 +3,7 @@ use super::{native_writer, writer_effort, Driver, Host, WRITER_EFFORT};
 use crate::native_writer_remote_resume as remote_resume;
 use pg_worker_core::cargo_build_target::{self, Placement};
 use pg_worker_core::run::record::{run_dir, valid_run_id};
+use pg_worker_core::writer_families::{probe_review_helpers, ReviewPython};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -77,6 +78,89 @@ fn writer_base(record: &Value, card: &Value) -> Result<String, String> {
 }
 
 impl Host {
+    /// Admit the review interpreter before rendering the brief or starting a writer turn.
+    pub(super) fn configure_for_run(
+        &mut self,
+        request: &Value,
+        record: &mut Value,
+    ) -> Result<(), String> {
+        crate::card_sandbox::refuse(&request["card"])?;
+        let python = self
+            .admit_review_python(record)
+            .map_err(|reason| format!("review_interpreter_unavailable: {reason}"))?;
+        if self.review_cli.is_empty() {
+            self.review_cli = vec![
+                python
+                    .program
+                    .to_str()
+                    .ok_or("review_interpreter_unavailable: invalid interpreter path")?
+                    .into(),
+                "-P".into(),
+                "-s".into(),
+                "-m".into(),
+                "plangraph.spawner.cli".into(),
+            ];
+        }
+        record["review_python"] = json!(python);
+        self.configure(request)
+    }
+
+    /// Select a pinned or managed interpreter from the owning supervisor and verify its imports.
+    fn admit_review_python(&self, record: &Value) -> Result<ReviewPython, String> {
+        let registry = crate::prompt::repos();
+        let entry = registry.get("plangraph");
+        let checkout = entry.map_or_else(|| self.repo.clone(), |repo| PathBuf::from(&repo.root));
+        let checkout = checkout.canonicalize().map_err(|error| error.to_string())?;
+        let managed = entry
+            .and_then(|repo| repo.python.as_ref())
+            .map(PathBuf::from);
+        let roots = entry
+            .into_iter()
+            .flat_map(|repo| &repo.import_roots)
+            .map(|root| checkout.join(root))
+            .collect::<Vec<_>>();
+        let setting = std::env::var_os("PG_SPAWND_PYTHON").map(PathBuf::from);
+        let python = if let Some(saved) = record.get("review_python") {
+            let saved: ReviewPython = serde_json::from_value(saved.clone())
+                .map_err(|_| "saved interpreter pin is invalid")?;
+            let expected = setting.as_ref().or_else(|| {
+                (!saved.supervisor_override)
+                    .then_some(managed.as_ref())
+                    .flatten()
+            });
+            if saved.checkout != checkout
+                || saved.roots != roots
+                || expected.is_some_and(|path| *path != saved.program)
+                || (expected.is_none() && !saved.supervisor_override)
+            {
+                return Err("saved interpreter does not match the owning host settings".into());
+            }
+            saved.revalidate()?;
+            saved
+        } else {
+            let supervisor_override = setting.is_some();
+            let program = setting
+                .or(managed)
+                .ok_or("owning host has no managed review interpreter")?;
+            ReviewPython::admit(program, checkout, roots, supervisor_override)?
+        };
+        let command = || {
+            let mut command = python.command();
+            command.env("PATH", &self.tool_path);
+            command
+        };
+        probe_review_helpers(&command)?;
+        let mut help = command();
+        help.args(["-m", "plangraph.spawner.cli", "--help"])
+            .stdin(std::process::Stdio::null());
+        if !pg_worker_core::host_command::capture(&mut help, std::time::Duration::from_secs(20))
+            .is_ok_and(|output| output.status.success())
+        {
+            return Err("managed interpreter could not load the review spawner".into());
+        }
+        Ok(python)
+    }
+
     pub(super) fn from_request(
         request: &Value,
         record: &Value,
@@ -174,6 +258,9 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     super::batch_steps::refuse_legacy(&record_path)?;
     let mut record = request["record"].clone();
+    if let Some(fields) = record.as_object_mut() {
+        fields.remove("review_python");
+    }
     record["native_request_sha256"] = json!(request_digest);
     let directory = record_path.parent().ok_or("record directory missing")?;
     if let Err(reason) = crate::card_sandbox::refuse(&request["card"]) {
@@ -276,10 +363,11 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
     mark_process(&mut record);
     pg_spawnd::lane_guard::publish_marker(request, &mut record);
     let mut host = Host::from_request(request, &record, record_path)?;
-    if let Err(reason) = host.configure(request) {
+    if let Err(reason) = host.configure_for_run(request, &mut record) {
         record["status"] = json!("failed");
         record["exit_code"] = json!(5);
         record["reason"] = json!(reason);
+        record["ended"] = json!(pg_worker_core::run::finalize::now());
         return host.save(&record);
     }
     if let Some((leg, reason)) = &host.review_override {
@@ -423,7 +511,7 @@ fn reopen(state: &Path, id: &str, mode: ResumeMode<'_>) -> Result<Value, String>
     }
     if !matches!(
         record["status"].as_str(),
-        Some("completed" | "failed" | "cancelled")
+        Some("completed" | "failed" | "cancelled" | pg_worker_core::run::record::REVIEW_UNSEATED)
     ) || !record["ended"].is_number()
         || record["survivors"]
             .as_array()
@@ -449,7 +537,7 @@ fn reopen(state: &Path, id: &str, mode: ResumeMode<'_>) -> Result<Value, String>
     if !host.cwd.is_dir() {
         return Err("native writer worktree is gone".into());
     }
-    host.configure(&request)?;
+    host.configure_for_run(&request, &mut record)?;
     let head = host.head()?;
     if let Some(reviewed) = record["review"]["head"]
         .as_str()

@@ -1,6 +1,7 @@
 //! Action and persistence interfaces of the batch step runner.
 use pg_worker_core::batch_steps::{
-    BatchSteps, CiClass, Claim, FastChecks, Fix, Push, Review, TrainJoin, Worktree, Write,
+    BatchSteps, CiClass, Claim, FastChecks, Fix, Push, Review, ReviewOutcome, ReviewRouteCause,
+    TrainJoin, Worktree, Write,
 };
 
 /// One method per step type. An `Err` is a failed attempt and carries its reason.
@@ -20,6 +21,27 @@ pub trait StepActions {
     fn write(&mut self, worktree: &str, brief: &str) -> Result<Write, String>;
     fn fast_checks(&mut self, head: &str) -> Result<FastChecks, String>;
     fn review(&mut self, head: &str, stamp: &str) -> Result<Review, String>;
+    /// Review the checked head and bind any deferral to this checkpoint attempt.
+    fn review_outcome(
+        &mut self,
+        head: &str,
+        stamp: &str,
+        _index: usize,
+        _attempt: u32,
+    ) -> Result<ReviewOutcome, String> {
+        self.review(head, stamp).map(ReviewOutcome::Verdict)
+    }
+    /// Recover only an already settled review deferral from the matching saved intent.
+    fn recover_review_deferral(
+        &mut self,
+        _steps: &BatchSteps,
+        _head: &str,
+        _stamp: &str,
+        _index: usize,
+        _attempt: u32,
+    ) -> Result<Option<ReviewRouteCause>, String> {
+        Ok(None)
+    }
     fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String>;
     fn push(&mut self, head: &str, stamp: &str, review: &str) -> Result<Push, String>;
     fn ci_class(&mut self, head: &str, pr: u64) -> Result<CiClass, String>;

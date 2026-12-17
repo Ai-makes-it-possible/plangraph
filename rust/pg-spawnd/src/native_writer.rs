@@ -14,7 +14,7 @@ mod push;
 #[path = "native_writer_quota.rs"]
 pub(crate) mod quota;
 #[path = "native_writer_review_record.rs"]
-mod review_record;
+pub(crate) mod review_record;
 pub(crate) use review_record::{record_head_acceptance, record_review};
 #[path = "native_writer_stage.rs"]
 mod stage;
@@ -131,7 +131,7 @@ pub(crate) struct ReviewBase {
 pub(crate) const REVIEW_TRIES: usize = 3;
 /// Free disk a writer start needs, before and after its worktree is created.
 pub(crate) const DISK_FLOOR_GB: u64 = 5;
-const REVIEW_DEFERRED: &str = "deferred_to_batch_seat";
+pub(crate) const REVIEW_DEFERRED: &str = "deferred_to_batch_seat";
 /// Fast-check fix turns per head before the run fails.
 const FAST_CHECK_FIXES: usize = 2;
 /// A refused push can trigger two fix turns, subject to the overall review cap.
@@ -257,7 +257,7 @@ pub(crate) fn high_med(text: &str) -> u64 {
         .count() as u64
 }
 pub(crate) fn run(driver: &mut impl Driver, mut record: Value, brief: &str) -> Value {
-    if let Some(result) = push::retry(driver, &mut record) {
+    if let Some(result) = retry_publication(driver, &mut record) {
         return finish(driver, record, result);
     }
     record["manifest"] = json!({
@@ -276,11 +276,23 @@ pub(crate) fn run_resume(
     session: &str,
     prompt: &str,
 ) -> Value {
-    let result = push::retry(driver, &mut record).unwrap_or_else(|| {
+    let result = retry_publication(driver, &mut record).unwrap_or_else(|| {
         writer_attempt(driver, &mut record, prompt, Some(session), false)
             .or_else(|failure| quota_stop(driver, &mut record, failure))
     });
     finish(driver, record, result)
+}
+
+/// A saved review deferral invalidates pending push authority for its exact head.
+fn retry_publication(
+    driver: &mut impl Driver,
+    record: &mut Value,
+) -> Option<Result<i32, (i32, String)>> {
+    let head = record["push_pending"].as_str()?;
+    if review_record::deferred_head(record) == Some(head) {
+        return Some(Err((7, format!("push requires a reviewed head: {head}"))));
+    }
+    push::retry(driver, record)
 }
 
 /// Revalidate the saved head through review, checks and publication without executing Codex.
@@ -323,11 +335,17 @@ fn finish(
             reason = Some("HEAD changed after review".into());
         }
         record["final_head"] = json!(head);
-        collect_terminal_head(driver, &mut record, &head);
+        if exit != pg_worker_core::run::record::REVIEW_UNSEATED_EXIT
+            && review_record::deferred_head(&record) != Some(&head)
+        {
+            collect_terminal_head(driver, &mut record, &head);
+        }
     }
     record["exit_code"] = json!(exit);
     record["status"] = json!(if reason.as_deref() == Some(STOPPED) {
         "stopped"
+    } else if exit == pg_worker_core::run::record::REVIEW_UNSEATED_EXIT {
+        pg_worker_core::run::record::REVIEW_UNSEATED
     } else if exit == 2 {
         "refused"
     } else if exit == 0 {
@@ -343,11 +361,13 @@ fn finish(
             "untested"
         });
     }
-    if matches!(exit, 4 | 9)
-        || (exit == 7
-            && reason
-                .as_deref()
-                .is_some_and(|why| why.starts_with(FAST_CHECKS_BUSY)))
+    if matches!(
+        exit,
+        4 | 9 | pg_worker_core::run::record::REVIEW_UNSEATED_EXIT
+    ) || (exit == 7
+        && reason
+            .as_deref()
+            .is_some_and(|why| why.starts_with(FAST_CHECKS_BUSY)))
     {
         record["result"] = json!("BLOCKED");
     }
@@ -646,24 +666,39 @@ fn resume(
     }
     Ok(())
 }
-/// Retry a review without a verdict bound to `head`, then end BLOCKED (exit 4).
+/// The outcome of reviewing the writer's current head.
+enum ReviewRound {
+    Verdict(Value),
+    BaseStale(Value),
+    Deferred {
+        cause: pg_worker_core::batch_steps::ReviewRouteCause,
+        prior_attempt: Option<String>,
+    },
+}
+
+/// Retry actual reviews without a verdict and surface an exact-head deferral immediately.
 fn review_round(
     driver: &mut impl Driver,
     head: &str,
     previous: Option<&Value>,
-) -> Result<Value, (i32, String)> {
-    let mut last = String::from("no review run");
+) -> Result<ReviewRound, (i32, String)> {
+    let mut last = None;
+    let mut weak = false;
     for _ in 0..REVIEW_TRIES {
         match driver.review(head, previous) {
             Ok(review) if review["head"] == head && review["status"] == REVIEW_DEFERRED => {
-                return Ok(review)
+                let cause = review_record::route_cause(&review).map_err(|reason| (4, reason))?;
+                return Ok(ReviewRound::Deferred {
+                    cause,
+                    prior_attempt: last.as_deref().map(pg_worker_core::redact::redact),
+                });
             }
             Ok(review)
                 if review["head"] == head
                     && ["ACCEPT", "REQUEST_CHANGES"]
                         .contains(&review["verdict"].as_str().unwrap_or("")) =>
             {
-                return Ok(review)
+                return Ok(ReviewRound::Verdict(review))
             }
             Ok(review) if review["status"] == "client_missing" => {
                 return Err((
@@ -675,7 +710,7 @@ fn review_round(
                 ));
             }
             Ok(review) if review["head"] == head && review["status"] == "base_stale" => {
-                return Ok(review);
+                return Ok(ReviewRound::BaseStale(review));
             }
             Ok(review) if review["status"] == "review_running" => {
                 return Err((
@@ -687,17 +722,32 @@ fn review_round(
                 ));
             }
             Ok(review) => {
-                last = review["reason"]
-                    .as_str()
-                    .unwrap_or("weak_verdict")
-                    .to_owned()
+                weak = review["reason"] != "NOREVIEW"
+                    && (review["status"] == "no_verdict" || review["verdict"].is_string());
+                last = Some(
+                    review["reason"]
+                        .as_str()
+                        .unwrap_or("weak_verdict")
+                        .to_owned(),
+                );
             }
-            Err(error) => last = error,
+            Err(error) => {
+                weak = false;
+                last = Some(error);
+            }
         }
     }
     Err((
         4,
-        format!("weak_verdict: no review run returned a verdict on {head}: {last}"),
+        format!(
+            "{}: no review run returned a verdict on {head}: {}",
+            if weak {
+                "weak_verdict"
+            } else {
+                "review_failed"
+            },
+            last.as_deref().unwrap_or("no review run"),
+        ),
     ))
 }
 fn final_gates(

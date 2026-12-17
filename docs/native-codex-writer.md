@@ -198,9 +198,26 @@ The review seat follows the current spawner route. A card can pin a seat with
 `review_leg` and an audited `review_override_reason` of at least ten characters.
 The review record includes the selected leg and its harness. Before each
 automatic review attempt, the worker checks the host's route for repository-capable seats.
-An empty route records `review_status: deferred_to_batch_seat` and the per-leg
-`review_causes`, exits successfully after final gates, and leaves the head for
-the batch review. Once a seat is admitted, normal verdict retries apply.
+An unavailable route records `review_status: deferred_to_batch_seat` with
+`review_deferred_head`, the review basis and a structured `review_cause`.
+The cause records the stage and reason for a policy refusal, verified quota
+limit, or routing infrastructure failure. An untyped command failure retains
+its redacted diagnostic as infrastructure evidence. A completed seat still
+uses the existing verdict checks and retry budget.
+
+The writer releases its place with exit 12 (`review_unseated`) and leaves the
+head ineligible for publication. A batch stores the deferral against its exact
+head, stamp and review attempt. An explicit restart retries that same review
+step. If the restart recovers a settled deferral whose intent survived an
+interruption, it first reports the recovered attempt. The next invocation can
+retry it. The original verdict checkpoint format remains readable.
+
+The owning supervisor pins its absolute `PG_SPAWND_PYTHON` override or its
+registered Plangraph interpreter and import roots before a writer turn. The
+worker checks the spawner import and review helpers, saves the verified pin
+in the private run record and uses it again on resume. Missing or changed
+interpreter bindings report `review_interpreter_unavailable` before a turn
+starts.
 The card's `review_dir` selects a target-host directory; the default is
 `<worktree>/reviews`. The run record stores `writer_status_path` and
 `writer_slices_path`. A card can set either path explicitly using an absolute

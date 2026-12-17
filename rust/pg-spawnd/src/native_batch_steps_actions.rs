@@ -13,12 +13,9 @@ use pg_spawnd::{
     step_runner::StepActions,
     step_runner_shell::{CommandRunner, ShellConfig, ShellSteps},
 };
-use pg_worker_core::{
-    batch_steps::{
-        BatchSteps, CiClass, Claim, FastChecks, Fix, Push, Review, TrainJoin, Verdict, Worktree,
-        Write,
-    },
-    run::record::valid_run_id,
+use pg_worker_core::batch_steps::{
+    BatchSteps, CiClass, Claim, FastChecks, Fix, Push, Review, ReviewOutcome, TrainJoin, Verdict,
+    Worktree, Write,
 };
 use serde_json::{json, Value};
 use std::{
@@ -265,11 +262,22 @@ impl StepActions for Actions {
         self.record["exit_code"] = json!(code);
         if let Ok(head) = self.host.head() {
             self.record["final_head"] = json!(head);
-            native_writer::collect_terminal_head(&mut self.host, &mut self.record, &head);
+            if code != pg_worker_core::run::record::REVIEW_UNSEATED_EXIT
+                && native_writer::review_record::deferred_head(&self.record) != Some(head.as_str())
+            {
+                native_writer::collect_terminal_head(&mut self.host, &mut self.record, &head);
+            }
         }
-        self.record["status"] = json!(if code == 0 { "completed" } else { "failed" });
+        self.record["status"] = json!(match code {
+            0 => "completed",
+            pg_worker_core::run::record::REVIEW_UNSEATED_EXIT =>
+                pg_worker_core::run::record::REVIEW_UNSEATED,
+            _ => "failed",
+        });
         self.record["ended"] = json!(pg_worker_core::run::finalize::now());
-        self.host.save(&self.record)
+        self.host.save(&self.record)?;
+        self.host.end_cargo_target(true);
+        Ok(())
     }
 
     fn claim(&mut self, items: &[String]) -> Result<Claim, String> {
@@ -323,36 +331,37 @@ impl StepActions for Actions {
     }
 
     fn review(&mut self, head: &str, stamp: &str) -> Result<Review, String> {
+        match self.review_outcome(head, stamp, 0, 0)? {
+            ReviewOutcome::Verdict(review) => Ok(review),
+            ReviewOutcome::Deferred(deferred) => Err(deferred.cause.reason),
+        }
+    }
+
+    /// Bind a route deferral before extracting seat evidence from an ordinary review result.
+    fn review_outcome(
+        &mut self,
+        head: &str,
+        stamp: &str,
+        step_index: usize,
+        attempt: u32,
+    ) -> Result<ReviewOutcome, String> {
         self.renew()?;
         self.clean_head(Some(head))?;
         self.stamp(head, Some(stamp))?;
         let run = self.review_run(head, stamp)?;
-        let id = run["run_id"]
-            .as_str()
-            .filter(|id| valid_run_id(id))
-            .ok_or("native review did not return a run receipt")?
-            .to_owned();
-        if run["head"] != head {
-            return Err("native review returned another head".into());
-        }
-        let verdict = match run["verdict"].as_str() {
-            Some("ACCEPT") => Verdict::Accept,
-            Some("REQUEST_CHANGES")
-                if run["text"]
-                    .as_str()
-                    .is_some_and(|text| !text.trim().is_empty()) =>
-            {
-                Verdict::RequestChanges
-            }
-            _ => return Err("native reviewer did not provide an exact, actionable verdict".into()),
-        };
-        self.record["batch_review_receipts"][&id] = run.clone();
-        self.save_review(run, verdict);
-        self.host.save(&self.record)?;
-        Ok(Review {
-            verdict,
-            review: id,
-        })
+        self.record_review_outcome(run, head, stamp, step_index, attempt)
+    }
+
+    /// Verify that the retained review intent has the matching terminal route disposition.
+    fn recover_review_deferral(
+        &mut self,
+        steps: &BatchSteps,
+        head: &str,
+        stamp: &str,
+        index: usize,
+        attempt: u32,
+    ) -> Result<Option<pg_worker_core::batch_steps::ReviewRouteCause>, String> {
+        self.recover_deferral(steps, head, stamp, index, attempt)
     }
 
     fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String> {
@@ -380,6 +389,9 @@ impl StepActions for Actions {
     }
 
     fn push(&mut self, head: &str, stamp: &str, review: &str) -> Result<Push, String> {
+        if native_writer::review_record::deferred_head(&self.record) == Some(head) {
+            return Err(format!("push requires a reviewed head: {head}"));
+        }
         self.renew()?;
         self.stamp(head, Some(stamp))?;
         let accepted = self.load_review(head, review, Verdict::Accept)?;
