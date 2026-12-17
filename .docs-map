@@ -236,6 +236,7 @@ rust/pg-ctx/src/nav/connected.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/review_pack.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/test_vacuity.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/tests/connected_review.rs -> docs/REVIEW-METHOD.md
+rust/plangraph-cli/src/review_approval.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/review_fallback.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/review_handoff.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/tests/review_handoff.rs -> docs/REVIEW-METHOD.md

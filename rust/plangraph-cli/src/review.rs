@@ -14,6 +14,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "review_approval.rs"]
+mod approval;
 #[path = "review_seat_completion.rs"]
 mod completion;
 #[path = "review_fallback.rs"]
@@ -24,6 +26,7 @@ mod gate;
 mod outcome;
 #[path = "review_part_report.rs"]
 mod part_report;
+pub use approval::format_approval;
 use outcome::{evaluate_seat_record, print_seat};
 
 #[derive(Debug, Clone)]
@@ -499,42 +502,6 @@ mod seat_family_tests {
         assert!(!requires_distinct_families(true, Some("replacement")));
         assert!(!requires_distinct_families(false, None));
     }
-}
-
-pub fn format_approval(
-    base_sha: &str,
-    head_sha: &str,
-    item: Option<&str>,
-    families: &[String],
-    outcomes: &[SeatOutcome],
-) -> String {
-    let mut lines = vec![
-        format!("ITEM: {}", item.unwrap_or("none")),
-        format!("BASE: {base_sha}"),
-        format!("WRITER_FAMILIES: {}", families.join(",")),
-    ];
-    for s in outcomes {
-        let v_str = s.verdict.map(SeatVerdict::as_str).unwrap_or("MISSING");
-        lines.push(format!(
-            "SEAT {}/{} run={} status={} exit={} leg={} family={} verdict={} test_gaming={} harness={} files_read={:?} paths={}",
-            s.index,
-            s.total,
-            s.run_id,
-            s.status,
-            s.exit_code,
-            s.leg,
-            s.family,
-            v_str,
-            s.test_gaming.as_str(),
-            s.harness,
-            s.files_read.as_deref().unwrap_or("none"),
-            s.paths_summary
-        ));
-    }
-    lines.push(format!("HEAD: {head_sha}"));
-    lines.push("VERDICT: PASS".to_owned());
-    lines.push(String::new());
-    lines.join("\n")
 }
 
 /// Extend the inferred writer-family exclusions without changing approval attribution.
