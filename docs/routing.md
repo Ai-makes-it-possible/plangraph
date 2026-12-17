@@ -502,6 +502,10 @@ lock uses the remaining admission budget and returns `seat_queue_timeout` when
 it expires. Seats with a zero queue budget get up to 30 seconds to acquire the
 lock for the occupancy scan. [Seat admission](checkpoints/LE-SEAT-BURST-DRAINS-SMART-REVIEW-LEG.md)
 
+Admission streams local run records under the bucket lock and reconciles stale
+supervisors before counting seats. Remote receipt mirrors do not consume local
+review capacity.
+
 ## Review quota fallback
 
 When a native review hits a quota, the spawner records the refusal on the

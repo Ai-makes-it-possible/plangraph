@@ -20,13 +20,15 @@ fn fixture() -> (TestDir, Value) {
     let spec = json!({"argv":["sh"],"cwd":dir,"env":{},"stdin":null});
     (TestDir(dir), spec)
 }
-fn script(dir: &std::path::Path, body: &str) -> LaunchAdapter {
+pub(super) fn script(dir: &std::path::Path, body: &str) -> LaunchAdapter {
     let path = dir.join("launch");
     pg_worker_core::executable_test_support::write_private_executable(
         &path,
         format!("#!/bin/sh\n{body}\n"),
     );
-    LaunchAdapter(Some(path.into_os_string()), "python3".into())
+    LaunchAdapter::from_lookup(&|key| {
+        (key == "PG_SPAWND_LAUNCH_CMD").then(|| path.clone().into_os_string())
+    })
 }
 #[test]
 fn contract_table() {
@@ -165,15 +167,15 @@ fn exited_adapter_closes_descendant_pipes() {
 fn lookup_rules_and_missing_program() {
     let (dir, _) = fixture();
     let default = LaunchAdapter::from_lookup(&|_| None);
-    assert!(default.0.is_none());
-    assert_eq!(default.1, "python3");
+    assert!(default.program.is_none());
+    assert_eq!(default.python, "python3");
     let adapter = LaunchAdapter::from_lookup(&|key| match key {
         "PG_SPAWND_LAUNCH_CMD" => Some("".into()),
         "PG_SPAWND_PYTHON" => Some(dir.join("missing").into_os_string()),
         _ => None,
     });
-    assert!(adapter.0.is_none());
-    assert_eq!(adapter.1, dir.join("missing").into_os_string());
+    assert!(adapter.program.is_none());
+    assert_eq!(adapter.python, dir.join("missing").into_os_string());
     let relative = LaunchAdapter::from_lookup(&|_| Some("relative".into()));
     for (adapter, has_os_error) in [(adapter, true), (relative, false)] {
         let message = adapter

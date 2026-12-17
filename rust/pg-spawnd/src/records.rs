@@ -285,6 +285,17 @@ pub(crate) fn read_record(state: &Path, run_id: &Value) -> Result<Value, ToolErr
     refresh_remote(state, read_local_record(state, id)?)
 }
 
+/// Forward an active receipt to the state directory that owns its run.
+fn refresh_remote(state: &Path, record: Value) -> Result<Value, ToolError> {
+    if (record["run_kind"] == "native-codex" || record["placed_checkout"].is_string())
+        && record["overflow_remote"] == true
+        && (record["status"] == "running" || record["ended"].is_null())
+    {
+        return crate::placement::owner_control(state, &record, "result");
+    }
+    Ok(record)
+}
+
 /// Read the local record and its path before reconciliation.
 fn local_record(state: &Path, id: &str) -> Result<(std::path::PathBuf, Value), ToolError> {
     let path = run_dir(state, id)
@@ -300,31 +311,30 @@ pub(crate) fn read_local_record(state: &Path, id: &str) -> Result<Value, ToolErr
     Ok(supervisors::refresh(state, &path, record))
 }
 
+/// Read and reconcile one local record during a streaming scan.
+pub(crate) fn read_local_record_at(state: &Path, path: &Path) -> Result<Value, ToolError> {
+    let record = read_record_file(path)?;
+    Ok(supervisors::refresh(state, path, record))
+}
+
 /// Probe a queued supervisor without changing its status or claiming its queue.
 pub(crate) fn supervisor_gone(record: &Value) -> bool {
     supervisors::gone(record).is_some()
 }
 
-/// Forward an active receipt to the state directory that owns its run.
-fn refresh_remote(state: &Path, record: Value) -> Result<Value, ToolError> {
-    if (record["run_kind"] == "native-codex" || record["placed_checkout"].is_string())
-        && record["overflow_remote"] == true
-        && (record["status"] == "running" || record["ended"].is_null())
-    {
-        return crate::placement::owner_control(state, &record, "result");
-    }
-    Ok(record)
-}
-
-/// Enumerate candidate record paths in stable order.
-fn record_paths(state: &Path) -> Vec<std::path::PathBuf> {
-    let mut paths: Vec<_> = std::fs::read_dir(state.join("runs"))
+/// Iterate durable run record paths without materializing the run inventory.
+pub(crate) fn run_record_paths(state: &Path) -> impl Iterator<Item = std::path::PathBuf> {
+    std::fs::read_dir(state.join("runs"))
         .into_iter()
         .flatten()
         .filter_map(Result::ok)
         .filter(|e| e.file_name().to_string_lossy().starts_with("run-"))
         .map(|e| e.path().join("record.json"))
-        .collect();
+}
+
+/// Find on-disk run records in a stable order.
+fn record_paths(state: &Path) -> Vec<std::path::PathBuf> {
+    let mut paths: Vec<_> = run_record_paths(state).collect();
     paths.sort();
     paths
 }
@@ -332,9 +342,7 @@ fn record_paths(state: &Path) -> Vec<std::path::PathBuf> {
 /// Settle abandoned local supervisors before the daemon starts taking requests.
 pub(crate) fn reconcile_supervisors(state: &Path) {
     for path in record_paths(state) {
-        if let Ok(record) = read_record_file(&path) {
-            supervisors::refresh(state, &path, record);
-        }
+        let _ = read_local_record_at(state, &path);
     }
 }
 

@@ -152,6 +152,34 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// Admission must reconcile a stale supervisor as it streams the inventory.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stale_supervisor_does_not_occupy_a_streamed_review_slot() {
+        let state = tempfile::tempdir().unwrap();
+        let pid = std::process::id();
+        let start =
+            pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid).unwrap();
+        let id = "run-a";
+        let dir = state.path().join("runs").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("record.json");
+        let leg = json!({"id":"fixture", "harness":"opencode"});
+        let record = json!({
+            "run_id":id, "status":"running", "role":"review", "started":1.0,
+            "supervisor_pid":pid, "supervisor_pid_start":start+1, "chosen_leg":leg
+        });
+        std::fs::write(&path, record.to_string()).unwrap();
+
+        let policy = json!({"legs":{"fixture":1}});
+        let slot = crate::seat_admission::reserve_now(state.path(), &leg, &policy)
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        assert!(slot.is_some());
+        let saved = pg_spawnd::record_file::read_json(&path).unwrap();
+        assert_eq!(saved["status"], "failed");
+        assert_eq!(saved["reason"], "orphaned");
+    }
+
     /// A reaped supervisor must free the writer place and disappear from live ps output.
     #[cfg(target_os = "linux")]
     #[test]

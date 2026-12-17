@@ -239,7 +239,7 @@ fn live_review_runs_count_and_a_reservation_is_not_counted_twice() {
     write("run-d", "running", 1000.5, Some(&slot.token()));
     let (count, _) = occupied(
         state.path(),
-        &crate::records::list_runs(state.path()),
+        crate::records::list_runs(state.path()),
         HYDROGEN,
         1001.0,
     );
@@ -247,7 +247,7 @@ fn live_review_runs_count_and_a_reservation_is_not_counted_twice() {
     drop(slot);
     let (count, _) = occupied(
         state.path(),
-        &crate::records::list_runs(state.path()),
+        crate::records::list_runs(state.path()),
         HYDROGEN,
         1001.0,
     );
@@ -306,7 +306,7 @@ fn an_unrelated_run_started_just_before_a_reservation_does_not_release_it() {
     record_for(state.path(), "run-mine", 1000.2, Some(&slot.token()));
     let (count, finished) = occupied(
         state.path(),
-        &crate::records::list_runs(state.path()),
+        crate::records::list_runs(state.path()),
         HYDROGEN,
         1001.0,
     );

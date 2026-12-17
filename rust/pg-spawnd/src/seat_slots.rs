@@ -1,7 +1,8 @@
 //! Host-local review slot occupancy and reservation files.
 use super::{
     catalog::{provider, Bucket},
-    refused, Reservation, LOCK_NAME, RESERVATION_TTL, TOKEN_FIELD,
+    occupancy::occupied,
+    refused, Reservation, LOCK_NAME,
 };
 use crate::errors::ToolError;
 use serde_json::Value;
@@ -31,67 +32,26 @@ fn leg_of(record: &Value) -> Option<&Value> {
 }
 
 /// The recorded leg of each live local review, excluding previews and launch failures.
-fn live_legs(records: &[Value]) -> impl Iterator<Item = &Value> {
-    records
-        .iter()
-        .filter(|r| {
-            r["role"] == "review"
-                && !crate::runs::terminal(r)
-                && r["dry_run"] != true
-                && r["origin_receipt"] != true
-                && r["overflow_remote"] != true
-        })
-        .filter_map(leg_of)
+pub(super) fn live_leg(record: &Value) -> Option<&Value> {
+    if record["role"] == "review"
+        && !crate::runs::terminal(record)
+        && record["dry_run"] != true
+        && record["origin_receipt"] != true
+        && record["overflow_remote"] != true
+    {
+        leg_of(record)
+    } else {
+        None
+    }
 }
 
 /// Report currently recorded review seats by serving provider.
 pub(super) fn provider_usage(records: &[Value]) -> BTreeMap<String, usize> {
     let mut counts = BTreeMap::new();
-    for provider in live_legs(records).filter_map(provider) {
+    for provider in records.iter().filter_map(live_leg).filter_map(provider) {
         *counts.entry(provider.to_owned()).or_default() += 1;
     }
     counts
-}
-
-/// Seats in a bucket: live review runs, plus reservations no run record names yet. A reservation whose
-/// token a run record carries is that seat's: the run counts itself and the reservation is finished.
-pub(super) fn occupied(
-    state: &Path,
-    records: &[Value],
-    bucket: &Bucket,
-    now: f64,
-) -> (usize, Vec<PathBuf>) {
-    let live = live_legs(records)
-        .filter(|leg| bucket.contains(leg))
-        .count();
-    let named: std::collections::BTreeSet<&str> = records
-        .iter()
-        .filter_map(|r| r[TOKEN_FIELD].as_str())
-        .collect();
-    let dir = slot_dir(state, &bucket.key);
-    let mut count = live;
-    let mut finished = Vec::new();
-    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-        let path = entry.path();
-        let Some(token) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if token == LOCK_NAME {
-            continue;
-        }
-        let Some(at) = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|t| t.trim().parse::<f64>().ok())
-        else {
-            continue;
-        };
-        if named.contains(token) || now - at >= RESERVATION_TTL {
-            finished.push(path);
-        } else {
-            count += 1;
-        }
-    }
-    (count, finished)
 }
 
 /// Locate the shared lock and reservations for an admission bucket.
@@ -160,12 +120,10 @@ pub(super) fn take(
         wait
     };
     let _lock = lock_bucket(state, bucket, began, lock_wait, ports)?;
-    let (count, stale) = occupied(
-        state,
-        &crate::records::list_runs(state),
-        bucket,
-        ports.now(),
-    );
+    let records = crate::records::run_record_paths(state)
+        .filter_map(|path| crate::records::read_local_record_at(state, &path).ok())
+        .filter(|record| record["run_id"].is_string());
+    let (count, stale) = occupied(state, records, bucket, ports.now());
     for path in stale {
         let _ = std::fs::remove_file(path);
     }

@@ -43,6 +43,8 @@ roles exclude implementation have zero native writer places, even with
 configured general or per-project limits. Under the admission lock,
 the target counts running and waiting native writers, excludes runs with proven
 dead owners through the local process check, and publishes the run record.
+The occupancy scan reconciles local supervisor records before it counts them.
+Result requests for active remote runs follow the receipt to the owning host.
 Waiting native writers retain their own lane keys. Unrelated lanes can start
 when the host has another place.
 Active checks and fix rounds within that run keep its place.

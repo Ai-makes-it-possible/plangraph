@@ -163,7 +163,7 @@ pub use part_acceptance::{
 mod part_client;
 pub use part_client::{
     configured_review_parts, dispatch_review_parts, dispatch_review_seats, needs_review_parts,
-    supervisor_review_route,
+    preview_limits, supervisor_review_route,
 };
 
 #[path = "review_part_integration.rs"]

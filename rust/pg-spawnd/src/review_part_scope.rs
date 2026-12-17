@@ -226,23 +226,45 @@ pub(crate) fn plan(
 
 /// Fix one manifest for all required families using the most restrictive leg limits.
 pub(crate) fn joint_plan(args: &Args, legs: &[Value]) -> Result<ScopePlan, ToolError> {
+    let policy = core::configured_review_parts();
+    if legs.iter().any(|leg| leg["tool_mode"] != "tools") {
+        return Err(parameter(
+            "split review requires repository-capable family slots",
+        ));
+    }
+    let combined = legs
+        .iter()
+        .map(|leg| ReviewLimits::from_policy(&policy, leg))
+        .reduce(ReviewLimits::restrict)
+        .ok_or_else(|| parameter("split review has no admitted families"))?;
+    let plan = plan_joint_range(args, combined)?;
+    Ok(ScopePlan {
+        plan,
+        limits: combined,
+        policy,
+        inline: false,
+        reused: vec![],
+    })
+}
+
+/// Preview the pinned manifest from local Git objects before creating any reviewer seat.
+pub(crate) fn preview(args: &Args) -> Result<Value, ToolError> {
+    let limits = core::preview_limits(&core::configured_review_parts());
+    let plan = plan_joint_range(args, limits)?;
+    Ok(json!({
+        "status":"dry_run", "passed":false, "manifest_digest":plan.manifest.digest(),
+        "manifest":plan.manifest, "seats":[], "planning_limits":"configured"
+    }))
+}
+
+/// Build the scopes shared by the direct preview and the routed family slots.
+fn plan_joint_range(args: &Args, combined: ReviewLimits) -> Result<ReviewPlan, ToolError> {
     let reference = &args["card"]["diff_ref"];
     let range = resolve(reference)?;
     let scope = scoped_paths(reference)?;
     let files =
         core::measure_review_patches(&range.root, &range.base, &range.head, scope.as_deref())
             .map_err(parameter)?;
-    let policy = core::configured_review_parts();
-    let combined = legs
-        .iter()
-        .map(|leg| ReviewLimits::from_policy(&policy, leg))
-        .reduce(ReviewLimits::restrict)
-        .ok_or_else(|| parameter("split review has no admitted families"))?;
-    if legs.iter().any(|leg| leg["tool_mode"] != "tools") {
-        return Err(parameter(
-            "split review requires repository-capable family slots",
-        ));
-    }
     let mut plan = core::plan_review_parts(
         &range.base,
         &range.head,
@@ -267,13 +289,7 @@ pub(crate) fn joint_plan(args: &Args, legs: &[Value]) -> Result<ScopePlan, ToolE
         .map(Path::new)
         .unwrap_or(&range.root);
     core::add_integration_parts(&mut plan, checkout, &files, criteria, scope.as_deref());
-    Ok(ScopePlan {
-        plan,
-        limits: combined,
-        policy,
-        inline: false,
-        reused: vec![],
-    })
+    Ok(plan)
 }
 
 /// Prepare a patch prompt after workspace isolation, so the reviewer can see the artifact.
@@ -323,15 +339,9 @@ pub(crate) fn attach(
         prefix.push_str(&core::escape_payload(part.bytes));
         prefix.push_str("Use the pinned checkout to inspect this file if needed.\n");
     }
-    prefix.push_str("Part map:\n");
-    for (index, other) in part.manifest.parts.iter().enumerate() {
-        prefix.push_str(&format!(
-            "{} {}: {}\n",
-            index + 1,
-            other.name.as_deref().unwrap_or("files"),
-            core::escape_payload(other.paths.join(", ").as_bytes())
-        ));
-    }
+    // The manifest stays in the group receipt. Putting its full path map in
+    // every seat makes prompt admission depend on unrelated review scopes.
+    prefix.push_str(&format!("Review manifest: {}\n", part.digest));
     prefix.push_str("Echo the exact HEAD, list FILES READ, give TEST-GAMING, and finish with the review verdict.\n\n");
     crate::prompt_prefix::prepend(launch, &prefix)
         .map_err(|_| parameter("unsafe review prompt carrier"))?;

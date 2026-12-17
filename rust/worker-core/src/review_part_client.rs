@@ -25,15 +25,21 @@ pub fn configured_review_parts() -> Value {
 pub fn needs_review_parts(repo: &Path, base: &str, head: &str) -> Result<bool, String> {
     let files = measure_review_patches(repo, base, head, None)?;
     let policy = configured_review_parts();
-    let mut limits = ReviewLimits::from_policy(&policy, &Value::Null);
+    let limits = preview_limits(&policy);
+    let plan = plan_review_parts(base, head, &files, limits, &Value::Null, "", false, false)?;
+    Ok(plan.manifest.parts.len() > 1 || files.iter().any(|file| file.omitted))
+}
+
+/// Apply the tightest configured limits before a live route selects the review legs.
+pub fn preview_limits(policy: &Value) -> ReviewLimits {
+    let mut limits = ReviewLimits::from_policy(policy, &Value::Null);
     if let Some(overrides) = policy["legs"].as_object() {
         for id in overrides.keys() {
-            let next = ReviewLimits::from_policy(&policy, &json!({"id":id}));
+            let next = ReviewLimits::from_policy(policy, &json!({"id":id}));
             limits = limits.restrict(next);
         }
     }
-    let plan = plan_review_parts(base, head, &files, limits, &Value::Null, "", false, false)?;
-    Ok(plan.manifest.parts.len() > 1 || files.iter().any(|file| file.omitted))
+    limits
 }
 
 /// Send one pinned split request to the spawner, including the worker checkout.
@@ -73,6 +79,8 @@ pub fn dispatch_review_seats(
     leg: Option<&str>,
     seats: bool,
 ) -> Result<Value, String> {
+    let mut card = card.clone();
+    card["review_parts"] = json!(false);
     let mut args = json!({
         "role":"review", "verbose":true, "card":card, "prompt":prompt,
         "writer_families":writers, "wait_seconds":wait_seconds, "dry_run":dry, "seats":seats

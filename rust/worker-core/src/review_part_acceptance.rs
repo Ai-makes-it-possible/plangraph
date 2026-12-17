@@ -1,6 +1,7 @@
 //! Require independently served verdicts for every pinned manifest scope.
 use super::{ReviewManifest, SeatVerdict};
 use crate::run::record::valid_run_id;
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -130,6 +131,22 @@ pub fn validate_review_join_with_families(
     let records = group["seats"]
         .as_array()
         .ok_or("split review witnesses missing")?;
+    let shared_prior = group
+        .get("reuse_manifest")
+        .filter(|value| !value.is_null())
+        .map(|value| {
+            let manifest = ReviewManifest::deserialize(value)
+                .map_err(|_| "split review prior manifest is malformed")?;
+            let digest = manifest.digest();
+            Ok::<_, &str>((manifest, digest))
+        })
+        .transpose()?;
+    let mut proofs = BTreeMap::new();
+    for proof in group["reused"].as_array().into_iter().flatten() {
+        if let Some(run) = proof["run_id"].as_str() {
+            proofs.entry(run).or_insert(proof);
+        }
+    }
     let mut votes = Vec::new();
     let mut passing_families = BTreeSet::new();
     for record in records {
@@ -178,14 +195,20 @@ pub fn validate_review_join_with_families(
             return Err("split review scope and witness heads differ".into());
         }
         if seen != head {
-            let proof = group["reused"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|proof| proof["run_id"] == vote.run)
+            let proof = proofs
+                .get(vote.run)
                 .ok_or("split review is missing its prior witness provenance")?;
-            let prior: ReviewManifest = serde_json::from_value(proof["manifest"].clone())
-                .map_err(|_| "split review prior manifest is malformed")?;
+            // Older receipts embedded the prior manifest independently for each witness.
+            let legacy;
+            let (prior, prior_digest) = if let Some(shared) = &shared_prior {
+                (&shared.0, shared.1.as_str())
+            } else {
+                let manifest = ReviewManifest::deserialize(&proof["manifest"])
+                    .map_err(|_| "split review prior manifest is malformed")?;
+                let digest = manifest.digest();
+                legacy = (manifest, digest);
+                (&legacy.0, legacy.1.as_str())
+            };
             let current_index = proof["index"]
                 .as_u64()
                 .and_then(|index| usize::try_from(index).ok())
@@ -197,10 +220,10 @@ pub fn validate_review_join_with_families(
                 .get(current_index)
                 .ok_or("missing destination part")?;
             if prior.head != seen
-                || prior.digest() != vote.manifest_digest
+                || prior_digest != vote.manifest_digest
                 || old.digest != vote.patch_digest
                 || verdict != SeatVerdict::Pass
-                || !reusable(&prior, old, &manifest, new)
+                || !reusable(prior, old, &manifest, new)
             {
                 return Err("split review reuse differs in patch, callers or criteria".into());
             }
@@ -278,42 +301,11 @@ fn receipt_path(state: &std::path::Path, head: &str) -> Result<std::path::PathBu
         .join(format!("joined-{head}.json")))
 }
 
-/// Keep the full manifest and witnessed seat identities alongside succinct verdict evidence.
-pub fn compact_receipt(group: &Value) -> Value {
-    let seats: Vec<_> = group["seats"].as_array().into_iter().flatten().map(|seat| {
-        let text = crate::review_text::record_answer(seat).unwrap_or_default();
-        let evidence = serde_json::json!({
-            "files_read": super::files_read_text(&text),
-            "verdict": super::parse_verdict_text(&text).map(SeatVerdict::as_str),
-        });
-        serde_json::json!({
-            "run_id": seat["run_id"], "head_sha": seat["head_sha"], "host":seat["host"],
-            "role": seat["role"], "status":seat["status"], "exit_code":seat["exit_code"],
-            "review_group":seat["review_group"], "chosen_leg":seat["chosen_leg"],
-            "served_family":seat["served_family"], "served_model":seat["served_model"],
-            "served_model_mismatch":seat["served_model_mismatch"],
-            "witness_kind":seat["witness_kind"], "review_replay_digest":seat["review_replay_digest"],
-            "item_key":seat["item_key"], "started":seat["started"], "ended":seat["ended"],
-            "stdout_tail":format!("HEAD: {}\nFILES READ: {}\nTEST-GAMING: {}\nVERDICT: {}\n",
-                super::parse_head_line_text(&text).unwrap_or_default(),
-                evidence["files_read"].as_str().unwrap_or("none"),
-                super::parse_test_gaming_text(&text).as_str(),
-                evidence["verdict"].as_str().unwrap_or("PENDING")),
-        })
-    }).collect();
-    let mut receipt = serde_json::json!({
-        "seat_group":group["seat_group"], "manifest":group["manifest"], "manifest_digest":group["manifest_digest"],
-        "receipt_run_id":group["receipt_run_id"], "seats":seats, "reused":group["reused"],
-    });
-    for field in ["status", "passed", "reason", "verdict"] {
-        if let Some(value) = group.get(field) {
-            receipt[field] = value.clone();
-        }
-    }
-    receipt
-}
+#[path = "review_part_receipt.rs"]
+mod receipt;
+pub use receipt::compact_receipt;
 
-/// Find a compatible review of a part without changing the old run or its scope.
+/// Find compatible witnesses. The caller carries the prior manifest once for the whole join.
 pub fn reusable_part_receipts(current: &ReviewManifest, prior: &Value) -> Vec<Value> {
     let Ok(previous) = serde_json::from_value::<ReviewManifest>(prior["manifest"].clone()) else {
         return Vec::new();
@@ -355,7 +347,7 @@ pub fn reusable_part_receipts(current: &ReviewManifest, prior: &Value) -> Vec<Va
         {
             reused.push(
                 serde_json::json!({"run_id":record["run_id"],"index":index+1,
-                "manifest":previous,"record":record}),
+                "record":record}),
             );
         }
     }

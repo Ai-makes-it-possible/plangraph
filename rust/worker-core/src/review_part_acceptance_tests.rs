@@ -167,7 +167,18 @@ fn fix_round_reuses_only_unchanged_scopes_and_preserves_original_runs() {
         seats.push(witness(&new, 1, family, 8 + family_index));
         seats.push(witness(&new, 2, family, 10 + family_index));
     }
-    let group = serde_json::json!({"manifest":new,"manifest_digest":new.digest(),"reused":reused,"seats":seats});
+    let mut group = serde_json::json!({"manifest":new,"manifest_digest":new.digest(),
+        "reuse_manifest":old,"reused":reused,"seats":seats});
+    assert_eq!(
+        validate_review_join(&group, &new.head, &[]).unwrap(),
+        SeatVerdict::Pass
+    );
+    group["reuse_manifest"]["head"] = "wrong".into();
+    assert!(validate_review_join(&group, &new.head, &[]).is_err());
+    group["reuse_manifest"] = Value::Null;
+    for proof in group["reused"].as_array_mut().unwrap() {
+        proof["manifest"] = serde_json::json!(old);
+    }
     assert_eq!(
         validate_review_join(&group, &new.head, &[]).unwrap(),
         SeatVerdict::Pass

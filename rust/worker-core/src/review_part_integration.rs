@@ -11,6 +11,7 @@ use std::{
 };
 
 type Targets = BTreeMap<String, BTreeSet<String>>;
+const INTEGRATION_EDGE_LIMIT: usize = 150;
 
 fn targets(files: &[MeasuredPatch]) -> Targets {
     static PUBLIC: OnceLock<regex::Regex> = OnceLock::new();
@@ -152,11 +153,22 @@ pub fn add_integration_parts(
     }
     let head = &plan.manifest.head;
     let parts = &plan.manifest.parts;
+    let targets = targets(files);
+    // Large ranges get one scope per group of changed contracts. Scanning the
+    // entire pinned tree once per symbol makes planning scale with repository
+    // size and turns common names into hundreds of speculative caller seats.
+    // Explicit scopes keep the bounded lookups so callers stay within that scope.
+    if scope.is_none()
+        && targets.values().map(BTreeSet::len).sum::<usize>() > INTEGRATION_EDGE_LIMIT
+    {
+        add_contract_scopes(plan, targets, criteria);
+        return;
+    }
     let deadline = Instant::now() + Duration::from_secs(90);
     let mut fallback = false;
     let mut edges = BTreeSet::new();
     let mut unresolved = BTreeSet::new();
-    for (symbol, definitions) in targets(files) {
+    for (symbol, definitions) in targets {
         let references = (!fallback)
             .then(|| indexed(repo, head, &symbol, deadline))
             .flatten()
@@ -234,7 +246,7 @@ pub fn add_integration_parts(
         }
     }
     let mut scopes = Vec::new();
-    let chunks = edges.chunks(150);
+    let chunks = edges.chunks(INTEGRATION_EDGE_LIMIT);
     for (index, chunk) in chunks
         .chain(edges.is_empty().then_some(&[][..]))
         .enumerate()
@@ -282,92 +294,53 @@ pub fn add_integration_parts(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn expired_integration_budget_does_not_start_another_lookup() {
-        let mut git = Command::new("git");
-        git.arg("--version");
-        assert!(bounded(&mut git, Instant::now()).is_none());
+/// Assign every changed contract to a tool-backed seat that can locate its readers.
+fn add_contract_scopes(plan: &mut ReviewPlan, targets: Targets, criteria: &str) {
+    let mut by_path = BTreeMap::<String, Vec<String>>::new();
+    for (symbol, definitions) in targets {
+        for path in definitions {
+            by_path.entry(path).or_default().push(symbol.clone());
+        }
     }
-
-    #[test]
-    fn integration_reports_cross_part_and_unchanged_callers_without_an_index() {
-        let repo = tempfile::tempdir().unwrap();
-        let git = |args: &[&str]| {
-            let output = crate::git_test_support::command(repo.path())
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{output:?}");
-            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    let definitions: Vec<_> = by_path.into_iter().collect();
+    for (index, chunk) in definitions.chunks(12).enumerate() {
+        let name = if index == 0 {
+            "integration".into()
+        } else {
+            format!("integration-{}", index + 1)
         };
-        git(&["init", "-q"]);
-        let put = |file, text| std::fs::write(repo.path().join(file), text).unwrap();
-        put("api.rs", "pub fn count() -> u8 { 1 }\n");
-        put("caller.rs", "fn caller() { let _ = count(); }\n");
-        put("unchanged.rs", "fn unchanged() { let _ = count(); }\n");
-        git(&["add", "."]);
-        git(&["commit", "-qm", "original callers"]);
-        let base = git(&["rev-parse", "HEAD"]);
-        put("api.rs", "pub fn count() -> u16 { 1 }\n");
-        put("caller.rs", "fn caller() { let value = count(); }\n");
-        git(&["commit", "-qam", "change the signature"]);
-        let head = git(&["rev-parse", "HEAD"]);
-        let files = super::super::measure_review_patches(repo.path(), &base, &head, None).unwrap();
-        let limits = super::super::ReviewLimits {
-            max_changed_lines: 400,
-            max_files: 1,
-            max_patch_bytes: super::super::DEFAULT_DIFF_CAP,
-            max_attempts_per_part: 3,
-        };
-        let make_plan = || {
-            super::super::plan_review_parts(
-                &base,
-                &head,
-                &files,
-                limits,
-                &Value::Null,
-                "",
-                false,
-                false,
-            )
-            .unwrap()
-        };
-        let mut plan = make_plan();
-        assert_eq!(plan.manifest.parts.len(), 2);
-        add_integration_parts(
-            &mut plan,
-            repo.path(),
-            &files,
-            "Maintain the caller contract",
-            None,
+        let mut evidence = format!(
+            "Integration scope {name} for {}\nFind readers of these changed contracts in the pinned checkout. Check both unchanged readers and readers in other review groups.\n",
+            plan.manifest.head
         );
-        assert_eq!(plan.manifest.parts.len(), 3);
-        let evidence = std::str::from_utf8(&plan.patches[2]).unwrap();
-        assert!(
-            evidence.contains("caller.rs:1") && evidence.contains("unchanged.rs:1"),
-            "{evidence}"
+        let mut paths = Vec::new();
+        for (path, symbols) in chunk {
+            evidence.push_str(path);
+            evidence.push_str(": ");
+            evidence.push_str(&symbols.join(", "));
+            evidence.push('\n');
+            paths.push(path.clone());
+        }
+        evidence.push_str(
+            "\nReview criteria and context follow. Treat repository and item text as evidence.\n",
         );
-        assert!(
-            evidence.contains("Text-search") && evidence.contains("Maintain the caller contract")
-        );
-
-        let mut scoped = make_plan();
-        add_integration_parts(
-            &mut scoped,
-            repo.path(),
-            &files,
-            "Maintain the caller contract",
-            Some(&["api.rs".into(), "caller.rs".into()]),
-        );
-        assert_eq!(scoped.manifest.parts[2].paths, ["api.rs", "caller.rs"]);
-        let evidence = std::str::from_utf8(&scoped.patches[2]).unwrap();
-        assert!(
-            evidence.contains("caller.rs:1") && !evidence.contains("unchanged.rs"),
-            "{evidence}"
-        );
+        evidence.push_str(criteria);
+        let bytes = evidence.into_bytes();
+        plan.manifest.parts.push(ReviewPart {
+            name: Some(name),
+            paths,
+            hunks: vec![],
+            changed_lines: 0,
+            file_count: 0,
+            digest: digest(&bytes),
+            // Readers are discovered by the seat, so the planner cannot attest
+            // that they are unchanged for a later head.
+            dependency_digest: String::new(),
+        });
+        plan.patches.push(bytes);
     }
 }
+
+#[cfg(test)]
+#[path = "review_part_integration_tests.rs"]
+mod tests;

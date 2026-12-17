@@ -5,6 +5,8 @@ use std::{path::Path, path::PathBuf, time::Duration};
 
 #[path = "seat_catalog.rs"]
 mod catalog;
+#[path = "seat_occupancy.rs"]
+mod occupancy;
 #[path = "seat_slots.rs"]
 mod slots;
 use catalog::{catalog_bucket, provider, Bucket, Policy};
@@ -380,8 +382,13 @@ mod catalog_tests;
 
 /// Inspect existing per-leg reservation fixtures through the same bucket scanner.
 #[cfg(test)]
-fn occupied(state: &Path, records: &[Value], id: &str, now: f64) -> (usize, Vec<PathBuf>) {
-    slots::occupied(
+fn occupied(
+    state: &Path,
+    records: impl IntoIterator<Item = impl std::borrow::Borrow<Value>>,
+    id: &str,
+    now: f64,
+) -> (usize, Vec<PathBuf>) {
+    occupancy::occupied(
         state,
         records,
         &Bucket {
