@@ -1,0 +1,14 @@
+path	disposition	budget	entry points	new or changed
+.docs-map	write	15	S1 protocol registration	changed
+capabilities.toml	write	12	S1 protocol registration	changed
+changelog.d/run-completion-generation-ack.md	write	10	S1 receipt transport	new
+docs/SPAWNER.md	write	24	S1 receipt transport	changed
+rust/Cargo.lock	write	12	S1 crypto dependencies	changed
+rust/plangraph-cli/Cargo.toml	write	6	S1 signed sender dependencies	changed
+rust/plangraph-cli/src/fleet_msg/broker.rs	write	255	S1 signed post and replay	new
+rust/plangraph-cli/src/fleet_msg/endpoint.rs	write	95	S1 keeper post and raw reads	changed
+rust/plangraph-cli/src/fleet_msg/mod.rs	write	70	S1 broker transport command	changed
+rust/plangraph-cli/tests/completion_generation_ack.rs	write	365	S1 literal addressee ACK fixture, confirmed-row replay and unmapped-host refusal	new
+rust/worker-core/Cargo.toml	write	6	S1 signature dependency	changed
+rust/worker-core/src/completion_receipt.rs	write	265	S1 canonical proof and settlement	new
+rust/worker-core/src/lib.rs	write	4	S1 proof registration	changed

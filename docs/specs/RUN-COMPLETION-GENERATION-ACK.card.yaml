@@ -1,0 +1,55 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "RUN-COMPLETION-GENERATION-ACK": {
+      "outcome": "Settle a completion over the signed fleet bus only with the admitted incarnation\u2019s proof, including after a sequence-only transport ACK or a wrong proof.",
+      "read_set": [
+        "rust/pg-spawnd/src/run_generation.rs",
+        "rust/test_support/keeper_postgres.rs",
+        "src/plangraph/fleet_bus/client.py",
+        "src/plangraph/fleet_bus/contract.py",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/auth.py",
+        "src/plangraph/keeper/cli.py",
+        "src/plangraph/keeper/store_messages.py",
+        "tests/fleet_bus/vectors/sign.json"
+      ],
+      "write_set": [
+        ".docs-map",
+        "capabilities.toml",
+        "changelog.d/run-completion-generation-ack.md",
+        "docs/SPAWNER.md",
+        "rust/Cargo.lock",
+        "rust/plangraph-cli/Cargo.toml",
+        "rust/plangraph-cli/src/fleet_msg/broker.rs",
+        "rust/plangraph-cli/src/fleet_msg/endpoint.rs",
+        "rust/plangraph-cli/src/fleet_msg/mod.rs",
+        "rust/plangraph-cli/tests/completion_generation_ack.rs",
+        "rust/worker-core/Cargo.toml",
+        "rust/worker-core/src/completion_receipt.rs",
+        "rust/worker-core/src/lib.rs"
+      ],
+      "exports": [
+        "CompletionReceipt",
+        "CompletionReceipt::transport_id",
+        "fleet-msg broker-post",
+        "fleet-msg broker-read"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test completion_generation_ack completion_receipt_exact_session",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "secrets",
+        "public-contract"
+      ],
+      "estimate_tokens": 38000
+    }
+  }
+}
