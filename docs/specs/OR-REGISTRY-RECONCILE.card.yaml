@@ -1,0 +1,72 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "OR-REGISTRY-RECONCILE": {
+      "outcome": "Move every configured gateway client to the central upstream endpoint and exclude the dead transports from deployed routes.",
+      "read_set": [
+        "src/plangraph/routing_support/clients.py",
+        "src/plangraph/routing_support/opencode_overlay.py",
+        "src/plangraph/routing_support/opencode_render.py",
+        "src/plangraph/routing_support/leg_state_flag.py",
+        "src/plangraph/routing_support/quota_snapshots.py",
+        "src/plangraph/routing_support/liveness.py",
+        "src/plangraph/routing_support/host_keys.py",
+        "src/plangraph/planner/legs.py",
+        "src/plangraph/planner/route_policy.py",
+        "src/plangraph/planner/routing.py",
+        "src/plangraph/spawner/cli.py",
+        "src/plangraph/spawner/service.py",
+        "src/plangraph/spawner/launch_spec.py",
+        "src/plangraph/spawner/runner.py",
+        "tools/registry.py",
+        "tools/combo-contract.py",
+        "deploy/omniroute/apply.sh",
+        "deploy/omniroute/combos.json",
+        "deploy/omniroute/live/server-combos.json",
+        "tests/omniroute/_apply_node_sandbox.sh",
+        "rust/plangraph-cli/tests/route_shadow.rs",
+        "rust/test_support/python.rs"
+      ],
+      "write_set": [
+        "catalog/ai-registry.json",
+        "src/plangraph/planner/route_policy.json",
+        "deploy/omniroute/clients/models.md",
+        "deploy/omniroute/README.md",
+        "docs/opencode-gateway.md",
+        "docs/routing.md",
+        "rust/plangraph-cli/tests/central_gateway_cutover.rs",
+        "tests/omniroute/test_registry.py",
+        "tests/omniroute/test_registry_render.py",
+        "rust/plangraph-cli/tests/omniroute_registry_cutover.rs",
+        ".docs-map",
+        "changelog.d/OR-REGISTRY-RECONCILE.md"
+      ],
+      "exports": [
+        "central_route_every_host",
+        "configured_routes_skip_dead_legs",
+        "central_rollout_restart_resumes_by_host",
+        "central_drift_refuses_missing_management_file",
+        "central_drift_reads_with_management_file",
+        "direct_spark_stays_omitted",
+        "registry_renders_ignore_expiry",
+        "render_preserves_paid_markers_and_ide_surface"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "command -v omniroute >/dev/null",
+        "python3 tools/registry.py render omniroute --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test central_gateway_cutover --test omniroute_registry_cutover && python3 tools/registry.py check && python3 tools/registry.py render omniroute --check && python3 tools/registry.py render litellm --check && python3 tools/registry.py render ide --check && python3 tools/registry.py render openhands --check && python3 tools/registry.py render models-doc --check --docs deploy/omniroute/clients/models.md && python3 tools/combo-contract.py && AUTOOS_OMNIROUTE_URL=http://127.0.0.1:1 bash deploy/omniroute/apply.sh --dry-run",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "live-step"
+      ],
+      "estimate_tokens": 18000
+    }
+  }
+}

@@ -1,0 +1,13 @@
+path	disposition	budget	entry points	new or changed
+catalog/ai-registry.json	write	30	remove the gated direct Meta leg and mark the direct Meta providers unavailable	changed
+src/plangraph/planner/route_policy.json	write	8	pause native Muse and exclude both direct Meta review legs	changed
+deploy/omniroute/clients/models.md	write	38	generated Spark row and direct Meta and Spark guidance	changed
+deploy/omniroute/README.md	write	110	approved central export binding, attended CLI credential preflight, both drift reads, apply, rollback and resume receipts	changed
+docs/opencode-gateway.md	write	56	independent parent route reader and final child endpoint precedence and read-back	changed
+docs/routing.md	write	24	configured transport exclusions and site policy read-back	changed
+rust/plangraph-cli/tests/central_gateway_cutover.rs	write	360	route and launch-spec replay, parent providers requests, two-host rollback and central drift credential fixtures	new
+tests/omniroute/test_registry.py	write	15	delete the superseded direct Spark declaration case	changed
+tests/omniroute/test_registry_render.py	write	97	delete the migrated expiry, paid block and extra-surface cases	changed
+rust/plangraph-cli/tests/omniroute_registry_cutover.rs	write	185	direct Spark absence, retained exclusions and parity through all five renders	new
+.docs-map	write	4	map the Rust cutover and registry fixtures to their contracts	changed
+changelog.d/OR-REGISTRY-RECONCILE.md	write	6	slice one fleet cutover	new
