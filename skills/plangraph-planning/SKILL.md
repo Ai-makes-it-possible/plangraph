@@ -279,10 +279,10 @@ source or remembered from another system is a hypothesis to measure.
    change`; the review ends with `FILES READ` and `VERDICT`. The reviewer verifies claims in the
    code and the rules before it judges them. A decision that carries neither data nor an
    `EXPERIMENT` label with a measurement plan is a finding, at least MED (rule 3.76).
-4. Rounds continue until no HIGH and no MED finding is left. The no-progress stop is the one
-   `skills/batch-writer/SKILL.md` step 10 states for fix rounds: 3 rounds in a row that do not
-   bring HIGH plus MED below the best count so far end the loop and force a replan. A plan
-   review has no round ceiling beyond that stop.
+4. Rounds continue until no HIGH and no MED finding is left. Apply the no-progress threshold
+   from `rust/pg-spawnd/src/round_progress.rs` to the plan's finding count: 3 rounds in a row
+   without bringing HIGH plus MED below the best count end the loop and force a replan.
+   Count round 1 as the first miss. Plan review has no round ceiling beyond that stop.
    Split the stalled part into its own note, and build a multi-actor state machine as an
    executable model with its checks; do not review it as prose again.
 5. Each review is a file next to the plan (`reviews/<plan>-<seat>-r<n>.txt`). The plan's change
