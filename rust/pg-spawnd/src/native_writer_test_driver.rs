@@ -239,6 +239,9 @@ impl Driver for Fake {
         }
         Ok(Some("refs/heads/lane/fixture".into()))
     }
+    fn push_for_review(&mut self, head: &str) -> Result<Option<String>, String> {
+        self.push(head)
+    }
     fn record_quota(&mut self, limit: &crate::native_writer::quota::Limit) -> Result<(), String> {
         self.quota_booked.push(limit.clone());
         Ok(())

@@ -163,3 +163,37 @@ fn refused_deferred_slices_do_not_end_the_writer_run() {
     );
     assert_eq!(driver.pushed.len(), 1, "{record}");
 }
+
+/// Exhausted seats publish a checked head for independent review without a third attempt.
+#[test]
+fn native_defers_and_publishes_after_two_no_verdict_seats() {
+    let mut driver = Fake {
+        verdicts: vec![("no_verdict", 0), ("no_verdict", 0), ("ACCEPT", 0)],
+        ..fake()
+    };
+    let record = run(&mut driver, json!({}), "brief");
+    assert_eq!(driver.reviews.len(), 2);
+    assert_eq!(record["exit_code"], 0, "{record}");
+    assert_eq!(record["review_status"], "deferred_to_batch_seat");
+    assert_eq!(record["review_deferred"]["head"], record["final_head"]);
+    assert_eq!(record["review_deferred"]["reason"], "no_verdict");
+    assert_eq!(record["status_line"], "DEFERRED");
+    assert_eq!(driver.stamped, ["final-head"]);
+    assert_eq!(driver.pushed, ["final-head"]);
+    assert!(record["review"]["verdict"].is_null());
+}
+
+/// A red exact head stays local when its reviewers return no verdict.
+#[test]
+fn native_does_not_publish_an_unchecked_deferred_head() {
+    let mut driver = Fake {
+        verdicts: vec![("no_verdict", 0), ("no_verdict", 0), ("ACCEPT", 0)],
+        fast_failures: 1,
+        ..fake()
+    };
+    let record = run(&mut driver, json!({}), "brief");
+    assert_eq!(driver.reviews.len(), 2);
+    assert_eq!(record["exit_code"], 7, "{record}");
+    assert_eq!(record["review_deferred"]["head"], record["final_head"]);
+    assert!(driver.pushed.is_empty());
+}

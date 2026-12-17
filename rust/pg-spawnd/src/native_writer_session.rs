@@ -75,7 +75,7 @@ pub(super) fn execute_with_disk_guard(
         .write_all(payload.as_bytes())
         .map_err(|e| e.to_string())?;
     input.rewind().map_err(|e| e.to_string())?;
-    command.stdin(Stdio::from(input));
+    pg_worker_core::host_command::child_stdin(&mut command, Some(Stdio::from(input)));
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -306,7 +306,7 @@ mod tests {
             .unwrap();
             pg_worker_core::executable_test_support::write_executable(
                 dir.path().join("codex"),
-                "#!/bin/sh\necho launched\n[ -d \"$CARGO_TARGET_DIR\" ] || exit 9\nprintf '%s\\n' '{\"type\":\"thread.started\",\"thread_id\":\"fixture\"}' '{\"type\":\"turn.completed\"}'\n",
+                "#!/bin/sh\necho launched\n[ -d \"$CARGO_TARGET_DIR\" ] || exit 9\ncat > writer-input.txt\nprintf '%s\\n' '{\"type\":\"thread.started\",\"thread_id\":\"fixture\"}' '{\"type\":\"turn.completed\"}'\n",
             );
             pg_worker_core::executable_test_support::write_executable(
                 dir.path().join("df"),
@@ -334,6 +334,9 @@ mod tests {
                     .contains("launched"));
             } else {
                 assert_eq!(result.as_deref(), Ok("fixture"), "{result:?}");
+                assert!(fs::read_to_string(host.cwd.join("writer-input.txt"))
+                    .unwrap()
+                    .starts_with("fixture\n"));
             }
         }
     }

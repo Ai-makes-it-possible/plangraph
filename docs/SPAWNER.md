@@ -358,10 +358,20 @@ The native supervisor stops a review process group after its first-output
 deadline if both output streams stay empty. The deadline defaults to three
 minutes and can be set with the admitted leg's `first_output_seconds` setting.
 The run records the leg, deadline, prompt size and patch size where available.
+The [review leg catalog](../catalog/review-leg-limits.json) supplies each leg's
+changed-line ceiling and wall-clock budget. Route output carries both limits and
+the planner uses the tightest changed-line ceiling when seats share a manifest.
+At the wall-clock deadline the supervisor ends the process group and records
+`status: timeout` and a `review_timeout` outcome with the leg, part index, elapsed
+milliseconds and last activity timestamp. A timed-out attempt supplies no vote.
 Within its retry budget, a split scope sends the same prompt and patch to the
 next eligible leg in its required review slot.
 When attempts overlap, a change request takes precedence over a pass. A pass
 waits for any still-running attempt within the review deadline.
+
+Native writer turns, supervised seats, probes and hand launches receive EOF on
+stdin. A prompt or request carried over stdin has a finite file or a pipe that
+closes when its payload is written.
 
 A split review receipt counts when independent reviewers accept every manifest
 scope in both required slots. When SubQ is unavailable on the route, its
@@ -371,6 +381,10 @@ The spawner checks the group's writer exclusions before saving the joined receip
 The receipt and review history record the final join verdict and completion status.
 The beta review gate reuses the split join validator to verify receipt
 coverage and writer exclusions before counting serving families.
+
+In-worker review limits each part and family slot to two attempts. The split
+dispatcher reports exhausted part indices so a native writer can hand off the
+exact head for a batch review.
 
 Small integration plans list up to 150 cross-scope and unchanged reader edges
 per scope. The reviewer verifies references found through text search when the

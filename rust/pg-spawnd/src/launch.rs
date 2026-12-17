@@ -240,7 +240,7 @@ impl LaunchAdapter {
             cmd
         };
         admit_review_build(&mut cmd, &request, self.resolve_review_build)?;
-        cmd.stdin(Stdio::piped())
+        pg_worker_core::host_command::child_stdin(&mut cmd, Some(Stdio::piped()))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         #[cfg(unix)]

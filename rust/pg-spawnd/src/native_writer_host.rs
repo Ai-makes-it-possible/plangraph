@@ -825,6 +825,19 @@ impl Driver for Host {
         }
         Ok(Some(target))
     }
+    /// Only managed lanes can receive a head awaiting review.
+    fn push_for_review(&mut self, head: &str) -> Result<Option<String>, String> {
+        if !self.lab.enabled
+            && self
+                .push_ref
+                .as_deref()
+                .is_some_and(pg_worker_core::fast_check_stamp::is_lane_target)
+        {
+            self.push(head)
+        } else {
+            Ok(None)
+        }
+    }
     fn record_quota(&mut self, limit: &crate::native_writer::quota::Limit) -> Result<(), String> {
         let mut argv = vec![
             "quota-result".into(),

@@ -31,14 +31,45 @@ pub(super) fn accepted(
             "push requires ACCEPT and the green stamp for {head}"
         ));
     }
+    publish(record, head, || driver.push(head))?;
+    record.as_object_mut().unwrap().remove("push_pending");
+    record["status_line"] = json!("DONE");
+    Ok(())
+}
+
+/// Hand off a green lane head for independent review and retain any push refusal.
+pub(super) fn deferred(
+    driver: &mut impl Driver,
+    record: &mut Value,
+    head: &str,
+) -> Result<i32, (i32, String)> {
+    match publish(record, head, || driver.push_for_review(head)) {
+        Ok(()) => {
+            record["status_line"] = json!("DEFERRED");
+            Ok(0)
+        }
+        Err(failure) => {
+            push_failure(record, head, &failure);
+            Err((
+                7,
+                format!("push of review-deferred head {head} failed: {failure}"),
+            ))
+        }
+    }
+}
+
+/// Publish the configured ref and record the duration of an attempted push.
+fn publish(
+    record: &mut Value,
+    head: &str,
+    push: impl FnOnce() -> Result<Option<String>, String>,
+) -> Result<(), String> {
     let started = stage::now();
-    let pushed = driver.push(head);
+    let pushed = push();
     if !matches!(pushed, Ok(None)) {
         stage::record(record, "push", head, started);
     }
     record["pushed"] = json!(pushed?);
-    record.as_object_mut().unwrap().remove("push_pending");
-    record["status_line"] = json!("DONE");
     Ok(())
 }
 

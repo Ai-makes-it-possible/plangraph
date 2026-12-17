@@ -161,9 +161,9 @@ pub(crate) fn launch(args: &[String], input: impl Read, out: &mut dyn Write) -> 
             .map_err(|_| "cannot rewind private resume input")?;
         let mut cmd =
             Command::new(std::env::current_exe().map_err(|_| "cannot resolve pg-spawnd")?);
-        cmd.args(["resume", id, "--request-stdin", "--state"])
+        pg_worker_core::host_command::child_stdin(&mut cmd, Some(Stdio::from(body)))
+            .args(["resume", id, "--request-stdin", "--state"])
             .arg(state)
-            .stdin(Stdio::from(body))
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         // The writer outlives the SSH or WSL hop that delivers this acknowledgement.

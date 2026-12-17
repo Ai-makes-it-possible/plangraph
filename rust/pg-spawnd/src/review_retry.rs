@@ -101,7 +101,10 @@ pub(crate) fn hook_with_group(
             && !record.path().with_file_name("cancelled").exists()
             && record.get("survivors").is_none()
             && status != Status::DryRun;
-        if can_start && transport {
+        // A native split part delegates retries to its persisted per-part attempt budget.
+        let native_part =
+            args["card"]["native_writer_run"].is_string() && record.get("review_group").is_some();
+        if can_start && transport && !native_part {
             if let Some(spec) = retry_transport(record, &args, &leg, attempt, &group, &mut followup)
             {
                 return Some(spec);
@@ -175,6 +178,9 @@ fn bounded_review_stop(record: &RunRecord, status: Status) -> bool {
         )
     ) {
         return false;
+    }
+    if status == Status::Timeout && value["review_timeout"]["kind"] == "wall_clock" {
+        return true;
     }
     let exhausted = matches!(status, Status::Timeout | Status::Stalled)
         || matches!(reason, Some("stalled" | "stuck"))

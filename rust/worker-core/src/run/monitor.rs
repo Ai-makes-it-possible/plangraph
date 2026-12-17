@@ -4,7 +4,7 @@ use super::{
     group::*,
     record::{RunRecord, Status},
     resource::{self, Measurements, ResourceSample},
-    review_silence::{ReviewInput, FIRST_OUTPUT_TIMEOUT},
+    review_silence::{ReviewInput, FIRST_OUTPUT_TIMEOUT, WALL_CLOCK_TIMEOUT},
     scrub::Scrubber,
     supervise::*,
 };
@@ -50,6 +50,9 @@ fn attempt(
     permit: &mut Option<Permit>,
     usage: &mut Measurements,
 ) -> Option<RunSpec> {
+    if record.get("review_timeout").is_some() {
+        record.set("review_timeout", Value::Null);
+    }
     let mut grouped: Option<Grouped> = None;
     let mut capture = None;
     let mut attempt_usage = None;
@@ -195,7 +198,7 @@ fn attempt(
         metrics.observe(probe());
         let mut last = Instant::now();
         let mut seq = 0;
-        let mut silent = false;
+        let mut deadline_reached = false;
         let (exit, was_cancelled) = loop {
             if cancelled() {
                 break (None, true);
@@ -211,13 +214,25 @@ fn attempt(
                 Err(_) => break (None, false),
                 _ => {}
             }
+            if let Some(timeout) = review.as_ref().and_then(|review| {
+                review.wall_timeout(launched.elapsed(), || c.snapshot().last_activity_ts)
+            }) {
+                record.set("review_timeout", json!(timeout));
+                record.set("reason", json!(WALL_CLOCK_TIMEOUT));
+                let _ = record.push_event(json!({
+                    "event":WALL_CLOCK_TIMEOUT,"ts":finalize::now(),"outcome":timeout
+                }));
+                finalize::save(record);
+                deadline_reached = true;
+                break (None, false);
+            }
             if let Some(review) = review
                 .as_ref()
                 .filter(|review| review.expired(launched.elapsed()) && !c.received_output())
             {
                 let _ = record.push_event(review.event());
                 record.set("reason", json!(FIRST_OUTPUT_TIMEOUT));
-                silent = true;
+                deadline_reached = true;
                 break (None, false);
             }
             if last.elapsed() >= rt.cfg.save_every {
@@ -256,7 +271,7 @@ fn attempt(
         }
         c.flush_live();
         (
-            if silent {
+            if deadline_reached {
                 1
             } else if record
                 .get("reason")

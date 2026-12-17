@@ -58,7 +58,7 @@ use std::{
     borrow::Cow,
     io::{self, BufWriter, IsTerminal, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::Command,
     sync::LazyLock,
 };
 
@@ -386,9 +386,8 @@ fn local(
     if let Some(pin) = &pin {
         pin.revalidate()?;
     }
-    let output = Command::new(argv[0])
+    let output = pg_worker_core::host_command::child_stdin(&mut Command::new(argv[0]), None)
         .args(&argv[1..])
-        .stdin(Stdio::inherit())
         .current_dir(&args.cwd)
         .envs(target_env)
         .env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", compact)

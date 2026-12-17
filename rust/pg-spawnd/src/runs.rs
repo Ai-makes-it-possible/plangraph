@@ -606,6 +606,12 @@ pub(crate) fn finish_with_allowlist(
         "skip_reason":if status == Status::Completed || dry { None } else { record.get("reason") },
         "provider_response":null,"stdout_tail":record.get("stdout_tail"),"stderr_tail":record.get("stderr_tail")});
     let mut completion = completion;
+    if let Some(timeout) = record
+        .get("review_timeout")
+        .filter(|outcome| outcome.is_object())
+    {
+        completion["review_timeout"] = timeout.clone();
+    }
     if record.get("witness_kind").and_then(Value::as_str) == Some("cli_reported") {
         for key in [
             "served_model",

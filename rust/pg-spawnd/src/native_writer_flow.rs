@@ -2,8 +2,8 @@
 use super::{
     fast_checks_through_infra, final_gates, high_med, prompt_text, push, push_failure,
     record_head_acceptance, record_review, resume, resume_review_fix, review_round, round_cap,
-    round_stop, stage, timing, verify_round_head, Driver, FAST_CHECK_FIXES, NO_COMMIT_RESUMES,
-    PUSH_FIXES, REVIEW_DEFERRED, REVIEW_TRIES, STOPPED,
+    round_stop, stage, timing, verify_round_head, Driver, ReviewRound, FAST_CHECK_FIXES,
+    NO_COMMIT_RESUMES, PUSH_FIXES, REVIEW_DEFERRED, REVIEW_TRIES, STOPPED,
 };
 use serde_json::{json, Value};
 use std::{io::Read, path::Path};
@@ -349,7 +349,20 @@ pub(super) fn writer_attempt(
             let started = stage::now();
             let review = review_round(driver, &head, previous.as_ref());
             stage::record(record, "review", &head, started);
-            let review = review?;
+            let review = match review? {
+                ReviewRound::Report(review) => review,
+                ReviewRound::Exhausted(causes) => {
+                    record["review_status"] = json!(REVIEW_DEFERRED);
+                    record["review_causes"] = json!(causes);
+                    record["review_deferred"] = json!({"head":head,"reason":"no_verdict"});
+                    driver.save(record).map_err(|error| (7, error))?;
+                    run_checked_head(driver, record, &head)?
+                        .map_err(|error| (7, format!("fast checks failed on {head}: {error}")))?;
+                    driver.gates().map_err(|error| (7, error))?;
+                    verify_round_head(driver, record, &session, &head)?;
+                    return push::deferred(driver, record, &head);
+                }
+            };
             if review["status"] == "base_stale" {
                 base_retries += 1;
                 record["review_base_retry"] = review;

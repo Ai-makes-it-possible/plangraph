@@ -197,13 +197,28 @@ pub(crate) fn route(state: &Path, args: &Args) -> Result<String, ToolError> {
         text
     };
     let text = resolve_work_mode(mode, &text)?;
-    if args.get("role").and_then(Value::as_str) != Some("review") || args.contains_key("leg") {
+    if args.get("role").and_then(Value::as_str) != Some("review") {
         return Ok(text);
     }
     let mut plan: Value = serde_json::from_str(&text)
         .map_err(|_| ToolError::Internal("invalid review plan".into()))?;
-    crate::review_health::demote(state, &mut plan, &crate::records::list_runs(state));
+    bind_review_limits(&mut plan["first_leg"]);
+    for leg in plan["legs"].as_array_mut().into_iter().flatten() {
+        bind_review_limits(leg);
+    }
+    if !args.contains_key("leg") {
+        crate::review_health::demote(state, &mut plan, &crate::records::list_runs(state));
+    }
     Ok(plan.to_string())
+}
+
+/// Record the catalog ceilings in each routed review leg.
+fn bind_review_limits(leg: &mut Value) {
+    if leg.is_object() {
+        leg["review_limits"] = serde_json::json!(
+            pg_worker_core::review_leg_limits::ReviewLegLimits::for_leg(leg)
+        );
+    }
 }
 
 fn resolve_work_mode(

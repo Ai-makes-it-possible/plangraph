@@ -160,6 +160,8 @@ rust/plangraph-cli/src/oversight/checks/alpha*.rs -> docs/landing-train.md
 rust/pg-spawnd/src/native_writer_crash_fixture.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_alpha_tests.rs -> docs/native-codex-writer.md
 rust/worker-core/src/review_part_*.rs -> docs/SPAWNER.md
+rust/worker-core/src/review_leg_limits.rs -> docs/SPAWNER.md
+catalog/review-leg-limits.json -> docs/SPAWNER.md
 rust/pg-spawnd/src/review_part_*.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/native_writer_review_part_join.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/review_part_attempt.rs -> docs/SPAWNER.md

@@ -90,6 +90,10 @@ pub(crate) trait Driver {
     fn push(&mut self, _head: &str) -> Result<Option<String>, String> {
         Ok(None)
     }
+    /// Publish a checked head to its configured review lane, if any.
+    fn push_for_review(&mut self, _head: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
     /// Book a usage-limit stop of the writer leg in the leg state the route reads.
     fn record_quota(&mut self, _limit: &quota::Limit) -> Result<(), String> {
         Ok(())
@@ -127,8 +131,10 @@ pub(crate) struct ReviewBase {
     #[serde(skip)]
     pub already_on_main: bool,
 }
-/// Review attempts per round before the run ends BLOCKED for want of a verdict.
+/// Retry budget for stale bases and review infrastructure failures.
 pub(crate) const REVIEW_TRIES: usize = 3;
+/// A native writer yields its head after this many attempts without a verdict.
+pub(crate) const NO_VERDICT_ATTEMPTS: usize = 2;
 /// Free disk a writer start needs, before and after its worktree is created.
 pub(crate) const DISK_FLOOR_GB: u64 = 5;
 const REVIEW_DEFERRED: &str = "deferred_to_batch_seat";
@@ -300,6 +306,9 @@ pub(crate) fn run_recheck(driver: &mut impl Driver, mut record: Value) -> Value 
         "check_fix_from",
         "accepted_check_fix",
         "push_pending",
+        "review_status",
+        "review_causes",
+        "review_deferred",
     ] {
         fields.remove(name);
     }
@@ -502,8 +511,16 @@ fn lifecycle(
     unreachable!()
 }
 /// Fields of an ended run that `writer-resume` of a saved request drops before it restarts.
-pub(crate) const SAVED_REOPEN_FIELDS: &[&str] =
-    &["ended", "exit_code", "reason", "result", "status_line"];
+pub(crate) const SAVED_REOPEN_FIELDS: &[&str] = &[
+    "ended",
+    "exit_code",
+    "reason",
+    "result",
+    "status_line",
+    "review_status",
+    "review_causes",
+    "review_deferred",
+];
 /// Fields of an ended run that `pg-spawnd resume` drops before it restarts.
 pub(crate) const RESUME_REOPEN_FIELDS: &[&str] = &[
     "ended",
@@ -514,6 +531,9 @@ pub(crate) const RESUME_REOPEN_FIELDS: &[&str] = &[
     "round_counts",
     "status_line",
     "review_test_status",
+    "review_deferred",
+    "review_causes",
+    "review_status",
     "push_retry_count",
     "pushed",
     "ledger_error",
@@ -646,24 +666,30 @@ fn resume(
     }
     Ok(())
 }
-/// Retry a review without a verdict bound to `head`, then end BLOCKED (exit 4).
+enum ReviewRound {
+    Report(Value),
+    Exhausted(Vec<Value>),
+}
+
+/// Keep exact-head seat failures separate from failures to obtain a review record.
 fn review_round(
     driver: &mut impl Driver,
     head: &str,
     previous: Option<&Value>,
-) -> Result<Value, (i32, String)> {
+) -> Result<ReviewRound, (i32, String)> {
     let mut last = String::from("no review run");
+    let mut misses = Vec::new();
     for _ in 0..REVIEW_TRIES {
         match driver.review(head, previous) {
             Ok(review) if review["head"] == head && review["status"] == REVIEW_DEFERRED => {
-                return Ok(review)
+                return Ok(ReviewRound::Report(review));
             }
             Ok(review)
                 if review["head"] == head
                     && ["ACCEPT", "REQUEST_CHANGES"]
                         .contains(&review["verdict"].as_str().unwrap_or("")) =>
             {
-                return Ok(review)
+                return Ok(ReviewRound::Report(review));
             }
             Ok(review) if review["status"] == "client_missing" => {
                 return Err((
@@ -675,7 +701,7 @@ fn review_round(
                 ));
             }
             Ok(review) if review["head"] == head && review["status"] == "base_stale" => {
-                return Ok(review);
+                return Ok(ReviewRound::Report(review));
             }
             Ok(review) if review["status"] == "review_running" => {
                 return Err((
@@ -690,7 +716,19 @@ fn review_round(
                 last = review["reason"]
                     .as_str()
                     .unwrap_or("weak_verdict")
-                    .to_owned()
+                    .to_owned();
+                if review["head"] == head && review["verdict"] == "no_verdict" {
+                    let parts = &review["exhausted_parts"];
+                    let part_exhausted = parts.as_array().is_some_and(|parts| !parts.is_empty());
+                    if review["split_review"] == true && !part_exhausted {
+                        continue;
+                    }
+                    misses.push(json!({"run_id":review["run_id"],"reason":last,
+                        "exhausted_parts":parts}));
+                    if misses.len() == NO_VERDICT_ATTEMPTS || part_exhausted {
+                        return Ok(ReviewRound::Exhausted(misses));
+                    }
+                }
             }
             Err(error) => last = error,
         }

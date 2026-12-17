@@ -529,14 +529,27 @@ impl Host {
                 false,
             )?;
             let paths = crate::review_citation::diff_paths(&self.cwd, Some(base), head);
-            return review_group::verdict(
+            let mut review = review_group::verdict(
                 &self.state,
                 &group,
                 head,
                 &paths,
                 &families,
                 self.python_src.as_deref(),
-            );
+            )?;
+            review["split_review"] = json!(true);
+            review["exhausted_parts"] = json!(group["family_groups"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|family| family["exhausted_parts"]
+                    .as_array()
+                    .is_some_and(|parts| !parts.is_empty()))
+                .map(
+                    |family| json!({"group":family["seat_group"],"parts":family["exhausted_parts"]})
+                )
+                .collect::<Vec<_>>());
+            return Ok(review);
         }
         let serialized_card = card.to_string();
         let scoped = crate::adapter::scoped_spawn_command(self.review_cli[0].as_ref(), |program| {
@@ -655,6 +668,15 @@ impl Host {
                     return Ok(json!({"status":"base_stale","head":head,"reason":reason,
                                      "run_id":primary["run_id"]}));
                 }
+            }
+            if primary["head_sha"] == head
+                && (primary["review_status"] == "no_verdict"
+                    || matches!(primary["status"].as_str(), Some("stalled" | "timeout")))
+            {
+                return Ok(
+                    json!({"head":head,"status":"no_verdict","verdict":"no_verdict",
+                    "reason":primary["reason"],"run_id":primary["run_id"]}),
+                );
             }
             return Err(format!("review run incomplete: {}", primary["reason"]));
         }
