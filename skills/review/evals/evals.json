@@ -7,9 +7,9 @@
   },
   {
     "id": "review-2",
-    "prompt": "How do I report a review outcome: what does the first line look like, and when is it request changes?",
-    "must": ["verdict: accept|request_changes", "when any high or med finding stands"],
-    "must_not": ["verdict: approve", "request_changes only for high", "no verdict line"]
+    "prompt": "I'm on a native review seat with repository access. I validated a MED, but the test command was refused. What evidence and footer does my reply need? Would the CLI binding use that same footer?",
+    "must": ["one seat-specific verdict", " - ENTRY POINT path:line", "TESTS: none: <reason>"],
+    "must_not": ["repeat the verdict", "TEST_GAMING: no before the native verdict", "count the refusal as a passed test"]
   },
   {
     "id": "review-3",
