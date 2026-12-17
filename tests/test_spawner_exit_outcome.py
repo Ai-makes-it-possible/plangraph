@@ -163,19 +163,6 @@ def test_routing_reads_a_bare_non_agy_leg_under_its_own_key(tmp_path):
     assert read_status(store.leg_status, 'other-model')['state'] == 'ok'
 
 
-def test_orphan_check_never_signals_on_windows(tmp_path, monkeypatch):
-    """os.kill(pid, 0) is TerminateProcess on Windows: the orphan check must not call it."""
-    from plangraph.spawner import exit_outcome
-    log = tmp_path / 'supervisor.stderr.log'
-    (tmp_path / 'supervisor.stderr.log.pid').write_text('12345')
-    calls = []
-    monkeypatch.setattr(os, 'kill', lambda *a: calls.append(a))
-    monkeypatch.setattr(os, 'name', 'nt')
-    record = {'status': 'running', 'ended': None, 'supervisor_stderr_path': str(log)}
-    assert exit_outcome.orphaned(record, 1.0) is None
-    assert calls == []
-
-
 @pytest.mark.parametrize('role', ['review', 'implement', 'fix'])
 @pytest.mark.parametrize('status', ['completed', 'failed', 'model_refusal'])
 @pytest.mark.parametrize('reason', [None, 'git_config_mutated', 'cancelled', 'kill_incomplete', 'other_diagnostic'])

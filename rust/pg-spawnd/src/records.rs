@@ -5,6 +5,9 @@ use pg_worker_core::run::record::{run_dir, valid_run_id};
 use serde_json::{json, Value};
 use std::path::Path;
 
+#[path = "reconcile_supervisors.rs"]
+mod supervisors;
+
 pub(crate) fn valid_item(value: &str) -> bool {
     pg_spawnd::lane_guard::valid_key(value)
 }
@@ -187,8 +190,7 @@ pub(crate) fn read_record(state: &Path, run_id: &Value) -> Result<Value, ToolErr
         .as_str()
         .filter(|id| valid_run_id(id))
         .ok_or_else(|| ToolError::Value("unknown run id".into()))?;
-    let path = run_dir(state, id).map_err(|_| ToolError::Value("unknown run id".into()))?;
-    let record = read_record_file(&path.join("record.json"))?;
+    let record = read_local_record(state, id)?;
     if (record["run_kind"] == "native-codex" || record["placed_checkout"].is_string())
         && record["overflow_remote"] == true
         && (record["status"] == "running" || record["ended"].is_null())
@@ -196,6 +198,25 @@ pub(crate) fn read_record(state: &Path, run_id: &Value) -> Result<Value, ToolErr
         return crate::placement::owner_control(state, &record, "result");
     }
     Ok(record)
+}
+
+/// Refresh a local record without contacting the owner of a remote receipt.
+pub(crate) fn read_local_record(state: &Path, id: &str) -> Result<Value, ToolError> {
+    let path = run_dir(state, id)
+        .map_err(|_| ToolError::Value("unknown run id".into()))?
+        .join("record.json");
+    read_local_record_at(state, &path)
+}
+
+/// Read and reconcile one local record during a streaming scan.
+pub(crate) fn read_local_record_at(state: &Path, path: &Path) -> Result<Value, ToolError> {
+    let record = read_record_file(path)?;
+    Ok(supervisors::refresh(state, path, record))
+}
+
+/// Probe a queued supervisor without changing its status or claiming its queue.
+pub(crate) fn supervisor_gone(record: &Value) -> bool {
+    supervisors::gone(record).is_some()
 }
 
 /// Render an MCP receipt without including the route plan or model output.
@@ -289,12 +310,25 @@ pub(crate) fn run_record_paths(state: &Path) -> impl Iterator<Item = std::path::
         .map(|e| e.path().join("record.json"))
 }
 
-pub(crate) fn list_runs(state: &Path) -> Vec<Value> {
+/// Find on-disk run records in a stable order.
+fn record_paths(state: &Path) -> Vec<std::path::PathBuf> {
     let mut paths: Vec<_> = run_record_paths(state).collect();
     paths.sort();
+    paths
+}
+
+/// Settle abandoned local supervisors before the daemon starts taking requests.
+pub(crate) fn reconcile_supervisors(state: &Path) {
+    for path in record_paths(state) {
+        let _ = read_local_record_at(state, &path);
+    }
+}
+
+/// Read local records after settling abandoned supervisors for admission and ps.
+pub(crate) fn list_runs(state: &Path) -> Vec<Value> {
     let mut runs = Vec::new();
-    for path in paths {
-        let Ok(mut record) = read_record_file(&path) else {
+    for path in record_paths(state) {
+        let Ok(mut record) = read_local_record_at(state, &path) else {
             continue;
         };
         if !record.is_object() || !record["run_id"].is_string() {

@@ -91,3 +91,45 @@ fn windows_run_binds_slots_when_reconcile_is_on() {
     let started = pg_worker_core::run::group_windows::creation_time(pid).unwrap();
     assert_eq!(owner, serde_json::json!({"pid":pid,"start_time":started}));
 }
+/// Startup settles a reused PID before the first connection and preserves saved exits.
+#[cfg(target_os = "linux")]
+#[test]
+fn startup_reconciles_reused_supervisor_pids_and_saved_exits() {
+    use serde_json::{json, Value};
+    let state = tempfile::tempdir().unwrap();
+    let pid = std::process::id();
+    let proc = std::path::Path::new("/proc");
+    let start = pg_worker_core::run::group_unix::proc_start_time(proc, pid).unwrap();
+    let fixtures = [
+        ("run-a", start + 1, Value::Null, "failed"),
+        ("run-b", start + 1, json!(0), "completed"),
+        ("run-c", start + 1, json!(3), "failed"),
+        ("run-d", start, Value::Null, "running"),
+    ];
+    for (id, start, code, _) in &fixtures {
+        let dir = state.path().join("runs").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("record.json"),
+            json!({"run_id":id,"status":"running",
+            "supervisor_pid":pid,"supervisor_pid_start":start,"started":1.0,
+            "exit_code":code,"stdout_tail":"VERDICT: PASS"})
+            .to_string(),
+        )
+        .unwrap();
+    }
+    let cfg = super::SupervisorCfg::new(pg_worker_core::run::supervise::Config::default());
+    let _daemon = super::prepare_supervisor(state.path(), cfg).unwrap();
+    for (id, _, code, status) in fixtures {
+        let path = state.path().join("runs").join(id).join("record.json");
+        let row = pg_spawnd::record_file::read_json(&path).unwrap();
+        assert_eq!(row["status"], status, "{id}");
+        assert_eq!(row["stdout_tail"], "VERDICT: PASS");
+        if id == "run-a" {
+            assert_eq!(row["reason"], "orphaned");
+        } else {
+            assert!(row["reason"].is_null());
+            assert_eq!(row["exit_code"], code);
+        }
+    }
+}

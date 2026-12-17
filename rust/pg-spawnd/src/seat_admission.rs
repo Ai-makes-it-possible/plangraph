@@ -293,7 +293,7 @@ pub(crate) fn admit<P: Ports>(
         };
         let lock = lock_leg(state, &id, began, lock_wait, ports)?;
         let records = crate::records::run_record_paths(state)
-            .filter_map(|path| crate::records::read_record_file(&path).ok())
+            .filter_map(|path| crate::records::read_local_record_at(state, &path).ok())
             .filter(|record| record["run_id"].is_string());
         let (count, stale) = occupied(state, records, &id, ports.now());
         stale.iter().for_each(|p| {
