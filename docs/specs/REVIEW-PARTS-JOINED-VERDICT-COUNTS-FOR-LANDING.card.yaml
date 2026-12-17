@@ -1,0 +1,60 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "REVIEW-PARTS-JOINED-VERDICT-COUNTS-FOR-LANDING": {
+      "outcome": "Prove patch and brief delivery on Rust-supervised seats and refuse undelivered results across approval and report readers.",
+      "read_set": [
+        "rust/pg-spawnd/src/seat_admission.rs",
+        "rust/pg-spawnd/tests/review_diff_split.rs",
+        "rust/worker-core/src/run/supervise.rs",
+        "rust/worker-core/src/review_part_client.rs",
+        "rust/plangraph-cli/src/land/review_missing.rs",
+        "docs/specs/OR-REGISTRY-RECONCILE.md",
+        "docs/specs/LE-REVIEW-VERDICT-EXTRACT-DROPS-CODEX-RUNS.md"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/prompt.rs",
+        "rust/pg-spawnd/src/review_part_launch.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/worker-core/src/run/monitor.rs",
+        "rust/pg-spawnd/src/review_part_scope.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/src/review_part_executor.rs",
+        "rust/pg-spawnd/src/review_artifacts.rs",
+        "rust/pg-spawnd/src/review_part_keeper.rs",
+        "rust/pg-spawnd/src/review_part_executor_unit_tests.rs",
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "rust/worker-core/src/review_part_acceptance_tests.rs",
+        "rust/worker-core/src/review_part_receipt.rs",
+        "rust/plangraph-cli/src/review_outcome.rs",
+        "rust/plangraph-cli/src/review_join.rs",
+        "rust/plangraph-cli/src/review_part_report.rs",
+        "rust/plangraph-cli/src/review_gate_join_tests.rs",
+        "rust/plangraph-cli/tests/review_input_delivery.rs",
+        "rust/plangraph-cli/tests/review_input_delivery/retry.rs",
+        "docs/REVIEW-METHOD.md",
+        "docs/SPAWNER.md",
+        ".docs-map",
+        "changelog.d/REVIEW-PARTS-JOINED-VERDICT-COUNTS-FOR-LANDING.md"
+      ],
+      "exports": [
+        "review_part_launch::start",
+        "attempt input delivery receipt",
+        "input_missing"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd review && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph review && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib review && cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --lib review && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test review_input_delivery",
+      "heldout_check": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph review",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 34000
+    }
+  }
+}

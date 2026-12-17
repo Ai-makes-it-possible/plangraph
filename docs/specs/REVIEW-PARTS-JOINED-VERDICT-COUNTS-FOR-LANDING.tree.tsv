@@ -1,0 +1,24 @@
+path	disposition	budget	entry points	new or changed
+rust/pg-spawnd/src/prompt.rs	write	80	prepare inline and tool inputs	changed
+rust/pg-spawnd/src/review_part_launch.rs	write	95	bind delivered input	changed
+rust/pg-spawnd/src/runs.rs	write	80	supervisor launch delivery	changed
+rust/worker-core/src/run/monitor.rs	write	120	complete stdin handoff before finish hooks	changed
+rust/pg-spawnd/src/review_part_scope.rs	write	125	rebind exact patch and brief on retry	changed
+rust/pg-spawnd/src/review_retry.rs	write	130	scoped retry and fresh receipt	changed
+rust/pg-spawnd/src/review_part_executor.rs	write	65	scope-preserving reseat	changed
+rust/pg-spawnd/src/review_artifacts.rs	write	60	fail closed before terminal verdict publication	changed
+rust/pg-spawnd/src/review_part_keeper.rs	write	65	exclude undelivered attempts from keeper credit	changed
+rust/pg-spawnd/src/review_part_executor_unit_tests.rs	write	100	supervisor delivery and retry cases	changed
+rust/worker-core/src/review_part_acceptance.rs	write	105	accept only verified delivery	changed
+rust/worker-core/src/review_part_acceptance_tests.rs	write	120	typed delivery refusal and receipt replay	changed
+rust/worker-core/src/review_part_receipt.rs	write	75	retain original delivery binding across reload	changed
+rust/plangraph-cli/src/review_outcome.rs	write	65	ordinary and completion delivery classification	changed
+rust/plangraph-cli/src/review_join.rs	write	55	preserve typed input failure	changed
+rust/plangraph-cli/src/review_part_report.rs	write	105	report typed findings and suppress input_missing findings	changed
+rust/plangraph-cli/src/review_gate_join_tests.rs	write	105	gate reload refuses missing delivery	changed
+rust/plangraph-cli/tests/review_input_delivery.rs	write	255	joined CLI missing tool inputs, early close and report replay	new
+rust/plangraph-cli/tests/review_input_delivery/retry.rs	write	210	joined CLI tool retry and agent spawn inline truncation, control and retry	new
+docs/REVIEW-METHOD.md	write	45	verified input contract and report	changed
+docs/SPAWNER.md	write	55	supervisor-owned input handoff	changed
+.docs-map	write	12	delivery contract mapping	changed
+changelog.d/REVIEW-PARTS-JOINED-VERDICT-COUNTS-FOR-LANDING.md	write	10	delivery proof	new
