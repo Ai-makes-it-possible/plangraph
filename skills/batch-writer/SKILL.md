@@ -29,7 +29,6 @@ Use LSP for symbol navigation or `pg-ctx nav <symbol|path|key>` in Codex and agy
    source file and no new line in `tools/new_code_allowlist.txt` without an operator
    D-id. Python is frozen (owner D-7207): port the capability and its tests to Rust in
    this batch, switch the callers and delete the Python module and tests once unused.
-   For a Python fix, port the capability and its tests to Rust.
    Follow the [Python port call rule](../../docs/ci-gate.md#python-port-call) for the
    single permitted call line. Never write notes, logs or workarounds in place of the port.
 3. Stay inside the item's files. One implementation per capability: extend what exists,
