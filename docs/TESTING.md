@@ -14,6 +14,9 @@ selector invoke Cargo. On Linux and WSL the runner owns the test process
 scope and stops its processes when execution ends. The wall-clock budget is
 540 seconds for local runs and 1,500 seconds otherwise.
 `PG_AFFECTED_TIMEOUT_SECONDS` overrides that budget.
+On Linux the standalone runner registers an `affected-tests` run with its PID and
+start tick. Normal exit finalizes the record with the exit code. A killed runner
+leaves the running record for the host reaper.
 
 Affected PR CI runs the selector without the local flags. The local selection stops at 39 test files,
 except for a change under `src/plangraph/spawner/`, `planner/` or `routing_support/`, which selects every

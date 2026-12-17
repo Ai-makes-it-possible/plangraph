@@ -210,7 +210,6 @@ pub(super) fn live_limits(
 /// Count live demand for a build lease, excluding review, disk, and CI waits.
 fn waiting_for_build(run: &Run) -> bool {
     run.writer()
-        && run.status == "waiting"
         && run.writer_place_released
         && matches!(
             run.capacity_wait["phase"].as_str(),

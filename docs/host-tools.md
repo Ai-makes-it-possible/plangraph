@@ -429,6 +429,9 @@ An unreadable source produces a blind finding.
 Unreadable native run records and quota windows report partial coverage while
 readable entries still contribute evidence. Missing session measurements also
 report partial coverage, so the inbox retains findings without a fresh reading.
+Keeper health checks the endpoint's status and compares schema versions when
+the response supplies an applied version. The quota hold check reads
+`quota-pause` from the configured spawner state directory.
 The repository checks use `PG_REPO` or the checkout
 under `~/code/plangraph`, independent of the service's working directory.
 
@@ -545,6 +548,7 @@ The exit status is 1 when it finds a copy and 2 when it cannot complete the scan
 
 Host-run invokes `plangraph work-root --attach REPO PATH REV` and
 `plangraph work-root --detach REPO PATH` for its temporary linked checkout.
+Both forms appear in the command's usage output.
 The linked checkout operations use the repository mutation lock and update the
 work-copy registry when configured. Use the project and kind resolver to select
 the checkout parent on the destination host.

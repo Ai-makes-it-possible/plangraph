@@ -137,8 +137,8 @@ Standalone agy uses the client's normal permissions. Models with an explicit
 review profile use the Rust routing policy to select plan mode and its configured
 tool permissions. Every other standalone review leg passes the same session-only
 read allow list (`--settings`) without plan mode. Headless agy needs that list to
-run tools and produce an answer. The Rust standalone command gives research legs
-the read and command rules.
+run tools and produce an answer. `plangraph routing-policy agy-argv` gives research
+legs the read and command rules.
 Writer legs also get direct file editing rules.
 The hermetic remote prompt test adds the Cargo-built helper to the worker's
 isolated PATH and verifies prompt bytes through the real dry-run CLI.

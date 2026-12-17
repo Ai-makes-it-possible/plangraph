@@ -54,6 +54,13 @@ pub struct Run {
     pub fast: bool,
 }
 
+impl Run {
+    /// A legacy run without a recorded ref is attributed to the observed branch.
+    pub(crate) fn on_ref(&self, branch: &str) -> bool {
+        self.refname.is_empty() || self.refname == branch
+    }
+}
+
 /// The expected jobs per runner tier, each with the suite it belongs to.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Matrix {
@@ -399,11 +406,7 @@ pub fn evaluate_for(
         return evaluate_fast(matrix, runs, first_seen, now, t);
     }
     // A full tip: the runs of main itself count; a run of another ref on the same commit does not.
-    let own: Vec<Run> = runs
-        .iter()
-        .filter(|r| r.refname.is_empty() || r.refname == branch)
-        .cloned()
-        .collect();
+    let own: Vec<Run> = runs.iter().filter(|r| r.on_ref(branch)).cloned().collect();
     let runs = &own[..];
     let mut blocking: Vec<Blocking> = runs
         .iter()

@@ -85,17 +85,35 @@ fn validate(
         if preview.code != 0 {
             return Ok(preview.code);
         }
-        plan(selected, options.from, "checked on Keeper", report);
+        plan(
+            selected,
+            options.from,
+            "checked on Keeper",
+            options.per_op,
+            report,
+        );
         report.push("preview: nothing applied (dry run on the keeper)".into());
     } else {
-        plan(selected, options.from, "no calls made", report);
+        plan(
+            selected,
+            options.from,
+            "no calls made",
+            options.per_op,
+            report,
+        );
     }
     Ok(0)
 }
 
 /// Report the exact slice and flag dependency-list replacement explicitly.
-fn plan(ops: &[input::PlanOp], start: usize, outcome: &str, report: &mut Vec<String>) {
-    if ops.len() > 100 {
+fn plan(
+    ops: &[input::PlanOp],
+    start: usize,
+    outcome: &str,
+    per_op: bool,
+    report: &mut Vec<String>,
+) {
+    if !per_op && ops.len() > 100 {
         report.push(format!("warning: {} operations may exceed the proxy deadline; use ordered, dependency-closed batches of at most 100 operations", ops.len()));
     }
     let mut counts = BTreeMap::new();

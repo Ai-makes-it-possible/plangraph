@@ -63,6 +63,20 @@ fn dry_run(ops: Vec<Value>, wrapper: Option<&str>, extra: &[&str]) -> Output {
         .unwrap()
 }
 
+/// Only a large atomic batch is exposed to the single-call proxy deadline.
+#[test]
+fn proxy_deadline_warning_is_for_atomic_batches_only() {
+    for (flags, warning) in [(&[][..], true), (&["--per-op"][..], false)] {
+        let ops = (1..=101).map(|n| create(n, json!({}))).collect();
+        let output = dry_run(ops, None, flags);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).contains("may exceed the proxy deadline"),
+            warning
+        );
+    }
+}
+
 #[test]
 /// The offline port retains Keeper's named-review, credential and tier guards.
 fn dry_run_keeps_existing_definition_guards() {

@@ -137,6 +137,19 @@ pub(super) fn finish_plan(
     beta_only: bool,
 ) -> Result<Vec<String>, String> {
     cli::require_base_is_tip(&main.tip, &plan.base)?;
+    let accept = if plan.cap.is_some() {
+        accept.for_promotion()
+    } else {
+        accept
+    };
+    if matches!(config.mode, Mode::Shadow) {
+        if !plan.parts.is_empty() {
+            accept::require(&accept, &plan.parts)?;
+        }
+        return Ok(vec![
+            serde_json::json!({"tick":"close","plan":plan}).to_string()
+        ]);
+    }
     if let Some(result) = stale_recovery(journal, forge, &plan)? {
         return Ok(result);
     }
@@ -144,16 +157,7 @@ pub(super) fn finish_plan(
         forge.require_main(&plan.base)?;
         return settle_recovery(journal, forge, &plan, None);
     }
-    let detail = serde_json::json!({"tick":"close","plan":plan});
-    let accept = if plan.cap.is_some() {
-        accept.for_promotion()
-    } else {
-        accept
-    };
     accept::require(&accept, &plan.parts)?;
-    if matches!(config.mode, Mode::Shadow) {
-        return Ok(vec![detail.to_string()]);
-    }
     if plan.cap.is_none() {
         for part in &plan.parts {
             forge.require_part(part.pr, &part.head)?;
@@ -298,6 +302,67 @@ fn dependency_waiting(plan: &Plan, left_out: &[train::LeftOut]) -> Vec<serde_jso
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::land::main_state::State;
+
+    /// An all-dropped recovery plan can be previewed without retiring its source or saving pace.
+    #[test]
+    fn shadow_does_not_settle_a_saved_empty_recovery() {
+        let home = tempfile::tempdir().unwrap();
+        let base = "a".repeat(40);
+        let root = home.path();
+        let journal = root.join("pending.json");
+        let source = Pull {
+            number: 1,
+            branch: "land/train-fixture".into(),
+            head: "b".repeat(40),
+        };
+        let mut plan = Plan::new(&base, Vec::new(), vec![source], None).unwrap();
+        plan.recovery = Some(Recovery {
+            run: 4,
+            attempt: 1,
+            tests: ["fixture".into()].into(),
+            dropped: Vec::new(),
+        });
+        save_plan(&journal, &plan).unwrap();
+        let before = std::fs::read(&journal).unwrap();
+        let config = Config {
+            computed_go_request: None,
+            mode: Mode::Shadow,
+            parts: root.join("ready.json"),
+            accept_dir: root.join("answers"),
+            single_seat: None,
+            out: root.join("trains"),
+            grant_digest: "fixture".into(),
+            snapshot_position: 1,
+            attributes: String::new(),
+            protected: Vec::new(),
+        };
+        let accept = AcceptGate::new(config.accept_dir.clone(), accept::DEFAULT_SINGLE_SEAT);
+        let main = Answer {
+            tip: base,
+            state: State::Green,
+            runs: Vec::new(),
+            bound_t: 0,
+            at: 4000,
+        };
+        let mut forge = super::super::tests::FakeForge::default();
+        let rows = finish_plan(
+            root,
+            &config,
+            &journal,
+            &main,
+            &mut forge,
+            accept,
+            plan,
+            &[],
+            false,
+        )
+        .unwrap();
+        assert!(rows[0].contains(r#""tick":"close""#));
+        assert!(forge.closed.is_empty());
+        assert!(!root.join("train-pace.json").exists());
+        assert_eq!(std::fs::read(&journal).unwrap(), before);
+    }
 
     /// A saved recovery tied to an obsolete base releases the journal without replaying it.
     #[test]

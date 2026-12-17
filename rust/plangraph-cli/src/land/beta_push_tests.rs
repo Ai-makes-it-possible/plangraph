@@ -3,6 +3,18 @@ use super::*;
 use crate::land::build_tests::{g, Fx};
 use serde_json::{json, Value};
 
+/// The beta hook refuses each train branch when the driver wrote no admission.
+#[test]
+fn beta_hook_refuses_a_missing_admission() {
+    let main = "a".repeat(40);
+    let head = "b".repeat(40);
+    for reference in ["refs/heads/beta", "refs/heads/beta-2"] {
+        let args = [reference, &main, &main, &head].map(str::to_owned);
+        let status = gate_with(&args, |_, _| Ok(None), |_, _| Ok(()), |_| Ok(Vec::new()));
+        assert_eq!(status, 1);
+    }
+}
+
 /// Both supported hook forms forward the frozen train branch to the prior-CI gate.
 #[test]
 fn beta_hook_uses_candidate_branch_for_prior_ci() {
@@ -155,6 +167,85 @@ impl Github for ForgeFixture {
             _ => Err(format!("unexpected endpoint {endpoint}")),
         }
     }
+}
+
+/// The driver's writer persists the exact candidate after green CI and refuses other evidence.
+#[test]
+fn beta_record_freezes_the_green_candidate_and_its_original_parts() {
+    let fx = Fx::new();
+    let repo = fx.path();
+    let base = fx.base();
+    let part = fx.commit(&base, "part", "part\n");
+    let manifest = crate::land::build::build(&fx.input(
+        vec![crate::land::build_tests::part(1, &part, None)],
+        "",
+        None,
+    ))
+    .unwrap()
+    .manifest
+    .unwrap();
+    let head = &manifest.train_sha;
+    let branch = "land/train-fixture";
+    let expected = Admission {
+        head: head.clone(),
+        main: base.clone(),
+        branch: branch.into(),
+        pull: 2,
+        parts: vec![(1, part.clone())],
+    };
+    let candidate = super::super::tick_forge::Pull {
+        number: 2,
+        branch: branch.into(),
+        head: head.clone(),
+    };
+    let mut forge = ForgeFixture {
+        admission: expected.clone(),
+        tree: g(repo, &["rev-parse", &format!("{head}^{{tree}}")]),
+        main: base.clone(),
+        part: part.clone(),
+        success: false,
+        attempt: 1,
+        dispatch: false,
+        missing_job: false,
+    };
+    let save = |forge: &mut ForgeFixture, candidates: &[super::super::tick_forge::Pull]| {
+        record_with(
+            repo,
+            &base,
+            branch,
+            &manifest,
+            "fixture/example",
+            forge,
+            candidates,
+        )
+    };
+    let receipt = path(repo, head).unwrap();
+    assert!(save(&mut forge, &[])
+        .unwrap_err()
+        .contains("open CI candidate"));
+    assert!(save(&mut forge, std::slice::from_ref(&candidate))
+        .unwrap_err()
+        .contains("green full CI"));
+    assert!(!receipt.exists());
+    assert!(!delivery::heads(repo).unwrap().contains_key(head));
+
+    forge.success = true;
+    for _ in 0..2 {
+        save(&mut forge, std::slice::from_ref(&candidate)).unwrap();
+        assert_eq!(read(&receipt).unwrap(), Some(expected.clone()));
+        assert_eq!(
+            delivery::heads(repo).unwrap()[head].as_slice(),
+            std::slice::from_ref(&part)
+        );
+    }
+    let changed = super::super::tick_forge::Pull {
+        number: 3,
+        ..candidate.clone()
+    };
+    assert!(save(&mut forge, &[candidate, changed])
+        .unwrap_err()
+        .contains("ambiguous"));
+    assert_eq!(read(&receipt).unwrap(), Some(expected));
 }
 
 /// A green run and exact accepted part admit the candidate; drift or extra history refuses it.

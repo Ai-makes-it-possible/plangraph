@@ -68,8 +68,8 @@ pub(super) fn run_checks(
 ) -> Result<RunReport, String> {
     private_dirs(&store.root)?;
     // The half-hour service and independent watcher can be started on the same minute.
-    let _runner_lock =
-        atomic::lock_for(&store.root.join("runner"), timeout).map_err(|e| e.to_string())?;
+    let _runner_lock = atomic::lock_for(&store.root.join("runner"), timeout.saturating_mul(2))
+        .map_err(|e| e.to_string())?;
     let now = clock.now();
     let at = timestamp(now);
     let began = Instant::now();

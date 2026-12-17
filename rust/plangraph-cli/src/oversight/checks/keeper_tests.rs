@@ -1,18 +1,27 @@
-use super::keeper::{health, schema_version};
+use super::keeper::health;
 use crate::oversight::finding::Severity;
+
+/// The deployed health response clears the unreachable streak.
+#[test]
+fn keeper_accepts_the_deployed_health_contract() {
+    let body = br#"{"status":"ok","claim_preflight_s":180}"#.to_vec();
+    let (signals, streak) =
+        health(Ok(body), 2, 2, || panic!("health has no schema field")).unwrap();
+    assert!(signals.is_empty());
+    assert_eq!(streak, 0);
+}
 
 #[test]
 fn invalid_json_from_keeper_fires() {
-    let (signals, _) = health(Ok(b"not-json".to_vec()), 0, 2, schema_version().unwrap()).unwrap();
+    let (signals, _) = health(Ok(b"not-json".to_vec()), 0, 2, || Ok(1)).unwrap();
     assert_eq!(signals[0].subject, "invalid-json");
     assert_eq!(signals[0].severity, Severity::Urgent);
 }
 
 #[test]
 fn schema_mismatch_fires() {
-    let expected = schema_version().unwrap();
-    let body = serde_json::json!({"status":"ok","schema_version":expected + 1}).to_string();
-    let (signals, _) = health(Ok(body.into_bytes()), 0, 2, expected).unwrap();
+    let body = serde_json::json!({"status":"ok","schema_version":2}).to_string();
+    let (signals, _) = health(Ok(body.into_bytes()), 0, 2, || Ok(1)).unwrap();
     assert_eq!(signals[0].subject, "schema-mismatch");
 }
 
@@ -22,10 +31,9 @@ fn keeper_down_still_writes_the_finding() {
 
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path());
-    let expected = schema_version().unwrap();
-    let (signals, streak) = health(Err("offline".into()), 0, 2, expected).unwrap();
+    let (signals, streak) = health(Err("offline".into()), 0, 2, || Ok(1)).unwrap();
     assert!(signals.is_empty());
-    let (signals, _) = health(Err("offline".into()), streak, 2, expected).unwrap();
+    let (signals, _) = health(Err("offline".into()), streak, 2, || Ok(1)).unwrap();
     store
         .edit(|inbox| {
             inbox.observe(
@@ -50,15 +58,13 @@ fn keeper_down_still_writes_the_finding() {
 
 #[test]
 fn missing_applied_schema_version_is_blind() {
-    let expected = schema_version().unwrap();
     for body in [
-        serde_json::json!({"status":"ok"}),
         serde_json::json!({"status":"ok","schema_version":null}),
         serde_json::json!({"status":"ok","schema_version":0}),
     ] {
         let reply = Ok(serde_json::to_vec(&body).unwrap());
         assert_eq!(
-            health(reply, 0, 2, expected).unwrap_err(),
+            health(reply, 0, 2, || Ok(1)).unwrap_err(),
             "keeper health omits its applied schema version"
         );
     }

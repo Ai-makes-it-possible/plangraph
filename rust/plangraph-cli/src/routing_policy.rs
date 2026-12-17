@@ -84,22 +84,6 @@ impl Agy {
     }
 }
 
-/// Build the same sandboxed argv for the standalone compatibility command.
-pub fn standalone_argv(
-    role: &str,
-    model: &str,
-    review_settings: &str,
-) -> Result<Vec<String>, String> {
-    Agy {
-        role: role.to_owned(),
-        tool_mode: "tools".into(),
-        model: Some(model.to_owned()),
-        plan: None,
-        review_settings: review_settings.to_owned(),
-    }
-    .argv()
-}
-
 /// Select the first admitted leg in each required slot from their flattened ordering.
 fn selected_seats(slots: Vec<usize>) -> Vec<usize> {
     let mut selected = Vec::new();

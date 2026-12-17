@@ -62,9 +62,9 @@ For an older base the job extracts its historical Python policy from Git.
 Local preflight and landing callers pass facts to the Rust CI CLI. The part
 entry command uses the test interpreter selected by the caller and reads
 the affected Python inventory through the existing affected-test tool.
-The affected-test runner exports the checkout-built policy CLI for Keeper and
-standalone routing tests. The clean-container README job uses the same fleet
-helper binaries to run the documented check before it attaches evidence.
+The affected-test runner exports the checkout-built CLI for Keeper and standalone routing tests.
+Put that CLI on `PATH` for pre-push hook fixtures. The clean-container README job uses the same
+fleet helper binaries to run the documented check before attaching evidence.
 Push preflight reports the commit used for its scrub. When the pushed range merges
 known upstream history, the scrub compares with the merge base of the proposed
 head and `origin/main`. A family that fails to prepare or run reports its command

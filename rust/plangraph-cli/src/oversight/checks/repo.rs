@@ -112,8 +112,14 @@ pub(super) fn red_signals(
     now: i64,
     limit: i64,
 ) -> (Vec<Signal>, BTreeMap<String, i64>) {
-    let mut latest: BTreeMap<&str, (&str, i64, u64)> = BTreeMap::new();
-    for run in runs {
+    let fast_tip = runs
+        .iter()
+        .any(|run| run.on_ref("main") && run.event == "push" && run.fast);
+    let mut latest: BTreeMap<(bool, &str), (&str, i64, u64)> = BTreeMap::new();
+    for run in runs
+        .iter()
+        .filter(|run| run.on_ref("main") || fast_tip && !run.fast)
+    {
         for attempt in run
             .attempts
             .iter()
@@ -129,22 +135,31 @@ pub(super) fn red_signals(
                 if !required.contains_key(&job.name) || attempt.concluded <= 0 {
                     continue;
                 }
-                let done =
-                    latest
-                        .entry(&job.name)
-                        .or_insert((conclusion, attempt.concluded, run.id));
+                let done = latest.entry((run.fast, &job.name)).or_insert((
+                    conclusion,
+                    attempt.concluded,
+                    run.id,
+                ));
                 if (attempt.concluded, run.id) >= (done.1, done.2) {
                     *done = (conclusion, attempt.concluded, run.id);
                 }
             }
         }
     }
-    let mut signals = vec![];
-    let mut since = BTreeMap::new();
-    for (job, (conclusion, finished, run)) in latest {
+    let mut red = BTreeMap::new();
+    for ((_, job), (conclusion, finished, run)) in latest {
         if matches!(conclusion, "success" | "neutral" | "skipped") {
             continue;
         }
+        // Tested fast-forwards need both generations. For a shared job name report the older failure.
+        let oldest = red.entry(job).or_insert((conclusion, finished, run));
+        if (finished, run) < (oldest.1, oldest.2) {
+            *oldest = (conclusion, finished, run);
+        }
+    }
+    let mut signals = vec![];
+    let mut since = BTreeMap::new();
+    for (job, (conclusion, finished, run)) in red {
         let red_since = prior.get(job).copied().unwrap_or(finished).min(finished);
         since.insert(job.to_owned(), red_since);
         if now.saturating_sub(red_since) < limit {

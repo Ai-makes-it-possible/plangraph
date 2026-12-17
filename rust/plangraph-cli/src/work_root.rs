@@ -3,7 +3,7 @@ use pg_worker_core::work_copies::{self, local_host, project_usage, Owner, Regist
 use pg_worker_core::work_disks::{self, CheckoutKind};
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: plangraph work-root --project ID --kind runs|clones|trains|review | --outside DIRECTORY... | --copies | --reconcile | --usage";
+const USAGE: &str = "usage: plangraph work-root --project ID --kind runs|clones|trains|review | --outside DIRECTORY... | --copies | --reconcile | --usage | --attach REPO PATH REV | --detach REPO PATH";
 
 /// Print a managed checkout directory or list work copies outside it in the supplied inventory.
 pub(crate) fn run(args: &[String]) -> i32 {

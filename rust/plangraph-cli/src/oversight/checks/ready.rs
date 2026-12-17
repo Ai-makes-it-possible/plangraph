@@ -266,7 +266,7 @@ fn conflict_paths(repo: &Path, base: &str, head: &str) -> Vec<String> {
 }
 
 /// Read ancestry from local objects when possible, then use the forge for missing objects.
-fn contains(
+pub(super) fn contains(
     repo: &Path,
     gh: &mut impl Github,
     head: &str,

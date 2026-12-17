@@ -174,9 +174,9 @@ fn tick_does_not_treat_a_native_head_with_unusable_checks_as_a_legacy_part() {
 }
 
 #[derive(Default)]
-struct FakeForge {
+pub(super) struct FakeForge {
     open: Vec<Pull>,
-    closed: Vec<(u64, u64)>,
+    pub(super) closed: Vec<(u64, u64)>,
     runs: Vec<u64>,
     fail_close: bool,
     joined_failure: Option<String>,
@@ -505,7 +505,7 @@ fn round_two_unbindable_native_heads_do_not_block_legacy_heads() {
     let mut unbound = incoming(2, 100);
     unbound.part.own_base = Some("fixture-base".into());
     let batches = NativeBatches::default();
-    let (native, accepted) = admitted_path(&batches, vec![unbound, normal], false);
+    let (native, accepted) = batches.admitted(vec![unbound, normal], false, |row| &mut row.part);
     assert!(!native);
     assert_eq!(
         accepted.iter().map(|row| row.part.pr).collect::<Vec<_>>(),

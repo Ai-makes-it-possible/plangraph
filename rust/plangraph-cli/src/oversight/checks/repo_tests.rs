@@ -39,6 +39,68 @@ fn red_required_job_for_15_min_fires() {
     );
 }
 
+/// A later train-branch success cannot clear a red required check on main.
+#[test]
+fn main_red_ignores_later_success_on_another_ref() {
+    let matrix = main_gh::matrix_from_toml(main_gh::MATRIX).unwrap();
+    let red = Run {
+        id: 1,
+        event: "push".into(),
+        refname: "main".into(),
+        fast: false,
+        attempts: vec![Attempt {
+            number: 1,
+            status: "completed".into(),
+            conclusion: Some("failure".into()),
+            started: 100,
+            concluded: 1000,
+            tier: "hosted".into(),
+            jobs: vec![Job {
+                name: "ci-gate".into(),
+                conclusion: Some("failure".into()),
+                partial_log: false,
+                tests: vec![],
+            }],
+        }],
+    };
+    let mut green = red.clone();
+    green.id = 2;
+    green.attempts[0].concluded = 1100;
+    green.attempts[0].conclusion = Some("success".into());
+    green.attempts[0].jobs[0].conclusion = Some("success".into());
+    for fast in [false, true] {
+        green.fast = fast;
+        green.refname = "land/train-fixture".into();
+        let (signals, _) = red_signals(
+            &[red.clone(), green.clone()],
+            &matrix,
+            &Default::default(),
+            1900,
+            900,
+        );
+        assert_eq!(signals.len(), 1);
+        assert_eq!(signals[0].evidence["run"], 1);
+    }
+    // A tested fast-forward needs both generations, including full CI on its original branch.
+    green.fast = false;
+    let mut fast = red.clone();
+    fast.fast = true;
+    fast.attempts[0].tier = "fast".into();
+    let (signals, _) = red_signals(
+        &[fast.clone(), green.clone()],
+        &matrix,
+        &Default::default(),
+        1900,
+        900,
+    );
+    assert_eq!(signals.len(), 1);
+    fast.attempts[0].jobs[0].conclusion = Some("success".into());
+    green.attempts[0].concluded = 1000;
+    green.attempts[0].jobs[0].conclusion = Some("failure".into());
+    let (signals, _) = red_signals(&[fast, green], &matrix, &Default::default(), 1900, 900);
+    assert_eq!(signals[0].evidence["run"], 2);
+}
+
 /// Create an observable integration head with a tracked full-suite policy.
 fn candidate() -> (tempfile::TempDir, Candidate) {
     let repo = tempfile::tempdir().unwrap();

@@ -165,7 +165,7 @@ fn tick_mode(
     journal: &Path,
     main: &Answer,
     forge: &mut impl LandingForge,
-    batches: &super::own_replay::NativeBatches,
+    batches: &NativeBatches,
     beta_only: bool,
 ) -> Result<Vec<String>, String> {
     if main.state != State::Green {
@@ -188,8 +188,11 @@ fn tick_mode(
         }
     };
     let (plan, sources) = if let Some(plan) = saved {
-        if let Some(result) = tick_plan::cancel_stale_recovery_base(journal, &plan, &main.tip)? {
-            return Ok(result);
+        if matches!(config.mode, Mode::Apply) {
+            if let Some(result) = tick_plan::cancel_stale_recovery_base(journal, &plan, &main.tip)?
+            {
+                return Ok(result);
+            }
         }
         let sources = manifests(&config.out, &plan.sources)?;
         (plan, sources)
@@ -260,7 +263,7 @@ fn tick_mode(
                 accepted.push(entry);
             }
         }
-        let (native, mut accepted) = admitted_path(batches, accepted, beta_only);
+        let (native, mut accepted) = batches.admitted(accepted, beta_only, |row| &mut row.part);
         if native {
             if !beta_only && pulls.len() >= 2 {
                 return Ok(vec![
@@ -317,24 +320,6 @@ fn tick_mode(
     finish_plan(
         repo, config, journal, main, forge, accept, plan, &sources, beta_only,
     )
-}
-
-/// Keep unbound native heads out of legacy admission without blocking valid legacy heads.
-fn admitted_path(
-    batches: &NativeBatches,
-    ready: Vec<Accepted>,
-    beta_only: bool,
-) -> (bool, Vec<Accepted>) {
-    let (mut native, legacy): (Vec<_>, Vec<_>) = ready
-        .into_iter()
-        .partition(|row| batches.is_native(std::iter::once(&row.part)));
-    let had_native = !native.is_empty();
-    native.retain_mut(|row| batches.bind_part(&mut row.part));
-    if beta_only || !native.is_empty() || had_native && legacy.is_empty() {
-        (true, native)
-    } else {
-        (false, legacy)
-    }
 }
 
 /// Locate each source's stored manifest and bind it to the open head before using its parts.
