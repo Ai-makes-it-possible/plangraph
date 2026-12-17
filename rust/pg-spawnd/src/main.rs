@@ -133,6 +133,9 @@ fn main() {
         // The launcher selects compatibility routing once. Its Python adapter invokes
         // pg-spawnd in daemon mode for owner journals and record publication.
         std::env::remove_var("PG_SPAWND_INSTALLED_LAUNCHER");
+        if let Ok(path) = std::env::current_exe() {
+            std::env::set_var("PLANGRAPH_LIFECYCLE_PUBLISHER", path);
+        }
         let args: Vec<_> = std::env::args_os().skip(1).collect();
         if let Some(result) = run_query_cli::installed(&args, &mut std::io::stdout()) {
             std::process::exit(match result {

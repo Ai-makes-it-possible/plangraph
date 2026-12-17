@@ -1,4 +1,5 @@
 //! Register out-of-process harnesses in the host lifecycle journal.
+pub use crate::unix_process::pid_gone;
 use pg_worker_core::run::{
     finalize::now,
     group_unix::proc_start_time,
@@ -31,28 +32,6 @@ fn gone(identity: &Value) -> bool {
         return false;
     };
     pid_gone(pid, Some(start))
-}
-
-/// Prove a positive PID exited or belongs to a different process.
-pub fn pid_gone(pid: u32, expected_start: Option<u64>) -> bool {
-    use pg_worker_core::run::group_unix::parse_stat;
-    let Ok(pid) = i32::try_from(pid) else {
-        return false;
-    };
-    if pid == 0 {
-        return false;
-    }
-    match fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Ok(stat) => parse_stat(&stat).is_some_and(|(state, _, start)| {
-            matches!(state, 'Z' | 'X') || expected_start.is_some_and(|expected| start != expected)
-        }),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            // SAFETY: signal zero only probes existence of this positive PID.
-            (unsafe { libc::kill(pid, 0) } == -1)
-                && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-        }
-        Err(_) => false,
-    }
 }
 
 pub struct Registered {

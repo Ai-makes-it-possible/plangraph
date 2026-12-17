@@ -1,13 +1,7 @@
 //! Installed CLI routing for the shared run query client.
-use crate::{errors::ToolError, run_owner_client as owner};
+use crate::{adapter, errors::ToolError, run_owner_client as owner};
 use serde_json::Value;
-use std::{
-    ffi::{OsStr, OsString},
-    io::Write,
-    path::{Path, PathBuf},
-    process::Command,
-    time::{Duration, Instant},
-};
+use std::{ffi::OsString, io::Write, time::Duration};
 
 const QUERY_USAGE: &str = "usage: plangraph-spawn [--state PATH] wait|status|result RUN_ID [--timeout SECONDS] [--local] [--verbose]\n       plangraph-spawn [--state PATH] ps [--local|--all-hosts] [--active]";
 
@@ -92,6 +86,14 @@ pub(crate) fn execute(args: &[OsString], out: &mut dyn Write) -> Result<i32, Str
             _ => return Err(QUERY_USAGE.into()),
         }
     }
+    let timeout = match timeout {
+        Some(seconds) if seconds < 0.0 => {
+            eprintln!("timeout must be nonnegative");
+            return Ok(1);
+        }
+        Some(seconds) => Some(duration(seconds)?),
+        None => None,
+    };
     let state = crate::state::resolve_state(state, |key| std::env::var_os(key))?;
     let local = scope.unwrap_or(false);
     if verb == "ps" {
@@ -124,12 +126,18 @@ pub(crate) fn execute(args: &[OsString], out: &mut dyn Write) -> Result<i32, Str
     })
 }
 
-/// Parse a finite, nonnegative wait budget.
-fn seconds(text: &str) -> Result<Duration, String> {
-    text.parse()
+/// Parse the compatibility CLI's signed seconds, rejecting nonfinite values.
+fn seconds(text: &str) -> Result<f64, String> {
+    text.parse::<f64>()
         .ok()
-        .and_then(|n| Duration::try_from_secs_f64(n).ok())
-        .ok_or_else(|| "timeout must be a finite nonnegative number".into())
+        .filter(|seconds| seconds.is_finite())
+        .ok_or_else(|| "timeout must be a finite number".into())
+}
+
+/// Convert an accepted wait to a representable duration.
+fn duration(seconds: f64) -> Result<Duration, String> {
+    Duration::try_from_secs_f64(seconds)
+        .map_err(|_| "timeout exceeds the supported duration".into())
 }
 
 /// Print the CLI JSON record without changing nested payloads.
@@ -162,49 +170,31 @@ fn message(error: ToolError) -> String {
     error.into_error_data().message.into_owned()
 }
 
-/// Start the explicit checkout-compatible adapter with the installed Rust publisher.
-fn compatibility_command() -> Result<(PathBuf, bool), String> {
-    if let Some(adapter) = std::env::var_os("PG_SPAWND_ADAPTER") {
-        let path = PathBuf::from(adapter);
-        if !path.is_absolute() {
-            return Err("route adapter could not start".into());
-        }
-        Ok((path, false))
-    } else {
-        let python = std::env::var_os("PG_SPAWND_PYTHON")
-            .unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into());
-        Ok((python.into(), true))
-    }
-}
-
-/// Bind compatibility publications to this release even if PATH contains another copy.
-fn adapter_command(program: &OsStr, python: bool, args: &[OsString], publisher: &Path) -> Command {
-    let mut command = Command::new(program);
-    if python {
-        command.args(["-m", "plangraph.spawner.cli"]);
-    }
-    command
-        .env("PLANGRAPH_LIFECYCLE_PUBLISHER", publisher)
-        .args(args);
-    command
-}
-
 /// Run unaffected legacy commands with their existing streams and exit status.
 fn compat(args: &[OsString]) -> Result<i32, String> {
-    let (program, python) = compatibility_command()?;
-    let publisher = std::env::current_exe().map_err(|e| e.to_string())?;
-    adapter_command(program.as_os_str(), python, args, &publisher)
+    adapter::command(command(args) == Some("spawn"))
+        .map_err(message)?
+        .args(args)
         .status()
         .map(|status| status.code().unwrap_or(1))
         .map_err(|error| error.to_string())
 }
 
+struct SpawnOptions<'a> {
+    forwarded: Vec<OsString>,
+    state: Option<&'a str>,
+    wait: Duration,
+    review: bool,
+}
+
 /// Extract the wait budget without interpreting the legacy spawn card or prompt.
-fn spawn_options(args: &[OsString]) -> Result<(Vec<OsString>, Option<&str>, Duration), String> {
+fn spawn_options(args: &[OsString]) -> Result<SpawnOptions<'_>, String> {
     let mut forwarded = Vec::with_capacity(args.len());
     let mut state = None;
-    let mut wait = Duration::ZERO;
-    let mut flags = args.iter();
+    let mut wait: f64 = 0.0;
+    let mut role = None;
+    let mut seats = false;
+    let mut flags = args.iter().peekable();
     while let Some(arg) = flags.next() {
         if arg == "--" {
             forwarded.push(arg.clone());
@@ -232,27 +222,43 @@ fn spawn_options(args: &[OsString]) -> Result<(Vec<OsString>, Option<&str>, Dura
         } else if let Some(value) = arg.to_str().and_then(|arg| arg.strip_prefix("--wait=")) {
             wait = seconds(value)?;
         } else {
+            if arg == "--role" {
+                role = flags.peek().and_then(|arg| arg.to_str());
+            } else if let Some(value) = arg.to_str().and_then(|arg| arg.strip_prefix("--role=")) {
+                role = Some(value);
+            }
+            seats |= arg == "--seats";
             forwarded.push(arg.clone());
         }
     }
-    Ok((forwarded, state, wait))
+    Ok(SpawnOptions {
+        forwarded,
+        state,
+        wait: duration(wait.max(0.0))?,
+        review: seats || role == Some("review"),
+    })
 }
 
 /// Submit once with the compatibility adapter and wait on the admitted Rust run view.
 fn spawn(args: &[OsString], out: &mut dyn Write) -> Result<i32, String> {
-    let (forwarded, state, wait) = spawn_options(args)?;
+    let SpawnOptions {
+        forwarded,
+        state,
+        wait,
+        review,
+    } = spawn_options(args)?;
+    // Review admission owns replacement scheduling, including seats with no run ID yet.
+    if review {
+        return compat(args);
+    }
     if wait.is_zero() {
         return compat(&forwarded);
     }
     let state = crate::state::resolve_state(state, |key| std::env::var_os(key))?;
-    let (program, python) = compatibility_command()?;
-    let publisher = std::env::current_exe().map_err(|e| e.to_string())?;
-    let cmd = crate::adapter::scoped_spawn_command(program.as_os_str(), |program| {
-        adapter_command(program, python, &forwarded, &publisher)
-    })
-    .map_err(|error| error.to_string())?;
+    let mut cmd = adapter::command(true).map_err(message)?;
+    cmd.args(forwarded);
     let (code, bytes, diagnostic) =
-        crate::adapter::run_command(cmd, Duration::from_secs(380)).map_err(message)?;
+        adapter::run_command(cmd, Duration::from_secs(380)).map_err(message)?;
     let Ok(mut row) = serde_json::from_slice::<Value>(&bytes) else {
         out.write_all(&bytes).map_err(|error| error.to_string())?;
         if !diagnostic.is_empty() {
@@ -260,46 +266,35 @@ fn spawn(args: &[OsString], out: &mut dyn Write) -> Result<i32, String> {
         }
         return Ok(code);
     };
-    let started = Instant::now();
-    let code = settle_spawn(&state, &mut row, started, wait)?;
+    owner::wait_spawn(&state, &mut row, wait).map_err(message)?;
+    let code = spawn_exit_code(&row, code);
+    if !diagnostic.is_empty() {
+        eprintln!("{diagnostic}");
+    }
     write_json(out, &row)?;
     Ok(code)
 }
 
-/// Refresh each admitted leaf under one bound while preserving group receipts.
-fn settle_spawn(
-    state: &Path,
-    row: &mut Value,
-    began: Instant,
-    wait: Duration,
-) -> Result<i32, String> {
-    for key in ["seats", "writers"] {
-        if let Some(rows) = row
-            .get_mut(key)
-            .and_then(Value::as_array_mut)
-            .filter(|rows| !rows.is_empty())
-        {
-            let mut code = 0;
-            for child in rows {
-                let child_code = settle_spawn(state, child, began, wait)?;
-                if key == "seats" {
-                    if child_code == 0 {
-                        code += 1;
-                    }
-                } else if code == 0 {
-                    code = child_code;
-                }
-            }
-            return Ok(if key == "seats" {
-                i32::from(code == 0)
-            } else {
-                code
-            });
-        }
+/// Preserve the first writer failure and require a seat capable of delivering a verdict.
+fn spawn_exit_code(row: &Value, adapter_code: i32) -> i32 {
+    if let Some(seats) = row["seats"].as_array() {
+        return i32::from(!seats.iter().any(|seat| {
+            matches!(
+                seat["status"].as_str(),
+                Some("dry_run" | "running" | "completed")
+            )
+        }));
     }
-    if let Some(id) = row["run_id"].as_str().filter(|_| !owner::settled(row)) {
-        *row = owner::wait(state, id, false, Some(wait.saturating_sub(began.elapsed())))
-            .map_err(message)?;
+    if let Some(writers) = row["writers"].as_array() {
+        return writers
+            .iter()
+            .map(|row| spawn_exit_code(row, 0))
+            .find(|code| *code != 0)
+            .unwrap_or(0);
     }
-    Ok(exit_code(row))
+    if row["status"].is_string() {
+        exit_code(row)
+    } else {
+        adapter_code
+    }
 }

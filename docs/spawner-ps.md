@@ -50,7 +50,10 @@ keeps its last bookmark, and a later read tries again. Remote origin receipts
 remain visible as `unknown` with `owner_freshness: quarantined` until the owner
 answers for the run. A verified terminal owner row removes the active entry.
 The same refresh supplies installed `wait`, `status` and metadata `result`, as
-well as MCP status and bounded spawn waits.
+well as MCP status and bounded spawn waits. Concurrent readers retry the short
+publication lock within the query budget. A settled dispatcher cancellation
+remains visible until the owner proves a later start. Wait and active PS
+recognize ended runs with legacy terminal status names.
 
 ### B16 bundle replay
 

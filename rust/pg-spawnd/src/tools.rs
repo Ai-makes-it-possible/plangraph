@@ -155,7 +155,7 @@ pub(crate) fn dispatch(
                     crate::errors::ToolError::Internal("supervisor unavailable".into())
                         .into_error_data()
                 })?;
-                let record = crate::runs::spawn_with_owner_wait(state, &args, host, runs)
+                let record = crate::spawn::spawn(state, &args, host, runs)
                     .map_err(crate::errors::ToolError::into_error_data)?;
                 if let Some(error) = crate::errors::refused_record_error(&record) {
                     return Err(error);

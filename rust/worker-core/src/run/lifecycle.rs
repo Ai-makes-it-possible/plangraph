@@ -168,6 +168,13 @@ fn projection(record: &Value) -> Value {
             event[key] = value.clone();
         }
     }
+    if record["ended"].is_number()
+        && matches!(record["status"].as_str(), Some("failed" | "refused"))
+    {
+        if let Some(error) = record["error"].as_str().filter(|error| error.len() <= 2048) {
+            event["error"] = json!(crate::redact::redact(error));
+        }
+    }
     if event["role"] == "review" || event["role"] == "judge" {
         let attempts: Vec<Value> = record["attempts"]
             .as_array()

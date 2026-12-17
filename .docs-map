@@ -275,6 +275,12 @@ rust/pg-spawnd/src/bin/plangraph-spawn.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/records_ps.rs -> docs/spawner-ps.md
 rust/pg-spawnd/src/records_reap.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/run_owner_client.rs -> docs/spawner-ps.md
+rust/pg-spawnd/src/run_owner_wait.rs -> docs/spawner-ps.md
 rust/pg-spawnd/src/run_query_cli.rs -> docs/SPAWNER.md
 rust/pg-spawnd/tests/fleet_ps.rs -> docs/spawner-ps.md
+rust/pg-spawnd/tests/fleet_ps/waits.rs -> docs/spawner-ps.md
 rust/pg-spawnd/tests/runstate_generation.rs -> docs/SPAWNER.md
+rust/pg-spawnd/tests/runstate_generation/release.rs -> docs/SPAWNER.md
+rust/pg-spawnd/tests/runstate_generation/replay.rs -> docs/spawner-ps.md
+rust/pg-spawnd/tests/common/installed_mcp.rs -> docs/spawner-ps.md
+rust/pg-spawnd/src/unix_process.rs -> docs/SPAWNER.md

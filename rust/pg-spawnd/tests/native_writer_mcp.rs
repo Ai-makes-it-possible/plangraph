@@ -30,12 +30,20 @@ impl Fixture {
         cancelled["status"] = json!("cancelled");
         let adapter = state.path().join("adapter");
         pg_worker_core::executable_test_support::write_private_executable(&adapter, format!("#!/bin/sh\nprintf '%s %s\\n' \"$3\" \"$4\" >> '{}/calls'\nif [ \"$3\" = cancel ]; then printf '%s' '{}'; else printf '%s' '{}'; fi\n", state.path().display(), cancelled, response));
+        let config = state.path().join("config/plangraph");
+        fs::create_dir_all(&config).unwrap();
+        fs::write(
+            config.join("ps-hosts.json"),
+            r#"{"hosts":[{"name":"target","target":"fixture"}]}"#,
+        )
+        .unwrap();
         let socket = state.path().join("socket");
         let child = Command::new(binary::spawnd())
             .args(["serve", "--no-scope", "--socket"])
             .arg(&socket)
             .arg("--state")
             .arg(state.path())
+            .env("XDG_CONFIG_HOME", state.path().join("config"))
             .env("PG_SPAWND_ADAPTER", &adapter)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -73,6 +81,28 @@ impl Fixture {
 #[test]
 fn native_mcp_result_refreshes_target_receipt() {
     let mut fixture = Fixture::new(true, "completed");
+    let row = json!({
+        "seq":1,"run_id":"run-native","status":"completed","ended":2,
+        "run_kind":"native-codex","final_head":"final-head","exit_code":0
+    });
+    let completed = json!({"hosts":{"target":{"rows":[row],"next_cursor":1,"more":false}}});
+    let current = json!({"hosts":{"target":{"rows":[],"next_cursor":1,"more":false}}});
+    let adapter = fixture.state.path().join("adapter");
+    fs::write(
+        &adapter,
+        format!(
+            r#"#!/bin/sh
+set -eu
+test "$3" = runs
+printf '%s\n' "$5" >> "$2/calls"
+case "$5" in
+    *'"target":1'*) printf '%s' '{current}' ;;
+    *) printf '%s' '{completed}' ;;
+esac
+"#
+        ),
+    )
+    .unwrap();
     let result = fixture.call("result", false);
     assert_eq!(result["status"], "completed");
     assert_eq!(result["head_sha"], "final-head");
@@ -82,7 +112,7 @@ fn native_mcp_result_refreshes_target_receipt() {
     assert_eq!(verbose["final_head"], "final-head");
     assert_eq!(
         fs::read_to_string(fixture.state.path().join("calls")).unwrap(),
-        "result run-native\nresult run-native\n"
+        "{\"hosts\":{}}\n{\"hosts\":{\"target\":1}}\n"
     );
 }
 #[test]
@@ -307,14 +337,13 @@ fn native_mcp_spawn_wait_reports_settled_refusal() {
         r#"#!/bin/sh
 while [ "$#" -gt 1 ]; do
     if [ "$1" = '--' ]; then break; fi
-    if [ "$1" = '--wait' ] && [ "$2" = 1.25 ]; then
-        printf '%s' '{"run_id":"run-native","run_kind":"native-codex","status":"refused","ended":1760000000,"exit_code":0,"error":"fixture refused"}'
-        exit 1
-    fi
+    test "$1" != --wait || exit 2
     shift
 done
-echo 'native wait was not forwarded' >&2
-exit 2
+cat > "$2/runs/run-native/record.json" <<'EOF'
+{"run_id":"run-native","run_kind":"native-codex","status":"refused","ended":1760000000,"exit_code":0,"error":"fixture refused"}
+EOF
+printf '%s' '{"run_id":"run-native","run_kind":"native-codex","status":"running"}'
 "#,
     );
     let reply = fixture.client.request(
@@ -327,4 +356,26 @@ exit 2
     assert_eq!(reply["error"]["message"], "fixture refused", "{reply}");
     assert_eq!(reply["error"]["data"]["run_id"], "run-native", "{reply}");
     assert_eq!(reply["error"]["data"]["exit_code"], 1, "{reply}");
+}
+
+/// An unrepresentable native wait is refused before the adapter can launch work.
+#[test]
+fn native_mcp_spawn_refuses_oversized_wait_before_admission() {
+    let mut fixture = Fixture::new(false, "running");
+    let adapter = fixture.state.path().join("adapter");
+    pg_worker_core::executable_test_support::write_private_executable(
+        adapter,
+        "#!/bin/sh\necho 'adapter invoked' >&2\nexit 2\n",
+    );
+    let reply = fixture.client.request(
+        "tools/call",
+        json!({"name":"plangraph_agent_spawn","arguments":{
+            "card":{"run_kind":"native-codex","repo":"/repo"},
+            "prompt":"brief", "wait_seconds":1e20
+        }}),
+    );
+    assert_eq!(
+        reply["error"]["message"], "wait_seconds exceeds the supported adapter duration",
+        "{reply}"
+    );
 }

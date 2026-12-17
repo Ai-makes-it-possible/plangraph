@@ -111,7 +111,7 @@ impl Runs {
             }
         }
         let review = crate::prompt::prepare_launch(args, &leg, &mut launch, dry)?;
-        let started = self.start_prepared(
+        let mut started = self.start_prepared(
             state,
             args,
             host,
@@ -130,7 +130,12 @@ impl Runs {
         if started["status"] == "refused" {
             return Ok(started);
         }
-        wait(state, &run_id, wait_duration(args.get("wait_seconds")))
+        let timeout = wait_duration(args.get("wait_seconds"));
+        if role == "review" || timeout.is_zero() {
+            return wait(state, &run_id, timeout);
+        }
+        crate::run_owner_client::wait_spawn(state, &mut started, timeout)?;
+        Ok(started)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -500,41 +505,6 @@ pub(crate) fn terminal(record: &Value) -> bool {
         .is_some_and(Status::is_terminal)
 }
 
-/// Admit first, then use the dispatcher owner client for bounded MCP spawn waits.
-pub(crate) fn spawn_with_owner_wait(
-    state: &Path,
-    args: &crate::placement::Args,
-    host: &str,
-    runs: &Runs,
-) -> Result<Value, ToolError> {
-    // Review groups use this budget while scheduling their seats, including seats
-    // that have not returned a run ID yet.
-    if args.get("role").is_some_and(|role| role == "review") {
-        return crate::spawn::spawn(state, args, host, runs);
-    }
-    let Some(seconds) = args
-        .get("wait_seconds")
-        .and_then(Value::as_f64)
-        .filter(|seconds| *seconds > 0.0)
-    else {
-        return crate::spawn::spawn(state, args, host, runs);
-    };
-    let mut admission = args.clone();
-    admission.remove("wait_seconds");
-    let started = crate::spawn::spawn(state, &admission, host, runs)?;
-    let Some(id) = started["run_id"]
-        .as_str()
-        .filter(|_| !crate::run_owner_client::settled(&started))
-    else {
-        return Ok(started);
-    };
-    crate::run_owner_client::wait(
-        state,
-        id,
-        false,
-        Some(Duration::from_secs_f64(seconds.min(3600.0))),
-    )
-}
 pub(crate) fn wait(state: &Path, id: &str, timeout: Duration) -> Result<Value, ToolError> {
     let began = Instant::now();
     loop {

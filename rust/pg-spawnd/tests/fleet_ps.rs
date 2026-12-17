@@ -2,15 +2,19 @@
 #![cfg(unix)]
 
 mod common;
+#[path = "common/installed_mcp.rs"]
+mod installed_mcp;
+#[path = "fleet_ps/waits.rs"]
+mod waits;
 
 use common::ChildGuard;
+use installed_mcp::Shim;
 use pg_worker_core::{executable_test_support::write_executable, run::lifecycle};
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::{ChildStdout, Command, Stdio},
+    process::{Command, Stdio},
 };
 
 const RUN: &str = "run-resumed";
@@ -46,11 +50,31 @@ impl Fleet {
             fleet.root.path().join("adapter"),
             r#"#!/bin/sh
 set -eu
-case "$3" in
-    runs) printf '%s\n' "$5" > "$FIXTURE_CURSOR"; cat "$FIXTURE_RESPONSE" ;;
+state=$PLANGRAPH_SPAWN_STATE
+if test "$1" = --state; then state=$2; shift 2; fi
+case "$1" in
+    runs)
+        printf '%s\n' "${PLANGRAPH_LIFECYCLE_PUBLISHER:-missing}" > "$FIXTURE_PUBLISHER"
+        printf '%s\n' "$3" > "$FIXTURE_CURSOR"
+        cat "$FIXTURE_RESPONSE"
+        ;;
     spawn)
+        if test -n "${FIXTURE_REVIEW_GROUP:-}"; then
+            for flag in "$@"; do
+                if test "$flag" = --wait || test "$flag" = --wait=2; then
+                    printf '%s\n' '{"seats":[{"status":"queued"},{"run_id":"run-replacement","status":"completed"}]}'
+                    exit 0
+                fi
+            done
+            printf '%s\n' '{"seats":[{"status":"queued"}],"pending_replacement":true}'
+            exit 1
+        fi
+        if test -n "${FIXTURE_SPAWN_ENVELOPE:-}"; then
+            printf '%s\n' "$FIXTURE_SPAWN_ENVELOPE"
+            exit 0
+        fi
         for flag in "$@"; do test "$flag" != --wait || exit 2; done
-        cat "$2/runs/run-resumed/record.json"
+        cat "$state/runs/run-resumed/record.json"
         ;;
     *) exit 2 ;;
 esac
@@ -77,6 +101,7 @@ esac
             .env("PG_SPAWND_ADAPTER", self.root.path().join("adapter"))
             .env("FIXTURE_RESPONSE", &self.response)
             .env("FIXTURE_CURSOR", self.root.path().join("cursor.json"))
+            .env("FIXTURE_PUBLISHER", self.root.path().join("publisher"))
             .env("PLANGRAPH_SPAWN_STATE", &self.state);
         command
     }
@@ -94,12 +119,14 @@ esac
     }
 
     /// Read a command's JSON, including a terminal failure's record.
-    fn query(&self, args: &[&str]) -> Value {
+    fn query(&self, args: &[&str], code: i32) -> Value {
         let output = self
             .command(env!("CARGO_BIN_EXE_plangraph-spawn"))
             .args(args)
             .output()
             .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
         serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"))
     }
 
@@ -110,76 +137,11 @@ esac
 
     /// Launch the installed MCP shim against a disposable server.
     fn mcp(&self) -> (ChildGuard, Shim) {
-        let socket = self.root.path().join("spawnd.sock");
-        let daemon = ChildGuard {
-            child: self
-                .command(env!("CARGO_BIN_EXE_pg-spawnd"))
-                .args(["serve", "--no-scope", "--socket"])
-                .arg(&socket)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap(),
-        };
-        drop(common::wait_connect(
-            &socket,
-            std::time::Duration::from_secs(5),
-        ));
-        let mut shim = ChildGuard {
-            child: self
-                .command(env!("CARGO_BIN_EXE_plangraph-spawn"))
-                .args(["shim", "--socket"])
-                .arg(socket)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap(),
-        };
-        let stdout = BufReader::new(shim.child.stdout.take().unwrap());
-        let mut client = Shim {
-            process: shim,
-            stdout,
-        };
-        let initialized = client.request(
-            "initialize",
-            json!({
-                "protocolVersion":"2024-11-05", "capabilities":{},
-                "clientInfo":{"name":"fixture","version":"1"},
-            }),
-        );
-        assert_eq!(initialized["serverInfo"]["name"], "pg-spawnd");
-        client.write(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
-        (daemon, client)
-    }
-}
-
-struct Shim {
-    process: ChildGuard,
-    stdout: BufReader<ChildStdout>,
-}
-
-impl Shim {
-    /// Send one line of MCP JSON-RPC and flush it to the shim.
-    fn write(&mut self, row: Value) {
-        writeln!(self.process.child.stdin.as_mut().unwrap(), "{row}").unwrap();
-    }
-
-    /// Read the reply to one request before sending the next.
-    fn request(&mut self, method: &str, params: Value) -> Value {
-        self.write(json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}));
-        let mut line = String::new();
-        assert_ne!(self.stdout.read_line(&mut line).unwrap(), 0);
-        let reply: Value = serde_json::from_str(&line).unwrap();
-        assert!(reply["result"].is_object(), "{reply}");
-        reply["result"].clone()
-    }
-
-    /// Decode the shared run view returned by a public MCP tool.
-    fn run_tool(&mut self, tool: &str, arguments: Value) -> Value {
-        let reply = self.request("tools/call", json!({"name":tool, "arguments":arguments}));
-        serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap()
+        Shim::start(
+            self.command(env!("CARGO_BIN_EXE_pg-spawnd")),
+            self.command(env!("CARGO_BIN_EXE_plangraph-spawn")),
+            &self.root.path().join("spawnd.sock"),
+        )
     }
 }
 
@@ -209,7 +171,7 @@ fn owner_gap_outage_and_reordered_native_round() {
     publish(&fleet.owner, &old);
     fleet.page(0);
 
-    let observed = fleet.query(&["status", RUN]);
+    let observed = fleet.query(&["status", RUN], 0);
     assert_eq!(observed["status"], "running");
     assert_eq!(observed["resume_number"], 1);
     assert_eq!(observed["session_id"], "fixture-session");
@@ -222,11 +184,15 @@ fn owner_gap_outage_and_reordered_native_round() {
     complete["status"] = json!("completed");
     complete["ended"] = json!(4);
     complete["exit_code"] = json!(0);
+    complete["child_run_id"] = json!("run-child");
+    complete["head_sha"] = json!("accepted-head");
+    complete["final_head"] = json!("finished-head");
+    complete["reason"] = json!("continued");
     publish(&fleet.owner, &complete);
     let mut gap = lifecycle::page(&fleet.owner, 3).unwrap();
     gap["rows"][0]["seq"] = json!(5);
     fleet.respond(gap);
-    let unknown = fleet.query(&["status", RUN]);
+    let unknown = fleet.query(&["status", RUN], 1);
     assert_eq!(unknown["status"], "unknown");
     assert_eq!(unknown["host"], "owner-fixture");
     assert_eq!(unknown["owner_freshness"], "quarantined");
@@ -234,7 +200,7 @@ fn owner_gap_outage_and_reordered_native_round() {
     assert_eq!(fleet.queried_cursor()["hosts"]["owner-fixture"], 3);
 
     fleet.respond(json!({"error":"host lifecycle query failed"}));
-    let unknown = fleet.query(&["ps", "--active"]);
+    let unknown = fleet.query(&["ps", "--active"], 0);
     assert!(unknown["runs"]
         .as_array()
         .unwrap()
@@ -242,11 +208,31 @@ fn owner_gap_outage_and_reordered_native_round() {
         .any(|row| row["run_id"] == RUN && row["status"] == "unknown"));
 
     fleet.page(3);
-    let complete = fleet.query(&["wait", RUN, "--timeout", "2"]);
+    let complete = fleet.query(&["status", RUN], 0);
     assert_eq!(complete["status"], "completed");
+    assert_eq!(complete["child_run_id"], "run-child");
+    assert_eq!(complete["head_sha"], "accepted-head");
+    assert_eq!(complete["final_head"], "finished-head");
+    assert_eq!(complete["reason"], "continued");
     assert_eq!(fleet.queried_cursor()["hosts"]["owner-fixture"], 3);
+    publish(
+        &fleet.state,
+        &json!({
+            "run_id":"run-child","status":"completed","started":4,"ended":5,"exit_code":0,
+            "head_sha":"child-head","final_head":"child-finished-head","reason":"delivered",
+        }),
+    );
     fleet.page(4);
-    assert_eq!(fleet.query(&["ps"])["runs"], json!([]));
+    let child = fleet.query(&["wait", RUN, "--timeout", "2"], 0);
+    assert_eq!(child["run_id"], "run-child");
+    assert_eq!(child["head_sha"], "child-head");
+    assert_eq!(child["final_head"], "child-finished-head");
+    assert_eq!(child["reason"], "delivered");
+    assert_eq!(fleet.query(&["ps", "--active"], 0)["runs"], json!([]));
+    let all = fleet.query(&["ps"], 0);
+    let rows = all["runs"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["run_id"], "run-child");
 }
 
 /// Exercise MCP spawn-with-wait, status, and ps against the same owner cursor.
@@ -265,6 +251,7 @@ fn owner_mcp_spawn_wait_status_and_ps() {
         &json!({
             "run_id":RUN,"role":"implement","host":"owner-fixture","status":"completed",
             "started":1,"ended":2,"exit_code":0,"run_kind":"native-codex",
+            "head_sha":"accepted-head","final_head":"finished-head","reason":"delivered",
         }),
     );
     fleet.page(0);
@@ -278,6 +265,9 @@ fn owner_mcp_spawn_wait_status_and_ps() {
     );
     assert_eq!(spawned["status"], "completed");
     assert_eq!(spawned["exit_code"], 0);
+    assert_eq!(spawned["head_sha"], "accepted-head");
+    assert_eq!(spawned["final_head"], "finished-head");
+    assert_eq!(spawned["reason"], "delivered");
 
     fleet.page(1);
     let status = shim.run_tool(
@@ -312,7 +302,7 @@ fn owner_only_run_stays_visible_on_outage() {
             .unwrap_or_default()
     };
     fleet.page(0);
-    assert_eq!(status(fleet.query(&["ps", "--active"])), "running");
+    assert_eq!(status(fleet.query(&["ps", "--active"], 0)), "running");
     fleet.respond(json!({"error":"host lifecycle query failed"}));
-    assert_eq!(status(fleet.query(&["ps", "--active"])), "unknown");
+    assert_eq!(status(fleet.query(&["ps", "--active"], 0)), "unknown");
 }

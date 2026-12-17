@@ -1,18 +1,22 @@
 //! Refresh dispatcher mirrors from the admitting route's bounded lifecycle transport.
-use crate::{adapter::Adapter, errors::ToolError, records};
+use crate::adapter::Adapter;
 use pg_worker_core::run::{
-    record::{valid_run_id, Status},
+    record::{is_terminal_status, valid_run_id},
     record_io::{atomic_write_private, ensure_private_dir},
     review_signal::is_origin_copy,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet},
     io,
     path::Path,
     time::{Duration, Instant},
 };
+
+#[path = "run_owner_wait.rs"]
+mod waiting;
+pub(crate) use waiting::{read, wait, wait_spawn};
 
 pub(crate) const QUERY_BUDGET: Duration = Duration::from_secs(15);
 
@@ -96,6 +100,9 @@ impl Owner {
             });
             for key in METADATA {
                 metadata[*key] = row[*key].clone();
+            }
+            if let Some(error) = row["error"].as_str().filter(|error| error.len() <= 2048) {
+                metadata["error"] = json!(error);
             }
             self.runs.insert(id.into(), metadata);
         }
@@ -204,12 +211,14 @@ impl View {
                 .filter(|host| valid_label(host))
                 .cloned()
                 .collect();
-            let Some(_lock) =
-                pg_worker_core::lockfile::try_lock(&directory.join("owner-projection.lock"))
-                    .map_err(io::Error::other)?
-            else {
-                return Err(io::Error::other("owner projection busy"));
-            };
+            let lock_budget = budget
+                .saturating_sub(began.elapsed())
+                .min(Duration::from_millis(250));
+            let _lock = pg_worker_core::lockfile::lock_for(
+                &directory.join("owner-projection.lock"),
+                lock_budget,
+            )
+            .map_err(io::Error::other)?;
             let mut committed = Snapshot::load(&path)?;
             let mut changed = false;
             let mut more = false;
@@ -295,9 +304,26 @@ impl View {
                     || record["run_kind"].is_null()
                     || row["run_kind"] == record["run_kind"])
         });
+        // The dispatcher records cancellation outside the owner journal. A later
+        // owner round can supersede it once that round has demonstrably started.
+        if let Some(ended) = record["ended"]
+            .as_f64()
+            .filter(|_| record["status"] == "cancelled")
+        {
+            if !row
+                .and_then(|row| row["started"].as_f64())
+                .is_some_and(|started| started > ended)
+            {
+                return record;
+            }
+        }
         let Some(row) = row else {
             return quarantine(record);
         };
+        let same_outcome = settled(&record)
+            && ["status", "started", "ended", "exit_code"]
+                .iter()
+                .all(|key| row[*key] == record[*key]);
         let fields = record.as_object_mut().expect("origin receipt is an object");
         for key in METADATA {
             if row[*key].is_null() {
@@ -306,7 +332,11 @@ impl View {
                 fields.insert((*key).into(), row[*key].clone());
             }
         }
-        fields.remove("error");
+        if let Some(error) = row["error"].as_str().filter(|_| settled(row)) {
+            fields.insert("error".into(), json!(error));
+        } else if !same_outcome {
+            fields.remove("error");
+        }
         fields.remove("remote_query_error");
         fields.insert("owner_freshness".into(), json!("current"));
         record
@@ -357,71 +387,8 @@ fn valid_label(host: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
 }
 
-/// Read a local record and refresh a remote origin receipt within the given budget.
-pub(crate) fn read(
-    state: &Path,
-    id: &str,
-    local: bool,
-    budget: Duration,
-) -> Result<Value, ToolError> {
-    let row = records::read_local_record(state, id)?;
-    Ok(if !local && is_origin_copy(&row) {
-        let view = View::refresh(state, budget);
-        view.project(records::read_local_record(state, id)?)
-    } else {
-        row
-    })
-}
-
 /// A recorded end makes a run terminal; a dry run has no process to wait for.
 pub(crate) fn settled(row: &Value) -> bool {
     row["status"] == "dry_run"
-        || row["ended"].is_number()
-            && row["status"]
-                .as_str()
-                .and_then(Status::parse)
-                .is_some_and(Status::is_terminal)
-}
-
-/// Follow owner-backed continuations while sharing the timeout across all child runs.
-pub(crate) fn wait(
-    state: &Path,
-    id: &str,
-    local: bool,
-    timeout: Option<Duration>,
-) -> Result<Value, ToolError> {
-    let began = Instant::now();
-    let mut current = id.to_owned();
-    let mut seen = HashSet::from([current.clone()]);
-    loop {
-        let remaining = timeout.map(|limit| limit.saturating_sub(began.elapsed()));
-        let budget = remaining.unwrap_or(QUERY_BUDGET).min(QUERY_BUDGET);
-        let row = read(state, &current, local, budget)?;
-        if row["status"] == "completed"
-            && !row["child_run_id"].is_null()
-            && row["child_run_id"] != ""
-        {
-            let child = row["child_run_id"]
-                .as_str()
-                .filter(|id| valid_run_id(id))
-                .ok_or_else(|| ToolError::Value("invalid writer continuation run id".into()))?;
-            if !seen.insert(child.into()) {
-                return Err(ToolError::Value(format!(
-                    "cyclic writer continuation at {child}"
-                )));
-            }
-            current = child.into();
-            continue;
-        }
-        if settled(&row) || timeout.is_some_and(|limit| began.elapsed() >= limit) {
-            return Ok(row);
-        }
-        let interval = if is_origin_copy(&row) {
-            Duration::from_secs(1)
-        } else {
-            Duration::from_millis(20)
-        };
-        let remaining = timeout.map(|limit| limit.saturating_sub(began.elapsed()));
-        std::thread::sleep(remaining.unwrap_or(interval).min(interval));
-    }
+        || row["ended"].is_number() && row["status"].as_str().is_some_and(is_terminal_status)
 }
