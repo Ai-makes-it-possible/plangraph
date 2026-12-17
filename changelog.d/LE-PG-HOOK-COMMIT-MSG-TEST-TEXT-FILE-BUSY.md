@@ -1,0 +1,1 @@
+- Probe startup of the copied commit-message hook fixture before Git invokes it, so a transient inherited write descriptor cannot fail the commit tests.
