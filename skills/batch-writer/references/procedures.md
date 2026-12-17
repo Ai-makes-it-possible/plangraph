@@ -33,10 +33,12 @@ the exact head. Read the exit code and stamp (`head`, `result`, one `check` line
 Never infer the result from a log tail. Read the `affected_tests.py --run`
 summary `AFFECTED rc=<n> batches=<k> failed=<m>`. Fix, commit and rerun until green.
 
-Use the assigned `codex/batch-<topic>` branch. Run the exact `PUSH:` command once on the green
-head only when explicitly instructed. For an explicit legacy lane PUSH, send `lane/<NAME>` and
-its designated receipt ref (one parentless receipt commit) in one atomic push. If the assigned
-ref and the command disagree, return the head and report the mismatch.
+Use the local batch branch assigned by the launcher (`codex/batch-<topic>` for attended batches).
+The brief's `PUSH:` line supplies the remote destination. The generated scripted command targets
+`refs/heads/lane/<NAME>` and sends the exact head and its designated receipt ref (one parentless
+receipt commit) in one atomic push. Run the supplied command verbatim once on the green head.
+If the command conflicts with a separately stated remote destination in the brief, return the head
+and report the mismatch. The local branch name can differ from the remote destination.
 For a `lane/*` ref the pre-push hook runs the public scrub, the commit gate and the receipt
 gate only (seconds, no test, no worktree); it refuses a head whose green receipt is not in
 the same push, with no bypass. Without a `PUSH:` line the orchestrator or the host pushes.

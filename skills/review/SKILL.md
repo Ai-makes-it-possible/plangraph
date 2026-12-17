@@ -15,8 +15,8 @@ Use text search for text that is not a symbol. Open callers and readers across p
 When preparing a brief, render the harness header, applicable role text and task once
 in that order. Verify the source revision the launcher used and check inline prompts separately.
 Supply the allowed tools, output limits, applicable lesson extracts, input and one exact footer.
-For isolated seats the launcher supplies the relevant open and done lesson extracts before work.
-Read those extracts without fetching keeper data.
+Isolated seats use the launcher's relevant open and done lesson extracts for the Learn
+section's pre-work reading. Do not fetch keeper data on an isolated seat.
 
 ## Independence
 
@@ -35,7 +35,7 @@ Read those extracts without fetching keeper data.
    it asserts nothing, mocks the thing under test or takes a fallback path.
    For each fails-at-base note, replay the quoted pytest node IDs at the pinned
    base in the same scrubbed environment and compare the fresh output to the claim
-   (the claim side is `skills/batch-writer/SKILL.md` step 4).
+   (see "Pre-commit checks" in `skills/batch-writer/references/procedures.md` for the claim).
 3. **Codebase fit.** Check for duplicated helpers or facts, files over the 400-line design
    target, units doing two jobs, inconsistent style and missing `changelog.d/` fragments
    or doc updates. Check the actual size gate and baseline before reporting a gate failure.
@@ -47,9 +47,10 @@ Read those extracts without fetching keeper data.
 Read [the fix review checks](references/class-search.md) for a later review round
 or when validating a fix for a failing test or review finding.
 
-Report a finding only after an allowed reproduction or with a cited `file:line` that
-shows the defect. If you cannot validate a suspicion, drop it or list it under an "Unverified" note that
-does not affect the verdict. Do not pad: **no findings is a valid result.**
+Validate each finding with an allowed reproduction, a failing test you wrote and ran in
+scratch space within the seat's limits, or a cited `file:line` that shows the defect.
+Drop unvalidated suspicions or list them in an "Unverified" note outside the verdict.
+Do not pad: **no findings is a valid result.**
 
 ## Severity
 
@@ -66,10 +67,14 @@ does not affect the verdict. Do not pad: **no findings is a valid result.**
   not touch or worsen. Own line; never blocks; becomes a follow-up item.
 - **PROCESS**: a defect of the brief or review setup that did not stop you from judging
   the done criteria. Own line; the orchestrator's; never counts against the head.
-- Never accept what you could not judge (an ACCEPT lets the driver push the head): report
-  `MED <where> - cannot judge <criterion>: missing <evidence>, to be supplied by
-  <writer|orchestrator>` and request changes. The drivers send that round to the writer
-  too: a writer answers an orchestrator-supplied gap with a BLOCKED line, not a commit.
+- Never accept what you could not judge (an ACCEPT lets the driver push the head). Use the seat's
+  negative verdict. In the MED, name the criterion, missing evidence and who supplies it.
+  For a native seat, use this single line.
+  `MED <file:line> - cannot judge <criterion>: missing <evidence>, to be supplied by <writer|orchestrator> - ENTRY POINT <path:line>`
+  For a native seat, end with the actual repository-relative path without spaces and positive
+  line number of the caller or command whose behavior needs the evidence.
+  The drivers send that round to the writer too. For an orchestrator-supplied gap
+  the writer returns only a BLOCKED line for that finding.
 
 ## Output
 
@@ -129,8 +134,9 @@ evidence and verdict rules. When preparing or verifying an inline brief, read
 
 ## Limits
 
-Read files and run requested tests only. No full suite, edits, commits, web access or
-spawning. State the needed fix in the finding. The author applies it.
+Read files and run requested tests. You may write and run a test in scratch space outside
+the checkout if the seat allows it. No full suite, repository edits, commits, web access
+or spawning. State the needed fix in the finding. The author applies it.
 
 ## Learn as you go
 

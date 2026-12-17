@@ -13,7 +13,8 @@ transport `PASS` are both mandatory, report the incompatible consumers to the la
 and request a compatible seat.
 
 Give a changed-path citation and real `FILES READ:` paths. End with the full `HEAD:` SHA,
-exactly one `VERDICT: PASS` or `VERDICT: FAIL`, then `TEST_GAMING: no` or `TEST_GAMING: yes`.
+then one `VERDICT: PASS` or `VERDICT: FAIL`, each on its own line. The final line is exactly one
+`TEST_GAMING: no` or `TEST_GAMING: yes`, with an underscore. A PASS requires `TEST_GAMING: no`.
 If producer instructions disagree, report the conflict to the launcher. Keep to the
 binding's format and treat refusals as missing evidence.
 
