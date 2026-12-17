@@ -4,6 +4,23 @@ Gateway snapshot HTTP 401/403 exclusions appear as `auth_refused` in candidate
 and skipped-leg details, carrying gateway URL, principal, and HTTP status as
 evidence. They do not claim gateway unreachability.
 
+## Configured gateway cutover
+
+G6a pauses the native `muse` harness for every role and denies the
+`opencode-console-muse-spark` and `opencode-meta-muse-ember` review legs.
+OpenCode Go and Zen Muse keep their normal eligibility checks. Copy these
+exclusions into the effective site policy when `PLANGRAPH_ROUTE_POLICY`
+overrides the packaged default.
+
+Remove the direct Meta credential from the service environment, per-host
+credential file and gateway apply inputs. Remove direct Meta and native Muse
+aliases from the effective client and launch inventories. The missing-key
+check excludes the `meta/` leg from other roles and refuses its pins. Verify
+review, implement, research and orchestrate routes plus pin refusals on every
+host. Keep the separate OpenRouter policy in force.
+
+## Writer and review ordering
+
 `planner.legs.WRITER_ORDER` starts with `cx-gpt-6.2-sol-medium`, `cx-gpt-6.2-astra`,
 then `agy-gemini-4-hydrogen-high` (agy harness, D-5903). Hydrogen is enabled,
 with an unwitnessed seat because AGY emits no served-model telemetry. Quota, cooldown, or a

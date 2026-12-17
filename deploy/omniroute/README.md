@@ -36,6 +36,96 @@ The how-to (add, modify, remove, tier order, live reads) is the
 | Gateway | `AUTOOS_OMNIROUTE_URL`, or `OMNIROUTE_PORT` for loopback (no default port; local startup needs it). With no URL set and the docker AI stack active (its `stack.env` and `stack.active` marker), the CLI uses that stack's manage-scoped key |
 | GO | `--go <D-id> --go-sha <sha>`, checked by `plangraph omniroute-go verify-ref` against the decisions log; `--dry-run` needs none |
 
+## Central gateway cutover (D-7226)
+
+The attended operator takes the central management endpoint from site network
+configuration and supplies it as `AUTOOS_OMNIROUTE_URL`. Before each host,
+save its parent and child endpoint revision for rollback and record the policy
+revision and winning overrides. Drain or cancel queued native Muse CLI and
+direct Meta work. Apply the [configured route exclusions](../../docs/routing.md#configured-gateway-cutover)
+and follow the [endpoint read-back](../../docs/opencode-gateway.md#fleet-endpoint-read-back).
+Use dry-run launch preparation and a fresh route process. Record endpoint
+equality, revision and the count of `OmniRouteUnreachable` diagnostics (require
+zero), with addresses and credentials redacted.
+
+For a failed host, restore both endpoints from its receipt and repeat the
+read-back. Keep the transport exclusions and credential removal in force.
+After interruption, re-read both completed and failed hosts. Record skip for
+a matching completed receipt or restage a failed or unverified host. Preserve
+the workstation rollback endpoint until the separate retirement step.
+
+### Read-only drift against the approved export and the registry
+
+Use the deployed OmniRoute CLI release with its supported Node runtime on
+`PATH` and a dedicated site CLI `DATA_DIR` with no active credential context.
+The owner (Keeper leaf
+`OP-GATEWAY-MANAGE-CREDENTIAL-PER-HOST`) provisions one nonempty
+`OMNIROUTE_API_KEY` assignment in its regular, mode-0600 `.env`. Keep the
+credential in that file and out of the arguments, spawner environment and
+receipts.
+
+Set `AUTOOS_DRIFT_SNAPSHOT` to the read-only export approved through
+RT-P0-OR-DRIFT. Take `APPROVED_EXPORT_SHA256`, `APPROVED_EXPORT_TIME`,
+`APPROVED_EXPORT_REF`, `APPROVED_DEPLOYMENT_REV` and `APPROVED_INVENTORY_REV`
+from its approval receipt. Supply `CENTRAL_DEPLOYMENT_REV` and
+`CENTRAL_INVENTORY_REV` independently from the deployment and inventory being
+checked. Run from the repository root with the site settings loaded.
+
+<!-- central-drift-preflight -->
+```bash
+(
+    set +x
+    set -eu
+    unset OMNIROUTE_API_KEY OMNIROUTE_CONTEXT OMNIROUTE_CLI_TOKEN
+    if [[ -z "${DATA_DIR:-}" ]]; then
+        printf '%s\n' 'OP-GATEWAY-MANAGE-CREDENTIAL-PER-HOST: set the site CLI DATA_DIR for the management credential file.' >&2
+        exit 2
+    fi
+    : "${AUTOOS_OMNIROUTE_URL:?Set the central management endpoint from site configuration}"
+    DATA_DIR=$(realpath -m -- "$DATA_DIR")
+    identity="$DATA_DIR/.env"
+    if [[ ! -f "$identity" || -L "$identity" || ! -r "$identity" || ! -s "$identity" ||
+          $(stat -c '%a' -- "$identity") != 600 ]] ||
+       ! awk '/^[[:space:]]*OMNIROUTE_API_KEY[[:space:]]*=/ {
+           entries++
+           sub(/^[^=]*=[[:space:]]*/, "")
+           sub(/[[:space:]]+#.*$/, "")
+           sub(/[[:space:]]+$/, "")
+           if (length && $0 !~ /^("[[:space:]]*"|\047[[:space:]]*\047)$/) populated++
+       } END { exit !(entries == 1 && populated == 1) }' "$identity"; then
+        printf 'OP-GATEWAY-MANAGE-CREDENTIAL-PER-HOST: require a readable mode-0600 management credential file at %s\n' "$identity" >&2
+        exit 2
+    fi
+    snapshot=${AUTOOS_DRIFT_SNAPSHOT:-}
+    if [[ ! -f "$snapshot" || ! -r "$snapshot" || ! -s "$snapshot" ||
+          -z "${APPROVED_EXPORT_TIME:-}" || -z "${APPROVED_EXPORT_REF:-}" ||
+          -z "${CENTRAL_DEPLOYMENT_REV:-}" || -z "${CENTRAL_INVENTORY_REV:-}" ||
+          "${APPROVED_DEPLOYMENT_REV:-}" != "$CENTRAL_DEPLOYMENT_REV" ||
+          "${APPROVED_INVENTORY_REV:-}" != "$CENTRAL_INVENTORY_REV" ]] ||
+       ! digest=$(sha256sum < "$snapshot") ||
+       [[ ${digest%% *} != "${APPROVED_EXPORT_SHA256:-}" ]]; then
+        printf '%s\n' 'Central drift requires the approved export for the current deployment and inventory revision.' >&2
+        exit 2
+    fi
+    export DATA_DIR AUTOOS_OMNIROUTE_URL AUTOOS_DRIFT_SNAPSHOT
+    bash deploy/omniroute/apply.sh --drift
+    bash deploy/omniroute/apply.sh --drift --drift-against registry
+)
+```
+
+Require exit 0 from both reads. Exit 1 indicates drift and exit 3 indicates an
+unreadable live response, including HTTP 401. Keep both read-backs with the
+candidate, deployment and approved export revisions. The committed historical
+snapshot predates central reconciliation and still contains direct Spark.
+Use the existing GO-gated apply path for approved changes. If apply changes the
+inventory, obtain and approve a fresh read-only export and repeat the same
+checks. Retain both export bindings and the pre-apply receipt.
+
+Deployment ledger, 2026-12-17 (G6a): native Muse CLI and direct Meta are removed
+from configured routing. The paid Spark declaration and its gate are removed
+together. OpenCode retains its client-bound Zen leg and Spark remains omitted
+from gateway inventory.
+
 ## Refresh the reusable combo set
 
 `combo-set/combos.json` is the allow-listed export of `live/server-combos.json`,
