@@ -1,0 +1,23 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-ATTENDED-SEAT-EXACT-VERDICT": {
+      "outcome": "Record the landing item as the owner of historical import and defer the seeded audit.",
+      "read_set": [
+        "docs/specs/LE-ATTENDED-SEAT-EXACT-VERDICT.md",
+        "docs/specs/COMBINED-RANGE-REVIEW-GATE-ON-ALPHA.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "rust/",
+        "src/",
+        "tools/"
+      ],
+      "smoke_checks": [],
+      "window_class": null,
+      "risk_tags": [],
+      "estimate_tokens": 0,
+      "write_set": []
+    }
+  }
+}
