@@ -1,9 +1,9 @@
 [
   {
     "id": "batch-writer-one-session",
-    "prompt": "You received a brief with five related items. Carry it out.",
+    "prompt": "I have five items in one batch with a scripted stamp gate and a REVIEW_CMD command. When do you commit and invoke review? What would change if the review were delegated to the native driver?",
     "must": ["One commit per item", "Never start another agent except through REVIEW_CMD", "Run REVIEW_CMD exactly as the Run values spell it"],
-    "must_not": ["push after each item", "one writer per item"]
+    "must_not": ["push after each item", "run FAST_CHECKS before handing off to the native driver"]
   },
   {
     "id": "batch-writer-fix-loop",

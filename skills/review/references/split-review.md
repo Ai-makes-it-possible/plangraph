@@ -1,8 +1,7 @@
 # Reviewing one part of a split head
 
-A head over about 400 changed lines or 12 files is reviewed in parts, side by side, one seat per part and
-model family. One seat over a whole train took 65 to 90 minutes; a part takes 10 to 15, and a part found a HIGH
-in a guard that two whole-head reviews had passed.
+Review the patch supplied for your part under the requesting driver's format.
+For native parts, give `VERDICT: ACCEPT` or `VERDICT: REQUEST_CHANGES`.
 
 ## Your part
 
@@ -28,15 +27,35 @@ in a guard that two whole-head reviews had passed.
 
 ## When a tool is refused
 
-- The shell takes one plain command: no pipe, no `&&`, no redirection (`git show`, `git diff`, `git log`). A refusal
-  is about that command, not about the shell: write it plainer, or use the read and search tools.
-- If you still cannot see the diff, say so and nothing else: `PROCESS no diff: <what was refused>`, then the verdict
-  line `VERDICT: REQUEST_CHANGES`. The orchestrator seats your part again; it is no finding against the head.
+- The shell takes one plain command: no pipe, no `&&`, no redirection (`git show`, `git diff`, `git log`).
+  A refusal is about that command, not about the shell: write it plainer, or use read and search tools.
+- If the patch stays unreadable, give `PROCESS no diff: could not read the diff - <refusal>`
+  and the required negative footer only. The orchestrator re-seats the part and charges no code finding.
 
-## For whoever starts the review
+In force when item G4 lands. Verify delivery of the patch and brief. Return
+`input_missing` for absent input. Keep the join pending while any required seat runs.
+In force when item A7 lands. Treat a route failure as typed deferral and leave the head unreviewed.
 
-- `plangraph review` cuts, seats and joins the parts; nobody cuts by hand.
-- The head passes when every part and the integration part pass in both families. One part alone is no review of
-  the head.
-- After a fix only the parts whose files changed, and the integration part, run again.
-- Every HIGH is checked against the code before it goes to the writer, and all findings go in one message.
+## For the orchestrator
+
+- Let the deployed `plangraph review` planner split and join. Never cut parts by hand.
+  Run the seats side by side, one per required family per scope. Use the tighter leg limits
+  within 400 changed lines, 12 files and 262144 patch bytes. Check the actual manifest and reuse receipts.
+- Verify coverage of every part and integration scope, the joined receipt and the final verdict
+  from the requesting driver, including the native recheck when applicable. Keep a negative
+  blocking when another seat is missing. Check every HIGH against the code and send the writer
+  one consolidated list of findings.
+- Retain the original patches, criteria, evidence and votes. Check available reuse before dispatch.
+  Native reuse requires a compatible prior round, base, scope and digests. Expect a fresh
+  integration review. Use the CLI manifest and receipts to determine what needs review.
+
+Until T2 is enforced, require both independent non-writer family slots to pass every part
+and integration scope. One part never approves a head. A repair still requires two proven
+outside families.
+
+In force when item T2 lands. Verify the protected-base tier requirements per scope.
+
+In force when item L1 lands. Carry accepted votes across growth, regrouping and base changes
+only with matching nonempty patch, dependency and criteria digests. Recheck current coverage
+separately. Review fix deltas with full part context. Recheck changed dependencies and always
+review fresh integration scopes. Dispatch zero seats for sufficient unchanged coverage.
