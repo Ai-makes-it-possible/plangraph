@@ -1,5 +1,15 @@
 # Batch writer procedures
 
+## Pre-commit checks
+
+Apply `cargo fmt` and run the seconds-fast checks and changed tests. Build and test only
+the touched crates (`-p <crate>`) using the inherited Cargo target. Never set
+`CARGO_TARGET_DIR` or `--target-dir`.
+
+For a fails-at-base note, quote the replay command, full base SHA, failing pytest node IDs
+and the scrubbed fast-check output. Use a `Fails-at-Base: <base-sha> <pytest-node-id>`
+trailer for each claimed failure.
+
 ## Train resolver
 
 A train resolver brief
@@ -15,11 +25,20 @@ A merge of main into
 your lane that resolves a conflict in `.github/workflows/*` or another gate file needs
 the item's `Gate-Edit: D-id` trailer in the merge message, or the pre-push gate refuses it.
 
-## Per-round push
+## Scripted stamp and per-round push
 
-Run the stamp and push once per round in step 7.
-When the Run values carry a `PUSH:` line, the PUSH command is run exactly as
-printed: one atomic push of `lane/<NAME>` and its designated receipt ref (one parentless receipt commit), no pull request.
+In step 7, run the supplied FAST_CHECKS command exactly on WORKTREE. For example,
+`plangraph fast-checks --owned-worktree --base BASE` runs affected tests and lints and stamps
+the exact head. Read the exit code and stamp (`head`, `result`, one `check` line per check).
+Never infer the result from a log tail. Read the `affected_tests.py --run`
+summary `AFFECTED rc=<n> batches=<k> failed=<m>`. Fix, commit and rerun until green.
+
+Use the local batch branch assigned by the launcher (`codex/batch-<topic>` for attended batches).
+The brief's `PUSH:` line supplies the remote destination. The generated scripted command targets
+`refs/heads/lane/<NAME>` and sends the exact head and its designated receipt ref (one parentless
+receipt commit) in one atomic push. Run the supplied command verbatim once on the green head.
+If the command conflicts with a separately stated remote destination in the brief, return the head
+and report the mismatch. The local branch name can differ from the remote destination.
 For a `lane/*` ref the pre-push hook runs the public scrub, the commit gate and the receipt
 gate only (seconds, no test, no worktree); it refuses a head whose green receipt is not in
 the same push, with no bypass. Without a `PUSH:` line the orchestrator or the host pushes.
@@ -33,7 +52,7 @@ the same push, with no bypass. Without a `PUSH:` line the orchestrator or the ho
   echo rc=$?`, and you wait for the harness notification. A command that hits its limit is
   ended: write `LESSON <command> hit its limit` and go on with a narrower one.
 - Never run a test selection again that already passed, unless the code under it changed.
-  The one exception is FAST_CHECKS in step 7 (the stamp command): it runs once per round on
+  The one exception is scripted FAST_CHECKS in step 7 (the stamp command): it runs once per round on
   the committed head and writes the stamp for that exact head, also when a pre-commit run
   chose the same tests.
 
@@ -65,8 +84,8 @@ resume message of a native run).
    sibling function, a second path, another test) and fix what you find; write one line
    `CLASS <finding> | <class> | searched: <files and symbols> | <n more fixed or none>`.
 4. Run the seconds-fast checks, the tests the findings name and the tests of the files you
-   touched. Follow the main skill's fix-round stamp rule and run the one push only when the
-   Run values carry a `PUSH:` line. Write STATUS_FILE as in "End", with one line per finding: `FIXED <finding> <sha>`,
+   touched. Follow the main skill's fix-round stamp rule. Write STATUS_FILE as in "End", with
+   one line per finding: `FIXED <finding> <sha>`,
    `REFUTED <finding> <test>` or `BLOCKED evidence <finding>: orchestrator`. A round with a
    BLOCKED evidence line is not accepted on that head: the orchestrator supplies the evidence
    and has the same head reviewed again; you change nothing for that finding meanwhile.
