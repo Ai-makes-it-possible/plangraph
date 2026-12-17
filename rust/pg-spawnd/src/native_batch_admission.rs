@@ -47,6 +47,19 @@ pub(crate) fn reserve(
 
 /// Check run scope before placement and again while the target registers the run.
 pub(crate) fn check(state: &Path, card: &Value, keys: &[String]) -> Result<(), ToolError> {
+    check_scope(state, card, keys).map_err(|refusal| ToolError::Refused {
+        kind: RefusalKind::Lane(refusal.code),
+        message: refusal.message,
+        legs: vec![],
+    })
+}
+
+/// Check the reconciled run scope with the same refusal type as local lane admission.
+pub(crate) fn check_scope(
+    state: &Path,
+    card: &Value,
+    keys: &[String],
+) -> Result<(), lane_guard::Refusal> {
     let wanted_ref = card["push_ref"].as_str();
     if wanted_ref.is_none() && keys.is_empty() {
         return Ok(());
@@ -70,10 +83,9 @@ pub(crate) fn check(state: &Path, card: &Value, keys: &[String]) -> Result<(), T
         if keys.iter().any(|key| held_keys.contains(key))
             || wanted_ref.is_some_and(|reference| holds_ref(&row, &directory, reference))
         {
-            return Err(ToolError::Refused {
-                kind: RefusalKind::Lane("duplicate_batch"),
+            return Err(lane_guard::Refusal {
+                code: "duplicate_batch",
                 message: format!("duplicate_batch: {id}"),
-                legs: vec![],
             });
         }
     }

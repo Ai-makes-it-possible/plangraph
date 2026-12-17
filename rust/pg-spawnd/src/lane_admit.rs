@@ -139,7 +139,8 @@ fn admit_with(
         crate::launch_admission::check_review_dir(state, Path::new(path), None)
             .map_err(lane_refusal)?;
     }
-    crate::native_batch_admission::check(state, card, &keys)?;
+    // Refresh the records before reading local lanes. The local guard can name the held key.
+    let batch_scope = crate::native_batch_admission::check_scope(state, card, &keys);
     let repo = card["repo"].as_str().map(Path::new);
     let reason = card
         .get("lane_override_reason")
@@ -150,7 +151,14 @@ fn admit_with(
         })
         .transpose()?;
     let override_used = pg_spawnd::lane_launch::check_writer_lanes(
-        state, repo, &keys, reason, keeper,
+        state,
+        repo,
+        &keys,
+        reason,
+        |keys, repo, reason| {
+            batch_scope?;
+            keeper(keys, repo, reason)
+        },
     )
     .map_err(|refusal| match refusal.code {
         "batch_input" => parameter(refusal.message),

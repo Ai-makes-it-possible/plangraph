@@ -66,9 +66,10 @@ blockers in that case.
 Rust submissions check the originating state's run records before placement,
 including its forwarded receipts. The explicit CLI batch preflight checks the
 configured spawn state. Target admission checks the owning host's records
-before launch. Admission checks the stored push ref and item keys on live,
-queued and starting native records. A conflicting request gets
-`duplicate_batch: RUN_ID`. Rust
+before launch. Its local lane guard reports `lane_collision` with the held item
+key and owning lane, including for queued writers. The batch scope check
+also covers stored push refs and item keys on live, queued and starting
+native records and reports `duplicate_batch: RUN_ID`. Rust
 submissions from the same state serialize overlapping scopes through the
 launch acknowledgement. An orchestration-only host has zero writer places,
 including when its profile sets a per-project limit.
