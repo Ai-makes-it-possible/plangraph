@@ -1,0 +1,1 @@
+- Gate authority index: add D-7247 (Gate-Edit for pipeline phase 1) and D-7250 (Python call line may carry runtime variables), both OPERATOR.
