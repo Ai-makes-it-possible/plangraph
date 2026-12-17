@@ -1,5 +1,5 @@
 //! Deferred evidence for one live `plangraph review` seat. Only the caller may issue an approval.
-use super::evaluate_seat_record;
+use super::outcome::evaluate_seat_record;
 use pg_worker_core::{
     review_completion::{self, GRACE_SECONDS},
     review_split::SeatVerdict,
