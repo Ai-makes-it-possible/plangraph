@@ -166,6 +166,9 @@ Act without being asked; the operator expects the overseer to see a bottleneck f
 - Wait with one background command that exits on the condition: done, stalled for a set
   time, or a deadline. Never a polling loop of model turns.
 - Name the watcher in the handoff card, so the successor restarts it.
+- Send a running session one message per beat that holds every order of that beat, and read
+  its one report at the next beat: each extra message costs it a full turn. Between beats send
+  only a stop for harm that is happening now.
 - Find the cause of a build wait. Check the lock and its holder, then compare
   effective CPU, available RAM and build-disk space across eligible hosts.
   Use load-balanced placement when another host admits, and file a keeper
