@@ -2,7 +2,7 @@
   "project": "plangraph",
   "cards": {
     "PIPELINE-ROLLOUT-BINARY-DIGEST-READBACK": {
-      "outcome": "Require each release rollout to prove the installed CLI bytes against the intended release artifact on the same host.",
+      "outcome": "Require each rollout host to prove its installed plangraph and pg-spawnd bytes against the artifacts for its configured backup mode.",
       "read_set": [
         "rust/plangraph-cli/src/deploy_manifest/stamp.rs",
         "rust/plangraph-cli/src/host_sync_plan.rs",
@@ -32,7 +32,7 @@
         "changelog.d/PIPELINE-ROLLOUT-BINARY-DIGEST-READBACK.md"
       ],
       "exports": [
-        "host-sync --check-release REPO HEAD structured binary digests",
+        "host-sync --check-release REPO HEAD [--with-keeper-backup] with binary digests and selected backup mode",
         "host-sync --release-receipts REGISTRY --require-head REV --roster FILE --rollout-state DIR"
       ],
       "forbid_paths": [

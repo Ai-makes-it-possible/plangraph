@@ -3,14 +3,14 @@ capabilities.toml	write	140	Port identities, parity and retired-path fields in t
 rust/pg-policy/src/capabilities_map.rs	write	70	Decode and validate port identity and retirement declarations	changed
 rust/pg-policy/src/capabilities.rs	write	80	Run the retirement rules in the required shared checker	changed
 rust/pg-policy/src/capabilities_syntax.rs	write	95	Qualified public exports and reference facts	changed
-rust/pg-policy/src/main.rs	write	20	Apply one Rust retirement check and report	changed
+rust/pg-policy/src/main.rs	write	20	E01 language and fast-check structural path plus proof-required protected dispatch	changed
 rust/pg-policy/src/line_policy.rs	write	80	Keep language authorization and distinguish adapters from complete ports	changed
-rust/pg-policy/src/python_ports.rs	write	380	Single committed port validator and inventory report	new
+rust/pg-policy/src/python_ports.rs	write	380	Committed port structure, protected parity verification and inventory report	new
 rust/pg-policy/tests/python_ports.rs	write	290	Retirement, undeclared twin and real Rust caller fixtures	new
 rust/pg-policy/tests/language_gate.rs	write	45	Port and operator trailer compatibility	changed
-rust/plangraph-cli/tests/capability_push.rs	write	55	Replay port fixtures through installed pre-push	changed
+rust/plangraph-cli/tests/capability_push.rs	write	55	X03 X09 same port fixture through native head gate, installed hook and protected CI	changed
 .docs-map	write	8	Map the port gate, registry and test targets	changed
-docs/ci-gate.md	write	25	Port activation and gate behavior	changed
+docs/ci-gate.md	write	25	Port activation, pre-review structure and mandatory executed proof at protected gates	changed
 docs/capabilities.md	write	33	Public identity and parity schema	changed
 docs/PY-TO-RUST-MIGRATION-PLAN.md	write	35	Complete port versus incremental adapter and inventory	changed
 changelog.d/PYTHON-REMOVED-AFTER-EVERY-RUST-PORT.md	write	4	Delivery note	new

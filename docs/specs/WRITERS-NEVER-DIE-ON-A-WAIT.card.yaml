@@ -10,7 +10,8 @@
         "src/plangraph/spawner/git_guard.py",
         "rust/pg-spawnd/src/cli.rs",
         "rust/test_support/python.rs",
-        "src/plangraph/spawner/remote_ps.py"
+        "src/plangraph/spawner/remote_ps.py",
+        "src/plangraph/spawner/service.py"
       ],
       "write_set": [
         "src/plangraph/spawner/seat_spawn.py",
@@ -37,7 +38,8 @@
         "plangraph fixed-checkout-admission",
         "plangraph fixed-checkout-admission replay --bundle DIR",
         "fixed checkout launch receipt v1",
-        "PLANGRAPH_PLACED_BASE verified placement ref"
+        "PLANGRAPH_PLACED_BASE verified placement ref",
+        "shared checked process start"
       ],
       "forbid_paths": [
         ".github/workflows",

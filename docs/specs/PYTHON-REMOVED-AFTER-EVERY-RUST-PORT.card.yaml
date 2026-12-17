@@ -14,7 +14,11 @@
         "rust/plangraph-cli/src/site/resume_git.rs",
         "rust/plangraph-cli/tests/site_resume_cli.rs",
         "rust/plangraph-cli/src/fast_check_selector.rs",
-        "rust/worker-core/src/retired.rs"
+        "rust/worker-core/src/retired.rs",
+        "rust/pg-spawnd/src/head_gate.rs",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/native_writer_flow.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs"
       ],
       "write_set": [
         "capabilities.toml",
@@ -53,7 +57,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test python_ports --test language_gate --test retired_patterns --test capabilities_gate && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test capability_push --test ci_workflow_rules",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test python_ports --test language_gate --test retired_patterns --test capabilities_gate && cargo build --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test capability_push --test ci_workflow_rules",
       "window_class": null,
       "risk_tags": [
         "migration",

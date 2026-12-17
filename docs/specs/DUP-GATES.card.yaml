@@ -22,7 +22,9 @@
         "rust/pg-spawnd/src/record_file.rs",
         "docs/specs/SKILL-RULES-TO-GATES.md",
         "docs/specs/SPEC-RENDER-VALIDATES-THE-SET-AND-RENDERS-THREE-BRIEFS.md",
-        "docs/specs/EXPERIMENT-INDEXED-REVIEW-NAVIGATION.md"
+        "docs/specs/EXPERIMENT-INDEXED-REVIEW-NAVIGATION.md",
+        ".docs-map",
+        "rust/plangraph-cli/src/land/join_check.rs"
       ],
       "write_set": [
         "capabilities.toml",
@@ -60,7 +62,11 @@
         "tests/test_merge_batch_build.py",
         "deploy/manifest.toml",
         "docs/rust-hooks.md",
-        "docs/site-config.md"
+        "docs/site-config.md",
+        "tests/test_ui_file_size.py",
+        "rust/plangraph-cli/src/land/join-regressions.toml",
+        "rust/plangraph-cli/src/land/join_regressions.rs",
+        "docs/landing-train.md"
       ],
       "exports": [
         "pg-policy --capabilities --base REV --head REV",
@@ -77,7 +83,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test capabilities_gate && cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test pushed_tree && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test public_scrub && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test capability_push --test ci_workflow_rules",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test capabilities_gate && cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test pushed_tree && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test public_scrub && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test capability_push --test ci_workflow_rules && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib land::join_regressions::tests",
       "window_class": null,
       "risk_tags": [
         "public-contract"

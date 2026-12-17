@@ -14,7 +14,13 @@
         "src/plangraph/spawner/overflow.py",
         "tests/test_leg_adapter.py",
         "rust/test_support/keeper_schema.rs",
-        "src/plangraph/spawner/launch_spec.py"
+        "src/plangraph/spawner/launch_spec.py",
+        "src/plangraph/spawner/seat_spawn.py",
+        "src/plangraph/fleet_sync/genconfig.py",
+        "tests/test_admission_overflow.py",
+        "rust/plangraph-cli/src/host_sync_profile.rs",
+        "rust/worker-core/src/host_profile/drive_policy.rs",
+        "rust/worker-core/src/reap_journal.rs"
       ],
       "write_set": [
         "rust/worker-core/tests/keeper_placement_report.rs",
@@ -37,7 +43,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --test keeper_placement_report && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_env && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test named_host_overflow",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --test keeper_placement_report && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_env && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test named_host_overflow && python3 -B -m pytest -q tests/test_admission_overflow.py::test_build_review_refuses_remote_orchestration_route",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [],

@@ -4,7 +4,6 @@
     "PART-REVIEWS-POST-PER-ITEM-KEEPER-VERDICTS": {
       "outcome": "Post one attributable Keeper verdict per eligible item, epoch, round, head and serving family with findings and stable retry behavior.",
       "read_set": [
-        "rust/worker-core/src/review_part_acceptance.rs",
         "rust/plangraph-cli/src/review.rs",
         "src/plangraph/keeper/store_outbox.py",
         "src/plangraph/keeper/store_review.py",
@@ -12,7 +11,6 @@
         "src/plangraph/spawner/notify.py",
         "tools/seat_verdict.py",
         "rust/worker-core/src/review_part_plan.rs",
-        "rust/worker-core/src/review_part_receipt.rs",
         "rust/worker-core/src/review_part_client.rs",
         "rust/pg-spawnd/src/review_part_keeper.rs",
         "rust/plangraph-cli/src/keeper_outbox/mod.rs"
@@ -34,10 +32,16 @@
         "rust/pg-spawnd/src/review_part_scope.rs",
         "rust/worker-core/src/review_part_git.rs",
         "rust/worker-core/src/review_split.rs",
-        "rust/pg-spawnd/src/review_acceptance.rs"
+        "rust/pg-spawnd/src/review_acceptance.rs",
+        "rust/worker-core/src/review_part_receipt.rs",
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "rust/worker-core/src/review_part_acceptance_tests.rs",
+        "rust/worker-core/src/review_part_integration.rs",
+        "rust/worker-core/src/review_part_integration_tests.rs"
       ],
       "exports": [
-        "Version 1 protected split-review membership and full source result",
+        "Version 1 protected split-review membership and integration provenance",
+        "Version 1 generation-bound history and full source result",
         "Version 1 reconciled item credit input and real-source acceptance attribution",
         "plangraph keeper-outbox part-credit URL BUNDLE_DIR"
       ],
@@ -49,7 +53,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd part_credit && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_events part_credit && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_outbox::tests",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd part_credit && cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --lib part_credit && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_events part_credit && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_outbox::tests",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

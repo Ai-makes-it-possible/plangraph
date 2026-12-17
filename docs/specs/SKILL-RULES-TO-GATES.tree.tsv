@@ -1,5 +1,5 @@
 path	disposition	budget	entry points	new or changed
-docs/skills/rule-disposition.md	write	3800	Canonical occurrence and obligation ledger beside legacy rows	changed
+docs/skills/rule-disposition.md	write	3800	Canonical ledger and prior rollout evidence digest beside legacy rows	changed
 rust/worker-core/src/lib.rs	write	2	Expose the shared rule-ledger decoder	changed
 rust/worker-core/src/skill_rules.rs	write	250	Parse typed rule rows and scoped selectors	new
 rust/pg-policy/src/skill_lint.rs	write	360	Port lint and enforce base-relative rule disposition	new
@@ -7,9 +7,9 @@ rust/pg-policy/src/skill_trial.rs	write	210	Replay rollout evidence without chan
 rust/pg-policy/tests/skill_lint.rs	write	420	Run legacy lint parity, committed-delta and rollout fixtures	new
 tools/skill-rules.py	write	5	Single Rust CLI invocation after porting behavior	changed
 tests/test_skill_rules.py	write	220	Retire legacy in-process Python tests with Rust parity	changed
-rust/plangraph-cli/src/feeder/workflow.rs	write	100	E02 produce and carry context after claim pruning for one or many	changed
+rust/plangraph-cli/src/feeder/workflow.rs	write	100	E02 construct context after claims and keep dry preview claim-free	changed
 rust/plangraph-cli/src/feeder/specs.rs	write	95	E02 protected card blob and write-set digest	changed
-rust/plangraph-cli/tests/feeder_support/mod.rs	write	30	End-to-end typed projection fixture	changed
+rust/plangraph-cli/tests/feeder_support/mod.rs	write	30	Capture card, brief and distinct epochs passed to actual launch entry	changed
 rust/pg-spawnd/src/batch_writer_brief.rs	write	80	Shared rule projection on typed writer packets	changed
 rust/pg-spawnd/src/batch_writer_brief_tests.rs	write	110	Scope, tier, fallback and resume parity	changed
 rust/pg-spawnd/src/prompt.rs	write	48	Project item facts for scoped reviewer packets	changed
@@ -118,18 +118,25 @@ skills/unattended-orchestration/cards/planner.md	write	75	Scoped disposition, ga
 skills/unattended-orchestration/cards/reviewer.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
 skills/unattended-orchestration/cards/worker.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
 skills/unattended-orchestration/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
-rust/pg-policy/src/skill_rule_proof.rs	write	240	E01 verify protected execution and complete rollout attestations	new
+rust/pg-policy/src/skill_rule_proof.rs	write	240	E01 verify prior rollout evidence and detached exact-head authorization	new
 rust/plangraph-cli/src/feeder/adapters.rs	write	75	E02 authenticated item read tied to claim epoch	changed
 rust/plangraph-cli/src/feeder/mod.rs	write	32	E02 typed producer and launch boundary	changed
 deploy/feeder/scoped-rule-tiers.toml	write	60	E02 protected scope projection tier table	new
-rust/plangraph-cli/tests/feeder_batches.rs	write	120	X04 exact typed golden payload and batch reduced after claims	changed
-rust/pg-spawnd/tests/fixtures/feeder-batch-input.txt	write	35	X04 shared fixture updates to include scoped_rule_context	changed
-rust/pg-spawnd/tests/fixtures/feeder-batch-input-legacy.txt	write	20	X04 archived identical old packet control	new
+rust/plangraph-cli/tests/feeder_batches.rs	write	120	X04 compare real multi-item launch to golden and check reduction to one	changed
+rust/pg-spawnd/tests/fixtures/feeder-batch-input-claimed.txt	write	35	X04 shared post-claim multi-item golden with distinct held epochs	new
 rust/pg-spawnd/src/runs.rs	write	55	E02 E03 record admitted context and independent roster identity	changed
 rust/pg-spawnd/src/lane_keeper.rs	write	65	E02 verify scoped item facts against the authenticated current item	changed
-rust/pg-spawnd/src/native_writer_review.rs	write	85	E02 native review dispatch and current scoped fact binding	changed
+rust/pg-spawnd/src/native_writer_review.rs	write	85	E02 bind the verified native record snapshot to the head and review scope	changed
 rust/pg-spawnd/src/native_review_verdict.rs	write	85	X07 consumer tests for equivalent fallback retirement coverage	changed
-tests/test_skills_roles.py	write	10	X07 deletion-only of superseded footer assertion after proof	changed
+tests/test_skills_roles.py	write	10	X07 delete only the verdict-footer assertion after proof and preserve syntax and severity checks	changed
 docs/writer-feeder.md	write	45	Protected source and wire format for item and tier projection	changed
 docs/native-writer-progress-admission.md	write	20	Protected Keeper revalidation and fallback during resume	changed
 docs/REVIEW-METHOD.md	write	20	X07 document deployed reviewer footer consumer coverage	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	105	E02 native request and single-item delivery, persistence, reopen and X08	changed
+rust/pg-spawnd/src/native_writer.rs	write	90	E02 validate and rerender before start, after base refresh, and on fix or resume	changed
+rust/pg-spawnd/src/native_writer_flow.rs	write	35	E02 invalidate or refresh context when review preparation changes the base	changed
+rust/pg-spawnd/src/session/external_run.rs	write	85	E02 persist optional verified context and recover it from the restart admission allowlist	changed
+rust/pg-spawnd/src/session/mod.rs	write	55	E02 refresh scoped external prompt before fresh or resumed delivery	changed
+rust/pg-spawnd/src/session/tests.rs	write	95	X09 external start, record, respawn and fallback prompt	changed
+docs/native-codex-writer.md	write	30	E02 single-item delivery and verified native record refresh after base changes	changed
+CONTRIBUTING.md	write	12	Shared gate guidance for the Rust skill check, edited by S1 in the joint PR	changed

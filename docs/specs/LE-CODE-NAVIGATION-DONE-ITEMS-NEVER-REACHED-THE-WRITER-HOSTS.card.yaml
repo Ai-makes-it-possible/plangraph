@@ -12,7 +12,8 @@
         "rust/pg-spawnd/src/native_writer_nav.rs",
         "rust/pg-spawnd/src/native_writer_nav_lifecycle_tests.rs",
         "src/plangraph/spawner/service.py",
-        "rust/pg-spawnd/src/launch.rs"
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/plangraph-cli/src/fixed_checkout_admission.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/main.rs",
@@ -78,13 +79,15 @@
         "rust/og-memory/src/commands.rs",
         "rust/og-memory/src/commands_tests.rs",
         "rust/pg-ctx/src/nav/cache.rs",
-        "rust/worker-core/Cargo.toml"
+        "rust/worker-core/Cargo.toml",
+        "rust/worker-core/src/watch_windows_tests.rs"
       ],
       "exports": [
         "pg-ctx nav with immutable seat index",
         "og-memory recall --seat --json",
         "seat capability descriptor v1",
-        "attempt-bound local tool endpoint"
+        "attempt-bound local tool endpoint",
+        "RunSpec optional attempt-bound tool endpoint"
       ],
       "forbid_paths": [
         ".github/workflows",
@@ -94,7 +97,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-ctx --test seat_nav && cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --lib run:: && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test agent_read_tools --test review_part_memory && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd && cargo test --manifest-path rust/Cargo.toml -p og-memory --lib --test writer_graph && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test opencode_review_permissions",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-ctx --test seat_nav && cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --lib run:: && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test agent_read_tools --test review_part_memory && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd && cargo test --manifest-path rust/Cargo.toml -p og-memory --lib --test writer_graph && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test opencode_review_permissions && cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --lib watch_recorder_start_matches_creation_filetime",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

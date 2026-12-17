@@ -14,7 +14,9 @@
         "rust/worker-core/src/review_part_receipt.rs",
         "rust/worker-core/src/review_part_client.rs",
         "rust/plangraph-cli/src/base_fresh.rs",
-        "src/plangraph/spawner/overflow.py"
+        "src/plangraph/spawner/overflow.py",
+        "rust/pg-spawnd/src/cli_review_checkout.rs",
+        "docs/specs/REVIEW-PARTS-JOINED-VERDICT-COUNTS-FOR-LANDING.md"
       ],
       "write_set": [
         "rust/plangraph-cli/src/review.rs",
@@ -31,10 +33,17 @@
         "docs/REVIEW-METHOD.md",
         "skills/attended-implementer/SKILL.md",
         "changelog.d/LE-LAUNCHERS-IN-REPO-WRITER-SEAT.md",
-        "rust/worker-core/src/finalize.rs"
+        "rust/worker-core/src/finalize.rs",
+        "rust/worker-core/src/review_part_client.rs",
+        "rust/pg-spawnd/src/review_part_cli.rs",
+        "rust/pg-spawnd/src/review_part_families.rs",
+        "rust/pg-spawnd/src/review_part_executor.rs",
+        "rust/pg-spawnd/src/review_part_state.rs",
+        "rust/pg-spawnd/src/review_part_launch.rs",
+        "rust/pg-spawnd/src/runs.rs"
       ],
       "exports": [
-        "plangraph review --git-bundle FILE with FILE.json declaration",
+        "plangraph review --git-bundle FILE with FILE.json declaration and exact FILE.prompt.txt",
         "plangraph review --report --collector-bundle DIR",
         "pg_worker_core::finalize::scan_reachable_history"
       ],

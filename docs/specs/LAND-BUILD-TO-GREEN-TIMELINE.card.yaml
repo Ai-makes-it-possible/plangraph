@@ -17,7 +17,10 @@
         "rust/pg-spawnd/src/placement.rs",
         "rust/plangraph-cli/src/land/waiting.rs",
         "rust/plangraph-cli/src/landing_ci.rs",
-        "rust/plangraph-cli/src/oversight/finding.rs"
+        "rust/plangraph-cli/src/oversight/finding.rs",
+        "src/plangraph/keeper/store_context.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/context_sources.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/landing_report.rs",
@@ -30,12 +33,14 @@
         "changelog.d/LAND-BUILD-TO-GREEN-TIMELINE.md",
         "rust/plangraph-cli/src/lib.rs",
         "rust/plangraph-cli/src/oversight/inbox.rs",
-        "docs/host-tools.md"
+        "docs/host-tools.md",
+        "rust/plangraph-cli/src/oversight/mod.rs"
       ],
       "exports": [
         "plangraph landing report OWNER/REPO --telemetry --bundle DIR",
         "plangraph landing report OWNER/REPO --telemetry-export-inbox --state DIR",
-        "I-04 replay bundle v1"
+        "I-04 replay bundle v1",
+        "oversight::export_findings"
       ],
       "forbid_paths": [
         ".github/workflows",

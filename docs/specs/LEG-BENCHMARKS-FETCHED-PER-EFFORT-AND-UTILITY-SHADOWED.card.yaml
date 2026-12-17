@@ -6,16 +6,15 @@
       "read_set": [
         "src/plangraph/planner/routing.py",
         "src/plangraph/routing_support/catalog_db.py",
-        "src/plangraph/spawner/cli.py",
         "src/plangraph/spawner/mcp.py",
         "rust/pg-spawnd/src/errors.rs",
-        "src/plangraph/spawner/overflow.py",
         "src/plangraph/routing_support/catalog_schema.sql",
         "src/plangraph/planner/legs.py",
         "rust/pg-spawnd/src/seat_admission.rs",
         "rust/test_support/python.rs",
         "src/plangraph/spawner/launch_spec.py",
-        "rust/pg-spawnd/src/reconcile_supervisors.rs"
+        "rust/pg-spawnd/src/reconcile_supervisors.rs",
+        "src/plangraph/spawner/remote_ps.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/main.rs",
@@ -39,7 +38,15 @@
         "rust/pg-spawnd/tests/placement_tools.rs",
         "src/plangraph/spawner/bench_entry.py",
         "rust/pg-spawnd/src/seat_fallback.rs",
-        "rust/Cargo.lock"
+        "rust/Cargo.lock",
+        "src/plangraph/spawner/seat_spawn.py",
+        "src/plangraph/spawner/overflow.py",
+        "src/plangraph/spawner/cli.py",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/tests/placement_spawn.rs",
+        "rust/pg-spawnd/tests/review_part_memory.rs"
       ],
       "exports": [
         "plangraph benchmark-snapshot --db DB --aliases-json PAIRS",
@@ -47,7 +54,8 @@
         "plangraph benchmark-replay export --capture DIR --bundle DIR",
         "plangraph benchmark-replay run --bundle DIR",
         "benchmark_rows_from_db(path) -> (rows, errors)",
-        "benchmark replay manifest v1"
+        "benchmark replay manifest v1",
+        "private benchmark transfer v1"
       ],
       "forbid_paths": [
         ".github/workflows",
@@ -57,7 +65,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test benchmark_snapshot && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test benchmark_rows --test parallel_spawn --test placement_tools",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test benchmark_snapshot && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test benchmark_rows --test parallel_spawn --test placement_tools && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_spawn --test review_part_memory",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

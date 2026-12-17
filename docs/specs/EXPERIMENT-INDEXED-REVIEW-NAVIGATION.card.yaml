@@ -19,7 +19,9 @@
         "src/plangraph/spawner/opencode_isolation.py",
         "docs/specs/SPEC-RENDER-VALIDATES-THE-SET-AND-RENDERS-THREE-BRIEFS.md",
         "rust/pg-ctx/src/main.rs",
-        "rust/pg-spawnd/src/cli_review.rs"
+        "rust/pg-spawnd/src/cli_review.rs",
+        "rust/pg-ctx/src/nav/git.rs",
+        "rust/pg-spawnd/src/native_writer.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/evidence.rs",
@@ -40,7 +42,8 @@
       "exports": [
         "plangraph evidence navigation --bundle DIR",
         "navigation delivery v1",
-        "navigation replay bundle v1"
+        "navigation replay bundle v1",
+        "implementation-isolation.jsonl v1"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",

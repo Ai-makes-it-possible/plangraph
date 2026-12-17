@@ -2,11 +2,13 @@
 
 plan_source: Accepted pipeline plan v1.1, A4 (§3). Keeper key confirmed against the captured item index.
 
-base commit: 9b942c361cfe597f91bce5c4d73be8ab06c5d430 (main, D-7251)
+base commit: 9b942c361cfe597f91bce5c4d73be8ab06c5d430 (main after A12, with A3 first in the shared PR, D-7251)
 
-card SHA-256: b7926809bc8a567c0a22c28f21edb1c0211afa254057501ad5ec7705a7b9af7d
+Start the shared PR on main with A12 included, or stack on A12's pushed head under D-7251 while it is unlanded. The recorded base commit is the source-validation baseline.
 
-tree SHA-256: cc90d34d4e70a4f3fcf33244822215c1ee24f92bf6408061270b44f5ce180a65
+card SHA-256: d96d781e82acb6b5d798dafa747d7274bd45a47a451ba806fec2daed69200cea
+
+tree SHA-256: 6383fb4d4477000cf24e10271ef6be09ae999513dedf1c9b09c4aa7c83ff90ee
 
 evidence_after_deploy: Replay ten synthetic fixed-folder cards through the installed spawner with controlled capacity, then replay an operator-supplied bundle and attach the queue drain, floor and exact-start receipt summary.
 
@@ -27,7 +29,7 @@ A lost SSH or malformed reply can follow an actual start (`overflow.py:828`). Th
 
 ## Call paths
 
-CLI spawn and supervisor MCP `placement::checkout_spawn` use the shared fixed-checkout Rust admission at the controller and on the target. Port the affected controller and target paths at `seat_spawn::admit`, `overflow::remote_spawn` and the runner's shared process start boundary, with one Python call line per cutover under `Python-Edit: D-7250`. Use the same typed attempt for local, forwarded and queued starts. Fresh-tree admission at `seat_spawn.py:657` can precede the handoff (`seat_spawn.py:27,686`), so pass the admitted attempt to its detached child and have the actual Rust launch guard check the target reservation, fresh floor and exact worktree immediately before process spawn. Keep the old queue/capacity refusal behavior through that guard. On changed HEAD or a failed floor, release the pre-start slot and refuse or return to the same queue without starting.
+CLI spawn and supervisor MCP `placement::checkout_spawn` use the shared fixed-checkout Rust admission at the controller and on the target. Port the affected controller and target paths at `seat_spawn::admit`, `overflow::remote_spawn` and the runner's shared process start boundary, with one Python call line per cutover under `Python-Edit: D-7250`. Use the same typed attempt for local, forwarded and queued starts. Carry A3's verified benchmark rows and effective required setting under the stable launch ID through queueing, retries and detached worker handoff. Preserve the A3 snapshot across a capacity wait and any authorized transfer retry. The target must import it before routing. Fresh-tree admission at `seat_spawn.py:657` can precede the handoff (`seat_spawn.py:27,686`), so pass the admitted attempt to its detached child and have the actual Rust launch guard check the target reservation, fresh floor and exact worktree immediately before process spawn. Keep the old queue/capacity refusal behavior through that guard. This is the single Rust process-start wrapper at `src/plangraph/spawner/runner.py:488`. Preserve A12's final freshness revalidation before start. U4 adds its preparation call inside the common pre-render boundary and binds its broker inside this checked start, including for direct continuation launches. Apply the fixed-checkout checks when the typed attempt has a reservation. Every admitted ordinary harness start uses the common wrapper. On changed HEAD or a failed floor, release the pre-start slot and refuse or return to the same queue without starting.
 
 On receipt, materialize a validated ref in the existing placement namespace and verify it resolves to the admitted full commit in the registered target object store. If no ref was forwarded, verify the local object and create the owned ref or stage the exact object through `overflow::stage_checkout_commits`; unavailable objects refuse. The legacy receiver drops a raw SHA at `src/plangraph/spawner/git_guard.py:280`, so pass the verified placement ref to its worktree path and verify actual worker HEAD, including when its default branch differs. Carry the identity through transfer, local fallback and fresh-tree worker launch. E03 is the shared CLI/Python MCP launch and E09 is the supervisor fixed-checkout branch. Review-specific admission is outside this writer repair.
 
@@ -38,6 +40,7 @@ Reuse `overflow::stage_checkout_commits`, the target receipt/run lookup and the 
 ## Tests
 
 - `ten_fixed_checkouts_drain_at_pinned_commit_after_floor_recovers` drives production CLI and supervisor MCP with a fake target worker/clock. Queue ten cards below floor, move source HEAD, release capacity in waves and require ten starts at the original commit by a 30-second fixture deadline. Assert reservations and fresh floor on each start.
+- `queued_forwarding_retains_admitted_benchmarks` drives public fixed-checkout queueing and forwarding, publishes a conflicting controller and worker catalog while waiting, then verifies at the target the original snapshot ID and required setting bound to the launch ID.
 - `competing_controllers_reserve_the_last_target_slot_once` races two controllers against one target ledger, verifies a single start and a queued loser, and exercises release after verified stale owner and pre-start failure.
 - `forwarded_no_ref_starts_at_pinned_head_on_real_worker_worktree` makes the worker default differ, enters the actual fresh-worktree receiver with no transfer ref, and checks the fake worker's actual HEAD. Missing object and mismatched ref refuse. Retain the original environment assertion.
 - `fresh_tree_handoff_rechecks_head_and_floor_before_worker_exec` changes the attempt HEAD and drops RAM after successful parent admission in separate cases. Drive the detached child path and assert no worker process before re-admission, no leaked pin/reservation and the unchanged queue deadline.
@@ -56,6 +59,6 @@ The authorized controller operator packs `manifest.json` v1 from CLI/MCP card re
 
 Add source-to-doc mappings for the new Rust paths. Use `Gate-Edit: D-7247` for protected gate-path changes.
 
-Implement A3 before A4 in one batch-4 PR. Keep A12 on its separate P10 repair path.
+Implement A3, then A4, U4 and U5 in one batch-4 PR. A4 owns the checked process start; U4 adds preparation and broker registration inside that launch contract, and U5 extends the broker.
 
-Ship with: LEG-BENCHMARKS-FETCHED-PER-EFFORT-AND-UTILITY-SHADOWED
+Ship with: LEG-BENCHMARKS-FETCHED-PER-EFFORT-AND-UTILITY-SHADOWED, LE-CODE-NAVIGATION-DONE-ITEMS-NEVER-REACHED-THE-WRITER-HOSTS, LE-PEER-MESSAGES-ROLE-ADDRESS-AND-FORWARD

@@ -9,7 +9,7 @@ rust/pg-spawnd/src/native_writer_base.rs	write	220	Use the existing production p
 rust/pg-spawnd/src/native_writer_base_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
 rust/pg-spawnd/src/native_writer_moving_main_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
 rust/pg-spawnd/src/native_writer_placement_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
-rust/pg-spawnd/tests/writer_base_tracking.rs	write	260	Production-entry regression and synthetic fixtures	new
+rust/pg-spawnd/tests/writer_base_tracking.rs	write	260	Exercise receiptless resume against protected authority	new
 src/plangraph/spawner/base_fresh.py	write	220	Replace the existing policy body with the Rust command	changed
 .docs-map	write	220	Source-to-document coverage for new Rust paths	changed
 docs/SPAWNER.md	write	100	Document the affected behavior and checks	changed
@@ -23,6 +23,6 @@ rust/pg-spawnd/src/native_writer.rs	write	220	Use the existing production path f
 rust/pg-spawnd/src/native_writer_host.rs	write	220	Use the existing production path for this behavior	changed
 rust/pg-spawnd/src/native_writer_session.rs	write	220	Use the existing production path for this behavior	changed
 rust/pg-spawnd/src/native_writer_remote_resume.rs	write	220	Use the existing production path for this behavior	changed
-rust/pg-spawnd/src/native_writer_resume_supervisor_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/src/native_writer_resume_supervisor_tests.rs	write	260	Verify legacy resume rejects authority from writable Git state	changed
 rust/pg-spawnd/src/native_writer_rebase_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
 docs/host-tools.md	write	100	Document the affected behavior and checks	changed

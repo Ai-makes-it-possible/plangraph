@@ -5,7 +5,6 @@
       "outcome": "Surface per-host process creation rates, CPU by program group and restarting units in the existing oversight pass.",
       "read_set": [
         "rust/plangraph-cli/src/oversight/probe.rs",
-        "rust/plangraph-cli/src/oversight/inbox.rs",
         "rust/worker-core/src/host_probe.rs",
         "rust/pg-spawnd/src/fleet_snapshot.rs",
         "rust/worker-core/src/host_metrics.rs",
@@ -39,7 +38,10 @@
         "deploy/windows/pg-host-load.xml",
         "deploy/systemd/README.md",
         "deploy/README.md",
-        "rust/plangraph-cli/src/oversight/host_load_tests.rs"
+        "rust/plangraph-cli/src/oversight/host_load_tests.rs",
+        "rust/plangraph-cli/src/oversight/inbox.rs",
+        "rust/plangraph-cli/src/oversight/finding.rs",
+        "rust/plangraph-cli/src/oversight/inbox_tests.rs"
       ],
       "exports": [
         "plangraph oversight run --due host.load",
@@ -47,7 +49,9 @@
         "plangraph oversight host-load install",
         "plangraph oversight host-load show --json",
         "plangraph oversight host-load replay --bundle DIR",
-        "host load observations v1"
+        "host load observations v1",
+        "plangraph oversight host-load show --json --after CURSOR",
+        "host load publication log and collector cursor v1"
       ],
       "forbid_paths": [
         ".github/workflows",

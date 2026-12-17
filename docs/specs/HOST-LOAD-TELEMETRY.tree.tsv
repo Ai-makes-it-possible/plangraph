@@ -12,7 +12,7 @@ docs/host-tools.md	write	100	Document the affected behavior and checks	changed
 docs/throughput-telemetry.md	write	100	Document the affected behavior and checks	changed
 changelog.d/host-load-telemetry.md	write	12	Record this deployed behavior	new
 rust/plangraph-cli/src/oversight/runner.rs	write	220	Use the existing production path for this behavior	changed
-rust/plangraph-cli/src/oversight/mod.rs	write	220	Use the existing production path for this behavior	changed
+rust/plangraph-cli/src/oversight/mod.rs	write	220	Register worker exports and keeper collection beside the T1 inbox export	changed
 rust/plangraph-cli/src/oversight/host_load.rs	write	220	Use the existing production path for this behavior	new
 rust/plangraph-cli/tests/oversight.rs	write	260	Production-entry regression and synthetic fixtures	changed
 deploy/manifest.toml	write	220	Install or schedule the host-load entry point	changed
@@ -21,4 +21,7 @@ deploy/systemd/pg-host-load.timer	write	220	Install or schedule the host-load en
 deploy/windows/pg-host-load.xml	write	220	Install or schedule the host-load entry point	new
 deploy/systemd/README.md	write	100	Document the affected behavior and checks	changed
 deploy/README.md	write	100	Document the affected behavior and checks	changed
-rust/plangraph-cli/src/oversight/host_load_tests.rs	write	260	Production-entry regression and synthetic fixtures	new
+rust/plangraph-cli/src/oversight/host_load_tests.rs	write	260	Replay a burst between keeper polls and resume a paged collection	new
+rust/plangraph-cli/src/oversight/inbox.rs	write	220	Import sequence-stamped finding updates through the existing store	changed
+rust/plangraph-cli/src/oversight/finding.rs	write	220	Record an optional source generation and sequence for imported findings	changed
+rust/plangraph-cli/src/oversight/inbox_tests.rs	write	260	Verify idempotent retry of worker finding updates	changed

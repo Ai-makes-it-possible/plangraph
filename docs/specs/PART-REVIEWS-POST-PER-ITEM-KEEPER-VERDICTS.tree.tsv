@@ -16,3 +16,8 @@ rust/pg-spawnd/src/review_part_scope.rs	write	140	protected measured item member
 rust/worker-core/src/review_part_git.rs	write	150	measured Git ownership and ambiguity	changed
 rust/worker-core/src/review_split.rs	write	30	shared Rust membership export	changed
 rust/pg-spawnd/src/review_acceptance.rs	write	120	Keeper source run and acceptance attribution	changed
+rust/worker-core/src/review_part_receipt.rs	write	95	retain full artifact locator and digest in compact history	changed
+rust/worker-core/src/review_part_acceptance.rs	write	175	write and read immutable generation-specific review history	changed
+rust/worker-core/src/review_part_acceptance_tests.rs	write	160	paired history replay across same-head generations	changed
+rust/worker-core/src/review_part_integration.rs	write	160	produce structured provenance for integration scopes	changed
+rust/worker-core/src/review_part_integration_tests.rs	write	145	prove integration scope and changed contract bindings	changed

@@ -12,7 +12,7 @@ rust/pg-spawnd/src/native_writer.rs	write	220	Use the existing production path f
 rust/pg-spawnd/src/memory_legs.rs	write	220	Use the existing production path for this behavior	changed
 rust/pg-spawnd/src/memory_legs_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
 rust/pg-spawnd/tests/review_part_memory.rs	write	260	Production-entry regression and synthetic fixtures	changed
-rust/pg-spawnd/tests/agent_read_tools.rs	write	260	Production-entry regression and synthetic fixtures	new
+rust/pg-spawnd/tests/agent_read_tools.rs	write	260	Exercise direct writer continuation and checked-start refusal	new
 rust/og-memory/src/http.rs	write	220	Use the existing production path for this behavior	changed
 rust/og-memory/src/http_recall.rs	write	220	Use the existing production path for this behavior	changed
 rust/og-memory/src/io.rs	write	220	Use the existing production path for this behavior	changed
@@ -57,9 +57,10 @@ rust/worker-core/src/run/group_tests.rs	write	260	Production-entry regression an
 rust/worker-core/src/run/group_failure_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
 rust/worker-core/src/run/group_windows_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
 rust/pg-spawnd/src/runs_record_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
-src/plangraph/spawner/seat_spawn.py	write	220	Cut over the existing dispatch boundary to Rust	changed
-src/plangraph/spawner/runner.py	write	220	Cut over the existing dispatch boundary to Rust	changed
+src/plangraph/spawner/seat_spawn.py	write	220	Preserve the admitted launch identity at leg dispatch	changed
+src/plangraph/spawner/runner.py	write	220	Prepare the brief before rendering and attach the broker at A4's checked start	changed
 rust/og-memory/src/commands.rs	write	220	Use the existing production path for this behavior	changed
 rust/og-memory/src/commands_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
 rust/pg-ctx/src/nav/cache.rs	write	220	Use the existing production path for this behavior	changed
 rust/worker-core/Cargo.toml	write	220	Use the existing production path for this behavior	changed
+rust/worker-core/src/watch_windows_tests.rs	write	260	Initialize the endpoint field in the Windows recorder test	changed

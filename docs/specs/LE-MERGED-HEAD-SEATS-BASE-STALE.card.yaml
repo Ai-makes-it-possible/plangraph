@@ -10,7 +10,9 @@
         "rust/pg-spawnd/src/native_writer_check_host.rs",
         "tests/test_spawner_base_fresh.py",
         "tests/test_spawner_base_fresh_worktree.py",
-        "rust/worker-core/src/hosts.rs"
+        "rust/worker-core/src/hosts.rs",
+        "rust/worker-core/src/host_readiness.rs",
+        "rust/pg-spawnd/src/native_writer_sandbox.rs"
       ],
       "write_set": [
         "rust/worker-core/src/lib.rs",
@@ -45,7 +47,8 @@
         "plangraph base-fresh REPO",
         "plangraph base-fresh REPO --writer --json",
         "plangraph.writerBaseRef",
-        "base_stale"
+        "base_stale",
+        "writer-base-authorities.json v1"
       ],
       "forbid_paths": [
         ".github/workflows",

@@ -1,9 +1,9 @@
 path	disposition	budget	entry points	new or changed
 rust/plangraph-cli/src/evidence.rs	write	18	Dispatch the existing evidence command to navigation replay	changed
-rust/plangraph-cli/src/evidence/navigation.rs	write	350	Validate masked cohort and compute paired outcomes	new
+rust/plangraph-cli/src/evidence/navigation.rs	write	350	E02 validate implementation isolation evidence and compute paired outcomes	new
 rust/plangraph-cli/src/evidence/navigation_trace.rs	write	230	Decode bounded structured harness events and inline delivery evidence	new
-rust/plangraph-cli/tests/navigation_experiment.rs	write	290	CLI replay, mismatched pins and quality controls	new
-docs/evidence/navigation/README.md	write	115	Review seat arms, measures and captured delivery	changed
+rust/plangraph-cli/tests/navigation_experiment.rs	write	290	CLI replay, mismatched pins, actual control contamination and quality controls	new
+docs/evidence/navigation/README.md	write	115	Review and implementation arms, isolated stores and tools, measures and captured delivery	changed
 docs/REVIEW-METHOD.md	write	12	Read-only experiment handoff	changed
 changelog.d/EXPERIMENT-INDEXED-REVIEW-NAVIGATION.md	write	4	Delivery note	new
 rust/pg-spawnd/src/runs.rs	write	60	E01 bind initial prepared transport to an enrolled capture attempt	changed
@@ -11,5 +11,5 @@ rust/pg-spawnd/src/review_retry.rs	write	45	E01 retry records a fresh capture id
 rust/pg-spawnd/src/review_part_executor.rs	write	45	E01 propagate enrollment and per-part and peer binding through split delivery	changed
 rust/worker-core/src/run/monitor.rs	write	60	E01 record successful full prepared transport write for enrolled attempt	changed
 rust/pg-spawnd/tests/navigation_delivery.rs	write	255	X02 exact transport writes and assigned-attempt split controls	new
-docs/evidence/navigation/tasks.md	write	75	Freeze disjoint implementation task roster and duplicate rubric	changed
+docs/evidence/navigation/tasks.md	write	75	Freeze implementation task roster, arm isolation checks and duplicate rubric	changed
 docs/SPAWNER.md	write	22	Private enrolled attempt capture and split/retry identity	changed

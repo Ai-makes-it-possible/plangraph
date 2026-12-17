@@ -19,5 +19,13 @@ rust/pg-spawnd/src/spawn.rs	write	220	Use the existing production path for this 
 rust/pg-spawnd/src/review_part_families.rs	write	220	Use the existing production path for this behavior	changed
 rust/pg-spawnd/tests/placement_tools.rs	write	260	Production-entry regression and synthetic fixtures	changed
 src/plangraph/spawner/bench_entry.py	write	220	Cut over the existing dispatch boundary to Rust	changed
-rust/pg-spawnd/src/seat_fallback.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/seat_fallback.rs	write	220	Route delayed followup with the original benchmark capture	changed
 rust/Cargo.lock	write	220	Update the lockfile for the shared SQLite dependency	changed
+src/plangraph/spawner/seat_spawn.py	write	220	Use the Rust sender for forwarded benchmark inputs	changed
+src/plangraph/spawner/overflow.py	write	220	Transfer verified benchmark inputs over registered placement	changed
+src/plangraph/spawner/cli.py	write	220	Use the validated transferred inputs in the receiving CLI	changed
+rust/pg-spawnd/src/runs.rs	write	220	Hold the capture from dispatch through the last finish-hook consumer	changed
+rust/pg-spawnd/src/launch.rs	write	220	Pass admitted benchmark inputs to launch adapters	changed
+rust/pg-spawnd/src/review_retry.rs	write	220	Carry shared capture ownership through finish hooks and retries	changed
+rust/pg-spawnd/tests/placement_spawn.rs	write	260	Exercise registered forwarding with conflicting worker benchmark inputs	changed
+rust/pg-spawnd/tests/review_part_memory.rs	write	260	Exercise post-return fallback on the admitted benchmark capture	changed

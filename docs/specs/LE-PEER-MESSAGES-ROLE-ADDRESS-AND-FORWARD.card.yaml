@@ -20,7 +20,14 @@
         "src/plangraph/keeper/store_input.py",
         "rust/og-memory/src/io.rs",
         "rust/pg-spawnd/src/native_writer_sandbox.rs",
-        "src/plangraph/spawner/runner.py"
+        "src/plangraph/spawner/runner.py",
+        "rust/worker-core/src/run/supervise.rs",
+        "rust/worker-core/src/run/group.rs",
+        "rust/worker-core/src/run/group_unix.rs",
+        "rust/worker-core/src/run/group_windows.rs",
+        "src/plangraph/keeper/store.py",
+        "src/plangraph/keeper/brief.py",
+        "src/plangraph/keeper/store_read.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/main.rs",
@@ -52,10 +59,6 @@
         "rust/pg-spawnd/src/native_writer_session.rs",
         "rust/pg-spawnd/src/memory_legs.rs",
         "rust/pg-spawnd/src/memory_legs_tests.rs",
-        "rust/worker-core/src/run/supervise.rs",
-        "rust/worker-core/src/run/group.rs",
-        "rust/worker-core/src/run/group_unix.rs",
-        "rust/worker-core/src/run/group_windows.rs",
         "rust/og-memory/src/legs.rs",
         "rust/og-memory/src/commands.rs",
         "rust/og-memory/src/commands_tests.rs"
@@ -66,7 +69,9 @@
         "plangraph agent-write memory",
         "agent write request v1",
         "session successor and recipient registration v1",
-        "verified scoped memory receipt v1"
+        "verified scoped memory receipt v1",
+        "signed session-addressed message v1",
+        "Keeper heartbeat replay receipt"
       ],
       "forbid_paths": [
         ".github/workflows",
