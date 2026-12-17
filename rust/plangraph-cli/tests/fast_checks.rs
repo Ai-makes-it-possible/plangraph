@@ -1,5 +1,7 @@
 #[path = "fast_checks/paths.rs"]
 mod paths;
+#[path = "fast_checks/plan.rs"]
+mod plan;
 #[path = "support/fast_check_paths.rs"]
 mod runtime_paths;
 #[cfg(test)]
@@ -8,6 +10,7 @@ mod test_python;
 
 use paths::fast_checks_with_fixture_target;
 use pg_worker_core::fast_check_stamp::{self as stamp, Check};
+use plan::{guard_runs, plan_line};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -55,38 +58,6 @@ fn publish_green_receipt(writer: &Path, head: &str) {
         }],
     )
     .unwrap();
-}
-
-/// How often a plan runs the bare-Python guard: as its own step, plus once inside the affected
-/// tests when their selection holds it.
-fn guard_runs(root: &std::path::Path, plan: &str, changed: &str) -> usize {
-    let own =
-        plan.contains("rust-test-env: python3 -m pytest -q tests/test_spawner_import_guard.py");
-    let selection = test_python::command()
-        .current_dir(root)
-        .args([
-            "tools/affected_tests.py",
-            "--base",
-            "origin/main",
-            "--local",
-            "--files-only",
-        ])
-        .args(["--changed", changed])
-        .output()
-        .unwrap();
-    let selected = String::from_utf8_lossy(&selection.stdout)
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .contains("\"tests/test_spawner_import_guard.py\"");
-    usize::from(own) + usize::from(plan.contains("affected-tests:") && selected)
-}
-
-/// The command of the plan step `label`.
-fn plan_line<'a>(plan: &'a str, label: &str) -> &'a str {
-    plan.lines()
-        .find_map(|line| line.strip_prefix(&format!("{label}: ")))
-        .unwrap_or_else(|| panic!("no {label} step: {plan}"))
 }
 
 #[test]

@@ -2,3 +2,4 @@
 - Native writer resumes publish the new supervisor identity before starting the next turn. Reconciliation follows the current native process in records saved by earlier resume commands.
 - Preserve orphaned native writer outcomes, report child exits during local spawn startup, and honor the configured review CLI when selecting a review transport.
 - Report the held item and owning lane when a queued local writer blocks another launch. Exercise Antigravity quota fallback with the registered Neon High leg.
+- Keep review retry and fast-check test coverage within the source file size limit.

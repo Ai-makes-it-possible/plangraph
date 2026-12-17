@@ -359,6 +359,7 @@ The standard native review order prefers Hydrogen high, Muse Ember, then SubQ.
 Protected reviews keep their required seats. Review probes follow the native catalog rank, including eligible catalog seats ahead of late Argon fallbacks.
 Neon medium is on operator cost hold (D-6957). Repository-required reviews admit OpenCode Go DeepSeek and GLM tools legs, which get checkout reads and scoped test commands.
 A retry clears the previous attempt's reviewer attribution before starting the next leg.
+The retry unit tests cover fallback order, transport retries, and seat reservations.
 A missing verdict or a diff-only acceptance cannot complete a repository review. The reviewer's family differs from the writer's (a gpt writer skips the gpt leg, a gemini writer skips argon).
 `opencode-flint-40b-free`, `opencode-big-pickle`, and `opencode-go-beam-free` are restricted
 to low-risk job routes (`low_risk_only` otherwise, never HIGH reviews). `opencode/glm-5.3-flash-free`
