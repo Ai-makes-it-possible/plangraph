@@ -27,8 +27,8 @@ For native parts, give `VERDICT: ACCEPT` or `VERDICT: REQUEST_CHANGES`.
 
 ## When a tool is refused
 
-- If a pipe, `&&` or redirection is refused, use one plain command (`git show`, `git diff`, `git log`)
-  or use read and search tools.
+- The shell takes one plain command: no pipe, no `&&`, no redirection (`git show`, `git diff`, `git log`).
+  A refusal is about that command, not about the shell: write it plainer, or use read and search tools.
 - If the patch stays unreadable, give `PROCESS no diff: could not read the diff - <refusal>`
   and the required negative footer only. The orchestrator re-seats the part and charges no code finding.
 
