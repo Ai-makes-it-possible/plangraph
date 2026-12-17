@@ -1,8 +1,9 @@
 //! Native argument and required-seat policy for the legacy planner transport.
 
+use pg_worker_core::writer_families::{keeper_families, python_command};
 use serde::Deserialize;
 use serde_json::json;
-use std::io;
+use std::{collections::HashSet, io, path::Path};
 
 #[derive(Deserialize)]
 struct Agy {
@@ -51,17 +52,38 @@ impl Agy {
     }
 }
 
-/// Select the first admitted leg in each required slot from their flattened ordering.
-fn selected_seats(slots: Vec<usize>) -> Vec<usize> {
+#[derive(Deserialize)]
+struct RequiredSeats {
+    families: Vec<String>,
+    writers: Vec<String>,
+}
+
+/// Select two distinct canonical families from the admitted list, or return no seats.
+pub(crate) fn selected_seats(
+    families: &[String],
+    excluded: &[String],
+    repo_root: Option<&Path>,
+) -> Result<Vec<usize>, String> {
+    let names = [families, excluded].concat();
+    let canonical = keeper_families(&names, &|| python_command(repo_root))?;
+    if names.iter().any(|name| !canonical.contains_key(name)) {
+        return Err("refused: incomplete keeper family table".into());
+    }
+    let mut seen: HashSet<&str> = excluded
+        .iter()
+        .map(|name| canonical[name].as_str())
+        .collect();
     let mut selected = Vec::new();
-    let mut start = 0usize;
-    for count in slots {
-        if count != 0 {
-            selected.push(start);
-            start = start.saturating_add(count);
+    for (index, name) in families.iter().enumerate() {
+        let family = canonical[name].as_str();
+        if !matches!(family, "" | "unknown") && seen.insert(family) {
+            selected.push(index);
+            if selected.len() == 2 {
+                return Ok(selected);
+            }
         }
     }
-    selected
+    Ok(Vec::new())
 }
 
 #[derive(Deserialize)]
@@ -85,15 +107,16 @@ impl QuotaLeg {
 pub fn run(args: &[String]) -> i32 {
     let input = io::stdin().lock();
     let result = match args.first().map(String::as_str).filter(|_| args.len() == 1) {
-        Some("agy-argv") => {
-            serde_json::from_reader::<_, Agy>(input).map(|profile| json!(profile.argv()))
-        }
-        Some("required-seats") => {
-            serde_json::from_reader(input).map(|slots| json!(selected_seats(slots)))
-        }
-        Some("agy-quota-leg") => {
-            serde_json::from_reader::<_, QuotaLeg>(input).map(|request| json!(request.is_agy()))
-        }
+        Some("agy-argv") => serde_json::from_reader::<_, Agy>(input)
+            .map(|profile| json!(profile.argv()))
+            .map_err(|error| error.to_string()),
+        Some("required-seats") => serde_json::from_reader::<_, RequiredSeats>(input)
+            .map_err(|error| error.to_string())
+            .and_then(|request| selected_seats(&request.families, &request.writers, None))
+            .map(|indices| json!(indices)),
+        Some("agy-quota-leg") => serde_json::from_reader::<_, QuotaLeg>(input)
+            .map(|request| json!(request.is_agy()))
+            .map_err(|error| error.to_string()),
         _ => {
             eprintln!("usage: plangraph routing-policy agy-argv|required-seats|agy-quota-leg");
             return 2;
