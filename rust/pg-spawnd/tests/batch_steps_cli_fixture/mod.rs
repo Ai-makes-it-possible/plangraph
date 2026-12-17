@@ -349,7 +349,37 @@ impl StepActions for Actions {
         self.step("push");
         assert_eq!(stamp, format!("stamp-{head}"));
         assert_eq!(review, format!("review-{head}"));
+        if self.mode == "after-push" {
+            fs::write(self.root.join("remote-effect"), "7").unwrap();
+            eprintln!("{PAUSED}{}", std::process::id());
+            unsafe { libc::raise(libc::SIGSTOP) };
+            panic!("fixture barrier was released");
+        }
         Ok(Push { pr: 7 })
+    }
+    fn push_attempt(
+        &mut self,
+        head: &str,
+        stamp: &str,
+        review: &str,
+        sink: &mut dyn pg_spawnd::step_runner::StageSink,
+    ) -> Result<Result<Push, String>, String> {
+        let proof = json!({"head":head, "stamp":stamp, "review":review});
+        if let Some(saved) = sink.publication(None)? {
+            if saved != proof
+                || fs::read_to_string(self.root.join("remote-effect"))
+                    .as_deref()
+                    .ok()
+                    != Some("7")
+            {
+                return Err("fixture publication is uncertain".into());
+            }
+            return Ok(Ok(Push { pr: 7 }));
+        }
+        if self.mode == "after-push" {
+            sink.publication(Some(&proof))?;
+        }
+        Ok(self.push(head, stamp, review))
     }
     fn ci_class(&mut self, commit: &str, pr: u64) -> Result<CiClass, String> {
         self.step("ci_class");

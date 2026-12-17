@@ -116,6 +116,16 @@ pub fn run_with(
     command: impl Fn(&str) -> Command,
     prepare_policy: impl Fn(&mut Command) -> Result<Lease, String>,
 ) -> Result<Checks, String> {
+    run_for_push_with(gate, None, command, prepare_policy)
+}
+
+/// Scope the commit checks to an admitted push branch's advertised tip.
+pub fn run_for_push_with(
+    gate: &Gate<'_>,
+    target: Option<&str>,
+    command: impl Fn(&str) -> Command,
+    prepare_policy: impl Fn(&mut Command) -> Result<Lease, String>,
+) -> Result<Checks, String> {
     if gate.base.starts_with('-') {
         return Err("base must be a commit or ref".into());
     }
@@ -131,12 +141,17 @@ pub fn run_with(
     if git(gate.cwd, &["rev-parse", "HEAD"])? != gate.head {
         return Err(format!("worktree is not at {}", gate.head));
     }
-    check_item_trailers(gate)?;
-    let range = |extra: &[&str]| -> Vec<String> {
+    let remote = target
+        .map(|target| remote_head(gate.cwd, target, &command))
+        .transpose()?
+        .flatten();
+    let commit_base = remote.as_deref().unwrap_or(gate.base);
+    check_item_trailers(gate, commit_base)?;
+    let range = |base, extra: &[&str]| -> Vec<String> {
         extra
             .iter()
             .copied()
-            .chain(["--base", gate.base, "--head", gate.head])
+            .chain(["--base", base, "--head", gate.head])
             .map(str::to_owned)
             .collect()
     };
@@ -161,10 +176,10 @@ pub fn run_with(
     let mut gates = vec![
         ("check_file_size.py", vec![]),
         ("check_changelog_docs.py", vec![]),
-        ("ci_commit_gate.py", range(&["check"])),
+        ("ci_commit_gate.py", range(commit_base, &["check"])),
     ];
     if let Some(words) = gate.words {
-        let mut args = range(&[]);
+        let mut args = range(gate.base, &[]);
         args.extend(["--words".into(), words.to_string_lossy().into_owned()]);
         gates.push(("preflight_private_scrub.py", args));
     }
@@ -221,7 +236,7 @@ pub fn run_with(
         child.arg(path).args(args).current_dir(gate.cwd);
         let _lease = if policy {
             child
-                .env("CLASS_SEARCH_BASE", gate.base)
+                .env("CLASS_SEARCH_BASE", commit_base)
                 .env("NEWCODE_BASE", gate.base);
             prepare_policy(&mut child)?
         } else {
@@ -270,9 +285,59 @@ pub fn run_with(
     Ok((log, ran))
 }
 
+/// Read the advertised push tip and fetch its object from that same endpoint when needed.
+fn remote_head(
+    cwd: &Path,
+    target: &str,
+    command: &impl Fn(&str) -> Command,
+) -> Result<Option<String>, String> {
+    git(cwd, &["check-ref-format", target])?;
+    let output = |args: &[&str]| {
+        pg_worker_core::host_command::output(
+            command("git")
+                .current_dir(cwd)
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .args(args),
+            std::time::Duration::from_secs(30),
+        )
+        .map_err(|_| format!("could not inspect origin's destination for {target}"))
+        .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()))
+    };
+    let endpoint = output(&["remote", "get-url", "--push", "--all", "origin"])?;
+    let urls: Vec<_> = endpoint.lines().collect();
+    let [url] = urls.as_slice() else {
+        return Err("head gate requires one origin push destination".into());
+    };
+    let response = output(&["ls-remote", "--refs", "--", url, target])?;
+    let rows: Vec<_> = response.lines().collect();
+    let head = match rows.as_slice() {
+        [] => return Ok(None),
+        [line] => line
+            .strip_suffix(&format!("\t{target}"))
+            .filter(|head| {
+                matches!(head.len(), 40 | 64) && head.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+            .ok_or("head gate received an invalid origin tip")?,
+        _ => return Err("head gate received multiple origin tips".into()),
+    };
+    let exists = || git(cwd, &["cat-file", "-e", &format!("{head}^{{commit}}")]);
+    if exists().is_err() {
+        output(&[
+            "fetch",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--",
+            url,
+            target,
+        ])?;
+        exists()?;
+    }
+    Ok(Some(head.into()))
+}
+
 /// Bind all writer-owned commits to admitted keys, excluding upstream refresh imports.
-fn check_item_trailers(gate: &Gate<'_>) -> Result<(), String> {
-    let range = format!("{}..{}", gate.base, gate.head);
+fn check_item_trailers(gate: &Gate<'_>, base: &str) -> Result<(), String> {
+    let range = format!("{base}..{}", gate.head);
     let upstream = git(
         gate.cwd,
         &["rev-parse", "--verify", "refs/remotes/origin/main"],

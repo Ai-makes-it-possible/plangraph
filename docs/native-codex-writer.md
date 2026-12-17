@@ -32,6 +32,13 @@ approval settings before it starts preflight.
 Set a routing leg's `minimum_client_version` to require a newer Codex CLI.
 Failed preflights retry after 60, 180 and 600 seconds and then report
 `preflight_version`, `preflight_approval`, `preflight_shell` or `preflight_head`.
+
+On resume the host resolves the saved worktree's Git directories again. A Rust
+child tests create and remove in the common Git directory, object store,
+linked-worktree metadata, Cargo target and managed uv paths under the same
+workspace-write roots as the resumed turn. If a write fails, the host reports
+the affected scope as `preflight_write` before starting the turn.
+
 When one-minute load exceeds the CPU count, each reservation adds 45 seconds
 up to a 90-second delay. The next launch discards an invalid or out-of-range
 reservation. Stale base refusals show the refresh command
@@ -73,6 +80,20 @@ host, then uses it as both the Cargo target and build directory in the sandbox.
 Owned fast checks reuse the target. Pool cleanup and disk hygiene protect the
 target of an unfinished run even between leases. The worker releases the writer
 lease before host push preflight and acquires a target lease for the Git push.
+
+The owning host saves a publication attempt with the accepted head, exact
+green stamp, destination and previous remote tip before invoking Git. A lane
+carries its designated receipt in the same atomic push. On restart, the host
+reads the refs from the saved push endpoint. If the exact update is visible,
+it settles the attempt directly. A saved attempt that has yet to enter Git
+can proceed from the original baseline. An ambiguous outcome stays pending
+with the original acceptance and attempt.
+
+Batch publication binds this evidence to the in-flight step and checkpoint.
+The batch verifies the draft pull request against the admitted repository,
+branch and head before proceeding to CI classification. If a crash splits
+the two checkpoint writes, the host verifies the publication and draft before
+completing the saved transition.
 At terminal exit the worker can remove the target under its lease. A live Cargo
 lock defers removal to the idle-target sweep. The worker drives the batch writer loop itself (R-batch-01..04, 06;
 `rust/pg-spawnd/src/native_writer.rs`). The worker reads the writer's status file for each batch item. A turn that commits

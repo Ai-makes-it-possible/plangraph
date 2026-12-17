@@ -38,7 +38,23 @@ fn follow_up_payload(
 
 /// Run a turn under the live host disk stop floor.
 pub(super) fn execute(host: &Host, session: Option<&str>, prompt: &str) -> Result<String, String> {
-    execute_with_disk_guard(host, session, prompt, || host.free()?.require(2), preflight)
+    execute_with_disk_guard(
+        host,
+        session,
+        prompt,
+        || host.free()?.require(2),
+        |host, codex, writer| {
+            if session.is_some() {
+                super::preflight::probe_writes(
+                    host,
+                    codex,
+                    writer,
+                    &mut pg_worker_core::host_command::capture,
+                )?;
+            }
+            preflight(host, codex, writer)
+        },
+    )
 }
 
 /// Preflight a turn before launching it and check the disk floor while the child runs.

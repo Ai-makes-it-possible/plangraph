@@ -63,6 +63,25 @@ fn argv(parts: &[&str]) -> Vec<String> {
 }
 
 impl<R: CommandRunner> ShellSteps<R> {
+    /// Settle a draft only in the repository whose branch was just verified by the publisher.
+    pub fn publication_pr(
+        &mut self,
+        head: &str,
+        repository: &str,
+        base: Option<&str>,
+    ) -> Result<u64, String> {
+        let dir = &self.config.worktree_dir;
+        bound_draft_pr(
+            &self.config.branch,
+            Some(head),
+            Some(repository),
+            base,
+            &self.config.pr_title,
+            &self.config.pr_body,
+            |args| self.runner.run(dir, args),
+        )
+    }
+
     /// The stamp the review gate reads: the shared receipt of the worktree for this head.
     fn stamp_path(&self, head: &str) -> Result<PathBuf, String> {
         pg_worker_core::worktree::fast_check_stamp(&self.config.worktree_dir, head)
@@ -185,21 +204,68 @@ pub fn draft_pr(
     base: Option<&str>,
     title: &str,
     body: &str,
+    run: impl FnMut(&[String]) -> Result<String, String>,
+) -> Result<u64, String> {
+    bound_draft_pr(branch, None, None, base, title, body, run)
+}
+
+/// Verify an existing draft by repository, branch and head, or create on verified absence.
+pub fn bound_draft_pr(
+    branch: &str,
+    head: Option<&str>,
+    repository: Option<&str>,
+    base: Option<&str>,
+    title: &str,
+    body: &str,
     mut run: impl FnMut(&[String]) -> Result<String, String>,
 ) -> Result<u64, String> {
+    if let (Some(head), Some(repository)) = (head, repository) {
+        let list = argv(&[
+            "gh",
+            "pr",
+            "list",
+            "--repo",
+            repository,
+            "--head",
+            branch,
+            "--state",
+            "all",
+            "--json",
+            "number,headRefName,headRefOid,isCrossRepository,isDraft,baseRefName",
+        ]);
+        let verify = |run: &mut dyn FnMut(&[String]) -> Result<String, String>| -> Result<Option<u64>, String> {
+            let rows: Vec<serde_json::Value> = serde_json::from_str(&run(&list)?)
+                .map_err(|_| "invalid pull request lookup for the accepted publication")?;
+            match rows.as_slice() {
+                [] => Ok(None),
+                [row] if row["headRefName"] == branch && row["headRefOid"] == head
+                    && row["isCrossRepository"] == false && row["isDraft"] == true
+                    && base.is_none_or(|base| row["baseRefName"] == base) => {
+                        row["number"].as_u64().filter(|number| *number > 0).map(Some)
+                            .ok_or_else(|| "missing draft pull request number".into())
+                    }
+                _ => Err("draft pull request differs from the accepted publication".into()),
+            }
+        };
+        if let Some(number) = verify(&mut run)? {
+            return Ok(number);
+        }
+        let mut create = draft_args(branch, base, title, body);
+        create.extend(argv(&["--repo", repository]));
+        let reply = run(&create);
+        return verify(&mut run)?.ok_or_else(|| {
+            reply
+                .err()
+                .unwrap_or_else(|| "draft pull request creation is unconfirmed".into())
+        });
+    }
     let view = argv(&[
         "gh", "pr", "view", branch, "--json", "number", "-q", ".number",
     ]);
     let number = match run(&view) {
         Ok(found) => found,
         Err(_) => {
-            let mut create = argv(&[
-                "gh", "pr", "create", "--draft", "--head", branch, "--title", title, "--body", body,
-            ]);
-            if let Some(base) = base {
-                create.extend(argv(&["--base", base]));
-            }
-            run(&create)?;
+            run(&draft_args(branch, base, title, body))?;
             run(&view)?
         }
     };
@@ -207,6 +273,51 @@ pub fn draft_pr(
         .trim()
         .parse()
         .map_err(|_| "no pull request number in forge response".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A closed draft is still an existing effect of the accepted publication.
+    #[test]
+    fn bound_draft_lookup_includes_closed_prs() {
+        let head = "a".repeat(40);
+        let mut lookups = 0;
+        let pr = bound_draft_pr(
+            "lane/fixture",
+            Some(&head),
+            Some("demo/repo"),
+            None,
+            "fixture",
+            "fixture",
+            |args| {
+                lookups += 1;
+                assert!(args.windows(2).any(|args| args == ["pr", "list"]));
+                assert!(args.windows(2).any(|args| args == ["--state", "all"]));
+                assert!(args.windows(2).any(|args| args == ["--repo", "demo/repo"]));
+                Ok(
+                    serde_json::json!([{"number":41,"headRefName":"lane/fixture",
+                    "headRefOid":head,"isCrossRepository":false,"isDraft":true,"state":"CLOSED"}])
+                    .to_string(),
+                )
+            },
+        )
+        .unwrap();
+        assert_eq!(pr, 41);
+        assert_eq!(lookups, 1);
+    }
+}
+
+/// Assemble the normal forge draft creation command.
+fn draft_args(branch: &str, base: Option<&str>, title: &str, body: &str) -> Vec<String> {
+    let mut args = argv(&[
+        "gh", "pr", "create", "--draft", "--head", branch, "--title", title, "--body", body,
+    ]);
+    if let Some(base) = base {
+        args.extend(argv(&["--base", base]));
+    }
+    args
 }
 
 /// The deterministic shell steps plus an implementation of everything else.

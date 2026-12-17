@@ -29,7 +29,12 @@ fn accepted_batch_releases_capacity_and_preserves_its_resume_identity() {
 fn accepted_head_retries_host_cargo_preflight_without_a_writer_or_review() {
     let mut driver = Fake {
         push_failures: 1,
-        push_error: Some("cargo push preflight: cache lease held"),
+        push_error: Some(concat!(
+            "command failed (exit status: 1):\n",
+            "  pg-policy build: cargo lease unavailable: OSError: [Errno 30] ",
+            "Read-only file system: '/readonly/plangraph/cargo-target.plangraph-lock'\n",
+            "error: failed to push some refs"
+        )),
         ..fake()
     };
     let blocked = run(&mut driver, json!({}), "brief");
@@ -51,6 +56,145 @@ fn accepted_head_retries_host_cargo_preflight_without_a_writer_or_review() {
     assert_eq!(driver.pushed, ["final-head", "final-head"]);
     assert_eq!(driver.calls, [None]);
     assert_eq!(driver.reviews.len(), 1);
+}
+
+/// Recover a legacy marker only with exact checks and seats for the admitted writer.
+#[test]
+fn follow_up_push_retry_recovers_a_legacy_seated_head() {
+    let mut driver = Fake {
+        push_failures: 1,
+        push_error: Some("cargo push preflight: fixture lease held"),
+        ..fake()
+    };
+    let mut blocked = run(&mut driver, json!({"cwd":"/fixture/worktree"}), "brief");
+    assert_eq!(blocked["push_pending"], "final-head");
+    blocked["review_status"] = json!(REVIEW_DEFERRED);
+    blocked["reviews"][0]["head_acceptance"]["fast_checks"] = blocked["fast_checks"].clone();
+
+    for changed in ["seat", "session", "deferred", "checks-only"] {
+        let mut unproven = blocked.clone();
+        match changed {
+            "seat" => unproven["reviews"][0]["head_acceptance"]["seat_runs"] = json!([""]),
+            "session" => {
+                unproven["reviews"][0]["head_acceptance"]["writer"]["session_id"] =
+                    json!("another-session")
+            }
+            "deferred" => unproven["review_deferred_head"] = json!("final-head"),
+            "checks-only" => unproven["writer_checks_only"] = json!({"head":"final-head"}),
+            _ => unreachable!(),
+        }
+        let refused = run_resume(&mut driver, unproven, "same-session", "retry");
+        assert_eq!(refused["status"], "failed", "{changed}: {refused}");
+        assert_eq!(driver.pushed, ["final-head"]);
+    }
+
+    let resumed = run_resume(&mut driver, blocked, "same-session", "retry");
+    assert_eq!(resumed["status"], "completed", "{resumed}");
+    assert!(resumed["review_status"].is_null());
+    assert_eq!(resumed["pushed"], "refs/heads/lane/fixture");
+    assert_eq!(driver.calls, [None]);
+    assert_eq!(driver.reviews.len(), 1);
+}
+
+/// Observing the exact ref update after a lost reply leaves no push for a retry.
+#[test]
+#[cfg(unix)]
+fn accepted_head_push_hooks_once() {
+    use pg_worker_core::{fast_check_stamp as stamp, git_test_support};
+    use std::cell::Cell;
+
+    for target in ["refs/heads/lane/fixture", "refs/heads/topic/fixture"] {
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path();
+        let git = |args: &[&str]| {
+            let result = git_test_support::command(repo).args(args).output().unwrap();
+            if result.status.success() {
+                Ok(String::from_utf8(result.stdout).unwrap().trim().to_owned())
+            } else {
+                Err(String::from_utf8_lossy(&result.stderr).into_owned())
+            }
+        };
+        git(&["init", "-qb", "main"]).unwrap();
+        git(&["init", "--bare", "remote.git"]).unwrap();
+        git(&["remote", "add", "origin", "remote.git"]).unwrap();
+        git(&["commit", "--allow-empty", "-qm", "fixture"]).unwrap();
+        let head = git(&["rev-parse", "HEAD"]).unwrap();
+        stamp::publish(
+            repo,
+            &head,
+            &[stamp::Check {
+                label: "fixture".into(),
+                rc: 0,
+                seconds: 0.0,
+            }],
+        )
+        .unwrap();
+        pg_worker_core::executable_test_support::write_executable(
+            repo.join(".git/hooks/pre-push"),
+            "#!/bin/sh\nprintf '%s\\n' hook >>fixture-hooks\n",
+        );
+        let mut pending =
+            stamp::push_with_receipt::Pending::bind(repo, &head, target, git).unwrap();
+        let mut durable = pending.clone();
+        let hidden_read = Cell::new(false);
+        let preflights = Cell::new(0);
+        let lost = pending.publish(
+            repo,
+            &head,
+            target,
+            |args| {
+                if args.first() == Some(&"ls-remote") && hidden_read.replace(false) {
+                    return Err("fixture dropped the first read-back".into());
+                }
+                let output = git(args)?;
+                if args.contains(&"push") {
+                    hidden_read.set(true);
+                    return Err("fixture lost the reply after the remote update".into());
+                }
+                Ok(output)
+            },
+            || {
+                preflights.set(preflights.get() + 1);
+                Ok(())
+            },
+            |saved| {
+                durable = saved.clone();
+                Ok(())
+            },
+        );
+        assert!(lost.is_err());
+        let mut reloaded = durable;
+        for _ in 0..2 {
+            reloaded
+                .publish(
+                    repo,
+                    &head,
+                    target,
+                    git,
+                    || panic!("duplicate preflight"),
+                    |_| panic!("duplicate attempt"),
+                )
+                .unwrap();
+        }
+        assert_eq!(preflights.get(), 1);
+        assert_eq!(
+            git(&["ls-remote", "--refs", "origin", target]).unwrap(),
+            format!("{head}\t{target}")
+        );
+        let receipt_ref = stamp::receipt_ref_for(target);
+        let receipt = git(&["ls-remote", "--refs", "origin", &receipt_ref]).unwrap();
+        if stamp::is_lane_target(target) {
+            let expected = git(&["rev-parse", &stamp::local_receipt_ref(&head)]).unwrap();
+            assert_eq!(receipt, format!("{expected}\t{receipt_ref}"));
+        } else {
+            assert!(receipt.is_empty());
+        }
+        assert_eq!(
+            std::fs::read_to_string(repo.join("fixture-hooks")).unwrap(),
+            "hook\n",
+            "{target}"
+        );
+    }
 }
 
 /// Reopening an accepted request preserves it through a missing stamp and another cap refusal.

@@ -188,6 +188,50 @@ fn resumes_same_session_and_produces_new_commit() {
     assert_resumed(&fixture, &prior);
 }
 
+/// Exercise the owning-host resume with the fixture model's writes under the real sandbox.
+#[test]
+#[ignore = "requires the enforced Codex workspace-write sandbox on the owning host"]
+fn resumes_same_session_inside_admitted_codex_sandbox() {
+    let codex = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("codex"))
+        .find(|path| path.is_file())
+        .expect("installed Codex");
+    let fixture = Fixture::new();
+    let launcher = fixture.root.path().join("bin/codex");
+    let model = launcher.with_file_name("fixture-model");
+    fs::rename(&launcher, &model).unwrap();
+    let quote = |path: &Path| format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"));
+    write_executable(
+        launcher,
+        format!(
+            r#"#!/bin/bash
+codex={}
+model={}
+case "$1" in
+    sandbox) exec "$codex" "$@" ;;
+    exec)
+        sandbox_args=()
+        for arg in "$@"; do
+            case "$arg" in
+                sandbox_*) sandbox_args+=(-c "$arg") ;;
+            esac
+        done
+        exec "$codex" sandbox -c approval_policy=never "${{sandbox_args[@]}}" -- "$model" "$@"
+        ;;
+    *) exec "$model" "$@" ;;
+esac
+"#,
+            quote(&codex),
+            quote(&model),
+        ),
+    );
+    let prior = fixture.record();
+    let pins = fixture.request();
+    let ack = fixture.resume(&pins);
+    assert_eq!(ack["ok"], true, "{ack:#}");
+    assert_resumed(&fixture, &prior);
+}
+
 /// Check that the saved session continued from the worktree's previous head.
 fn assert_resumed(fixture: &Fixture, prior: &Value) {
     let deadline = Instant::now() + Duration::from_secs(30);

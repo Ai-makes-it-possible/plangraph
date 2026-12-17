@@ -2,6 +2,69 @@ use super::*;
 use pg_worker_core::git_test_support;
 use serde_json::Value;
 
+#[test]
+fn resumed_push_checks_new_trailers_above_the_remote_destination() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--bare", "origin.git"]);
+    git(root, &["clone", "-q", "origin.git", "writer"]);
+    let cwd = root.join("writer");
+    git(&cwd, &["commit", "--allow-empty", "-qm", "base"]);
+    let base = git(&cwd, &["rev-parse", "HEAD"]);
+    let target = "refs/heads/lane/fixture";
+    let tracking = "refs/remotes/origin/lane/fixture";
+    let keys = ["demo:ASSIGNED".to_owned()];
+    let commit = |key: &str| {
+        git(
+            &cwd,
+            &[
+                "commit",
+                "--allow-empty",
+                "-qm",
+                &format!("fixture\n\nPlan-Item: {key}"),
+            ],
+        );
+        git(&cwd, &["rev-parse", "HEAD"])
+    };
+    let check = |head: &str| {
+        run_for_push_with(
+            &Gate {
+                cwd: &cwd,
+                base: &base,
+                head,
+                keys: &keys,
+                words: None,
+            },
+            Some(target),
+            |program| {
+                assert_eq!(program, "git");
+                git_test_support::command(&cwd)
+            },
+            |_| Ok(None),
+        )
+    };
+
+    let published = commit("demo:OTHER");
+    assert!(check(&published)
+        .unwrap_err()
+        .contains("Plan-Item outside writer brief: demo:OTHER"));
+    git(
+        &cwd,
+        &["push", "-q", "origin", &format!("{published}:{target}")],
+    );
+    git(&cwd, &["update-ref", tracking, &base]);
+
+    let head = commit("demo:ASSIGNED");
+    check(&head).unwrap();
+    git(&cwd, &["push", "-q", "origin", &format!("{head}:{target}")]);
+    assert_eq!(git(&root.join("origin.git"), &["rev-parse", target]), head);
+
+    let wrong = commit("demo:NEW-OTHER");
+    assert!(check(&wrong)
+        .unwrap_err()
+        .contains("Plan-Item outside writer brief: demo:NEW-OTHER"));
+}
+
 /// The policy gate can run even when the Python wrapper cannot use the installed CI CLI.
 #[cfg(unix)]
 #[test]

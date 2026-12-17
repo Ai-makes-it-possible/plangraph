@@ -221,6 +221,75 @@ fn killed_batch_steps_resumes_with_original_session() {
 }
 
 #[test]
+fn batch_push_recovers_after_remote_update_before_checkpoint() {
+    let fixture = Fixture::new();
+    fixture.interrupt("after-push");
+    assert_eq!(
+        fs::read_to_string(fixture.root().join("remote-effect")).unwrap(),
+        "7"
+    );
+    let prefix = fixture.rows();
+    let calls = fixture.calls();
+    assert_eq!(calls.last().map(String::as_str), Some("push"));
+    let effect = fixture.root().join("remote-effect");
+    fs::write(&effect, "moved").unwrap();
+    assert_eq!(fixture.run("accept").code, Some(6));
+    assert_eq!(fixture.rows(), prefix);
+    assert_eq!(fixture.calls(), calls);
+    fs::write(&effect, "7").unwrap();
+    fixture.run("accept").receipt(
+        0,
+        json!({
+            "batch_key":"batch-1", "steps":fixture.steps(), "outcome":"joined",
+            "train":"fixture-train", "manifest":"fixture-manifest"
+        }),
+    );
+    let rows = fixture.rows();
+    assert_eq!(&rows[..prefix.len()], prefix);
+    assert_eq!(rows[prefix.len()]["step"]["type"], "push");
+    assert_eq!(rows[prefix.len()]["stage"]["step_index"], prefix.len());
+    assert_eq!(rows[prefix.len()]["stage"]["attempt"], 1);
+    assert_eq!(&fixture.calls()[calls.len()..], ["ci_class", "train_join"]);
+}
+
+/// A checkpoint whose digest was advanced before the step file keeps the original push row.
+#[test]
+fn batch_push_completes_a_split_checkpoint() {
+    use pg_worker_core::batch_steps::BatchSteps;
+    use sha2::{Digest, Sha256};
+
+    let fixture = Fixture::new();
+    fixture.interrupt("after-push");
+    let steps = fixture.steps();
+    let old_steps = fs::read(&steps).unwrap();
+    let index = fixture.rows().len();
+    let intent_path = steps.with_file_name("batch-steps-intent.json");
+    let mut intent: serde_json::Value =
+        serde_json::from_slice(&fs::read(&intent_path).unwrap()).unwrap();
+    assert_eq!(fixture.run("accept").code, Some(0));
+    let mut candidate: BatchSteps = serde_json::from_slice(&fs::read(&steps).unwrap()).unwrap();
+    candidate.rows.truncate(index + 1);
+    let candidate_bytes = serde_json::to_vec_pretty(&candidate).unwrap();
+    let digest = format!("{:x}", Sha256::digest(&candidate_bytes));
+    intent["candidate"] = json!({"row":candidate.rows[index],"digest":digest});
+    fixture.intent(intent);
+    let binding_path = steps.with_file_name("batch-steps-inputs.json");
+    let mut binding: serde_json::Value =
+        serde_json::from_slice(&fs::read(&binding_path).unwrap()).unwrap();
+    binding["steps_sha256"] = json!(digest);
+    fs::write(binding_path, binding.to_string()).unwrap();
+    fs::write(steps, old_steps).unwrap();
+    let calls = fixture.calls();
+
+    assert_eq!(fixture.run("accept").code, Some(0));
+    assert_eq!(
+        fixture.rows()[index],
+        serde_json::to_value(&candidate.rows[index]).unwrap()
+    );
+    assert_eq!(&fixture.calls()[calls.len()..], ["ci_class", "train_join"]);
+}
+
+#[test]
 fn batch_steps_refuses_mismatched_or_uncertain_resume() {
     let fixture = Fixture::new();
     fixture.interrupt("after-review");

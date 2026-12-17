@@ -1,7 +1,10 @@
 //! Native writer reviews, short gates and exact-head evidence.
-use super::{context, review_group, Host};
+use super::{context, preflight::publication_worktree, review_group, Host};
 pub(crate) use crate::native_review_verdict::review_verdict;
-use crate::{late_review, native_writer::Driver};
+use crate::{
+    late_review,
+    native_writer::{self, Driver},
+};
 use pg_worker_core::review_split::REVIEW_OUTPUT_SECTION;
 use pg_worker_core::run::record_io::atomic_write_private;
 use serde_json::{json, Value};
@@ -78,7 +81,170 @@ fn skipped_items(brief: &str, log: &str) -> Vec<String> {
     skipped.into_values().collect()
 }
 
+/// Release the hook's build reservation on every outcome, including unwind.
+struct PublishLease<'a>(&'a mut Host);
+
+impl Drop for PublishLease<'_> {
+    fn drop(&mut self) {
+        self.0.end_cargo_target(false);
+    }
+}
 impl Host {
+    /// Reclaim the admitted target in the owner namespace before invoking the ordinary hooks.
+    fn pre_push_cargo(&self) -> Result<(), String> {
+        // Resolve the target on the owning host, outside the Codex .git masks.
+        if !cfg!(test)
+            || super::commands::read_record(&self.record_path)
+                .is_ok_and(|record| record.get("cargo_build").is_some())
+        {
+            let pin = self
+                .cargo_build()
+                .map_err(|error| format!("cargo push preflight: {error}"))?;
+            pg_worker_core::disk_runtime::pre_push_cargo(&self.cwd, &pin)
+                .map_err(|error| format!("cargo push preflight: {error}"))?;
+        }
+        Ok(())
+    }
+
+    /// Settle an accepted publication under the caller's mutation guard.
+    pub(super) fn publish_head(
+        &mut self,
+        head: &str,
+        target: &str,
+        pending: &mut super::PendingPublication,
+        save: impl FnMut(&super::PendingPublication) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.end_cargo_target(false);
+        let host = PublishLease(self);
+        pending.publish(
+            &host.0.cwd,
+            head,
+            target,
+            |args| host.0.publication_git(args),
+            || host.0.pre_push_cargo(),
+            save,
+        )
+    }
+
+    /// Save the production batch's active writer record before any restored actions start.
+    pub(super) fn activate_batch(
+        &mut self,
+        record: &mut Value,
+        steps: &Path,
+        base: &str,
+    ) -> Result<(), String> {
+        native_writer::clear_ended(record, native_writer::SAVED_REOPEN_FIELDS);
+        super::commands::mark_process(record);
+        record["batch_steps_file"] = json!(steps);
+        record["base_sha"] = json!(base);
+        record["admitted_base_sha"] = record["base_sha"].clone();
+        record["status"] = json!("running");
+        record["effort"] = json!(self.effort);
+        record["requested_model"] = json!(super::WRITER_MODEL);
+        record["manifest"] = json!({"name":self.run_id, "host":record["host"],
+            "worktree":self.cwd, "brief":self.brief, "effort":self.effort, "try_count":1});
+        self.save(record)
+    }
+
+    /// Publish a batch lane using the evidence stored in the original step intent.
+    pub(super) fn publish_batch(
+        &mut self,
+        head: &str,
+        repo: &str,
+        authorization: Value,
+        saved: Option<Value>,
+        sink: &mut dyn pg_spawnd::step_runner::StageSink,
+    ) -> Result<String, String> {
+        let target = self
+            .push_ref
+            .clone()
+            .ok_or("admitted batch push ref is missing")?;
+        let remote = pg_worker_core::lane_repo::destination(&self.cwd, "origin")?;
+        if remote.path != repo || remote.host.is_empty() {
+            return Err("push repository differs from the admitted batch".into());
+        }
+        let repository = remote.gh_target();
+        let proof = serde_json::to_vec(&authorization).map_err(|error| error.to_string())?;
+        let authority = json!({"run":self.run_id, "cwd":publication_worktree(self)?, "head":head,
+            "target":target, "repository":repository, "authorization":format!("{:x}", Sha256::digest(proof))});
+        let mut pending = match saved {
+            Some(value) if value["authority"] == authority => {
+                serde_json::from_value(value["pending"].clone())
+                    .map_err(|_| "invalid batch publication proof")?
+            }
+            Some(_) => {
+                return Err("batch publication differs from the saved accepted attempt".into())
+            }
+            None => {
+                let pending = super::PendingPublication::bind(&self.cwd, head, &target, |args| {
+                    self.publication_git(args)
+                })?;
+                sink.publication(Some(&json!({"authority":authority, "pending":pending})))?;
+                pending
+            }
+        };
+        self.publish_head(head, &target, &mut pending, |pending| {
+            sink.publication(Some(&json!({"authority":authority, "pending":pending})))?;
+            Ok(())
+        })?;
+        Ok(repository)
+    }
+
+    /// Check and persist the saved publication against its owning native run.
+    pub(super) fn publish_native(
+        &mut self,
+        head: &str,
+        target: &str,
+        mut record: Value,
+    ) -> Result<(), String> {
+        let request = &record["push_publication_request"];
+        if request.is_null() && record["push_pending"] != head {
+            // The existing quota-stop path has its own publication contract.
+            self.end_cargo_target(false);
+            let host = PublishLease(self);
+            host.0.pre_push_cargo()?;
+            return pg_worker_core::fast_check_stamp::push_with_receipt(
+                &host.0.cwd,
+                head,
+                target,
+                |args| host.0.publication_git(args),
+            );
+        }
+        if self.head()? != head || self.tracked_changes()? {
+            return Err("publication pending: writer HEAD or tracked files changed".into());
+        }
+        let review = serde_json::to_vec(&record["review"]).map_err(|error| error.to_string())?;
+        let authority = json!({
+            "run":self.run_id, "cwd":publication_worktree(self)?, "session":record["session_id"],
+            "head":head, "target":target, "review":format!("{:x}", Sha256::digest(review)),
+            "check_fix":record["accepted_check_fix"],
+        });
+        let previous = &record["push_publication"];
+        let mut pending = if previous["authority"] == authority {
+            serde_json::from_value(previous["pending"].clone())
+                .map_err(|_| "publication pending: saved intent is malformed")?
+        } else {
+            if (previous["authority"]["head"] == head && !previous.is_null())
+                || (!request.is_null() && (request["head"] != head || request["may_bind"] != true))
+            {
+                return Err("publication pending: unbound or changed accepted publication".into());
+            }
+            super::PendingPublication::bind(&self.cwd, head, target, |args| {
+                self.publication_git(args)
+            })
+            .map_err(|error| format!("publication pending: {error}"))?
+        };
+        let path = self.record_path.clone();
+        let mut save = |pending: &super::PendingPublication| {
+            record["push_publication"] = json!({"authority":authority, "pending":pending});
+            let bytes = serde_json::to_vec(&record).map_err(|error| error.to_string())?;
+            pg_worker_core::run::record_io::atomic_write_private(&path, &bytes)
+                .map_err(|error| format!("publication intent not saved: {error}"))
+        };
+        save(&pending)?;
+        self.publish_head(head, target, &mut pending, save)
+    }
+
     pub(super) fn review_delta_base<'a>(
         &self,
         base: &'a str,
@@ -198,8 +364,9 @@ impl Host {
             keys: &keys,
             words,
         };
-        pg_spawnd::head_gate::run_with(
+        pg_spawnd::head_gate::run_for_push_with(
             &gate,
+            self.push_ref.as_deref(),
             |program| self.command(program),
             |command| {
                 #[cfg(target_os = "linux")]

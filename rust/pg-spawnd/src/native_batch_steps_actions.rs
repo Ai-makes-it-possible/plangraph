@@ -4,7 +4,6 @@ mod replay;
 
 use super::{
     batch_services::Services,
-    commands,
     native_writer::{self, DiskSample, Driver},
     Host,
 };
@@ -239,17 +238,32 @@ impl Actions {
     }
 
     fn activate(&mut self) -> Result<(), String> {
-        native_writer::clear_ended(&mut self.record, native_writer::SAVED_REOPEN_FIELDS);
-        commands::mark_process(&mut self.record);
-        self.record["batch_steps_file"] = json!(self.steps);
-        self.record["base_sha"] = json!(self.services.base);
-        self.record["admitted_base_sha"] = self.record["base_sha"].clone();
-        self.record["status"] = json!("running");
-        self.record["effort"] = json!(self.host.effort);
-        self.record["requested_model"] = json!(super::WRITER_MODEL);
-        self.record["manifest"] = json!({"name":self.host.run_id, "host":self.record["host"],
-            "worktree":self.host.cwd, "brief":self.host.brief, "effort":self.host.effort, "try_count":1});
-        self.host.save(&self.record)
+        self.host
+            .activate_batch(&mut self.record, &self.steps, &self.services.base)
+    }
+
+    /// Revalidate the claim, green stamp and accepted review before giving the owner a push.
+    fn accept_push(
+        &mut self,
+        head: &str,
+        stamp: &str,
+        review: &str,
+        fresh: bool,
+    ) -> Result<pg_worker_core::lockfile::LockGuard, String> {
+        self.renew()?;
+        self.stamp(head, Some(stamp))?;
+        let accepted = self.load_review(head, review, Verdict::Accept)?;
+        if fresh {
+            self.host.gates()?;
+        }
+        let guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
+        self.clean_head(Some(head))?;
+        self.record["review"] = accepted;
+        if !native_writer::record_head_acceptance(&mut self.record, head) {
+            return Err("accepted head has no native review seat evidence".into());
+        }
+        self.host.save(&self.record)?;
+        Ok(guard)
     }
 }
 
@@ -380,18 +394,28 @@ impl StepActions for Actions {
     }
 
     fn push(&mut self, head: &str, stamp: &str, review: &str) -> Result<Push, String> {
-        self.renew()?;
-        self.stamp(head, Some(stamp))?;
-        let accepted = self.load_review(head, review, Verdict::Accept)?;
-        self.host.gates()?;
-        let _guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
-        self.clean_head(Some(head))?;
-        self.record["review"] = accepted;
-        if !native_writer::record_head_acceptance(&mut self.record, head) {
-            return Err("accepted head has no native review seat evidence".into());
-        }
-        self.host.save(&self.record)?;
+        let _guard = self.accept_push(head, stamp, review, true)?;
         self.shell.push(head, stamp)
+    }
+
+    fn push_attempt(
+        &mut self,
+        head: &str,
+        stamp: &str,
+        review: &str,
+        sink: &mut dyn pg_spawnd::step_runner::StageSink,
+    ) -> Result<Result<Push, String>, String> {
+        let saved = sink.publication(None)?;
+        let _guard = self.accept_push(head, stamp, review, saved.is_none())?;
+        let authorization = json!({
+            "session":self.record["session_id"], "review":self.record["review"],
+            "stamp":stamp, "claim":self.claim.as_ref().map(|claim| &claim.claim),
+        });
+        let repository =
+            self.host
+                .publish_batch(head, &self.services.repo, authorization, saved, sink)?;
+        let pr = self.shell.publication_pr(head, &repository, None)?;
+        Ok(Ok(Push { pr }))
     }
 
     fn ci_class(&mut self, head: &str, pr: u64) -> Result<CiClass, String> {

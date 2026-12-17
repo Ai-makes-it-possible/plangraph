@@ -5,19 +5,72 @@ use serde_json::{json, Value};
 /// Identify refusals that the host can resolve without changing the accepted head.
 pub(super) fn cargo_refusal(failure: &str) -> bool {
     failure.starts_with("cargo push preflight:")
-        || failure
-            .lines()
-            .any(|line| line.trim_start().starts_with("cargo_target_cap:"))
+        || failure.lines().map(str::trim_start).any(|line| {
+            line.starts_with("cargo_target_cap:")
+                || line
+                    .split_once(
+                        "cargo lease unavailable: OSError: [Errno 30] Read-only file system:",
+                    )
+                    .is_some_and(|(prefix, path)| {
+                        matches!(prefix, "" | "pg-policy build: ")
+                            && path
+                                .trim_end_matches(['\'', '"'])
+                                .ends_with("/cargo-target.plangraph-lock")
+                    })
+        })
 }
 
 /// Require a genuine ACCEPT for this head or a bounded check-fix descendant.
 fn accepted_review(record: &Value, head: &str) -> bool {
     let review = &record["review"];
+    let deferred = &record["review_deferred_head"];
+    if deferred == head
+        || (!deferred.is_null() && deferred == &review["head"])
+        || record["writer_checks_only"]["head"] == head
+        || (!review["head"].is_null() && record["writer_checks_only"]["head"] == review["head"])
+    {
+        return false;
+    }
+    if record["review_status"] == super::REVIEW_DEFERRED {
+        return deferred.is_null()
+            && record["writer_checks_only"].is_null()
+            && review["verdict"] == "ACCEPT"
+            && review["head"] == head
+            && legacy_head_acceptance(record, head);
+    }
     review["verdict"] == "ACCEPT"
         && review["head"].is_string()
         && (review["head"] == head
             || (record["accepted_check_fix"]["head"] == head
                 && record["accepted_check_fix"]["reviewed_head"] == review["head"]))
+}
+
+/// Bind the latest legacy seat acceptance to the admitted session, worktree and passed checks.
+fn legacy_head_acceptance(record: &Value, head: &str) -> bool {
+    let Some(row) = record["reviews"]
+        .as_array()
+        .and_then(|reviews| reviews.iter().rev().find(|row| row["head"] == head))
+    else {
+        return false;
+    };
+    let acceptance = &row["head_acceptance"];
+    row["head"] == head
+        && row["verdict"] == "ACCEPT"
+        && acceptance["head"] == head
+        && acceptance["fast_checks"]["head"] == head
+        && acceptance["fast_checks"]["status"] == "passed"
+        && ["cwd", "session_id"].iter().all(|key| {
+            record[key]
+                .as_str()
+                .is_some_and(|value| !value.is_empty() && acceptance["writer"][key] == value)
+        })
+        && acceptance["seat_runs"].as_array().is_some_and(|seats| {
+            !seats.is_empty()
+                && seats.iter().all(|seat| {
+                    seat.as_str()
+                        .is_some_and(pg_worker_core::run::record::valid_run_id)
+                })
+        })
 }
 
 /// Publish the already accepted head and record the outcome of the push stage.
@@ -31,13 +84,27 @@ pub(super) fn accepted(
             "push requires ACCEPT and the green stamp for {head}"
         ));
     }
+    let retry = record["push_pending"] == head;
+    let prior = &record["push_publication_request"];
+    let bound = prior["head"] == head && prior["may_bind"] == true;
+    record["push_publication_request"] = json!({
+        "head":head, "may_bind":!retry || bound, "retry":retry,
+    });
+    record["push_pending"] = json!(head);
+    driver.save(record)?;
     let started = stage::now();
     let pushed = driver.push(head);
     if !matches!(pushed, Ok(None)) {
         stage::record(record, "push", head, started);
     }
-    record["pushed"] = json!(pushed?);
-    record.as_object_mut().unwrap().remove("push_pending");
+    let pushed = pushed?;
+    if pushed.is_some() && record["review_status"] == super::REVIEW_DEFERRED {
+        record.as_object_mut().unwrap().remove("review_status");
+    }
+    record["pushed"] = json!(pushed);
+    let fields = record.as_object_mut().unwrap();
+    fields.remove("push_pending");
+    fields.remove("push_publication_request");
     record["status_line"] = json!("DONE");
     Ok(())
 }
