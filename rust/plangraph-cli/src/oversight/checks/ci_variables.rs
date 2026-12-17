@@ -1,9 +1,7 @@
-use super::{Observation, Severity, Signal};
-use crate::ci_watch::open_heads;
-use pg_worker_core::host_command;
+use super::{Context, Observation, Severity, Signal};
+use crate::ci_watch::github;
 use serde::Deserialize;
 use serde_json::json;
-use std::{process::Command, time::Duration};
 
 pub(super) const ID: &str = "ci.variables";
 const VARIABLES: [&str; 3] = ["LAND_CREATOR_ID", "CI_SELF_HOSTED", "CI_SELF_HOSTED_WIN"];
@@ -14,13 +12,23 @@ struct Variable {
 }
 
 /// List the repository's Actions variable names and report any expected names that are absent.
-pub(super) fn evaluate() -> Result<Observation, String> {
-    let repo = open_heads::github()?.repo;
-    let mut command = Command::new("gh");
-    command.args(["variable", "list", "--repo", &repo, "--json", "name"]);
-    let bytes = host_command::output(&mut command, Duration::from_secs(15))
+pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
+    let origin = ctx.probe.run("git", &["remote", "get-url", "origin"])?;
+    if origin.code != Some(0) {
+        return Err("cannot resolve Git origin".into());
+    }
+    let repo = github::repository(&origin.stdout)?;
+    let listing = ctx
+        .probe
+        .run(
+            "gh",
+            &["variable", "list", "--repo", &repo, "--json", "name"],
+        )
         .map_err(|error| format!("cannot list GitHub repository variable names: {error}"))?;
-    observe(&bytes)
+    if listing.code != Some(0) {
+        return Err("cannot list GitHub repository variable names".into());
+    }
+    observe(listing.stdout.as_bytes())
 }
 
 /// Record presence for the three expected names and reject an unreadable listing.
@@ -53,6 +61,56 @@ fn observe(bytes: &[u8]) -> Result<Observation, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::oversight::{
+        config::{Config, BUILTIN},
+        probe_fake::FakeProbe,
+    };
+    use std::path::Path;
+
+    /// Both the origin and its variable names come from the injected read-only probe.
+    #[test]
+    fn ci_variables_use_the_probe_and_report_an_unsuccessful_listing_as_unreadable() {
+        let config = Config::parse(BUILTIN).unwrap();
+        for code in [0, 1] {
+            let probe = FakeProbe {
+                commands: [
+                    (
+                        "git remote get-url origin".into(),
+                        (0, "demo/project.git\n".into()),
+                    ),
+                    (
+                        "gh variable list --repo demo/project --json name".into(),
+                        (code, r#"[{"name":"CI_SELF_HOSTED"}]"#.into()),
+                    ),
+                ]
+                .into(),
+                ..Default::default()
+            };
+            let ctx = Context {
+                check: config.check.iter().find(|check| check.id == ID).unwrap(),
+                config: &config,
+                probe: &probe,
+                env: &Default::default(),
+                home: Path::new("."),
+                host: "fixture",
+                roles: &Default::default(),
+                prior: serde_json::Value::Null,
+                now: 0,
+                heartbeat_age: None,
+            };
+            let result = super::super::evaluate(&ctx);
+            if code == 0 {
+                let observed = result.unwrap();
+                assert_eq!(observed.data["CI_SELF_HOSTED"], true);
+                assert_eq!(observed.signals.len(), 2);
+            } else {
+                assert!(result
+                    .err()
+                    .unwrap()
+                    .contains("cannot list GitHub repository variable names"));
+            }
+        }
+    }
 
     #[test]
     fn ci_variables_report_each_missing_name_and_clear_when_all_are_present() {

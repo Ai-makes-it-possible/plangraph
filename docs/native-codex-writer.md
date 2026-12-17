@@ -383,12 +383,15 @@ On Unix, an explicit prompt file continues an available saved session in its
 linked worktree. A disk stop, a missing checkout or session, or a resume with
 the default continuation prompt starts a fresh linked worktree from the saved
 final head or admitted base. The new run carries the saved Codex session when
-available.
+available. It retains the admitted item scope and the original batch brief,
+which keeps item status lines and review-fix class evidence required after the resume.
 The remote fix-round control route verifies the same worktree and requires the
 current head to match the reviewed head and the
 tracked files to be clean. The run records the review round, input head and
 session in `writer_fix_round`. Its output head becomes eligible for review and
 publication when that turn completes with a clean worktree.
+If a turn fails the Git configuration gate, the supervisor skips the terminal
+tracked-change probe and patch capture for that run.
 When a native review accepts the exact checked head, its `head_acceptance.writer`
 records the session ID and worktree alongside the head and seat evidence. Earlier
 acceptances retain their writer identity when a later fix changes the current head.

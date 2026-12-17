@@ -1,5 +1,26 @@
 // Shared fixture in the native writer test module.
 
+/// Terminal recovery skips worktree inspection after a Git configuration gate failure.
+#[test]
+fn terminal_gitconfig_failure_preserves_the_gate_reason() {
+    let mut driver = Fake {
+        calls: vec![None],
+        dirty_after_turn: true,
+        ..Default::default()
+    };
+    let gate = "GATEFAIL fixture Git configuration changed";
+    let record = finish(
+        &mut driver,
+        json!({"gitconfig_gate_failure":gate,"base_sha":"base"}),
+        Err((7, gate.into())),
+    );
+    assert_eq!(record["reason"], gate);
+    assert_eq!(record["status"], "failed");
+    assert!(record["recovery_error"].is_null());
+    assert!(driver.alpha_heads.is_empty());
+    assert_eq!(driver.last_saved, record);
+}
+
 #[derive(Default)]
 struct Fake {
     round_state: Option<std::path::PathBuf>,

@@ -117,7 +117,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         ready::ID => ready::evaluate(ctx),
         cargo_queue::ID => cargo_queue::evaluate(ctx),
         memory::ID => memory::evaluate(ctx),
-        ci_variables::ID => ci_variables::evaluate(),
+        ci_variables::ID => ci_variables::evaluate(ctx),
         alpha::ID => alpha::evaluate(ctx),
         retirement::ID => retirement::evaluate(ctx),
         feeder_shadow::ID => feeder_shadow::evaluate(ctx),

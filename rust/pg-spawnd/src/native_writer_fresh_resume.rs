@@ -75,6 +75,7 @@ pub(super) fn run(state: &Path, source: &str, prompt: Option<&Path>) -> Result<V
     record["session_id"] = prior["session_id"].clone();
     record["item_keys"] = prior["item_keys"].clone();
     record["scope_admissions"] = prior["scope_admissions"].clone();
+    pg_spawnd::lane_guard::publish_marker(&request, &mut record);
     for key in ["writer_status_path", "writer_slices_path"] {
         record.as_object_mut().unwrap().remove(key);
     }
@@ -82,6 +83,9 @@ pub(super) fn run(state: &Path, source: &str, prompt: Option<&Path>) -> Result<V
     request["record"] = record.clone();
     let mut host = Host::from_request(&request, &record, record_path.clone())?;
     host.configure(&request)?;
+    let brief = prior["manifest"]["brief"].as_str().unwrap_or(&host.brief);
+    record["effort"] = json!(host.effort);
+    record["manifest"] = native_writer::manifest(&record, brief, 0);
 
     // Inspect the original history before registering or mutating the next worktree.
     let check = |args: &[&str]| {

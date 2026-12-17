@@ -37,7 +37,8 @@ fn worktree_start_checks_the_disk_floor_before_and_after_prepare() {
         actions.worktree(&claim.claim, &base).unwrap();
         test_seam::check_disk_lock(None);
         assert!(worktree.is_dir());
-        let saved = crate::native_writer_host::commands::read_record(&run.join("record.json")).unwrap();
+        let saved =
+            crate::native_writer_host::commands::read_record(&run.join("record.json")).unwrap();
         assert_eq!(saved["admitted_base_sha"], base);
         assert_eq!(saved["base_admitted"], true);
         assert_eq!(test_seam::disk_samples_remaining(), Some(0));
@@ -185,6 +186,57 @@ fn failed_batch_finish_then_restart_appends_the_next_resume_number() {
     assert_eq!(rows[0]["resume_number"], Value::Null);
     assert_eq!(rows[1]["resume_number"], json!(1));
     assert_eq!(rows[1]["exit_code"], json!(0));
+}
+
+/// A failed status probe still settles the run and releases its private build target.
+#[test]
+fn failed_terminal_status_probe_saves_the_record_and_reclaims_the_target() {
+    for incoming in [0, 4] {
+        let (root, run, tools) = fixture();
+        let repo = root.path().join("repo");
+        let head = git(&repo, &["rev-parse", "HEAD"]);
+        let mut host = ledger_host(root.path(), &run);
+        host.cwd = repo.clone();
+        host.repo = repo.clone();
+        let primary = root.path().join("cargo");
+        fs::create_dir_all(&primary).unwrap();
+        let target = host
+            .prepare_turn_target(&Placement::legacy(primary))
+            .unwrap()
+            .to_owned();
+        assert!(target.is_dir());
+        fs::write(repo.join(".git/index"), b"invalid index").unwrap();
+        let reason = host.tracked_changes().unwrap_err();
+        let args = args(
+            &run,
+            &repo,
+            &run.join("brief"),
+            &tools.join("provider"),
+            &head,
+        );
+        let record = json!({"run_id":"run-fixture","run_kind":"native-codex","started":0,
+            "host":"fixture","status":"running","repo":repo,"cwd":repo,"base_sha":head});
+        let mut actions = Actions::new(
+            host,
+            record,
+            services(root.path(), &run, &tools, &head),
+            &args,
+            "lane/fixture".into(),
+        );
+        let result = actions.finish(incoming);
+        let saved = commands::read_record(&run.join("record.json")).unwrap();
+        let expected = if incoming == 0 { 7 } else { incoming };
+        assert_eq!(saved["exit_code"], expected);
+        assert_eq!(saved["status"], "failed");
+        assert_eq!(saved["reason"], reason);
+        assert!(saved["ended"].is_number());
+        let row: Value =
+            serde_json::from_str(&fs::read_to_string(run.join("ledger.jsonl")).unwrap()).unwrap();
+        assert_eq!(row["exit_code"], expected);
+        assert_eq!(row["changed_lines"], 0);
+        assert_eq!(result, if incoming == 0 { Err(reason) } else { Ok(()) });
+        assert!(!target.exists());
+    }
 }
 
 #[test]

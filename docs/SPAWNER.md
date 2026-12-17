@@ -379,6 +379,7 @@ authentication, quota, process, or timeout refusal. Use the spawner's
 `plangraph_agent_probe` tool with `leg: ["muse-ember-1.1"]` to probe the
 configured model on the worker. Split-review approvals continue to require
 the serving gateway witness for every scope.
+The Muse fallback tests share a stamped Git comparison with caller Git settings cleared.
 
 When a primary seat is saturated, the Muse pair tries routed substitutes in
 the order defined by the shared required review slots. A request with
