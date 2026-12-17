@@ -69,26 +69,26 @@ role card.
 | R-lead-05 | card | role card: orchestrator | D-5658 prove live fixes with live runs |
 | R-lead-06 | card | role card: orchestrator | D-5658 route before seat family claims |
 | R-lead-07 | card | role card: orchestrator | D-5661, D-7171 stop writer spawns on stale bases, admit clean-merging reviews |
-| R-batch-01 | card | role card: batch | D-5952 one writer per related change set |
+| R-batch-01 | card | role card: batch | One writer per related change set on green main or an accepted, green, frozen beta dependency. The assigned review owner seats it. The attended session owns train promotion. |
 | R-batch-02 | card | role card: batch | D-5952 fixed brief fields and status line |
-| R-batch-03 | card | role card: batch | D-5952 fast checks before any review |
-| R-batch-04 | card | role card: batch | D-5964 native progress gate: rust/pg-spawnd/src/round_progress_tests.rs; D-5927 narrow fix; automatic replan pending |
-| R-batch-05 | card | role card: batch | review seats Muse Ember, then SubQ Savant, DeepSeek flash only as SubQ substitute; never wait for quota |
-| R-batch-06 | card | role card: batch | D-5952 one verdict vocabulary, full head sha |
+| R-batch-03 | card | role card: batch | Attended operating model governs driver timing. Scripted reviews need the fast-checks stamp before seating. Native runs lightweight gates before review and validates affected checks and stamp before push. |
+| R-batch-04 | card | role card: batch | The native driver evaluates confirmed HIGH+MED counts in rust/pg-spawnd/src/round_progress.rs (tests in round_progress_tests.rs). Stop on no or slow progress or a ceiling of at most eight rounds. Only the driver grants one eligible narrow fix. Replan at the stop. |
+| R-batch-05 | card | role card: batch | Attended operating model governs review routing. Route eligible seats outside all writer families and verify actual service. Preserve privileged review and private-code checks. In force when item G2a lands. Route required pairs without named slots. |
+| R-batch-06 | card | role card: batch | Use one seat-specific verdict bound to the full head SHA. Consecutive HEAD and VERDICT: PASS at the end are for a legacy merge-delta approval. In force when item G3 lands. Use the supplied Rust grammar. |
 | R-batch-07 | card | role card: batch | D-5946 disk floor 5 GB, stop 2 GB |
 | R-batch-08 | card | role card: batch | D-5952 spawner host placement, no local launcher |
-| R-batch-09 | card | role card: batch | D-5938 one batch PR, full CI, merge-delta review |
-| R-batch-10 | card | role card: batch | D-5952 one GO per batch, Gate-Edit D-id |
-| R-batch-11 | card | role card: batch | D-5852 lessons become LE items same beat |
-| R-batch-12 | card | role card: batch | D-5952 close merged items, sweep worktrees |
+| R-batch-09 | card | role card: batch | Attended operating model governs landing authority. Give the attended session the bound head and review evidence. Require the current candidate's gate and full beta CI. Use legacy approvals only for legacy jobs. Require R1 proof for every phase-1 repair PR. |
+| R-batch-10 | card | role card: batch | Bind GO evidence to the exact candidate, part reviews and full CI. Keep the PLAN block where the deployed check requires it, and require a Gate-Edit D-id for gate changes. |
+| R-batch-11 | card | role card: batch | Report the event and evidence in the same beat. The orchestrator deduplicates against existing lessons and assigns the fix. |
+| R-batch-12 | card | role card: batch | Close with bound GO and review evidence. Sweep only clean idle worktrees and branches using a restore list. Preserve dirty, unpushed, live and unit-referenced work. |
 | R-batch-14 | code | rust/pg-policy/tests/plan_item_trailers.rs::part_description_flags_every_key_missing_a_commit_trailer | D-6054 warn for every named key without a writer trailer |
 | R-batch-15 | card | role card: batch | D-6054 plan-order dry-run proof before DONE |
 | R-batch-16 | card | role card: batch | facts-first briefs; measured 2026-12-05 package runs |
-| R-batch-17 | card | role card: batch | plangraph PR #1349 review admission, D-7171 |
-| R-batch-18 | card | role card: batch | WRITERS-COMPILE-AND-TEST-BEFORE-REPORT, plangraph host-run |
-| R-batch-19 | card | role card: batch | plangraph PR #1359 pin fallthrough, route-shadow timer |
-| R-batch-20 | card | role card: batch | spawner parent-inbox delivery (PR #1360), CI-WAIT-RETURNS-WHEN-CI-ENDS |
-| R-batch-21 | card | role card: batch | plangraph PR #1355 land-train finish; LANDING-RHYTHM-TIMER |
+| R-batch-17 | card | role card: batch | Use one review owner for the exact head and check actual reuse receipts. In force when item L1 lands. Retain compatible votes by patch, dependency and criteria digests, and review fresh integration. |
+| R-batch-18 | card | role card: batch | Run changed checks on a connected host, schedule affected checks by driver, and report exact summary lines. Require full CI on beta and on an authorised repair candidate. |
+| R-batch-19 | card | role card: batch | Attended operating model governs routing and owner pins. Route by measured results. Follow deployed checks and report a serving discrepancy. Honour authenticated owner choices exactly and verify actual service. |
+| R-batch-20 | card | role card: batch | Give broken tools an owner and pass the workaround in the brief. Verify completion against the executing attempt when delivery disagrees. In force when item U3 lands. Use recipient acknowledgement for generation-bound completion. |
+| R-batch-21 | card | role card: batch | Attended operating model governs train policy. The attended session starts at four batches, adds one on green, halves on red, caps at eight and runs at most two trains. Verify closure with land-train finish. In force when item L4 lands and L1, T2, L4 and G5 are deployed. Use dependency-closed tranches for this cut. |
 | R-worker-01 | card | role card: worker | derive cells from registry render |
 | R-worker-02 | card | role card: worker | portable failing-first tests |
 | R-worker-03 | card | role card: worker | keep runs cheap |
