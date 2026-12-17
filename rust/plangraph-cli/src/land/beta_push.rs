@@ -18,7 +18,7 @@ fn is_beta(reference: &str) -> bool {
     matches!(reference, "refs/heads/beta" | "refs/heads/beta-2")
 }
 
-/// Use positive admission for beta; keep the open-PR refusal for an unadmitted destination.
+/// Require frozen admission for beta and use the open-PR check for other destinations.
 pub fn gate(args: &[String]) -> i32 {
     let repo = Path::new(".");
     gate_with(
@@ -64,13 +64,8 @@ fn gate_with(
             0
         }
         Ok(None) => {
-            let status = pg_hook::pre_push::run_with_prior_ci(args, prior_ci);
             eprintln!("pre-push: beta candidate {head} lacks frozen train admission: push refused");
-            if status == 0 {
-                1
-            } else {
-                status
-            }
+            1
         }
         Err(reason) => {
             eprintln!("pre-push: {reason}: push refused");
@@ -114,6 +109,27 @@ pub(super) fn record(
         .collect::<Vec<_>>();
     accept::require(&gate.for_promotion(), &parts)?;
     let candidates = forge.open_trains()?;
+    record_with(
+        repo,
+        main,
+        branch,
+        manifest,
+        &slug,
+        &mut forge.gh,
+        &candidates,
+    )
+}
+
+/// Verify the published candidate and persist its exact reviewed part binding once.
+fn record_with(
+    repo: &Path,
+    main: &str,
+    branch: &str,
+    manifest: &train::Manifest,
+    slug: &str,
+    gh: &mut impl Github,
+    candidates: &[super::tick_forge::Pull],
+) -> Result<(), String> {
     let mut candidate = candidates
         .iter()
         .filter(|pull| pull.branch == branch && pull.head == manifest.train_sha);
@@ -128,16 +144,13 @@ pub(super) fn record(
         main: main.to_owned(),
         branch: branch.to_owned(),
         pull: pull.number,
-        parts: parts.into_iter().map(|part| (part.pr, part.head)).collect(),
+        parts: manifest
+            .parts
+            .iter()
+            .map(|part| (part.pr, part.head.clone()))
+            .collect(),
     };
-    verify(
-        repo,
-        &admission,
-        &admission.head,
-        main,
-        &slug,
-        &mut forge.gh,
-    )?;
+    verify(repo, &admission, &admission.head, main, slug, gh)?;
     delivery::record(repo, manifest)?;
     let path = path(repo, &admission.head)?;
     pg_worker_core::run::record_io::ensure_private_dir(

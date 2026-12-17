@@ -207,6 +207,8 @@ rust/plangraph-cli/src/land/beta_push*.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/driver_admission.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/driver_recovery.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/driver_tests.rs -> docs/landing-train.md
+rust/plangraph-cli/src/land/driver_test_fixture.rs -> docs/landing-train.md
+rust/plangraph-cli/src/land/finish_fixture.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/driver_recovery_tests.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/admission.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/admission_tests.rs -> docs/landing-train.md
@@ -275,7 +277,6 @@ rust/plangraph-cli/tests/windows_replay_bridge.rs -> docs/landing-train.md
 rust/plangraph-cli/src/pytest_postgres.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/postgres_test_classification.rs -> docs/TESTING.md
 rust/worker-core/tests/keeper_placement_report.rs -> docs/placement-rules.md
-rust/plangraph-cli/src/standalone_agy.rs -> docs/lean-review-harness.md
 rust/plangraph-cli/tests/agy_standalone.rs -> docs/lean-review-harness.md
 rust/plangraph-cli/tests/cancel_cleanup_bridge.rs -> docs/SPAWNER.md
 rust/plangraph-cli/tests/overflow_placed_base.rs -> docs/SPAWNER.md
@@ -456,9 +457,11 @@ rust/pg-spawnd/src/native_writer_cargo_tests.rs -> docs/host-tools.md
 rust/plangraph-cli/tests/host_sync_env/profile.rs -> docs/host-tools.md
 rust/plangraph-cli/src/port_commands.rs -> docs/ci-gate.md
 rust/plangraph-cli/src/port_commands.rs -> docs/stall-watchdog.md
+rust/plangraph-cli/tests/port_commands.rs -> docs/spawner-sessions.md
 rust/worker-core/tests/work_disks/** -> docs/host-tools.md
 rust/plangraph-cli/src/affected_test_run.rs -> docs/TESTING.md
 rust/plangraph-cli/src/affected_test_run/** -> docs/TESTING.md
+rust/plangraph-cli/tests/affected_test_run/** -> docs/TESTING.md
 rust/worker-core/src/test_postgres.rs -> docs/TESTING.md
 rust/worker-core/src/test_process.rs -> docs/TESTING.md
 rust/pg-spawnd/src/native_writer_review_progress_tests.rs -> docs/native-codex-writer.md

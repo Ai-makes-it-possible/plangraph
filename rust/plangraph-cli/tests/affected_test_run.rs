@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+#[path = "affected_test_run/owner.rs"]
+mod owner;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 

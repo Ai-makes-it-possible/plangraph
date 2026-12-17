@@ -47,3 +47,63 @@ pub(crate) fn items_landed(
         .map_err(database_error)?;
     Ok((start..end, keys))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The reader selects the latest covered day, with a half-open item window.
+    #[test]
+    fn item_window_requires_fresh_contiguous_hourly_samples() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("landing.sqlite3");
+        let env = [("PLANGRAPH_LANDING_DB".into(), path.display().to_string())].into();
+        let repo = "fixture/example";
+        let connection = rusqlite::Connection::open(path).unwrap();
+        connection
+            .execute_batch(super::super::database::SCHEMA)
+            .unwrap();
+        let start = 8 * HOUR;
+        let end = start + 24 * HOUR;
+        for hour in -1..24 {
+            let bucket = start + hour * HOUR;
+            connection
+                .execute(
+                    "INSERT INTO throughput_hourly VALUES (?1,?2,?3,0,0)",
+                    params![repo, bucket, bucket + HOUR],
+                )
+                .unwrap();
+        }
+        for (item, landed) in [
+            ("before", start - 1),
+            ("first", start),
+            ("last", end - 1),
+            ("after", end),
+        ] {
+            connection
+                .execute(
+                    "INSERT INTO throughput_item_landing VALUES (?1,?2,?3)",
+                    params![repo, item, landed],
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            items_landed(home.path(), &env, repo, end + HOUR).unwrap(),
+            (start..end, vec!["first".into(), "last".into()])
+        );
+        assert_eq!(
+            items_landed(home.path(), &env, repo, end + 2 * HOUR + 1).unwrap_err(),
+            "landed-item telemetry is missing or stale"
+        );
+        connection
+            .execute(
+                "DELETE FROM throughput_hourly WHERE repo=?1 AND bucket=?2",
+                params![repo, start + 5 * HOUR],
+            )
+            .unwrap();
+        assert_eq!(
+            items_landed(home.path(), &env, repo, end).unwrap_err(),
+            "landed-item telemetry does not cover the full CI window"
+        );
+    }
+}

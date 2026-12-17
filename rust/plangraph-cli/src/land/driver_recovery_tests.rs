@@ -1,5 +1,43 @@
 use super::*;
 
+/// An unbound native head leaves a legacy part eligible for a free slot.
+#[test]
+fn parallel_admission_keeps_legacy_heads_when_native_receipts_do_not_bind() {
+    let mut fixture = Fixture::new();
+    let source = fixture.add("source", &[1, 2], Ci::Running);
+    fixture.request.trains.clear();
+    let home = fixture.data.path();
+    let entries: Vec<_> = source.parts.iter().map(PartIn::from).collect();
+    let ready = home.join("ready.json");
+    std::fs::write(&ready, serde_json::to_vec(&entries).unwrap()).unwrap();
+    fixture.request.admission = Some(Capacity {
+        ready,
+        free_hosts: 2,
+        free_runners: 2,
+        publish: false,
+    });
+    let writer = home.join(".local/state/plangraph/runs/run-writer1");
+    std::fs::create_dir_all(&writer).unwrap();
+    let record = json!({
+        "run_id": "run-writer1", "run_kind": "native-codex", "repo": fixture.fx.path(),
+        "admitted_base_sha": fixture.main.tip, "final_head": entries[0].head,
+        "reviews": [{"head": entries[0].head, "verdict": "ACCEPT",
+            "head_acceptance": {"head": entries[0].head, "seat_runs": [entries[0].receipt.run_id],
+                "fast_checks": {"head": entries[0].head, "status": "failed"}}}],
+    });
+    std::fs::write(writer.join("record.json"), record.to_string()).unwrap();
+    fixture.request.batches =
+        crate::land::own_replay::native_batches(home, fixture.fx.path()).unwrap();
+    let output = fixture.run();
+    assert_eq!(output["action"], "test_parallel");
+    let candidates = output["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 1);
+    let manifest: Manifest = cli::read(candidates[0]["manifest"].as_str().unwrap()).unwrap();
+    assert_eq!(manifest.parts.len(), 1);
+    assert_eq!(manifest.parts[0].pr, 2);
+    assert!(manifest.parts[0].receipt.writer_run_id.is_none());
+}
+
 /// Parallel admission applies the same writer receipt rule as the periodic train builder.
 #[test]
 fn parallel_admission_drops_an_unusable_writer_receipt_independently() {

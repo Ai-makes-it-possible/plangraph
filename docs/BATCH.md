@@ -37,6 +37,7 @@ atomic batch refuse with `conflict`, msg
 `base_seq <n>: changed after base_seq: <keys>`, listing ALL stale keys, nothing
 applied; not available with `--per-op` (exit 2); other ops are not checked;
 keys created earlier in the batch are never stale.
+The dry-run deadline warning applies to atomic batches over 100 operations.
 
 `rehome` only moves OPEN, non-done items (the keeper refuses others) and records an alias `old -> new`.
 

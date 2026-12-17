@@ -336,8 +336,8 @@ state. Gateway discovery applies to gateway model identifiers.
 Both Sonnet seats bind their review to the checked head and require test evidence
 for a passing verdict. Antigravity Sonnet runs in plan mode in a disposable
 checkout and records the served model as Anthropic.
-The Rust routing policy selects plan mode from the Antigravity model for
-standalone and compatibility review launches.
+`plangraph routing-policy agy-argv` selects plan mode from the Antigravity
+model for standalone review launches.
 `plangraph router go-row` accepts a part only with two seats that each ACCEPT its head with a
 `FILES READ` line naming files, and the keeper reads a required-seat record without
 `FILES READ` as no seat.

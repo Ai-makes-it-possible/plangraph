@@ -174,8 +174,9 @@ Live hosts admit by free RAM above `ram_floor_bytes`, divided by
 `writer_places` or `max_writers` caps the resulting writer limit, with the
 feeder's configured limit as the fallback. Low work disk or a build queue with
 at least one waiting writer per pool slot pauses new writers. Active builds
-consume pool slots. Only writers waiting for a build lease count toward the
-queue. The decision records the queue depth and limit, writer ceiling and the
+consume pool slots. Parked writers count toward the queue while their run
+is still active and their writer place has been released for the build lease.
+The decision records the queue depth and limit, writer ceiling and the
 binding `no_writer_place` reason.
 CPU pressure above `cpu_pressure_max_percent` (50% by
 default) refuses new writers and reports the measured `some avg300` and the threshold.

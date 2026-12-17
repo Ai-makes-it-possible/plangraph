@@ -1,0 +1,1 @@
+- Correct Alpha review findings in feeder and landing admission, recovery previews, oversight, and the Rust spawner bridges. Cover the affected runner's owner record, Beta admission receipts, session evidence, host balance, and the landing telemetry window.

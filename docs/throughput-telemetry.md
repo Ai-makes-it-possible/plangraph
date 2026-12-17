@@ -6,6 +6,8 @@
 The collector requires an initialized landing table keyed by repository and
 landed SHA. The CLI uses bundled SQLite. It stores UTC hourly and daily rows
 in that file without changing the lander's rows.
+The landing CI-per-item check uses the latest complete 24-hour sample.
+The sample ends at most two hours before the check runs.
 
 Run collection from the repository whose main history is being measured. Use
 the same forge repository identity as the lander and a keeper snapshot covering

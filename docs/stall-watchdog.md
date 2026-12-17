@@ -88,6 +88,8 @@ interval. After 300 seconds a proven running job is cancelled through the normal
 spawner cancellation path with reason `stuck_watch_idle_tree`. Log silence alone
 does not authorize this cancellation: a buffered seat with an outbound connection
 is not idle. The legacy log probe remains diagnostic in the production tick.
+The cancellation caller reads the Rust review-cleanup ownership decision
+from stdout before deciding whether to cancel the cleanup task.
 
 The motivating dell reviews on 11-06 (run-713f07d9, run-511c0ebc, run-576c669b,
 run-9aeb4877) wrote 55–80 byte banners and then waited until the 1500-second review

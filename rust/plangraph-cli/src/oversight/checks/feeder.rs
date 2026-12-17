@@ -1,6 +1,10 @@
 use super::{Context, Observation};
+
+#[path = "feeder_holds.rs"]
+mod feeder_holds;
 use crate::oversight::finding::{one_line, Severity, Signal};
 use crate::oversight::probe::FileRead;
+use feeder_holds::holds;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -282,15 +286,8 @@ fn event_signal(subject: &str, reason: &str, severity: Severity, streak: i64) ->
 
 /// Track consecutive refusals by classification using complete feeder events.
 fn observe_refusals(ctx: &Context<'_>, cursor: &mut Cursor, row: &Value) -> Option<Vec<Signal>> {
-    // Earlier cursors stored the full diagnostic as the streak key.
-    let mut previous = BTreeMap::<String, i64>::new();
-    for (reason, count) in std::mem::take(&mut cursor.reason_streaks) {
-        let streak = previous
-            .entry(refusal_code(&reason).to_owned())
-            .or_default();
-        *streak = (*streak).max(count);
-    }
     if row["decision"] != "refused" || row["error"] == true {
+        cursor.reason_streaks.clear();
         return Some(Vec::new());
     }
 
@@ -334,6 +331,7 @@ fn observe_refusals(ctx: &Context<'_>, cursor: &mut Cursor, row: &Value) -> Opti
         // A mixed refusal has an unexplained blocker. Only a routine-only refusal
         // with confirmed waiting work and zero writers counts toward the stall.
         if all != routine {
+            cursor.reason_streaks.clear();
             return Some(Vec::new());
         }
         // Live admission logs use "refused" when eligible work reached admission.
@@ -342,11 +340,20 @@ fn observe_refusals(ctx: &Context<'_>, cursor: &mut Cursor, row: &Value) -> Opti
             .or(live_writers.map(|_| 1))?;
         let running = row["running_writer_count"].as_u64().or(live_writers)?;
         if eligible == 0 || running != 0 {
+            cursor.reason_streaks.clear();
             return Some(Vec::new());
         }
         routine.into_iter().collect()
     };
 
+    // Earlier cursors stored the full diagnostic as the streak key.
+    let mut previous = BTreeMap::<String, i64>::new();
+    for (reason, count) in std::mem::take(&mut cursor.reason_streaks) {
+        let streak = previous
+            .entry(refusal_code(&reason).to_owned())
+            .or_default();
+        *streak = (*streak).max(count);
+    }
     let reasons: BTreeMap<_, _> = relevant
         .into_iter()
         .map(|reason| (safe_reason(refusal_code(reason)), safe_reason(reason)))
@@ -378,49 +385,4 @@ fn refusal_code(reason: &str) -> &str {
 /// Validate the recorded list of refusal codes.
 fn reason_set(value: &Value) -> Option<BTreeSet<&str>> {
     value.as_array()?.iter().map(Value::as_str).collect()
-}
-
-#[derive(Deserialize)]
-struct Owner {
-    owner: String,
-    lift: String,
-    deadline: String,
-}
-
-/// Report holds without current ownership evidence.
-fn holds(ctx: &Context<'_>) -> Result<Vec<Signal>, String> {
-    let config = ctx.home.join(".config/plangraph");
-    let state = ctx.home.join(".local/state/plangraph");
-    let now = chrono::DateTime::from_timestamp(ctx.now, 0);
-    let mut signals = Vec::new();
-    for (marker, location) in [("feeder.off", config), ("quota-pause", state)] {
-        let Some(meta) = ctx.probe.stat(&location.join(marker))? else {
-            continue;
-        };
-        let age = ctx.now.saturating_sub(meta.modified).max(0);
-        let owner = ctx
-            .probe
-            .read_file(&location.join(format!("{marker}.owner")))?;
-        let valid_owner = owner
-            .as_deref()
-            .and_then(|bytes| std::str::from_utf8(bytes).ok())
-            .and_then(|text| toml::from_str::<Owner>(text).ok())
-            .is_some_and(|owner| {
-                !owner.owner.trim().is_empty()
-                    && !owner.lift.trim().is_empty()
-                    && chrono::DateTime::parse_from_rfc3339(&owner.deadline)
-                        .is_ok_and(|deadline| now.is_some_and(|now| deadline > now))
-            });
-        if !valid_owner || age > ctx.check.limit {
-            let mut signal = Signal::new(
-                marker,
-                Severity::Warn,
-                &format!("{marker} lacks valid ownership or has exceeded its age limit"),
-            );
-            signal.key = Some(format!("hold.unowned:{marker}:{}", ctx.host));
-            signal.evidence = json!({"age_seconds": age, "owner_record_valid": valid_owner});
-            signals.push(signal);
-        }
-    }
-    Ok(signals)
 }

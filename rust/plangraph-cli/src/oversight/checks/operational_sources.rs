@@ -1,7 +1,10 @@
 //! Bounded readers for operational health inputs.
 use super::{timestamp, Context, Train, HOUR};
 use crate::ci_watch::github::{repository, same_head_repository, Gh, Github};
-use crate::land::{git, waiting::Status};
+use crate::land::{
+    git,
+    waiting::{Status, Waiting},
+};
 use crate::oversight::{
     checks::{ready as ready_check, repo as repo_check},
     inbox::{entries, read_json},
@@ -86,10 +89,20 @@ pub(super) fn ready(ctx: &Context<'_>, repo: &Path, slug: &str) -> Result<Vec<u6
         repo,
         &["rev-parse", "--verify", "refs/remotes/origin/alpha"],
     )?;
+    ready_in_alpha(repo, &mut Gh { repo: slug.into() }, &alpha, rows)
+}
+
+/// Keep ready heads known to be in alpha, using forge ancestry when objects are absent locally.
+pub(super) fn ready_in_alpha(
+    repo: &Path,
+    forge: &mut impl Github,
+    alpha: &str,
+    rows: Vec<Waiting>,
+) -> Result<Vec<u64>, String> {
     let mut prs = Vec::new();
     for row in rows {
         if let Status::Ready(pr) = row.status {
-            if git::is_ancestor(repo, &row.head, &alpha)? {
+            if ready_check::contains(repo, forge, &row.head, alpha, true)? == Some(true) {
                 prs.push(pr);
             }
         }
@@ -131,13 +144,7 @@ pub(super) fn main_attempts(
 pub(in crate::oversight) fn runs(
     ctx: &Context<'_>,
 ) -> Result<(Vec<Value>, Option<String>), String> {
-    let state = ctx
-        .env
-        .get("PLANGRAPH_SPAWN_STATE")
-        .or_else(|| ctx.env.get("PLANGRAPH_STATE_DIR"))
-        .filter(|path| !path.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| crate::host_sync::release::state_path(ctx.home));
+    let state = spawn_state(ctx, Some("PLANGRAPH_STATE_DIR"));
     let mut rows = Vec::new();
     let mut invalid = 0;
     for dir in entries(&state.join("runs"), true)? {
@@ -151,4 +158,17 @@ pub(in crate::oversight) fn runs(
         rows,
         (invalid > 0).then(|| format!("{invalid} native run records are unreadable")),
     ))
+}
+
+/// Resolve the spawner state and, for older inventories, honor a legacy state override.
+pub(in crate::oversight::checks) fn spawn_state(
+    ctx: &Context<'_>,
+    legacy_setting: Option<&str>,
+) -> PathBuf {
+    let setting = |name| ctx.env.get(name).filter(|path| !path.is_empty());
+    setting("PLANGRAPH_SPAWN_STATE")
+        .or_else(|| legacy_setting.and_then(setting))
+        .map(PathBuf::from)
+        .or_else(|| setting("XDG_STATE_HOME").map(|path| Path::new(path).join("plangraph")))
+        .unwrap_or_else(|| crate::host_sync::release::state_path(ctx.home))
 }

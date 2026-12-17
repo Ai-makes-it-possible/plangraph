@@ -152,6 +152,7 @@ fn feeder_refusal_reads_unknown_reasons_in_mixed_rows() {
         .is_empty());
 }
 
+/// Incomplete legacy evidence leaves the existing streak for the next classified refusal.
 #[test]
 fn legacy_feeder_events_do_not_clear_findings_or_extend_a_streak() {
     let mut probe = FakeProbe::default();
@@ -159,6 +160,7 @@ fn legacy_feeder_events_do_not_clear_findings_or_extend_a_streak() {
     probe.file(EVENTS, 7, 10_000, &log);
     let legacy = check("feeder.stuck", &probe, 10_000, Value::Null);
     assert!(!legacy.complete && legacy.signals.is_empty());
+    assert_eq!(legacy.data["reason_streaks"]["ram"], 29);
     probe.file(
         EVENTS,
         7,
@@ -166,7 +168,11 @@ fn legacy_feeder_events_do_not_clear_findings_or_extend_a_streak() {
         log + &fixture_rows(&[("routine", 1), ("no_count", 1)]),
     );
     let recorded = check("feeder.stuck", &probe, 10_120, legacy.data);
-    assert!(!recorded.complete && recorded.signals.is_empty());
+    assert!(!recorded.complete);
+    assert_eq!(recorded.signals.len(), 1);
+    assert_eq!(recorded.signals[0].subject, "ram");
+    assert_eq!(recorded.signals[0].evidence["consecutive"], 30);
+    assert_eq!(recorded.data["reason_streaks"]["ram"], 30);
     probe.file(EVENTS, 8, 10_240, fixture_rows(&[("legacy", 4)]));
     let refusal = check("feeder.refusal", &probe, 10_240, Value::Null);
     assert!(!refusal.complete && refusal.signals.is_empty());

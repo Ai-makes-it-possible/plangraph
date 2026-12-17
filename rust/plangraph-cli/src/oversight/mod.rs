@@ -68,7 +68,11 @@ pub(crate) fn host_profile_observation(
 ) -> Result<(), String> {
     let signals = findings
         .into_iter()
-        .map(|message| finding::Signal::new("profile", finding::Severity::Warn, &message))
+        .map(|message| {
+            use sha2::{Digest, Sha256};
+            let subject = format!("profile:{:x}", Sha256::digest(message.as_bytes()));
+            finding::Signal::new(&subject, finding::Severity::Warn, &message)
+        })
         .collect();
     release_observation(home, host, "host-profile", signals, true)
 }

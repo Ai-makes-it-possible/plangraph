@@ -99,7 +99,9 @@ fn alpha_intake_publishes_with_a_divergent_local_alpha() {
     let output = run_inner(repo, &args, &|| panic!("fixture needs no Python")).unwrap();
     let row: serde_json::Value = serde_json::from_str(&output[0]).unwrap();
     assert_eq!(row["before"], published);
-    assert_eq!(row["publication_error"], "invalid origin repository");
+    let remote = g(repo, &["remote", "get-url", "origin"]);
+    let expected = crate::ci_watch::github::repository(&remote).unwrap_err();
+    assert_eq!(row["publication_error"], expected);
     let result = g(&origin, &["rev-parse", "alpha"]);
     assert_eq!(row["alpha"], result);
     assert!(super::git::is_ancestor(&origin, &published, &result).unwrap());

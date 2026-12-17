@@ -111,6 +111,9 @@ limits live in the oversight schedule and can be set in
 | `landing.ci-per-item` | Main push test workflow runs exceed distinct merged items over the latest complete 24 hours of landing telemetry. |
 | `keeper.close-age` | Priority-10 work is open and nothing has closed for two hours. The checkpoint also records the past hour's close count. |
 
+Train age uses forge ancestry for ready heads missing locally. The CI-per-item
+window ends at the latest telemetry sample, up to two hours before the check.
+
 The forge checks read the checkout set by `PG_REPO`, which defaults to the
 stable Plangraph checkout under the user's home. Set `PLANGRAPH_THROUGHPUT_REPO`
 in the oversight environment when that checkout's origin is a fork of the

@@ -99,3 +99,61 @@ pub(super) fn observe(
         (row.host.clone(), json!({"at":row.at,"since":since,"ready":true,"free":row.places,"host":row.host,"loaded_host":loaded.host}))
     }).collect())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    /// A profile-limited worker enables idle tracking on a second ready worker.
+    #[test]
+    fn idle_span_carries_forward_only_while_another_worker_is_loaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let hosts = ["fixture-idle", "fixture-loaded"];
+        let registry = root.join(".config/plangraph/hosts.json");
+        fs::create_dir_all(registry.parent().unwrap()).unwrap();
+        let os = if cfg!(windows) { "windows" } else { "linux" };
+        let rows = hosts.map(|host| json!({
+            "id":host, "aliases":[], "transport":"local", "remote_placement":true,
+            "os":os, "state_dir":root, "writer_places":3,
+            "caps":{"max_runs":3,"max_writers":3,"max_seats":3,"max_sessions":3,"mem_floor_mb":1},
+            "warmup":{"warmup_s":1,"ramp_mb":{"implement":1,"session":1}},
+            "session_mb":1, "roles":["implement"], "repos":{}
+        }));
+        fs::write(
+            &registry,
+            json!({"self":hosts[0],"version":1,"hosts":rows}).to_string(),
+        )
+        .unwrap();
+        let profile = HostProfile::path_in(root, hosts[1]);
+        fs::create_dir_all(profile.parent().unwrap()).unwrap();
+        fs::write(&profile, "host = 'fixture-loaded'\nmax_writers = 1\n").unwrap();
+        let ready = root.join("ready");
+        fs::create_dir(&ready).unwrap();
+        let now = 2_000;
+        let at = chrono::DateTime::from_timestamp(now, 0)
+            .unwrap()
+            .to_rfc3339();
+        let write_ready = |host, live_runs, writers: &[&str]| {
+            let row = json!({"host":host,"ok":true,"checked_at":at,
+                "live_runs":live_runs,"live_native_writers":writers});
+            fs::write(ready.join(format!("{host}.json")), row.to_string()).unwrap();
+        };
+        write_ready(hosts[0], 0, &[]);
+        write_ready(hosts[1], 1, &["run-one"]);
+        let mut starts = BTreeMap::new();
+        let prior = json!({(hosts[0]):{"since":1000,"at":now - 60}});
+        let observed = observe(root, root, &ready, &starts, &prior, now).unwrap();
+        assert_eq!(observed.len(), 1);
+        assert_eq!(observed[hosts[0]]["since"], 1000);
+        assert_eq!(observed[hosts[0]]["loaded_host"], hosts[1]);
+        starts.insert(hosts[0].into(), 1500);
+        let observed = observe(root, root, &ready, &starts, &prior, now).unwrap();
+        assert_eq!(observed[hosts[0]]["since"], 1500);
+        write_ready(hosts[1], 0, &[]);
+        assert!(observe(root, root, &ready, &starts, &prior, now)
+            .unwrap()
+            .is_empty());
+    }
+}

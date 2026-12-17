@@ -61,6 +61,56 @@ fn provenance_and_landing_age_use_exact_heads() {
     assert!(hand_cut(&pulls[..1], &built).is_empty());
 }
 
+/// Unknown ancestry does not erase the ready heads whose ancestry can be established.
+#[test]
+fn ready_alpha_uses_forge_ancestry_and_keeps_other_ready_heads() {
+    use crate::ci_watch::github::Github;
+    use crate::land::waiting::{Status, Waiting};
+    use pg_worker_core::git_test_support::command;
+
+    struct Compare(String);
+    impl Github for Compare {
+        fn pages(&mut self, _: &str, _: Option<&str>) -> Result<Vec<Value>, String> {
+            unreachable!("only compare is used")
+        }
+        fn page(&mut self, _: &str, _: Option<&str>) -> Result<Vec<Value>, String> {
+            unreachable!("only compare is used")
+        }
+        fn log(&mut self, _: u64) -> Result<String, String> {
+            unreachable!("only compare is used")
+        }
+        fn rerun(&mut self, _: u64) -> Result<(), String> {
+            unreachable!("only compare is used")
+        }
+        fn value(&mut self, endpoint: &str) -> Result<Value, String> {
+            if endpoint.starts_with(&format!("compare/{}...", self.0)) {
+                Ok(json!({"status":"ahead"}))
+            } else {
+                Err("head is unknown to the forge".into())
+            }
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let out = command(dir.path()).args(args).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "--allow-empty", "-qm", "alpha"]);
+    let alpha = git(&["rev-parse", "HEAD"]);
+    let forge_head = "a".repeat(40);
+    let rows = vec![
+        Waiting::new("b".repeat(40), 0, 1, Status::Ready(3)),
+        Waiting::new(alpha.clone(), 0, 1, Status::Ready(2)),
+        Waiting::new(forge_head.clone(), 0, 1, Status::Ready(1)),
+    ];
+    let found =
+        sources::ready_in_alpha(dir.path(), &mut Compare(forge_head), &alpha, rows).unwrap();
+    assert_eq!(found, [1, 2]);
+}
+
 /// A broken run record neither drops valid writer signals nor marks the sample complete.
 #[test]
 fn corrupt_native_record_keeps_other_writer_observations() {
@@ -78,10 +128,13 @@ fn corrupt_native_record_keeps_other_writer_observations() {
         check: &config::Check::test(REVIEW_HOLD, 60),
         config: &config::Config::parse(config::BUILTIN).unwrap(),
         probe: &FakeProbe::default(),
-        env: &BTreeMap::from([(
-            "PLANGRAPH_STATE_DIR".into(),
-            home.path().to_string_lossy().into_owned(),
-        )]),
+        env: &BTreeMap::from([
+            ("PLANGRAPH_SPAWN_STATE".into(), String::new()),
+            (
+                "PLANGRAPH_STATE_DIR".into(),
+                home.path().to_string_lossy().into_owned(),
+            ),
+        ]),
         home: home.path(),
         host: "fixture",
         roles: &Default::default(),

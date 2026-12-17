@@ -69,6 +69,34 @@ pub(super) struct NativeBatches {
 }
 
 impl NativeBatches {
+    /// Prefer bound native parts, falling back to legacy parts only when no native head binds.
+    pub(super) fn admitted<T>(
+        &self,
+        ready: Vec<T>,
+        native_only: bool,
+        part: impl Fn(&mut T) -> &mut PartIn,
+    ) -> (bool, Vec<T>) {
+        let mut native = Vec::new();
+        let mut legacy = Vec::new();
+        let mut had_native = false;
+        for mut row in ready {
+            let candidate = part(&mut row);
+            if self.is_native(std::iter::once(&*candidate)) {
+                had_native = true;
+                if self.bind_part(candidate) {
+                    native.push(row);
+                }
+            } else {
+                legacy.push(row);
+            }
+        }
+        if native_only || !native.is_empty() || had_native && legacy.is_empty() {
+            (true, native)
+        } else {
+            (false, legacy)
+        }
+    }
+
     /// Recognize native selections before checking receipts, including heads still awaiting approval.
     pub(super) fn is_native<'a>(&self, mut parts: impl Iterator<Item = &'a PartIn>) -> bool {
         parts.any(|part| {

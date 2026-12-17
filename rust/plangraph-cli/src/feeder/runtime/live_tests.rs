@@ -259,8 +259,9 @@ mod proc_fixture {
         assert_eq!(admitted["capacity"]["build_queue_depth"], 0);
 
         let waiting: Run = serde_json::from_value(json!({
-            "host":"fixture", "status":"waiting", "writer_place_released":true,
-            "capacity_wait":{"phase":"fast-checks","reason":"fast_checks_busy: fixture slot"},
+            "host":"fixture", "status":"running", "writer_place_released":true,
+            "capacity_wait":{"phase":"fast-checks","reason":"fast_checks_busy: fixture slot",
+                "since":TICK - 1,"attempt":1},
         }))
         .unwrap();
         runs.push(waiting);

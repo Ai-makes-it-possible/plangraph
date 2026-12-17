@@ -523,13 +523,15 @@ Keep each source's manifest in `out`, named
 after the branch suffix. The validator rechecks each source head, the counted
 part reviews and the complete replacement before publication.
 
-Shadow mode prints the closing plan. Apply mode publishes one replacement PR,
+Shadow mode prints the closing plan, including saved recovery plans. Apply mode publishes one replacement PR,
 and closes the source PRs with a pointer to the verified replacement head. The
 replacement's opening event starts full CI through the train branch rule.
 The Git common directory holds the tick lock and the pending
 publication journal. A retry recovers the published branch or PR at its exact
 head. If a source or main moves while publication is pending, the journal keeps
 the selection for the landing owner to diagnose.
+Parallel admission and the tick prefer native heads with valid writer receipts.
+Legacy parts remain eligible when no native receipt binds.
 
 Host sync enables `pg-land-train-tick.timer` on the keeper host. The tick pulls in `network-online.target`.
 Set `PG_LAND_TICK_REPO` and `PG_LAND_TICK_CONFIG` in

@@ -1,5 +1,4 @@
 //! Command entry points used by the Python-to-Rust bridges.
-use super::standalone_agy;
 use pg_worker_core::pytest_postgres;
 
 /// Execute a named bridge with its expected arguments and output format.
@@ -28,11 +27,8 @@ pub(super) fn dispatch(args: &[String]) -> Option<i32> {
                 status,
                 std::path::Path::new(cancelled),
             );
-            return Some(i32::from(!owner));
+            Ok(owner.to_string())
         }
-        ("standalone-agy-command", args) => standalone_agy::run(args)
-            .map(|argv| serde_json::json!(argv).to_string())
-            .map_err(|error| format!("{command}: {error}")),
         ("windows-ci-commands", []) => pg_worker_core::windows_ci_commands::run(),
         ("windows-watchdog-render", [root, python, destination]) => {
             return Some(match windows_watchdog_render(root, python, destination) {
@@ -87,14 +83,14 @@ fn render_watchdog(template: &str, root: &str, python: &str, plangraph: &str) ->
 
 /// Return the transferred checkout ref, or the pinned commit if no ref was transferred.
 fn overflow_placed_base(head: &str) -> i32 {
-    let placement: serde_json::Value = match serde_json::from_reader(std::io::stdin().lock()) {
+    let placement: Option<String> = match serde_json::from_reader(std::io::stdin().lock()) {
         Ok(placement) => placement,
         Err(error) => {
             eprintln!("overflow-placed-base: {error}");
             return 2;
         }
     };
-    let base = placement["ref"].as_str().filter(|name| !name.is_empty());
+    let base = placement.as_deref().filter(|name| !name.is_empty());
     println!("{}", base.unwrap_or(head));
     0
 }
