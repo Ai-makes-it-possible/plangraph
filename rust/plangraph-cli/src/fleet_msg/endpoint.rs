@@ -1,11 +1,11 @@
 //! Bind fleet inventory identities before sending a bearer token to a keeper.
 use super::{Failure, Request};
-use pg_worker_core::host_command;
+use pg_worker_core::{completion_receipt::is_reserved_address, host_command};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
@@ -41,11 +41,12 @@ fn default_port() -> u16 {
 
 pub(super) struct Environment {
     pub(super) host: String,
+    inventory_path: PathBuf,
     inventory: Inventory,
     status: Value,
 }
 
-fn env(name: &str) -> Option<String> {
+pub(super) fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
@@ -92,16 +93,71 @@ impl Environment {
         };
         Ok(Self {
             host,
+            inventory_path: inventory_path.into(),
             inventory,
             status,
         })
     }
 
     pub(super) fn connect(&self, identity: &str) -> Result<Keeper, Failure> {
+        self.connect_host(identity, self.inventory.host_for(identity), false)
+    }
+
+    pub(super) fn connect_broker(&self, host: &str) -> Result<Keeper, Failure> {
+        if self
+            .inventory
+            .agents
+            .iter()
+            .flat_map(BTreeMap::keys)
+            .chain(self.inventory.hosts.iter().map(|entry| &entry.host))
+            .any(|name| is_reserved_address(name))
+        {
+            return Err(Failure::Refused(
+                "legacy inventory contains a reserved completion broker address".into(),
+            ));
+        }
+        self.connect_host(host, host, true)
+    }
+
+    pub(super) fn signing_key(&self) -> Result<(&str, Vec<u8>), Failure> {
+        let host = self
+            .inventory
+            .hosts
+            .iter()
+            .find(|entry| entry.host == self.host)
+            .expect("validated local inventory host");
+        let unreadable = || Failure::Refused("host signing key file is unreadable".into());
+        let path = Path::new(&host.key_file);
+        let path = if path.is_absolute() {
+            path.to_owned()
+        } else {
+            let inventory = self
+                .inventory_path
+                .canonicalize()
+                .map_err(|_| unreadable())?;
+            inventory
+                .parent()
+                .expect("inventory file parent")
+                .join(path)
+        };
+        let secret = std::fs::read(path).map_err(|_| unreadable())?;
+        if secret.len() < 32 {
+            return Err(Failure::Refused(
+                "host key file must hold at least 32 bytes".into(),
+            ));
+        }
+        Ok((&host.key_id, secret))
+    }
+
+    fn connect_host(
+        &self,
+        identity: &str,
+        host: &str,
+        require_token: bool,
+    ) -> Result<Keeper, Failure> {
         let unavailable =
             || Failure::Refused(format!("unknown agent or unavailable host: '{identity}'"));
         let endpoints = endpoints(&self.inventory, &self.status);
-        let host = self.inventory.host_for(identity);
         let url = endpoints.get(host).ok_or_else(unavailable)?;
         let expected = self
             .inventory
@@ -129,6 +185,11 @@ impl Environment {
                     .map_err(|_| Failure::Refused("token file is unreadable".into()))
             })
             .transpose()?;
+        if require_token && token.as_deref().is_none_or(|token| token.trim().is_empty()) {
+            return Err(Failure::Refused(
+                "broker transport requires PG_TOKEN_FILE".into(),
+            ));
+        }
         Ok(Keeper {
             url: url.clone(),
             authorization: token.map(|token| format!("Bearer {}", token.trim())),
@@ -262,18 +323,8 @@ pub(super) struct Keeper {
 
 impl Keeper {
     pub(super) fn request(&self, request: Request) -> Result<Value, Failure> {
-        let transport = |_| Failure::Transport("unreachable (keeper transport)".into());
-        let mut response = match request {
-            Request::Ack(seq) => {
-                let mut request = self
-                    .agent
-                    .post(format!("{}/v1/ack_message", self.url))
-                    .header("Accept", "application/json");
-                if let Some(token) = &self.authorization {
-                    request = request.header("Authorization", token.as_str());
-                }
-                request.send_json(json!({"seq": seq})).map_err(transport)?
-            }
+        let response = match request {
+            Request::Ack(seq) => self.post("ack_message", json!({"seq": seq})),
             Request::Messages(query) => {
                 let mut request = self
                     .agent
@@ -285,9 +336,21 @@ impl Keeper {
                 for (key, value) in query {
                     request = request.query(key, value);
                 }
-                request.call().map_err(transport)?
+                request.call()
             }
         };
+        Self::decode(response)
+    }
+
+    pub(super) fn post_message(&self, payload: Value) -> Result<Value, Failure> {
+        Self::decode(self.post("post_message", payload))
+    }
+
+    fn decode(
+        response: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+    ) -> Result<Value, Failure> {
+        let mut response =
+            response.map_err(|_| Failure::Transport("unreachable (keeper transport)".into()))?;
         let status = response.status().as_u16();
         let raw = response
             .body_mut()
@@ -327,6 +390,21 @@ impl Keeper {
         } else {
             format!("{code}: {detail}")
         }))
+    }
+
+    fn post(
+        &self,
+        verb: &str,
+        payload: Value,
+    ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+        let mut request = self
+            .agent
+            .post(format!("{}/v1/{verb}", self.url))
+            .header("Accept", "application/json");
+        if let Some(token) = &self.authorization {
+            request = request.header("Authorization", token.as_str());
+        }
+        request.send_json(payload)
     }
 }
 

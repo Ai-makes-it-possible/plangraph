@@ -278,3 +278,6 @@ rust/pg-spawnd/src/run_owner_client.rs -> docs/spawner-ps.md
 rust/pg-spawnd/src/run_query_cli.rs -> docs/SPAWNER.md
 rust/pg-spawnd/tests/fleet_ps.rs -> docs/spawner-ps.md
 rust/pg-spawnd/tests/runstate_generation.rs -> docs/SPAWNER.md
+rust/plangraph-cli/src/fleet_msg/** -> docs/SPAWNER.md
+rust/plangraph-cli/tests/completion_generation_ack.rs -> docs/SPAWNER.md
+rust/worker-core/src/completion_receipt.rs -> docs/SPAWNER.md

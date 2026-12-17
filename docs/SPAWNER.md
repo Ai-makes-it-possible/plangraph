@@ -418,6 +418,13 @@ Runtime path: `src/plangraph/planner/routing.py` is the only module allowed to
 import `plangraph.spawner` at runtime; the boundary is enforced by
 `tests/test_spawner_import_guard.py`. Selection runs without a feature flag.
 
+### Signed completion transport
+
+`plangraph fleet-msg broker-post MSG_ID` signs canonical text from stdin. The supervisor takes `FLEET_MSG_BROKER_ADDRESS` and `FLEET_MSG_BROKER_HOST` from the same registration, uses the local fleet signing identity, and supplies `FLEET_MSG_POST_PRINCIPAL` and its `PG_TOKEN_FILE`. Broker addresses are reserved outside inventory aliases.
+Retries keep the text and ID, refresh the envelope nonce, and verify the returned Keeper row and original poster.
+
+`plangraph fleet-msg broker-read SINCE` returns raw sequence pages, including confirmed rows. Settlement requires a canonical Ed25519 proof from the admitted incarnation that binds the generation or waiter version, source sequence, message ID and both digests. The proof contributes to the reply's transport ID. The [completion transport spec](specs/RUN-COMPLETION-GENERATION-ACK.md) defines the remaining installation and activation work.
+
 ### Card-driven routing core
 
 Card-driven routing and the required benchmark release gate (D-2576): `docs/operations/spawner-card-routing.md`.

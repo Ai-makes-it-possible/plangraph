@@ -14,6 +14,7 @@ serde_json = "1"
 saphyr = "0.3.4"
 toml = "0.8"
 regex = "1"
+ring = "0.17"
 rusqlite = { version = "0.37", features = ["bundled"] }
 sha2 = "0.10"
 ureq = { version = "3", default-features = false, features = ["rustls", "json"] }

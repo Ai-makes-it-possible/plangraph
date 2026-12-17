@@ -1,4 +1,5 @@
-//! The acknowledgement, delivery status and unanswered commands of fleet-msg.
+//! Fleet message transport and delivery status.
+mod broker;
 mod endpoint;
 #[cfg(test)]
 mod tests;
@@ -8,7 +9,7 @@ use serde_json::{json, Map, Value};
 const ACK: &str = "usage: fleet-msg ack <seq>...";
 const STATUS: &str = "usage: fleet-msg status <msg_id|seq> (--to AGENT | --local)";
 const UNANSWERED: &str = "usage: fleet-msg unanswered [--older-than SECONDS]";
-const HELP: &str = "usage: plangraph fleet-msg {ack,status,unanswered} ...";
+const HELP: &str = "usage: plangraph fleet-msg {ack,status,unanswered,broker-post,broker-read} ...";
 
 #[derive(Debug, PartialEq)]
 enum Failure {
@@ -28,6 +29,8 @@ enum Command {
         scope: Scope,
     },
     Unanswered(i64),
+    BrokerPost(String),
+    BrokerRead(i64),
 }
 
 enum Request {
@@ -56,6 +59,11 @@ fn run_command(args: &[String]) -> Result<Option<Value>, Failure> {
         return Ok(None);
     };
     let environment = endpoint::Environment::load()?;
+    match command {
+        Command::BrokerPost(id) => return broker::post(&environment, &id).map(Some),
+        Command::BrokerRead(since) => return broker::read(&environment, since).map(Some),
+        _ => {}
+    }
     let keeper = environment.connect(command.identity(&environment.host))?;
     command.execute(|request| keeper.request(request)).map(Some)
 }
@@ -68,6 +76,8 @@ fn parse(args: &[String]) -> Result<Option<Command>, Failure> {
         "ack" => ACK,
         "status" => STATUS,
         "unanswered" => UNANSWERED,
+        "broker-post" => broker::POST,
+        "broker-read" => broker::READ,
         "-h" | "--help" => HELP,
         _ => return Err(Failure::Refused(HELP.into())),
     };
@@ -102,6 +112,22 @@ fn parse(args: &[String]) -> Result<Option<Command>, Failure> {
             };
             Command::Unanswered(value.parse().map_err(|_| invalid())?)
         }
+        "broker-post" => match tail {
+            [id] if pg_worker_core::completion_receipt::is_message_id(id) => {
+                Command::BrokerPost(id.clone())
+            }
+            _ => return Err(invalid()),
+        },
+        "broker-read" => match tail {
+            [cursor] => Command::BrokerRead(
+                cursor
+                    .parse()
+                    .ok()
+                    .filter(|seq| *seq >= 0)
+                    .ok_or_else(invalid)?,
+            ),
+            _ => return Err(invalid()),
+        },
         _ => unreachable!(),
     };
     Ok(Some(command))
@@ -139,11 +165,7 @@ fn parse_status(args: &[String]) -> Result<Command, Failure> {
     }
     let scope = scope.ok_or_else(invalid)?;
     let reference = reference.ok_or_else(invalid)?;
-    let key = if reference.len() == 32
-        && reference
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
+    let key = if pg_worker_core::completion_receipt::is_message_id(reference) {
         "msg_id"
     } else if (1..=18).contains(&reference.len()) && reference.bytes().all(|b| b.is_ascii_digit()) {
         "seq"
@@ -190,6 +212,9 @@ impl Command {
                 Ok(json!({"row": row}))
             }
             Self::Unanswered(age) => unanswered(age, request),
+            Self::BrokerPost(_) | Self::BrokerRead(_) => {
+                unreachable!("broker transport dispatched separately")
+            }
         }
     }
 }
@@ -199,6 +224,14 @@ fn rows(response: &Value) -> Result<&[Value], Failure> {
         .as_array()
         .map(Vec::as_slice)
         .ok_or_else(|| Failure::Transport("keeper returned no message rows".into()))
+}
+
+fn advance_cursor(since: &mut i64, row: &Value) -> Result<(), Failure> {
+    *since = row["seq"]
+        .as_i64()
+        .filter(|seq| *seq > *since)
+        .ok_or_else(|| Failure::Transport("keeper message cursor did not advance".into()))?;
+    Ok(())
 }
 
 fn unanswered(
@@ -217,12 +250,7 @@ fn unanswered(
             return Ok(json!({"unanswered": by_addressee}));
         }
         for row in page {
-            since = row["seq"]
-                .as_i64()
-                .filter(|seq| *seq > since)
-                .ok_or_else(|| {
-                    Failure::Transport("keeper message cursor did not advance".into())
-                })?;
+            advance_cursor(&mut since, row)?;
             let to = row["to"]
                 .as_str()
                 .ok_or_else(|| Failure::Transport("keeper message has no addressee".into()))?;

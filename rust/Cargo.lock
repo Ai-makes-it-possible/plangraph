@@ -2578,12 +2578,14 @@ name = "pg-worker-core"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "faster-hex",
  "globset",
  "libc",
  "pg-reap",
  "pg-worker-core",
  "rand 0.9.5",
  "regex",
+ "ring",
  "serde",
  "serde_json",
  "serial_test",
@@ -2638,6 +2640,7 @@ dependencies = [
  "protobuf",
  "quick-xml",
  "regex",
+ "ring",
  "rusqlite",
  "saphyr",
  "scip",

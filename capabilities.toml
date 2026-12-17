@@ -24,3 +24,9 @@ documentation = "docs/spawner-ps.md#owner-projection"
 
 ["pg-spawnd replay-b16"]
 documentation = "docs/spawner-ps.md#b16-bundle-replay"
+
+["plangraph fleet-msg broker-post"]
+documentation = "docs/SPAWNER.md#signed-completion-transport"
+
+["plangraph fleet-msg broker-read"]
+documentation = "docs/SPAWNER.md#signed-completion-transport"

@@ -15,6 +15,7 @@ pub mod budget;
 pub mod check;
 pub mod check_role;
 pub mod codex_start_window;
+pub mod completion_receipt;
 pub mod config;
 pub mod confine;
 pub mod cpu;
