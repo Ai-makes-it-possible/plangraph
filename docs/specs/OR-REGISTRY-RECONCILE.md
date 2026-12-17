@@ -2,8 +2,8 @@
 
 plan_source: PLAN-pipeline-2026-12-17.v1.1.md, G6a and section 7
 base commit: 1eaad4bb1ff9ed9d524e24729c76f12787fb6336
-card SHA-256: 1a698c69e75acc40bc64d47739a40c3d4cab442d92ae1f37d614e1a57b32b886
-tree SHA-256: 1b6a09e648d540e94953124d42dc2f7dcd8025853f8040fb309b16b2baddcb3f
+card SHA-256: ec66668740f0d7e966baacfc7c924913cc0880eefd23aa19003b284cca64ed11
+tree SHA-256: 20444d8fc23915b444729b6300933500b48d875a3055fa5118265c183293cfde
 evidence_after_deploy: Per-host route, child and management endpoint matches, upstream and approved export revisions, both central drift checks, rollback and resume receipts and scoped restart replay.
 
 ## Objective
@@ -158,7 +158,7 @@ order.
    expiry cases and their shared `with_untils` helper (lines 500-530,693-710,1708-1751).
    Keep the independent `test_leg_is_unavailable_ignores_the_until_field` test.
    The Rust tests drive the same renderers through their existing CLI. This port adds two
-   deletion-only Python paths and one Rust test path. The slice budgets **12 files and 933
+   deletion-only Python paths and one Rust test path. The slice budgets **13 files and 1,063
    added plus deleted lines**. If the measured diff reaches 100,000 bytes or exceeds 25 files,
    first land a reviewed Rust migration of the five expiry cases using the surviving Zen gate
    with those Python deletions. The cutover then lands the registry and its new absence assertion
@@ -278,7 +278,8 @@ points.
   for each host before G6b.
 - Slice 1 `central_drift_refuses_missing_management_file` runs the README preflight for both
   drift modes. Assert stderr names the absent file, the command exits 2 and the fixture receives
-  no request. `central_drift_reads_with_management_file` runs that same playbook block through
+  no request. Apply the same check to comment-only values and quoted blank values with trailing
+  comments. `central_drift_reads_with_management_file` runs that same playbook block through
   both real `apply.sh` drift commands with the deployed OmniRoute CLI release on PATH. Use a
   private fixture directory and a generated bearer value confined to its mode-0600 `.env` and
   fixture server. Clear inherited auth and isolate CLI contexts. Serve loopback health and an

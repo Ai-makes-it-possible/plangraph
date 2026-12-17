@@ -89,9 +89,9 @@ checked. Run from the repository root with the site settings loaded.
        ! awk '/^[[:space:]]*OMNIROUTE_API_KEY[[:space:]]*=/ {
            entries++
            sub(/^[^=]*=[[:space:]]*/, "")
-           sub(/[[:space:]]+#.*$/, "")
-           sub(/[[:space:]]+$/, "")
-           if (length && $0 !~ /^("[[:space:]]*"|\047[[:space:]]*\047)$/) populated++
+           if ($0 == "" || $0 ~ /^#/) next
+           if ($0 ~ /^("[[:space:]]*"|\047[[:space:]]*\047)[[:space:]]*(#.*)?$/) next
+           populated++
        } END { exit !(entries == 1 && populated == 1) }' "$identity"; then
         printf 'OP-GATEWAY-MANAGE-CREDENTIAL-PER-HOST: require a readable mode-0600 management credential file at %s\n' "$identity" >&2
         exit 2

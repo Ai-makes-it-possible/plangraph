@@ -35,6 +35,7 @@
         "docs/opencode-gateway.md",
         "docs/routing.md",
         "rust/plangraph-cli/tests/central_gateway_cutover.rs",
+        "rust/plangraph-cli/tests/central_gateway_cutover/rollout_policy.rs",
         "tests/omniroute/test_registry.py",
         "tests/omniroute/test_registry_render.py",
         "rust/plangraph-cli/tests/omniroute_registry_cutover.rs",

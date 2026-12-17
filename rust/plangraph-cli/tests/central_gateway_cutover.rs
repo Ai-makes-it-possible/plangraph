@@ -1,4 +1,6 @@
 #![cfg(unix)]
+#[path = "central_gateway_cutover/rollout_policy.rs"]
+mod rollout_policy;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
@@ -253,6 +255,7 @@ fn central_route_every_host() {
 fn configured_routes_skip_dead_legs() {
     let central = Edge::route(200);
     let host = Host::new(&central, true);
+    rollout_policy::check_prior(&host);
     let (review, _) = host.route("review", None);
     for id in [META, CONSOLE_META] {
         assert_eq!(skip(&review, id), "opencode_tools_denied", "{id}");
@@ -273,21 +276,11 @@ fn configured_routes_skip_dead_legs() {
 #[test]
 fn central_rollout_restart_resumes_by_host() {
     let (prior, central, failed) = (Edge::route(200), Edge::route(200), Edge::route(503));
-    let (first, second) = (Host::new(&prior, false), Host::new(&prior, false));
+    let (first, second) = (Host::new(&prior, true), Host::new(&prior, true));
+    rollout_policy::check_prior(&first);
     first.check_child(&prior);
     first.point(&central, &central);
-    let read_back = |host: &Host, edge: &Edge| {
-        let (route, unreachable) = host.route("review", None);
-        assert!(!unreachable && eligible(&route, GO));
-        for id in [CONSOLE_META, META] {
-            assert_eq!(skip(&route, id), "opencode_tools_denied", "{id}");
-            let refusal = host.launch(id);
-            assert_eq!(refusal.status.code(), Some(2), "{id}");
-            assert!(refusal.stdout.is_empty(), "{id}");
-        }
-        host.check_child(edge);
-    };
-    read_back(&first, &central);
+    rollout_policy::check_candidate(&first, &central);
     let settings = |host: &Host| {
         [&host.endpoint, &host.child, &host.policy].map(|path| fs::read(path).unwrap())
     };
@@ -297,11 +290,11 @@ fn central_rollout_restart_resumes_by_host() {
     fs::write(&second.endpoint, &rollback[0]).unwrap();
     fs::write(&second.child, &rollback[1]).unwrap();
     assert_eq!(settings(&second), rollback);
-    read_back(&second, &prior);
+    rollout_policy::check_candidate(&second, &prior);
     assert_eq!(settings(&first), receipt);
-    read_back(&first, &central);
+    rollout_policy::check_candidate(&first, &central);
     second.point(&central, &central);
-    read_back(&second, &central);
+    rollout_policy::check_candidate(&second, &central);
     assert_eq!(settings(&first), receipt);
 }
 
@@ -345,6 +338,9 @@ fn central_drift_refuses_missing_management_file() {
     fs::create_dir(file.parent().unwrap()).unwrap();
     let edge = Edge::start(COMBO_LIST, "fixture-unused", 200, json!({}));
     for (entry, mode) in [(None, 0), (Some(""), 0o600), (Some("OMNIROUTE_API_KEY=''"), 0o600),
+        (Some("OMNIROUTE_API_KEY= # comment\n"), 0o600),
+        (Some("OMNIROUTE_API_KEY=\t  # comment\n"), 0o600),
+        (Some("OMNIROUTE_API_KEY=\" \t \" # comment\n"), 0o600),
         (Some("OMNIROUTE_API_KEY=fixture-unused"), 0o644)] {
         if let Some(entry) = entry {
             fs::write(&file, entry).unwrap();
