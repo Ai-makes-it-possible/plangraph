@@ -11,9 +11,19 @@ pub(crate) fn run(out: &mut dyn Write) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let args: serde_json::Map<String, Value> =
         serde_json::from_slice(&input).map_err(|e| e.to_string())?;
-    let response = dispatch(args)?;
+    let response = review_parts(args)?;
     serde_json::to_writer(&mut *out, &response).map_err(|e| e.to_string())?;
     writeln!(out).map_err(|e| e.to_string())
+}
+
+/// Preview objects locally or send a live request to the supervisor.
+fn review_parts(args: serde_json::Map<String, Value>) -> Result<Value, String> {
+    if args.get("dry_run") == Some(&json!(true)) {
+        crate::review_part_scope::preview(&args)
+            .map_err(|error| error.into_error_data().message.into_owned())
+    } else {
+        dispatch(args)
+    }
 }
 
 #[cfg(unix)]
@@ -79,4 +89,43 @@ fn dispatch(args: serde_json::Map<String, Value>) -> Result<Value, String> {
 #[cfg(not(unix))]
 fn dispatch(_args: serde_json::Map<String, Value>) -> Result<Value, String> {
     Err("split review dispatch requires a Unix review supervisor".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Dry-run planning uses the requested commits even when the checkout is at the base.
+    #[test]
+    fn review_parts_previews_a_head_outside_the_checkout() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        let git = |args: &[&str]| {
+            let output = pg_worker_core::git_test_support::command(root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "--allow-empty", "-qm", "base"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        std::fs::write(root.join("evidence.txt"), "edit\n".repeat(401)).unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "review"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        git(&["checkout", "--detach", &base]);
+
+        let args = json!({"dry_run":true,"prompt":"Check the boundary.",
+            "card":{"diff_ref":{"repo":root,"base":base,"head":head}}});
+        let preview = review_parts(args.as_object().unwrap().clone()).unwrap();
+        assert_eq!(preview["status"], "dry_run");
+        assert_eq!(preview["manifest"]["head"], head);
+        assert_eq!(preview["seats"], json!([]));
+        let parts = preview["manifest"]["parts"].as_array().unwrap();
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[0]["changed_lines"], 400);
+        assert_eq!(parts[2]["name"], "integration");
+    }
 }

@@ -1,0 +1,3 @@
+Split reviews read pinned Git patches in one pass and preview the manifest without preparing reviewer seats. Large integration scopes assign changed contracts to tool-capable seats for reader discovery. Launches reserve free slots and carry only their assigned scope, so a full leg or a large manifest cannot prevent recording the seats already started.
+
+Configured build mounts use the Rust-admitted Cargo target during review launch preparation. Unix adapter deadlines release the pipes of escaped descendants. Split joins share prior manifest evidence across reused seats and release patch planning data before publishing the result.

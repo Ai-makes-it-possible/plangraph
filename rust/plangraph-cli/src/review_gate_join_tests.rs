@@ -2,6 +2,11 @@ use super::*;
 
 /// Publish the same compact receipt and text footer as a passing split review.
 fn publish_split(repo: &Path, base: &str, head: &str) -> PathBuf {
+    publish_split_parts(repo, base, head, 1)
+}
+
+/// Create two independently witnessed votes for every part and publish their exact-head join.
+fn publish_split_parts(repo: &Path, base: &str, head: &str, patch_parts: usize) -> PathBuf {
     use crate::{review::parse_args, review_git::ResolvedRange};
     use pg_worker_core::review_split::{ReviewManifest, ReviewPart};
 
@@ -10,8 +15,8 @@ fn publish_split(repo: &Path, base: &str, head: &str) -> PathBuf {
         base: base.into(),
         head: head.into(),
         criteria_digest: String::new(),
-        parts: [None, Some("integration".into())]
-            .into_iter()
+        parts: std::iter::repeat_n(None, patch_parts)
+            .chain(std::iter::once(Some("integration".into())))
             .enumerate()
             .map(|(index, name)| ReviewPart {
                 name,
@@ -67,6 +72,27 @@ fn publish_split(repo: &Path, base: &str, head: &str) -> PathBuf {
         Ok(0)
     );
     path
+}
+
+/// A large manifest uses the same joined approval as a small split.
+#[test]
+fn gate_accepts_a_large_published_split_join() {
+    let (root, base, head) = repo();
+    publish_split_parts(root.path(), &base, &head, 1_001);
+    assert_eq!(
+        crate::review::run(&[
+            "--gate".into(),
+            "--repo".into(),
+            root.path().to_string_lossy().into_owned(),
+            "--base".into(),
+            base,
+            "--head".into(),
+            head,
+            "--families".into(),
+            "2".into(),
+        ]),
+        0
+    );
 }
 
 /// Count the actual serving families from the persisted split approval.

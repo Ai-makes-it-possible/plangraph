@@ -161,7 +161,9 @@ pub use part_acceptance::{
 
 #[path = "review_part_client.rs"]
 mod part_client;
-pub use part_client::{configured_review_parts, dispatch_review_parts, needs_review_parts};
+pub use part_client::{
+    configured_review_parts, dispatch_review_parts, needs_review_parts, preview_limits,
+};
 
 #[path = "review_part_integration.rs"]
 mod integration;

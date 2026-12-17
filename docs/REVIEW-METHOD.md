@@ -149,7 +149,10 @@ approval exists for it or for an ancestor. The recorded review base must lie on
 reviewed head. The review must cover a range with a reviewed head beyond that
 merge base. The approval must name its writer families and have at least two
 passing reviewer families outside that set (`--families`).
-For split reviews, the gate counts the serving families in
+For a split range, `plangraph review --dry-run` reads the pinned commits and
+reports the manifest using configured scope limits before any seat preparation.
+Live split approvals retain independent acceptance for every patch and
+integration scope, including on large ranges. The gate counts the serving families in
 `approval-<head>.joined.json` after validating the join against the text
 approval's head, base and writer families.
 

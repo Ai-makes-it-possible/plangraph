@@ -318,9 +318,26 @@ Split review requests use the running spawner's seat admission. Reviewers read
 their assigned patch from an ignored file in the review checkout. The spawner
 saves attempt identities before launch and keeps a usable verdict for each part.
 The `pg-spawnd review-parts` transport reads a pinned request from standard input.
-Each part uses the manifest's commit SHAs. An integration scope without file
-paths takes its evidence from the integration brief. Dry runs return the planned
-seats and scopes without starting a reviewer. Parameter refusals end the part
+It reads patch entries in one Git diff and keeps each rename with both paths.
+Dry runs plan the manifest locally from the requested commits and configured
+limits, without requiring a checkout of the reviewed head or preparing seats.
+Live dispatch uses the selected legs' limits. Each seat receives its assigned
+scope and the manifest digest. Joined receipts store each seat once and share
+one prior manifest across reused witnesses. The validator also reads older
+receipts with a prior manifest embedded in each witness. Dispatch releases
+the patch plan before validating and writing the joined receipt.
+On a host with build mounts, the launch adapter takes an admitted Cargo
+placement from Rust. Launch preparation revalidates the pin before assigning
+the review's Cargo target. The request refuses an unavailable mount before
+starting the adapter. On Unix, adapter pipes close at the capture deadline
+even when a descendant still holds its pipe ends.
+
+The executor reserves free slots before preparing a launch. It reconciles and
+counts one local run record at a time. Pinned family slots
+without a configured leg limit run one split seat at a time. When slots are occupied, the
+executor can retry admission until its dispatch deadline, keeping already
+started seats and leaving undispatched scopes eligible for resumption.
+Parameter refusals end the part
 and preserve the reason in its attempt receipt. Custom launch adapters use the
 same evidence deferral as the default adapter. Writer trailers for reviewer
 family exclusions come from the same pinned commit objects as the patch. Both
@@ -354,10 +371,13 @@ The receipt and review history record the final join verdict and completion stat
 The beta review gate reuses the split join validator to verify receipt
 coverage and writer exclusions before counting serving families.
 
-Integration scopes list changed contracts with cross-scope and unchanged
-readers, with at most 150 edges per scope. The reviewer verifies references
-found through text search when the pinned index is incomplete. A witnessed
-integration run becomes the legacy receipt anchor after the complete join.
+Small integration plans list up to 150 cross-scope and unchanged reader edges
+per scope. The reviewer verifies references found through text search when the
+pinned index is incomplete. Large unscoped integration plans assign groups of changed
+contracts to seats that find their readers in the pinned checkout. These plans
+do not reuse prior verdicts because the dependency blobs were not identified
+during planning. A witnessed integration run becomes the legacy receipt anchor
+after the complete join.
 Launch and probe use the shared harness resolver to discover `~/.local/bin` and local NVM Node installations in descending version order. With a bare system PATH, user install directories precede system directories. With a customized systemd service PATH, the resolver keeps the inherited order and appends missing user install directories. A missing harness reports `host-not-ready` without booking a leg event. If every selected harness is missing, the probe CLI exits 3. Probe timeouts must be finite and strictly positive; TTL remains nonnegative (zero disables ordinary automatic probes, not snapshot-error recovery). Invalid settings refuse before probe state writes, and CLI parameter refusals are JSON `ParameterRefused` with exit 2. Timeout errors name `--timeout` for an explicit CLI argument, `timeout_s` for a direct probe argument, or `PLANGRAPH_LEG_PROBE_TIMEOUT_S` for the environment. CLI and MCP probe refusal handlers catch only parameter-validation errors, not internal `ValueError`s. Spawn-call exceptions report probe infrastructure failure and never book leg liveness. `src/plangraph/spawner/leg_probe.py:before_launch` retries snapshot read errors once, then probes before admitting/skipping; failed-probe reasons retain the probe's own cause; only an empty or `unknown` reason is recorded as `leg_probe_failed` (`host_not_ready` for a missing host binary), never as `unknown` (run-e99aae2287e541b48886d0f04e46c37e). See [snapshot recovery](spawner-leg-state.md#snapshot-read-errors-slice-1). Snapshot HTTP 401/403 is an `auth_refused` skip (gateway URL and `PLANGRAPH_PRINCIPAL`, no credentials), not retried or probed, and `not_listed` is likewise a skip without a probe for OpenCode legs. Native launch admission reads leg-state health for every harness and refuses a recorded-unhealthy leg with `leg_unavailable` before launch preparation; Codex admission uses the selected harness's availability scope, with OpenCode fallback when the host lacks the Codex client; the default hung-leg sampler and cancel read the persisted `pid_start`; see [leg state](spawner-leg-state.md). A writer probe passes only on the expected commit with `ok.txt` and a job that completed with exit code zero ([writer liveness](spawner-leg-state.md#bounded-writer-liveness)).
 The host-ready sweep runs the target host's OpenCode listing and a tiny review call for each listed active leg. It publishes the hourly sample under `served_legs` in that host's readiness record and prints the count and failure reasons in the served-legs digest. Placement skips hosts with a fresh refusal for the selected leg. Routing on a host also consumes its own sample. OpenCode reports a managed-service port collision as `managed_service_port_conflict`. `python3 -m plangraph.spawner.host_ready --served-legs` runs the measurement on the current host.
 
@@ -411,42 +431,7 @@ flowchart TD
 
 ---
 
-## 2. Risk Assessment & Complexity Telemetry
-
-Plangraph measures task write sets and repository signals to deterministically classify complexity and risk:
-
-```mermaid
-flowchart LR
-    subgraph Signals["Repository & Write Set Signals"]
-        Diff["Git Diff / Paths"]
-        Lines["Modified Line Count"]
-        Mods["Distinct Modules"]
-        Fanout["Import Fanout\n(Scoped AST / Blocklisted Grep)"]
-        Tests["Test Coverage Check"]
-    end
-
-    subgraph Complexity["Complexity Classification (measure.py)"]
-        S0["S0: Trivial / Pure Docs (<= 20 lines, 1 file, 0 fanout)"]
-        S1["S1: Small Module (<= 80 lines, <= 2 files, fanout <= 2)"]
-        S2["S2: Standard Task (<= 250 lines, <= 5 files, fanout <= 5)"]
-        S3["S3: Multi-Module (<= 12 files or fanout <= 12)"]
-        S4["S4: Cross-Cutting Architectural (> 12 files or fanout > 12)\nDecomposition Trigger: should_decompose = True"]
-    end
-
-    subgraph RiskEval["Risk Evaluation (risk.py)"]
-        Low["Low Risk: S0 / Pure Docs\nI_min = 37.5, Reviewers = 0..1"]
-        Normal["Normal Risk: Tested S1..S3\nI_min = 44.0, Reviewers = 1"]
-        High["High Risk: Critical Paths / S4 / Untested S2+\nI_min = 46.0, Reviewers = 2"]
-        Critical["Critical Risk: Auth, Crypto, Policy, Security\nI_min = 50.0, Reviewers = 2"]
-    end
-
-    Signals --> Complexity
-    Complexity --> RiskEval
-```
-
-### Complexity buckets and symbol fanout
-
-See [complexity buckets](operations/spawner-complexity-buckets.md) for the S0 to S4 bucket matrix and the ubiquitous-symbol blocklist of `measure.py`.
+## 2. [Risk Assessment & Complexity Telemetry](operations/spawner-risk-assessment.md)
 
 ---
 
@@ -627,7 +612,7 @@ Continuation evidence remains protected from automatic removal.
 Launch-admission refusals apply the same safe branch cleanup to owned new
 attempts, so a named lane can retry after origin advances during creation.
 
-Spawner startup checkout identity reads decode Git output explicitly as UTF-8 with replacement for invalid bytes, matching the other spawner subprocess reads.
+Spawner startup checkout identity reads decode Git output explicitly as UTF-8 with replacement for invalid bytes, matching the other spawner subprocess reads; the Python compatibility callers of Rust commands decode their output the same way.
 
 Gemini Flash retirement (operator 2026-11-14): all versions and effort variants
 are refused with `gemini_flash_retired` before dispatch, including card targets,

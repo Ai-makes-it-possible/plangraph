@@ -32,6 +32,7 @@ pub(crate) fn dispatch(
         .flat_map(|plan| plan["legs"].as_array().into_iter().flatten().cloned())
         .collect();
     let mut scopes = crate::review_part_scope::joint_plan(args, &legs)?;
+    let mut prior_manifest = Value::Null;
     let cwd = args["card"]["review_checkout"]
         .as_str()
         .map(Path::new)
@@ -58,13 +59,18 @@ pub(crate) fn dispatch(
         )
         .is_ok()
         {
-            if let Some(history) = core::read_review_history(state, previous).map_err(parameter)? {
+            if let Some(mut history) =
+                core::read_review_history(state, previous).map_err(parameter)?
+            {
                 scopes.reused = core::reusable_part_receipts(&scopes.plan.manifest, &history);
+                if !scopes.reused.is_empty() {
+                    prior_manifest = history["manifest"].take();
+                }
             }
         }
     }
-    let scopes = &scopes;
-    let groups = std::thread::scope(|thread| {
+    let mut groups = std::thread::scope(|thread| {
+        let scopes = &scopes;
         let handles: Vec<_> = seat_plans
             .into_iter()
             .map(|route| {
@@ -101,31 +107,44 @@ pub(crate) fn dispatch(
             })
             .collect::<Result<Vec<_>, _>>()
     })?;
-    let manifest = &groups[0]["manifest"];
-    if !manifest.is_object() || groups.iter().any(|group| group["manifest"] != *manifest) {
+    let head = scopes.plan.manifest.head.clone();
+    drop(scopes);
+    let manifest = groups[0]["manifest"].take();
+    if !manifest.is_object()
+        || groups
+            .iter()
+            .skip(1)
+            .any(|group| group["manifest"] != manifest)
+    {
         return Err(parameter("review families returned different manifests"));
     }
-    let seats: Vec<_> = groups
-        .iter()
-        .flat_map(|group| group["seats"].as_array().into_iter().flatten())
-        .cloned()
-        .collect();
-    let reused: Vec<_> = groups
-        .iter()
-        .flat_map(|group| group["reused"].as_array().into_iter().flatten())
-        .cloned()
-        .collect();
+    let mut seats = Vec::new();
+    let mut reused = Vec::new();
+    for group in &mut groups {
+        let details = group.as_object_mut().expect("part group is an object");
+        details.remove("manifest");
+        if let Some(Value::Array(mut records)) = details.remove("seats") {
+            seats.append(&mut records);
+        }
+        if let Some(Value::Array(mut witnesses)) = details.remove("reused") {
+            reused.append(&mut witnesses);
+        }
+    }
     let mut result = json!({
         "seat_group": groups[0]["seat_group"],
-        "manifest":manifest, "manifest_digest":groups[0]["manifest_digest"],
+        "manifest_digest":groups[0]["manifest_digest"],
         "receipt_run_id":seats.iter().find(|seat| seat["review_group"]["name"] == "integration").map(|seat| &seat["run_id"]),
-        "family_groups":groups, "seats":seats, "reused":reused,
         "status":"failed", "passed":false, "verdict":"FAIL",
         "reason":groups.iter().filter(|group| group["incomplete"] == true)
             .filter_map(|group| group["reason"].as_str())
             .find(|reason| *reason != "review_parts_incomplete")
             .unwrap_or("review_parts_incomplete")
     });
+    result["manifest"] = manifest;
+    result["family_groups"] = Value::Array(groups);
+    result["seats"] = Value::Array(seats);
+    result["reused"] = Value::Array(reused);
+    result["reuse_manifest"] = prior_manifest;
     if args.get("dry_run") == Some(&json!(true)) {
         result["status"] = json!("dry_run");
         result["verdict"] = Value::Null;
@@ -140,11 +159,13 @@ pub(crate) fn dispatch(
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect();
-    let head = &scopes.plan.manifest.head;
-    let verdict = joined_verdict(&result, &groups, head, &writers).map_err(parameter)?;
-    save_join_history(state, &mut result, head, verdict)?;
+    let groups = result["family_groups"]
+        .as_array()
+        .expect("split family groups");
+    let verdict = joined_verdict(&result, groups, &head, &writers).map_err(parameter)?;
+    save_join_history(state, &mut result, &head, verdict)?;
     if verdict == core::SeatVerdict::Pass.as_str() {
-        core::publish_review_join(state, &result, head, &writers).map_err(parameter)?;
+        core::publish_review_join(state, &result, &head, &writers).map_err(parameter)?;
         crate::review_part_keeper::publish_anchor(state, &result)?;
         crate::review_part_shadow::start(state, args, host, runs, route, &result);
     }

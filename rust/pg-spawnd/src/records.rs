@@ -217,8 +217,13 @@ pub(crate) fn read_local_record(state: &Path, id: &str) -> Result<Value, ToolErr
     let path = run_dir(state, id)
         .map_err(|_| ToolError::Value("unknown run id".into()))?
         .join("record.json");
-    let record = read_record_file(&path)?;
-    Ok(supervisors::refresh(state, &path, record))
+    read_local_record_at(state, &path)
+}
+
+/// Read and reconcile one local record during a streaming scan.
+pub(crate) fn read_local_record_at(state: &Path, path: &Path) -> Result<Value, ToolError> {
+    let record = read_record_file(path)?;
+    Ok(supervisors::refresh(state, path, record))
 }
 
 /// Probe a queued supervisor without changing its status or claiming its queue.
@@ -305,15 +310,19 @@ pub(crate) fn mcp_run_text(payload: Value, state: &Path, verbose: bool) -> Strin
     }
 }
 
-/// Find on-disk run records in a stable order.
-fn record_paths(state: &Path) -> Vec<std::path::PathBuf> {
-    let mut paths: Vec<_> = std::fs::read_dir(state.join("runs"))
+/// Iterate durable run record paths without materializing the run inventory.
+pub(crate) fn run_record_paths(state: &Path) -> impl Iterator<Item = std::path::PathBuf> {
+    std::fs::read_dir(state.join("runs"))
         .into_iter()
         .flatten()
         .filter_map(Result::ok)
         .filter(|e| e.file_name().to_string_lossy().starts_with("run-"))
         .map(|e| e.path().join("record.json"))
-        .collect();
+}
+
+/// Find on-disk run records in a stable order.
+fn record_paths(state: &Path) -> Vec<std::path::PathBuf> {
+    let mut paths: Vec<_> = run_record_paths(state).collect();
     paths.sort();
     paths
 }
@@ -321,9 +330,7 @@ fn record_paths(state: &Path) -> Vec<std::path::PathBuf> {
 /// Settle abandoned local supervisors before the daemon starts taking requests.
 pub(crate) fn reconcile_supervisors(state: &Path) {
     for path in record_paths(state) {
-        if let Ok(record) = read_record_file(&path) {
-            supervisors::refresh(state, &path, record);
-        }
+        let _ = read_local_record_at(state, &path);
     }
 }
 
@@ -331,13 +338,12 @@ pub(crate) fn reconcile_supervisors(state: &Path) {
 pub(crate) fn list_runs(state: &Path) -> Vec<Value> {
     let mut runs = Vec::new();
     for path in record_paths(state) {
-        let Ok(record) = read_record_file(&path) else {
+        let Ok(mut record) = read_local_record_at(state, &path) else {
             continue;
         };
         if !record.is_object() || !record["run_id"].is_string() {
             continue;
         }
-        let mut record = supervisors::refresh(state, &path, record);
         for (source, dest) in [("parent_session", "parent_session"), ("item", "item_key")] {
             if (dest == "item_key" && record[dest].is_null())
                 || (dest != "item_key" && record.get(dest).is_none())
