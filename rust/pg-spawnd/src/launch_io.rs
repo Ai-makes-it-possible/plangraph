@@ -132,11 +132,145 @@ fn transient(error: &io::Error) -> bool {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::super::tests::script;
+    use super::super::{tests::script, LaunchAdapter, Placement, BUILD_MOUNTS, PIN_ENV};
     use serde_json::json;
-    use std::time::Duration;
+    use std::{
+        env, fs,
+        path::{Path, PathBuf},
+        process::Command,
+        time::Duration,
+    };
 
-    /// A mount-configured spec must use the host's admitted Rust build target.
+    /// Run request tests with isolated process-level mount configuration.
+    fn with_configured_mount(test: &str, check: impl FnOnce(&Path)) {
+        const CASE: &str = "PG_TEST_LAUNCH_MOUNT_CASE";
+        if env::var(CASE).as_deref() == Ok(test) {
+            let mount = PathBuf::from(env::var_os(BUILD_MOUNTS).unwrap());
+            check(&mount);
+            fs::write(mount.join("checked"), "").unwrap();
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let module = module_path!().split_once("::").unwrap().1;
+        let output = Command::new(env::current_exe().unwrap())
+            .args(["--exact", &format!("{module}::{test}"), "--nocapture"])
+            .env(CASE, test)
+            .env(BUILD_MOUNTS, dir.path())
+            .env_remove(PIN_ENV)
+            .env_remove("PLANGRAPH_DISK_MIN_FREE_PERCENT")
+            .env("XDG_CONFIG_HOME", dir.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(dir.path().join("checked").is_file(), "{output:?}");
+    }
+
+    /// Return a valid launch spec and capture the admission environment when invoked.
+    fn recording_adapter(mount: &Path) -> LaunchAdapter {
+        let spec = json!({"argv":["true"],"cwd":mount,"stdin":null,
+            "env":{"CARGO_TARGET_DIR":mount.join("plangraph/cargo-target")}});
+        fs::write(mount.join("spec.json"), spec.to_string()).unwrap();
+        script(
+            mount,
+            r#"fixture_dir=$(dirname "$0")
+cat >/dev/null
+printf '%s' "${PLANGRAPH_BUILD_MOUNTS-unset}" > "$fixture_dir/received-mounts"
+printf '%s' "${PLANGRAPH_ADMITTED_CARGO_TARGET-unset}" > "$fixture_dir/received-pin"
+cat "$fixture_dir/spec.json""#,
+        )
+    }
+
+    /// Supply a deterministic mounted placement through the request's resolver seam.
+    fn admitted_fixture() -> std::io::Result<Placement> {
+        let mount = PathBuf::from(env::var_os(BUILD_MOUNTS).unwrap());
+        Ok(Placement {
+            schema: 1,
+            primary: mount.join("plangraph/cargo-target"),
+            mount: Some(mount),
+            device: Some(12),
+            inode: Some(34),
+            free_bytes: Some(128 << 30),
+            total_bytes: Some(256 << 30),
+            samples: Some(vec![]),
+            skipped: vec![],
+        })
+    }
+
+    /// The real resolver refuses a non-mount before launch, while implement bypasses review admission.
+    #[test]
+    fn review_request_refuses_non_mount_before_launch_but_implement_runs() {
+        with_configured_mount(
+            "review_request_refuses_non_mount_before_launch_but_implement_runs",
+            |mount| {
+                let adapter = recording_adapter(mount);
+                let timeout = Duration::from_secs(5);
+                let error = adapter
+                    .request(mount, &json!({"role":"review"}), timeout)
+                    .err()
+                    .expect("review on a non-mount must be refused")
+                    .into_error_data()
+                    .message;
+                assert!(error.starts_with("review Cargo admission:"), "{error}");
+                assert!(!mount.join("received-pin").exists());
+                adapter
+                    .request(mount, &json!({"role":"implement"}), timeout)
+                    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+                assert_eq!(
+                    fs::read(mount.join("received-mounts")).unwrap(),
+                    mount.as_os_str().as_encoded_bytes()
+                );
+            },
+        );
+    }
+
+    /// A successful request passes the exact admitted mount to the adapter.
+    #[test]
+    fn review_request_passes_admitted_pin_to_successful_adapter() {
+        with_configured_mount(
+            "review_request_passes_admitted_pin_to_successful_adapter",
+            |mount| {
+                let mut adapter = recording_adapter(mount);
+                adapter.resolve_review_build = admitted_fixture;
+                let spec = adapter
+                    .request(mount, &json!({"role":"review"}), Duration::from_secs(5))
+                    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+                let pin: Placement =
+                    serde_json::from_slice(&fs::read(mount.join("received-pin")).unwrap()).unwrap();
+                assert_eq!(pin, admitted_fixture().unwrap());
+                assert_eq!(
+                    fs::read_to_string(mount.join("received-mounts")).unwrap(),
+                    "unset"
+                );
+                assert_eq!(Path::new(&spec.env["CARGO_TARGET_DIR"]), pin.primary);
+            },
+        );
+    }
+
+    /// A placement without a mount cannot satisfy configured review admission.
+    #[test]
+    fn review_request_refuses_mountless_resolution_before_launch() {
+        with_configured_mount(
+            "review_request_refuses_mountless_resolution_before_launch",
+            |mount| {
+                let mut adapter = recording_adapter(mount);
+                adapter.resolve_review_build = || {
+                    Ok(Placement::legacy(PathBuf::from(
+                        env::var_os(BUILD_MOUNTS).unwrap(),
+                    )))
+                };
+                let error = adapter
+                    .request(mount, &json!({"role":"review"}), Duration::from_secs(5))
+                    .err()
+                    .expect("a mountless placement must be refused")
+                    .into_error_data()
+                    .message;
+                assert_eq!(error, "review Cargo admission: no configured build mount");
+                assert!(!mount.join("received-pin").exists());
+            },
+        );
+    }
+
+    /// The legacy adapter revalidates the pin before checking whether the review leg can run.
     #[test]
     fn launch_spec_uses_rust_admission_with_build_mounts() {
         use std::{io::Write, process::Stdio};

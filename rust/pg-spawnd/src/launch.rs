@@ -1,6 +1,7 @@
 //! Operator-owned harness construction. Environments cross pipes only, never records.
 #![allow(dead_code)] // Wired into spawn in the third stacked commit.
 use crate::errors::{RefusalKind, ToolError};
+use pg_worker_core::cargo_build_target::{self, Placement, BUILD_MOUNTS, PIN_ENV};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -18,7 +19,11 @@ const MAX_ADAPTER_BYTES: usize = 16 * 1024 * 1024;
 #[path = "launch_io.rs"]
 mod io;
 
-pub(crate) struct LaunchAdapter(Option<std::ffi::OsString>, std::ffi::OsString);
+pub(crate) struct LaunchAdapter {
+    program: Option<std::ffi::OsString>,
+    python: std::ffi::OsString,
+    resolve_review_build: fn() -> std::io::Result<Placement>,
+}
 #[cfg(all(test, unix))]
 #[path = "launch_tests.rs"]
 mod tests;
@@ -147,12 +152,15 @@ fn defer_inline_rendering(request: &mut Value) -> Result<(), ToolError> {
 }
 
 /// Admit the local Cargo mount before preparing a review on a mount-managed host.
-fn admit_review_build(command: &mut Command, request: &Value) -> Result<(), ToolError> {
-    use pg_worker_core::cargo_build_target::{self, BUILD_MOUNTS};
+fn admit_review_build(
+    command: &mut Command,
+    request: &Value,
+    resolve: impl FnOnce() -> std::io::Result<Placement>,
+) -> Result<(), ToolError> {
     if request["role"] == "review"
         && std::env::var_os(BUILD_MOUNTS).is_some_and(|mounts| !mounts.is_empty())
     {
-        let pin = cargo_build_target::resolve(None)
+        let pin = resolve()
             .map_err(|error| spawn_refused(&format!("review Cargo admission: {error}")))?;
         if pin.mount.is_none() {
             return Err(spawn_refused(
@@ -165,11 +173,7 @@ fn admit_review_build(command: &mut Command, request: &Value) -> Result<(), Tool
 }
 
 /// Hand the verified placement to the adapter's existing pinned-target protocol.
-fn export_review_pin(
-    command: &mut Command,
-    pin: &pg_worker_core::cargo_build_target::Placement,
-) -> Result<(), ToolError> {
-    use pg_worker_core::cargo_build_target::{BUILD_MOUNTS, PIN_ENV};
+fn export_review_pin(command: &mut Command, pin: &Placement) -> Result<(), ToolError> {
     // The adapter receives an admission rather than discovery inputs. Its
     // build-target --pin call revalidates the same mount before preparing Cargo.
     command
@@ -195,11 +199,12 @@ impl LaunchAdapter {
     }
     /// Resolve the adapter commands from the supplied environment lookup.
     pub(crate) fn from_lookup(lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Self {
-        Self(
-            lookup("PG_SPAWND_LAUNCH_CMD").filter(|s| !s.is_empty()),
-            lookup("PG_SPAWND_PYTHON")
+        Self {
+            program: lookup("PG_SPAWND_LAUNCH_CMD").filter(|s| !s.is_empty()),
+            python: lookup("PG_SPAWND_PYTHON")
                 .unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into()),
-        )
+            resolve_review_build: || cargo_build_target::resolve(None),
+        }
     }
     /// Ask the configured adapter to render one launch spec without starting its reviewer.
     pub(crate) fn request(
@@ -217,24 +222,24 @@ impl LaunchAdapter {
             defer_inline_rendering(&mut request)?;
         }
         let bytes = serde_json::to_vec(&request).map_err(|_| invalid())?;
-        if self.0.is_none() && bytes.len() > MAX_ADAPTER_BYTES {
+        if self.program.is_none() && bytes.len() > MAX_ADAPTER_BYTES {
             return Err(crate::placement::parameter(
                 "launch adapter request exceeds the 16 MiB JSON limit",
             ));
         }
-        let mut cmd = if let Some(program) = &self.0 {
+        let mut cmd = if let Some(program) = &self.program {
             if !Path::new(program).is_absolute() {
                 return Err(internal("launch adapter could not start"));
             }
             Command::new(program)
         } else {
-            let mut cmd = Command::new(&self.1);
+            let mut cmd = Command::new(&self.python);
             cmd.args(["-m", "plangraph.spawner.cli", "--state"])
                 .arg(state)
                 .arg("launch-spec");
             cmd
         };
-        admit_review_build(&mut cmd, &request)?;
+        admit_review_build(&mut cmd, &request, self.resolve_review_build)?;
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

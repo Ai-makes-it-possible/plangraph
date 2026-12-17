@@ -314,7 +314,8 @@ receipts with a prior manifest embedded in each witness. Dispatch releases
 the patch plan before validating and writing the joined receipt.
 On a host with build mounts, the launch adapter takes an admitted Cargo
 placement from Rust. Launch preparation revalidates the pin before assigning
-the review's Cargo target. On Unix, adapter pipes close at the capture deadline
+the review's Cargo target. The request refuses an unavailable mount before
+starting the adapter. On Unix, adapter pipes close at the capture deadline
 even when a descendant still holds its pipe ends.
 
 The executor reserves free slots before preparing a launch. It reconciles and

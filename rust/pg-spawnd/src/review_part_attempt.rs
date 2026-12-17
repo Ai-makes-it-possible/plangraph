@@ -136,3 +136,26 @@ pub(super) fn next_leg<'a>(
                 && part.file_count <= limits.max_files
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A part dispatcher never queues inside admission. Pinned routes also bound unlisted legs.
+    #[test]
+    fn seat_policy_bounds_unlisted_pinned_legs_and_disables_queue_wait() {
+        let route = json!({
+            "legs":[{"id":"configured"},{"id":"unlisted"}],
+            "seat_admission":{"legs":{"configured":3},"queue_wait_seconds":45,"poll_seconds":2}
+        });
+
+        assert_eq!(
+            seat_policy(&route, true),
+            json!({"legs":{"configured":3,"unlisted":1},"queue_wait_seconds":0,"poll_seconds":2})
+        );
+        assert_eq!(
+            seat_policy(&route, false),
+            json!({"legs":{"configured":3},"queue_wait_seconds":0,"poll_seconds":2})
+        );
+    }
+}
