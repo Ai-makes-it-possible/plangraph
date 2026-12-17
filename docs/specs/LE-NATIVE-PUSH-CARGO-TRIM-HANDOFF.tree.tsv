@@ -1,0 +1,31 @@
+path	disposition	budget	entry points	new or changed
+.docs-map	write	12	E1 E2	changed
+capabilities.toml	write	12	E1 E2	changed
+changelog.d/LE-NATIVE-WRITER-GATE-SCANS-FROM-RUN-BASE-NOT-REMOTE-HEAD.md	write	15	E1 E2	new
+changelog.d/le-native-push-cargo-trim-handoff.md	write	12	E1 E2	new
+changelog.d/native-writer-write-preflight.md	write	15	E1 E2	new
+docs/ci-gate.md	write	32	E1 E2	changed
+docs/native-codex-writer.md	write	32	E1 E2	changed
+rust/pg-spawnd/src/batch_steps_cli.rs	write	70	E1	changed
+rust/pg-spawnd/src/batch_steps_state.rs	write	150	E1	changed
+rust/pg-spawnd/src/cli.rs	write	15	E2	changed
+rust/pg-spawnd/src/head_gate.rs	write	105	E1	changed
+rust/pg-spawnd/src/head_gate_tests.rs	write	70	E1	changed
+rust/pg-spawnd/src/native_batch_steps_actions.rs	write	130	E1	changed
+rust/pg-spawnd/src/native_writer_flow.rs	write	130	E1 E2	changed
+rust/pg-spawnd/src/native_writer_host.rs	write	100	E1 E2	changed
+rust/pg-spawnd/src/native_writer_preflight.rs	write	140	E2	new
+rust/pg-spawnd/src/native_writer_preflight_tests.rs	write	65	E2	new
+rust/pg-spawnd/src/native_writer_push.rs	write	130	E1 E2	changed
+rust/pg-spawnd/src/native_writer_push_tests.rs	write	130	E1 E2	changed
+rust/pg-spawnd/src/native_writer_review.rs	write	12	E1	changed
+rust/pg-spawnd/src/native_writer_session.rs	write	40	E2	changed
+rust/pg-spawnd/src/native_writer_timing.rs	write	15	E2	changed
+rust/pg-spawnd/src/step_runner.rs	write	65	E1	changed
+rust/pg-spawnd/src/step_runner_ports.rs	write	35	E1	changed
+rust/pg-spawnd/src/step_runner_shell.rs	write	110	E1	changed
+rust/pg-spawnd/tests/batch_steps_cli.rs	write	155	E1	changed
+rust/pg-spawnd/tests/batch_steps_cli_fixture/mod.rs	write	85	E1	changed
+rust/pg-spawnd/tests/native_resume_route.rs	write	50	E2	changed
+rust/pg-spawnd/tests/native_writer_preflight.rs	write	155	E2	new
+rust/worker-core/src/fast_check_stamp/lane.rs	write	165	E1	changed
