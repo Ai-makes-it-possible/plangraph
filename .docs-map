@@ -246,6 +246,7 @@ rust/pg-spawnd/src/native_writer_review_group_tests.rs -> docs/native-codex-writ
 rust/pg-hook/src/secret_read_case.rs -> docs/rust-hooks.md
 rust/plangraph-cli/src/review_gate*.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/ci_select/** -> docs/ci-gate.md
+rust/pg-spawnd/tests/review_prompt_argv_limit.rs -> docs/ci-gate.md
 rust/plangraph-cli/src/land/join_entry.rs -> docs/ci-gate.md
 rust/plangraph-cli/tests/ci_select_entry.rs -> docs/ci-gate.md
 rust/plangraph-cli/tests/ci_select_entry/** -> docs/ci-gate.md
