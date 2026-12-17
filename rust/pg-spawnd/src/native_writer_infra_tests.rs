@@ -74,6 +74,10 @@ impl Driver for Fake {
         self.placements += 1;
         Some(json!({"host":"idle","remote":"idle","reason":"spare capacity"}))
     }
+    fn replace_fast_checks(&mut self, _: &Value, excluded: &str) -> Option<Value> {
+        assert_eq!(excluded, "idle");
+        Some(json!({"host":"writer","remote":null,"reason":"spare capacity"}))
+    }
     fn fast_checks_at(&mut self, head: &str, placement: &Value) -> Result<(), String> {
         self.selected_hosts
             .push(placement["host"].as_str().unwrap().into());
@@ -233,6 +237,36 @@ fn a_remote_pool_without_check_slots_retries_the_same_head_on_the_writer() {
     assert_eq!(placement["host"], "writer");
     assert!(placement["remote"].is_null());
     assert_eq!(placement["fallback_from"], "idle");
+}
+
+/// A timed-out check on a loaded host re-places the same head once.
+#[test]
+fn host_busy_affected_tests_retry_on_another_host() {
+    let mut driver = fake(vec![
+        "host_busy: affected-tests step exceeded its 240 second bound",
+    ]);
+    let record = run(&mut driver, json!({"host":"writer"}), "brief");
+    assert_eq!(record["exit_code"], 0, "{record}");
+    assert_eq!(driver.turns, 1);
+    assert_eq!(driver.checked, ["head-1", "head-1"]);
+    assert_eq!(driver.selected_hosts, ["idle", "writer"]);
+    assert_eq!(
+        record["fast_check_placements"]["head-1"]["fallback_from"],
+        "idle"
+    );
+}
+
+/// A second busy timeout stays an infrastructure block and does not start a fix turn.
+#[test]
+fn a_second_host_busy_affected_test_timeout_blocks_the_head() {
+    let busy = "host_busy: affected-tests step exceeded its 240 second bound";
+    let mut driver = fake(vec![busy, busy]);
+    let record = run(&mut driver, json!({"host":"writer"}), "brief");
+    assert_eq!(record["result"], "BLOCKED", "{record}");
+    assert_eq!(record["fast_checks"]["cause"], "host_busy");
+    assert_eq!(driver.turns, 1);
+    assert_eq!(driver.selected_hosts, ["idle", "writer"]);
+    assert!(driver.stamped.is_empty());
 }
 
 #[test]

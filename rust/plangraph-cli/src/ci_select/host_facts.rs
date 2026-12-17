@@ -99,7 +99,7 @@ pub(super) fn binaries(commands: &Value, root: &Path) -> usize {
 }
 
 /// Return the machine-readable busy condition for loaded hosts.
-pub(super) fn busy(load: f64, cores: f64) -> Value {
+pub(crate) fn busy(load: f64, cores: f64) -> Value {
     if cores <= 0.0 || load / cores < crate::fast_check_dispatch::MAX_LOAD_PER_CPU {
         Value::Null
     } else {

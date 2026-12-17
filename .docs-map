@@ -170,6 +170,7 @@ rust/pg-spawnd/tests/review_part_memory.rs -> docs/SPAWNER.md
 rust/worker-core/src/run/review_silence.rs -> docs/SPAWNER.md
 rust/plangraph-cli/src/review_join.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/native_writer_policy.rs -> docs/placement-rules.md
+rust/pg-spawnd/src/native_writer_placement_policy.rs -> docs/placement-rules.md
 rust/plangraph-cli/src/land/own_replay.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/train_pace.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/train_replay_tests.rs -> docs/landing-train.md

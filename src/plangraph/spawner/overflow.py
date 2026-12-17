@@ -309,11 +309,7 @@ def decide(local_mem_mb, role_mb, floor_mb, ready_records, public, *,
                                -(row['mem_available_mb'] - row['floor_mb']), index, name))
     if compare_local and not local_reason:
         candidates.append((local_fallback, -(local_mem_mb - floor_mb), -1, None))
-    if candidates:
-        fallback, neg_headroom, _, name = min(candidates)
-        if compare_local:
-            return Decision(name, f"{'fallback: ' if fallback else ''}{-neg_headroom} MB above memory floor")
-        return Decision(name, 'remote_most_free_ram' if remote_first else local_reason)
+    if candidates: return Decision(*live_native_writers(dict(candidates=candidates, compare_local=compare_local, remote_first=remote_first, local_reason=local_reason, pressure={name: [str(ready_records[name].get('load1')), ready_records[name].get('writer_cores'), ready_records[name].get('live_native_writers')] for _, _, _, name in candidates if name is not None}), 'place'))
     if remote_required:
         named = '; '.join(refused) or 'no overflow hosts configured'
         return Decision(None, f'{local_reason or "no_ready_host"}; refused: {named}')
@@ -429,10 +425,7 @@ def ready_records(config, role='implement'):
         try:
             row = dict(host)
             data = read_readiness(name)
-            row.update({key: data.get(key) for key in ('ok', 'live_runs', 'mem_available_mb', 'disk_free_gb', 'fresh',
-                                                     'sandbox_ok', 'sandbox_error', 'run_root_ok', 'target_dir_ok',
-                                                     'served_legs', 'served_legs_checked_at', 'live_native_writers',
-                                                     'writer_cores', 'mem_total_mb')})
+            row.update(live_native_writers(data, 'placement-readiness'))
             if data.get('work_drives') is not None:
                 row['work_drives'] = data['work_drives']
         except (OSError, ValueError, KeyError, TypeError, AttributeError):

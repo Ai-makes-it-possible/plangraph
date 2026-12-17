@@ -5,15 +5,16 @@
 //! checks. A completed failure carrying the `host_busy` reason line (printed by
 //! `tools/preflight.py` when an affected-test timeout fired on a loaded host) can retry
 //! once on another eligible host. Other failures are final.
+use pg_worker_core::host_probe::{self, placement_pressure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Load per CPU at or above this value marks a host busy.
-pub const MAX_LOAD_PER_CPU: f64 = 0.7;
 /// The machine-readable reason a busy-host timeout prints as a JSON line.
-pub const HOST_BUSY: &str = "host_busy";
+pub use pg_worker_core::fast_check_stamp::HOST_BUSY;
+/// Load per CPU at or above this value marks a host busy.
+pub use pg_worker_core::host_probe::MAX_LOAD_PER_CPU;
 /// One run plus one retry.
 const MAX_ATTEMPTS: usize = 2;
 const PROBE_WAVE_SIZE: usize = 3;
@@ -36,6 +37,7 @@ pub struct Sample {
     pub mem_available_mb: u64,
     pub cpus: usize,
     pub load1: Option<f64>,
+    pub live_native_writers: usize,
     pub unavailable: Option<String>,
 }
 
@@ -89,8 +91,7 @@ pub trait Fleet: Sync {
 
 /// One-minute load divided by the available CPUs; `None` when either is unknown.
 pub fn load_per_cpu(sample: &Sample) -> Option<f64> {
-    let load = sample.load1.filter(|l| l.is_finite() && *l >= 0.0)?;
-    (sample.cpus > 0).then(|| load / sample.cpus as f64)
+    host_probe::load_per_cpu(sample.load1, sample.cpus)
 }
 
 /// Why a host may not run the checks; `None` means eligible. An unknown load is never eligible.
@@ -171,8 +172,8 @@ fn place<'a>(
     fleet: &dyn Fleet,
     hosts: &'a [Candidate],
     excluded: &[String],
-) -> Result<(&'a Candidate, f64), String> {
-    let mut best: Option<(f64, &Candidate)> = None;
+) -> Result<(&'a Candidate, Sample), String> {
+    let mut best: Option<(f64, &Candidate, Sample)> = None;
     let mut reasons = Vec::new();
     let hosts: Vec<_> = hosts
         .iter()
@@ -188,12 +189,13 @@ fn place<'a>(
             reasons.push(format!("{}: {reason}", host.name));
         } else {
             let load = load_per_cpu(&sample).unwrap_or(f64::MAX);
-            if best.is_none_or(|(b, _)| load < b) {
-                best = Some((load, host));
+            let score = placement_pressure(load, sample.cpus, sample.live_native_writers);
+            if best.as_ref().is_none_or(|(best, _, _)| score < *best) {
+                best = Some((score, host, sample));
             }
         }
     }
-    best.map(|(load, host)| (host, load)).ok_or_else(|| {
+    best.map(|(_, host, sample)| (host, sample)).ok_or_else(|| {
         format!(
             "no eligible host for fast checks ({})",
             if reasons.is_empty() {
@@ -209,6 +211,7 @@ fn place<'a>(
 pub(super) struct WriterPlacement {
     pub host: String,
     pub reason: String,
+    pub eligible: bool,
 }
 
 /// Choose one host for a writer head, retaining the writer host as the last resort.
@@ -218,13 +221,19 @@ pub(super) fn place_writer(
     writer: &str,
 ) -> WriterPlacement {
     match place(fleet, hosts, &[]) {
-        Ok((host, load)) => WriterPlacement {
+        Ok((host, sample)) => WriterPlacement {
             host: host.name.clone(),
-            reason: format!("eligible host with least load ({load:.2} per CPU)"),
+            reason: format!(
+                "eligible host with least projected pressure ({:.2} load/CPU, {:.3} writers/CPU)",
+                load_per_cpu(&sample).unwrap_or_default(),
+                sample.live_native_writers as f64 / sample.cpus as f64
+            ),
+            eligible: true,
         },
         Err(reason) => WriterPlacement {
             host: writer.to_owned(),
             reason: format!("writer fallback: {reason}"),
+            eligible: false,
         },
     }
 }

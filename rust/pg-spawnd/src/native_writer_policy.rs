@@ -1,5 +1,7 @@
 //! Writer-place accounting for readiness, placement and target admission.
 use pg_worker_core::host_profile::HostProfile;
+#[path = "native_writer_placement_policy.rs"]
+mod placement;
 use serde_json::{json, Value};
 use std::{
     io::{Read, Write},
@@ -65,6 +67,8 @@ fn hardware_writer_places(cores: &Value, total_mb: &Value) -> Option<u64> {
 /// Evaluate one request against compact readiness evidence or current target records.
 fn decision(request: &Value, action: &str) -> Result<Value, String> {
     Ok(match action {
+        "place" => placement::choose(request)?,
+        "placement-readiness" => placement::readiness(request),
         "occupancy" => occupancy(request),
         "writer-places" => json!(hardware_writer_places(
             &request["cores"],
@@ -130,6 +134,24 @@ fn decision(request: &Value, action: &str) -> Result<Value, String> {
     })
 }
 
+/// Read live writer occupancy from the host's own run records.
+pub(crate) fn local_writer_count() -> Option<usize> {
+    let state = crate::state::resolve_state(None, |key| std::env::var_os(key)).ok()?;
+    Some(
+        crate::records::run_record_paths(&state)
+            .filter_map(|path| crate::records::read_record_file(&path).ok())
+            .filter(|row| live_writer(row) && !crate::records::supervisor_gone(row))
+            .count(),
+    )
+}
+
+/// Publish the host's load and effective CPU count for the readiness sweep.
+pub(crate) fn placement_load() -> Result<Value, String> {
+    let probe = pg_worker_core::host_probe::probe_load_optional("local", Path::new("/proc"))
+        .map_err(|error| error.to_string())?;
+    Ok(json!({"writer_cores": probe.cpus, "load1": probe.load1}))
+}
+
 /// JSON bridge for the Python dispatch boundary.
 pub(crate) fn execute(
     action: &[String],
@@ -155,6 +177,64 @@ pub(crate) fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reproduce the higher-memory worker receiving every writer while a quieter host is ready.
+    #[test]
+    fn placement_prefers_idle_capacity_over_memory_headroom() {
+        for load in ["16.0", "32.0"] {
+            let request = json!({
+                "candidates": [
+                    [false, -53000, 0, "roomy"],
+                    [false, -16000, 1, "idle"]
+                ],
+                "pressure": {
+                    "roomy": [load, 32, 6],
+                    "idle": ["0.4", 12, 0]
+                },
+                "remote_first": true
+            });
+            let decision = decision(&request, "place").unwrap();
+            assert_eq!(decision[0], "idle", "{decision}");
+            assert!(decision[1].as_str().unwrap().contains("writers/core"));
+        }
+    }
+
+    /// At equal measured CPU pressure, a worker with fewer writers per core gets the next run.
+    #[test]
+    fn placement_ranks_writer_density_at_equal_cpu_load() {
+        let request = json!({
+            "candidates": [[false, -53000, 0, "roomy"], [false, -16000, 1, "idle"]],
+            "pressure": {"roomy": ["8.0", 32, 6], "idle": ["3.0", 12, 1]},
+            "remote_first": true
+        });
+        assert_eq!(decision(&request, "place").unwrap()[0], "idle");
+    }
+
+    /// A local candidate uses the origin's sentinel index in the legacy adapter.
+    #[test]
+    fn placement_accepts_the_local_candidate() {
+        let request = json!({
+            "candidates": [[false, -9000, -1, null], [false, -1000, 0, "worker"]],
+            "compare_local": true
+        });
+        assert_eq!(
+            decision(&request, "place").unwrap(),
+            json!([null, "9000 MB above memory floor"])
+        );
+    }
+
+    /// A capable worker with legacy readiness still precedes a fallback host.
+    #[test]
+    fn placement_keeps_the_fallback_order_with_legacy_readiness() {
+        let mut request = json!({
+            "candidates": [[false, -9000, 0, "worker"], [true, -16000, 1, "fallback"]],
+            "pressure": {"fallback": ["0.4", 12, 0]},
+            "remote_first": true
+        });
+        assert_eq!(decision(&request, "place").unwrap()[0], "worker");
+        request["pressure"]["worker"] = json!(["12.0", 12, 2]);
+        assert_eq!(decision(&request, "place").unwrap()[0], "fallback");
+    }
 
     #[test]
     fn writer_places_support_one_writer_per_four_cores_and_six_gib() {

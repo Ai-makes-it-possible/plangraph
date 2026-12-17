@@ -2,6 +2,7 @@
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 /// The observations from Cargo's streamed libtest output, grouped by test binary.
 #[derive(Default)]
@@ -64,7 +65,43 @@ pub(super) fn cargo_target(line: &str) -> Option<String> {
 /// Run a pytest step with the caller's environment, forwarding output and retaining failing nodes.
 pub(super) fn pytest(command: &mut Command, failures: &mut Vec<String>) -> io::Result<ExitStatus> {
     let mut child = pg_worker_core::stall::spawn_retrying(command.stdout(Stdio::piped()))?;
-    let mut stdout = BufReader::new(child.stdout.take().expect("piped pytest stdout"));
+    let found = pytest_output(child.stdout.take().expect("piped pytest stdout"))?;
+    let status = child.wait()?;
+    if !status.success() {
+        failures.extend(found);
+    }
+    Ok(status)
+}
+
+/// Stream affected pytest output while supervising its process group to the deadline.
+pub(super) fn affected_pytest(
+    command: &mut Command,
+    failures: &mut Vec<String>,
+    bound: Duration,
+) -> io::Result<ExitStatus> {
+    let (reader, writer) = io::pipe()?;
+    command.stdout(writer);
+    let (status, found) = std::thread::scope(|scope| {
+        let output = scope.spawn(move || pytest_output(reader));
+        let status = pg_worker_core::stall::status_until_with(
+            command,
+            Instant::now() + bound,
+            Instant::now,
+            std::thread::sleep,
+        );
+        command.stdout(Stdio::inherit());
+        (status, output.join().expect("pytest output reader"))
+    });
+    let status = status?;
+    if !status.success() {
+        failures.extend(found?);
+    }
+    Ok(status)
+}
+
+/// Forward output and retain unique failed-node and test-timeout rows.
+fn pytest_output(stdout: impl io::Read) -> io::Result<Vec<String>> {
+    let mut stdout = BufReader::new(stdout);
     let mut line = Vec::new();
     let mut found = Vec::new();
     while stdout.read_until(b'\n', &mut line)? != 0 {
@@ -88,11 +125,7 @@ pub(super) fn pytest(command: &mut Command, failures: &mut Vec<String>) -> io::R
         }
         line.clear();
     }
-    let status = child.wait()?;
-    if !status.success() {
-        failures.extend(found);
-    }
-    Ok(status)
+    Ok(found)
 }
 
 #[cfg(all(test, unix))]
@@ -110,5 +143,17 @@ mod tests {
         let mut failures = Vec::new();
         pytest(&mut command, &mut failures).unwrap();
         assert_eq!(failures, ["pytest t.py::a", "pytest-timeout t.py::b"]);
+    }
+
+    /// An affected-check deadline terminates the group and leaves no red pytest nodes.
+    #[test]
+    fn affected_pytest_deadline_is_distinct_from_a_test_failure() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "printf 'FAILED t.py::a - x\\n'; exec sleep 30"]);
+        let mut failures = Vec::new();
+        let error =
+            affected_pytest(&mut command, &mut failures, Duration::from_millis(100)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(failures.is_empty());
     }
 }

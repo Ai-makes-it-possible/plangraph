@@ -688,7 +688,7 @@ def probe_host(name, config, state, runner, timeout, *, persist):
             memory = measure('memory', 'cat /proc/meminfo', memory_fields)
             if memory is not None:
                 record['mem_available_mb'], record['mem_total_mb'] = memory
-            record['writer_cores'] = measure_argv('writer_cores', ['nproc'], lambda s: int(s.strip()))
+            record.update(measure_argv('writer_cores', ['pg-spawnd', 'host', 'placement-load'], json.loads) or {})
             record['disk_free_gb'] = measure_argv('disk', ['df', '-Pk', '--', config['repo']],
                 lambda s: int(s.splitlines()[-1].split()[3]) // (1024 * 1024))
             for mount in config.get('work_mounts', []):
@@ -871,7 +871,7 @@ def admission_window(default=120.0):
     return _seconds(ADMISSION_WAIT_ENV, default)
 
 
-def live_native_writers(runs, action='occupancy'): return json.loads(subprocess.run([__import__('plangraph.fleet_snapshot', fromlist=['_projection_binary'])._projection_binary(), 'native-writer-policy', action], input=json.dumps(runs), capture_output=True, text=True, encoding='utf-8', errors='replace', check=True, timeout=30).stdout)
+def live_native_writers(runs, action='occupancy', *, run_policy=subprocess.run): return json.loads(run_policy([__import__('plangraph.fleet_snapshot', fromlist=['_projection_binary'])._projection_binary(), 'native-writer-policy', action], input=json.dumps(runs), capture_output=True, text=True, encoding='utf-8', errors='replace', check=True, timeout=30).stdout)
 
 def admission_poll():
     """Seconds between re-checks (at most 60: a queued run is never left unchecked longer)."""

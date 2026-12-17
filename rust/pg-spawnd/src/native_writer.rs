@@ -66,6 +66,10 @@ pub(crate) trait Driver {
     fn place_fast_checks(&mut self, _record: &Value) -> Option<Value> {
         None
     }
+    /// Find an eligible host for a same-head retry after a CPU-busy timeout.
+    fn replace_fast_checks(&mut self, _record: &Value, _excluded: &str) -> Option<Value> {
+        None
+    }
     /// Run on the host previously selected for this head.
     fn fast_checks_at(&mut self, head: &str, _placement: &Value) -> Result<(), String> {
         self.fast_checks(head)
@@ -194,12 +198,33 @@ fn fast_checks_through_infra(
         if failure == STOPPED {
             return Err((10, STOPPED.into()));
         }
+        if failure.starts_with("host_busy:") {
+            let previous = placement["host"].as_str().unwrap_or("local");
+            if placement["busy_retry_from"].is_null() {
+                if let Some(mut next) = driver.replace_fast_checks(record, previous) {
+                    next["busy_retry_from"] = json!(previous);
+                    next["fallback_from"] = json!(previous);
+                    placement = next;
+                    record["fast_check_placements"][head] = placement.clone();
+                    driver.save(record).map_err(|error| (6, error))?;
+                    continue;
+                }
+            }
+            record["fast_checks"] =
+                json!({"head":head, "status":"busy", "cause":"host_busy", "output":failure});
+            driver.save(record).map_err(|error| (6, error))?;
+            return Err((7, failure));
+        }
         if failure.starts_with(FAST_CHECKS_BUSY) {
             // Older workers can still return a busy outcome. Retry the same head
             // on the writer's host, where checks can allocate an isolated target.
             let no_slot = failure.contains("none is reserved for checks; nothing to wait for");
             let waited = failure.contains(&format!("nothing checked; no receipt for {head}"));
-            if let Some(remote) = placement["remote"].as_str().filter(|_| no_slot || waited) {
+            if let Some(remote) = placement["remote"].as_str().filter(|_| {
+                (no_slot || waited)
+                    && placement["busy_retry_from"].as_str()
+                        != Some(record["host"].as_str().unwrap_or("local"))
+            }) {
                 placement = json!({
                     "host": record["host"].as_str().unwrap_or("local"),
                     "remote": null,
@@ -209,6 +234,7 @@ fn fast_checks_through_infra(
                         "remote check slot wait expired"
                     },
                     "fallback_from": remote,
+                    "busy_retry_from": placement["busy_retry_from"],
                 });
                 record["fast_check_placements"][head] = placement.clone();
                 driver.save(record).map_err(|error| (6, error))?;
@@ -345,9 +371,9 @@ fn finish(
     }
     if matches!(exit, 4 | 9)
         || (exit == 7
-            && reason
-                .as_deref()
-                .is_some_and(|why| why.starts_with(FAST_CHECKS_BUSY)))
+            && reason.as_deref().is_some_and(|why| {
+                why.starts_with(FAST_CHECKS_BUSY) || why.starts_with("host_busy:")
+            }))
     {
         record["result"] = json!("BLOCKED");
     }

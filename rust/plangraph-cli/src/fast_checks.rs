@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 pub(super) type Result<T> = std::result::Result<T, String>;
 const WALL_BUDGET: Duration = Duration::from_secs(300);
+const AFFECTED_BOUND: Duration = Duration::from_secs(240);
 
 #[path = "fast_check_compile_baseline.rs"]
 mod compile_baseline;
@@ -168,8 +169,26 @@ fn exit_code(result: &Result<()>) -> i32 {
     match result {
         Ok(()) => 0,
         Err(error) if error.starts_with(POOL_BUSY) => stamp::BUSY_EXIT,
+        Err(error) if error.starts_with("host_busy:") => stamp::HOST_BUSY_EXIT,
         Err(_) => 1,
     }
+}
+
+/// Return a retryable timeout only when the execution host is currently busy.
+fn affected_timeout(bound: Duration) -> String {
+    let reason = format!(
+        "affected-tests step exceeded its {} second bound",
+        bound.as_secs()
+    );
+    let busy = pg_worker_core::host_probe::probe("local")
+        .ok()
+        .and_then(|reading| reading.load1.map(|load| (load, reading.cpus)))
+        .map(|(load, cpus)| crate::ci_select::host_facts::busy(load, cpus as f64));
+    if let Some(busy) = busy.filter(|value| !value.is_null()) {
+        eprintln!("{busy}");
+        return format!("{}: {reason}", stamp::HOST_BUSY);
+    }
+    reason
 }
 
 fn execute(args: &[String]) -> Result<()> {
@@ -575,14 +594,28 @@ fn execute(args: &[String]) -> Result<()> {
         if prior.is_none() && retry_unchanged && step.label == "affected-tests" {
             command.env("PG_AFFECTED_SINGLE_ATTEMPT", "1");
         }
+        let run_pytest = |command: &mut Command, failures: &mut Vec<String>| {
+            if retry_unchanged && step.label == "affected-tests" {
+                red::affected_pytest(command, failures, AFFECTED_BOUND).map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::TimedOut {
+                        affected_timeout(AFFECTED_BOUND)
+                    } else {
+                        error.to_string()
+                    }
+                })
+            } else {
+                red::pytest(command, failures).map_err(|error| error.to_string())
+            }
+        };
         let status = if let Some((pin, encoded, _mount, target, cargo_path, _deadline)) = &cargo {
             let jail = !(step.label.starts_with("pg-worker/") && step.label.ends_with("/test"));
             configure_cargo_check(&mut command, target, cargo_path.as_deref(), encoded, jail);
             pin.revalidate().map_err(|error| error.to_string())?;
             if matches!(step.label.as_str(), "affected-tests" | "rust-test-env") {
-                red::pytest(&mut command, &mut red_tests)
+                run_pytest(&mut command, &mut red_tests)
             } else {
                 run_step(&mut command, &step.args[0], target, &mut red_tests)
+                    .map_err(|error| error.to_string())
             }
         } else {
             for key in [
@@ -596,13 +629,13 @@ fn execute(args: &[String]) -> Result<()> {
                 command.env_remove(key);
             }
             if matches!(step.label.as_str(), "affected-tests" | "rust-test-env") {
-                red::pytest(&mut command, &mut red_tests)
+                run_pytest(&mut command, &mut red_tests)
             } else {
                 pg_worker_core::stall::spawn_retrying(&mut command)
                     .and_then(|mut child| child.wait())
+                    .map_err(|error| error.to_string())
             }
-        }
-        .map_err(|error| error.to_string())?;
+        }?;
         if status.success() && step.label == selector::PYTEST_POLICY_CLI {
             pytest_policy_cli = cargo.as_ref().map(|(_, _, _, target, _, _)| {
                 target

@@ -1,0 +1,1 @@
+- Writer and fast-check placement account for CPU load and live writers per core. Native checks that time out on a busy host retry the same head once on another eligible host.

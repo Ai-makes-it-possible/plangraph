@@ -491,13 +491,20 @@ their original outcomes.
 
 ## Fast-check placement
 
-A native writer selects the least-loaded eligible fleet host once per committed
-head. The run record saves the choice and reason in `fast_check_placements`.
-Selection checks available memory, CPU load and disk space. The writer's host
-is the fallback when no host qualifies. The selected host starts the check
+A native writer selects an eligible fleet host per committed head and records
+its choice in `fast_check_placements`. Selection checks available memory, disk
+space and a one-minute load below 0.7 per CPU. It ranks eligible hosts by load
+per CPU plus live native writers per CPU. The writer's host is the initial
+fallback when no host qualifies. The selected host starts the check
 with an idle warm Cargo slot or an isolated temporary target. Remote checks run through `plangraph host-run`
 and the writer imports the validated green receipt for the exact head before
 review or push.
+
+If affected tests exceed 240 seconds and the execution host has crossed the
+load threshold, the check reports `host_busy`. The writer re-samples the fleet
+and retries the same head once on another eligible host. The placement record
+names the previous host in `busy_retry_from`. A second busy timeout or the
+absence of another eligible host leaves the head blocked.
 
 ## Resume a fix round
 

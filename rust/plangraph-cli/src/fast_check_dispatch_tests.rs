@@ -16,6 +16,7 @@ fn sample(mem: u64, cpus: usize, load1: Option<f64>) -> Sample {
         mem_available_mb: mem,
         cpus,
         load1,
+        live_native_writers: 0,
         unavailable: None,
     }
 }
@@ -130,6 +131,23 @@ fn placement_chooses_the_less_loaded_eligible_host() {
     );
     let done = dispatch(&mut fleet, &hosts).unwrap();
     assert_eq!(fleet.ran, ["calm"]);
+    assert_eq!(done.verdict, Verdict::Pass);
+}
+
+/// A small load advantage does not outweigh several active writers on the same cores.
+#[test]
+fn placement_accounts_for_live_writer_density() {
+    let hosts = [host("crowded", 1), host("idle", 1)];
+    let crowded = Sample {
+        live_native_writers: 6,
+        ..sample(53_000, 16, Some(2.0))
+    };
+    let mut fleet = Fixture::new(
+        &[("crowded", crowded), ("idle", sample(16_000, 8, Some(1.5)))],
+        &[("idle", vec![out(0, "ok")])],
+    );
+    let done = dispatch(&mut fleet, &hosts).unwrap();
+    assert_eq!(fleet.ran, ["idle"]);
     assert_eq!(done.verdict, Verdict::Pass);
 }
 

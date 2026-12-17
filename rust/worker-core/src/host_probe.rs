@@ -3,6 +3,21 @@
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// One-minute load per available CPU at or above which a host is busy.
+pub const MAX_LOAD_PER_CPU: f64 = 0.7;
+
+/// Normalize a finite, nonnegative load sample by the available CPU count.
+pub fn load_per_cpu(load1: Option<f64>, cpus: usize) -> Option<f64> {
+    load1
+        .filter(|load| load.is_finite() && *load >= 0.0 && cpus > 0)
+        .map(|load| load / cpus as f64)
+}
+
+/// Rank projected CPU pressure, reserving one core of demand per live writer.
+pub fn placement_pressure(load_per_cpu: f64, cpus: usize, writers: usize) -> f64 {
+    load_per_cpu + writers as f64 / cpus as f64
+}
+
 /// Host capacity snapshot. On Windows, swap is an estimate: total is commit
 /// limit minus physical RAM (ullTotalPageFile - ullTotalPhys), not actual
 /// pagefile size. Free swap similarly subtracts available RAM from available
@@ -20,6 +35,8 @@ pub struct HostProbe {
     pub load1: Option<f64>,
     pub load5: Option<f64>,
     pub load15: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_native_writers: Option<usize>,
     pub psi_mem_avg10: Option<f64>,
     pub psi_cpu_avg10: Option<f64>,
     pub swap_in_pages: Option<u64>,
@@ -240,6 +257,7 @@ fn with_capacity(
         load1,
         load5,
         load15,
+        live_native_writers: None,
         psi_mem_avg10: None,
         psi_cpu_avg10: None,
         swap_in_pages: None,

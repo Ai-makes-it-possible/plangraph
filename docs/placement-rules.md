@@ -63,8 +63,14 @@ An optional per-host `orchestration_only: true` in `hosts.json` (or the local
 entry in `overflow-hosts.json`) changes unnamed implement/review/research spawns
 to remote-first; absence defaults to false and preserves local-first overflow.
 Eligible remotes still require fresh healthy readiness, SSH, registry RAM caps
-and an allowlisted public repository. Rank by `MemAvailable - mem_floor_mb`,
-breaking ties in overflow hosts configuration order, never by run counts.
+and an allowlisted public repository. The readiness sweep runs
+`pg-spawnd host placement-load` to record one-minute load and effective CPU
+count alongside live native writers. A host below 0.7 load per CPU
+takes precedence over a saturated host. Within the same admission and fallback
+tier, the Rust placement policy ranks hosts by load per CPU plus live native
+writers per CPU. Memory headroom and configured host order break ties. Legacy
+readiness without a CPU sample continues to use memory headroom. In each
+fallback tier, measured healthy hosts precede legacy readiness.
 Only when no remote admits may a healthy local host run the task. Research uses
 the existing orchestrate model policy; its RAM reservation keeps the research role.
 Repository-local reviews still check the controller's local health. Their
@@ -80,8 +86,9 @@ MemAvailable (`local_min_available_mb`) or above the swap-used percentage
 Registry role reservation/floor admission still applies. Refusals are explicit
 `status=refused`, exit 2, never queued; private repositories are never copied.
 Durable spawn/refusal records include `placement: {host, reason, free_mb}`.
-Reasons are `remote_most_free_ram`, `local_fallback_no_remote`, either threshold
-name, or a RAM refusal. A benchmark-bearing spawn places like any other: the
+Reasons include measured load and writer density, `remote_most_free_ram` for legacy
+readiness, `local_fallback_no_remote`, either threshold name, or a RAM refusal.
+A benchmark-bearing spawn places like any other. The
 catalog database routes the legs on the controller and is never forwarded.
 Missing, malformed or unreadable swap readings refuse local fallback as
 `local_swap_unavailable`, without preventing an eligible remote launch. `free_mb`

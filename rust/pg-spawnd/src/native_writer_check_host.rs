@@ -5,7 +5,7 @@ use std::process::Output;
 
 impl Host {
     /// Resolve the registered repository before querying the shared placement policy.
-    fn choose_check_host(&self, writer: &str) -> Result<Value, String> {
+    fn choose_check_host(&self, writer: &str, exclude: Option<&str>) -> Result<Value, String> {
         let path = crate::worker_liveness::registry_path()?;
         let registry =
             pg_worker_core::hosts::HostRegistry::load(&path).map_err(|error| error.to_string())?;
@@ -36,6 +36,18 @@ impl Host {
             .args(["--repo", repo, "--writer-state"])
             .arg(&self.state)
             .current_dir(&self.cwd);
+        if let Some(excluded) = exclude {
+            let candidates = registry
+                .hosts
+                .iter()
+                .filter(|host| host.id != excluded)
+                .map(|host| host.id.as_str())
+                .collect::<Vec<_>>();
+            if candidates.is_empty() {
+                return Err("no other fast-check host".into());
+            }
+            command.args(["--hosts", &candidates.join(",")]);
+        }
         self.apply_cargo_target(&mut command)?;
         let decision = output(&mut command)?;
         let decision: Value = serde_json::from_str(&decision).map_err(|error| error.to_string())?;
@@ -46,6 +58,9 @@ impl Host {
         let reason = decision["reason"]
             .as_str()
             .ok_or("placement reason missing")?;
+        if exclude.is_some_and(|excluded| host.id == excluded || decision["eligible"] != true) {
+            return Err(reason.to_owned());
+        }
         let remote = (host.id != local.id).then_some(host.id.as_str());
         Ok(json!({"host":host.id, "reason":reason, "remote":remote}))
     }
@@ -53,9 +68,15 @@ impl Host {
     /// Keep the worker as fallback when fleet placement cannot make a decision.
     pub(super) fn check_placement(&self, record: &Value) -> Value {
         let writer = record["host"].as_str().unwrap_or("local");
-        self.choose_check_host(writer).unwrap_or_else(|error| {
+        self.choose_check_host(writer, None).unwrap_or_else(|error| {
             json!({"host":writer, "reason":format!("writer fallback: {error}"), "remote":null})
         })
+    }
+
+    /// Re-sample eligible hosts while excluding the one that timed out.
+    pub(super) fn retry_check_placement(&self, record: &Value, excluded: &str) -> Option<Value> {
+        self.choose_check_host(record["host"].as_str()?, Some(excluded))
+            .ok()
     }
 
     /// Run the shared checks on the chosen host, then export only a passing receipt.

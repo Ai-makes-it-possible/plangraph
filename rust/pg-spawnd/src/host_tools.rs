@@ -10,7 +10,7 @@ use std::{
 };
 
 const WSL_GUARD_USAGE: &str = "Usage: pg-spawnd host wsl-cache-guard [--min-free-mb N]";
-const HOST_USAGE: &str = "Usage: pg-spawnd host <work-disk|build-target|startup-writability|post-run-cargo|wsl-cache-guard|check-spawn-host>";
+const HOST_USAGE: &str = "Usage: pg-spawnd host <work-disk|build-target|startup-writability|placement-load|post-run-cargo|wsl-cache-guard|check-spawn-host>";
 
 pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
@@ -43,6 +43,7 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
         }
         ["startup-writability"] => startup_writability(None),
         ["startup-writability", "--state", state] => startup_writability(Some(state)),
+        ["placement-load"] => crate::native_writer_policy::placement_load()?.to_string(),
         ["build-target", "--inventory"] => {
             let (mounts, skipped) = cargo_build_target::inventory();
             let shared = cargo_cache::shared_cache_roots().map_err(|e| e.to_string())?;

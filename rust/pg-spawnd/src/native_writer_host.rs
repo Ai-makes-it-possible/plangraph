@@ -115,7 +115,9 @@ fn output(command: &mut Command) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&result.stdout).trim().into())
 }
 fn shared_check_error(status: &ExitStatus, output: &str) -> Option<String> {
-    if status.code() == Some(pg_worker_core::fast_check_stamp::BUSY_EXIT) {
+    if status.code() == Some(pg_worker_core::fast_check_stamp::HOST_BUSY_EXIT) {
+        Some(format!("host_busy: {output}"))
+    } else if status.code() == Some(pg_worker_core::fast_check_stamp::BUSY_EXIT) {
         Some(format!("{}: {output}", native_writer::FAST_CHECKS_BUSY))
     } else if status.success() {
         None
@@ -461,12 +463,14 @@ impl Host {
             shared.status, if stdout.ends_with('\n') { "" } else { "\n" });
         log.push_str(&block);
         pg_worker_core::run::record_io::atomic_write_private(&stamp.with_extension("log"), log.as_bytes())?;
-        if remote.is_some() && !shared.status.success()
-            && stdout.lines().filter_map(|line| line.strip_prefix("== rc=")).next_back()
-                .and_then(|code| code.parse::<i32>().ok())
-                == Some(pg_worker_core::fast_check_stamp::BUSY_EXIT)
-        {
-            return Err(format!("{}: {block}", native_writer::FAST_CHECKS_BUSY).into());
+        if remote.is_some() && !shared.status.success() {
+            let remote_code = stdout.lines().filter_map(|line| line.strip_prefix("== rc="))
+                .next_back().and_then(|code| code.parse::<i32>().ok());
+            match remote_code {
+                Some(pg_worker_core::fast_check_stamp::HOST_BUSY_EXIT) => return Err(format!("host_busy: {block}").into()),
+                Some(pg_worker_core::fast_check_stamp::BUSY_EXIT) => return Err(format!("{}: {block}", native_writer::FAST_CHECKS_BUSY).into()),
+                _ => {}
+            }
         }
         if let Some(error) = shared_check_error(&shared.status, &block) {
             return Err(error.into());
@@ -748,6 +752,10 @@ impl Driver for Host {
             return None;
         }
         Some(self.check_placement(record))
+    }
+
+    fn replace_fast_checks(&mut self, record: &Value, excluded: &str) -> Option<Value> {
+        self.retry_check_placement(record, excluded)
     }
 
     fn fast_checks_at(&mut self, head: &str, placement: &Value) -> Result<(), String> {

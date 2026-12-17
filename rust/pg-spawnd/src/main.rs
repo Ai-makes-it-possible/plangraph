@@ -184,5 +184,9 @@ fn main() {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("__job-holder")) {
         std::process::exit(pg_worker_core::run::job_holder_windows::helper());
     }
-    std::process::exit(cli::run(std::env::args_os().skip(1), probe));
+    std::process::exit(cli::run(std::env::args_os().skip(1), |host| {
+        let mut reading = probe(host)?;
+        reading.live_native_writers = native_writer_policy::local_writer_count();
+        Ok(reading)
+    }));
 }

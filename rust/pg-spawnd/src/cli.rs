@@ -397,6 +397,7 @@ mod tests {
             load1: None,
             load5: None,
             load15: None,
+            live_native_writers: None,
             psi_mem_avg10: None,
             psi_cpu_avg10: None,
             swap_in_pages: None,

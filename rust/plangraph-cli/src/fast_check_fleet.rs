@@ -84,7 +84,15 @@ fn read_probe(mut command: Command, timeout: Duration, cutoff: Instant) -> Optio
 impl Fleet for Machines {
     fn sample(&self, host: &Candidate, cutoff: Instant) -> Option<Sample> {
         let probe: HostProbe = match &host.route {
-            None => host_probe::probe(&self.local).ok()?,
+            None => {
+                let mut command = Command::new("pg-spawnd");
+                command.args(["probe", "--json", "--host-id", &self.local]);
+                if let Some(state) = &self.writer_state {
+                    command.env("PLANGRAPH_SPAWN_STATE", state);
+                }
+                read_probe(command, PROBE_TIMEOUT, cutoff)
+                    .or_else(|| host_probe::probe(&self.local).ok())?
+            }
             Some(_) => {
                 let probe = words(&["pg-spawnd", "probe", "--json", "--host-id", &host.name]);
                 read_probe(
@@ -127,6 +135,7 @@ impl Fleet for Machines {
             mem_available_mb: probe.mem_available_mb,
             cpus: probe.cpus,
             load1: probe.load1,
+            live_native_writers: probe.live_native_writers.unwrap_or_default(),
             unavailable,
         })
     }
