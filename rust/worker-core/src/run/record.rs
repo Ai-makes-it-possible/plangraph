@@ -35,6 +35,7 @@ pub enum Status {
     DryRun,
     NeedsInput,
     Orphaned,
+    ReviewUnseated,
 }
 
 impl Status {
@@ -53,6 +54,7 @@ impl Status {
             Self::DryRun => "dry_run",
             Self::NeedsInput => "needs_input",
             Self::Orphaned => "orphaned",
+            Self::ReviewUnseated => REVIEW_UNSEATED,
         }
     }
     pub fn parse(value: &str) -> Option<Self> {
@@ -70,6 +72,7 @@ impl Status {
             Self::DryRun,
             Self::NeedsInput,
             Self::Orphaned,
+            Self::ReviewUnseated,
         ]
         .into_iter()
         .find(|s| s.as_str() == value)
@@ -92,14 +95,18 @@ pub fn releases_ownership(status: &str) -> bool {
         Some(status) => status.is_terminal(),
         None => matches!(
             status,
-            "timed_out"
-                | "killed"
-                | "succeeded"
-                | "skipped"
-                | "terminated_after_answer"
-                | REVIEW_UNSEATED
+            "timed_out" | "killed" | "succeeded" | "skipped" | "terminated_after_answer"
         ),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn unseated_review_is_terminal_and_releases_ownership() {
+    let status = Status::parse(REVIEW_UNSEATED).expect("persisted native status");
+    assert_eq!(status.as_str(), REVIEW_UNSEATED);
+    assert!(status.is_terminal());
+    assert!(releases_ownership(REVIEW_UNSEATED));
 }
 
 /// The most item keys one card or run record holds (a batch or a landed part).
@@ -234,6 +241,7 @@ impl RunRecord {
                         | Timeout
                         | NeedsInput
                         | Orphaned
+                        | ReviewUnseated
                 )
         ) {
             return Err(RecordError::BadTransition);

@@ -293,13 +293,6 @@ Mixed seat/non-seat coverage never resolves a seat to an unrelated chosen leg. O
 At serve startup, on `ps` and before local admission counts, Rust checks the recorded supervisor PID and its Linux start tick. A missing supervisor or a reused PID settles a running record as `failed` with reason `orphaned`. If the child exit was already saved, the record keeps that exit and output. Older local records can supply the PID through their stderr `.pid` file. The host that owns the process reconciles it. `pg-spawnd reconcile-supervisors` refreshes the local inventory under `PLANGRAPH_SPAWN_STATE` when state is available. With a run ID it prints the terminal snapshot or `null` when it has no readable terminal record. The private `--probe` form reads a queued record as JSON on stdin and returns `true` only when it can confirm that the supervisor has exited. If the helper cannot respond, compatibility inventory reads use the saved records, wait retries within its deadline, and supervised queues keep their records until the probe confirms the supervisor's exit.
 
 Native writer records also carry the owning Rust process as `pid` and `pid_start`. Reconciliation uses that pair when available so records written by earlier resume commands follow the current supervisor even if they still carry the launch supervisor's fields.
-
-Before a native writer starts or resumes, the owning supervisor verifies its absolute
-`PG_SPAWND_PYTHON` override or registered interpreter and import roots. It saves the
-pin in the private run record. Family lookup, brief rendering, route preview, and
-launch use the pinned virtual environment and admitted import settings. An invalid
-pin or failed helper import stops the turn with `review_interpreter_unavailable`.
-
 Writing run roles (implement/fix) guard shared .git/config against in-place mutations (e.g. core.autocrlf), restoring original bytes and failing the run if changed. The spawner kills only the process tree it started: the root is proven ours at spawn (direct child, own group; or Job Object member), a snapshot of its descendants is taken before any signal, and a kill is verified (up to 10 s). Survivors fail the run with reason `kill_incomplete` (event `kill_incomplete`, `survivors` pids): no fall-through leg, no second writer. Runs use argv exec only (no shell wrapper), enforced by a static guard test.
 
 Slice 1 cancellation with survivors ends the run as `failed` with reason `kill_incomplete` and never publishes `cancelled`; already-terminal cancellation results keep their status and exit code. Leg probes track spawned job IDs (not shared working directories), wait at most five seconds per launch/cancel/monitor cleanup operation, and attempt every owned job even after an error. Incomplete cleanup retains the temporary directory and reports the error. A canceled probe propagates cancellation after cleanup, with any cleanup error as the cause. `setsid` containment and periodic reaping are not implemented yet.
@@ -334,10 +327,12 @@ one prior manifest across reused witnesses. The validator also reads older
 receipts with a prior manifest embedded in each witness. Dispatch releases
 the patch plan before validating and writing the joined receipt.
 
-Live split dispatch rechecks required families after route preview. If a required family
-is unavailable, `review-parts` returns `review_route_refusal` before any seat launches.
-It carries kind `policy`, stage `split_dispatch`, and reason `required_review_family_unavailable`.
-The native writer defers the exact head. CLI callers retain the refusal diagnostic.
+Live split dispatch checks both required families again after route preview.
+When a family is unavailable, the supervisor returns a typed
+`review_route_refusal` with kind `policy`, stage `split_dispatch` and reason
+`required_review_family_unavailable` before launching any seats.
+Native review family lookup and brief rendering use the owning writer's
+admitted interpreter. Helper failures retain bounded, redacted stderr.
 
 On a host with build mounts, the launch adapter takes an admitted Cargo
 placement from Rust. Launch preparation revalidates the pin before assigning

@@ -115,6 +115,47 @@ fn batch_review_deferral_retries_review_without_push() {
     }
 }
 
+/// Restart after the binding was published but before the deferred steps file was replaced.
+#[test]
+fn interrupted_deferred_checkpoint_recovers_only_the_bound_prefix() {
+    let fixture = Fixture::new();
+    fixture.interrupt("interrupt-deferred");
+    let steps = fixture.steps();
+    let intent = steps.with_file_name("batch-steps-intent.json");
+    let binding = steps.with_file_name("batch-steps-inputs.json");
+    let prefix = fs::read(&steps).unwrap();
+    let in_flight = fs::read(&intent).unwrap();
+    assert_eq!(fixture.run("accept").code, Some(12));
+    let committed = fs::read(&steps).unwrap();
+    let checkpoint: serde_json::Value =
+        serde_json::from_slice(&fs::read(binding).unwrap()).unwrap();
+    use sha2::{Digest, Sha256};
+    assert_eq!(
+        checkpoint["previous_review_prefix_sha256"],
+        format!("{:x}", Sha256::digest(&prefix))
+    );
+    assert_eq!(
+        checkpoint["steps_sha256"],
+        format!("{:x}", Sha256::digest(&committed))
+    );
+    fs::write(&intent, in_flight).unwrap();
+    let mut modified_prefix = prefix.clone();
+    modified_prefix.push(b' ');
+    fs::write(&steps, modified_prefix).unwrap();
+    fixture.run("accept").refusal("steps file digest differs");
+    fs::write(&steps, prefix).unwrap();
+    let receipt = fixture.run("accept");
+    assert_eq!(receipt.code, Some(12), "{receipt:?}");
+    assert_eq!(receipt.json()["attempt"], 1);
+    assert_eq!(receipt.json()["cause"]["stage"], "split_dispatch");
+    assert!(!intent.exists());
+    assert_eq!(fs::read(&steps).unwrap(), committed);
+    assert_eq!(
+        fixture.calls(),
+        ["claim", "worktree", "write", "fast_checks", "review"]
+    );
+}
+
 #[test]
 fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
     use pg_worker_core::{

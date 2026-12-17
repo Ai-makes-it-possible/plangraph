@@ -321,7 +321,7 @@ impl Host {
     /// Review prompt for `head`: review skill, writer brief, diff range (the delta from the
     /// previous review's head when it is an ancestor) and the required closing lines.
     pub(super) fn review_prompt(
-        &mut self,
+        &self,
         (base, diff_base): (&str, &str),
         head: &str,
         previous: Option<(&str, &str)>,
@@ -444,16 +444,7 @@ impl Host {
         let tag = format!("{}-{}", &head[..8.min(head.len())], self.reviews_started);
         fs::create_dir_all(&self.reviews).map_err(|e| e.to_string())?;
         let skill = self.skill("review").unwrap_or_default();
-        let python_src = self.python_src.clone();
-        let tool_path = self.tool_path.clone();
-        let trusted_python = || {
-            let mut command = python.as_ref().map_or_else(
-                || pg_worker_core::writer_families::python_command(python_src.as_deref()),
-                pg_worker_core::writer_families::ReviewPython::command,
-            );
-            command.env("PATH", &tool_path);
-            command
-        };
+        let trusted_python = || self.helper_python(python.as_ref());
         // Every writer family of base..head (trailers, plus the served writer model) is excluded.
         let families = pg_worker_core::writer_families::writer_families(
             &self.cwd,

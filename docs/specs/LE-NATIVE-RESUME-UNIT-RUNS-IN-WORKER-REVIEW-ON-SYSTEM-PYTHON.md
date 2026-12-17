@@ -2,8 +2,8 @@
 
 - plan_source. PLAN-pipeline-2026-12-17.v1.1.md, A7 and sections 2 and 7. Keeper batch phase 1 v1, A7.
 - base commit. 1eaad4bb1ff9ed9d524e24729c76f12787fb6336
-- card SHA-256. c63a73ce4a0d1cc7c6bb349fc86205fd2c37871cc394ac1eabb0c0f353e7070d
-- tree SHA-256. d9cae6788798080d3731295d3706118d892ecfe7097fa48d331579a946d8ba5f
+- card SHA-256. 5d7b1182ae3922721b691d3df73102c1136f23356e19bc6e1823ac892582c12e
+- tree SHA-256. ee7ad75b463514e8101fc59e7fe4d5b58d353ed7d5580bd3ad0692af70eb25a9
 - evidence_after_deploy. On an approved resumed writer canary, retain the trusted routing failure kind, exact unreviewed head, released seat/placement and exit receipt. Include a completed weak review in the replay for comparison.
 
 ## Objective
@@ -51,6 +51,6 @@ Changing model/provider eligibility, review acceptance, review retry budget, the
 
 ## Acceptance
 
-- Estimated implementation write set. 45 files and 3,603 added plus deleted lines, including backport hunks, Rust regressions and docs. Zero Python lines.
+- Estimated implementation write set. 56 files and 3,603 added plus deleted lines, including backport hunks, Rust regressions and docs. Zero Python lines.
 - The sibling card and tree define the write set. U1 creates `capabilities.toml` once. For overlapping files serialize U1 → U2 → U3 → A6 → A7 on integration, independently of the plan's section 7 prerequisites. Later writers rebase on the prior overlapping change, add only their own rows to shared metadata and rerun the recovered-run, batch checkpoint and native resume regressions on the combined base. A7 owns run-to-review outcome and checkpoint handling, A6 owns publication and sandbox recovery, and U1 owns sink fencing. G2a remains its own slot-only PR, with its existing witness and a maximum of 12 files and 400 added plus deleted lines. A7 follows that repair under R1.
 - Run the sibling card's Rust targets after reading the Rust build skill. The cases cover fresh and resumed review, terminal batch deferral and explicit retry, the native push guard and legacy checkpoint compatibility.

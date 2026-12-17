@@ -136,7 +136,7 @@ or timeout, the cancellation marker blocks another leg while the owner
 finishes cleanup.
 The writer keeps its inherited target for preflight. The worker releases the
 directory at review teardown. `PLANGRAPH_NATIVE_REVIEW_CLI`, a JSON argv array, replaces
-`python3 -m plangraph.spawner.cli`. The review prompt uses the versioned review
+the default spawner module command. The review prompt uses the versioned review
 brief and includes the writer's done criteria and invariants, both SHAs, changed
 public symbols and their first callers, the writer session log and any test evidence
 already available for the exact head. The completed run's
@@ -203,7 +203,9 @@ An unavailable route records `review_status: deferred_to_batch_seat` with
 The cause records the stage and reason for a policy refusal, verified quota
 limit, or routing infrastructure failure. An untyped command failure retains
 its redacted diagnostic as infrastructure evidence. A completed seat still
-uses the existing verdict checks and retry budget.
+uses the existing verdict checks and retry budget. Live split dispatch
+rechecks both required families after preview. A missing family produces
+`required_review_family_unavailable` at `split_dispatch` before any seat launches.
 
 The writer releases its place with exit 12 (`review_unseated`) and leaves the
 head ineligible for publication. A batch stores the deferral against its exact
@@ -215,9 +217,11 @@ retry it. The original verdict checkpoint format remains readable.
 The owning supervisor pins its absolute `PG_SPAWND_PYTHON` override or its
 registered Plangraph interpreter and import roots before a writer turn. The
 worker checks the spawner import and review helpers, saves the verified pin
-in the private run record and uses it again on resume. Missing or changed
-interpreter bindings report `review_interpreter_unavailable` before a turn
-starts.
+in the private run record, and uses it for test inventory, preflight, review
+and resume. An independent late finisher binds to the writer's pin and
+resolves the owning host's interpreter for legacy records. Missing or changed
+bindings report `review_interpreter_unavailable`. Failed helper imports
+include bounded, redacted diagnostics.
 The card's `review_dir` selects a target-host directory; the default is
 `<worktree>/reviews`. The run record stores `writer_status_path` and
 `writer_slices_path`. A card can set either path explicitly using an absolute

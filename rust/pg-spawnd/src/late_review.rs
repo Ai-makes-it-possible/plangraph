@@ -131,9 +131,7 @@ fn read_run(state: &Path, request: &Value) -> Result<Value, String> {
 fn pending_python(request: &Value) -> Result<impl Fn() -> std::process::Command + '_, String> {
     let python = match request.get("review_python") {
         Some(value) => {
-            let pin: ReviewPython = serde_json::from_value(value.clone())
-                .map_err(|_| "review_interpreter_unavailable: invalid late review pin")?;
-            pin.revalidate()
+            let pin = ReviewPython::from_saved(value)
                 .map_err(|reason| format!("review_interpreter_unavailable: {reason}"))?;
             Some(pin)
         }
@@ -336,7 +334,16 @@ fn bind_finisher_interpreter(state: &Path, request: &mut Value) -> Result<(), St
             "review_interpreter_unavailable: late review differs from the writer record".into(),
         );
     }
-    request["review_python"] = writer["review_python"].clone();
+    let repo = writer["repo"]
+        .as_str()
+        .map(Path::new)
+        .ok_or("review_interpreter_unavailable: late review writer checkout missing")?;
+    let tools = writer["tool_path"]
+        .as_str()
+        .ok_or("review_interpreter_unavailable: late review writer tool PATH missing")?;
+    let python = super::native_writer_host::admit_review_python(&writer, repo, tools)
+        .map_err(|reason| format!("review_interpreter_unavailable: {reason}"))?;
+    request["review_python"] = json!(python);
     Ok(())
 }
 

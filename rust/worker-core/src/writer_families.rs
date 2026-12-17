@@ -26,6 +26,14 @@ pub struct ReviewPython {
 }
 
 impl ReviewPython {
+    /// Read and revalidate an interpreter pin from private supervisor state.
+    pub fn from_saved(value: &Value) -> Result<Self, String> {
+        let pin: Self =
+            serde_json::from_value(value.clone()).map_err(|_| "malformed saved interpreter pin")?;
+        pin.revalidate()?;
+        Ok(pin)
+    }
+
     /// Verify a venv entry without dereferencing its invocation path.
     pub fn admit(
         program: PathBuf,
@@ -169,18 +177,33 @@ fn run_python(
     let mut command = python();
     command.args(["-c", code]).stdin(Stdio::from(stdin));
     let deadline = Instant::now() + Duration::from_secs(30);
-    let out = crate::host_command::capture_until(
-        &mut command,
-        Some((deadline, deadline)),
-        &mut false,
-        false,
-        Ok,
-    )
-    .map_err(|error| format!("refused: {what} failed: {error}"))?;
+    let out = crate::host_command::capture_with_stdin(&mut command, deadline)
+        .map_err(|error| format!("refused: {what} failed: {error}"))?;
     if !out.status.success() {
-        return Err(format!("refused: {what} failed: {}", out.status));
+        let diagnostic = crate::redact::redact(String::from_utf8_lossy(&out.stderr).trim());
+        return Err(format!(
+            "refused: {what} failed ({}): {diagnostic}",
+            out.status
+        ));
     }
     Ok(out.stdout)
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_review_helper_retains_redacted_stderr() {
+    let helper = || {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "echo 'ImportError: missing fixture module' >&2; echo 'API_TOKEN=fixture_token_value' >&2; exit 2"]);
+        command
+    };
+    let error = run_python(&helper, "", Vec::new(), "family table").unwrap_err();
+    assert!(
+        error.contains("ImportError: missing fixture module"),
+        "{error}"
+    );
+    assert!(error.contains("API_TOKEN=[REDACTED]"), "{error}");
+    assert!(!error.contains("fixture_token_value"), "{error}");
 }
 
 /// Probe the same family and brief helpers used during live review on empty fixture data.

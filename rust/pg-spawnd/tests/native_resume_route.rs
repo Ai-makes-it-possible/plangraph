@@ -63,16 +63,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let output = env!("CARGO_BIN_EXE_pg-spawnd");
-        let run_target = std::env::var_os("CARGO_TARGET_DIR").is_some_and(|target| {
-            let target = Path::new(&target);
-            target
-                .file_name()
-                .and_then(std::ffi::OsStr::to_str)
-                .is_some_and(pg_worker_core::run::record::valid_run_id)
-                && Path::new(output).starts_with(target)
-        });
-        let fixture = Self::prepare(if run_target { output } else { binary::spawnd() });
+        let fixture = Self::prepare();
         let output = fixture.fresh(fixture.command(), true);
         assert!(
             output.status.success(),
@@ -95,7 +86,8 @@ impl Fixture {
     }
 
     /// Set up the repository and host before the first native writer turn.
-    fn prepare(spawnd: &'static str) -> Self {
+    fn prepare() -> Self {
+        let spawnd = binary::spawnd();
         let root = tempfile::tempdir().unwrap();
         let repo = root.path().join("repo");
         let remote = root.path().join("remote.git");
@@ -169,6 +161,9 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
             saved["card"]["review_leg"] = json!("claude-sonnet-5-5-high");
             saved["card"]["review_override_reason"] = json!("D-6550 fixture review");
         }
+        if self.repo.join("tools/preflight.py").is_file() {
+            saved["card"]["files"] = json!(["writer.txt"]);
+        }
         let request = self.directory.join("native-request.json");
         fs::write(&request, saved.to_string()).unwrap();
         command.arg("native-writer").arg(request).output().unwrap()
@@ -228,6 +223,21 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
         serde_json::from_slice(&output.stdout)
             .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stderr)))
     }
+}
+
+#[test]
+fn managed_run_target_requires_a_pool_stamp_and_matching_binary() {
+    let scratch = tempfile::tempdir().unwrap();
+    let target = scratch.path().join("run-fixture");
+    fs::create_dir(&target).unwrap();
+    let executable = target.join("debug/pg-spawnd");
+    assert!(!binary::managed_run_target(&target, &executable));
+    pg_worker_core::cargo_run_target::touch_run_target(&target);
+    assert!(binary::managed_run_target(&target, &executable));
+    assert!(!binary::managed_run_target(
+        &target,
+        &scratch.path().join("debug/pg-spawnd")
+    ));
 }
 
 #[test]

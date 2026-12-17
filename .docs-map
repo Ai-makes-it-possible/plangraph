@@ -64,6 +64,9 @@ rust/pg-spawnd/src/external_run_gate_tests.rs -> docs/operations/spawner-prompt-
 rust/pg-spawnd/src/native_writer_test_driver.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/tests/native_writer_fixture/card.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/tests/native_writer_fixture/review_transport.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/tests/native_writer_fixture/review_interpreter_cases.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/tests/native_writer_fixture/review_split_cases.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/src/native_batch_steps_replay_tests.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_review_route.rs -> docs/native-codex-writer.md
 rust/worker-core/src/batch_steps.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_push.rs -> docs/native-codex-writer.md

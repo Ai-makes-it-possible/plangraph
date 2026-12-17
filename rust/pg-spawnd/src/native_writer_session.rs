@@ -199,13 +199,9 @@ fn preflight(host: &Host, codex: &Path, writer: &Command) -> Result<(), String> 
     }
     let record = super::commands::read_record(&host.record_path)?;
     let python = host.review_python(&record)?;
-    let mut command = python.as_ref().map_or_else(
-        || pg_worker_core::writer_families::python_command(host.python_src.as_deref()),
-        pg_worker_core::writer_families::ReviewPython::command,
-    );
+    let mut command = host.helper_python(python.as_ref());
     command
         .current_dir(&host.cwd)
-        .env("PATH", &host.tool_path)
         .args(["-c", "import sys; from plangraph.spawner.launch_spec import native_codex_preflight; sys.exit(native_codex_preflight(sys.argv[1:]))"])
         .arg(codex)
         .arg(&host.state);

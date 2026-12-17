@@ -2,7 +2,7 @@
 #[test]
 fn review_regression_fix_inventory_excludes_integrated_commits() {
     let directory = tempfile::tempdir().unwrap();
-    let (mut host, _, cwd) = super::sandbox_tests::fixture_host(&directory);
+    let (host, _, cwd) = super::sandbox_tests::fixture_host(&directory);
     let git = |args: &[&str]| {
         let result = pg_worker_core::git_test_support::command(&cwd)
             .args(args)

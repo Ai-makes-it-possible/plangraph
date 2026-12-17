@@ -191,10 +191,9 @@ pub(crate) fn split_review_python(
             "split review differs from the owning writer record",
         ));
     }
-    let python: pg_worker_core::writer_families::ReviewPython =
-        serde_json::from_value(writer["review_python"].clone())
-            .map_err(|_| unavailable("invalid split writer interpreter"))?;
-    python.revalidate().map_err(|reason| unavailable(&reason))?;
+    let python =
+        pg_worker_core::writer_families::ReviewPython::from_saved(&writer["review_python"])
+            .map_err(|reason| unavailable(&reason))?;
     Ok(Some(python))
 }
 

@@ -114,13 +114,27 @@ pub fn output_before(
 
 /// Run one command within the supplied deadline and preserve its exit status.
 pub fn capture(command: &mut Command, timeout: Duration) -> io::Result<Output> {
+    isolate_git(command);
+    capture_output(command, Some(timeout), None)
+}
+
+/// Capture both bounded streams before an absolute deadline, retaining caller stdin.
+pub fn capture_with_stdin(command: &mut Command, deadline: Instant) -> io::Result<Output> {
+    capture_output(command, None, Some((deadline, deadline)))
+}
+
+/// Collect the completed streams using the same limit for stdout and stderr.
+fn capture_output(
+    command: &mut Command,
+    timeout: Option<Duration>,
+    window: Option<(Instant, Instant)>,
+) -> io::Result<Output> {
     let stdout = tempfile::tempfile()?;
     let stderr = tempfile::tempfile()?;
-    isolate_git(command);
     command
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?);
-    run_bounded(command, Some(timeout), None, &mut false, false, |status| {
+    run_bounded(command, timeout, window, &mut false, false, |status| {
         Ok(Output {
             status,
             stdout: read_bounded(stdout)?,

@@ -38,18 +38,62 @@ pub(super) fn install(root: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
+#[path = "review_interpreter_cases.rs"]
+mod interpreter_cases;
+
+#[cfg(test)]
+#[path = "review_split_cases.rs"]
+mod split_cases;
+
+#[cfg(test)]
 mod runs {
     use super::super::{finished_resume, Fixture};
+    use serde_json::json;
     use serde_json::Value;
     use std::{
         fs,
-        os::unix::{fs::PermissionsExt, net::UnixStream},
-        process::{Child, Command, Stdio},
-        time::{Duration, Instant},
+        io::Write,
+        process::{Command, Stdio},
     };
 
+    /// Verify that the native admission policy sees its one writer place free.
+    pub(super) fn assert_place_released(fixture: &Fixture) {
+        let state = fixture.root.path().join("state");
+        let mut child = fixture
+            .command()
+            .args(["native-writer-policy", "capacity"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(
+            child.stdin.take().unwrap(),
+            "{}",
+            json!({
+                "profile":{}, "places":1, "card":fixture.record(), "state":state,
+            })
+        )
+        .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            json!([0, 1])
+        );
+    }
+
+    #[test]
+    fn resumed_review_uses_trusted_interpreter() {
+        super::interpreter_cases::check_resumed_interpreter();
+    }
+
+    #[test]
+    fn split_missing_family_after_preview_defers() {
+        super::split_cases::check_split_deferral_and_recovery();
+    }
+
     /// Exercise the default argv with no review-leg or transport override.
-    fn command(fixture: &Fixture) -> Command {
+    pub(super) fn command(fixture: &Fixture) -> Command {
         let mut command = fixture.command();
         command
             .env_remove("PLANGRAPH_NATIVE_REVIEW_CLI")
@@ -59,19 +103,19 @@ mod runs {
     }
 
     /// Set the response of the managed fixture transport for the next writer activation.
-    fn mode(fixture: &Fixture, name: &str) {
+    pub(super) fn mode(fixture: &Fixture, name: &str) {
         fs::write(fixture.root.path().join("managed/mode"), name).unwrap();
     }
 
     /// Launch the native writer and collect its private terminal record.
-    fn fresh(fixture: &Fixture, command: Command) -> Value {
+    pub(super) fn fresh(fixture: &Fixture, command: Command) -> Value {
         let output = fixture.fresh(command, false);
         assert!(output.status.success(), "{output:?}");
         fixture.record()
     }
 
     /// Confirm that the native review outcome retained an exact unreviewed head.
-    fn deferred(record: &Value, kind: &str, stage: &str) {
+    pub(super) fn deferred(record: &Value, kind: &str, stage: &str) {
         let status = &record["review_status"];
         assert_eq!(status, "deferred_to_batch_seat", "{record:#}");
         assert_eq!(record["status"], "review_unseated");
@@ -98,7 +142,7 @@ mod runs {
             ("quota", "quota"),
             ("launch_refused", "policy"),
         ] {
-            let fixture = Fixture::prepare(env!("CARGO_BIN_EXE_pg-spawnd"));
+            let fixture = Fixture::prepare();
             mode(&fixture, name);
             let record = fresh(&fixture, command(&fixture));
             let launched = name == "launch_refused";
@@ -108,6 +152,7 @@ mod runs {
                 "route_preview"
             };
             deferred(&record, kind, stage);
+            assert_place_released(&fixture);
             if name == "quota" {
                 assert_eq!(record["review_cause"]["reset_at"], 1900000000);
             }
@@ -120,6 +165,7 @@ mod runs {
             assert_eq!(ack["ok"], true, "{ack:#}");
             let resumed = finished_resume(&fixture);
             deferred(&resumed, kind, stage);
+            assert_place_released(&fixture);
             assert_ne!(resumed["final_head"], record["final_head"]);
         }
     }
@@ -127,7 +173,7 @@ mod runs {
     /// A completed seat still uses the same witness and verdict verification.
     #[test]
     fn weak_verdict_still_classifies() {
-        let fixture = Fixture::prepare(env!("CARGO_BIN_EXE_pg-spawnd"));
+        let fixture = Fixture::prepare();
         mode(&fixture, "weak");
         let record = fresh(&fixture, command(&fixture));
         assert_eq!(record["exit_code"], 4, "{record:#}");
@@ -145,130 +191,12 @@ mod runs {
             3
         );
 
-        let fixture = Fixture::prepare(env!("CARGO_BIN_EXE_pg-spawnd"));
+        let fixture = Fixture::prepare();
         mode(&fixture, "accept");
         let record = fresh(&fixture, command(&fixture));
         assert_eq!(record["review"]["verdict"], "ACCEPT", "{record:#}");
         assert_eq!(record["review"]["head"], record["final_head"]);
         assert_eq!(record["review_rounds"], 1);
-    }
-
-    /// Live split dispatch can run out of a required family after a nonempty preview.
-    #[test]
-    fn split_missing_family_after_preview_defers() {
-        let fixture = Fixture::prepare(env!("CARGO_BIN_EXE_pg-spawnd"));
-        mode(&fixture, "split");
-        let runtime = fixture.root.path().join("runtime");
-        let socket_dir = runtime.join("plangraph");
-        fs::create_dir_all(&socket_dir).unwrap();
-        fs::set_permissions(&socket_dir, fs::Permissions::from_mode(0o700)).unwrap();
-        let socket = socket_dir.join("spawnd.sock");
-        fs::write(
-            fixture
-                .root
-                .path()
-                .join(".config/plangraph/reliability.json"),
-            r#"{"review_parts":{"max_files":1}}"#,
-        )
-        .unwrap();
-        let _supervisor = Supervisor::start(&fixture, &socket);
-        let mut launch = command(&fixture);
-        launch.env("XDG_RUNTIME_DIR", &runtime);
-        let record = fresh(&fixture, launch);
-        deferred(&record, "policy", "split_dispatch");
-        assert_eq!(
-            record["review_cause"]["reason"],
-            "required_review_family_unavailable"
-        );
-        let trace = fs::read_to_string(fixture.root.path().join("managed/trace")).unwrap();
-        assert_eq!(
-            trace
-                .lines()
-                .filter(|line| line.starts_with("route "))
-                .count(),
-            2
-        );
-        assert!(!trace.contains("spawn "));
-        assert_eq!(
-            fs::read_dir(fixture.root.path().join("state/runs"))
-                .unwrap()
-                .count(),
-            1
-        );
-    }
-
-    struct Supervisor(Child);
-
-    impl Supervisor {
-        /// Start the real launcher on a socket private to the fixture.
-        fn start(fixture: &Fixture, socket: &std::path::Path) -> Self {
-            let mut command = fixture.command();
-            let child = command
-                .args(["serve", "--no-scope", "--socket"])
-                .arg(socket)
-                .arg("--state")
-                .arg(fixture.root.path().join("state"))
-                .stdout(Stdio::null())
-                .spawn()
-                .unwrap();
-            let supervisor = Self(child);
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while UnixStream::connect(socket).is_err() {
-                assert!(Instant::now() < deadline, "supervisor socket unavailable");
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            supervisor
-        }
-    }
-
-    impl Drop for Supervisor {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-
-    /// A resumed writer uses its saved pin or its owning host's legacy registry entry.
-    #[test]
-    fn resumed_review_uses_trusted_interpreter() {
-        for legacy in [false, true] {
-            let fixture = Fixture::prepare(env!("CARGO_BIN_EXE_pg-spawnd"));
-            let program = fixture.root.path().join("managed/bin/python");
-            let mut launch = command(&fixture);
-            launch.env("PG_SPAWND_PYTHON", &program);
-            let mut prior = fresh(&fixture, launch);
-            assert_eq!(
-                prior["review_python"]["program"],
-                serde_json::json!(program)
-            );
-            let saved_pin = prior["review_python"].clone();
-            if legacy {
-                prior.as_object_mut().unwrap().remove("review_python");
-                fs::write(fixture.directory.join("record.json"), prior.to_string()).unwrap();
-            }
-            fixture.expire_start_window();
-            let resumed = fixture.resume_with(command(&fixture), &fixture.request());
-            assert_eq!(resumed["ok"], true, "{resumed:#}");
-            let record = finished_resume(&fixture);
-            assert_eq!(record["review"]["verdict"], "ACCEPT", "{record:#}");
-            assert_eq!(record["review_python"]["program"], saved_pin["program"]);
-        }
-        for broken in [false, true] {
-            let fixture = Fixture::prepare(env!("CARGO_BIN_EXE_pg-spawnd"));
-            if broken {
-                mode(&fixture, "broken_imports");
-            } else {
-                fs::remove_file(fixture.root.path().join("managed/bin/python")).unwrap();
-            }
-            let record = fresh(&fixture, command(&fixture));
-            assert!(record["reason"]
-                .as_str()
-                .unwrap()
-                .starts_with("review_interpreter_unavailable"));
-            assert!(record["ended"].is_number());
-            assert!(record["session_id"].is_null());
-            assert!(!fixture.directory.join("native.log").exists());
-        }
     }
 }
 
@@ -297,9 +225,19 @@ fn main() {
         .append(true)
         .open(venv.join("trace"))
         .unwrap();
+    if argv
+        .get(3)
+        .is_some_and(|arg| arg.ends_with("/tools/preflight.py"))
+    {
+        assert_eq!(argv[4], "brief-tests");
+        writeln!(trace, "brief-tests").unwrap();
+        println!(r#"["tests/review_inventory.rs"]"#);
+        return;
+    }
     if let Some(index) = argv.iter().position(|arg| arg == "-c") {
         writeln!(trace, "helper").unwrap();
         if mode == "broken_imports" {
+            eprintln!("ImportError: missing fixture module");
             std::process::exit(2);
         }
         helper(&argv[index + 1]);
