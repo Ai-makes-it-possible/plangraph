@@ -1,0 +1,18 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/ci_select/gate.rs	write	145	protected deployed matrix and original attempt validation	changed
+rust/plangraph-cli/src/ci_select/mod.rs	write	24	repair evaluator registration	changed
+rust/plangraph-cli/src/ci_select/command.rs	write	50	repair-gate command and protected merge dispatch	changed
+rust/plangraph-cli/src/ci_select/repair.rs	write	340	exact repair scope evidence and status check	new
+rust/plangraph-cli/src/ci_select/repair_state.rs	write	380	campaign lock catch-up publication and hand retirement	new
+rust/plangraph-cli/src/land/mod.rs	write	14	repair transition adapter registration	changed
+rust/plangraph-cli/src/land/alpha.rs	write	150	local compare-and-set and guarded source-to-remote-alpha publish	changed
+rust/plangraph-cli/src/land/tick.rs	write	105	catch-up retirement and campaign closure read-back	changed
+rust/plangraph-cli/src/land/main_gh.rs	write	95	trusted evidence lookup required App status and expected-head merge	changed
+rust/plangraph-cli/tests/ci_select_entry/repair.rs	write	385	admission publisher transition and incomplete CI fixtures	new
+rust/plangraph-cli/tests/ci_select_entry/repair_catchup.rs	write	335	published alpha and staging conflict crash and publication fixtures	new
+rust/plangraph-cli/tests/ci_select_entry.rs	write	12	integration fixture registration	changed
+docs/landing-train.md	write	85	attended temporary repair and catch-up operation	changed
+docs/ci-gate.md	write	70	protected check workflow and evidence identity	changed
+.docs-map	write	14	registration for repair sources and fixtures	changed
+changelog.d/PIPELINE-REPAIR-PATH-GUARDS.md	write	10	temporary refusal guards	new
+capabilities.toml	write	10	register repair-gate and its documentation	new
