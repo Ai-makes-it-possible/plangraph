@@ -259,6 +259,7 @@ impl LandingForge for FakeForge {
     }
 }
 
+/// Publish the waiting parts while excluding a READY entry whose head is already on main.
 #[test]
 fn tick_builds_three_parts_folds_one_aged_part_and_resumes_publication() {
     use crate::land::build_tests::Fx;
@@ -338,10 +339,10 @@ fn tick_builds_three_parts_folds_one_aged_part_and_resumes_publication() {
     run(&main, &mut forge).unwrap();
     assert_eq!(forge.runs, [100, 101]);
     assert!(!journal.exists());
-    assert_eq!(
-        manifests(&config.out, &forge.open).unwrap()[0].parts.len(),
-        4
-    );
+    let open = manifests(&config.out, &forge.open).unwrap();
+    let mut part_numbers: Vec<_> = open[0].parts.iter().map(|part| part.pr).collect();
+    part_numbers.sort_unstable();
+    assert_eq!(part_numbers, [1, 2, 3, 4]);
 
     run(&main, &mut forge).unwrap();
     assert_eq!(forge.runs, [100, 101]);

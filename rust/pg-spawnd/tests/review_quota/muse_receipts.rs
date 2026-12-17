@@ -2,8 +2,8 @@ use super::*;
 use serde_json::Value;
 use std::{fs, path::Path};
 
-/// Build the exact comparison used by both the Muse seat and its eventual replacement.
-fn comparison() -> (tempfile::TempDir, String, String) {
+/// Build an isolated Git comparison for the Muse seat and its eventual replacement.
+pub(super) fn comparison() -> (tempfile::TempDir, String, String) {
     let repo = tempfile::tempdir().unwrap();
     let git = |args: &[&str]| {
         let output = pg_worker_core::git_test_support::command(repo.path())

@@ -570,6 +570,7 @@ The optional `admission` object starts new trains when no observed train needs
 a transition. It supplies the regular READY parts file as `ready`, and the
 controller's currently free `free_hosts` and `free_runners` counts after
 accounting for work already in progress. Native candidates use the tick's receipt check.
+The tick excludes READY heads already reachable from main before considering receipts.
 Candidates keep whole stacks and use paths disjoint from published trains and other candidates. A
 green train parked while waiting for review releases its CI slot and keeps
 its parts reserved while the train remains open. A

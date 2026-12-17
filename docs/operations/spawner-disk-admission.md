@@ -287,7 +287,9 @@ log row includes the CPU load and pressure that led to its placement.
 Native writer turns and local Cargo checks share the existing host build slots.
 Slot count follows the configured CPU, RAM and measured work-drive capacity.
 The run keeps its private Cargo target between turns and releases its build
-slot when the active command finishes.
+slot when the active command finishes. The batch runner saves the terminal
+record before reclaiming the target. A failed final worktree check is saved
+with the diagnostic and the run still releases its target.
 
 When a slot, target lease, review seat or exact-head CI result is pending, the
 supervisor keeps the current head and waits. The run record's `capacity_wait`

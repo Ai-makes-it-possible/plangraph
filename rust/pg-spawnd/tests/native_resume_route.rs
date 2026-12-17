@@ -337,7 +337,7 @@ fn refuses_mismatched_pins_before_start() {
     assert_eq!(git(cwd, &["rev-parse", "HEAD"]), prior["final_head"]);
 }
 
-/// The owner-local CLI can continue from a disk-stopped head with no prompt file or session.
+/// An owner-local resume from a disk stop still requires batch item status without a saved session.
 #[test]
 fn resume_disk_stopped_head_starts_a_distinct_run() {
     let fixture = Fixture::new();
@@ -345,11 +345,13 @@ fn resume_disk_stopped_head_starts_a_distinct_run() {
     prior["status"] = json!("failed");
     prior["reason"] = json!("disk_low");
     prior["exit_code"] = json!(8);
+    prior["manifest"]["brief"] =
+        json!("---\nname: batch-writer\n---\nfixture batch\nItem key: demo:REFERENCE\n");
     prior.as_object_mut().unwrap().remove("session_id");
     fs::write(fixture.directory.join("record.json"), prior.to_string()).unwrap();
     write_executable(
         fixture.root.path().join("bin/codex"),
-        "#!/bin/sh\ncase \"$1\" in\n  sandbox) shift; while [ \"$1\" != '--' ]; do shift; done; shift; exec \"$@\";;\n  --version) echo 'codex-cli 0.169.0'; exit 0;;\nesac\ngit rev-parse HEAD > resumed-from.txt\ncat >/dev/null\ngit add resumed-from.txt\ngit commit -q -m continued -m 'Plan-Item: demo:FIXTURE'\necho '{\"type\":\"thread.started\",\"thread_id\":\"fixture-session\"}'\necho '{\"type\":\"turn.completed\",\"usage\":{}}'\n",
+        "#!/bin/sh\ncase \"$1\" in\n  sandbox) shift; while [ \"$1\" != '--' ]; do shift; done; shift; exec \"$@\";;\n  --version) echo 'codex-cli 0.169.0'; exit 0;;\nesac\ncat >/dev/null\nif [ ! -f resumed-from.txt ]; then\n  git rev-parse HEAD > resumed-from.txt\n  git add resumed-from.txt\n  git commit -q -m continued -m 'Plan-Item: demo:FIXTURE'\nfi\necho '{\"type\":\"thread.started\",\"thread_id\":\"fixture-session\"}'\necho '{\"type\":\"turn.completed\",\"usage\":{}}'\n",
     );
     let output = fixture
         .command()
@@ -361,6 +363,13 @@ fn resume_disk_stopped_head_starts_a_distinct_run() {
         .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stderr)));
     assert_ne!(resumed["run_id"], RUN);
     assert_eq!(resumed["resume_from"]["head"], prior["final_head"]);
+    assert_eq!(resumed["manifest"]["brief"], prior["manifest"]["brief"]);
+    assert_eq!(resumed["manifest"]["name"], resumed["run_id"]);
+    assert_eq!(resumed["lane_admitted"], true);
+    assert_eq!(
+        resumed["reason"],
+        "batch incomplete: missing writer status for demo:FIXTURE"
+    );
     assert_eq!(fixture.record(), prior);
     let cwd = Path::new(resumed["cwd"].as_str().unwrap());
     assert_eq!(

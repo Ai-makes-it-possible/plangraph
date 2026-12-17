@@ -15,6 +15,7 @@ use serde_json::json;
 #[path = "review_quota/muse_receipts.rs"]
 mod muse_receipts;
 
+/// A refused Muse review falls through on the same comparison head.
 #[test]
 fn muse_refusal_moves_the_review_to_the_next_leg() {
     for (diagnostic, refusal) in [
@@ -24,33 +25,7 @@ fn muse_refusal_moves_the_review_to_the_next_leg() {
         let mut fixture = Fixture::with_muse(&format!(
             "#!/bin/sh\nprintf '%s\\n' '{{\"payload_type\":\"run.terminal.failed\",\"payload\":{{\"terminal\":\"failed\",\"reason\":\"{diagnostic}\"}}}}'\nexit 1\n"
         ));
-        let repo = tempfile::tempdir().unwrap();
-        let git = |args: &[&str]| {
-            let output = std::process::Command::new("git")
-                .current_dir(repo.path())
-                .args([
-                    "-c",
-                    "user.name=Fixture",
-                    "-c",
-                    "user.email=fixture@example.test",
-                ])
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{output:?}");
-            String::from_utf8(output.stdout).unwrap().trim().to_owned()
-        };
-        git(&["init", "-q"]);
-        std::fs::write(repo.path().join("caller.rs"), "old").unwrap();
-        git(&["add", "caller.rs"]);
-        git(&["commit", "-qm", "base"]);
-        let base = git(&["rev-parse", "HEAD"]);
-        std::fs::write(repo.path().join("caller.rs"), "new").unwrap();
-        git(&["commit", "-qam", "head"]);
-        let head = git(&["rev-parse", "HEAD"]);
-        let stamp = repo.path().join(".git/fast-checks");
-        std::fs::create_dir_all(&stamp).unwrap();
-        std::fs::write(stamp.join(&head), "green").unwrap();
+        let (repo, base, head) = muse_receipts::comparison();
         let first: serde_json::Value =
             serde_json::from_str(include_str!("../muse-leg.json")).unwrap();
         let next = json!({"id":"fallback","harness":"claude","model":"fixture-model","family":"anthropic"});

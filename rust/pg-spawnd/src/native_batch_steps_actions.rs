@@ -236,6 +236,7 @@ impl Actions {
         )
     }
 
+    /// Save the admitted batch brief and mark this attempt running.
     fn activate(&mut self) -> Result<(), String> {
         native_writer::clear_ended(&mut self.record, native_writer::SAVED_REOPEN_FIELDS);
         commands::mark_process(&mut self.record);
@@ -245,8 +246,7 @@ impl Actions {
         self.record["status"] = json!("running");
         self.record["effort"] = json!(self.host.effort);
         self.record["requested_model"] = json!(super::WRITER_MODEL);
-        self.record["manifest"] = json!({"name":self.host.run_id, "host":self.record["host"],
-            "worktree":self.host.cwd, "brief":self.host.brief, "effort":self.host.effort, "try_count":1});
+        self.record["manifest"] = native_writer::manifest(&self.record, &self.host.brief, 1);
         self.host.save(&self.record)
     }
 }
@@ -256,31 +256,40 @@ impl StepActions for Actions {
         self.restore_checkpoint(steps)
     }
 
+    /// Save the final outcome before releasing the private Cargo target.
     fn finish(&mut self, code: i32) -> Result<(), String> {
         if self.terminal_replay && self.record["exit_code"] == code {
             return Ok(());
         }
-        let mut dirty = false;
-        if let Ok(head) = self.host.head() {
+        let terminal_error = if let Ok(head) = self.host.head() {
             self.record["final_head"] = json!(head);
-            dirty =
-                native_writer::preserve_dirty_terminal(&mut self.host, &mut self.record, &head)?;
-            if dirty {
-                self.record["reason"] = json!("uncommitted_edits");
-            } else {
-                native_writer::collect_terminal_head(&mut self.host, &mut self.record, &head);
+            match native_writer::preserve_dirty_terminal(&mut self.host, &mut self.record, &head) {
+                Ok(false) => {
+                    native_writer::collect_terminal_head(&mut self.host, &mut self.record, &head);
+                    None
+                }
+                Ok(true) => Some("uncommitted_edits".to_owned()),
+                Err(error) => Some(error),
             }
-        }
-        self.record["exit_code"] = json!(if dirty && code == 0 { 7 } else { code });
-        self.record["status"] = json!(if code == 0 && !dirty {
-            "completed"
         } else {
-            "failed"
-        });
+            None
+        };
+        if let Some(reason) = &terminal_error {
+            self.record["reason"] = json!(reason);
+        }
+        let exit = if code == 0 && terminal_error.is_some() {
+            7
+        } else {
+            code
+        };
+        self.record["exit_code"] = json!(exit);
+        self.record["status"] = json!(if exit == 0 { "completed" } else { "failed" });
         self.record["ended"] = json!(pg_worker_core::run::finalize::now());
-        self.host.save(&self.record)?;
-        if dirty && code == 0 {
-            return Err("uncommitted_edits".into());
+        let saved = self.host.save(&self.record);
+        self.host.end_cargo_target(saved.is_ok());
+        saved?;
+        if let (0, Some(error)) = (code, terminal_error) {
+            return Err(error);
         }
         Ok(())
     }

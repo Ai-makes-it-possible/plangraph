@@ -435,8 +435,9 @@ under `~/code/plangraph`, independent of the service's working directory.
 The keeper host's `ci.variables` check reads the GitHub Actions repository
 variable names for the checkout's `origin` every 30 minutes. The oversight
 inbox gets one finding for each missing variable among `LAND_CREATOR_ID`,
-`CI_SELF_HOSTED`, and `CI_SELF_HOSTED_WIN`. A failed read produces a blind
-finding. Run `plangraph oversight run --check ci.variables` from the
+`CI_SELF_HOSTED`, and `CI_SELF_HOSTED_WIN`. The check reports a blind finding
+if the probe cannot resolve `origin` or list its variables. Run
+`plangraph oversight run --check ci.variables` from the
 repository to refresh the check. Variable values are excluded from the observation.
 
 To link a fix, copy the finding's `evidence.signature` from the JSON inbox into

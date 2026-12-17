@@ -267,14 +267,20 @@ pub(crate) fn high_med(text: &str) -> u64 {
         .filter(|line| crate::pre_review::finding_description(line).is_some())
         .count() as u64
 }
+/// Describe the admitted writer and retain the brief that determines its reporting obligations.
+pub(super) fn manifest(record: &Value, brief: &str, try_count: u64) -> Value {
+    json!({
+        "name":record["run_id"], "host":record["host"], "worktree":record["cwd"],
+        "brief":brief, "effort":record["effort"].as_str().unwrap_or("medium"), "try_count":try_count
+    })
+}
+
+/// Start the native writer lifecycle with the admitted brief.
 pub(crate) fn run(driver: &mut impl Driver, mut record: Value, brief: &str) -> Value {
     if let Some(result) = push::retry(driver, &mut record) {
         return finish(driver, record, result);
     }
-    record["manifest"] = json!({
-        "name":record["run_id"], "host":record["host"], "worktree":record["cwd"],
-        "brief":brief, "effort":record["effort"].as_str().unwrap_or("medium"), "try_count":0
-    });
+    record["manifest"] = manifest(&record, brief, 0);
     record["review_rounds"] = json!(0);
     let result = lifecycle(driver, &mut record, brief)
         .or_else(|failure| quota_stop(driver, &mut record, failure));
@@ -428,13 +434,13 @@ fn finish(
     record
 }
 
-/// Keep recovery evidence on the failed run even when writing the patch itself fails.
+/// Preserve dirty edits only when the checkout's Git configuration passed the turn gate.
 pub(super) fn preserve_dirty_terminal(
     driver: &mut impl Driver,
     record: &mut Value,
     head: &str,
 ) -> Result<bool, String> {
-    if !driver.tracked_changes()? {
+    if record["gitconfig_gate_failure"].is_string() || !driver.tracked_changes()? {
         return Ok(false);
     }
     let mut completion = "FAILED uncommitted_edits".to_owned();

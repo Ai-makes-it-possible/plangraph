@@ -28,7 +28,8 @@ Rust toolchain without loading compiler-cache settings from the PR checkout.
 Local affected checks and landing replay use the Rust `postgres-test-source`
 classifier. A SQLite import excludes a test selected only by the keeper import heuristic.
 The entry inventory reads top-level test names and source from the requested Git
-revision. Tests cover a dirty checkout and an untracked test alongside both backends.
+revision. The selector test changes a tracked file and adds a Postgres-compatible
+untracked file, then verifies that the inventory still reflects the committed tree.
 The CI dependency test checks that both Linux Rust jobs use the shared hashed lockfile when
 running the fast-check integration tests.
 The fast-check plan tests verify the selected steps and whether affected pytest
