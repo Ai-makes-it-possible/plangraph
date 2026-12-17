@@ -1,0 +1,5 @@
+path	disposition	budget	entry points	new or changed
+docs/omniroute-workstation-retirement.md	write	175	ordered checklist and live receipt schema with pre-cutover rollback	new
+rust/plangraph-cli/tests/gateway_retirement.rs	write	300	load shipped checklist, G1 readers and attended receipt replay	new
+changelog.d/PIPELINE-RETIRE-WORKSTATION-GATEWAY.md	write	10	operating change	new
+.docs-map	write	10	retirement procedure and fixture mapping	changed

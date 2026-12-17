@@ -1,0 +1,41 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PIPELINE-RETIRE-WORKSTATION-GATEWAY": {
+      "outcome": "Stop and disable the workstation gateway only after central proof and rollback rehearsal while preserving its data.",
+      "read_set": [
+        "deploy/omniroute/README.md",
+        "deploy/omniroute/apply.sh",
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "rust/plangraph-cli/src/review_gate.rs",
+        "rust/worker-core/src/review_part_receipt.rs",
+        "docs/opencode-gateway.md",
+        "docs/specs/OR-REGISTRY-RECONCILE.md"
+      ],
+      "write_set": [
+        "docs/omniroute-workstation-retirement.md",
+        "rust/plangraph-cli/tests/gateway_retirement.rs",
+        "changelog.d/PIPELINE-RETIRE-WORKSTATION-GATEWAY.md",
+        ".docs-map"
+      ],
+      "exports": [
+        "retirement_preflight",
+        "workstation_gateway_retired",
+        "retirement_receipt_replay"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test gateway_retirement",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 20000
+    }
+  }
+}
