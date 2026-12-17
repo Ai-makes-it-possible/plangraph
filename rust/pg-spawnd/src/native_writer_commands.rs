@@ -10,6 +10,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "native_writer_resume_supervisor_tests.rs"]
+mod resume_supervisor_tests;
+
 pub(super) fn read_record(path: &Path) -> Result<Value, String> {
     crate::records::read_record_file(path)
         .map_err(|error| error.into_error_data().message.into_owned())
@@ -29,18 +33,18 @@ pub(super) fn cargo_admission(value: Option<&Value>, resume: bool) -> Result<Pla
     }
 }
 
+/// Record the native writer process as the owner and supervisor of this activation.
 pub(super) fn mark_process(record: &mut Value) {
-    record["pid"] = json!(std::process::id());
-    record.as_object_mut().unwrap().remove("pid_start");
+    let pid = std::process::id();
+    record["pid"] = json!(pid);
+    record["supervisor_pid"] = json!(pid);
+    let fields = record.as_object_mut().unwrap();
+    fields.remove("pid_start");
+    fields.remove("supervisor_pid_start");
     #[cfg(target_os = "linux")]
-    if let Ok(stat) = fs::read_to_string("/proc/self/stat") {
-        if let Some(ticks) = stat
-            .rsplit_once(')')
-            .and_then(|(_, tail)| tail.split_whitespace().nth(19))
-            .and_then(|s| s.parse::<u64>().ok())
-        {
-            record["pid_start"] = json!(ticks);
-        }
+    if let Some(ticks) = pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid) {
+        fields.insert("pid_start".into(), json!(ticks));
+        fields.insert("supervisor_pid_start".into(), json!(ticks));
     }
 }
 
