@@ -337,6 +337,13 @@ first_run = "pg-spawnd --version prints and `pg-spawnd host` answers"
 
 [[binary]]
 package = "pg-spawnd"
+bin = "plangraph-spawn"
+install_paths = [{ path = "~/.local/bin/plangraph-spawn", hosts = ["all"] }]
+hosts = ["all"]
+first_run = "plangraph-spawn --help prints the installed spawner commands"
+
+[[binary]]
+package = "pg-spawnd"
 bin = "ci-temporal"
 not_deployed = "CI helper: .github/workflows/tests.yml runs it with cargo run; no host runs it"
 

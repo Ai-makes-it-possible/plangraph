@@ -83,6 +83,7 @@ pub(crate) fn call_tool_with_host(
 ) -> Result<CallToolResult, McpError> {
     dispatch(request, state, host, None)
 }
+/// Dispatch MCP commands with the same owner reads as the installed CLI.
 pub(crate) fn dispatch(
     request: &CallToolRequestParams,
     state: &std::path::Path,
@@ -154,7 +155,7 @@ pub(crate) fn dispatch(
                     crate::errors::ToolError::Internal("supervisor unavailable".into())
                         .into_error_data()
                 })?;
-                let record = crate::spawn::spawn(state, &args, host, runs)
+                let record = crate::runs::spawn_with_owner_wait(state, &args, host, runs)
                     .map_err(crate::errors::ToolError::into_error_data)?;
                 if let Some(error) = crate::errors::refused_record_error(&record) {
                     return Err(error);
@@ -182,11 +183,23 @@ pub(crate) fn dispatch(
         let payload = (|| {
             use serde_json::json;
             match name {
-                "plangraph_agent_ps" => Ok(json!({"runs": crate::records::list_runs(state)})),
-                "plangraph_agent_result" => crate::records::read_record(state, required("run_id")?),
-                "plangraph_agent_status" if args.contains_key("run_id") => {
-                    crate::records::read_record(state, required("run_id")?)
+                "plangraph_agent_ps" => {
+                    Ok(json!({"runs": crate::records_ps::list(state, false, false)}))
                 }
+                "plangraph_agent_result" | "plangraph_agent_status"
+                    if args.contains_key("run_id") =>
+                {
+                    let id = required("run_id")?
+                        .as_str()
+                        .ok_or_else(|| crate::errors::ToolError::Value("unknown run id".into()))?;
+                    crate::run_owner_client::read(
+                        state,
+                        id,
+                        false,
+                        crate::run_owner_client::QUERY_BUDGET,
+                    )
+                }
+                "plangraph_agent_result" => Err(crate::errors::ToolError::Key("run_id".into())),
                 "plangraph_agent_status" => {
                     if let Some(id) = args.get("job_id") {
                         return Err(crate::errors::ToolError::Key(format!(

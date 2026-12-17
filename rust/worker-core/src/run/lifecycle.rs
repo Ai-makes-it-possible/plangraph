@@ -135,6 +135,7 @@ impl<'a> Journal<'a> {
     }
 }
 
+/// Project bounded execution metadata for owner reads and fleet review reports.
 fn projection(record: &Value) -> Value {
     let phase = match record["status"].as_str() {
         Some("queued") => "queued",
@@ -148,14 +149,21 @@ fn projection(record: &Value) -> Value {
         "role",
         "item_key",
         "status",
+        "run_kind",
         "started",
         "ended",
         "exit_code",
+        "child_run_id",
+        "generation",
+        "resume_number",
+        "final_head",
+        "head_sha",
+        "reason",
         "review_of",
     ] {
         if let Some(value) = record
             .get(key)
-            .filter(|v| v.is_null() || v.is_string() || v.is_number())
+            .filter(|v| v.is_null() || v.is_number() || v.as_str().is_some_and(|s| s.len() <= 2048))
         {
             event[key] = value.clone();
         }

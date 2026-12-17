@@ -102,11 +102,27 @@ fn parse_shim(args: std::vec::IntoIter<String>) -> Result<(), String> {
     crate::shim::run(socket)
 }
 
+/// Dispatch the Rust daemon commands and public run queries.
 pub(crate) fn execute(
     args: Vec<OsString>,
     out: &mut dyn Write,
     reader: impl FnOnce(&str) -> Result<HostProbe, HostProbeError>,
 ) -> Result<(), String> {
+    if args == ["--version"] {
+        return writeln!(out, "pg-spawnd {}", env!("CARGO_PKG_VERSION"))
+            .map_err(|error| error.to_string());
+    }
+    if matches!(
+        crate::run_query_cli::command(&args),
+        Some("wait" | "status" | "ps" | "result")
+    ) {
+        let code = crate::run_query_cli::execute(&args, out)?;
+        out.flush().map_err(|error| error.to_string())?;
+        if code != 0 {
+            std::process::exit(code);
+        }
+        return Ok(());
+    }
     let mut args = args
         .into_iter()
         .map(|arg| arg.into_string().map_err(|_| "non-UTF-8 argument"))

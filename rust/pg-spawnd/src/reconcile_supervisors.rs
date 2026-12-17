@@ -8,7 +8,7 @@ use std::path::Path;
 pub(super) fn gone(record: &Value) -> Option<u32> {
     use std::io::Read;
 
-    if record["overflow_remote"] == true || record["origin_receipt"] == true {
+    if !super::reap::eligible(record) {
         return None;
     }
     // Earlier native resumes updated this pair before publishing `running`, while the
@@ -19,9 +19,15 @@ pub(super) fn gone(record: &Value) -> Option<u32> {
             return process_gone(pid, Some(start)).then_some(pid);
         }
     }
+    let child = record["pid"].as_u64().and_then(valid_pid);
+    if child.is_some_and(|pid| !process_gone(pid, record["pid_start"].as_u64())) {
+        return None;
+    }
     let pid = if record["supervisor_pid"].is_null() {
         // Older supervisors wrote the PID beside their stderr log.
-        let log = record["supervisor_stderr_path"].as_str()?;
+        let Some(log) = record["supervisor_stderr_path"].as_str() else {
+            return child.filter(|_| record["pid_start"].is_u64());
+        };
         let mut text = String::new();
         pg_spawnd::record_file::open_record(Path::new(&format!("{log}.pid")))
             .ok()?
@@ -45,17 +51,7 @@ fn valid_pid(pid: u64) -> Option<u32> {
 /// Process identity comes from procfs, including the original start tick when recorded.
 #[cfg(target_os = "linux")]
 fn process_gone(pid: u32, expected_start: Option<u64>) -> bool {
-    use pg_worker_core::run::group_unix::parse_stat;
-    use std::io::ErrorKind;
-
-    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Ok(stat) => parse_stat(&stat).is_some_and(|(state, _, start)| {
-            matches!(state, 'Z' | 'X') || expected_start.is_some_and(|expected| start != expected)
-        }),
-        // Procfs can hide a live process belonging to another user.
-        Err(error) if error.kind() == ErrorKind::NotFound => pid_missing(pid),
-        Err(_) => false,
-    }
+    pg_spawnd::external_run::pid_gone(pid, expected_start)
 }
 
 /// Preserve the legacy existence probe on Unix hosts without Linux procfs.
@@ -65,7 +61,7 @@ fn process_gone(pid: u32, _: Option<u64>) -> bool {
 }
 
 /// Distinguish an absent PID from one we lack permission to observe.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "linux")))]
 fn pid_missing(pid: u32) -> bool {
     // SAFETY: a positive, validated PID and signal zero only query process existence.
     (unsafe { libc::kill(pid as i32, 0) == -1 })
@@ -86,6 +82,12 @@ pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
     let Some(dir) = path.parent() else {
         return record;
     };
+    if !dir
+        .symlink_metadata()
+        .is_ok_and(|metadata| metadata.is_dir())
+    {
+        return record;
+    }
     let Some(id) = dir
         .file_name()
         .and_then(|name| name.to_str())

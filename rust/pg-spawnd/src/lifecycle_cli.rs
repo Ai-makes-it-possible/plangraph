@@ -90,10 +90,12 @@ pub(crate) fn execute(verb: &str, args: &[String], out: &mut dyn Write) -> Resul
             lifecycle::recover(&state).map_err(|error| error.to_string())?;
             #[cfg(target_os = "linux")]
             pg_spawnd::external_run::recover(&state).map_err(|error| error.to_string())?;
+            crate::records::reconcile_supervisors(&state);
             Ok(())
         }
         ("runs", [flag, cursor]) if flag == "--changed-since" => {
             let cursor = cursor.parse().map_err(|_| "invalid run lifecycle cursor")?;
+            crate::records::reconcile_supervisors(&state);
             let page = lifecycle::page(&state, cursor).map_err(|error| error.to_string())?;
             writeln!(out, "{page}")
         }

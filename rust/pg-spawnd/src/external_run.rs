@@ -19,6 +19,7 @@ fn process_identity(pid: u32) -> Value {
     json!({"pid":pid,"start":proc_start_time(Path::new("/proc"), pid)})
 }
 
+/// Require the recorded identity of an external owner or child to be complete.
 fn gone(identity: &Value) -> bool {
     let Some(pid) = identity["pid"]
         .as_u64()
@@ -29,9 +30,28 @@ fn gone(identity: &Value) -> bool {
     let Some(start) = identity["start"].as_u64() else {
         return false;
     };
-    match proc_start_time(Path::new("/proc"), pid) {
-        Some(current) => start != current,
-        None => !Path::new("/proc").join(pid.to_string()).exists(),
+    pid_gone(pid, Some(start))
+}
+
+/// Prove a positive PID exited or belongs to a different process.
+pub fn pid_gone(pid: u32, expected_start: Option<u64>) -> bool {
+    use pg_worker_core::run::group_unix::parse_stat;
+    let Ok(pid) = i32::try_from(pid) else {
+        return false;
+    };
+    if pid == 0 {
+        return false;
+    }
+    match fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => parse_stat(&stat).is_some_and(|(state, _, start)| {
+            matches!(state, 'Z' | 'X') || expected_start.is_some_and(|expected| start != expected)
+        }),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            // SAFETY: signal zero only probes existence of this positive PID.
+            (unsafe { libc::kill(pid, 0) } == -1)
+                && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        }
+        Err(_) => false,
     }
 }
 

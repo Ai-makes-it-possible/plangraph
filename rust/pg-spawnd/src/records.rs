@@ -5,6 +5,8 @@ use pg_worker_core::run::record::{run_dir, valid_run_id};
 use serde_json::{json, Value};
 use std::path::Path;
 
+#[path = "records_reap.rs"]
+mod reap;
 #[path = "reconcile_supervisors.rs"]
 mod supervisors;
 
