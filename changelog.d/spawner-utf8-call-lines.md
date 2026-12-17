@@ -1,0 +1,1 @@
+- Spawner compatibility callers decode Rust command output as UTF-8 with replacement, so `tests/test_spawner_utf8.py` passes on main again.

@@ -612,7 +612,7 @@ Continuation evidence remains protected from automatic removal.
 Launch-admission refusals apply the same safe branch cleanup to owned new
 attempts, so a named lane can retry after origin advances during creation.
 
-Spawner startup checkout identity reads decode Git output explicitly as UTF-8 with replacement for invalid bytes, matching the other spawner subprocess reads.
+Spawner startup checkout identity reads decode Git output explicitly as UTF-8 with replacement for invalid bytes, matching the other spawner subprocess reads; the Python compatibility callers of Rust commands decode their output the same way.
 
 Gemini Flash retirement (operator 2026-11-14): all versions and effort variants
 are refused with `gemini_flash_retired` before dispatch, including card targets,

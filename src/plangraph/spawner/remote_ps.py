@@ -553,7 +553,7 @@ def publish_run_record(state, path, body):
     else:
         from .private_io import atomic_write_private
         if path.with_name('cancelled').exists() or json.loads(body).get('status') == 'cancelled':
-            with __import__('contextlib').suppress(RuntimeError): return lifecycle_command(state, 'record-publish', '--cancellation-projection', input=body, text=True, encoding='utf-8') and None
+            with __import__('contextlib').suppress(RuntimeError): return lifecycle_command(state, 'record-publish', '--cancellation-projection', input=body, text=True, encoding='utf-8', errors='replace') and None
         atomic_write_private(path, body)
 
 
