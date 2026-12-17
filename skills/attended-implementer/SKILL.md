@@ -97,6 +97,10 @@ resource-heavy work and at each oversight pass. Read the site settings from
   writer family. Seat a blocked head only after reconciling its current review. Use
   the operating model for job evidence and promotion. Read `references/landing.md` before
   repair, promotion, rollout or close, including for attended hand-launched repair seats.
+- Before opening the single fix turn, use `plangraph review publish-seat` for each completed seat
+  and `plangraph review collect-fix` with the exact-head manifest. Use the collected brief once
+  every required seat verifies. Rerun only the slot IDs returned on exit 1 and replace their
+  receipts in the same manifest. A changed candidate head requires a new manifest.
 - Send peer decisions over the signed bus and check delivery. Use fixed 30-minute
   passes and the delivery rules in `references/coordination.md`. A queued send is
   not delivered. Keep local job notices and authorised steering separate.

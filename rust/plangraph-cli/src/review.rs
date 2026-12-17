@@ -68,8 +68,9 @@ pub struct SeatOutcome {
     transport_retries: usize,
 }
 
+/// Show review routing and attended handoff options.
 pub fn usage() -> &'static str {
-    "usage: plangraph review --repo <path> --head <sha> [--base origin/main] [--item <key>]... [--exclude-family FAMILY]... [--focus <file>] [--approval <path>] [--state <path>] [--wait <secs>] [--no-fetch] [--dry-run] [--seats]\n       plangraph review --report [--state <path>] [--head <sha>]"
+    "usage: plangraph review --repo <path> --head <sha> [--base origin/main] [--item <key>]... [--exclude-family FAMILY]... [--focus <file>] [--approval <path>] [--state <path>] [--wait <secs>] [--no-fetch] [--dry-run] [--seats]\n       plangraph review --report [--state <path>] [--head <sha>]\n       plangraph review publish-seat --state <path> --run-id <id> --head <sha> --out <path>\n       plangraph review collect-fix --manifest <path> --out <path>"
 }
 
 /// Parse review options. Item-bound reviews must produce the required GO seats.
@@ -868,10 +869,14 @@ pub(crate) fn execute_with_reservation(
     }
 }
 
+/// Route review execution, reporting, and attended artifact handoff.
 pub fn run(args: &[String]) -> i32 {
     if let Some((flag, rest)) = args.split_first() {
         if flag == "--gate" {
             return gate::run(rest);
+        }
+        if matches!(flag.as_str(), "publish-seat" | "collect-fix") {
+            return crate::review_handoff::run(flag, rest);
         }
         if flag == "--report" {
             return match part_report::run(rest) {

@@ -33,6 +33,10 @@ For an operator-approved exception, supply its D-id in
 The base must exist locally. The tool diffs the merge base against the working tree,
 including staged, unstaged and untracked files. JSON output explains the plan;
 without `--run` it only prints the plan. Invalid refs fail rather than selecting nothing.
+
+The Rust `plangraph fast-checks` planner omits untracked `reviews/status.txt` and
+top-level `reviews/*.log` writer outputs. Tracked changes under `reviews/` still
+participate in selection.
 `--workers 4` overrides the default `-n auto`; `PYTEST_XDIST_AUTO_NUM_WORKERS=4`
 also caps auto on resource-constrained hosts. Exit status propagates pytest failures.
 `--run` is quiet (`-q --tb=short --no-header`, only durations over 1 s); `--loud` restores
@@ -111,6 +115,8 @@ initializer selects local tests that explicitly import the package or a changed
 export. Local selection stops at re-export boundaries. The selector reports
 additional files deferred to CI. Workflow-only changes select CI regression
 tests in local preflight and the affected PR tier. The full suite runs for a same-repository pull request targeting the default branch (reusing a verified dispatch when it can and running the suite when it cannot) and for the merge candidate into main (a train head or a `ci-full` pull request).
+Bounded `plangraph fast-checks` also selects Rust tests that name a changed
+Python input, including the Keeper priority fixture for `store_input.py`.
 Outside file-only local preflight, conftest/shared helpers, config, and deleted or unmapped files can
 select the full suite. AST cannot establish arbitrary runtime, plugin, or filesystem dependencies.
 Request full verification when changing behavior with those dependencies.

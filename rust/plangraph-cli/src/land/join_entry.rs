@@ -1,5 +1,8 @@
 //! Execute entry policy from the verified train checkout.
-use super::{pin_env, Checks, TAIL_LINES};
+use super::super::cut_gate::pin_env;
+use super::Checks;
+
+const TAIL_LINES: usize = 40;
 use std::{path::Path, process::Command};
 
 /// Execute a Rust entry selector from the pinned train checkout.
