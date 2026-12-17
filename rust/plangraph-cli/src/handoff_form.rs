@@ -116,7 +116,7 @@ fn sections<'a>(lines: &[&'a str]) -> Vec<(String, Vec<&'a str>)> {
     let mut out: Vec<(String, Vec<&str>)> = Vec::new();
     let mut fenced = false;
     for line in lines {
-        if line.trim_start().starts_with("```") {
+        if code_fence(line) {
             fenced = !fenced;
         } else if !fenced {
             if let Some(name) = line.strip_prefix("## ") {
@@ -129,6 +129,13 @@ fn sections<'a>(lines: &[&'a str]) -> Vec<(String, Vec<&'a str>)> {
         }
     }
     out
+}
+
+/// Markdown fences can start inside a bulleted list item.
+fn code_fence(line: &str) -> bool {
+    line.trim_start()
+        .trim_start_matches("- ")
+        .starts_with("```")
 }
 
 /// A Branches bullet must start with a fixed branch name or `not in alpha:`; `- none` is fine.
@@ -154,11 +161,7 @@ fn retired_reasons(lines: &[&str], reasons: &mut Vec<String>) {
     let retired = Regex::new(r"side-main|train-\d{4}[A-Za-z]").expect("static pattern");
     let mut fenced = false;
     for (index, line) in lines.iter().enumerate() {
-        if line
-            .trim_start()
-            .trim_start_matches("- ")
-            .starts_with("```")
-        {
+        if code_fence(line) {
             fenced = !fenced;
             continue;
         }

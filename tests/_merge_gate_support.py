@@ -56,15 +56,6 @@ def refuse(core):
 def merge_gate_guards(monkeypatch, core, merge_gate):
     def forbidden(*args, **kwargs):
         pytest.fail("shadow decision attempted an external effect")
-    for module, names in (
-        (subprocess, ("Popen", "run", "call", "check_call", "check_output",
-                      "getoutput", "getstatusoutput")),
-        (os, ("system", "popen")),
-        (socket, ("socket", "create_connection", "create_server")),
-        (urllib.request, ("urlopen",)), (core.seat_verdict, ("send",)),
-    ):
-        for name in names:
-            monkeypatch.setattr(module, name, forbidden)
     real_decide = core.decide
 
     class NoEnvironment:
@@ -76,9 +67,22 @@ def merge_gate_guards(monkeypatch, core, merge_gate):
     class NoDate(datetime.date):
         today = forbidden
 
-    def guarded_decide(facts):
+    missing = object()
+
+    def guarded_decide(facts, policy=missing):
+        if policy is missing:
+            policy = core.required_policy(facts.get("changed_paths"))
         # Pytest and the CLI may use files/environment/clocks outside decide().
         with monkeypatch.context() as guard:
+            for module, names in (
+                (subprocess, ("Popen", "run", "call", "check_call", "check_output",
+                              "getoutput", "getstatusoutput")),
+                (os, ("system", "popen")),
+                (socket, ("socket", "create_connection", "create_server")),
+                (urllib.request, ("urlopen",)), (core.seat_verdict, ("send",)),
+            ):
+                for name in names:
+                    guard.setattr(module, name, forbidden)
             guard.setattr(builtins, "open", forbidden)
             guard.setattr(io, "open", forbidden)
             guard.setattr(os, "open", forbidden)
@@ -88,7 +92,7 @@ def merge_gate_guards(monkeypatch, core, merge_gate):
                 guard.setattr(time, name, forbidden)
             guard.setattr(datetime, "datetime", NoDatetime)
             guard.setattr(datetime, "date", NoDate)
-            return real_decide(facts)
+            return real_decide(facts, policy)
 
     monkeypatch.setattr(core, "decide", guarded_decide)
     monkeypatch.setattr(merge_gate, "decide", guarded_decide)

@@ -265,8 +265,12 @@ fn forbidden_create_keeps_its_reason_and_is_attempted_once() {
         stop.store(true, Ordering::Relaxed);
         (first, second)
     });
-    assert_eq!(first, Ok(false));
-    assert_eq!(second, Ok(false));
+    let expected = Err(
+        "keeper create refused: plangraph:CI-FIX-example: keeper create_items HTTP 403 forbidden only the project owner may create lanes"
+            .to_owned(),
+    );
+    assert_eq!(first, expected);
+    assert_eq!(second, expected);
     assert_eq!(creates.load(Ordering::Relaxed), 1);
     let ledger = std::fs::read_to_string(dir.path().join("create-refusals.json")).unwrap();
     assert!(

@@ -127,29 +127,18 @@ CODEX_PREFLIGHT_BACKOFF = (60, 180, 600)
 def _approval_policy(env):
     """Check explicit local settings before supplying the unattended approval override."""
     home = Path(env.get('CODEX_HOME') or os.environ.get('CODEX_HOME') or Path.home() / '.codex')
-    return 'never' if (policy := subprocess.run([__import__('plangraph.fleet_snapshot', fromlist=['_projection_binary'])._projection_binary(), 'codex-approval', str(home)], timeout=30, capture_output=True)).returncode == 0 and policy.stdout.strip() == b'true' else None
+    with __import__('contextlib').suppress(OSError, RuntimeError, subprocess.SubprocessError): return 'never' if subprocess.check_output([__import__('plangraph.fleet_snapshot', fromlist=['_projection_binary'])._projection_binary(), 'codex-approval', str(home)], timeout=30, stderr=subprocess.DEVNULL).strip() == b'true' else None
 
 
 def _stagger_codex_start(state, now=None):
     """Reserve a host start time under the host lock and return its delay."""
-    from .notify import inbox_lock
-    from .private_io import atomic_write_private
-
     try:
         cores = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count()
         loaded = cores is not None and os.getloadavg()[0] > cores
     except (AttributeError, OSError):
         loaded = False
     now = time.time() if now is None else now
-    stamp = Path(state) / 'last-codex-writer-start'
-    with inbox_lock(stamp):
-        try:
-            last = float(stamp.read_text())
-        except (FileNotFoundError, ValueError):
-            last = now - 45
-        start = max(now, last + 45) if loaded else max(now, last)
-        atomic_write_private(stamp, str(start))
-    return start - now
+    return float(subprocess.check_output([__import__('plangraph.fleet_snapshot', fromlist=['_projection_binary'])._projection_binary(), 'codex-start-delay', str(state), str(now), str(loaded).lower()], timeout=10))
 
 
 def codex_writer_preflight(client, cwd, env, state, *, minimum=None, sandbox=None, approval=None):

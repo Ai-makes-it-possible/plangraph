@@ -10,8 +10,7 @@ use serde_json::Value;
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Load per CPU at or above this value marks a host busy. `tools/ci_select.py` holds the
-/// same number as `HOST_BUSY_LOAD_PER_CPU`; a test keeps the two equal.
+/// Load per CPU at or above this value marks a host busy.
 pub const MAX_LOAD_PER_CPU: f64 = 0.7;
 /// The machine-readable reason a busy-host timeout prints as a JSON line.
 pub const HOST_BUSY: &str = "host_busy";

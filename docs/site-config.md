@@ -121,6 +121,9 @@ binary whose bytes changed). Installed means named with its digest in a release 
 (schema 1 or schema 2) written by `plangraph host-sync --install-release`, or a symlink into
 `paths.checkout`. The last line is `site-check: unmanaged=N (...) installed=M allowed=K dirs=D missing_dirs=E`;
 exit 1 when N > 0. `host-sync --install-release` prints the same line after an install.
+A legacy receipt can omit its schema. An explicit schema must be the integer `1` or `2`.
+A receipt with an invalid schema contributes no binary digest evidence.
+Remote drive probes apply the host-run quoting rules before invoking the host shell.
 
 Every run of these commands (and of `plangraph landing verify-hosts` and the
 `plangraph land-train` rollout steps) appends one JSON line (command, outcome, counts; no
@@ -155,6 +158,7 @@ repositories as private unless their canonical checkout paths occur in
 Prompt admission checks explicit file paths and the changed paths of registered
 diffs before reading their contents. Keep research datasets outside the writer
 checkout and its Git history.
+Checkout admission refuses malformed lab settings before invoking the adapter.
 
 Lab writer hosts need Linux Landlock, a systemd user manager, `jail_bin` pointing
 to the worker's absolute `pg-jail` executable, and `heldout_gate` pointing to
@@ -163,3 +167,5 @@ jail against the checked head. `writer_home` identifies a dedicated Codex
 directory with the approved provider's credentials and settings. Configure the
 same profile on the dispatch and target hosts. The target refuses a lab request
 when its local profile is disabled.
+Lab turns receive the writer's Cargo settings, admitted item keys and scrub-word
+path through the jail's environment.

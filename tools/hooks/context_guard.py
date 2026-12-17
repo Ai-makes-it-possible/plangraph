@@ -316,7 +316,7 @@ def resolve_thresholds(handoff=None, hard=None) -> tuple[int, int]:
 
 
 def context_tokens(path) -> int | None:
-    return json.loads(subprocess.run([os.environ.get("PLANGRAPH_TEST_FLEET_SPAWND") or "pg-spawnd", "context-usage", os.fspath(path)], capture_output=True, check=True, timeout=5).stdout)
+    with __import__("contextlib").suppress(OSError, ValueError, subprocess.SubprocessError): return json.loads(subprocess.run([os.environ.get("PLANGRAPH_TEST_FLEET_SPAWND") or "pg-spawnd", "context-usage", os.fspath(path)], capture_output=True, check=True, timeout=5).stdout)
 
 
 def read_state(session_id: str):

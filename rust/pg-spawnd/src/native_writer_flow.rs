@@ -189,7 +189,7 @@ pub(super) fn writer_attempt(
     };
     // A head whose gate could not run still needs to be checked on resume.
     let mut checked_head = match record["fast_checks"]["status"].as_str() {
-        Some("busy" | "unavailable") => None,
+        Some("busy" | "running" | "unavailable") => None,
         _ => record["fast_checks"]["head"]
             .as_str()
             .or_else(|| {

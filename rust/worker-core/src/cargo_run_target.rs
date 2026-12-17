@@ -27,6 +27,8 @@ pub(crate) fn is_run_target_name(name: &OsStr) -> bool {
 }
 /// Stamp file, touched when a run takes its target; its age is the age of the target.
 const STAMP: &str = ".pg-run-used";
+const SEED_PREFIX: &str = ".seed-";
+const SEED_SUFFIX: &str = ".tmp";
 /// A target whose run record is gone is swept after this idle time.
 const MISSING_GRACE: Duration = Duration::from_secs(3600);
 /// A target of a terminal run (failed, stopped: resumable) is swept after this idle time.
@@ -171,11 +173,16 @@ fn seed(primary: &Path, dir: &Path, budget: u64) -> bool {
         let Ok(entries) = seed_entries(&source) else {
             continue;
         };
-        let scratch = root.join(format!(".seed-{}.tmp", std::process::id()));
-        let _ = fs::remove_dir_all(&scratch);
-        if fs::create_dir(&scratch).is_err() {
+        let Ok(scratch) = tempfile::Builder::new()
+            .prefix(SEED_PREFIX)
+            .suffix(SEED_SUFFIX)
+            .tempdir_in(root)
+        else {
             continue;
-        }
+        };
+        let Ok(Some(copy_lease)) = try_exclusive_lease(scratch.path()) else {
+            continue;
+        };
         let copied = [Some("--reflink=auto"), Some("--sparse=auto"), None]
             .into_iter()
             .any(|flag| {
@@ -184,16 +191,43 @@ fn seed(primary: &Path, dir: &Path, budget: u64) -> bool {
                     .args(flag)
                     .arg("--")
                     .args(&entries)
-                    .arg(&scratch)
+                    .arg(scratch.path())
                     .status()
                     .is_ok_and(|s| s.success())
             });
-        if copied && fs::rename(&scratch, dir).is_ok() {
+        let installed = copied && fs::rename(scratch.path(), dir).is_ok();
+        let lock = cargo_pool::lease_file_path(scratch.path());
+        drop(copy_lease);
+        if let Ok(lock) = lock {
+            let _ = fs::remove_file(lock);
+        }
+        if installed {
+            let _ = scratch.keep();
             return true;
         }
-        let _ = fs::remove_dir_all(&scratch);
     }
     false
+}
+
+/// Find interrupted seed directories, including the older PID-named scratch directories.
+fn seed_scratch_dirs(root: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(root) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && entry
+                    .file_name()
+                    .to_str()
+                    .and_then(|name| name.strip_prefix(SEED_PREFIX)?.strip_suffix(SEED_SUFFIX))
+                    .is_some_and(|name| {
+                        !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric())
+                    })
+        })
+        .map(|entry| entry.path())
+        .collect()
 }
 
 /// List the reusable contents of the slot while its lease is held.
@@ -285,7 +319,10 @@ fn sweep_at(
     };
     let root = cargo_pool::pool_root(primary)?;
     let mut freed = 0;
-    for dir in run_targets(primary) {
+    for dir in run_targets(primary)
+        .into_iter()
+        .chain(seed_scratch_dirs(&root))
+    {
         let Some(name) = dir.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
             continue;
         };

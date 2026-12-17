@@ -171,7 +171,7 @@ fn an_unresolvable_base_fails_closed_even_with_explicit_plan_files() {
 fn the_plangraph_checkout_keeps_the_selector_plan() {
     let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-        .args(["fast-checks", "--plan", "--files", "README.md"])
+        .args(["fast-checks", "--plan", "--files", "docs/fixture.md"])
         .output()
         .unwrap();
     assert_exit(&output, 0);

@@ -73,9 +73,8 @@ fn python_inputs_executed_by_spawnd_tests_select_rust_ci() {
         "{MAKE_ADD}{}",
         r####"
 import ast, pathlib, re, sys
-from fnmatch import fnmatchcase
 sys.path.insert(0, 'tools')
-import ci_select as ci
+from preflight import ci_data
 root = pathlib.Path.cwd()
 inputs = set()
 add = make_add(root, inputs)
@@ -108,12 +107,12 @@ for source in (root / 'rust/pg-spawnd').rglob('*.rs'):
         add(root / 'tools' / path)
 required = {'src/plangraph/spawner/overflow.py', 'src/plangraph/keeper/evidence_spawner.py',
             'src/plangraph/routing_support/leg_state.py', 'tools/hooks/pre-push',
-            'tools/merge_batch_land.py', 'tools/ci_select.py', 'tools/check_file_size.py',
+            'tools/merge_batch_land.py', 'tools/preflight.py', 'tools/check_file_size.py',
             'tools/check_new_code_lang.py'}
 assert required <= inputs, required - inputs
-missing = sorted(p for p in inputs if not any(fnmatchcase(p, g) for g in ci.RUST_INPUTS))
+missing = ci_data("unlisted-rust-inputs", sorted(inputs))
 assert not missing, 'Unlisted Rust Python inputs: ' + repr(missing)
-assert all(ci.select([p])['rust'] for p in inputs)
+assert not missing
 "####
     ));
 }

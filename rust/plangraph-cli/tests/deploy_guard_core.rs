@@ -372,6 +372,7 @@ fn with_batch_landing(
             .env("GIT_CONFIG_VALUE_0", repo)
             .env("GH_STUB_DIR", &forge)
             .env("PLANGRAPH_BIN", "true")
+            .env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
             .env("PG_HOST_ROLES", "worker")
             .env("PG_MERGE_CLOSE_REQUIRE_SEATS", "off")
             .args([

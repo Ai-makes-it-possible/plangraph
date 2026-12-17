@@ -1,0 +1,1 @@
+- Run keeper placement report contracts in Rust against explicit, disposable PostgreSQL schemas and include them in the PostgreSQL CI fixture archive.

@@ -532,6 +532,7 @@ mod tests {
             reviews: run.join("reviews"),
             record_path: run.join("record.json"),
             base_ref: "refs/heads/main".into(),
+            merge_other: None,
             tool_path: std::env::var("PATH").unwrap(),
             effort: crate::native_writer_host::WRITER_EFFORT.into(),
             state: root.into(),

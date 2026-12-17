@@ -76,8 +76,15 @@ pub(super) fn observed_key(
     }
     if test == JOB_FAILURE {
         let legacy = fix_key(repo, head, test);
-        if tasks.get(&legacy).is_some_and(|row| row.job == job) {
-            return (legacy, true);
+        let prefix = format!("{legacy}-e");
+        let episodes = tasks
+            .range(prefix.clone()..)
+            .take_while(|(key, _)| key.starts_with(&prefix))
+            .map(|(_, row)| row);
+        if let Some(row) = tasks.get(&legacy).into_iter().chain(episodes).find(|row| {
+            row.job == job || (head == "main" && row.job == "main" && belongs_to_main(repo, row))
+        }) {
+            return (row.key.clone(), true);
         }
     }
     (key, false)
@@ -125,4 +132,35 @@ pub(super) fn task_output(task: &Task, old: Option<&Task>, dry: bool) -> Result<
         if dry { "would upsert " } else { "" },
         serde_json::to_string(task).map_err(|e| e.to_string())?
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Legacy workflow-level episodes remain the owner of an unresolved main job failure.
+    #[test]
+    fn review_regression_main_job_reuses_legacy_episode() {
+        let repo = "example/repo";
+        let key = format!("{}-e2", fix_key(repo, "main", JOB_FAILURE));
+        let task = Task {
+            key: key.clone(),
+            head: "main".into(),
+            pr: None,
+            run_id: 1,
+            job: "main".into(),
+            test: JOB_FAILURE.into(),
+            excerpt: String::new(),
+            priority: 0,
+            keeper_defined: true,
+            keeper_key: None,
+            sha: None,
+            sightings: Vec::new(),
+        };
+        let tasks = BTreeMap::from([(key.clone(), task)]);
+        assert_eq!(
+            observed_key(repo, "main", "Tests", JOB_FAILURE, &tasks),
+            (key, true)
+        );
+    }
 }

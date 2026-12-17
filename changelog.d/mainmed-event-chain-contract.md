@@ -1,0 +1,1 @@
+- Check event-chain hashes and actor attribution against a PostgreSQL export, and verify that the admin command detects a forged payload.

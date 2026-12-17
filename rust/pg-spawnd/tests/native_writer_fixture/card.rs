@@ -105,7 +105,7 @@ fn emit_card() {
         _ => panic!("unexpected native writer fixture scenario {scenario:?}"),
     }
     let mut stdout = std::io::stdout().lock();
-    writeln!(stdout, "{card}").unwrap();
+    writeln!(stdout, "\n{card}").unwrap();
     stdout.flush().unwrap();
     // Keep the JSON as the last line by exiting before libtest prints its footer.
     std::process::exit(0);

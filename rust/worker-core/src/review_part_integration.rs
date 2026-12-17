@@ -65,22 +65,27 @@ fn targets(files: &[MeasuredPatch]) -> Targets {
     targets
 }
 
-fn bounded(command: &mut Command) -> Option<Vec<u8>> {
+/// Share the review stage's absolute deadline across every Git and index lookup.
+fn bounded(command: &mut Command, deadline: Instant) -> Option<Vec<u8>> {
+    let now = Instant::now();
+    if now >= deadline {
+        return None;
+    }
     let (status, bytes) = git_output_until(
         command,
-        Instant::now() + Duration::from_secs(10),
+        deadline.min(now + Duration::from_secs(10)),
         4 * 1024 * 1024,
     )
     .ok()?;
     status.success().then_some(bytes)
 }
 
-fn indexed(repo: &Path, head: &str, symbol: &str) -> Option<Vec<(String, u64)>> {
+fn indexed(repo: &Path, head: &str, symbol: &str, deadline: Instant) -> Option<Vec<(String, u64)>> {
     let mut command = Command::new("pg-ctx");
     command
         .current_dir(repo)
         .args(["nav", "--commit", head, symbol]);
-    let result: Value = serde_json::from_slice(&bounded(&mut command)?).ok()?;
+    let result: Value = serde_json::from_slice(&bounded(&mut command, deadline)?).ok()?;
     if result["index_commit"] != head || result["stale"] != false {
         return None;
     }
@@ -105,7 +110,7 @@ fn indexed(repo: &Path, head: &str, symbol: &str) -> Option<Vec<(String, u64)>> 
     )
 }
 
-fn text_references(repo: &Path, head: &str, symbol: &str) -> Vec<(String, u64)> {
+fn text_references(repo: &Path, head: &str, symbol: &str, deadline: Instant) -> Vec<(String, u64)> {
     let mut cmd = git_command(repo);
     cmd.args([
         "--no-replace-objects",
@@ -120,7 +125,7 @@ fn text_references(repo: &Path, head: &str, symbol: &str) -> Vec<(String, u64)> 
         head,
         "--",
     ]);
-    let Some(bytes) = bounded(&mut cmd) else {
+    let Some(bytes) = bounded(&mut cmd, deadline) else {
         return Vec::new();
     };
     String::from_utf8_lossy(&bytes)
@@ -140,29 +145,34 @@ pub fn add_integration_parts(
     repo: &Path,
     files: &[MeasuredPatch],
     criteria: &str,
+    scope: Option<&[String]>,
 ) {
     if plan.manifest.parts.len() < 2 && !files.iter().any(|file| file.omitted) {
         return;
     }
     let head = &plan.manifest.head;
     let parts = &plan.manifest.parts;
-    let index_budget = Instant::now() + Duration::from_secs(90);
+    let deadline = Instant::now() + Duration::from_secs(90);
     let mut fallback = false;
     let mut edges = BTreeSet::new();
     let mut unresolved = BTreeSet::new();
     for (symbol, definitions) in targets(files) {
-        let references = (!fallback && Instant::now() < index_budget)
-            .then(|| indexed(repo, head, &symbol))
+        let references = (!fallback)
+            .then(|| indexed(repo, head, &symbol, deadline))
             .flatten()
             .unwrap_or_else(|| {
                 fallback = true;
-                text_references(repo, head, &symbol)
+                text_references(repo, head, &symbol, deadline)
             });
         if fallback && references.is_empty() {
             unresolved.extend(definitions.iter().cloned());
         }
         let mut found = false;
         for (caller, line) in references {
+            if scope.is_some_and(|paths| !paths.contains(&caller)) {
+                unresolved.extend(definitions.iter().cloned());
+                continue;
+            }
             if definitions.contains(&caller) {
                 continue;
             }
@@ -201,7 +211,8 @@ pub fn add_integration_parts(
                 "--end-of-options",
                 &format!("{head}:{path}"),
             ]);
-            bounded(&mut command).map(|oid| String::from_utf8_lossy(&oid).trim().to_owned())
+            bounded(&mut command, deadline)
+                .map(|oid| String::from_utf8_lossy(&oid).trim().to_owned())
         };
         for part in &mut plan.manifest.parts {
             if part.paths.iter().any(|path| unresolved.contains(path)) {
@@ -276,6 +287,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn expired_integration_budget_does_not_start_another_lookup() {
+        let mut git = Command::new("git");
+        git.arg("--version");
+        assert!(bounded(&mut git, Instant::now()).is_none());
+    }
+
+    #[test]
     fn integration_reports_cross_part_and_unchanged_callers_without_an_index() {
         let repo = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {
@@ -305,23 +323,27 @@ mod tests {
             max_patch_bytes: super::super::DEFAULT_DIFF_CAP,
             max_attempts_per_part: 3,
         };
-        let mut plan = super::super::plan_review_parts(
-            &base,
-            &head,
-            &files,
-            limits,
-            &Value::Null,
-            "",
-            false,
-            false,
-        )
-        .unwrap();
+        let make_plan = || {
+            super::super::plan_review_parts(
+                &base,
+                &head,
+                &files,
+                limits,
+                &Value::Null,
+                "",
+                false,
+                false,
+            )
+            .unwrap()
+        };
+        let mut plan = make_plan();
         assert_eq!(plan.manifest.parts.len(), 2);
         add_integration_parts(
             &mut plan,
             repo.path(),
             &files,
             "Maintain the caller contract",
+            None,
         );
         assert_eq!(plan.manifest.parts.len(), 3);
         let evidence = std::str::from_utf8(&plan.patches[2]).unwrap();
@@ -331,6 +353,21 @@ mod tests {
         );
         assert!(
             evidence.contains("Text-search") && evidence.contains("Maintain the caller contract")
+        );
+
+        let mut scoped = make_plan();
+        add_integration_parts(
+            &mut scoped,
+            repo.path(),
+            &files,
+            "Maintain the caller contract",
+            Some(&["api.rs".into(), "caller.rs".into()]),
+        );
+        assert_eq!(scoped.manifest.parts[2].paths, ["api.rs", "caller.rs"]);
+        let evidence = std::str::from_utf8(&scoped.patches[2]).unwrap();
+        assert!(
+            evidence.contains("caller.rs:1") && !evidence.contains("unchanged.rs"),
+            "{evidence}"
         );
     }
 }

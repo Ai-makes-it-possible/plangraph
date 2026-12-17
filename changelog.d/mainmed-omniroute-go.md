@@ -1,0 +1,1 @@
+- Verify OmniRoute GO references in Rust and reject run IDs containing path components before lookup.

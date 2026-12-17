@@ -259,7 +259,7 @@ for tool in ('cargo', 'git', 'codex'):
     } else {
         binary::spawnd()
     };
-    std::os::unix::fs::symlink(spawnd, bin.join("fixture-spawnd")).unwrap();
+    std::os::unix::fs::symlink(spawnd, bin.join("pg-spawnd")).unwrap();
     // Stub spawner CLI: one review run per call, its verdict in the run's live.log.
     let review_cli = dir.join("review-cli.py");
     fs::write(&review_cli, r#"import json, pathlib, subprocess, sys, time, uuid

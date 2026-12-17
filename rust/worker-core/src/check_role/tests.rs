@@ -27,13 +27,17 @@ fn a_check_card_needs_a_full_sha_and_exactly_one_source() {
 #[test]
 fn a_ci_select_class_uses_the_existing_entry_set_selector() {
     let role = CheckRole::parse(&format!(r#"{{"sha":"{SHA}","ci_select":"rust"}}"#)).unwrap();
-    let argv = role.commands(Path::new("/repo"), "/venv/python").remove(0);
+    let argv = role
+        .commands(Path::new("/repo"), "/venv/python", "/bin/plangraph")
+        .remove(0);
     assert_eq!(
         argv,
         [
-            "/venv/python",
-            "tools/ci_select.py",
+            "/bin/plangraph",
+            "ci",
             "entry-set",
+            "--python",
+            "/venv/python",
             "--root",
             "/repo",
             "--base",
@@ -47,7 +51,7 @@ fn a_ci_select_class_uses_the_existing_entry_set_selector() {
     );
     let plain = CheckRole::parse(&format!(r#"{{"sha":"{SHA}","ci_select":"entry-set"}}"#)).unwrap();
     assert!(!plain
-        .commands(Path::new("/repo"), "python")
+        .commands(Path::new("/repo"), "python", "plangraph")
         .remove(0)
         .contains(&"--class".to_string()));
     assert_eq!(plain.labels(), vec!["entry-set".to_string()]);

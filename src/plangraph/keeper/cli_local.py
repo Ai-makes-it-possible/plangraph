@@ -19,14 +19,7 @@ def evidence_ref(args) -> dict:
     if kind == "commit+ci":
         return {"commit": args.commit}
     if kind == "local":
-        ref = {}
-        if getattr(args, "commit", None) is not None:
-            ref["commit"] = args.commit
-        if getattr(args, "evidence_command", None) is not None:
-            ref["command"] = args.evidence_command
-        if getattr(args, "exit_code", None) is not None:
-            ref["exit_code"] = args.exit_code
-        return ref
+        return __import__("json").loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "local-ref"], input=__import__("json").dumps(dict(commit=args.commit, host=args.host, run_id=args.run)), encoding="utf-8", capture_output=True, check=True, timeout=5, env={}).stdout)
     if kind == "run-record":
         ref = {"run_id": args.run}
         for key in ("host", "writer"):

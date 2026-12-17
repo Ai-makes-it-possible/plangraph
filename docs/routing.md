@@ -290,6 +290,10 @@ alternates first. The protected credential, train, and separate GPT-head policie
 For an exact GPT-head diff, Hydrogen-high and MiMo Pro (bounded repository tools)
 precede eligible Claude fallbacks.
 A review route that cannot seat its families refuses before any run is queued, base admission or context pack, with `two distinct review families unavailable: seated <families>; missing <family> (<leg>: <skip reason>), ...` (`planner.seats.plan_refusal_reason`).
+For a required review pair, an admitted substitute fills its slot whenever the
+primary leg is absent from the route. The primary still leads its slot when admitted.
+Bare Antigravity quota models and their effort variants use the stored native quota
+state. Gateway discovery applies to gateway model identifiers.
 Both Sonnet seats bind their review to the checked head and require test evidence
 for a passing verdict. Antigravity Sonnet runs in plan mode in a disposable
 checkout and records the served model as Anthropic.
@@ -298,8 +302,8 @@ checkout and records the served model as Anthropic.
 `FILES READ` as no seat.
 GPT implement and review routes default to medium effort (D-6397). On gateway legs, elevated
 effort requires matching `card.effort` and an operator `card.effort_decision`
-of the form `D-<number>`. Native Codex package sessions pass
-`model_reasoning_effort=medium` by default. Other families keep their own effort.
+of the form `D-<number>`. Native Codex writer sessions pass
+`model_reasoning_effort=high` by default (D-7223).
 For an audited repository review, pin the explicit native Codex leg with
 `spawn --role review --leg gpt-6.2-astra-high --no-fallthrough --override-reason <reason>`.
 It launches `gpt-6.2-astra` with `model_reasoning_effort=high` and requires native Codex.
@@ -444,7 +448,9 @@ The Rule 3.3 classifier reads
 `src/plangraph/config/improve_protected_paths.json`. Its entries are regular
 expressions over normalized repository-relative paths. The list covers the
 existing gate and landing-verifier paths, CI workflows, metric definitions,
-telemetry writers, discovery policy, and the list itself. Add evaluation
+telemetry writers, discovery policy, and the list itself. Benchmark gate scripts
+are covered by their filename prefix. Telemetry files match by exact filename,
+and the telemetry crate is covered as a subtree. Add evaluation
 assets to this list when they enter the repository.
 
 ### Checking measured rulings

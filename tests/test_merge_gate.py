@@ -13,9 +13,10 @@ pytestmark = pytest.mark.usefixtures("merge_gate_guards")
 SHA = "a" * 40
 
 
-def test_explicit_fixture_refuses_guarded_call(merge_gate_guards):
+def test_explicit_fixture_refuses_guarded_call(merge_gate_guards, core, facts, monkeypatch):
+    monkeypatch.setattr(core, "_decide", lambda *_: subprocess.run([]))
     with pytest.raises(pytest.fail.Exception, match="external effect"):
-        subprocess.run([])
+        core.decide(facts)
 
 
 def test_go(facts, core):

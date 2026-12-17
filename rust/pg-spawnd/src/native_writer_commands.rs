@@ -51,7 +51,10 @@ pub(super) fn mark_process(record: &mut Value) {
 /// Choose the last green alpha run base unless the card justifies a pinned alternative.
 fn writer_base(record: &Value, card: &Value) -> Result<String, String> {
     const GOOD: &str = "refs/heads/alpha-good";
-    let Some(base) = record["base_ref"].as_str() else {
+    if let Some((base, _)) = super::merge::request(card)? {
+        return Ok(base.into());
+    }
+    let Some(base) = record["base_ref"].as_str().filter(|base| !base.is_empty()) else {
         return Ok(GOOD.into());
     };
     // The transport rewrites a pinned source checkout to a content-addressed placement ref.
@@ -106,8 +109,10 @@ impl Host {
             record_path,
             base_ref: record["base_ref"]
                 .as_str()
+                .filter(|base| !base.is_empty())
                 .unwrap_or("refs/heads/alpha-good")
                 .into(),
+            merge_other: None,
             tool_path: record["tool_path"]
                 .as_str()
                 .ok_or("tool PATH missing")?
@@ -128,6 +133,10 @@ impl Host {
     pub(super) fn configure(&mut self, request: &Value) -> Result<(), String> {
         crate::card_sandbox::refuse(&request["card"])?;
         super::check_push_ref(&request["card"])?;
+        if let Some((base, other)) = super::merge::request(&request["card"])? {
+            self.base_ref = base.into();
+            self.merge_other = Some(other.into());
+        }
         self.configure_lab(&request["card"])?;
         self.brief = pg_spawnd::batch_writer_brief::render_in(
             request["prompt"].as_str().ok_or("prompt missing")?,
@@ -279,6 +288,9 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
     }
     record["effort"] = json!(host.effort);
     record["requested_model"] = json!(super::WRITER_MODEL);
+    if let Some(other) = &host.merge_other {
+        record["merge"] = json!({"base": host.base_ref, "other": other});
+    }
     if record["plan"].is_object() {
         record["plan"]["legs"] = json!([{"id":"native-codex", "model":super::WRITER_MODEL,
                                          "harness":"codex", "effort":host.effort}]);
@@ -308,6 +320,16 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
 
 #[cfg(test)]
 #[test]
+fn batch_fix_empty_writer_base_uses_green_alpha() {
+    for card in [json!({}), json!({"base_reason":"explicit repair"})] {
+        assert_eq!(
+            writer_base(&json!({"base_ref": ""}), &card).unwrap(),
+            "refs/heads/alpha-good",
+        );
+    }
+}
+
+#[test]
 fn writer_base_defaults_to_green_alpha_and_requires_a_reason_for_main() {
     assert_eq!(
         writer_base(&json!({}), &json!({})).unwrap(),
@@ -321,6 +343,17 @@ fn writer_base_defaults_to_green_alpha_and_requires_a_reason_for_main() {
         writer_base(&main, &json!({"base_reason": "repair green alpha"})).unwrap(),
         "refs/heads/main"
     );
+}
+
+#[test]
+fn fix_bhxe_merge_card_base_takes_precedence_over_the_spawn_record() {
+    let card = json!({"merge":{"base":"refs/heads/repair","other":"refs/heads/main"}});
+    for recorded in ["", "refs/heads/unrelated"] {
+        assert_eq!(
+            writer_base(&json!({"base_ref":recorded}), &card).unwrap(),
+            "refs/heads/repair"
+        );
+    }
 }
 
 fn read_prompt(path: &Path) -> Result<String, String> {

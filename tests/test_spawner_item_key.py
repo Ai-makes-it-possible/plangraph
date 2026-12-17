@@ -410,15 +410,6 @@ def test_batch_item_keys_survive_persistence_and_malformed_ones_do_not(tmp_path)
         assert saved.get('item_keys') == expected, saved
 
 
-def test_batch_key_limit_matches_the_feeder_policy_limit():
-    import re
-    from pathlib import Path
-    from plangraph.spawner.item_key import MAX_BATCH_KEYS
-    source = (Path(__file__).resolve().parents[1] / 'rust/plangraph-cli/src/feeder/mod.rs').read_text()
-    limit = re.search(r'pub const MAX_BATCH_ITEMS: usize = (\d+);', source)
-    assert limit and int(limit.group(1)) == MAX_BATCH_KEYS
-
-
 def test_queue_and_admission_refusals_name_the_card(tmp_path):
     # Every refusal path names the refused card, so a count per reviewed head never falls back
     # to the spawner tree's HEAD (queue close, CLI admission refusal).

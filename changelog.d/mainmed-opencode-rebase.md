@@ -1,0 +1,1 @@
+- Deny rebase in the shared OpenCode shell permissions.

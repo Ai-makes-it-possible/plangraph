@@ -23,7 +23,7 @@ from dell_ci_jobs import isolated_script, POSTGRES
 
 
 JOBS = {
-    "select": ("python3 tools/ci_select.py select --full", 600),
+    "select": ("cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci select --full", 600),
     "scrub": ("python3 tools/split/scrub_check.py . --rules tools/split/manifest.toml "
               "--rules tools/split/scrub_ci.toml", 900),
     # Materialized from the comparison base at run time; the checkout is data.
@@ -169,7 +169,7 @@ def main(argv=None, *, runner=subprocess.run):
                 if command == "gate":
                     needs = {j["job"]: {"result": j["result"]}
                              for j in record["jobs"] if j["job"] != "ci-gate"}
-                    command = ("python3 tools/ci_select.py gate --needs " +
+                    command = ("cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci gate --needs " +
                                shlex.quote(json.dumps(needs)))
                 # GNU timeout kills the remote job even if the SSH client disconnects.
                 if name in {"pytest", "pytest-postgres", "browser"}:
@@ -182,7 +182,7 @@ def main(argv=None, *, runner=subprocess.run):
                                          postgres=name == "pytest-postgres",
                                           browser=name == "browser",
                                           python_deps=name in {"pytest", "pytest-postgres", "browser"},
-                                          cargo_deps=name.startswith("rust"))
+                                          cargo_deps=name.startswith("rust") or name in {"select", "ci-gate"})
                 result = call(f"timeout --kill-after=10s {timeout}s sh -c "
                               f"{shlex.quote(script)}", timeout + 30)
                 job["exit"] = result.returncode

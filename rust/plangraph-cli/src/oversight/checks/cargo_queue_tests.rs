@@ -5,6 +5,21 @@ use crate::oversight::{config::Check, probe_fake::FakeProbe};
 use pg_worker_core::cargo_pool::{record_check_queue, CheckQueueWait};
 use serde_json::Value;
 
+#[test]
+fn fixround_cargo_queue_description_distinguishes_active_and_finished_waits() {
+    use crate::oversight::config::{Config, BUILTIN};
+    let config = Config::parse(BUILTIN).unwrap();
+    let check = config
+        .check
+        .iter()
+        .find(|check| check.id == "cargo.queue")
+        .unwrap();
+    assert!(check
+        .signal
+        .contains("active fast-check slot waits over five minutes"));
+    assert!(check.signal.contains("finished waits over ten minutes"));
+}
+
 /// A healthy host and two long waits on one host produce exactly one finding.
 #[test]
 fn cargo_queue_emits_one_finding_per_host_after_ten_minutes() {

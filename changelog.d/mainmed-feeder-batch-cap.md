@@ -1,0 +1,1 @@
+- Apply the spawn roster cap in feeder selection and mark supported short batch proposals with their admission exception.

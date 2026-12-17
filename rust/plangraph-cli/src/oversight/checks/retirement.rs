@@ -17,23 +17,35 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         .get("PG_ALPHA_REPO")
         .map_or(Path::new("."), Path::new);
     let time = DateTime::<Utc>::from_timestamp(ctx.now, 0).ok_or("invalid oversight clock")?;
-    let mut signals: Vec<_> = retired::overdue(repo, "HEAD", time.date_naive())?
-        .into_iter()
-        .map(retired_signal)
-        .collect();
-    let blind = match ordered_work(ctx) {
-        Ok(orders) => {
-            signals.extend(orders);
-            None
+    Ok(assemble(
+        retired::overdue(repo, "HEAD", time.date_naive()),
+        || ordered_work(ctx),
+    ))
+}
+
+/// Combine the retirement count and independently issued operator orders.
+fn assemble(
+    retiring: Result<Vec<Overdue>, String>,
+    ordered: impl FnOnce() -> Result<Vec<Signal>, String>,
+) -> Observation {
+    let mut errors = Vec::new();
+    let mut signals: Vec<_> = match retiring {
+        Ok(rows) => rows.into_iter().map(retired_signal).collect(),
+        Err(error) => {
+            errors.push(format!("retired source: {error}"));
+            Vec::new()
         }
-        Err(error) => Some(error),
     };
-    Ok(Observation {
+    match ordered() {
+        Ok(orders) => signals.extend(orders),
+        Err(error) => errors.push(format!("operator orders: {error}")),
+    }
+    Observation {
         data: json!(signals.len()),
         signals,
-        complete: blind.is_none(),
-        blind,
-    })
+        complete: errors.is_empty(),
+        blind: (!errors.is_empty()).then(|| errors.join(". ")),
+    }
 }
 
 /// Consult operator authority independently of the source-code retirement counts.
@@ -77,4 +89,20 @@ fn order_signal(order: Order) -> Signal {
     signal.evidence =
         json!({"item": order.key, "decision": order.decision, "ordered_at": order.ordered_at});
     signal
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A missing or broken retirement checkout leaves proven operator orders visible.
+    #[test]
+    fn review_followup_retirement_error_preserves_operator_orders() {
+        let finding = Signal::new("ordered:fixture", Severity::Warn, "order has not started");
+        let observed = assemble(Err("checkout unavailable".into()), || Ok(vec![finding]));
+        assert_eq!(observed.signals.len(), 1);
+        assert_eq!(observed.signals[0].subject, "ordered:fixture");
+        assert!(!observed.complete);
+        assert!(observed.blind.unwrap().contains("checkout unavailable"));
+    }
 }

@@ -13,7 +13,7 @@ on:
 
 # The full suite runs exactly once, on the merge candidate into main: a train head (land/train-*) or a pull
 # request labelled ci-full at merge time, or a manual dispatch on a train ref. Every other event runs the affected selection
-# (tools/ci_select.py full_run_required): batch/* heads, parts (label land-part), lanes, the merge queue and the
+# (plangraph ci select): batch/* heads, parts (label land-part), lanes, the merge queue and the
 # push to main, which selects from the pushed-over sha to the pushed sha. Rust jobs then test only the changed
 # crates and the crates that depend on them (select output rust-packages; empty means the whole workspace).
 # An ordinary draft lane pull request gets a literal ci-gate and its no-test step. Suites stay skipped
@@ -46,6 +46,7 @@ jobs:
       full: ${{ steps.sel.outputs.full }}
       affected: ${{ steps.sel.outputs.affected }}
       duplicate: ${{ steps.sel.outputs.duplicate }}
+      windows-required: ${{ steps.sel.outputs.windows-required }}
       tested: ${{ steps.sel.outputs.tested }}
       evidence: ${{ steps.sel.outputs.evidence }}
       rust-packages: ${{ steps.sel.outputs.rust-packages }}
@@ -58,8 +59,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
+      - &ci-policy-toolchain
+        uses: ./.github/actions/setup-rust
+        if: *run-suites
+        with:
+          configure-cache: 'false'
+      - &base-ci-policy
+        name: Build the base CI policy
+        if: *run-suites
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ -n "$BASE_SHA" ] && git cat-file -e "$BASE_SHA:rust/plangraph-cli/src/ci_select/mod.rs"; then
+            source=$(mktemp -d "$RUNNER_TEMP/ci-base.XXXXXX")
+            git archive "$BASE_SHA" | tar -xf - -C "$source"
+            (cd "$source" && cargo build --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph)
+            echo "CI_BASE_POLICY=$source/rust/target/debug/plangraph" >> "$GITHUB_ENV"
+          fi
       # A push to main of a commit the land App authorized after its full run passed (landing mode tested-ff)
-      # runs only the fast jobs; the record is the commit's statuses (tools/ci_select.py landing_evidence).
+      # runs only the fast jobs; the record is the commit's statuses (plangraph ci select).
       # Without the repository variable LAND_CREATOR_ID nothing is trusted and the affected selection runs.
       # The diff base: the pull request base, the merge queue base, or the sha a push to main moved from.
       - id: sel
@@ -78,10 +97,22 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_ACTION: ${{ github.event.action }}
         run: |
-          # Verify before running checkout code. The archive policy is PR-only and still needs its base-pinned check.
+          # A historical Python gate still needs the legacy Windows legs.
+          if [ -z "${CI_BASE_POLICY:-}" ] && [ "${{ github.event_name }}" != workflow_dispatch ] &&
+            [ -n "$BASE_SHA" ] && [[ ! "$BASE_SHA" =~ ^0+$ ]]; then
+            echo "windows-required=true" >> "$GITHUB_OUTPUT"
+          fi
+          # Verify before running checkout code. Bases predating the Rust port still own their Python policy.
+          base_selector() {
+            if [ -n "${CI_BASE_POLICY:-}" ]; then
+              "$CI_BASE_POLICY" ci reuse-full "$@"
+            else
+              git show "$BASE_SHA:tools/ci_select.py" > "$RUNNER_TEMP/ci_select_base.py" &&
+                python3 -I "$RUNNER_TEMP/ci_select_base.py" reuse-full "$@"
+            fi
+          }
           if [ "$REUSE_FULL" = true ] && [ -n "$CI_FULL_DISPATCH_ACTOR_ID" ] &&
-            git show "$BASE_SHA:tools/ci_select.py" > "$RUNNER_TEMP/ci_select_base.py" &&
-            proof=$(python3 -I "$RUNNER_TEMP/ci_select_base.py" reuse-full --repo "$GITHUB_REPOSITORY" \
+            proof=$(base_selector --repo "$GITHUB_REPOSITORY" \
               --repo-id "$GITHUB_REPOSITORY_ID" --actor-id "$CI_FULL_DISPATCH_ACTOR_ID" \
               --run-id "$GITHUB_RUN_ID" --base "$BASE_SHA" --head "$HEAD_SHA" --merge "$GITHUB_SHA" \
               --workflow-sha "$GITHUB_WORKFLOW_SHA") &&
@@ -102,7 +133,7 @@ jobs:
                 --land-creator-id "$LAND_CREATOR_ID")
             fi
           fi
-          env -u GH_TOKEN python3 tools/ci_select.py select --event "${{ github.event_name }}" \
+          env -u GH_TOKEN cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci select --event "${{ github.event_name }}" \
             --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS" \
             --base "$BASE_SHA" --head "$HEAD_SHA" "${extra[@]}"
           echo "base=$BASE_SHA" >> "$GITHUB_OUTPUT"
@@ -296,20 +327,28 @@ jobs:
           --health-retries 30
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+      - uses: ./.github/actions/fleet-helper
+        with:
+          shared: 'false'
       - name: Run README 15-minute path in a clean Python 3.12 container
         shell: bash
         env:
           PG_DSN: postgresql://postgres@postgres/keeper
           POSTGRES_NETWORK: ${{ job.services.postgres.network }}
         run: |
-          image=python:3.12
+          image=python:3.12-trixie
           if ! timeout 90 docker pull "$image"; then
-            image=public.ecr.aws/docker/library/python:3.12
+            image=public.ecr.aws/docker/library/python:3.12-trixie
             timeout 90 docker pull "$image"
           fi
           docker run --pull=never --rm -i --network "$POSTGRES_NETWORK" -e PG_DSN \
-            -v "${{ github.workspace }}:/src:ro" "$image" bash -s <<'CONTAINER'
+            -v "${{ github.workspace }}:/src:ro" \
+            -v "$(dirname "$PLANGRAPH_BIN"):/fleet-tools:ro" "$image" bash -s <<'CONTAINER'
             set -euo pipefail
+            export PATH="/fleet-tools:$PATH"
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends jq
             CLONE_CONFIG=$(mktemp)
             printf "[safe]\n\tdirectory = /src\n\tdirectory = /src/.git\n" > "$CLONE_CONFIG"
             GIT_CONFIG_GLOBAL="$CLONE_CONFIG" git clone --no-local /src /work
@@ -323,11 +362,11 @@ jobs:
             test -s keeper-quickstart
             # Check that the extracted walkthrough creates its own repo and captures evidence in order.
             grep -qF 'git init --quiet .keeper-demo/repo' keeper-quickstart
-            captured=$(grep -nFm1 'bash -c "$CHECK_COMMAND" || CHECK_EXIT=$?' keeper-quickstart)
+            captured=$(grep -nFm1 'pg-spawnd check --repo' keeper-quickstart)
             evidence=$(grep -nFm1 'evidence demo:LOCAL-1' keeper-quickstart)
             test "${captured%%:*}" -lt "${evidence%%:*}"
             sed -n "${evidence%%:*},\$p" keeper-quickstart |
-              grep -F -- '--command "$CHECK_COMMAND" --exit-code "$CHECK_EXIT"' >/dev/null
+              grep -F -- '--host "$CHECK_HOST" --run "$CHECK_RUN"' >/dev/null
             bash keeper-quickstart
           CONTAINER
 
@@ -541,6 +580,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: pytest-shard-telemetry-${{ matrix.shard }}
+          overwrite: true
           path: ${{ runner.temp }}/pytest-shard-telemetry.json
           if-no-files-found: ignore
           retention-days: 7
@@ -706,15 +746,16 @@ jobs:
           command: |
             cd rust
             # These fixtures do not use the jail helper included in the workspace archive.
-            cargo nextest archive --locked --config-file /dev/null -p plangraph-cli -p pg-spawnd \
+            cargo nextest archive --locked --config-file /dev/null -p plangraph-cli -p pg-spawnd -p pg-worker-core \
               --test landing_stages --test landing_consumed --test landing_report --test landing_settlement \
               --test inbox_watermark \
               --test keeper_define_check --test keeper_priority_range --test host_link_bridge --test hand_run \
-              --test inbox_watermark --test keeper_events --test keeper_storage_schema \
+              --test inbox_watermark --test keeper_events --test keeper_storage_schema --test keeper_placement_report \
               --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst"
       - uses: actions/upload-artifact@v4
         with:
           name: postgres-fixtures
+          overwrite: true
           path: ${{ runner.temp }}/postgres-fixtures.tar.zst
           if-no-files-found: error
           retention-days: 1
@@ -812,7 +853,7 @@ jobs:
             cd rust
             export PATH="$PWD/target/debug:$PATH"
             cargo nextest run --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst" \
-              --extract-to "$PWD" --workspace-remap "$PWD" --no-tests=fail -E 'package(plangraph-cli)'
+              --extract-to "$PWD" --workspace-remap "$PWD" --no-tests=fail -E 'package(plangraph-cli) | binary(keeper_placement_report)'
       - name: Spawner integration fixture on PostgreSQL
         if: matrix.shard == 1
         timeout-minutes: 10
@@ -1083,7 +1124,7 @@ jobs:
           cargo build --manifest-path rust/Cargo.toml -p pg-jail
           export PG_JAIL_BIN="${CARGO_TARGET_DIR:-$PWD/rust/target}/debug/pg-jail"
           cargo run --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- fast-checks --rust-test-plan --base "$BASE_SHA" |
-            python3 tools/ci_select.py run-affected-rust --family workspace
+            cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci run-affected-rust --family workspace
       - uses: ./.github/actions/cache-save
         if: ${{ success() && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && env.CI_SELF_HOSTED_RUN != '1' && steps.rust-cache.outputs.cache-hit != 'true' }}
         with:
@@ -1310,7 +1351,7 @@ jobs:
   rust-windows:
     name: 'Rust spawner and worker core tests on Windows'
     needs: select
-    if: needs.select.outputs.rust == 'true'
+    if: needs.select.outputs.windows-required == 'true' && needs.select.outputs.rust == 'true'
     runs-on: ${{ vars.CI_SELF_HOSTED_WIN == '1' && vars.CI_WIN_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_WIN_RUNNER_LABELS) || 'windows-latest' }}
     timeout-minutes: 45
     defaults:
@@ -1332,6 +1373,19 @@ jobs:
           # The dev profile lives in rust/Cargo.toml: a profile change must not reuse a target directory built with the old one.
           key: rust-dev-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
           restore-keys: rust-dev-${{ runner.os }}-
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Install pinned Python dependencies for Windows Rust tests
+        run: 'python -m pip install --quiet --require-hashes --only-binary=:all: -r ../requirements-ci.txt'
+      - name: Build the Windows CI policy
+        run: |
+          set -euo pipefail
+          cargo build --locked -p plangraph-cli --bin plangraph
+          target="$(cygpath -ua "${CARGO_TARGET_DIR:-target}")"
+          staged="$(cygpath -ua "$RUNNER_TEMP")/windows-ci-policy"
+          mkdir -p "$staged"
+          cp "$target/debug/plangraph.exe" "$staged/plangraph.exe"
+          printf 'PLANGRAPH_CI_BIN=%s\n' "$(cygpath -wa "$staged/plangraph.exe")" >> "$GITHUB_ENV"
       # The crate runs when the selection names it or names no crates (the whole workspace). pg-worker-core runs in the job
       # rust-windows-core beside this one.
       - name: cargo test -p pg-spawnd
@@ -1340,9 +1394,6 @@ jobs:
       - name: Setup contract on Windows
         if: ${{ !cancelled() && (needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' plangraph-cli ')) }}
         run: cargo test --locked -p plangraph-cli --test setup_contract --no-fail-fast
-      - uses: actions/setup-python@v5
-        if: needs.select.outputs.affected == 'true'
-        with: {python-version: "3.12"}
       - name: Build the disk test projection helper
         if: needs.select.outputs.affected == 'true' && (needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' pg-worker-core '))
         run: &windows-disk-test-helper |
@@ -1357,7 +1408,7 @@ jobs:
         run: |
           set -o pipefail
           cargo run --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- fast-checks --rust-test-plan --base "$BASE_SHA" |
-            python tools/ci_select.py run-affected-rust --family windows
+            cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci run-affected-rust --family windows
       - uses: ./.github/actions/cache-save
         if: ${{ success() && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.rust-cache.outputs.cache-hit != 'true' }}
         with:
@@ -1372,7 +1423,7 @@ jobs:
   rust-windows-core:
     name: 'Rust pg-worker-core tests on Windows'
     needs: select
-    if: needs.select.outputs.rust == 'true' && needs.select.outputs.affected != 'true'
+    if: needs.select.outputs.windows-required == 'true' && needs.select.outputs.rust == 'true' && needs.select.outputs.affected != 'true'
     runs-on: ${{ vars.CI_SELF_HOSTED_WIN == '1' && vars.CI_WIN_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_WIN_RUNNER_LABELS) || 'windows-latest' }}
     timeout-minutes: 45
     defaults:
@@ -1509,7 +1560,7 @@ jobs:
           cargo build --manifest-path rust/Cargo.toml -p pg-jail
           export PG_JAIL_BIN="${CARGO_TARGET_DIR:-$PWD/rust/target}/debug/pg-jail"
           cargo run --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- fast-checks --rust-test-plan --base "$BASE_SHA" |
-            python3 tools/ci_select.py run-affected-rust --family worker
+            cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci run-affected-rust --family worker
       - uses: ./.github/actions/cache-save
         if: ${{ success() && matrix.partition == 1 && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.rust-cache.outputs.cache-hit != 'true' && env.CI_SELF_HOSTED_RUN != '1' }}
         with:
@@ -1625,7 +1676,7 @@ jobs:
           cargo build --manifest-path rust/Cargo.toml -p pg-jail
           export PG_JAIL_BIN="${CARGO_TARGET_DIR:-$PWD/rust/target}/debug/pg-jail"
           cargo run --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- fast-checks --rust-test-plan --base "$BASE_SHA" |
-            python3 tools/ci_select.py run-affected-rust --family spike
+            cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci run-affected-rust --family spike
       - name: cargo test replay
         if: needs.select.outputs.affected != 'true'
         run: cargo test --manifest-path rust/spikes/temporal-spike/Cargo.toml --test replay
@@ -1645,6 +1696,8 @@ jobs:
       - uses: actions/checkout@v4
         if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base) || (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
         with: {fetch-depth: 0, persist-credentials: false}
+      - *ci-policy-toolchain
+      - *base-ci-policy
       - name: Reuse completed full PR gate
         if: ${{ needs.select.outputs.duplicate != '' }}
         run: printf '%s\n' 'Full PR checks already ran on this merge commit.'
@@ -1653,13 +1706,23 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
-          python3 tools/ci_select.py gate --needs "$NEEDS_JSON" --event "$EVENT" \
-            --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS"
-      # The jobs ci_select.py gate does not list: each must have succeeded whenever its own `if` holds; a missing or
+          set -euo pipefail
+          args=(--needs "$NEEDS_JSON" --event "$EVENT"
+            --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS")
+          if [ -n "${CI_BASE_POLICY:-}" ]; then
+            "$CI_BASE_POLICY" ci gate "${args[@]}"
+          elif [ "$EVENT" = workflow_dispatch ] || [[ "$BASE_SHA" =~ ^0+$ ]]; then
+            cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci gate "${args[@]}"
+          else
+            git show "$BASE_SHA:tools/ci_select.py" > "$RUNNER_TEMP/ci_select_base.py"
+            python3 -I "$RUNNER_TEMP/ci_select_base.py" gate "${args[@]}"
+          fi
+      # Supplementary jobs must have succeeded whenever their own `if` holds. A missing or
       # skipped one fails here. deploy/ci-watch/matrix.toml names them for the computed GO as well.
       - name: Gate (jobs added beside the suites)
         if: *run-suites
@@ -1673,6 +1736,7 @@ jobs:
           RUST_WORKER: ${{ needs.select.outputs.rust-worker }}
           PYTEST: ${{ needs.select.outputs.pytest }}
           PYTEST_PG: ${{ needs.select.outputs.pytest-postgres }}
+          WINDOWS_REQUIRED: ${{ needs.select.outputs.windows-required }}
         run: |
           set -euo pipefail
           if [ "$SELECT_RESULT" != success ] || [ -n "$DUPLICATE" ]; then exit 0; fi
@@ -1684,7 +1748,7 @@ jobs:
           if [ "$RUST" = true ]; then
             require rust-lint
             require rust-cross
-            if [ "$AFFECTED" != true ]; then require rust-windows-core; fi
+            if [ "$WINDOWS_REQUIRED" = true ] && [ "$AFFECTED" != true ]; then require rust-windows-core; fi
           fi
           if [ "$RUST_WORKER" = true ] && [ "$AFFECTED" != true ]; then require rust-worker-guard; fi
           if [ "$PYTEST_PG" = true ]; then require postgres-fixtures; fi
@@ -1756,7 +1820,7 @@ jobs:
           printf '%s\n' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
           cargo run --locked --quiet --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- land-train require-migration --repo . --base "$(git merge-base "$PR_BASE" "$PR_HEAD")" --head "$PR_HEAD" --body-file "$RUNNER_TEMP/pr-body.md"
       # Evidence for the landing mode tested-ff: the full run of a train pull request says which tree it
-      # tested. `ci-full` is posted only when that tree is the head commit's tree (tools/ci_select.py ci-full);
+      # tested. `ci-full` is posted only when that tree is the head commit's tree (plangraph ci ci-full);
       # it is evidence for the lander, never a required check: the step runs after the required checks and
       # cannot fail the gate (a read-only token on a fork pull request just posts nothing).
       - name: Post ci-full evidence
@@ -1766,7 +1830,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          text=$(python3 tools/ci_select.py ci-full --run-id "${{ github.run_id }}" --attempt "${{ github.run_attempt }}" \
+          text=$(env -u GH_TOKEN cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci ci-full --run-id "${{ github.run_id }}" --attempt "${{ github.run_attempt }}" \
             --tested-tree "$(git rev-parse 'HEAD^{tree}')" --head-tree "$(git rev-parse "$PR_HEAD^{tree}")") || exit 0
           gh api "repos/${{ github.repository }}/statuses/$PR_HEAD" -f state=success -f context=ci-full -f description="$text"
       - name: Record the full PR gate result

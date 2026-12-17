@@ -32,6 +32,9 @@ pub const CLASSES: [&str; 7] = [
     "rust-spike",
     "browser",
 ];
+/// Checkout source marker for the built-in Rust CI selector.
+pub const CI_POLICY_SOURCE: &str = "rust/plangraph-cli/src/ci_select/mod.rs";
+
 /// The classes whose selected commands may include `cargo test`.
 const RUST_CLASSES: [&str; 4] = ["entry-set", "rust", "rust-worker", "rust-spike"];
 
@@ -40,7 +43,7 @@ const RUST_CLASSES: [&str; 4] = ["entry-set", "rust", "rust-worker", "rust-spike
 pub enum Source {
     /// Explicit argv commands, each already split (never shell text).
     Commands(Vec<Vec<String>>),
-    /// One class run through the existing `tools/ci_select.py entry-set` selector.
+    /// One class run through the `plangraph ci entry-set` selector.
     CiSelect(String),
 }
 
@@ -117,14 +120,16 @@ impl CheckRole {
     ///
     /// The selector diffs `origin/main...<sha>`, so a head of several commits selects the
     /// tests of all of them, as CI does; a stale `origin/main` only selects more.
-    pub fn commands(&self, repo: &Path, python: &str) -> Vec<Vec<String>> {
+    pub fn commands(&self, repo: &Path, python: &str, plangraph: &str) -> Vec<Vec<String>> {
         match &self.source {
             Source::Commands(commands) => commands.clone(),
             Source::CiSelect(class) => {
                 let mut argv = vec![
-                    python.to_owned(),
-                    "tools/ci_select.py".into(),
+                    plangraph.to_owned(),
+                    "ci".into(),
                     "entry-set".into(),
+                    "--python".into(),
+                    python.to_owned(),
                     "--root".into(),
                     repo.display().to_string(),
                     "--base".into(),
@@ -189,7 +194,7 @@ impl CheckRole {
         ];
         let mut steps = vec![argv_step(preflight, Some(PREFLIGHT_EXIT))];
         steps.extend(
-            self.commands(repo, python)
+            self.commands(repo, python, plangraph)
                 .into_iter()
                 .map(|argv| argv_step(argv, None)),
         );

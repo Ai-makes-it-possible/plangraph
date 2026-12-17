@@ -171,3 +171,20 @@ fn flag(value: &str) -> Option<bool> {
         _ => None,
     }
 }
+
+/// Probe the compiler afresh for a gate build and allow sccache to coexist with incremental Cargo.
+pub fn configure_policy_probe(command: &mut Command) {
+    const MODE: &str = "SCCACHE_ALLOW_INCREMENTAL";
+    let mode_is_set = command
+        .get_envs()
+        .find(|(key, _)| *key == MODE)
+        .map_or_else(
+            || std::env::var_os(MODE).is_some(),
+            |(_, value)| value.is_some(),
+        );
+    if !mode_is_set {
+        command.env(MODE, "1");
+    }
+    // Cargo can retain a failed rustc -vV probe after the wrapper environment changes.
+    command.env("CARGO_CACHE_RUSTC_INFO", "0");
+}

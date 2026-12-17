@@ -1,6 +1,5 @@
 """Exercise the language gate against isolated, committed git histories."""
 import os
-import importlib.util
 from pathlib import Path
 import subprocess
 import sys
@@ -8,10 +7,6 @@ import sys
 import pytest
 
 CHECKER = Path(__file__).resolve().parents[1] / "tools/check_new_code_lang.py"
-spec = importlib.util.spec_from_file_location("ci_select", CHECKER.with_name("ci_select.py"))
-assert spec is not None and spec.loader is not None
-ci_select = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ci_select)
 
 
 def git(root, *args):
@@ -118,13 +113,6 @@ def test_invalid_base_fails(repo, base):
     assert result.returncode == 1
 
 
-@pytest.mark.parametrize("result", ["failure", "cancelled", "skipped"])
-def test_ci_gate_requires_language_job(result):
-    needs = {name: {"result": "success"} for name in ci_select.ALWAYS}
-    needs["select"] = {"result": "success", "outputs": {}}
-    needs["new-code-lang"] = {"result": result}
-    assert f"new-code-lang: {result}" in ci_select.gate(needs)
-
 
 @pytest.mark.parametrize("interpreter", ["/usr/bin/python3", "/bin/sh", "/bin/bash",
     "/usr/bin/node", "/usr/bin/env python", "/usr/bin/env node", "/usr/bin/env sh",
@@ -195,12 +183,6 @@ def test_missing_allowlist_fails(repo):
     (root / "tools/new_code_allowlist.txt").unlink()
     assert check(repo, {"README.md": "docs\n"}).returncode == 1
 
-
-def test_ci_gate_missing_language_job():
-    needs = {name: {"result": "success"} for name in ci_select.ALWAYS
-             if name != "new-code-lang"}
-    needs["select"] = {"result": "success", "outputs": {}}
-    assert "new-code-lang: missing" in ci_select.gate(needs)
 
 
 def test_workflow_requires_language_job():

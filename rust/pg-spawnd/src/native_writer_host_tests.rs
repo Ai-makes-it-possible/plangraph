@@ -42,6 +42,7 @@ fn terminal_writer_appends_ledger_with_log_tokens_once() {
         reviews: dir.path().join("reviews"),
         record_path: dir.path().join("record.json"),
         base_ref: "refs/heads/main".into(),
+        merge_other: None,
         tool_path: std::env::var("PATH").unwrap(),
         effort: WRITER_EFFORT.into(),
         state: dir.path().to_path_buf(),
@@ -163,6 +164,7 @@ fn successful_writer_measures_committed_lines_items_and_json_usage() {
         reviews: dir.path().join("reviews"),
         record_path: dir.path().join("record.json"),
         base_ref: "refs/heads/main".into(),
+        merge_other: None,
         tool_path: std::env::var("PATH").unwrap(),
         effort: WRITER_EFFORT.into(),
         state: dir.path().to_path_buf(),
@@ -312,21 +314,23 @@ fn native_weak_review_exits_as_missing_verdict_without_running_gates() {
 }
 
 #[test]
-fn writer_effort_is_medium_unless_a_decision_names_a_higher_one() {
+fn batch_fix_unset_writer_effort_is_high() {
+    assert_eq!(writer_effort(&json!({})).unwrap(), "high");
+    assert_eq!(writer_effort(&json!({"effort":null})).unwrap(), "high");
+}
+
+#[test]
+fn writer_effort_requires_a_decision_to_override_the_default() {
     assert_eq!(WRITER_MODEL, "gpt-6.2-sol");
-    assert_eq!(writer_effort(&json!({})).unwrap(), "medium");
-    assert_eq!(
-        writer_effort(&json!({"effort":"medium"})).unwrap(),
-        "medium"
-    );
+    assert_eq!(writer_effort(&json!({"effort":"high"})).unwrap(), "high");
     assert_eq!(
         writer_effort(&json!({"effort":"xhigh","effort_decision":"D-6397"})).unwrap(),
         "xhigh"
     );
     for card in [
-        json!({"effort":"high"}),
-        json!({"effort":"high","effort_decision":"because"}),
-        json!({"effort":"high","effort_decision":"D-"}),
+        json!({"effort":"medium"}),
+        json!({"effort":"medium","effort_decision":"because"}),
+        json!({"effort":"medium","effort_decision":"D-"}),
     ] {
         assert!(writer_effort(&card)
             .unwrap_err()
@@ -518,6 +522,7 @@ print(json.dumps({'run_id': 'run-rv1', 'status': 'completed', 'host': 'fixture-w
         reviews: dir.path().join("reviews"),
         record_path: state.join("runs/run-host/record.json"),
         base_ref: "refs/heads/main".into(),
+        merge_other: None,
         tool_path: std::env::var("PATH").unwrap(),
         effort: WRITER_EFFORT.into(),
         state: state.clone(),
@@ -645,7 +650,7 @@ print(json.dumps({'run_id': 'run-rv1', 'status': 'completed', 'host': 'fixture-w
 #[test]
 fn card_refusals_exit_five_before_codex_starts() {
     for (card, reason) in [
-        (json!({"effort":"high"}), "effort_needs_decision"),
+        (json!({"effort":"xhigh"}), "effort_needs_decision"),
         (json!({"effort":"low"}), "effort_invalid"),
         (json!({"push_ref":"main"}), "push_ref must name refs/heads/"),
     ] {
@@ -655,7 +660,7 @@ fn card_refusals_exit_five_before_codex_starts() {
         let request = dir.path().join("request.json");
         fs::write(
             &request,
-            json!({"record":{"run_id":"run-card", "repo":dir.path(), "base_ref":"refs/heads/main",
+            json!({"record":{"run_id":"run-card", "repo":dir.path(), "base_ref":"refs/heads/alpha",
                 "tool_path":"/nonexistent"}, "record_path":record_path, "card":card, "prompt":"brief"})
             .to_string(),
         )
@@ -663,7 +668,7 @@ fn card_refusals_exit_five_before_codex_starts() {
         execute(vec![request.to_string_lossy().into_owned()]).unwrap();
         let record: Value = serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
         assert_eq!(record["exit_code"], 5, "{record}");
-        assert_eq!(record["status"], "failed");
+        assert_eq!(record["status"], "failed", "{record}");
         assert!(
             record["reason"].as_str().unwrap().starts_with(reason),
             "{record}"
@@ -686,6 +691,7 @@ fn session_excerpt_is_per_head_and_absent_without_a_session_log() {
         reviews: dir.path().join("reviews"),
         record_path: record_dir.join("record.json"),
         base_ref: "refs/heads/main".into(),
+        merge_other: None,
         tool_path: std::env::var("PATH").unwrap(),
         effort: WRITER_EFFORT.into(),
         state: dir.path().to_path_buf(),
@@ -774,6 +780,7 @@ fn session_excerpt_of_a_fixed_head_omits_the_output_of_the_head_whose_gate_faile
         reviews: dir.path().join("reviews"),
         record_path: run.join("record.json"),
         base_ref: "refs/heads/main".into(),
+        merge_other: None,
         tool_path: std::env::var("PATH").unwrap(),
         effort: WRITER_EFFORT.into(),
         state: dir.path().to_path_buf(),

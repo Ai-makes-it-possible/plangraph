@@ -275,7 +275,7 @@ def test_default_jobs_success_lists_omissions(tmp_path):
     commands = [c for c in fake.calls if c.startswith("timeout ")]
     assert len(commands) == len(ci.JOBS)
     expected = {
-        "select": "python3 tools/ci_select.py select --full",
+        "select": "cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci select --full",
         "scrub": "python3 tools/split/scrub_check.py .",
         "file-size": 'git show "$base:tools/check_file_size.py" > "$checker"',
         "changelog-docs": "python3 tools/check_changelog_docs.py",
@@ -285,7 +285,7 @@ def test_default_jobs_success_lists_omissions(tmp_path):
         "rust-worker": "PG_TEMPORAL_ADDR=http://127.0.0.1:$port",
         "rust-spike": "cargo test --manifest-path rust/spikes/temporal-spike/Cargo.toml --test replay",
         "browser": "python3 -m pytest -q tests/browser -m browser",
-        "ci-gate": "python3 tools/ci_select.py gate --needs",
+        "ci-gate": "cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci gate --needs",
     }
     assert set(expected) == set(ci.JOBS)
     for name, command in zip(ci.JOBS, commands):
@@ -303,7 +303,7 @@ def test_subset_jobs_lists_omissions(tmp_path):
         "rust", "rust-worker", "rust-spike", "ci-gate"]
     commands = [c for c in fake.calls if c.startswith("timeout ")]
     assert len(commands) == 2
-    assert "python3 tools/ci_select.py select --full" in commands[0]
+    assert "cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci select --full" in commands[0]
     assert "python3 -m pytest -q tests/browser -m browser" in commands[1]
 
 

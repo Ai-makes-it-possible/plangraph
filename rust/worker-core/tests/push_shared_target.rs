@@ -25,7 +25,6 @@ import sys
 import tempfile
 from pathlib import Path
 sys.path.insert(0, 'tools')
-import ci_select
 import preflight
 
 with tempfile.TemporaryDirectory() as directory:
@@ -53,10 +52,6 @@ with tempfile.TemporaryDirectory() as directory:
     git('commit', '-qm', 'change tool')
     commands = preflight.rust_commands(root, 'HEAD^', 'HEAD')
     assert commands == [['cargo', 'test', '-p', 'worker-core', '--test', 'push_shared_target']], commands
-    entry = ci_select.entry_set(root, 'HEAD^', 'HEAD')
-    assert entry['windows'] and entry['rust_packages'] == ['worker-core'], entry
-    assert any(command[-2:] == ['--test', 'push_shared_target']
-               for command in entry['rust_tests']), entry
     brief_tests = preflight.brief_test_files(root, ['tools/preflight.py'])
     assert brief_tests == ['rust/worker-core/tests/push_shared_target.rs', 'tests/test_preflight.py']
     try:
@@ -89,6 +84,8 @@ fn preflight_overrides_private_target_and_holds_shared_lease() {
         .current_dir(&repo)
         .env("PATH", path)
         .env_remove("CI")
+        .env("RUSTC_WRAPPER", "fixture-rustc-wrapper")
+        .env_remove("PLANGRAPH_CARGO_TARGET_CAP_GB")
         .env_remove("CARGO_INCREMENTAL")
         .env_remove("CARGO_BUILD_JOBS")
         .env("PYTHONPATH", repo.join("src"))
@@ -97,7 +94,7 @@ fn preflight_overrides_private_target_and_holds_shared_lease() {
         .env("PLANGRAPH_CARGO_TARGET_DIR", tmp.path().join("shared"))
         .env("CARGO_TARGET_DIR", tmp.path().join("private"))
         .args(["-c", r#"
-import importlib.util, json, os, tempfile
+import importlib.util, json, os, sys, tempfile
 from pathlib import Path
 from unittest.mock import patch
 import plangraph.spawner.host_ready as h
@@ -107,6 +104,10 @@ p = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(p)
 shared = Path(os.environ['PLANGRAPH_CARGO_TARGET_DIR'])
 assert shared_cargo_target() == shared
+def ci_command():
+    # This fixture measures the Cargo lease after the scrub-base policy returns.
+    return [sys.executable, '-c', 'import json; print(json.dumps("HEAD"))']
+
 seen = []
 def run(command, cwd, env):
     if command[:2] == ['cargo', 'build']:
@@ -128,7 +129,7 @@ def run(command, cwd, env):
             return 0, json.dumps(dict(reason='compiler-artifact', executable=str(built),
                                       target=dict(name='pg-policy', kind=['bin'])))
     return 0, ''
-with patch.object(p, 'run', run), patch.object(p, 'rust_commands', return_value=[['cargo', 'test']]):
+with patch.object(p, 'ci_command', ci_command), patch.object(p, 'run', run), patch.object(p, 'rust_commands', return_value=[['cargo', 'test']]):
     assert p.main(['--base', 'HEAD', '--fast']) == 0
 # The policy step's one pg-policy build runs first, under the same shared lease.
 assert len(seen) == 2 and seen[0][:2] == ['cargo', 'build'], seen
@@ -141,7 +142,7 @@ with cargo_lease(exclusive=True):
     # The shared lease has been released and the caller's private target was never used.
     assert not Path(os.environ['CARGO_TARGET_DIR']).exists()
 seen.clear()
-with patch.dict(os.environ, PLANGRAPH_CARGO_TARGET_CAP_GB='0'), patch.object(p, 'run', run), patch.object(p, 'rust_commands', return_value=[['cargo', 'test']]):
+with patch.dict(os.environ, PLANGRAPH_CARGO_TARGET_CAP_GB='0'), patch.object(p, 'ci_command', ci_command), patch.object(p, 'run', run), patch.object(p, 'rust_commands', return_value=[['cargo', 'test']]):
     assert p.main(['--base', 'HEAD', '--fast']) == 1
 assert not seen, 'over-cap preflight built anyway'
 "#])

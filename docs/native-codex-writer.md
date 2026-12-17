@@ -24,7 +24,7 @@ PATH, including tools launched by gate scripts.
 
 ## Host preflight
 
-Before a new Codex session, the target checks the client version and the
+Before every Codex turn, including a resume, the target checks the client version and the
 unattended approval policy, then checks that a shell can run and Git can read
 the worktree HEAD inside the writer sandbox. Each probe has a 30-second bound.
 The native supervisor checks the selected client's Codex home for interactive
@@ -32,8 +32,9 @@ approval settings before it starts preflight.
 Set a routing leg's `minimum_client_version` to require a newer Codex CLI.
 Failed preflights retry after 60, 180 and 600 seconds and then report
 `preflight_version`, `preflight_approval`, `preflight_shell` or `preflight_head`.
-When one-minute load exceeds the CPU count, writer starts are reserved at
-least 45 seconds apart. Stale base refusals show the refresh command
+When one-minute load exceeds the CPU count, each reservation adds 45 seconds
+up to a 90-second delay. The next launch discards an invalid or out-of-range
+reservation. Stale base refusals show the refresh command
 `git fetch && git merge origin/main`.
 
 ## Writer lifecycle
@@ -47,7 +48,7 @@ collection.
 
 The Rust worker fetches the pushed base into a per-run ref, refuses ancestry
 behind fetched origin/main, and creates a detached worktree in the
-run state directory under `runs/<run-id>/worktree`, outside the repository. It runs gpt-6.2-sol (lead writer leg, operator D-6397) at medium
+run state directory under `runs/<run-id>/worktree`, outside the repository. It runs gpt-6.2-sol at high
 reasoning with the brief on stdin. Before the first turn, and again after a
 relaunch onto a refreshed base, it runs `pg-ctx nav-build --commit <base> --default` in the
 worktree so plain `pg-ctx nav <key>` uses that index. It saves `nav_index`
@@ -58,7 +59,12 @@ turn and records `nav_index.unavailable`. On older installations whose usage
 output omits `--default`, the worker retries `pg-ctx nav-build --commit <base>`
 and records `nav_index.warning`. Use the recorded commit and identity with
 `pg-ctx nav --commit <base> --index <identity> <key>` on those installations.
-A card may name `effort` `high` or `xhigh` only
+Conflict-resolution cards set `merge.base` and `merge.other` to fully qualified
+branch or tag refs. The worker pins both refs and starts an uncommitted merge
+in a fresh checkout, including when the base is behind main. The writer receives
+Git's unmerged index. Review requires a committed head containing both source-pinned operands.
+
+A card may name `effort` `medium` or `xhigh` only
 together with `effort_decision: "D-<n>"`; any other effort refuses with
 `effort_invalid` or `effort_needs_decision` before Codex starts, and the manifest
 and ledger row record the effort used. The worker leases a private Cargo target
@@ -84,15 +90,23 @@ including formatting and Clippy for the changed crates, file size, code and docs
 policy, item trailers and private scrub.
 Pre-review Cargo lints use the writer's reserved target and the shared Rust
 build settings for incremental compilation, debug information and parallel jobs.
+Each Clippy invocation uses the 540-second Rust build limit so it can compile
+dependencies on a cold target. A lint refusal names the step in the affected plan.
 The lint plan uses the committed base-to-head paths so local writer reports
 stay outside the crate selection.
+The native language-gate wrapper runs the checkout's `pg-policy --fast-check`
+for the pinned range, so bootstrapping the policy needs no installed CI CLI.
 Fast-check replay tests run their fixture scripts through a fixture interpreter
 that answers the pytest availability probe itself, so the Rust tests need no pytest.
+Previous-failure replay skips packages removed from the current checkout and
+continues with the remaining selectors.
 The writer records the exact candidate head and review basis before launching a review.
 The basis records the destination base, the upstream fork, the observed main and
 the selected diff base. The review worker checks the upstream fork against its own
 upstream ref and checks the destination SHA against the writer's Git pin. If main
 advances during admission, the worker prepares the basis again.
+Later review prompts list the writer's fix commits in first-parent order, excluding
+commits brought in by integration merges.
 The worker requests the Muse and SubQ seats through the spawner CLI (role
 `review`, one `--writer-family` per family in the Writer trailers of base..head plus the
 served writer model's family, read by `pg_worker_core::writer_families`, the reader
@@ -101,10 +115,13 @@ without a worker registry entry if the host has enough disk and RAM and its
 placement policy allows worker runs. The diff card binds the exact commits.
 
 An automatic review group checks assigned families against the full writer-family set.
+When every seat lacks a parseable verdict, the group reports `NOREVIEW` and
+the supervisor records `no_verdict`.
 A group needs distinct reviewer families. Each seat counts by its witnessed
 served family when available and by its assignment otherwise.
 A completed seat with no served-family witness can count on its eligible assignment,
-and the review result and round record carry `witness_kind: unwitnessed`. If either
+and the review result and round record carry `witness_kind: unwitnessed`. A seat
+that supplies an unknown served family is refused. If either
 the witnessed served family or the observed model belongs to a writer family, the
 worker reports which evidence caused the refusal. When the served family differs
 from the assignment and is outside the writer-family set, the verdict and round
@@ -169,12 +186,14 @@ suite. A passing replay proceeds through the regular receipt checks.
 A red check sends the whole output to the same session, up to two fix turns. The
 accepted review covers a check fix that changes at most 50 lines since the reviewed head
 and touches no gate path. A larger fix or a gate-path change calls for a delta
-review. Each fix needs a passing stamp on its own head. The worker pushes with
+review. An accepted review can only extend to a descendant commit, and each fix
+needs a passing stamp on its own head. The worker pushes with
 both acceptance and that stamp to the optional `push_ref` (`refs/heads/...`).
 A refused push records its head and gate output in `push_failures` and gives the
 same session up to two fix turns within the overall review cap. An unchanged
 head ends the run with the original gate output. A successful push records
 `status_line: DONE`.
+Group independence checks the family of each observed model.
 The review seat follows the current spawner route. A card can pin a seat with
 `review_leg` and an audited `review_override_reason` of at least ten characters.
 The review record includes the selected leg and its harness. Before each
@@ -417,20 +436,29 @@ diffs, including when a writer restarts with open findings.
 runs the same completed-head checks used by native writers. It emits a JSON
 diagnostic and can persist it with `--record FILE`. An optional `--words FILE`
 selects the private scrub vocabulary.
+The gate refuses a script removed from the base or missing from a sparse checkout
+when that script is tracked in the checked revision.
+When the checkout supplies the policy crate, the head gate builds and stages
+its Cargo-reported executable under the gate's Cargo lease before running the
+language and Class-Search checks.
+The policy build probes the compiler afresh and permits sccache with incremental
+Cargo builds. An explicit sccache incremental setting takes precedence.
 
 Fast checks run affected Python files and named Rust integration targets or unit
 modules. Shared configuration can request broader coverage. The selector records
 that deferral and keeps the affected plan. Use `plangraph fast-checks --train` on a
 checked-out `batch/*`, `train/*` or `land/train-*` branch for full selection.
+A saved check marked `running` is retried if the writer resumes on that head.
 Hosted checks consume the same affected Rust plan and run the full archives only
 for a merge candidate or a trusted full dispatch. The planner batches test-reference
 lookups so train-sized path lists fit within the Windows process command-line limit.
 
 Fast checks replay each pytest node cited by a `Fails-at-Base` trailer in
 `origin/main..HEAD` once at the integration base. Invalid pins, malformed
-trailers and failures that do not reproduce produce a warning with the claiming
-commit and test. The affected test selection still determines whether the head
-passes.
+trailers, and failures that do not reproduce fail verification and identify
+the claiming commit and test. Fast checks still report their selected head
+tests, and a green result requires both the verification and the head checks
+to pass.
 
 The native writer unit tests share a simulated driver fixture. The fixture is
 included in the test module so check plans can keep using the existing test names.

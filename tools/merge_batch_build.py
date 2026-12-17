@@ -16,6 +16,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from preflight import ci_data
 from merge_batch_plan import exclusions, high_patterns, plan_batches, replay_facts, set_problems, stack_parents, stack_sorted
 from merge_batch_util import (BATCH_READY, EXIT_CONFLICT, NEEDS_UPDATE, PR_FIELDS, REMOTE, TESTED_FF, MergeBatchError, norm_pr,
                               refresh_diff, run, add_label, check_name, drop_refs, fetch_pr, git, items_in, load_state,
@@ -366,16 +367,13 @@ def ci_attempts(repo, pr, head):
 def part_head_readiness(repo, num, pr, part_base, attempts_for):
     """Return the readiness problems and latest Tests attempt for the pinned part head.
 
-    ci-gate is green only when every selected job passed: the always-on checks, the entry suites and, when the
-    part selects Rust, the Windows job; so its rollup stands for those three facts."""
-    import ci_select
-    attempts = sorted(attempts_for(repo, num, pr["head"]), key=ci_select.attempt_key)
+    ci-gate is green only when every selected job passed: the always-on checks, the entry suites, so its rollup stands for both facts."""
+    attempts = sorted(attempts_for(repo, num, pr["head"]), key=lambda a: (a.get("run_id", 0), a["attempt"]))
     done = [a for a in attempts if a.get("conclusion")]
     green = bool(done and done[-1]["conclusion"] == "success")
-    rust = bool(ci_select.select(pr["files"])["rust"]) if pr["files"] and not pr["truncated"] else True
-    dispositions = [ci_select.attempt_key(a) for a in done[:-1]] if FLAKE_LABEL in pr["labels"] else []
-    problems = ci_select.ready_problems({
-        "fast_checks": green, "entry_set": green, "windows_required": rust, "windows": green if rust else None,
+    dispositions = [(a.get("run_id", 0), a["attempt"]) for a in done[:-1]] if FLAKE_LABEL in pr["labels"] else []
+    problems = ci_data("readiness", {
+        "fast_checks": green, "entry_set": green,
         "attempts": attempts, "flake_dispositions": dispositions,
         **replay_facts(Path.cwd(), part_base, pr["head"])})
     latest = attempts[-1] if attempts else {}
@@ -466,7 +464,6 @@ def writer_gate_problem(head, base, entry, adapter):
 
 def admit_parts(infos, order, parent, part_bases):
     """Keep eligible parts in stack order and record each independent refusal."""
-    from ci_select import _replay_problems
 
     admitted, skipped, dropped, receipts = [], [], set(), {}
     adapter, records = writer_gate_records(infos[num]["head"] for num in order)
@@ -485,7 +482,7 @@ def admit_parts(infos, order, parent, part_bases):
                     break
             issues = [] if num in receipts else refused or [f"no writer-host receipt for {head}"]
             issues.extend(f"bare Plan-Item {key}" for key in sorted(range_items(base, head)) if ":" not in key)
-            issues.extend(_replay_problems(replay_facts(Path.cwd(), base, head)))
+            issues.extend(ci_data("replay-problems", replay_facts(Path.cwd(), base, head)))
             reason = "; ".join(issues)
         if reason:
             reason = " ".join(reason.splitlines())
@@ -685,7 +682,6 @@ def _jobs_of_part(repo, pr, head):
 def record_part_cost(st, run_id, head, telemetry_dir=None):
     """Append the CI queue and run cost to the part-cost telemetry: one row per merged part, from the run of its
     own head, and one for the batch candidate's run. Never fails the push."""
-    import ci_select
     folder = Path(telemetry_dir or os.environ.get("PLANGRAPH_TELEMETRY_DIR")
                   or Path.home() / ".local/share/plangraph/telemetry")
     rows = []
@@ -698,8 +694,8 @@ def record_part_cost(st, run_id, head, telemetry_dir=None):
         try:
             jobs = [j for j in jobs_of() if j.get("started_at") and j.get("completed_at") and j.get("created_at")]
             if jobs:
-                record = dict(ci_select.part_cost(jobs, number, sha), kind=kind)
-                ci_select.write_part_cost(folder / "part-cost.jsonl", record)
+                record = dict(ci_data("part-cost", {"jobs": jobs, "pr": number, "head": sha}), kind=kind)
+                ci_data("record-cost", {"path": str(folder / "part-cost.jsonl"), "record": record})
                 written.append(record)
         except (MergeBatchError, KeyError, ValueError, TypeError, OSError) as exc:
             print(f"merge_batch: part cost of #{number} not recorded: {exc}", file=sys.stderr)
@@ -791,7 +787,7 @@ class LandingJournalUnavailable(MergeBatchError):
 
 def landing_journal(repo, action, **fields):
     """Send a journal request and distinguish unsupported commands from Keeper refusals."""
-    response = run([plangraph_command(), "landing", "journal"],
+    response = run([os.environ.get("PLANGRAPH_TEST_FLEET_SPAWND") or "pg-spawnd", "launch-landing-journal", plangraph_command()],
                    input=json.dumps(dict(fields, repo=repo, action=action)), timeout=35, ok=(0, 2))
     if response.returncode == 2:
         raise LandingJournalUnavailable("plangraph does not support landing journal")

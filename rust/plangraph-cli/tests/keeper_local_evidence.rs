@@ -1,0 +1,198 @@
+#[path = "../../test_support/keeper_postgres.rs"]
+mod keeper_postgres;
+#[path = "../../test_support/python.rs"]
+mod test_python;
+
+use pg_worker_core::{git_test_support, hash::hash_bytes};
+use serde_json::{json, Value};
+use std::{fs, io::Write, path::Path, process::Stdio};
+
+const HOST: &str = "fixture-host";
+const ITEM: &str = "demo:H-1";
+
+#[test]
+fn clean_machine_paths_capture_the_check_result() {
+    let readme = include_str!("../../../README.md");
+    let workflow = include_str!("../../../.github/workflows/tests.yml");
+    let clean_job = workflow
+        .split_once("  readme-clean:")
+        .unwrap()
+        .1
+        .split_once("\n  pytest:")
+        .unwrap()
+        .0;
+    assert!(clean_job.contains("[safe]") && clean_job.contains("directory = /src/.git"));
+    assert!(
+        clean_job.contains("GIT_CONFIG_GLOBAL=\"$CLONE_CONFIG\" git clone --no-local /src /work")
+    );
+    assert!(clean_job.contains(".github/actions/fleet-helper"));
+    assert!(clean_job.contains("/fleet-tools:ro"));
+    let init = readme.find("git init --quiet .keeper-demo/repo").unwrap();
+    let check = readme.find("pg-spawnd check --repo").unwrap();
+    let publish = readme.find("$CHECK_RECORD/record.json").unwrap();
+    let attach = readme.find("evidence demo:LOCAL-1").unwrap();
+    assert!(init < check && check < publish && publish < attach);
+    assert!(readme[attach..].contains(
+        "--kind local --commit \"$CHECK_HEAD\" --host \"$CHECK_HOST\" --run \"$CHECK_RUN\""
+    ));
+    assert!(clean_job.contains("pg-spawnd check --repo"));
+    assert!(clean_job.contains("--host \"$CHECK_HOST\" --run \"$CHECK_RUN\""));
+    assert!(!readme[attach..].contains("--exit-code"));
+}
+
+/// Run Git commands against the temporary fixture repository.
+fn git(root: &Path, args: &[&str]) -> String {
+    let output = git_test_support::command(root).args(args).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// Write the same identity and result fields produced by a completed check card.
+fn record(mirror: &Path, run: &str, commit: &str, item: &str, code: i32) {
+    let run_dir = mirror.join(HOST).join(run);
+    fs::create_dir_all(&run_dir).unwrap();
+    fs::write(
+        run_dir.join("record.json"),
+        json!({
+            "role": "check", "run_kind": "check", "run_id": run, "host": HOST,
+            "item_key": item, "head_sha": commit, "exit_code": code, "status": "completed",
+            "check_preflight": "ok", "check_output_hash": hash_bytes(b"check output"),
+            "checks": [{"rc": code, "label": "check-1"}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+}
+
+/// Construct Git, mirror and evidence inputs without using a real Keeper or spawner account.
+fn fixture(root: &Path) -> Value {
+    let repo = root.join("repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-qb", "main"]);
+    git(&repo, &["commit", "--allow-empty", "-qm", "checked"]);
+    let commit = git(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["commit", "--allow-empty", "-qm", "unchecked"]);
+    let unchecked = git(&repo, &["rev-parse", "HEAD"]);
+    let mirror = root.join("mirror");
+    record(&mirror, "run-good", &commit, ITEM, 0);
+    record(&mirror, "run-wrong-item", &commit, "demo:OTHER", 0);
+    record(&mirror, "run-failed", &commit, ITEM, 1);
+    json!({
+        "config": {"repos": {"demo": {"path": repo, "ref": "main"}}, "spawner_records_dir": mirror},
+        "item": {"key": ITEM, "project": "demo"},
+        "ref": {"commit": commit, "host": HOST, "run_id": "run-good"},
+        "bad": [
+            {"commit": commit, "command": "pytest -q", "exit_code": 0},
+            {"commit": "short", "host": HOST, "run_id": "run-good"},
+            {"commit": unchecked, "host": HOST, "run_id": "run-good"},
+            {"commit": commit, "host": HOST, "run_id": "run-missing"},
+            {"commit": commit, "host": HOST, "run_id": "run-wrong-item"},
+            {"commit": commit, "host": HOST, "run_id": "run-failed"}
+        ]
+    })
+}
+
+/// Check the regular evidence verifier and CLI ref builder through their Python transport.
+#[test]
+fn local_evidence_rejects_claimed_results_and_binds_the_check_record() {
+    let tmp = tempfile::tempdir().unwrap();
+    let input = fixture(tmp.path());
+    let mut child = test_python::command()
+        .args(["-c", VERIFY])
+        .env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    write!(child.stdin.take().unwrap(), "{input}").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        result["bad"],
+        json!([false, false, false, false, false, false])
+    );
+    assert_eq!(result["good"], true);
+    assert_eq!(result["cli_ref"], input["ref"]);
+}
+
+const VERIFY: &str = r#"
+import json, sys
+from plangraph.keeper import evidence
+from plangraph.keeper.cli import build_parser
+from plangraph.keeper.cli_local import evidence_ref
+
+case = json.load(sys.stdin)
+ctx = evidence.default_context(case['config'])
+want = case['ref']
+args = build_parser().parse_args(['evidence', case['item']['key'], '--kind', 'local',
+                                  '--commit', want['commit'], '--host', want['host'], '--run', want['run_id']])
+print(json.dumps(dict(good=evidence.verify('local', case['item'], want, ctx).ok,
+    bad=[evidence.verify('local', case['item'], ref, ctx).ok for ref in case['bad']],
+    cli_ref=evidence_ref(args))))
+"#;
+
+/// Attach the trusted reference through the store and close the claimed item by review.
+#[test]
+fn local_check_proof_satisfies_the_keeper_review_gate() {
+    let tmp = tempfile::tempdir().unwrap();
+    let case = tmp.path().join("case.json");
+    fs::write(&case, fixture(tmp.path()).to_string()).unwrap();
+    let output = keeper_postgres::command()
+        .arg(STORE)
+        .arg(&case)
+        .env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
+        .output()
+        .unwrap();
+    if output.status.code() == Some(77) {
+        eprintln!("{}", String::from_utf8_lossy(&output.stderr));
+        return;
+    }
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result, json!({"verified": true, "state": "done"}));
+}
+
+const STORE: &str = r#"
+import json, sys
+from pathlib import Path
+from plangraph.keeper import auth, db, evidence
+from plangraph.keeper.store import Store
+
+path = Path(sys.argv[1])
+case = json.loads(path.read_text())
+conn = db.open_db(path.with_suffix('.db'), create=True)
+try:
+    router = auth.authenticate(conn, auth.add_principal(conn, 'router', 'router', [], family='human'))
+    worker = auth.authenticate(conn, auth.add_principal(conn, 'w1', 'worker', ['demo'], family='codex'))
+    reviewer = auth.authenticate(conn, auth.add_principal(conn, 'r1', 'reviewer', ['demo'], family='gemini'))
+    store = Store(conn, ctx=evidence.default_context(case['config']))
+    common = dict(project='demo', evidence_kinds=['local'], review_tier='standard')
+    store.create_items(router, [
+        dict(common, id='H-1', title='Local item', description='Why: local check.\nHow: run tests.',
+             done_criteria='Tests pass locally.', note='no deploy needed: test fixture'),
+        dict(common, id='GOAL', kind='goal', title='Demo goal', description='Why: close demo graph.\nHow: depend on H-1.',
+             done_criteria='Demo done.', depends_on=['demo:H-1']),
+    ])
+    key = case['item']['key']
+    epoch = store.claim(worker, key)['epoch']
+    proof = store.add_evidence(worker, key, epoch, 'local', case['ref'])
+    store.submit(worker, key, epoch)
+    verdict = store.verdict(reviewer, key, True, 'local proof verified')
+    print(json.dumps(dict(verified=proof['verified'], state=verdict['state'])))
+finally:
+    conn.close()
+"#;

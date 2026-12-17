@@ -1,6 +1,9 @@
 use super::*;
 use std::fs;
 
+#[path = "secret_read_path_tests.rs"]
+mod paths;
+
 /// A fixture home with key, token and env files under the plangraph config directory.
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -77,6 +80,8 @@ fn every_print_shape_of_a_key_file_is_refused() {
         "sh -ec 'cat ~/.config/plangraph/client.key'".to_owned(),
         "sh -c -- 'cat ~/.config/plangraph/client.key'".to_owned(),
         "bash -O extglob -c 'cat ~/.config/plangraph/client.key'".to_owned(),
+        "zsh -onoclobber -c 'cat ~/.config/plangraph/client.key'".to_owned(),
+        "bash -c'cat ~/.config/plangraph/client.key'".to_owned(),
         "bash --norc -c 'cat ~/.config/plangraph/client.key'".to_owned(),
         "bash --rcfile x -c 'cat ~/.config/plangraph/client.key'".to_owned(),
         // A leading redirect or reserved word is not the verb.
@@ -210,6 +215,7 @@ fn listing_and_measuring_a_key_file_stay_allowed() {
         "cat work/notes.txt",
         "cat ~/work/notes.txt",
         "head -n 3 ~/.config/other-tool/settings",
+        "zsh -onoclobber -c 'cat notes.txt'",
         "sed -n 1p work/notes.txt",
         "cargo test -p pg-hook",
     ] {
@@ -232,6 +238,9 @@ fn the_read_tool_and_a_grep_tool_path_are_refused_on_secret_files() {
     )
     .is_some());
     assert!(check_tool("Grep", &json!({"pattern": "x", "path": f.config}), &ctx).is_some());
+    let input = json!({"pattern": "x"});
+    assert!(check_tool("Grep", &input, &Context::new(&f.home, None, &f.config)).is_some());
+    assert!(check_tool("Grep", &input, &ctx).is_none());
     assert_eq!(
         check_tool(
             "Read",

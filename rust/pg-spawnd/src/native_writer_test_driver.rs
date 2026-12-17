@@ -8,6 +8,7 @@ struct Fake {
     disk: u64,
     disk_after_prepare: Option<u64>,
     gates: bool,
+    pre_review_passes: bool,
     failures: usize,
     refreshes: usize,
     refresh_error: bool,
@@ -208,6 +209,14 @@ impl Driver for Fake {
             .map_err(|error| error.to_string());
         }
         Ok(Vec::new())
+    }
+
+    fn pre_review_gates(&mut self) -> Result<(), String> {
+        if self.pre_review_passes {
+            Ok(())
+        } else {
+            self.gates()
+        }
     }
 
     fn gates(&mut self) -> Result<(), String> {

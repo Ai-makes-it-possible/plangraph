@@ -58,7 +58,7 @@
 # logs/workers and logs/agents under this checkout) for a run id. A source that is
 # missing or unreadable refuses too; --go-offline is the operator's declared
 # exception and logs `GO-OFFLINE: <ref> unverified` first (the sha is still
-# verified). The lookup is deploy/omniroute/lib/_go_gate.py, one implementation
+# verified). The lookup is plangraph omniroute-go verify-ref, one implementation
 # every gate on this rule calls. --dry-run and --drift need no GO and are unchanged;
 # a --go on a read-only run is harmless and only echoed. The first line a gated run
 # prints is `GO: <ref> sha=<sha>`, or `GO-OFFLINE: …` above it.
@@ -154,31 +154,18 @@ if [[ $DRY -ne 1 && $DRIFT -ne 1 ]]; then
         echo "  The GO must name the exact sha of the code being applied (fleet rule D-825)." >&2
         exit 2
     }
-    # The reference's SHAPE and its EXISTENCE are one implementation, not two:
-    # deploy/omniroute/lib/_go_gate.py `verify-ref`, which every gate on this rule
-    # calls. Checking only the shape was the bug — `--go D-1` matched the regex while no
-    # D-1 decision existed anywhere. The CLI refuses (exit 2) on a shape that is not a
-    # judge reference, on an id that names no artefact, and on a source it cannot read;
-    # its refusal text goes to stderr untouched, so only the exit code is handled here.
-    # After the sha bar and before the first printed line: a refusal prints no GO.
-    _go_gate="$ROOT/deploy/omniroute/lib/_go_gate.py"
     _go_offline_arg=()
-    [[ $GO_OFFLINE -eq 1 ]] && _go_offline_arg=(--offline)
-    if ! command -v python3 >/dev/null 2>&1 || [[ ! -f "$_go_gate" ]]; then
-        # No way to read the artefact tree at all — an unverifiable GO is not a GO,
-        # unless the operator said so with --go-offline, which is logged as such.
-        if [[ $GO_OFFLINE -ne 1 ]]; then
-            echo "apply.sh: cannot verify --go '$GO_REF' — python3 and $_go_gate are what read the GO's artefact tree (fleet rule D-825)." >&2
-            echo "  Install python3, or pass --go-offline to run with the ref logged as unverified." >&2
-            exit 2
-        fi
-        echo "GO-OFFLINE: $GO_REF unverified"
-    elif ! _go_verified="$(python3 "$_go_gate" verify-ref --tool apply.sh --ref "$GO_REF" \
+    _go_expected=GO-VERIFIED
+    if [[ $GO_OFFLINE -eq 1 ]]; then
+        _go_offline_arg=(--offline)
+        _go_expected="GO-OFFLINE: $GO_REF unverified"
+    fi
+    if ! _go_verified="$(plangraph omniroute-go verify-ref --tool apply.sh --ref "$GO_REF" \
                 --root "$ROOT" ${_go_offline_arg[@]+"${_go_offline_arg[@]}"})"; then
         exit 2
-    elif [[ -n "$_go_verified" ]]; then
-        printf '%s\n' "$_go_verified"
     fi
+    [[ "$_go_verified" == "$_go_expected" ]] || { echo "apply.sh: GO verifier returned no matching proof." >&2; exit 2; }
+    [[ $GO_OFFLINE -ne 1 ]] || printf '%s\n' "$_go_verified"
     echo "GO: $GO_REF sha=$CHECKOUT_HEAD"
 elif [[ -n "$GO_REF" ]]; then
     echo "GO: $GO_REF sha=${GO_SHA:-none} (read-only run — no gate applies)"

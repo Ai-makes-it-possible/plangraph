@@ -290,13 +290,16 @@ fn check_forward(launcher: &Launcher) {
         format!("Restart from handoff {}.", s.path(OLD).display()),
     )
     .unwrap();
-    // A leading restart line naming a readable file is the caller's chosen handoff.
+    // A stale restart line cannot override the newest handoff when forwarding.
     let out = launch(&s).args(["--host", REMOTE]).output().unwrap();
-    s.expect(&out, 0, "forwarded\n", "");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(s
+        .normalize(&out.stderr)
+        .contains("warning: prompt text is outdated"));
     let wire = s.json("ssh.json");
     let prompt = wire["payload"]["prompt"].as_str().unwrap();
     assert!(
-        prompt.starts_with(&format!("Restart from handoff {}.", s.path(OLD).display())),
+        prompt.starts_with(&format!("Restart from handoff {}.", s.path(NEW).display())),
         "{prompt}"
     );
 }
@@ -443,7 +446,7 @@ fn check_snapshot_without_marker(launcher: &Launcher) {
     let prompt = child["argv"].as_array().unwrap().last().unwrap();
     let prompt = prompt.as_str().unwrap();
     assert!(
-        prompt.starts_with(&format!("Restart from handoff {}.", snapshot.display())),
+        prompt.starts_with(&format!("Restart from handoff {}.", s.path(NEW).display())),
         "{prompt}"
     );
     assert_eq!(
@@ -451,7 +454,7 @@ fn check_snapshot_without_marker(launcher: &Launcher) {
         1,
         "{prompt}"
     );
-    // A quoted path is read too, and the card is the chosen handoff's own, not another pair's.
+    // A quoted path also leaves the authoritative pair intact.
     fs::write(
         s.path("prompt"),
         format!(
@@ -469,14 +472,16 @@ fn check_snapshot_without_marker(launcher: &Launcher) {
         prompt
             .as_str()
             .unwrap()
-            .starts_with(&format!("Restart from handoff {}.", snapshot.display())),
+            .starts_with(&format!("Restart from handoff {}.", s.path(NEW).display())),
         "{prompt}"
     );
     let saved = s.json("state/launch/review.json");
     assert_eq!(
         saved["card"],
-        json!(snapshot.with_extension("card.md")),
+        json!(s.path(NEW).with_extension("card.md")),
         "{saved}"
     );
-    assert!(s.normalize(&out.stderr).contains("no card"));
+    assert!(s
+        .normalize(&out.stderr)
+        .contains("warning: prompt text is outdated"));
 }
