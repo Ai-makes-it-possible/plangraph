@@ -10,3 +10,6 @@ docs/routing.md	write	22	effective route settings	changed
 docs/KEEPER.md	write	16	keeper conformance read-back	changed
 .docs-map	write	8	settings source and tests	changed
 changelog.d/SETTINGS-EFFECTIVE-PROJECT-LOOP-LIMITS-READBACK.md	write	16	change record	new
+rust/pg-spawnd/src/batch_steps_cli.rs	write	18	consume shared accepted-limit conversion	changed
+rust/pg-spawnd/src/step_runner.rs	write	35	export checked review-to-fix conversion	changed
+rust/pg-spawnd/tests/batch_steps_cli.rs	write	45	admitted limit regression	changed

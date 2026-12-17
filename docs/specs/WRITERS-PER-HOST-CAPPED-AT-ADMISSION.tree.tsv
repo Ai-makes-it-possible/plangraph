@@ -2,7 +2,7 @@ path	disposition	budget	entry points	new or changed
 rust/plangraph-cli/src/feeder/capacity.rs	write	75	feeder admission budget	changed
 rust/plangraph-cli/src/feeder/runtime.rs	write	130	feed live and dry run	changed
 rust/plangraph-cli/src/feeder/runtime/live_tests.rs	write	140	production feeder tests	changed
-rust/plangraph-cli/src/feeder/experiment.rs	write	255	feed trial replay and lease	new
+rust/plangraph-cli/src/feeder/experiment.rs	write	275	live grant and independent trial bundle replay	new
 rust/plangraph-cli/tests/feeder.rs	write	85	feed CLI replay	changed
 docs/writer-feeder.md	write	55	feed trial controls	changed
 docs/evidence/WRITERS-PER-HOST-CAPPED-AT-ADMISSION.md	write	80	trial replay	new
@@ -14,3 +14,12 @@ rust/plangraph-cli/src/feeder/run.rs	write	76	reuse recorded predecessor change 
 rust/plangraph-cli/src/oversight/checks/feeder.rs	write	14	reuse recorded predecessor change through original entry point	changed
 rust/plangraph-cli/tests/feeder_batches.rs	write	14	reuse recorded predecessor change through original entry point	changed
 docs/host-tools.md	write	36	document behavior required by the docs map	changed
+rust/plangraph-cli/src/feeder/workflow.rs	write	65	reservations and admitted batch identity	changed
+rust/plangraph-cli/src/feeder/adapters.rs	write	85	final spawn grant and stop recheck	changed
+rust/worker-core/src/lib.rs	write	10	export shared trial outcome contract	changed
+rust/worker-core/src/trial_outcomes.rs	write	290	typed OOM CI and admission joins	new
+rust/worker-core/src/run/resource.rs	write	55	scope-specific memory event reads	changed
+rust/worker-core/src/run/mod.rs	write	20	bind pre-workload scope baseline	changed
+rust/worker-core/src/run/monitor.rs	write	65	terminal OOM receipt	changed
+rust/worker-core/src/run/supervise_tests.rs	write	90	overlapping writer OOM attribution regression	changed
+rust/worker-core/src/run/group_unix.rs	write	55	fence scope setup for per-run OOM baseline	changed

@@ -6,3 +6,6 @@ docs/REVIEW-METHOD.md	write	55	review yield and blinding protocol	changed
 docs/evidence/EXPERIMENT-SECOND-REVIEW-FAMILY-MARGINAL-YIELD.md	write	85	cohort aggregate	new
 .docs-map	write	16	map new Rust module and its tests to the named command reference	changed
 changelog.d/EXPERIMENT-SECOND-REVIEW-FAMILY-MARGINAL-YIELD.md	write	12	change and private evidence procedure	new
+rust/worker-core/src/run/finalize.rs	write	65	terminal provider call usage provenance	changed
+rust/worker-core/src/run/capture_tests.rs	write	65	provider usage receipt fixtures	changed
+docs/SPAWNER.md	write	35	protected roster and use of terminal attempt provenance	changed

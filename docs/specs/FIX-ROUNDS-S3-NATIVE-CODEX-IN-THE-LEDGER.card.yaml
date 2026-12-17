@@ -38,7 +38,13 @@
         "rust/pg-spawnd/src/round_replan_findings.rs",
         "rust/pg-spawnd/src/round_replan_planner.rs",
         "rust/pg-spawnd/src/round_replan_ports.rs",
-        "rust/pg-spawnd/src/round_replan_return.rs"
+        "rust/pg-spawnd/src/round_replan_return.rs",
+        "rust/pg-spawnd/src/native_investigation.rs",
+        "rust/pg-spawnd/src/native_writer_session.rs",
+        "rust/worker-core/src/run/finalize.rs",
+        "rust/worker-core/src/run/capture_tests.rs",
+        "rust/worker-core/src/run/record.rs",
+        "docs/SPAWNER.md"
       ],
       "exports": [
         "shared native writer hold/return round projection"
@@ -49,8 +55,8 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test batch_steps_cli",
-      "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib native_reopen_replays_child_cost_after_lost_reply_once",
+      "check_cmd": "(cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer::tests::ledger_tests -- --list | grep -Eq ': test$') && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer::tests::ledger_tests && (cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd resume_supervisor_tests -- --list | grep -Eq ': test$') && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd resume_supervisor_tests && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test batch_steps_cli && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib child_terminal_receipt_binds_parent_attempt_before_release",
+      "heldout_check": "(cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_reopen_replays_child_cost_after_lost_reply_once -- --list | grep -Eq ': test$') && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_reopen_replays_child_cost_after_lost_reply_once",
       "window_class": "128k",
       "risk_tags": [],
       "estimate_tokens": 41400

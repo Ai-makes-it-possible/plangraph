@@ -14,3 +14,10 @@ docs/ci-gate.md	write	25	Port activation and gate behavior	changed
 docs/capabilities.md	write	33	Public identity and parity schema	changed
 docs/PY-TO-RUST-MIGRATION-PLAN.md	write	35	Complete port versus incremental adapter and inventory	changed
 changelog.d/PYTHON-REMOVED-AFTER-EVERY-RUST-PORT.md	write	4	Delivery note	new
+rust/pg-policy/src/port_parity.rs	write	260	E02 exact trusted caller execution evidence and verification	new
+rust/pg-policy/tests/capabilities_gate.rs	write	75	X06 protected historical twin versus newly declared port	changed
+rust/pg-policy/tests/retired_patterns.rs	write	44	X07 legacy registry-free controls	changed
+rust/plangraph-cli/src/push_commit_policy.rs	write	60	E01 obtain exact installed runner evidence before lane shortcut	changed
+rust/plangraph-cli/tests/ci_workflow_rules.rs	write	55	X08 require exact parity even if normal selection skips	changed
+.github/workflows/tests.yml	write	65	E01 protected CI parity producer and required gate consumption	changed
+rust/pg-policy/src/policy_activation.rs	write	45	E01 retirement activation added to the protected S1 policy	changed

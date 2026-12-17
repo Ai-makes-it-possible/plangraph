@@ -5,11 +5,9 @@
       "outcome": "Enforce one committed capability registry for entry points and named implementations in CI and pre-push.",
       "read_set": [
         "AGENTS.md",
-        ".docs-map",
         "tools/ci_commit_gate.py",
         "tools/new_code_decisions_index.txt",
         "tools/check_new_code_lang.py",
-        "deploy/manifest.toml",
         "rust/worker-core/src/review_split.rs",
         "rust/pg-spawnd/src/native_review_verdict.rs",
         "rust/plangraph-cli/src/land/accept.rs",
@@ -20,7 +18,11 @@
         "rust/pg-spawnd/src/review_retry.rs",
         "src/plangraph/spawner/served_telemetry.py",
         "tools/seat_verdict.py",
-        "src/plangraph/review/verdict.py"
+        "src/plangraph/review/verdict.py",
+        "rust/pg-spawnd/src/record_file.rs",
+        "docs/specs/SKILL-RULES-TO-GATES.md",
+        "docs/specs/SPEC-RENDER-VALIDATES-THE-SET-AND-RENDERS-THREE-BRIEFS.md",
+        "docs/specs/EXPERIMENT-INDEXED-REVIEW-NAVIGATION.md"
       ],
       "write_set": [
         "capabilities.toml",
@@ -44,12 +46,28 @@
         "docs/ci-gate.md",
         "docs/capabilities.md",
         "CONTRIBUTING.md",
-        "changelog.d/DUP-GATES.md"
+        "changelog.d/DUP-GATES.md",
+        "rust/plangraph-cli/src/site/mod.rs",
+        "rust/pg-policy/src/policy_activation.rs",
+        "rust/pg-hook/tests/pushed_tree.rs",
+        "rust/worker-core/tests/public_scrub.rs",
+        "tests/test_pre_push_missing_preflight.py",
+        "tests/test_hooks_prepush_paths.py",
+        "tests/test_hooks_prepush.py",
+        "tests/test_hooks_prepush_refs.py",
+        "tests/test_check_file_size.py",
+        "tests/test_check_push_gate.py",
+        "tests/test_merge_batch_build.py",
+        "deploy/manifest.toml",
+        "docs/rust-hooks.md",
+        "docs/site-config.md"
       ],
       "exports": [
         "pg-policy --capabilities --base REV --head REV",
         "plangraph push-commit-policy",
-        "capabilities.toml schema 1"
+        "capabilities.toml schema 1",
+        "protected policy activation v1",
+        "committed command inventory"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",
@@ -59,12 +77,12 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test capabilities_gate && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test capability_push --test ci_workflow_rules",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test capabilities_gate && cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test pushed_tree && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test public_scrub && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test capability_push --test ci_workflow_rules",
       "window_class": null,
       "risk_tags": [
         "public-contract"
       ],
-      "estimate_tokens": 42000
+      "estimate_tokens": 52000
     }
   }
 }

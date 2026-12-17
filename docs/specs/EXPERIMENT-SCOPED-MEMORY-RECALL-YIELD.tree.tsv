@@ -27,3 +27,13 @@ rust/og-memory/tests/writer_graph.rs	write	230	existing writer graph fixture	new
 skills/structured-memory/SKILL.md	write	35	writer graph behavior	changed
 changelog.d/og-memory-native-canary.md	write	12	memory prerequisite	new
 changelog.d/og-memory-public-writer-graph.md	write	12	graph prerequisite	new
+rust/og-memory/src/legs.rs	write	75	structured trial two-scope pin read-back	changed
+rust/og-memory/src/commands.rs	write	44	brief trial flag and typed reply	changed
+rust/pg-spawnd/src/runs.rs	write	70	general durable read-only and attempt receipt	changed
+rust/pg-spawnd/src/native_writer_session.rs	write	42	authenticated arm admission at native child start	changed
+rust/pg-spawnd/src/attempt_outcome.rs	write	44	trial attempt join fields	changed
+rust/pg-spawnd/src/memory_trial.rs	write	155	arm admission and attempt receipt ownership	new
+rust/pg-spawnd/src/lib.rs	write	5	register memory trial runtime	changed
+rust/pg-spawnd/tests/memory_trial_runtime.rs	write	160	real launch and read-only completion fixtures	new
+rust/pg-spawnd/src/prompt.rs	write	45	trusted trial context at general prompt injection	changed
+rust/pg-spawnd/src/launch.rs	write	45	propagate authenticated trial arm into launch	changed

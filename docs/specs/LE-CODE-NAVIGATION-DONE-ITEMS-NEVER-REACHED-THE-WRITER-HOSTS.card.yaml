@@ -4,12 +4,15 @@
     "LE-CODE-NAVIGATION-DONE-ITEMS-NEVER-REACHED-THE-WRITER-HOSTS": {
       "outcome": "Provide read-only pg-ctx navigation and scoped og-memory recall in each eligible tool harness, with explicit availability in every launch brief.",
       "read_set": [
-        "rust/pg-ctx/src/nav/mod.rs",
         "rust/pg-ctx/src/nav/git.rs",
         "rust/pg-spawnd/src/cli_review_checkout.rs",
         "rust/pg-spawnd/src/prompt_prefix.rs",
         "rust/og-memory/src/legs.rs",
-        "rust/worker-core/src/sandbox_env.rs"
+        "rust/worker-core/src/sandbox_env.rs",
+        "rust/pg-spawnd/src/native_writer_nav.rs",
+        "rust/pg-spawnd/src/native_writer_nav_lifecycle_tests.rs",
+        "src/plangraph/spawner/service.py",
+        "rust/pg-spawnd/src/launch.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/main.rs",
@@ -48,12 +51,40 @@
         "changelog.d/agent-read-tools.md",
         "rust/plangraph-cli/src/main.rs",
         "rust/plangraph-cli/src/opencode_review_permissions.rs",
-        "rust/plangraph-cli/tests/opencode_review_permissions.rs"
+        "rust/plangraph-cli/tests/opencode_review_permissions.rs",
+        "rust/pg-ctx/src/main.rs",
+        "rust/pg-ctx/src/nav/mod.rs",
+        "rust/pg-ctx/tests/seat_nav.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/src/native_writer_sandbox.rs",
+        "rust/pg-spawnd/src/native_writer_sandbox_tests.rs",
+        "rust/pg-spawnd/src/native_writer_session.rs",
+        "rust/pg-spawnd/src/native_writer_remote_resume.rs",
+        "rust/pg-spawnd/src/seat_tool_channel.rs",
+        "rust/worker-core/src/run/supervise.rs",
+        "rust/worker-core/src/run/group.rs",
+        "rust/worker-core/src/run/group_unix.rs",
+        "rust/worker-core/src/run/group_windows.rs",
+        "rust/worker-core/src/run/process_tests.rs",
+        "rust/worker-core/src/run/supervisor_tests.rs",
+        "rust/worker-core/src/run/supervise_tests.rs",
+        "rust/worker-core/src/run/slot_bind_tests.rs",
+        "rust/worker-core/src/run/group_tests.rs",
+        "rust/worker-core/src/run/group_failure_tests.rs",
+        "rust/worker-core/src/run/group_windows_tests.rs",
+        "rust/pg-spawnd/src/runs_record_tests.rs",
+        "src/plangraph/spawner/seat_spawn.py",
+        "src/plangraph/spawner/runner.py",
+        "rust/og-memory/src/commands.rs",
+        "rust/og-memory/src/commands_tests.rs",
+        "rust/pg-ctx/src/nav/cache.rs",
+        "rust/worker-core/Cargo.toml"
       ],
       "exports": [
-        "pg-ctx nav --commit REV --index IDENTITY QUERY",
-        "og-memory recall --scope project --project PROJECT",
-        "agent read tool availability"
+        "pg-ctx nav with immutable seat index",
+        "og-memory recall --seat --json",
+        "seat capability descriptor v1",
+        "attempt-bound local tool endpoint"
       ],
       "forbid_paths": [
         ".github/workflows",
@@ -63,7 +94,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test agent_read_tools --test review_part_memory && cargo test --manifest-path rust/Cargo.toml -p og-memory --test writer_graph && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test opencode_review_permissions",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-ctx --test seat_nav && cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --lib run:: && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test agent_read_tools --test review_part_memory && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd && cargo test --manifest-path rust/Cargo.toml -p og-memory --lib --test writer_graph && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test opencode_review_permissions",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [
@@ -71,7 +102,7 @@
         "secrets",
         "public-contract"
       ],
-      "estimate_tokens": 57000
+      "estimate_tokens": 78000
     }
   }
 }

@@ -5,16 +5,14 @@
       "outcome": "Validate spec Reuse against the declared Git base and render the same validated packet for writers, reviewers and fix rounds.",
       "read_set": [
         "AGENTS.md",
-        ".docs-map",
-        "docs/specs/DUP-GATES.md",
         "rust/pg-ctx/src/nav/mod.rs",
         "rust/pg-ctx/src/nav/query.rs",
         "src/plangraph/planner/card.py",
         "skills/plangraph-planning/SKILL.md",
-        "skills/spec-creation/SKILL.md"
+        "skills/spec-creation/SKILL.md",
+        "docs/specs/EXPERIMENT-INDEXED-REVIEW-NAVIGATION.md"
       ],
       "write_set": [
-        "capabilities.toml",
         ".docs-map",
         "rust/plangraph-cli/src/lib.rs",
         "rust/plangraph-cli/src/main.rs",
@@ -31,14 +29,19 @@
         "docs/spec-tools.md",
         "docs/KEEPER.md",
         "skills/plangraph-planning/references/task-contract.md",
-        "changelog.d/SPEC-RENDER-VALIDATES-THE-SET-AND-RENDERS-THREE-BRIEFS.md"
+        "changelog.d/SPEC-RENDER-VALIDATES-THE-SET-AND-RENDERS-THREE-BRIEFS.md",
+        "rust/plangraph-cli/src/batch_size_tests.rs",
+        "rust/plangraph-cli/src/evidence/duplicate_adjudication.rs"
       ],
       "exports": [
         "plangraph spec start",
         "plangraph spec render",
         "plangraph spec reuse-trial",
         "Reuse::Resolved",
-        "Reuse::JustifiedNoReuse"
+        "Reuse::JustifiedNoReuse",
+        "reuse-v1 spec set",
+        "plan row export v1",
+        "duplicate adjudication v1"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",
@@ -48,7 +51,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test spec_tools && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib batch_spec_facts",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test spec_tools && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib batch_",
       "window_class": null,
       "risk_tags": [
         "public-contract"

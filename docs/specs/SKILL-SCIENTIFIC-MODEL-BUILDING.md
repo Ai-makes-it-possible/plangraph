@@ -44,4 +44,4 @@ Run the card check from the repository root. All named cases must run and pass.
 
 The sibling card and tree name the complete write set and test targets. Use synthetic fixtures. A private evidence bundle stays outside the checkout and is supplied by argument. Attach a redacted summary with revisions, counts and outcomes.
 
-Ship with: none (independent skill and test harness)
+Ship with: SKILL-PROFILE-FIRST-FAST-AND-STILL-CORRECT (same post-F1 base, independent Rust test targets and one skill-fixture PR)

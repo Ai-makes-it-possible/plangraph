@@ -22,7 +22,7 @@
         "changelog.d/SKILL-PROFILE-FIRST-FAST-AND-STILL-CORRECT.md"
       ],
       "exports": [
-        "plangraph profile capture --out FILE -- COMMAND ARG...",
+        "plangraph profile capture --workload-id ID --out FILE -- COMMAND ARG...",
         "ProfileCaptureV1"
       ],
       "forbid_paths": [

@@ -7,13 +7,17 @@
         "rust/plangraph-cli/src/landing.rs",
         "rust/plangraph-cli/src/land/timeline.rs",
         "rust/plangraph-cli/src/oversight/checks/ready.rs",
-        "rust/plangraph-cli/src/oversight/inbox.rs",
         "rust/plangraph-cli/src/throughput/readiness.rs",
         "src/plangraph/keeper/store_merge_locks.py",
         "src/plangraph/keeper/store_card_updates.py",
         "rust/plangraph-cli/src/review_gate.rs",
         "src/plangraph/keeper/landing_stage_list.sql",
-        "src/plangraph/keeper/landing_ci_jobs.sql"
+        "src/plangraph/keeper/landing_ci_jobs.sql",
+        "rust/pg-spawnd/src/attempt_outcome.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/plangraph-cli/src/land/waiting.rs",
+        "rust/plangraph-cli/src/landing_ci.rs",
+        "rust/plangraph-cli/src/oversight/finding.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/landing_report.rs",
@@ -23,10 +27,14 @@
         ".docs-map",
         "docs/landing-train.md",
         "docs/throughput-telemetry.md",
-        "changelog.d/LAND-BUILD-TO-GREEN-TIMELINE.md"
+        "changelog.d/LAND-BUILD-TO-GREEN-TIMELINE.md",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/oversight/inbox.rs",
+        "docs/host-tools.md"
       ],
       "exports": [
         "plangraph landing report OWNER/REPO --telemetry --bundle DIR",
+        "plangraph landing report OWNER/REPO --telemetry-export-inbox --state DIR",
         "I-04 replay bundle v1"
       ],
       "forbid_paths": [
@@ -43,7 +51,7 @@
       "risk_tags": [
         "public-contract"
       ],
-      "estimate_tokens": 35000
+      "estimate_tokens": 37100
     }
   }
 }

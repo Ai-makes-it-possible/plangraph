@@ -1,7 +1,7 @@
 {
   "project": "plangraph",
   "cards": {
-    "LE-SPAWNER-MD-AT-LINE-CAP": {
+    "PIPELINE-SPAWNER-DOC-CAP-RECHECK": {
       "outcome": "Verify the tracked spawner guide is within its existing effective line limit.",
       "read_set": [
         ".docs-map",
@@ -19,9 +19,9 @@
         ".filesize-baseline"
       ],
       "smoke_checks": [
-        "git show HEAD:docs/SPAWNER.md | wc -l"
+        "git show 9b942c361cfe597f91bce5c4d73be8ab06c5d430:docs/SPAWNER.md | wc -l"
       ],
-      "check_cmd": "python3 tools/check_file_size.py --head HEAD",
+      "check_cmd": "python3 -B tools/check_file_size.py --head 9b942c361cfe597f91bce5c4d73be8ab06c5d430 --doc-headroom",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [],

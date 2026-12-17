@@ -8,7 +8,13 @@
         "rust/test_support/python.rs",
         "rust/worker-core/src/host_profile.rs",
         "rust/plangraph-cli/src/site/host_profile.rs",
-        "rust/plangraph-cli/tests/site_host_profile.rs"
+        "rust/plangraph-cli/tests/site_host_profile.rs",
+        "src/plangraph/keeper/placement_rules_report.py",
+        "src/plangraph/routing_support/leg_state.py",
+        "src/plangraph/spawner/overflow.py",
+        "tests/test_leg_adapter.py",
+        "rust/test_support/keeper_schema.rs",
+        "src/plangraph/spawner/launch_spec.py"
       ],
       "write_set": [
         "rust/worker-core/tests/keeper_placement_report.rs",
@@ -19,7 +25,8 @@
         "docs/host-tools.md",
         "docs/TESTING.md",
         ".docs-map",
-        "changelog.d/LE-PREPUSH-GREEN-CI-RED-FIXTURE-ENV.md"
+        "changelog.d/LE-PREPUSH-GREEN-CI-RED-FIXTURE-ENV.md",
+        "rust/pg-spawnd/tests/named_host_overflow.rs"
       ],
       "exports": [],
       "forbid_paths": [
@@ -30,7 +37,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --test keeper_placement_report && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_env",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --test keeper_placement_report && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_env && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test named_host_overflow",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [],

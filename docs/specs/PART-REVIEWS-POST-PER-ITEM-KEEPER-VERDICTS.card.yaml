@@ -10,11 +10,15 @@
         "src/plangraph/keeper/store_review.py",
         "src/plangraph/keeper/store_tokens.py",
         "src/plangraph/spawner/notify.py",
-        "tools/seat_verdict.py"
+        "tools/seat_verdict.py",
+        "rust/worker-core/src/review_part_plan.rs",
+        "rust/worker-core/src/review_part_receipt.rs",
+        "rust/worker-core/src/review_part_client.rs",
+        "rust/pg-spawnd/src/review_part_keeper.rs",
+        "rust/plangraph-cli/src/keeper_outbox/mod.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/review_part_families.rs",
-        "rust/pg-spawnd/src/review_part_keeper.rs",
         "rust/pg-spawnd/src/review_part_credit.rs",
         "rust/plangraph-cli/src/keeper_outbox/mod.rs",
         "rust/plangraph-cli/src/keeper_outbox/transport.rs",
@@ -25,10 +29,16 @@
         "docs/KEEPER.md",
         "docs/SPAWNER.md",
         "docs/REVIEW-METHOD.md",
-        "changelog.d/PART-REVIEWS-POST-PER-ITEM-KEEPER-VERDICTS.md"
+        "changelog.d/PART-REVIEWS-POST-PER-ITEM-KEEPER-VERDICTS.md",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/review_part_scope.rs",
+        "rust/worker-core/src/review_part_git.rs",
+        "rust/worker-core/src/review_split.rs",
+        "rust/pg-spawnd/src/review_acceptance.rs"
       ],
       "exports": [
-        "Protected split-review item credit input and per-item outcome",
+        "Version 1 protected split-review membership and full source result",
+        "Version 1 reconciled item credit input and real-source acceptance attribution",
         "plangraph keeper-outbox part-credit URL BUNDLE_DIR"
       ],
       "forbid_paths": [
@@ -39,7 +49,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_events part_credit",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd part_credit && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_events part_credit && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_outbox::tests",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

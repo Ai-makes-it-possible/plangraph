@@ -1,6 +1,5 @@
 path	disposition	budget	entry points	status
 rust/pg-spawnd/src/review_part_families.rs	write	320	split review completion and Keeper verdict outbox	changed
-rust/pg-spawnd/src/review_part_keeper.rs	write	320	split review completion and Keeper verdict outbox	changed
 rust/pg-spawnd/src/review_part_credit.rs	write	320	split review completion and Keeper verdict outbox	new
 rust/plangraph-cli/src/keeper_outbox/mod.rs	write	320	split review completion and Keeper verdict outbox	changed
 rust/plangraph-cli/src/keeper_outbox/transport.rs	write	320	split review completion and Keeper verdict outbox	changed
@@ -12,3 +11,8 @@ docs/KEEPER.md	write	45	split review completion and Keeper verdict outbox	change
 docs/SPAWNER.md	write	45	split review completion and Keeper verdict outbox	changed
 docs/REVIEW-METHOD.md	write	45	split review completion and Keeper verdict outbox	changed
 changelog.d/PART-REVIEWS-POST-PER-ITEM-KEEPER-VERDICTS.md	write	12	split review completion and Keeper verdict outbox	new
+rust/pg-spawnd/src/main.rs	write	20	register split credit module	changed
+rust/pg-spawnd/src/review_part_scope.rs	write	140	protected measured item membership at admission	changed
+rust/worker-core/src/review_part_git.rs	write	150	measured Git ownership and ambiguity	changed
+rust/worker-core/src/review_split.rs	write	30	shared Rust membership export	changed
+rust/pg-spawnd/src/review_acceptance.rs	write	120	Keeper source run and acceptance attribution	changed

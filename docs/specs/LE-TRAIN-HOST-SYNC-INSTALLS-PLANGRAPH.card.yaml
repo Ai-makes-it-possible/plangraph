@@ -1,15 +1,17 @@
 {
   "project": "plangraph",
   "cards": {
-    "LE-TRAIN-HOST-SYNC-INSTALLS-PLANGRAPH": {
+    "PIPELINE-ROLLOUT-BINARY-DIGEST-READBACK": {
       "outcome": "Require each release rollout to prove the installed CLI bytes against the intended release artifact on the same host.",
       "read_set": [
         "rust/plangraph-cli/src/deploy_manifest/stamp.rs",
         "rust/plangraph-cli/src/host_sync_plan.rs",
-        "rust/plangraph-cli/src/host_sync_release/rollout_restore.rs",
-        "rust/plangraph-cli/src/host_sync_release/fleet.rs",
         "rust/plangraph-cli/src/host_sync_release/restart_plan.rs",
-        "rust/plangraph-cli/src/host_sync_release/refresh_main.rs"
+        "rust/plangraph-cli/src/host_sync_release/refresh_main.rs",
+        "rust/worker-core/src/hosts.rs",
+        "rust/plangraph-cli/tests/keeper_host_sync_evidence.rs",
+        ".docs-map",
+        "docs/host-tools.md"
       ],
       "write_set": [
         "rust/plangraph-cli/src/host_sync_release.rs",
@@ -20,13 +22,18 @@
         "rust/plangraph-cli/tests/host_sync_rollout/review.rs",
         "rust/plangraph-cli/tests/deploy_host_check.rs",
         "deploy/systemd/README.md",
-        "docs/host-tools.md",
         "docs/landing-train.md",
-        ".docs-map",
-        "changelog.d/LE-TRAIN-HOST-SYNC-INSTALLS-PLANGRAPH.md"
+        "rust/plangraph-cli/src/host_sync.rs",
+        "rust/plangraph-cli/src/host_sync_release/fleet.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_restore.rs",
+        "rust/plangraph-cli/src/land/deploy_evidence_tests.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/fleet.rs",
+        "docs/KEEPER.md",
+        "changelog.d/PIPELINE-ROLLOUT-BINARY-DIGEST-READBACK.md"
       ],
       "exports": [
-        "host-sync --check-release REPO HEAD structured binary digests"
+        "host-sync --check-release REPO HEAD structured binary digests",
+        "host-sync --release-receipts REGISTRY --require-head REV --roster FILE --rollout-state DIR"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",
@@ -36,7 +43,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout --test deploy_host_check",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout --test deploy_host_check --test keeper_host_sync_evidence && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib land::deploy_evidence_tests",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

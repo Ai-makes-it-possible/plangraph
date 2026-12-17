@@ -7,6 +7,11 @@ docs/operations/spawner-prompt-rules.md	write	50	bounded layout switch	changed
 docs/spawner-reliability.md	write	45	attested cohort replay	changed
 docs/evidence/PROMPT-ORDER-REVIEW-MEASUREMENT.json	write	180	attested aggregate report	new
 .docs-map	write	10	map new prompt fixture to spawner prompt rules	changed
-rust/pg-spawnd/src/native_writer_prompt.rs	write	70	stable native brief layout boundary	changed
 changelog.d/PROMPT-ORDER-REVIEW-MEASUREMENT.md	write	12	change and private evidence procedure	new
 docs/native-codex-writer.md	write	36	document behavior required by the docs map	changed
+rust/pg-spawnd/src/review_part_scope.rs	write	65	preserve layout through inline and patch carrier preparation	changed
+rust/pg-spawnd/src/runs.rs	write	55	bind and verify delivered prompt before launch	changed
+rust/pg-spawnd/src/native_writer_review_entry_point_tests.rs	write	150	captured final review carrier and retry tests	changed
+rust/pg-spawnd/tests/review_order_attestation.rs	write	180	public report arithmetic and independent E3 attested replay	new
+docs/REVIEW-METHOD.md	write	30	delivered reviewer prompt measurement	changed
+docs/SPAWNER.md	write	30	attestation and carrier enforcement	changed

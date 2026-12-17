@@ -1,17 +1,19 @@
 path	disposition	budget	entry points	new or changed
-rust/worker-core/src/review_authorization.rs	write	90	Register audit policy and bind class revision at the shared action fence	changed
+rust/worker-core/src/review_authorization.rs	write	110	Register audit policy and require protected activation and current class revision at the shared action fence	changed
 rust/worker-core/src/review_authorization/audit.rs	write	415	Versioned cohort, deterministic draw, deadline and escalation policy shared with L4	new
 rust/worker-core/src/review_authorization/audit_tests.rs	write	245	Stable assignment, quota union, order, thresholds and class controls	new
-rust/worker-core/src/review_admission.rs	write	95	Apply the pre-send optional roster through shared managed admission	changed
+rust/worker-core/src/review_admission.rs	write	110	Apply one blind pre-send roster through shared managed split and single-scope admission	changed
 rust/worker-core/src/review_split.rs	write	20	Expose typed audit policy inputs to the two protected owners	changed
 rust/pg-spawnd/src/review_audit_relay.rs	write	180	Terminal index, restart, due events and generation-bound signed delivery	changed
 rust/plangraph-cli/src/review_gate_scope.rs	write	90	Apply the protected escalation revision to L-min's measured scope floor	changed
 rust/plangraph-cli/src/land/review_audit.rs	write	195	Attended disposition, class revision and single post-land repair	changed
 rust/pg-spawnd/tests/review_choke_points.rs	write	145	Candidate supervisor optional roster, zero sends on refusals and restart	changed
-rust/plangraph-cli/tests/review_choke_points.rs	write	12	Register audit arrival and escalation tests with the existing harness	changed
-rust/plangraph-cli/tests/review_choke_points/audit.rs	write	360	Compiled CLI and candidate supervisor across each ref-effect window	new
+rust/plangraph-cli/tests/review_choke_points.rs	write	16	Register audit arrival, single-scope and approval matrix cases with the existing harness	changed
+rust/plangraph-cli/tests/review_choke_points/audit.rs	write	460	Compiled single-scope CLI and candidate supervisor through each arrival window and confirmed HIGH	new
+rust/plangraph-cli/tests/review_choke_points/approval_matrix.rs	write	240	Installed ordinary and joined admission, gate and beta effects after escalation	new
 .docs-map	write	8	Map policy and fixtures to the managed review and train references	changed
 docs/SPAWNER.md	write	40	Protected roster, relay, quota intervals and restart	changed
 docs/REVIEW-METHOD.md	write	42	Experiment window, revision and interpretation of evidence	changed
 docs/landing-train.md	write	60	Pending audit, negative disposition, deadline and SHA effect fence	changed
 changelog.d/LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW.md	write	10	Describe the deferred audit and class stop	new
+rust/plangraph-cli/tests/review_alpha_coverage.rs	write	75	extend L-min coverage fixture for protected text-only and mixed scope floors	changed

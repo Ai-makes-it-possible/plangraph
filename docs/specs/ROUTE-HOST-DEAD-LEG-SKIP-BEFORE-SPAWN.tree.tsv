@@ -15,3 +15,8 @@ docs/spawner-leg-state.md	write	45	supervisor split review launch and retry	chan
 docs/spawner-seats.md	write	45	supervisor split review launch and retry	changed
 .docs-map	write	10	supervisor split review launch and retry	changed
 changelog.d/ROUTE-HOST-DEAD-LEG-SKIP-BEFORE-SPAWN.md	write	12	supervisor split review launch and retry	new
+rust/pg-spawnd/src/main.rs	write	20	register split availability module	changed
+rust/pg-spawnd/src/launch.rs	write	130	typed built-in launch adapter refusal	changed
+rust/pg-spawnd/src/launch_tests.rs	write	160	production adapter refusal and lookalike controls	changed
+rust/pg-spawnd/src/review_part_cli.rs	write	45	manifest-only split preview	changed
+rust/pg-spawnd/src/review_part_executor_unit_tests.rs	write	160	availability check before seat admission and attempt write	changed

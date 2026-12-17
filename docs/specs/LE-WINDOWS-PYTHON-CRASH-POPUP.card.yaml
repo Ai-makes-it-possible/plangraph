@@ -16,7 +16,7 @@
         "changelog.d/LE-WINDOWS-PYTHON-CRASH-POPUP.md"
       ],
       "exports": [
-        "plangraph evidence windows-popup-check BUNDLE_DIR"
+        "plangraph evidence windows-popup-check BUNDLE_DIR with workload and A14 comparison results"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",

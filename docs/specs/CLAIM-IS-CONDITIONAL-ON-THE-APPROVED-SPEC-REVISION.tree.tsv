@@ -28,3 +28,30 @@ changelog.d/CLAIM-IS-CONDITIONAL-ON-THE-APPROVED-SPEC-REVISION.md	write	16	chang
 rust/plangraph-cli/src/keeper_policy.rs	write	45	authenticated claim and plan ingress	changed
 deploy/systemd/README.md	write	22	keeper routing and rollback	changed
 deploy/systemd/plangraph-keeper.service	write	22	registered pilot claim routing	changed
+rust/plangraph-cli/src/feeder/runtime.rs	write	35	approved pin from the production ready reader	changed
+rust/plangraph-cli/src/feeder/specs.rs	write	65	resolve pinned card or legacy local scope	changed
+rust/plangraph-cli/src/feeder/form.rs	write	42	approved form scope and typed skips	changed
+rust/plangraph-cli/src/feeder/batch_admission.rs	write	42	approved batch task scope	changed
+rust/plangraph-cli/tests/feeder_batches.rs	write	65	approved batch scope regression	changed
+rust/plangraph-cli/src/batch_spec_facts.rs	write	75	all-format manifest byte verification	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	55	defer pilot brief until grant	changed
+rust/pg-spawnd/src/native_batch_steps.rs	write	45	rehydrate fresh or attached grant	changed
+rust/pg-spawnd/src/native_batch_steps_actions.rs	write	65	actual turn uses granted scope and prompt	changed
+rust/pg-spawnd/tests/batch_steps_cli.rs	write	95	native claim and prompt regression	changed
+rust/plangraph-cli/Cargo.toml	write	5	Rust MCP binding	changed
+rust/Cargo.lock	write	10	workspace dependency parity	changed
+rust/pg-mcp/src/lib.rs	write	65	authenticated plan MCP tool registration and dispatch	changed
+rust/pg-mcp/tests/snapshot.rs	write	85	legacy and authenticated tool and reply parity	changed
+rust/plangraph-cli/src/keeper_plan_mcp.rs	write	100	registered authenticated stdio bridge	new
+rust/worker/src/activities_lifecycle.rs	write	45	checked worker grant propagation	changed
+rust/worker/src/card_input.rs	write	35	immutable packet binding in worker activity	changed
+rust/worker/src/card_admit.rs	write	55	worker refuses invalid pinned scope before child	changed
+rust/worker/tests/keeper_plan_claim.rs	write	180	actual worker transport and child boundary	new
+docs/keeper/mcp-rust.md	write	45	authenticated plan MCP contract	changed
+rust/worker-core/src/approved_spec_packet.rs	write	105	shared exact-byte manifest verifier	new
+rust/worker-core/src/lib.rs	write	5	export approved packet verifier	changed
+docs/native-codex-writer.md	write	25	grant-pinned native prompt and reattach	changed
+docs/SPAWNER.md	write	20	grant-pinned launch boundary	changed
+rust/worker/tests/card_resume_restore.rs	write	45	existing restored card wire fixture	changed
+rust/worker/tests/support/mod.rs	write	35	worker claim and activity fixture parity	changed
+rust/worker/src/workflow_regression_1.rs	write	35	optional claim binding replay control	changed

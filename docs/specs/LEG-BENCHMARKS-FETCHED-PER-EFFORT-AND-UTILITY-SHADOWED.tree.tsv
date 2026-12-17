@@ -9,3 +9,15 @@ rust/pg-spawnd/tests/parallel_spawn.rs	write	260	Production-entry regression and
 docs/routing.md	write	100	Document the affected behavior and checks	changed
 docs/SPAWNER.md	write	100	Document the affected behavior and checks	changed
 changelog.d/spawn-benchmark-snapshot.md	write	12	Record this deployed behavior	new
+rust/worker-core/Cargo.toml	write	220	Use the existing production path for this behavior	changed
+rust/worker-core/src/lib.rs	write	220	Use the existing production path for this behavior	changed
+rust/worker-core/src/benchmark_snapshot.rs	write	220	Use the existing production path for this behavior	new
+rust/plangraph-cli/src/benchmark_replay.rs	write	220	Use the existing production path for this behavior	new
+rust/pg-spawnd/src/adapter.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/placement.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/spawn.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/review_part_families.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/tests/placement_tools.rs	write	260	Production-entry regression and synthetic fixtures	changed
+src/plangraph/spawner/bench_entry.py	write	220	Cut over the existing dispatch boundary to Rust	changed
+rust/pg-spawnd/src/seat_fallback.rs	write	220	Use the existing production path for this behavior	changed
+rust/Cargo.lock	write	220	Update the lockfile for the shared SQLite dependency	changed

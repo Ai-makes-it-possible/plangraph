@@ -17,3 +17,10 @@ capabilities.toml	write	12	local lab check	new
 .docs-map	write	10	experiment source mappings	changed
 changelog.d/LAB-PROFILE-NO-TRAINING-LEGS-AND-JAILED-WRITERS.md	write	16	change record	changed
 docs/site-config.md	write	20	effective lab policy	changed
+rust/pg-spawnd/src/runs.rs	write	60	reserve at actual prepared launch	changed
+rust/pg-spawnd/src/launch.rs	write	45	verified experiment context in prepared launch	changed
+rust/pg-spawnd/src/review_retry.rs	write	55	reserve direct retry and fallback	changed
+rust/pg-spawnd/src/review_part_launch.rs	write	35	propagate split attempt context	changed
+rust/pg-spawnd/src/native_writer_host.rs	write	48	propagate broker-bound native policy	changed
+rust/pg-spawnd/src/native_writer_session.rs	write	40	check cold and resume before spawn	changed
+rust/pg-spawnd/src/experiment_broker.rs	write	220	broker mediation and authenticated terminal receipts	new

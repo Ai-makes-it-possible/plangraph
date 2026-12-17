@@ -8,3 +8,5 @@ rust/plangraph-cli/tests/ci_workflow_rules/pytest_selection.rs	write	220	CI affe
 docs/ci-gate.md	write	45	CI affected merge-group guard execution and workflow gate	changed
 docs/TESTING.md	write	45	CI affected merge-group guard execution and workflow gate	changed
 changelog.d/LE-WRITER-FAST-CHECKS-SKIP-TREE-WIDE-GUARD-TESTS.md	write	12	CI affected merge-group guard execution and workflow gate	new
+rust/plangraph-cli/src/ci_select/mod.rs	write	30	CI CLI guard module registration	changed
+rust/plangraph-cli/tests/ci_select_entry/selection.rs	write	120	compiled CI selector and aggregate gate	changed

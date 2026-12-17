@@ -11,3 +11,10 @@ docs/SPAWNER.md	write	100	Document the affected behavior and checks	changed
 docs/operations/spawner-admission-queue.md	write	100	Document the affected behavior and checks	changed
 docs/placement-rules.md	write	100	Document the affected behavior and checks	changed
 changelog.d/fixed-checkout-queue.md	write	12	Record this deployed behavior	new
+src/plangraph/spawner/runner.py	write	220	Cut over the existing dispatch boundary to Rust	changed
+rust/worker-core/src/admission/ledger.rs	write	220	Use the existing production path for this behavior	changed
+rust/worker-core/src/admission/tests.rs	write	220	Use the existing production path for this behavior	changed
+rust/plangraph-cli/tests/fixed_checkout_admission.rs	write	260	Production-entry regression and synthetic fixtures	new
+rust/pg-spawnd/src/placement.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/reconcile_supervisors.rs	write	220	Reconcile the exact original fixed-checkout launch on its owner host	changed
+rust/pg-spawnd/tests/reconcile_supervisors.rs	write	220	Exercise lost-receipt recovery through owner reconciliation	changed

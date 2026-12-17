@@ -11,9 +11,10 @@
         "tools/new_code_decisions_index.txt",
         "tools/hooks/pre-push",
         "tools/check_new_code_lang.py",
-        ".github/workflows/tests.yml",
         "rust/plangraph-cli/src/site/resume_git.rs",
-        "rust/plangraph-cli/tests/site_resume_cli.rs"
+        "rust/plangraph-cli/tests/site_resume_cli.rs",
+        "rust/plangraph-cli/src/fast_check_selector.rs",
+        "rust/worker-core/src/retired.rs"
       ],
       "write_set": [
         "capabilities.toml",
@@ -30,11 +31,19 @@
         "docs/ci-gate.md",
         "docs/capabilities.md",
         "docs/PY-TO-RUST-MIGRATION-PLAN.md",
-        "changelog.d/PYTHON-REMOVED-AFTER-EVERY-RUST-PORT.md"
+        "changelog.d/PYTHON-REMOVED-AFTER-EVERY-RUST-PORT.md",
+        "rust/pg-policy/src/port_parity.rs",
+        "rust/pg-policy/tests/capabilities_gate.rs",
+        "rust/pg-policy/tests/retired_patterns.rs",
+        "rust/plangraph-cli/src/push_commit_policy.rs",
+        "rust/plangraph-cli/tests/ci_workflow_rules.rs",
+        ".github/workflows/tests.yml",
+        "rust/pg-policy/src/policy_activation.rs"
       ],
       "exports": [
         "pg-policy --capabilities --base REV --head REV",
-        "pg-policy --python-port-report"
+        "pg-policy --python-port-report",
+        "caller parity evidence v1"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",
@@ -44,13 +53,13 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test python_ports --test language_gate && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test capability_push",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test python_ports --test language_gate --test retired_patterns --test capabilities_gate && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test capability_push --test ci_workflow_rules",
       "window_class": null,
       "risk_tags": [
         "migration",
         "public-contract"
       ],
-      "estimate_tokens": 26500
+      "estimate_tokens": 32500
     }
   }
 }

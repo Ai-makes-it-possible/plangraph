@@ -11,7 +11,7 @@ docs/native-writer-progress-admission.md	write	65	durable ledger semantics	chang
 docs/native-codex-writer.md	write	45	native resume behavior	changed
 changelog.d/native-round-reopen.md	write	12	change and private evidence procedure	new
 rust/pg-spawnd/src/native_writer_timing.rs	write	55	child timing restored with same round	changed
-rust/pg-spawnd/src/native_writer_remote_resume.rs	write	75	resume common S1 hold	new
+rust/pg-spawnd/src/native_writer_remote_resume.rs	write	75	extend existing retry generation acknowledgment	changed
 .docs-map	write	15	reuse recorded predecessor change through original entry point	changed
 rust/pg-spawnd/src/native_batch_steps.rs	write	24	reuse recorded predecessor change through original entry point	changed
 rust/pg-spawnd/src/native_batch_steps_actions.rs	write	35	reuse recorded predecessor change through original entry point	changed
@@ -22,6 +22,12 @@ rust/pg-spawnd/src/native_writer_test_driver.rs	write	17	reuse recorded predeces
 rust/pg-spawnd/src/native_writer_tests.rs	write	16	reuse recorded predecessor change through original entry point	changed
 rust/pg-spawnd/src/round_replan.rs	write	15	reuse recorded predecessor change through original entry point	changed
 rust/pg-spawnd/src/round_replan_findings.rs	write	94	reuse recorded predecessor change through original entry point	new
-rust/pg-spawnd/src/round_replan_planner.rs	write	15	reuse recorded predecessor change through original entry point	new
+rust/pg-spawnd/src/round_replan_planner.rs	write	15	reuse S2 planner with shared round identity	changed
 rust/pg-spawnd/src/round_replan_ports.rs	write	79	reuse recorded predecessor change through original entry point	changed
 rust/pg-spawnd/src/round_replan_return.rs	write	45	reuse recorded predecessor change through original entry point	changed
+rust/pg-spawnd/src/native_investigation.rs	write	245	single investigation reservation and terminal accounting owner	new
+rust/pg-spawnd/src/native_writer_session.rs	write	75	native command terminal receipt producer	changed
+rust/worker-core/src/run/finalize.rs	write	70	canonical supervised child terminal receipt	changed
+rust/worker-core/src/run/capture_tests.rs	write	75	child terminal receipt regression	changed
+rust/worker-core/src/run/record.rs	write	50	persist reservation binding and typed terminal outcome	changed
+docs/SPAWNER.md	write	30	owned terminal receipt and recovery protocol	changed

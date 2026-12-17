@@ -2,8 +2,8 @@
 
 plan_source: PLAN-pipeline-2026-12-17.v1.1.md §3.6 C2, §7, §12 D-7251 and MAP2-plan-to-keeper.md
 base commit: green main containing HOST-PROFILES-DRIVES-ORDER-AND-TRAITS-IN-CONFIGURATION, or its pushed head per D-7251. Repository inspection pinned to 9b942c361cfe597f91bce5c4d73be8ab06c5d430
-card SHA-256: 34c23c0b9eb3450167a57dd9b089acb8a34d34ad2c3077a09a45f3b72e3bb268
-tree SHA-256: 49dcba98549abe67e7bb386e46a67c86f4522f6b9d8f9afc8f6d9243a3fd80bd
+card SHA-256: f0d6ab2d4fcfc4933be5a5ab882db9c010c41755676143a00b813659a25b9a91
+tree SHA-256: 99e5c63745d35bd8733521caa81ee69bed6d4271fc7653ef61e96ffddbb3d552
 evidence_after_deploy: worker/CI clean-environment fixture receipt with test names and normalized results
 
 ## Objective
@@ -13,7 +13,8 @@ Make the host environment and placement fixtures exercise their real entry point
 ## Decision sources
 
 - Accepted plan §3.6 C2 and §7, MAP2 §1 and §2, attended priorities rank 11, and plan review r1–r3. MAP2 folds the placed-host environment and installed-harness incidents into this key. R2 does not link the historical red and green runs.
-- Starting base is green main after HOST-PROFILES-DRIVES-ORDER-AND-TRAITS-IN-CONFIGURATION lands. Under D-7251, use that item's pushed predecessor head if the fixture writer starts earlier. No pushed head containing the inspected profile rollout was visible at spec time. `57c6da947` on attended alpha supplies synthetic-ID assertions. Cherry-pick its Rust assertion changes where absent, leaving frozen Python untouched. `a027f7db2` updates the profile-rollout test that belongs to HOST-PROFILES-DRIVES-ORDER-AND-TRAITS-IN-CONFIGURATION (`a1b6f8d8c` on attended alpha). Main has `site/host_profile.rs::run` and `tests/site_host_profile.rs`, but lacks the rollout door and its fixture. Carry the useful `a027f7db2` assertions forward in `rust/plangraph-cli/tests/host_sync_env/profile.rs` on the producer base. Its host mount and free-space probe are still ambient, so replace those inputs with a test-owned mounted-state/space provider using the profile's existing probe seam. On the predecessor, `site/host_profile.rs::free_gb` runs `mountpoint` through PATH for a configured WSL drive and measures the declared directory. Supply a fixture-owned `mountpoint` executable, an existing temporary directory with `min_free_gb = 0`, and the fixture's already injected `systemctl` and child process state. Switch the mountpoint exit in the negative case. This uses the production CLI without modifying the probe or requiring a mounted host drive.
+- Start the C2/C4 host-sync PR on green main containing the bootstrap and HOST-PROFILES-DRIVES-ORDER-AND-TRAITS-IN-CONFIGURATION, or on their dependency-closed pushed head per D-7251. The profile producer adds release installation and rollout at `a1b6f8d8c:rust/plangraph-cli/src/host_sync_release/rollout.rs:129`. Main already compares class caps and host/fleet sources in `rust/worker-core/tests/keeper_placement_report.rs:152–189`. Use `57c6da947` to identify missing cases and express them only as Rust assertions around the existing fixture, including class memory defaults, the explicit host-memory override and class invariance. The diff at `57c6da947:rust/worker-core/tests/keeper_placement_report.rs:57,95` is embedded Python.
+- Carry the applicable assertions from `a027f7db2` into `rust/plangraph-cli/tests/host_sync_env/profile.rs` on the profile base. Its probe uses the predecessor's `site/host_profile.rs::free_gb`. Provide a test-owned `mountpoint` executable on PATH, an existing temporary directory with `min_free_gb = 0`, and the fixture's injected service manager and child process state. Switch only the mountpoint exit for the missing-mount case.
 
 ## State and ownership
 
@@ -21,7 +22,7 @@ A fixture owns its temporary home, generated inventory and tool directory. The p
 
 ## Call paths
 
-Drive the installed `host-sync` binary from Cargo and a declared temporary profile or configuration through `host_sync_env.rs::install`. Drive the actual Keeper placement report path through `keeper_placement_report.rs::fixture`, with seeded policy and host overrides. Preserve distinct no-tool and no-inventory coverage. For the rollout fixture on its predecessor base, verify the restarted process's environment using the synthetic mount provider and injected service manager. Keep a negative no-tool report, a present synthetic tool, no inventory, and a conflicting ambient inventory.
+Drive the Cargo-built `host-sync` binary with a temporary profile, controlled mount provider and injected service manager. Use `keeper_placement_report.rs::fixture` for the seeded Keeper policy projection. The projection deliberately supplies empty process and file inputs (`src/plangraph/keeper/placement_rules_report.py:37–55`). Exercise actual host resolution separately through the placed-host admission fixture at `rust/pg-spawnd/tests/named_host_overflow.rs:50,100`, and harness discovery through the production leg adapter exercised at `tests/test_leg_adapter.py:144–169`.
 
 ## Reuse
 
@@ -30,7 +31,9 @@ Use the existing test Python resolver and Postgres harness for required test inf
 ## Tests
 
 - `host_sync_env_is_hermetic_without_installed_tools` runs the existing host-sync environment CLI with controlled PATH/HOME, first without optional project tools, then with synthetic tools. Assert identical intended output across clean and contaminated parent inputs and verify the missing-tool outcome.
-- `keeper_placement_report_is_hermetic_without_fleet_inventory` runs the production report using explicit synthetic IDs and the Cargo-built placement binary. Poison process and file-based inventory in a separate run and compare the normalized results. Preserve `keeper_placement_reports_observe_auth_transactions_and_empty_host_env` and both precedence/override branches.
+- Extend `keeper_placement_report_reads_seeded_and_overridden_values` using Rust assertions for the missing cases above. Preserve `keeper_placement_reports_observe_auth_transactions_and_empty_host_env` and both precedence/override branches.
+- `placed_host_lookup_uses_explicit_inventory_and_refuses_missing_host` extends the existing Rust named-host overflow fixture. Use a matching synthetic registration, an omitted host, and a contradictory ambient registry in isolated children. Assert selected host, typed absence and no child dispatch for absence. Preserve the existing scrub and overflow assertions.
+- `installed_harness_discovery_uses_controlled_path_and_refuses_missing_binary` uses the real built-in launch-spec adapter and its host discovery at `src/plangraph/spawner/launch_spec.py:334–345`. The Rust fixture authors the request and owns isolated HOME/PATH and temporary adapter state. Start with an installed synthetic harness returning the synthetic model in the existing discovery format, then remove the executable. Assert rendered launch with the expected harness and a typed missing-harness refusal, using `tests/test_leg_adapter.py:144–169` as the frozen contract control.
 - `profile_rollout_reads_the_restarted_process_environment` on the producer base runs the existing rollout CLI with installed and missing-mount controls and checks old/new restarted child facts and generated environment. Removing the synthetic mount provider must reproduce the pre-fix failure. Run clear and poisoned PATH/HOME variants from the same probe inputs.
 
 ## Non-goals
@@ -39,10 +42,10 @@ Live fleet inventory, new placement policy, a new rollout command and fixture by
 
 ## Acceptance
 
-Run the card checks once with the approved disposable Postgres fixture and explicit Cargo-built binaries. Repeat the two named hermetic paths in the worker and hosted-CI fixture environments. Require matching fixture verdicts and executed test names. Attach a sanitized before/after summary. Any Python deletion or legal one-line replacement carries `Python-Edit: D-7250`. Preserve the existing embedded bridge and write new test logic in Rust.
+Run the C2 card checks with disposable Postgres and explicit Cargo-built binaries in both clean and contaminated worker and CI fixture environments. Require matching normal verdicts and distinct missing-host and missing-harness refusals, and attach the executed test names in a sanitized summary. C2 owns the joint PR's `.docs-map` and `docs/host-tools.md` edits and includes C4's receipt documentation there. C4 runs its own digest and replay checks.
 
 ## Write set
 
 The card and tree name the complete implementation write set, including mapped documentation and tests. The card's check command is the local mechanical acceptance.
 
-Ship with: none (host-profile rollout fixture has a separate predecessor)
+Ship with: PIPELINE-ROLLOUT-BINARY-DIGEST-READBACK

@@ -1,9 +1,9 @@
 # AGENT-JAIL
 
 - plan_source: Accepted pipeline plan v1.1, §5 F6, §§7 and 12; MAP2 F6, keeper done criteria, R3 and plan review r1–r3.
-- base commit: 9b942c361cfe597f91bce5c4d73be8ab06c5d430 (main after F1; A6's publication interface is a predecessor if unlanded).
-- card SHA-256: 1b18c5f84439ead649af5b326078449068977b86b85e3e2afaf404adeb9e7cc7
-- tree SHA-256: de04c9c907308269524a226830c112c9a02c661d8092f94724a8275389fbb8a2
+- base commit: 9b942c361cfe597f91bce5c4d73be8ab06c5d430 (common F2/F6 base after CLAIM-IS-CONDITIONAL-ON-THE-APPROVED-SPEC-REVISION, LE-NATIVE-PUSH-CARGO-TRIM-HANDOFF and PIPELINE-LEGACY-REVIEW-LAUNCH; stack on the last integrated predecessor head if unlanded, under D-7251).
+- card SHA-256: 1116f66303bf321c759df35e562a276647be0eeeaa604d3125c4a3a55ee3c28f
+- tree SHA-256: c82672e44968e47df6bfdeb806f01109f4d3f537bb87b7ca7fb6319ebc7967bb
 - evidence_after_deploy: Attach sanitized denial and positive-control rows per role, carrier, fresh start and resume on each supported launch profile.
 
 ## Objective
@@ -26,13 +26,19 @@ The launch owner resolves and pins a policy revision before carrier preparation,
 
 ## Call paths
 
-Route local and placed launches through the existing jailed command boundary for OpenCode, Qoder, AGY and native Codex; verify wrapper, direct CLI, retry and resume through their normal launch paths. Apply at the Rust launch choke point reached by E09–E13 and E15–E18, and confirm E01–E08 and E19–E23 either enter it or are refused for scoped work on the prerequisite Rust ingress. These are launch-scope denials and confer no approval. Do not modify vote/GO entry points. A6 retains the host-side push path and accepted exact head proof separate from the model child.
+Route local and placed launches through the existing jailed command boundary for OpenCode, Qoder, AGY and native Codex; verify wrapper, direct CLI, retry and resume through their normal launch paths. Apply at the Rust launch choke point reached by E09–E13 and E15–E18. Bind E22 foreground `hand-run` implement and `hand-run --review`, detached `--unit` and its `--unit-child` to the same admitted role envelope. Check before starting the unit and again inside the unit before opening protected files or spawning the program (`rust/pg-spawnd/src/hand_run.rs:60,89,160`). Bind fleet session fresh, restart and resume to the same envelope before `Command::new` (`rust/pg-spawnd/src/session/mod.rs:389`); re-resolve the stored policy pin and role at resumed launch. A raw argv, claimed role or user-provided environment grants no scope.
+
+For E03–E08 and E21 require the pushed `PIPELINE-LEGACY-REVIEW-LAUNCH` head from the G0b inventory (`docs/specs/PIPELINE-REVIEW-CHOKE-POINTS.md:119`). Its Rust ingress must carry the authenticated role/checkout/prompt binding to this jail or return `scoped_launch_unavailable` before preparing inputs, starting a child or sending a remote request. That port owns retiring direct Python launch and library doors under `Python-Edit: D-7250` and gate changes under `Gate-Edit: D-7247`. Verify the installed legacy CLI/adapter and library callers cannot bypass the boundary. Main still selects the Python adapter (`rust/pg-spawnd/src/adapter.rs:79`, `src/plangraph/spawner/cli.py:285`). Reject an integrated base that lacks this port or still starts a scoped Python child. Verify E01–E02, E19–E20 and E23 reach the shared admitted boundary or return `scoped_launch_unavailable`. These are launch-scope denials and confer no approval. Do not modify vote/GO entry points. A6 retains the host-side push path and accepted exact head proof separate from the model child.
 
 ## Reuse
 
-Use existing `pg-jail` for actual read/write mediation, scoped processes and the native environment allowlist. Reuse the preflight from `81ce6ae55` when absent on main and integrate against the existing CLI and launch module. Preflight alone supplies writer capability evidence; the real child must still use the sandbox. Continue using the current lab profile and role definitions. Any legacy path that must change is delegated to the predecessor Rust admission port; this packet contains no Python edits.
+Use existing `pg-jail` for actual read/write mediation, scoped processes and the native environment allowlist. A6 owns the preflight backport from `81ce6ae55`. Reuse the preflight on that predecessor head and integrate the shared role policy against the existing CLI and launch module. The lab wrap uses the same native roots (`rust/pg-spawnd/src/native_writer_host.rs:265`); derive both launches from one admitted envelope and run both F2 and F6 denial suites before any paid adoption. Preflight alone supplies writer capability evidence; the real child must still use the sandbox. Continue using the current lab profile and role definitions. Any legacy path that must change is delegated to the predecessor Rust admission port; this packet contains no Python edits.
 
 ## Tests
+
+- `hand_run_refuses_unbound_foreground_and_detached_before_child` exercises direct CLI, unit start and unit-child revalidation with a fake carrier and a protected sentinel. Unbound and stale policies cause zero worker access and zero carrier starts; admitted implement and review foreground and detached controls complete.
+- `fleet_session_revalidates_jail_on_fresh_launch_and_resume` drives fresh, restart and resume through session CLI with its real launcher boundary. Assert missing/weakened policy and changed role refuse before any child access; keep an authorized resumed session control.
+- `legacy_scoped_launch_never_falls_back_to_python` drives production legacy CLI/adapter and the retired E21 door via a fixture recorder. Require either verified jailed launch or `scoped_launch_unavailable`, with zero pre-refusal child, input or remote side effects.
 
 - `each_role_denies_out_of_scope_operation` launches a synthetic process through the selected real sandbox and checks policy coverage of each runnable role. For writer test protected reads and positive checkout write. For reviewer/check test protected writes and scoped read. For research/planner test protected reads and declared output. Supervisor/runner uses only its assigned operation. Inline review starts no child.
 - `each_carrier_keeps_scope_on_retry_and_resume` exercises OpenCode, Qoder and AGY adapters and native cold/resume launch with synthetic substrates. Host temp and home fixtures cannot be listed. Require separate tests for failed first launch, unavailable confinement, unexpected role, and unchanged allowed operation. No test touches a real host directory outside its scratch fixture.
@@ -46,8 +52,8 @@ Third-party wrappers, deleting host leftovers, blanket network-control changes o
 
 Run the card check from the repository root. All named cases must run and pass.
 
-`cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test role_sandbox && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test native_writer_preflight && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd card_sandbox`
+`cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test role_sandbox && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test native_writer_preflight && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd card_sandbox && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test hand_run && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test session_lifecycle && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test experiment_admission && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test experiment_step_zero`
 
 The sibling card and tree name the complete write set and test targets. Use synthetic fixtures. A private evidence bundle stays outside the checkout and is supplied by argument. Attach a redacted summary with revisions, counts and outcomes.
 
-Ship with: none (role-policy enforcement needs independent carrier checks; F2 reuses the established lab gate)
+Ship with: LAB-PROFILE-NO-TRAINING-LEGS-AND-JAILED-WRITERS (common base and sandbox boundary; require both denial suites before paid use)

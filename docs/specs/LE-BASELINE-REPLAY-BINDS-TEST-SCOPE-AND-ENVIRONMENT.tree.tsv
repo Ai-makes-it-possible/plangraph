@@ -21,3 +21,14 @@ docs/rust-hooks.md	write	12	CI wait safety fixture	changed
 changelog.d/LE-ZERO-TESTS-RUN-IS-NEVER-EVIDENCE.md	write	10	reuse execution evidence slice	new
 changelog.d/LE-BASELINE-REPLAY-BINDS-TEST-SCOPE-AND-ENVIRONMENT.md	write	16	change record	changed
 changelog.d/LE-WAIT-TOOLS-PASS-EVERY-GUARD-AND-REPORT-ERRORS.md	write	10	ancillary wait-fixture reuse	new
+rust/worker-core/src/skill_metadata.rs	write	120	unique metadata and canonical role binding	new
+rust/worker-core/src/lib.rs	write	6	export shared skill contract	changed
+rust/plangraph-cli/src/ci_select/input_tests.rs	write	45	current golden flags and root input regression	changed
+rust/pg-spawnd/src/native_writer.rs	write	40	validate native single role and launch skill	changed
+rust/pg-spawnd/src/native_batch_steps_actions.rs	write	38	validate native batch role and launch skill	changed
+rust/pg-spawnd/src/session/mod.rs	write	44	validate fleet session role and launch skill	changed
+rust/pg-spawnd/src/batch_writer_brief_tests.rs	write	35	preserve brief rendering and check skill	changed
+docs/SPAWNER.md	write	20	trusted native and fleet skill boundary	changed
+docs/spawner-sessions.md	write	22	fleet prompt role validation	changed
+rust/pg-spawnd/tests/session_lifecycle.rs	write	45	authorized and mismatched fleet prompt fixtures	changed
+docs/SESSION-LIFECYCLE.md	write	20	protected fleet prompt and role binding	changed

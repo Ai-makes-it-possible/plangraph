@@ -9,7 +9,11 @@
         "rust/plangraph-cli/src/feeder/runtime.rs",
         "deploy/feeder/policy.toml",
         "docs/writer-feeder.md",
-        "docs/specs/LE-FIX-ROUND-MINUTES-ARE-WAITS-ON-TESTS-NO-TELEMETRY.md"
+        "docs/specs/LE-FIX-ROUND-MINUTES-ARE-WAITS-ON-TESTS-NO-TELEMETRY.md",
+        "rust/pg-spawnd/src/review_acceptance.rs",
+        "rust/worker-core/src/fleet_series.rs",
+        "rust/worker-core/src/run/record.rs",
+        "rust/plangraph-cli/src/ci_select/dispatch.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/feeder/capacity.rs",
@@ -26,10 +30,20 @@
         "rust/plangraph-cli/src/feeder/run.rs",
         "rust/plangraph-cli/src/oversight/checks/feeder.rs",
         "rust/plangraph-cli/tests/feeder_batches.rs",
-        "docs/host-tools.md"
+        "docs/host-tools.md",
+        "rust/plangraph-cli/src/feeder/workflow.rs",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/trial_outcomes.rs",
+        "rust/worker-core/src/run/resource.rs",
+        "rust/worker-core/src/run/mod.rs",
+        "rust/worker-core/src/run/monitor.rs",
+        "rust/worker-core/src/run/supervise_tests.rs",
+        "rust/worker-core/src/run/group_unix.rs"
       ],
       "exports": [
-        "plangraph feed --once --dry-run --trial-bundle DIR"
+        "plangraph feed --once --dry-run --trial-bundle DIR",
+        "plangraph feed --once --live-facts --trial-grant FILE"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
@@ -37,7 +51,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder --test feeder_batches",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder --test feeder_batches && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib run_scope_oom_witness_excludes_other_writer",
       "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder feed_trial_replay_requires_matching_grant_and_window",
       "window_class": "128k",
       "risk_tags": [

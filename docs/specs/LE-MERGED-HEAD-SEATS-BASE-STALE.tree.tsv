@@ -17,3 +17,12 @@ docs/placement-rules.md	write	100	Document the affected behavior and checks	chan
 docs/native-codex-writer.md	write	100	Document the affected behavior and checks	changed
 docs/REVIEW-METHOD.md	write	100	Document the affected behavior and checks	changed
 changelog.d/writer-base-tracking.md	write	12	Record this deployed behavior	new
+src/plangraph/spawner/git_guard.py	write	220	Cut over the existing dispatch boundary to Rust	changed
+src/plangraph/spawner/runner.py	write	220	Cut over the existing dispatch boundary to Rust	changed
+rust/pg-spawnd/src/native_writer.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/native_writer_host.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/native_writer_session.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/native_writer_remote_resume.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/native_writer_resume_supervisor_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/src/native_writer_rebase_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+docs/host-tools.md	write	100	Document the affected behavior and checks	changed

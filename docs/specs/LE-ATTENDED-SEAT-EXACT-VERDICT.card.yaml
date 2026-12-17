@@ -6,7 +6,13 @@
       "read_set": [
         "docs/specs/COMBINED-RANGE-REVIEW-GATE-ON-ALPHA.md",
         "docs/specs/LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW.md",
+        "docs/specs/REVIEW-ROUTE-FALLS-BACK-ACROSS-PROVIDERS-BY-OWNER-MAP.md",
+        "docs/specs/REVIEW-PARTS-JOINED-VERDICT-COUNTS-FOR-LANDING.md",
         "docs/specs/PIPELINE-REVIEW-CHOKE-POINTS.md",
+        "rust/plangraph-cli/src/land/finish_row.rs",
+        "rust/plangraph-cli/src/land/finish_resume.rs",
+        "rust/pg-spawnd/src/review_part_attempt.rs",
+        "rust/worker-core/src/seat_pool.rs",
         "rust/worker-core/src/review_part_client.rs",
         "rust/worker-core/src/review_part_acceptance.rs"
       ],
@@ -16,9 +22,15 @@
         "rust/plangraph-cli/src/review_gate_landing.rs",
         "rust/plangraph-cli/src/review_gate_intake.rs",
         "rust/plangraph-cli/src/review_gate_audit_import.rs",
+        "rust/plangraph-cli/src/land/go_collect.rs",
+        "rust/worker-core/src/worktree/detached.rs",
+        "rust/pg-spawnd/src/review_part_families.rs",
+        "rust/pg-spawnd/src/review_part_state.rs",
+        "rust/pg-spawnd/src/review_audit_relay.rs",
         "rust/plangraph-cli/tests/review_alpha_coverage.rs",
         "rust/plangraph-cli/tests/review_alpha_coverage/audit_import.rs",
         "rust/plangraph-cli/tests/review_alpha_coverage/support.rs",
+        ".docs-map",
         "docs/REVIEW-METHOD.md",
         "docs/landing-train.md",
         "docs/SPAWNER.md",
@@ -36,7 +48,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_choke_points && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test review_alpha_coverage",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib worktree::detached && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_choke_points && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test review_alpha_coverage",
       "heldout_check": "pg-l4-audit-heldout",
       "window_class": "256k",
       "risk_tags": [

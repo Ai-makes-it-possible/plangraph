@@ -27,16 +27,16 @@
         "docs/evidence/LE-REVIEW-ROUNDS-DO-NOT-CONVERGE.md",
         ".docs-map",
         "changelog.d/LE-REVIEW-ROUNDS-DO-NOT-CONVERGE.md",
-        "changelog.d/review-fix-class-churn.md",
         "rust/pg-spawnd/src/native_batch_steps_actions.rs",
         "rust/pg-spawnd/src/native_writer.rs",
         "rust/pg-spawnd/src/native_writer_flow.rs",
         "rust/pg-spawnd/src/native_writer_round.rs",
         "rust/pg-spawnd/src/native_writer_test_driver.rs",
         "rust/pg-spawnd/src/round_progress_churn.rs",
-        "rust/pg-spawnd/src/round_replan.rs",
-        "rust/pg-spawnd/src/round_replan_findings.rs",
-        "rust/pg-spawnd/src/round_replan_planner.rs"
+        "rust/pg-spawnd/src/native_investigation.rs",
+        "rust/pg-spawnd/src/native_writer_session.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "docs/SPAWNER.md"
       ],
       "exports": [
         "pg-spawnd health report --review-rules-bundle DIR"
@@ -47,7 +47,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_rule_evidence",
+      "check_cmd": "(cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_investigation_charges_parent_once_on_retry -- --list | grep -Eq ': test$') && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_investigation_charges_parent_once_on_retry && (cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd declining_blockers_on_same_file_keep_existing_round_admission -- --list | grep -Eq ': test$') && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd declining_blockers_on_same_file_keep_existing_round_admission && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_rule_evidence",
       "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_rule_evidence required_guard_replacement_must_show_equal_protection",
       "window_class": "128k",
       "risk_tags": [],

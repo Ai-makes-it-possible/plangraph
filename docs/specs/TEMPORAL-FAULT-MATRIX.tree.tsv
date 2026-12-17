@@ -41,3 +41,28 @@ capabilities.toml	write	15	matrix CLI	new
 .docs-map	write	12	new recovery sources	changed
 changelog.d/LE-RESUME-REFUSED-FOR-A-RUN-STOPPED-AFTER-TURN-ONE.md	write	12	upstream continuation change	new
 changelog.d/TEMPORAL-FAULT-MATRIX.md	write	16	change record	new
+rust/pg-spawnd/src/runs.rs	write	44	review supervisor deployed probes	changed
+rust/pg-spawnd/src/session/mod.rs	write	44	fresh and resumed session deployed probes	changed
+rust/pg-spawnd/src/native_writer_push_tests.rs	write	75	single owner crash and retry assertion	changed
+rust/worker/src/activities.rs	write	95	fence worker launch and effect commits	changed
+rust/worker/src/activities_types.rs	write	60	backward compatible dispatcher grant and probe fields	changed
+rust/worker/src/activities_merge.rs	write	90	generation check under merge effect guard	changed
+rust/worker/src/card_input.rs	write	40	retain grant on each attempt	changed
+rust/worker/src/card_admit.rs	write	50	refuse stale attempt before local writes	changed
+rust/worker/src/workflow.rs	write	65	persist generation with replay marker	changed
+rust/worker/src/workflow_gate.rs	write	50	propagate grant to gate and merge	changed
+rust/worker/src/workflow_state.rs	write	50	resume grant and activity inputs	changed
+rust/worker/src/keeper.rs	write	60	existing transport with generation effect binding	changed
+rust/worker/src/recovery_probe.rs	write	115	Temporal deployed probe and receipt production	new
+rust/worker/src/lib.rs	write	10	register Temporal receipt producer	changed
+rust/worker/src/activities_regression_1.rs	write	55	preserve activity wire and merge fixtures	changed
+rust/worker/src/activities_regression_2.rs	write	55	preserve activity wire and merge fixtures	changed
+rust/worker/src/activities_regression_3.rs	write	55	preserve activity wire and merge fixtures	changed
+rust/worker/src/activities_regression_4.rs	write	55	preserve activity wire and merge fixtures	changed
+rust/worker/src/activities_regression_5.rs	write	55	preserve activity wire and merge fixtures	changed
+rust/worker/src/activities_regression_6.rs	write	55	preserve activity wire and merge fixtures	changed
+docs/keeper-operations.md	write	20	worker dispatcher effect ownership	changed
+rust/worker/src/workflow_question.rs	write	35	keep grant across question continuation	changed
+rust/worker/src/phase_workflow.rs	write	45	carry card grant through phase dispatch	changed
+rust/worker/src/workflow_regression_1.rs	write	45	preserve saved workflow parity	changed
+rust/worker/tests/support/mod.rs	write	38	activity and worker fixture input parity	changed

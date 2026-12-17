@@ -6,7 +6,6 @@
       "read_set": [
         "AGENTS.md",
         ".docs-map",
-        "docs/evidence/navigation/tasks.md",
         "docs/evidence/navigation/references.md",
         "rust/pg-ctx/README.md",
         "rust/pg-ctx/src/nav/mod.rs",
@@ -17,20 +16,31 @@
         "rust/pg-spawnd/src/prompt.rs",
         "rust/pg-spawnd/src/prompt_git.rs",
         "src/plangraph/spawner/prompt_input.py",
-        "src/plangraph/spawner/opencode_isolation.py"
+        "src/plangraph/spawner/opencode_isolation.py",
+        "docs/specs/SPEC-RENDER-VALIDATES-THE-SET-AND-RENDERS-THREE-BRIEFS.md",
+        "rust/pg-ctx/src/main.rs",
+        "rust/pg-spawnd/src/cli_review.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/evidence.rs",
         "rust/plangraph-cli/src/evidence/navigation.rs",
         "rust/plangraph-cli/src/evidence/navigation_trace.rs",
         "rust/plangraph-cli/tests/navigation_experiment.rs",
-        ".docs-map",
         "docs/evidence/navigation/README.md",
         "docs/REVIEW-METHOD.md",
-        "changelog.d/EXPERIMENT-INDEXED-REVIEW-NAVIGATION.md"
+        "changelog.d/EXPERIMENT-INDEXED-REVIEW-NAVIGATION.md",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/src/review_part_executor.rs",
+        "rust/worker-core/src/run/monitor.rs",
+        "rust/pg-spawnd/tests/navigation_delivery.rs",
+        "docs/evidence/navigation/tasks.md",
+        "docs/SPAWNER.md"
       ],
       "exports": [
-        "plangraph evidence navigation --bundle DIR"
+        "plangraph evidence navigation --bundle DIR",
+        "navigation delivery v1",
+        "navigation replay bundle v1"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",
@@ -40,10 +50,10 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test navigation_experiment",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test navigation_experiment && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test navigation_delivery",
       "window_class": null,
       "risk_tags": [],
-      "estimate_tokens": 23000
+      "estimate_tokens": 29500
     }
   }
 }

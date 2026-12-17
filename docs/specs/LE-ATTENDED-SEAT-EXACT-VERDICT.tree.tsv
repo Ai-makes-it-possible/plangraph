@@ -1,12 +1,18 @@
 path	disposition	budget	entry points	new or changed
-rust/plangraph-cli/src/review.rs	write	45	Select authenticated historical audit preview or apply and bind the journal locator	changed
-rust/plangraph-cli/src/review_gate_seat.rs	write	55	Hand verified live or settled freeze and candidate evidence to the historical audit adapter	changed
-rust/plangraph-cli/src/review_gate_landing.rs	write	75	Verify settled historical freeze through a separate audit-only mode	changed
-rust/plangraph-cli/src/review_gate_intake.rs	write	55	Reuse the intake parser against exact settled refs and matching digests	changed
-rust/plangraph-cli/src/review_gate_audit_import.rs	write	220	Select proved one-family scopes and submit only the authorized T2 optional roster	new
+rust/plangraph-cli/src/review.rs	write	65	Select authenticated historical preview or apply and bind the journal or bundle locator	changed
+rust/plangraph-cli/src/review_gate_seat.rs	write	60	Hand verified live, settled or migrated scope identities to the historical audit adapter	changed
+rust/plangraph-cli/src/review_gate_landing.rs	write	100	Verify exact landed links and replay the audit-only freeze	changed
+rust/plangraph-cli/src/review_gate_intake.rs	write	100	Verify or derive historical intake and freeze evidence using retained R2 facts	changed
+rust/plangraph-cli/src/review_gate_audit_import.rs	write	300	Persist authenticated pre-settlement audit binding and select only proved one-family scopes	new
+rust/plangraph-cli/src/land/go_collect.rs	write	70	Share protected forge and CI identity readers for historical landed evidence	changed
+rust/worker-core/src/worktree/detached.rs	write	90	Reuse locked detached checkout lifecycle with recorded owner and lease path	changed
+rust/pg-spawnd/src/review_part_families.rs	write	70	Resolve protected historical locator and stage exact checkout for measured dispatch	changed
+rust/pg-spawnd/src/review_part_state.rs	write	35	Persist the historical checkout lease with the assignment	changed
+rust/pg-spawnd/src/review_audit_relay.rs	write	65	Reacquire or release the verified historical checkout on harness recovery	changed
 rust/plangraph-cli/tests/review_alpha_coverage.rs	write	12	Register historical audit tests and preserve import regressions	changed
-rust/plangraph-cli/tests/review_alpha_coverage/audit_import.rs	write	300	Compiled preview, apply, settled replay and no duplicate seat or repair	new
-rust/plangraph-cli/tests/review_alpha_coverage/support.rs	write	80	Synthetic settled freeze links, candidate service capture and private audit fixtures	changed
+rust/plangraph-cli/tests/review_alpha_coverage/audit_import.rs	write	450	Compiled preview, migration, lost checkout recovery, missing delivery and duplicate refusal	new
+rust/plangraph-cli/tests/review_alpha_coverage/support.rs	write	135	Synthetic settlement, tranche evidence, protected object pack and candidate service fixtures	changed
+.docs-map	write	7	Map the historical custody and checkout owners to review, landing and supervisor docs	changed
 docs/REVIEW-METHOD.md	write	45	Historical eligibility, explicit apply, provenance and output	changed
 docs/landing-train.md	write	35	Historical archive input, settled locator and replacement replay	changed
 docs/SPAWNER.md	write	15	Shared scope dispatch and deduplication for the historical cohort	changed

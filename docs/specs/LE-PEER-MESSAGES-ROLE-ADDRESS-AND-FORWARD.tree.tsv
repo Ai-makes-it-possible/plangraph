@@ -20,3 +20,18 @@ changelog.d/agent-write-front-doors.md	write	12	Record this deployed behavior	ne
 rust/pg-spawnd/src/session/restart/successor.rs	write	220	Persist the verified role and successor relation	changed
 rust/pg-spawnd/src/session/restart/lifecycle_tests.rs	write	260	Verify forwarding evidence exists only after a proved handoff	changed
 docs/spawner-sessions.md	write	100	Document the durable session successor relation	changed
+rust/pg-spawnd/src/lib.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/session/mod.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/session/restart.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/review_retry.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/seat_tool_channel.rs	write	220	Use the existing production path for this behavior	new
+rust/pg-spawnd/src/native_writer_session.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/memory_legs.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/memory_legs_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/worker-core/src/run/supervise.rs	write	220	Use the existing production path for this behavior	changed
+rust/worker-core/src/run/group.rs	write	220	Use the existing production path for this behavior	changed
+rust/worker-core/src/run/group_unix.rs	write	220	Use the existing production path for this behavior	changed
+rust/worker-core/src/run/group_windows.rs	write	220	Use the existing production path for this behavior	changed
+rust/og-memory/src/legs.rs	write	220	Use the existing production path for this behavior	changed
+rust/og-memory/src/commands.rs	write	220	Use the existing production path for this behavior	changed
+rust/og-memory/src/commands_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed

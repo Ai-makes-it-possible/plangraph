@@ -7,3 +7,5 @@ docs/ci-gate.md	write	20	S2 retirement handoff	changed
 capabilities.toml	write	10	throughput port-order command	new
 .docs-map	write	8	ranking source and test mappings	changed
 changelog.d/MEASURED-RUST-PORT-ORDER.md	write	16	change record	new
+rust/plangraph-cli/src/throughput/port_order_attribution.rs	write	185	offline cohort and interval producer	new
+rust/plangraph-cli/src/throughput/port_order_billing.rs	write	140	finalized receipt reconciliation and conversion	new

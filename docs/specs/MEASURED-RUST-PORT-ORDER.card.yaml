@@ -8,7 +8,11 @@
         "rust/plangraph-cli/src/throughput.rs",
         "rust/plangraph-cli/src/throughput/report.rs",
         "docs/weekly-five-numbers.md",
-        "docs/ci-gate.md"
+        "docs/ci-gate.md",
+        "rust/pg-spawnd/src/attempt_outcome.rs",
+        "rust/plangraph-cli/src/throughput/weekly.rs",
+        "rust/pg-policy/python-port-inventory.tsv",
+        "docs/specs/LAND-BUILD-TO-GREEN-TIMELINE.md"
       ],
       "write_set": [
         "rust/plangraph-cli/src/throughput.rs",
@@ -18,11 +22,16 @@
         "docs/ci-gate.md",
         "capabilities.toml",
         ".docs-map",
-        "changelog.d/MEASURED-RUST-PORT-ORDER.md"
+        "changelog.d/MEASURED-RUST-PORT-ORDER.md",
+        "rust/plangraph-cli/src/throughput/port_order_attribution.rs",
+        "rust/plangraph-cli/src/throughput/port_order_billing.rs"
       ],
       "exports": [
         "plangraph throughput port-order --bundle DIR",
-        "PortOrderV1"
+        "PortOrderV1",
+        "PortCandidateKeyV1",
+        "AttributableBillingV1",
+        "plangraph throughput port-order --assemble --bundle DIR"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"

@@ -1,8 +1,7 @@
 path	disposition	budget	entry points	new or changed
-capabilities.toml	write	13	Register spec commands in the S1 entry inventory	changed
-.docs-map	write	8	Map spec tools and tests	changed
-rust/plangraph-cli/src/lib.rs	write	3	Register spec CLI module	changed
-rust/plangraph-cli/src/main.rs	write	12	Dispatch spec start and render	changed
+.docs-map	write	15	Map both experiment implementations and tests to their docs	changed
+rust/plangraph-cli/src/lib.rs	write	8	Register spec module and shared adjudication reader	changed
+rust/plangraph-cli/src/main.rs	write	18	Own CLI spec registration and document navigation evidence route	changed
 rust/plangraph-cli/src/spec/mod.rs	write	125	Reuse argument and validation dispatch	new
 rust/plangraph-cli/src/spec/start.rs	write	245	Plan-entry producer and current tree format	new
 rust/plangraph-cli/src/spec/render.rs	write	325	Shared validated packet and tree compatibility	new
@@ -17,3 +16,5 @@ docs/spec-tools.md	write	110	Authoring, compatibility and experiment protocol	ne
 docs/KEEPER.md	write	18	Batch spec validation and preserved keeper packet compatibility	changed
 skills/plangraph-planning/references/task-contract.md	write	20	Typed Reuse format and treatment of legacy specs	changed
 changelog.d/SPEC-RENDER-VALIDATES-THE-SET-AND-RENDERS-THREE-BRIEFS.md	write	4	Delivery note	new
+rust/plangraph-cli/src/batch_size_tests.rs	write	100	X03 X06 real batch design_ref migrated and archived controls	changed
+rust/plangraph-cli/src/evidence/duplicate_adjudication.rs	write	160	E02 S3 S4 shared diff adjudication and row identity validation	new

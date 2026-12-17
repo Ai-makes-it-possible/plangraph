@@ -10,7 +10,10 @@
         "rust/worker-core/src/cargo_run_target.rs",
         "docs/TESTING.md",
         "docs/host-tools.md",
-        "docs/specs/LE-FIX-ROUND-MINUTES-ARE-WAITS-ON-TESTS-NO-TELEMETRY.md"
+        "docs/specs/LE-FIX-ROUND-MINUTES-ARE-WAITS-ON-TESTS-NO-TELEMETRY.md",
+        "src/plangraph/spawner/host_ready.py",
+        "rust/pg-spawnd/src/native_writer_host_tests.rs",
+        "rust/pg-spawnd/src/native_writer_policy_tests.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/setup.rs",
@@ -24,6 +27,7 @@
         "changelog.d/SCCACHE-INSTALLED-AND-USED-ON-EVERY-HOST.md"
       ],
       "exports": [
+        "plangraph setup sccache-trial --capture DIR",
         "plangraph setup sccache-trial --bundle DIR"
       ],
       "forbid_paths": [
@@ -32,7 +36,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test sccache && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib native_writer_policy_tests",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test sccache && (cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer_host::tests::policy_gate::native_class_search_uses_the_pinned_range_under_the_policy_lease -- --list --exact | grep -Fx 'native_writer_host::tests::policy_gate::native_class_search_uses_the_pinned_range_under_the_policy_lease: test') && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer_host::tests::policy_gate::native_class_search_uses_the_pinned_range_under_the_policy_lease -- --exact",
       "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test sccache sccache_trial_replay_refuses_incomplete_pairs_and_shared_stats",
       "window_class": "128k",
       "risk_tags": [

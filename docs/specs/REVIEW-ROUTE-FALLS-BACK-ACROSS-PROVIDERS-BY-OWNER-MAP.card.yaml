@@ -8,10 +8,14 @@
         "docs/specs/RUN-COMPLETION-GENERATION-ACK.md",
         "docs/specs/TRAIN-SELECTION-MODEL.md",
         "docs/specs/PIPELINE-REVIEW-CHOKE-POINTS.md",
+        "docs/specs/REVIEW-PARTS-JOINED-VERDICT-COUNTS-FOR-LANDING.md",
         "rust/worker-core/src/reset.rs",
         "rust/worker-core/src/health_until.rs",
         "rust/worker-core/src/review_run.rs",
-        "rust/plangraph-cli/src/state_shadow/quota_file.rs",
+        "rust/pg-spawnd/src/review_part_scope.rs",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "src/plangraph/planner/routing.py",
+        "src/plangraph/spawner/cli.py",
         "rust/pg-spawnd/tests/review_part_memory.rs"
       ],
       "write_set": [
@@ -22,11 +26,18 @@
         "rust/pg-spawnd/src/review_part_state/pin.rs",
         "rust/pg-spawnd/src/review_part_state/quota.rs",
         "rust/pg-spawnd/src/review_part_attempt.rs",
+        "rust/pg-spawnd/src/review_part_families.rs",
         "rust/pg-spawnd/src/review_part_executor.rs",
         "rust/pg-spawnd/src/review_part_executor_tests.rs",
         "rust/pg-spawnd/src/review_retry.rs",
         "rust/pg-spawnd/src/review_retry/order.rs",
         "rust/pg-spawnd/src/serve.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/plangraph-cli/src/feeder/quota.rs",
+        "rust/plangraph-cli/src/feeder/quota/tests.rs",
+        "rust/plangraph-cli/src/state_shadow/mod.rs",
+        "rust/plangraph-cli/src/state_shadow/quota_file.rs",
         "rust/plangraph-cli/src/state_shadow/wake.rs",
         "rust/pg-spawnd/tests/review_quota.rs",
         "rust/pg-spawnd/tests/review_quota/provider_order.rs",
@@ -42,6 +53,8 @@
       ],
       "exports": [
         "rust/worker-core/src/run/review_quota.rs:WaitingQuotaV1",
+        "rust/worker-core/src/review_split.rs:QuotaWaitIntervalV1",
+        "rust/plangraph-cli/src/feeder/quota.rs:ScopedQuotaObservationV1",
         "rust/pg-spawnd/src/review_part_state/quota.rs:resume_waiting_slot",
         "rust/pg-spawnd/src/review_part_executor.rs:run"
       ],
@@ -53,7 +66,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd review_part_executor && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_quota --test review_part_memory && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test completion_generation_ack",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd review_part_executor && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd review_split::tests::executor_tests && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_quota --test review_part_memory && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph feeder::quota && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test completion_generation_ack",
       "heldout_check": "pg-g5-heldout",
       "window_class": "1m",
       "risk_tags": [

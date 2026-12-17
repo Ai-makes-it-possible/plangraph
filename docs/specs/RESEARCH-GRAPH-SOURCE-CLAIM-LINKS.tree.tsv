@@ -12,3 +12,13 @@ skills/evidence-article/SKILL.md	write	10	canonical export input	changed
 capabilities.toml	write	12	evidence graph CLI	new
 .docs-map	write	12	research graph and test mappings	changed
 changelog.d/RESEARCH-GRAPH-SOURCE-CLAIM-LINKS.md	write	16	change record	new
+rust/plangraph-cli/src/keeper_policy.rs	write	20	register authenticated evidence access operation	changed
+rust/plangraph-cli/src/keeper_policy/evidence_access.rs	write	160	current canonical ref and principal resolution	new
+rust/plangraph-cli/src/evidence/access_client.rs	write	85	same authenticated access resolution at index and lookup	new
+rust/og-memory/tests/fixtures/memory-v1-approved.pg	write	40	exact approved node and edge capabilities	changed
+rust/plangraph-cli/Cargo.toml	write	5	og-memory adapter dependency	changed
+rust/Cargo.lock	write	8	workspace dependency parity	changed
+docs/keeper-operations.md	write	22	trusted access issuer and publication authority	changed
+docs/KEEPER.md	write	20	authenticated evidence access contract	changed
+rust/pg-ctx/src/nav/mod.rs	write	42	structured pinned lookup and existing wrapper parity	changed
+docs/repo-mirror.md	write	20	pinned lookup miss and provenance	changed

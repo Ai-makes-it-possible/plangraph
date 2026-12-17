@@ -11,7 +11,9 @@
         "rust/worker-core/src/cargo_pool_command.rs",
         "rust/plangraph-cli/src/fast_check_dispatch.rs",
         "docs/specs/LE-FIX-ROUND-MINUTES-ARE-WAITS-ON-TESTS-NO-TELEMETRY.md",
-        "docs/placement-rules.md"
+        "docs/placement-rules.md",
+        "docs/specs/WRITERS-PER-HOST-CAPPED-AT-ADMISSION.md",
+        "rust/worker-core/src/trial_outcomes.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/place.rs",
@@ -55,10 +57,19 @@
         "rust/plangraph-cli/src/fast_check_fleet_tests.rs",
         "rust/plangraph-cli/tests/fast_checks_dispatch.rs",
         "rust/pg-spawnd/tests/placement_tools_fixture/controller.rs",
-        "rust/worker-core/src/hosts/validate.rs"
+        "rust/worker-core/src/hosts/validate.rs",
+        "rust/pg-spawnd/src/health_cli.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/placement_trial.rs",
+        "rust/worker-core/src/cargo_pool_command.rs",
+        "rust/worker-core/src/cargo_pool.rs",
+        "rust/worker-core/tests/cargo_pool.rs"
       ],
       "exports": [
-        "pg-spawnd place --json --bundle DIR"
+        "pg-spawnd place --json --bundle DIR",
+        "pg-spawnd health sample-placement --host-reading"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
@@ -66,7 +77,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_shadow && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_tools --test overflow_placement --test fleet_launch_parity && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_checks_dispatch",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_shadow && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_tools --test overflow_placement --test fleet_launch_parity && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_checks_dispatch && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test cargo_pool cargo_slot_census_keeps_private_target_out_of_free_check_count",
       "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_shadow placement_replay_rejects_stale_or_noneligible_rank_winners",
       "window_class": "128k",
       "risk_tags": [

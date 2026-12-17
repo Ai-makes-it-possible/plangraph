@@ -7,3 +7,6 @@ rust/plangraph-cli/tests/fixtures/landing_report_telemetry.json	write	260	Produc
 docs/landing-train.md	write	100	Document the affected behavior and checks	changed
 docs/throughput-telemetry.md	write	100	Document the affected behavior and checks	changed
 changelog.d/LAND-BUILD-TO-GREEN-TIMELINE.md	write	12	Record this deployed behavior	new
+rust/plangraph-cli/src/lib.rs	write	220	Use the existing production path for this behavior	changed
+rust/plangraph-cli/src/oversight/inbox.rs	write	220	Use the existing production path for this behavior	changed
+docs/host-tools.md	write	100	Document the affected behavior and checks	changed

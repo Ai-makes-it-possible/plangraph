@@ -20,7 +20,9 @@
         "rust/pg-spawnd/src/role_header.rs",
         "docs/KEEPER.md",
         "docs/routing.md",
-        "docs/REVIEW-METHOD.md"
+        "docs/REVIEW-METHOD.md",
+        "tools/skill-rules.py",
+        "src/plangraph/config/role_headers.json"
       ],
       "write_set": [
         "rust/plangraph-cli/src/baseline.rs",
@@ -44,11 +46,23 @@
         "docs/rust-hooks.md",
         "changelog.d/LE-ZERO-TESTS-RUN-IS-NEVER-EVIDENCE.md",
         "changelog.d/LE-BASELINE-REPLAY-BINDS-TEST-SCOPE-AND-ENVIRONMENT.md",
-        "changelog.d/LE-WAIT-TOOLS-PASS-EVERY-GUARD-AND-REPORT-ERRORS.md"
+        "changelog.d/LE-WAIT-TOOLS-PASS-EVERY-GUARD-AND-REPORT-ERRORS.md",
+        "rust/worker-core/src/skill_metadata.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/plangraph-cli/src/ci_select/input_tests.rs",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/native_batch_steps_actions.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/batch_writer_brief_tests.rs",
+        "docs/SPAWNER.md",
+        "docs/spawner-sessions.md",
+        "rust/pg-spawnd/tests/session_lifecycle.rs",
+        "docs/SESSION-LIFECYCLE.md"
       ],
       "exports": [
         "RoadmapReplayV1",
-        "plangraph baseline roadmap --bundle DIR"
+        "plangraph baseline roadmap --bundle DIR",
+        "plangraph baseline skill-contract --skill FILE --role ROLE"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
@@ -56,7 +70,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test baseline_test_replay && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test baseline_roadmap && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test ci_workflow_rules && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd role_header && cargo test --manifest-path rust/Cargo.toml -p pg-hook --test guard_hook",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test baseline_test_replay && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test baseline_roadmap && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test ci_workflow_rules && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd role_header && cargo test --manifest-path rust/Cargo.toml -p pg-hook --test guard_hook && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib ci_select && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test session_lifecycle",
       "window_class": "128k",
       "risk_tags": [
         "public-contract",

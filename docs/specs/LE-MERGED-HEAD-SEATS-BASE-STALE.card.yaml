@@ -5,11 +5,12 @@
       "outcome": "Base writer admission on a per-project pushed tracking ref and implement the existing ancestry gate in Rust.",
       "read_set": [
         "src/plangraph/spawner/service.py",
-        "src/plangraph/spawner/runner.py",
         "src/plangraph/spawner/sessions.py",
-        "src/plangraph/spawner/git_guard.py",
-        "rust/pg-spawnd/src/native_writer_host.rs",
-        "rust/plangraph-cli/src/review_git.rs"
+        "rust/plangraph-cli/src/review_git.rs",
+        "rust/pg-spawnd/src/native_writer_check_host.rs",
+        "tests/test_spawner_base_fresh.py",
+        "tests/test_spawner_base_fresh_worktree.py",
+        "rust/worker-core/src/hosts.rs"
       ],
       "write_set": [
         "rust/worker-core/src/lib.rs",
@@ -29,7 +30,16 @@
         "docs/placement-rules.md",
         "docs/native-codex-writer.md",
         "docs/REVIEW-METHOD.md",
-        "changelog.d/writer-base-tracking.md"
+        "changelog.d/writer-base-tracking.md",
+        "src/plangraph/spawner/git_guard.py",
+        "src/plangraph/spawner/runner.py",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/native_writer_session.rs",
+        "rust/pg-spawnd/src/native_writer_remote_resume.rs",
+        "rust/pg-spawnd/src/native_writer_resume_supervisor_tests.rs",
+        "rust/pg-spawnd/src/native_writer_rebase_tests.rs",
+        "docs/host-tools.md"
       ],
       "exports": [
         "plangraph base-fresh REPO",
@@ -51,7 +61,7 @@
       "risk_tags": [
         "public-contract"
       ],
-      "estimate_tokens": 44000
+      "estimate_tokens": 50300
     }
   }
 }

@@ -19,3 +19,18 @@ rust/plangraph-cli/src/host_sync_release/rollout_restore.rs	write	55	verified pr
 rust/plangraph-cli/src/land/deploy_host.rs	write	35	reuse recorded predecessor change through original entry point	changed
 rust/plangraph-cli/src/land/deploy_host_check.rs	write	17	reuse recorded predecessor change through original entry point	changed
 rust/plangraph-cli/tests/deploy_host_check.rs	write	104	reuse recorded predecessor change through original entry point	changed
+rust/plangraph-cli/src/host_sync.rs	write	45	shared CI capture and rollout CLI routing	changed
+rust/plangraph-cli/src/host_sync_release/restart_plan.rs	write	75	reuse unit drain and restart on restore and activation	changed
+rust/plangraph-cli/src/host_sync_release/rollout_cli.rs	write	65	read-only release trial replay	changed
+rust/plangraph-cli/src/host_sync_release/artifact.rs	write	235	trusted roster build pack and exact artifact verification	new
+rust/plangraph-cli/src/host_sync_release/phase_evidence.rs	write	150	CI and local release CPU envelopes and replay	new
+rust/plangraph-cli/tests/deploy_guard_core.rs	write	95	schema 3 live and legacy status fixtures	changed
+docs/landing-train.md	write	35	release receipt promotion recheck	changed
+.docs-map	write	12	release phase and artifact ownership	changed
+rust/plangraph-cli/src/land/deploy_guard.rs	write	45	schema 3 deployed eligibility and legacy readback	changed
+rust/plangraph-cli/src/deploy_manifest/report.rs	write	55	legacy receipt status and verified live identity	changed
+rust/plangraph-cli/src/deploy_manifest/ledger.rs	write	45	carry verified identity and legacy status in fleet ledger	changed
+rust/plangraph-cli/src/deploy_manifest/guard.rs	write	40	consume verified deployment evidence	changed
+rust/plangraph-cli/src/deploy_manifest/live.rs	write	35	report legacy compared with covered live identity	changed
+rust/plangraph-cli/src/ci_watch/github.rs	write	55	reuse forge run and artifact API transport	changed
+rust/plangraph-cli/src/host_sync_release/rollout_revert.rs	write	60	rollback through the owned drain restart plan	changed

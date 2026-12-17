@@ -20,3 +20,16 @@ CONTRIBUTING.md	write	25	fast-check phase protocol	changed
 changelog.d/LE-FIX-ROUND-MINUTES-ARE-WAITS-ON-TESTS-NO-TELEMETRY.md	write	12	change and private evidence procedure	changed
 rust/pg-spawnd/src/native_writer_cargo.rs	write	70	native slot acquisition outcome	changed
 docs/native-codex-writer.md	write	30	native resource and queue evidence	changed
+rust/pg-spawnd/src/native_writer_stage.rs	write	110	begin and end CPU boundaries	changed
+rust/pg-spawnd/src/native_writer.rs	write	30	common stage boundary and final gates	changed
+rust/pg-spawnd/src/native_writer_flow.rs	write	35	fast checks and review boundaries	changed
+rust/pg-spawnd/src/native_writer_timing.rs	write	25	writing stage boundaries	changed
+rust/pg-spawnd/src/native_writer_push.rs	write	25	push and final gate boundaries	changed
+rust/pg-spawnd/src/native_writer_host_tests.rs	write	125	production stage CPU delta regression	changed
+rust/worker-core/src/run/monitor.rs	write	60	attempt group binding through terminal readout	changed
+rust/pg-spawnd/src/session/round_store.rs	write	85	merge stage samples under lock	changed
+rust/plangraph-cli/src/fast_check_dispatch.rs	write	35	execution host and remote phase binding	changed
+rust/plangraph-cli/src/fast_check_fleet.rs	write	45	persist dispatch and terminal receipt association	changed
+rust/plangraph-cli/tests/fast_checks_dispatch.rs	write	65	remote check receipt and inventory fixtures	changed
+rust/worker-core/src/run/monitor_resource_tests.rs	write	70	monitor total and scope identity regression	changed
+rust/pg-spawnd/src/native_writer_session.rs	write	50	bind direct writer execution scope for stage samples	changed

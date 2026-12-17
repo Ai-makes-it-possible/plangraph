@@ -16,7 +16,8 @@
         "deploy/omniroute/combos.json",
         "rust/plangraph-cli/src/host_sync_release/projections.rs",
         "src/plangraph/planner/routing.py",
-        "rust/plangraph-cli/tests/loaded_catalog_seed.rs"
+        "rust/plangraph-cli/tests/loaded_catalog_seed.rs",
+        "rust/plangraph-cli/src/ci_watch/github.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/deploy_manifest/stamp.rs",
@@ -38,9 +39,26 @@
         "rust/plangraph-cli/src/host_sync_release/rollout_restore.rs",
         "rust/plangraph-cli/src/land/deploy_host.rs",
         "rust/plangraph-cli/src/land/deploy_host_check.rs",
-        "rust/plangraph-cli/tests/deploy_host_check.rs"
+        "rust/plangraph-cli/tests/deploy_host_check.rs",
+        "rust/plangraph-cli/src/host_sync.rs",
+        "rust/plangraph-cli/src/host_sync_release/restart_plan.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_cli.rs",
+        "rust/plangraph-cli/src/host_sync_release/artifact.rs",
+        "rust/plangraph-cli/src/host_sync_release/phase_evidence.rs",
+        "rust/plangraph-cli/tests/deploy_guard_core.rs",
+        "docs/landing-train.md",
+        ".docs-map",
+        "rust/plangraph-cli/src/land/deploy_guard.rs",
+        "rust/plangraph-cli/src/deploy_manifest/report.rs",
+        "rust/plangraph-cli/src/deploy_manifest/ledger.rs",
+        "rust/plangraph-cli/src/deploy_manifest/guard.rs",
+        "rust/plangraph-cli/src/deploy_manifest/live.rs",
+        "rust/plangraph-cli/src/ci_watch/github.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_revert.rs"
       ],
       "exports": [
+        "host-sync --capture-release REPO --target TRIPLE --roster PROFILE --out DIR",
+        "host-sync run --bundle DIR",
         "ReleaseReceipt schema 3"
       ],
       "forbid_paths": [
@@ -49,7 +67,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib deploy_manifest && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_manifest --test host_sync_release --test host_sync_rollout --test deploy_host_check --test ci_workflow_rules",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib deploy_manifest && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_manifest --test host_sync_release --test host_sync_rollout --test deploy_host_check --test deploy_guard_core --test ci_workflow_rules",
       "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout promotion_refuses_artifact_profile_target_or_candidate_mismatch",
       "window_class": "128k",
       "risk_tags": [

@@ -6,12 +6,19 @@
       "read_set": [
         "docs/specs/PIPELINE-REVIEW-CHOKE-POINTS.md",
         "docs/specs/COMBINED-RANGE-REVIEW-GATE-ON-ALPHA.md",
+        "docs/specs/REVIEW-PARTS-JOINED-VERDICT-COUNTS-FOR-LANDING.md",
         "docs/specs/TRAIN-SELECTION-MODEL.md",
         "docs/specs/REVIEW-ROUTE-FALLS-BACK-ACROSS-PROVIDERS-BY-OWNER-MAP.md",
         "docs/specs/LE-ATTENDED-SEAT-EXACT-VERDICT.md",
         "rust/worker-core/src/review_part_plan.rs",
+        "rust/worker-core/src/review_part_receipt.rs",
         "rust/pg-spawnd/src/review_part_families.rs",
-        "rust/pg-spawnd/tests/common/binary.rs"
+        "rust/plangraph-cli/src/land/accept.rs",
+        "rust/plangraph-cli/src/land/tick.rs",
+        "rust/plangraph-cli/src/review.rs",
+        "rust/pg-spawnd/tests/common/binary.rs",
+        "rust/plangraph-cli/src/ci_select/command.rs",
+        "docs/specs/EXPERIMENT-SECOND-REVIEW-FAMILY-MARGINAL-YIELD.md"
       ],
       "write_set": [
         "rust/worker-core/src/review_authorization.rs",
@@ -25,11 +32,13 @@
         "rust/pg-spawnd/tests/review_choke_points.rs",
         "rust/plangraph-cli/tests/review_choke_points.rs",
         "rust/plangraph-cli/tests/review_choke_points/audit.rs",
+        "rust/plangraph-cli/tests/review_choke_points/approval_matrix.rs",
         ".docs-map",
         "docs/SPAWNER.md",
         "docs/REVIEW-METHOD.md",
         "docs/landing-train.md",
-        "changelog.d/LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW.md"
+        "changelog.d/LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW.md",
+        "rust/plangraph-cli/tests/review_alpha_coverage.rs"
       ],
       "exports": [
         "rust/worker-core/src/review_admission.rs:admit_and_dispatch",

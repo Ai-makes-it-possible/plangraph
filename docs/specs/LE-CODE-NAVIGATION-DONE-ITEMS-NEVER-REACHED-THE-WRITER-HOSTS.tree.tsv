@@ -36,3 +36,30 @@ changelog.d/agent-read-tools.md	write	12	Record this deployed behavior	new
 rust/plangraph-cli/src/main.rs	write	220	Register the Rust command or call path	changed
 rust/plangraph-cli/src/opencode_review_permissions.rs	write	220	Implement the behavior specified above	new
 rust/plangraph-cli/tests/opencode_review_permissions.rs	write	260	Production-entry regression and synthetic fixtures	new
+rust/pg-ctx/src/main.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-ctx/src/nav/mod.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-ctx/tests/seat_nav.rs	write	260	Production-entry regression and synthetic fixtures	new
+rust/pg-spawnd/src/review_retry.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/native_writer_sandbox.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/native_writer_sandbox_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/src/native_writer_session.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/native_writer_remote_resume.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/seat_tool_channel.rs	write	220	Use the existing production path for this behavior	new
+rust/worker-core/src/run/supervise.rs	write	220	Use the existing production path for this behavior	changed
+rust/worker-core/src/run/group.rs	write	220	Use the existing production path for this behavior	changed
+rust/worker-core/src/run/group_unix.rs	write	220	Use the existing production path for this behavior	changed
+rust/worker-core/src/run/group_windows.rs	write	220	Use the existing production path for this behavior	changed
+rust/worker-core/src/run/process_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/worker-core/src/run/supervisor_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/worker-core/src/run/supervise_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/worker-core/src/run/slot_bind_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/worker-core/src/run/group_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/worker-core/src/run/group_failure_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/worker-core/src/run/group_windows_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/src/runs_record_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+src/plangraph/spawner/seat_spawn.py	write	220	Cut over the existing dispatch boundary to Rust	changed
+src/plangraph/spawner/runner.py	write	220	Cut over the existing dispatch boundary to Rust	changed
+rust/og-memory/src/commands.rs	write	220	Use the existing production path for this behavior	changed
+rust/og-memory/src/commands_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-ctx/src/nav/cache.rs	write	220	Use the existing production path for this behavior	changed
+rust/worker-core/Cargo.toml	write	220	Use the existing production path for this behavior	changed

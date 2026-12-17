@@ -25,13 +25,24 @@
         "skills/evidence-article/SKILL.md",
         "capabilities.toml",
         ".docs-map",
-        "changelog.d/RESEARCH-GRAPH-SOURCE-CLAIM-LINKS.md"
+        "changelog.d/RESEARCH-GRAPH-SOURCE-CLAIM-LINKS.md",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/evidence_access.rs",
+        "rust/plangraph-cli/src/evidence/access_client.rs",
+        "rust/og-memory/tests/fixtures/memory-v1-approved.pg",
+        "rust/plangraph-cli/Cargo.toml",
+        "rust/Cargo.lock",
+        "docs/keeper-operations.md",
+        "docs/KEEPER.md",
+        "rust/pg-ctx/src/nav/mod.rs",
+        "docs/repo-mirror.md"
       ],
       "exports": [
         "ResearchGraphManifestV1",
         "plangraph evidence graph index",
         "plangraph evidence graph lookup",
-        "plangraph evidence graph compare"
+        "plangraph evidence graph compare",
+        "EvidenceAccessV1"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
@@ -39,7 +50,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p og-memory --test research_graph && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test research_graph",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p og-memory --test research_graph && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test research_graph && cargo test --manifest-path rust/Cargo.toml -p og-memory --lib production_schema_capabilities_match_approved_fixture && cargo test --manifest-path rust/Cargo.toml -p pg-ctx",
       "window_class": "128k",
       "risk_tags": [
         "auth",

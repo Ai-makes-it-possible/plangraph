@@ -7,7 +7,14 @@
         "rust/worker-core/src/workspace_bundle.rs",
         "rust/worker-core/src/review_part_acceptance.rs",
         "rust/plangraph-cli/src/review_join.rs",
-        "rust/plangraph-cli/src/review_seat_completion.rs"
+        "rust/plangraph-cli/src/review_seat_completion.rs",
+        "src/plangraph/spawner/prompt_input.py",
+        "rust/pg-spawnd/src/native_writer_placement_tests.rs",
+        "rust/worker-core/src/finalize_scan.rs",
+        "rust/worker-core/src/review_part_receipt.rs",
+        "rust/worker-core/src/review_part_client.rs",
+        "rust/plangraph-cli/src/base_fresh.rs",
+        "src/plangraph/spawner/overflow.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/review.rs",
@@ -23,11 +30,13 @@
         "docs/SPAWNER.md",
         "docs/REVIEW-METHOD.md",
         "skills/attended-implementer/SKILL.md",
-        "changelog.d/LE-LAUNCHERS-IN-REPO-WRITER-SEAT.md"
+        "changelog.d/LE-LAUNCHERS-IN-REPO-WRITER-SEAT.md",
+        "rust/worker-core/src/finalize.rs"
       ],
       "exports": [
-        "plangraph review --git-bundle FILE",
-        "plangraph review --report --collector-bundle DIR"
+        "plangraph review --git-bundle FILE with FILE.json declaration",
+        "plangraph review --report --collector-bundle DIR",
+        "pg_worker_core::finalize::scan_reachable_history"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",
@@ -37,7 +46,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test plan_order_launch --test review_operator_parity",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test plan_order_launch --test review_operator_parity && cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --lib finalize",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

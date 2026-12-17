@@ -12,7 +12,12 @@
         "rust/pg-spawnd/src/reconcile_slots.rs",
         "rust/worker/tests/card_resume_restore.rs",
         "rust/worker/tests/replay.rs",
-        "docs/operations/batch-step-runner-actions.md"
+        "docs/operations/batch-step-runner-actions.md",
+        "src/plangraph/spawner/notify.py",
+        "docs/specs/RUN-COMPLETION-GENERATION-ACK.md",
+        "docs/specs/LE-NATIVE-PUSH-CARGO-TRIM-HANDOFF.md",
+        "rust/worker/Cargo.toml",
+        "rust/pg-spawnd/src/bin/ci-temporal.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/lib.rs",
@@ -56,11 +61,37 @@
         "capabilities.toml",
         ".docs-map",
         "changelog.d/LE-RESUME-REFUSED-FOR-A-RUN-STOPPED-AFTER-TURN-ONE.md",
-        "changelog.d/TEMPORAL-FAULT-MATRIX.md"
+        "changelog.d/TEMPORAL-FAULT-MATRIX.md",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/native_writer_push_tests.rs",
+        "rust/worker/src/activities.rs",
+        "rust/worker/src/activities_types.rs",
+        "rust/worker/src/activities_merge.rs",
+        "rust/worker/src/card_input.rs",
+        "rust/worker/src/card_admit.rs",
+        "rust/worker/src/workflow.rs",
+        "rust/worker/src/workflow_gate.rs",
+        "rust/worker/src/workflow_state.rs",
+        "rust/worker/src/keeper.rs",
+        "rust/worker/src/recovery_probe.rs",
+        "rust/worker/src/lib.rs",
+        "rust/worker/src/activities_regression_1.rs",
+        "rust/worker/src/activities_regression_2.rs",
+        "rust/worker/src/activities_regression_3.rs",
+        "rust/worker/src/activities_regression_4.rs",
+        "rust/worker/src/activities_regression_5.rs",
+        "rust/worker/src/activities_regression_6.rs",
+        "docs/keeper-operations.md",
+        "rust/worker/src/workflow_question.rs",
+        "rust/worker/src/phase_workflow.rs",
+        "rust/worker/src/workflow_regression_1.rs",
+        "rust/worker/tests/support/mod.rs"
       ],
       "exports": [
         "RecoveryCapabilityMatrixV1",
-        "pg-spawnd recovery-matrix --bundle DIR"
+        "pg-spawnd recovery-matrix --bundle DIR",
+        "RecoveryProbeV1"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
@@ -68,7 +99,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test recovery_matrix && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test native_resume_route && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test batch_steps_cli && cargo test --manifest-path rust/Cargo.toml -p pg-worker --test card_resume_restore && cargo test --manifest-path rust/Cargo.toml -p pg-worker --test replay",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test recovery_matrix && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test native_resume_route && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test batch_steps_cli && cargo run --manifest-path rust/Cargo.toml -p pg-spawnd --bin ci-temporal -- cargo test --manifest-path rust/worker/Cargo.toml -p pg-worker --test card_resume_restore && cargo test --manifest-path rust/worker/Cargo.toml -p pg-worker --test replay && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd native_writer_push && cargo test --manifest-path rust/worker/Cargo.toml -p pg-worker --lib",
       "window_class": "128k",
       "risk_tags": [
         "public-contract",

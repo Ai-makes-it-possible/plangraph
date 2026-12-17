@@ -1,21 +1,28 @@
 path	disposition	budget	entry points	new or changed
 rust/worker-core/src/run/review_quota.rs	write	65	Keep diagnostic parsing and add typed effective-reset readback for sealed stops	changed
 rust/worker-core/src/run/monitor.rs	write	6	Carry forward running-attempt publication before the first quota poll if absent	changed
-rust/worker-core/src/review_split.rs	write	24	Export protected versioned wait view for managed consumers	changed
-rust/pg-spawnd/src/review_part_state.rs	write	75	Persist quota wait, retirement and version in assignment ledger	changed
-rust/pg-spawnd/src/review_part_state/pin.rs	write	68	Fence and claim a quota replacement in existing G2b transaction	changed
-rust/pg-spawnd/src/review_part_state/quota.rs	write	265	Compute eligible resets, track intervals and match U3 waiters	new
+rust/worker-core/src/review_split.rs	write	40	Export exact-scope versioned quota interval view for T2 and G0a	changed
+rust/pg-spawnd/src/review_part_state.rs	write	90	Persist initial or retired-attempt quota waits and parked versions in the assignment ledger	changed
+rust/pg-spawnd/src/review_part_state/pin.rs	write	100	Reserve canonical families against live peers and credits in the existing G2b transaction	changed
+rust/pg-spawnd/src/review_part_state/quota.rs	write	320	Compute eligible resets, own due waiters and persist interval endpoints	new
 rust/pg-spawnd/src/review_part_attempt.rs	write	48	Revalidate status and protected proof at reload	changed
+rust/pg-spawnd/src/review_part_families.rs	write	85	Measure otherwise eligible blocked candidates and reserve families through the shared transaction	changed
 rust/pg-spawnd/src/review_part_executor.rs	write	115	Resume only the quota slot under shared admission	changed
 rust/pg-spawnd/src/review_part_executor_tests.rs	write	140	Reload and clock controls at the protected executor	changed
 rust/pg-spawnd/src/review_retry.rs	write	90	Deliver the typed stop to G2b and preserve legacy retry	changed
 rust/pg-spawnd/src/review_retry/order.rs	write	105	Reuse the alpha route ordering after filtering by scope and quota	new
 rust/pg-spawnd/src/serve.rs	write	40	Recover current wait intents on supervisor startup	changed
-rust/plangraph-cli/src/state_shadow/wake.rs	write	55	Use U3 reset producer to relay the sealed waiter and a fresh observation	changed
+rust/pg-spawnd/src/spawn.rs	write	35	Admit protected zero-leg split allocation before the generic no-leg refusal	changed
+rust/pg-spawnd/src/placement.rs	write	65	Use existing repository preview for protected split allocation and preserve quota-only candidates	changed
+rust/plangraph-cli/src/feeder/quota.rs	write	95	Produce typed source-attributed observations before provider aggregation	changed
+rust/plangraph-cli/src/feeder/quota/tests.rs	write	80	Verify account and plan binding, source identity, window, reset and freshness	changed
+rust/plangraph-cli/src/state_shadow/mod.rs	write	28	Feed regular quota refresh of exact observations to the due-waiter dispatcher	changed
+rust/plangraph-cli/src/state_shadow/quota_file.rs	write	60	Return protected observations alongside existing provider projection	changed
+rust/plangraph-cli/src/state_shadow/wake.rs	write	90	Use U3 producer to resume the same due waiter from timer and refresh	changed
 rust/pg-spawnd/tests/review_quota.rs	write	10	Register protected managed tests and retain existing quota controls	changed
 rust/pg-spawnd/tests/review_quota/provider_order.rs	write	104	Preserve alpha same-model and free-variant coverage	new
-rust/pg-spawnd/tests/review_quota/managed.rs	write	280	Real supervisor quota stop, reassignment, retained vote and reload	new
-rust/plangraph-cli/tests/completion_generation_ack.rs	write	165	Exercise existing U3 broker with the G5 protected slot, ACK loss and duplicates	changed
+rust/pg-spawnd/tests/review_quota/managed.rs	write	410	Real supervisor initial wait, quota stop, peer reservation race, retained vote and reload	new
+rust/plangraph-cli/tests/completion_generation_ack.rs	write	240	Trigger protected wake from fresh refresh after stale timer, lost ACK and duplicate delivery	changed
 .docs-map	write	12	Map changed quota modules and their fixtures to the authoritative references	changed
 capabilities.toml	write	6	Retain and extend the native review quota fallback capability	changed
 docs/routing.md	write	45	Quota precedence, provider scope and admitted ordering	changed

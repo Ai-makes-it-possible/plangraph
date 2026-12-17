@@ -9,7 +9,10 @@
         "rust/pg-spawnd/src/review_acceptance.rs",
         "rust/worker-core/src/review_part_acceptance.rs",
         "docs/specs/LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW.md",
-        "docs/REVIEW-METHOD.md"
+        "docs/REVIEW-METHOD.md",
+        "rust/pg-spawnd/src/review_part_executor.rs",
+        "rust/worker-core/src/review_part_plan.rs",
+        "docs/specs/LE-ATTENDED-SEAT-EXACT-VERDICT.md"
       ],
       "write_set": [
         "rust/pg-spawnd/src/health_cli.rs",
@@ -18,7 +21,10 @@
         "docs/REVIEW-METHOD.md",
         "docs/evidence/EXPERIMENT-SECOND-REVIEW-FAMILY-MARGINAL-YIELD.md",
         ".docs-map",
-        "changelog.d/EXPERIMENT-SECOND-REVIEW-FAMILY-MARGINAL-YIELD.md"
+        "changelog.d/EXPERIMENT-SECOND-REVIEW-FAMILY-MARGINAL-YIELD.md",
+        "rust/worker-core/src/run/finalize.rs",
+        "rust/worker-core/src/run/capture_tests.rs",
+        "docs/SPAWNER.md"
       ],
       "exports": [
         "pg-spawnd health report --review-family-bundle DIR",
@@ -30,7 +36,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_family_yield",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_family_yield && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib review_terminal_usage_binds_actual_provider_calls",
       "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_family_yield family_yield_requires_served_families_exact_parts_and_followup",
       "window_class": "128k",
       "risk_tags": [],

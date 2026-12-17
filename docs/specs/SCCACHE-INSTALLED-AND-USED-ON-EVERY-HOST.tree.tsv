@@ -1,8 +1,8 @@
 path	disposition	budget	entry points	new or changed
 rust/plangraph-cli/src/setup.rs	write	45	setup sccache trial entry	changed
-rust/plangraph-cli/src/setup_sccache_trial.rs	write	245	paired trial evidence replay	new
+rust/plangraph-cli/src/setup_sccache_trial.rs	write	315	attended environment capture and independent pair replay	new
 rust/plangraph-cli/src/main.rs	write	25	plangraph setup dispatch	changed
-rust/plangraph-cli/tests/sccache.rs	write	145	setup and cache correctness fixture	changed
+rust/plangraph-cli/tests/sccache.rs	write	190	post-resolution wrapper and isolated daemon regressions	changed
 docs/host-tools.md	write	45	sccache experiment	changed
 docs/TESTING.md	write	36	worktree and incremental controls	changed
 docs/evidence/SCCACHE-INSTALLED-AND-USED-ON-EVERY-HOST.md	write	80	per-host trial results	new

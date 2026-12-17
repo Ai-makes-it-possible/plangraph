@@ -15,7 +15,12 @@
         "rust/plangraph-cli/src/batch_spec_facts.rs",
         "rust/worker/src/keeper_claim.rs",
         "rust/pg-spawnd/src/native_batch_services.rs",
-        "rust/pg-keeper-backup/src/pg.rs"
+        "rust/pg-keeper-backup/src/pg.rs",
+        "src/plangraph/keeper/store_answer.py",
+        "src/plangraph/keeper/store_close.py",
+        "tests/test_keeper_mcp_snapshot.py",
+        "rust/worker/Cargo.toml",
+        "rust/pg-spawnd/src/bin/ci-temporal.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/main.rs",
@@ -46,13 +51,43 @@
         "changelog.d/CLAIM-IS-CONDITIONAL-ON-THE-APPROVED-SPEC-REVISION.md",
         "rust/plangraph-cli/src/keeper_policy.rs",
         "deploy/systemd/README.md",
-        "deploy/systemd/plangraph-keeper.service"
+        "deploy/systemd/plangraph-keeper.service",
+        "rust/plangraph-cli/src/feeder/runtime.rs",
+        "rust/plangraph-cli/src/feeder/specs.rs",
+        "rust/plangraph-cli/src/feeder/form.rs",
+        "rust/plangraph-cli/src/feeder/batch_admission.rs",
+        "rust/plangraph-cli/tests/feeder_batches.rs",
+        "rust/plangraph-cli/src/batch_spec_facts.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/native_batch_steps.rs",
+        "rust/pg-spawnd/src/native_batch_steps_actions.rs",
+        "rust/pg-spawnd/tests/batch_steps_cli.rs",
+        "rust/plangraph-cli/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/pg-mcp/src/lib.rs",
+        "rust/pg-mcp/tests/snapshot.rs",
+        "rust/plangraph-cli/src/keeper_plan_mcp.rs",
+        "rust/worker/src/activities_lifecycle.rs",
+        "rust/worker/src/card_input.rs",
+        "rust/worker/src/card_admit.rs",
+        "rust/worker/tests/keeper_plan_claim.rs",
+        "docs/keeper/mcp-rust.md",
+        "rust/worker-core/src/approved_spec_packet.rs",
+        "rust/worker-core/src/lib.rs",
+        "docs/native-codex-writer.md",
+        "docs/SPAWNER.md",
+        "rust/worker/tests/card_resume_restore.rs",
+        "rust/worker/tests/support/mod.rs",
+        "rust/worker/src/workflow_regression_1.rs"
       ],
       "exports": [
         "PlanRevisionV1",
         "ApprovedSpecPinV1",
         "KeeperPlanClaim",
-        "plangraph keeper plan"
+        "plangraph keeper plan",
+        "plan_revision_accepted",
+        "ApprovedSpecPacketV1",
+        "plangraph keeper plan mcp"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
@@ -60,7 +95,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_plan && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_specs && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_events && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_storage_schema",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_plan && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_specs && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_events && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_storage_schema && cargo test --manifest-path rust/Cargo.toml -p pg-mcp --test snapshot && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test batch_steps_cli && cargo run --manifest-path rust/Cargo.toml -p pg-spawnd --bin ci-temporal -- cargo test --manifest-path rust/worker/Cargo.toml -p pg-worker --test keeper_plan_claim && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_batches",
       "window_class": "128k",
       "risk_tags": [
         "auth",

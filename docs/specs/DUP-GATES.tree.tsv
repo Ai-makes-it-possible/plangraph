@@ -2,22 +2,36 @@ path	disposition	budget	entry points	new or changed
 capabilities.toml	write	2300	Canonical registry, migrated entries and debt	new
 rust/pg-policy/Cargo.toml	write	8	Parser dependencies	changed
 rust/Cargo.lock	write	12	Dependency resolution	changed
-rust/pg-policy/src/main.rs	write	35	Committed range and shared checker dispatch	changed
+rust/pg-policy/src/main.rs	write	95	E01 protected range dispatch for capability and S5 rule modes	changed
 rust/pg-policy/src/capabilities.rs	write	340	Registry and source delta checking	new
 rust/pg-policy/src/capabilities_map.rs	write	300	Schema, base authority and report	new
 rust/pg-policy/src/capabilities_syntax.rs	write	430	Syntax selectors, normalized comparison and adapter validation	new
 rust/pg-policy/src/capabilities_tree.rs	write	180	Committed blob and registry evidence access	new
 rust/pg-policy/src/capabilities_discover.rs	write	350	Committed entry point enumeration	new
 rust/pg-policy/tests/capabilities_gate.rs	write	420	Real Git ranges, migration and debt	new
-rust/plangraph-cli/src/main.rs	write	8	Installed push commit policy dispatch	changed
+rust/plangraph-cli/src/main.rs	write	115	E01 installed push policy and E02 direct dispatch declarations	changed
 rust/plangraph-cli/src/lib.rs	write	2	Register push policy module	changed
-rust/plangraph-cli/src/push_commit_policy.rs	write	110	Run trusted policy and existing trailer checker	new
-rust/plangraph-cli/tests/capability_push.rs	write	170	Installed hook fixtures	new
+rust/plangraph-cli/src/push_commit_policy.rs	write	180	E01 verify installed artifacts and run capability skill and trailer checks	new
+rust/plangraph-cli/tests/capability_push.rs	write	680	X04 X07 run actual hook with approved fixture artifacts and port affected Python cases	new
 tools/hooks/pre-push	write	5	Single Rust invocation from commit_gate	changed
-.github/workflows/tests.yml	write	35	Protected-base policy invocation	changed
-rust/plangraph-cli/tests/ci_workflow_rules.rs	write	38	Required CI gate and revision binding	changed
-.docs-map	write	8	Map registry and checker docs	changed
+.github/workflows/tests.yml	write	100	E01 protected bootstrap and base-owned range dispatch and S5 protected evidence	changed
+rust/plangraph-cli/tests/ci_workflow_rules.rs	write	95	X05 and S5 X03 required CI wiring and revision binding	changed
+.docs-map	write	15	Required docs for registry and S5 shared checks	changed
 docs/ci-gate.md	write	35	CI job and trusted activation contract	changed
 docs/capabilities.md	write	115	Schema, selectors and ownership migration	new
 CONTRIBUTING.md	write	15	Registration workflow	changed
 changelog.d/DUP-GATES.md	write	4	Delivery note	new
+rust/plangraph-cli/src/site/mod.rs	write	60	E02 delegate command ownership from real dispatch declarations	changed
+rust/pg-policy/src/policy_activation.rs	write	180	E01 protected installation mode and exact artifact pin verifier	new
+rust/pg-hook/tests/pushed_tree.rs	write	95	X07 pushed tree and missing preflight behavior with both binaries	changed
+rust/worker-core/tests/public_scrub.rs	write	25	X07 actual hook scrub and trusted bin parity	changed
+tests/test_pre_push_missing_preflight.py	write	180	X07 deletion of affected subprocess fixtures after Rust parity	changed
+tests/test_hooks_prepush_paths.py	write	180	X07 deletion of affected subprocess fixtures after Rust parity	changed
+tests/test_hooks_prepush.py	write	180	X07 deletion of affected subprocess fixtures after Rust parity	changed
+tests/test_hooks_prepush_refs.py	write	180	X07 deletion of affected subprocess fixtures after Rust parity	changed
+tests/test_check_file_size.py	write	180	X07 deletion of affected subprocess fixtures after Rust parity	changed
+tests/test_check_push_gate.py	write	180	X07 deletion of affected subprocess fixtures after Rust parity	changed
+tests/test_merge_batch_build.py	write	180	X07 deletion of affected subprocess fixtures after Rust parity	changed
+deploy/manifest.toml	write	24	E01 installed artifact configuration for existing releases	changed
+docs/rust-hooks.md	write	45	E01 protected push and fixture environment	changed
+docs/site-config.md	write	15	E02 delegated command registration	changed

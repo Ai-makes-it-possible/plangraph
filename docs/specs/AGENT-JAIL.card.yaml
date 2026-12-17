@@ -11,7 +11,12 @@
         "rust/pg-spawnd/src/adapter_scope.rs",
         "rust/pg-spawnd/src/role_header.rs",
         "src/plangraph/config/role_headers.json",
-        "rust/worker-core/src/hosts.rs"
+        "rust/worker-core/src/hosts.rs",
+        "rust/pg-spawnd/src/adapter.rs",
+        "src/plangraph/spawner/cli.py",
+        "docs/specs/PIPELINE-REVIEW-CHOKE-POINTS.md",
+        "rust/pg-spawnd/src/native_writer_preflight.rs",
+        "rust/pg-spawnd/tests/native_writer_preflight.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/lib.rs",
@@ -21,19 +26,20 @@
         "rust/pg-spawnd/src/runs.rs",
         "rust/pg-spawnd/src/native_writer_host.rs",
         "rust/pg-spawnd/src/native_writer_sandbox.rs",
-        "rust/pg-spawnd/src/native_writer_preflight.rs",
-        "rust/pg-spawnd/src/native_writer_preflight_tests.rs",
         "rust/pg-spawnd/src/native_writer_session.rs",
-        "rust/pg-spawnd/src/native_writer_timing.rs",
         "rust/pg-spawnd/src/cli.rs",
-        "rust/pg-spawnd/tests/native_writer_preflight.rs",
         "rust/pg-spawnd/tests/role_sandbox.rs",
         "rust/pg-spawnd/src/card_sandbox_tests.rs",
         "docs/SPAWNER.md",
         "docs/native-codex-writer.md",
         ".docs-map",
-        "changelog.d/native-writer-write-preflight.md",
-        "changelog.d/AGENT-JAIL.md"
+        "changelog.d/AGENT-JAIL.md",
+        "rust/pg-spawnd/src/hand_run.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/tests/hand_run.rs",
+        "rust/pg-spawnd/tests/session_lifecycle.rs",
+        "docs/spawner-sessions.md",
+        "docs/SESSION-LIFECYCLE.md"
       ],
       "exports": [],
       "forbid_paths": [
@@ -42,7 +48,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test role_sandbox && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test native_writer_preflight && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd card_sandbox",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test role_sandbox && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test native_writer_preflight && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd card_sandbox && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test hand_run && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test session_lifecycle && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test experiment_admission && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test experiment_step_zero",
       "window_class": "128k",
       "risk_tags": [
         "auth",

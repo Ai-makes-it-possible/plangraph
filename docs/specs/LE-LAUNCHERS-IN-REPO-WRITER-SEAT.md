@@ -1,9 +1,9 @@
 # LE-LAUNCHERS-IN-REPO-WRITER-SEAT
 
 plan_source: PLAN-pipeline-2026-12-17.v1.1.md §3.6 C5, §7, §12 D-z and D-7251 and MAP2-plan-to-keeper.md
-base commit: green main containing G4, or its pushed head per D-7251. Repository inspection pinned to 9b942c361cfe597f91bce5c4d73be8ab06c5d430
-card SHA-256: fbbd9860cd870e604ad4d6ab81929349b74891e1b40f8c98e720335eb11ee492
-tree SHA-256: bc0c9d17be46ee118bb07b3b33a84e51c55ecbf30ce21d3c7dad573c48742baf
+base commit: green main containing the bootstrap, G3 typed findings and G4 joined delivery proof, or their dependency-closed pushed head per D-7251. Repository inspection pinned to 9b942c361cfe597f91bce5c4d73be8ab06c5d430
+card SHA-256: a54827af64fa897ca5bb25b8f6dad8ac83037880135ded6ceefbc3c11affa132
+tree SHA-256: 86b460a9cc3e96be0e891b6e0782a6f552bb4daff49f496a9105926418b548ff
 evidence_after_deploy: redacted hand-to-CLI parity and cutover summary
 
 ## Objective
@@ -13,27 +13,30 @@ Run the recorded attended launch, Git bundle and collector cases through plangra
 ## Decision sources
 
 - Accepted plan §3.6 C5, §7 and §12 D-z. MAP2 §1 names G4 REVIEW-PARTS-JOINED-VERDICT-COUNTS-FOR-LANDING as predecessor for collector parity. R3 §1 identifies CLI freshness, exact head and seat routing. Attended priorities rank 15 names the private launch, bundle and collector inventory. Plan reviews r1–r3 require parity before deletion.
-- Start on green main after G4 lands, or stacked on its pushed accepted head under D-7251. G4 owns the authoritative split manifest, joined result and validation bound to head, patch and brief. Its digest and result may be consumed only through its landed or stacked validator. Rebase and review this delta when the predecessor changes. `0effe4905` on attended alpha is the plan-order CLI implementation to cherry-pick or reuse when already in the predecessor. `781370df4` on pushed alpha provides the attended skill cutover, applied only after parity. Carry only the matching launcher, entry dispatch, tests and docs from those commits.
+- Use the stated base. G3 (LE-REVIEW-VERDICT-EXTRACT-DROPS-CODEX-RUNS) supplies the typed terminal findings and G4 supplies the authoritative split manifest, delivery proof and joined-result validator. Collect full protected source results through those contracts. Main's compact receipt tail drops findings (`rust/worker-core/src/review_part_receipt.rs:21–25`). Rebase and review this delta when a predecessor changes. Reuse scoped plan-order entry and non-review behavior from `0effe4905`. Its review seat path at `rust/plangraph-cli/src/plan_order_launch.rs:79–94` needs the canonical delegation below. Apply the attended cutover in `781370df4` only after parity.
 
 ## State and ownership
 
-The attended operator supplies the review checkout, literal full head and declared base. The existing bundle exporter supplies a Git bundle with a single allowed revision ref. Use an admitted repository entry from the existing repository registry to verify and import objects. Import writes no branch, never runs on dry run, and preserves existing transfer/content checks. Use the existing per-repo lock and disposable checkout only. Mismatched revisions, oversized bundles and missing prerequisites leave no seat or approval. Keep the bundle immutable for retry and let the existing spawner own the seat identity and retry state.
+The attended hand exporter supplies a Git bundle using the existing export layout at `src/plangraph/spawner/overflow.py:680` and a version 1 JSON sidecar at `FILE.json` with literal base and head commit IDs, bundle and exact UTF-8 prompt SHA-256, and optional observed default-branch tip `origin`. The admitted repository comes from the existing registry. The exact allowed ref table is `refs/review/head` at head, optionally also `refs/review/base` at base, matching `src/plangraph/spawner/prompt_input.py:172–204`. The Rust CLI validates the bounded regular file, sidecar and prompt, then constructs the existing launch card's `review_bundle` declaration with the scratch staged path, `sha256`, `prompt_sha256` and optional `origin`. Use the exact prompt bytes for transport and binding.
+
+Stage into a disposable object store seeded from the admitted checkout, using the existing review transfer's bundle verification and no-ref fetch model (`prompt_input.py:207–235`). Verify exact commits and any prerequisite objects. Take the existing repository lock for shared object-store access, keep scratch data until dispatch acknowledges receipt, and remove it on every exit. A dry run may inspect the staged input in disposable scratch to measure scope. It creates neither shared refs nor seats. An inaccessible controller source checkout is supported from the admitted worker repository and its validated cached default-branch tip. A missing prerequisite, changed digest, or stale or unproven default-branch tip refuses before dispatch.
 
 For collector replay the attended operator supplies an explicit directory with a versioned manifest JSON (base, head, manifest digest, expected part IDs, writer families and expected status), G4 joined result JSON, and retained per-run records. The manifest lists each relative regular file and its SHA-256. Refuse escaping paths, symlinks, digest changes, duplicate run IDs, wrong head and incomplete manifests. The collector reads this bundle without writing authoritative state. Live collection reads the same records from the existing state directory. Findings remain private. Compare normalized verdict, missing seats, unique scoped findings with severity and location, base/head and manifest digest. Attach aggregate counts only.
 
 ## Call paths
 
-Use plan-order CLI launch and `review.rs::execute_with_reservation` for direct, large and remote cases. Add `--git-bundle FILE` as materialization before existing freshness and route admission. Reject `--git-bundle` with `--no-fetch` because the reused importer fetches origin first. Dry run reports the bundle requirement without importing. Add the collector-bundle input to `review --report`, delegating to the G4 join then the existing report renderer. A missing patch is the typed G4 input refusal. A still-running required seat remains pending, no PASS or approval. Inventory E01, E02, E09, E14–E16 cover launch/retry, and B05, C05–C07 and D01 cover join/history/landing. This item carries existing E01 launch and read-only report inputs through those paths. No policy change or parallel approval path.
+Direct `plangraph review` and `plan-order launch seat` build the same review arguments (admitted repo, explicit base/head, item scope, focus, state and wait/dry-run options) and call `review.rs::execute_with_reservation`. Refuse plan-order card overrides that cannot be represented by that command. Keep plan-order writer launch on its existing path. Materialize `--git-bundle FILE` before the existing freshness check, reachable-object scan and split measurement. `--no-fetch` uses the same canonical check against the admitted cached origin tip. Both direct and split starts still reach the existing registered review transfer path. Add `--collector-bundle` to `review --report`, delegating to the G4 join and existing renderer. Missing patch is the G4 typed input refusal. A still-running required seat stays pending. The affected launch inventory is E01, E02, E09, E14–E16. B05 and C05–C07 keep their current roles and D01 remains the existing landing consumer.
 
 ## Reuse
 
-Use `rust/worker-core/src/workspace_bundle.rs::import_bundle`, `review_git.rs::resolve_and_check_fresh`, `review_join.rs::write_approval`, `review_part_report.rs::summarize`, and the current exact-head validation. `review-pack` produces navigation evidence and cannot substitute for Git bundle verification. No independent parser for review verdict prose.
+Use the registered review transfer producer and receiver contract in `prompt_input.py::review_bundle_input/review_transfer_steps`, the canonical Git freshness and split checks, the existing G4 validator and `review_part_report.rs::summarize`. Extend the already-public `pg_worker_core::finalize` module with a ref-neutral `scan_reachable_history(repo, head)` entry point. Factor the existing `rev-list --objects --no-object-names` plus `finalize_scan.rs::reachable` sequence out of `finalize.rs:171–174`, and call it from both finalization and review intake. Scan all reachable messages and blobs before remote transfer, reservation or dispatch, and fail closed on scan error. `workspace_bundle.rs::import_bundle` admits writer workspace refs and leaves scanning to its caller. Finalize's bundle verifier expects writer refs. Keep both existing contracts.
 
 ## Tests
 
-- `review_operator_parity_launch_and_bundle` runs the real review CLI with synthetic unpushed pinned head, bundle and a controlled spawner. Assert admissible route and exact base/head match the hand fixture. A wrong head, foreign ref or bundle without required objects yields zero dispatch.
+- `review_operator_parity_launch_and_bundle` drives the canonical CLI and registered transfer with the head-only and head-plus-base layouts, then repeats the offline-source fixture pattern from `native_writer_placement_tests.rs:231–244`. Assert exact base/head, patch and prompt transfer. Tamper with the bundle digest, prompt digest and received bytes separately. Try wrong refs, a wrong cached origin tip and missing prerequisites. Require zero seat starts for each refusal.
+- `review_operator_parity_refuses_unsafe_reachable_history` drives the compiled CLI with synthetic dirty historical content outside the clean reviewed delta, then a clean control. Assert typed refusal before reservation, transfer and dispatch, and prove the finalizer still uses the shared scanner.
 - `review_operator_parity_collector_waits_for_required_seat` drives `review --report --collector-bundle` with passing, negative, pending, missing patch, wrong-head and repeated records. Assert the G4 outcome, exact finding aggregation and no approval publication by the report. The base command has no supported bundle input and no G4-backed parity.
-- `review_operator_parity_uses_plan_order_entry` drives the cherry-picked plan-order launcher and canonical review command through a restart/retry fixture with exact head and same part identities. Preserve existing plan-order launch and seat scope regression assertions.
+- `review_operator_parity_uses_plan_order_entry` drives both compiled commands with a stale request and an oversized request. Require identical pre-admission stale refusal, then identical split dispatch and restart with the same part identities. Preserve existing plan-order writer launch and supported seat scope assertions.
 
 ## Non-goals
 
@@ -47,4 +50,4 @@ Run the card tests. Before cutover, replay the attended owner's saved launch, bu
 
 The card and tree name the complete implementation write set, including mapped documentation and tests. The card's check command is the local mechanical acceptance.
 
-Ship with: none (collector depends on G4 and hand tooling retirement has a separate acceptance)
+Ship with: none (CLI cutover uses the G3/G4 base, while item delivery also needs the G0b Keeper sink)

@@ -13,7 +13,8 @@
         "catalog/ai-registry.json",
         "src/plangraph/web/page_side.js",
         "src/plangraph/planner/routing.py",
-        "src/plangraph/routing_support/resolver.py"
+        "src/plangraph/routing_support/resolver.py",
+        "rust/pg-spawnd/src/native_writer_host.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/settings_web.rs",
@@ -26,12 +27,16 @@
         "docs/routing.md",
         "docs/KEEPER.md",
         ".docs-map",
-        "changelog.d/SETTINGS-EFFECTIVE-PROJECT-LOOP-LIMITS-READBACK.md"
+        "changelog.d/SETTINGS-EFFECTIVE-PROJECT-LOOP-LIMITS-READBACK.md",
+        "rust/pg-spawnd/src/batch_steps_cli.rs",
+        "rust/pg-spawnd/src/step_runner.rs",
+        "rust/pg-spawnd/tests/batch_steps_cli.rs"
       ],
       "exports": [
         "EffectiveSettingsV1",
         "GET /settings/project",
-        "POST /settings/project"
+        "POST /settings/project",
+        "step_runner::Limits::for_maximum_reviews"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
@@ -39,7 +44,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test settings_web",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test settings_web && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test batch_steps_cli",
       "window_class": "128k",
       "risk_tags": [
         "auth",

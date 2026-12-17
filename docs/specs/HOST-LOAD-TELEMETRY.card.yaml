@@ -10,7 +10,11 @@
         "rust/pg-spawnd/src/fleet_snapshot.rs",
         "rust/worker-core/src/host_metrics.rs",
         "deploy/systemd/plangraph-oversight-check.timer",
-        "rust/worker-core/src/host_command.rs"
+        "rust/worker-core/src/host_command.rs",
+        "rust/worker-core/src/hosts.rs",
+        "rust/plangraph-cli/src/deploy_manifest/report.rs",
+        "deploy/systemd/plangraph-oversight-check.service",
+        "src/plangraph/spawner/stall_watchdog.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/oversight/checks/mod.rs",
@@ -25,10 +29,24 @@
         "docs/host-tools.md",
         "docs/throughput-telemetry.md",
         "changelog.d/host-load-telemetry.md",
-        "rust/plangraph-cli/src/oversight/runner.rs"
+        "rust/plangraph-cli/src/oversight/runner.rs",
+        "rust/plangraph-cli/src/oversight/mod.rs",
+        "rust/plangraph-cli/src/oversight/host_load.rs",
+        "rust/plangraph-cli/tests/oversight.rs",
+        "deploy/manifest.toml",
+        "deploy/systemd/pg-host-load.service",
+        "deploy/systemd/pg-host-load.timer",
+        "deploy/windows/pg-host-load.xml",
+        "deploy/systemd/README.md",
+        "deploy/README.md",
+        "rust/plangraph-cli/src/oversight/host_load_tests.rs"
       ],
       "exports": [
-        "oversight check host.load",
+        "plangraph oversight run --due host.load",
+        "plangraph oversight run --check host.load",
+        "plangraph oversight host-load install",
+        "plangraph oversight host-load show --json",
+        "plangraph oversight host-load replay --bundle DIR",
         "host load observations v1"
       ],
       "forbid_paths": [
@@ -39,13 +57,13 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --test host_load && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph host_load",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --test host_load && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib oversight:: && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight --test deploy_manifest",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [
         "public-contract"
       ],
-      "estimate_tokens": 39000
+      "estimate_tokens": 46000
     }
   }
 }

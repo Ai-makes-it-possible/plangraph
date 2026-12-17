@@ -38,11 +38,24 @@
         "rust/og-memory/tests/writer_graph.rs",
         "skills/structured-memory/SKILL.md",
         "changelog.d/og-memory-native-canary.md",
-        "changelog.d/og-memory-public-writer-graph.md"
+        "changelog.d/og-memory-public-writer-graph.md",
+        "rust/og-memory/src/legs.rs",
+        "rust/og-memory/src/commands.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/native_writer_session.rs",
+        "rust/pg-spawnd/src/attempt_outcome.rs",
+        "rust/pg-spawnd/src/memory_trial.rs",
+        "rust/pg-spawnd/src/lib.rs",
+        "rust/pg-spawnd/tests/memory_trial_runtime.rs",
+        "rust/pg-spawnd/src/prompt.rs",
+        "rust/pg-spawnd/src/launch.rs"
       ],
       "exports": [
         "MemoryRecallTelemetryV1",
-        "plangraph evidence memory-trial --bundle DIR"
+        "plangraph evidence memory-trial --bundle DIR",
+        "MemoryTrialManifestV1",
+        "MemoryTrialAttemptV1",
+        "MemoryTrialVerdictV1"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
@@ -50,7 +63,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd memory_legs && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd native_writer && cargo test --manifest-path rust/Cargo.toml -p og-memory --lib && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test memory_trial",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd memory_legs && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd native_writer && cargo test --manifest-path rust/Cargo.toml -p og-memory --lib && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test memory_trial && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test memory_trial_runtime",
       "window_class": "128k",
       "risk_tags": [
         "public-contract"

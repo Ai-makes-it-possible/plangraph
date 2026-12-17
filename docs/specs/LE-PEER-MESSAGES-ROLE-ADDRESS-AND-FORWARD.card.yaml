@@ -9,15 +9,18 @@
         "src/plangraph/keeper/store_messages.py",
         "src/plangraph/keeper/store_ops.py",
         "src/plangraph/keeper/api_routes.py",
-        "rust/og-memory/src/legs.rs",
         "rust/plangraph-cli/src/keeper_events.rs",
-        "rust/pg-spawnd/src/memory_legs.rs",
         "rust/pg-spawnd/src/adapter_scope.rs",
         "src/plangraph/keeper/store_verbs.py",
         "src/plangraph/keeper/api.py",
         "rust/pg-spawnd/src/session/restart/lifecycle.rs",
         "src/plangraph/keeper/store_create.py",
-        "tools/fleet-msg"
+        "tools/fleet-msg",
+        "src/plangraph/fleet_bus/discovery.py",
+        "src/plangraph/keeper/store_input.py",
+        "rust/og-memory/src/io.rs",
+        "rust/pg-spawnd/src/native_writer_sandbox.rs",
+        "src/plangraph/spawner/runner.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/main.rs",
@@ -40,13 +43,30 @@
         "changelog.d/agent-write-front-doors.md",
         "rust/pg-spawnd/src/session/restart/successor.rs",
         "rust/pg-spawnd/src/session/restart/lifecycle_tests.rs",
-        "docs/spawner-sessions.md"
+        "docs/spawner-sessions.md",
+        "rust/pg-spawnd/src/lib.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/session/restart.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/src/seat_tool_channel.rs",
+        "rust/pg-spawnd/src/native_writer_session.rs",
+        "rust/pg-spawnd/src/memory_legs.rs",
+        "rust/pg-spawnd/src/memory_legs_tests.rs",
+        "rust/worker-core/src/run/supervise.rs",
+        "rust/worker-core/src/run/group.rs",
+        "rust/worker-core/src/run/group_unix.rs",
+        "rust/worker-core/src/run/group_windows.rs",
+        "rust/og-memory/src/legs.rs",
+        "rust/og-memory/src/commands.rs",
+        "rust/og-memory/src/commands_tests.rs"
       ],
       "exports": [
-        "plangraph agent-write message",
+        "plangraph agent-write message send|read|ack",
         "plangraph agent-write keeper",
         "plangraph agent-write memory",
-        "agent write request v1"
+        "agent write request v1",
+        "session successor and recipient registration v1",
+        "verified scoped memory receipt v1"
       ],
       "forbid_paths": [
         ".github/workflows",
@@ -56,7 +76,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph agent_write && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test agent_write_relay && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd ready_starts_the_successor",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph agent_write && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib fleet_msg:: && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test agent_write_relay && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --lib session::restart && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd memory_legs && cargo test --manifest-path rust/Cargo.toml -p og-memory --lib",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [
@@ -64,7 +84,7 @@
         "secrets",
         "public-contract"
       ],
-      "estimate_tokens": 52000
+      "estimate_tokens": 62500
     }
   }
 }

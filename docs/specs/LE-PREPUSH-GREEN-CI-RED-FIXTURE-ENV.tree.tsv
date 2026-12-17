@@ -8,3 +8,4 @@ docs/host-tools.md	write	45	host-sync and Keeper placement fixtures	changed
 docs/TESTING.md	write	45	host-sync and Keeper placement fixtures	changed
 .docs-map	write	10	host-sync and Keeper placement fixtures	changed
 changelog.d/LE-PREPUSH-GREEN-CI-RED-FIXTURE-ENV.md	write	12	host-sync and Keeper placement fixtures	new
+rust/pg-spawnd/tests/named_host_overflow.rs	write	200	placed-host admission and installed harness discovery	changed

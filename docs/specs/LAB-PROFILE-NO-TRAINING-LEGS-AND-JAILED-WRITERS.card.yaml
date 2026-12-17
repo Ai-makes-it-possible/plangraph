@@ -11,7 +11,9 @@
         "rust/worker-core/src/writer_salvage.rs",
         "rust/worker-core/src/writer_families.rs",
         "rust/worker-core/src/run/record_io.rs",
-        "rust/worker/src/phase_workflow.rs"
+        "rust/worker/src/phase_workflow.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/src/seat_fallback.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/lib.rs",
@@ -31,13 +33,23 @@
         "capabilities.toml",
         ".docs-map",
         "changelog.d/LAB-PROFILE-NO-TRAINING-LEGS-AND-JAILED-WRITERS.md",
-        "docs/site-config.md"
+        "docs/site-config.md",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/src/review_part_launch.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/native_writer_session.rs",
+        "rust/pg-spawnd/src/experiment_broker.rs"
       ],
       "exports": [
         "ExperimentBindingV1",
         "ExperimentEvidenceManifestV1",
         "ExperimentLiabilityV1",
-        "pg-spawnd lab step-zero --bundle DIR"
+        "pg-spawnd lab step-zero --bundle DIR",
+        "ExperimentReservationV1",
+        "ExperimentSettlementV1",
+        "StepZeroArtifactV1"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
@@ -45,7 +57,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test experiment_admission && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test experiment_step_zero",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test experiment_admission && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test experiment_step_zero && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test role_sandbox",
       "window_class": "128k",
       "risk_tags": [
         "auth",

@@ -5,7 +5,10 @@
       "outcome": "Measure whether suppressing duplicate availability refusals per eligible review part reduces retries without delaying eligible work.",
       "read_set": [
         "src/plangraph/routing_support/leg_state.py",
-        "rust/pg-spawnd/src/seat_admission.rs"
+        "rust/pg-spawnd/src/seat_admission.rs",
+        "src/plangraph/spawner/launch_spec.py",
+        "src/plangraph/spawner/leg_probe.py",
+        "rust/pg-spawnd/src/errors.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/review_part_executor.rs",
@@ -23,10 +26,15 @@
         "docs/spawner-leg-state.md",
         "docs/spawner-seats.md",
         ".docs-map",
-        "changelog.d/ROUTE-HOST-DEAD-LEG-SKIP-BEFORE-SPAWN.md"
+        "changelog.d/ROUTE-HOST-DEAD-LEG-SKIP-BEFORE-SPAWN.md",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/launch_tests.rs",
+        "rust/pg-spawnd/src/review_part_cli.rs",
+        "rust/pg-spawnd/src/review_part_executor_unit_tests.rs"
       ],
       "exports": [
-        "Versioned per-part availability observation in the split run record"
+        "Version 1 split route availability observations and manifest preview availability"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",
@@ -36,7 +44,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy availability_refusal",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy availability_refusal && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd availability_refusal",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [
