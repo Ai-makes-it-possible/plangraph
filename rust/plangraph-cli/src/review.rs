@@ -448,13 +448,16 @@ fn spawn_one_seat(
         })
         .collect::<Result<_, String>>()?;
     if requires_distinct_families(args.seats, alternate)
-        && outcomes
-            .iter()
-            .filter(|seat| !seat.family.is_empty() && seat.family != "unknown")
-            .map(|seat| seat.family.as_str())
-            .collect::<std::collections::BTreeSet<_>>()
-            .len()
-            < 2
+        && (outcomes.len() != 2
+            || crate::routing_policy::selected_seats(
+                &outcomes
+                    .iter()
+                    .map(|seat| seat.family.clone())
+                    .collect::<Vec<_>>(),
+                families,
+                Some(repo_root),
+            )?
+            .is_empty())
     {
         return Err(format!("SEAT {slot}/{total} verdict=MISSING second family"));
     }
@@ -464,6 +467,25 @@ fn spawn_one_seat(
 /// Determine whether this spawn has to return a pair of different model families.
 fn requires_distinct_families(seats: bool, alternate: Option<&str>) -> bool {
     seats && alternate.is_none()
+}
+
+/// The supervisor owns paired recovery. Only an ordinary single seat can use CLI fallback.
+fn recover_initial_dispatch(
+    args: &ReviewArgs,
+    seats: &mut [SeatOutcome],
+    legs: &[Value],
+    first_leg: Option<&str>,
+    spawn: impl FnMut(&Value, &str) -> Result<SeatOutcome, String>,
+) -> Result<(), String> {
+    if args.seats || args.dry_run {
+        return Ok(());
+    }
+    fallback::recover(seats, legs, first_leg, spawn, std::thread::sleep)
+}
+
+/// Approve a review only after every dispatched outcome passes.
+fn all_seats_passed(outcomes: &[SeatOutcome]) -> bool {
+    !outcomes.is_empty() && outcomes.iter().all(|seat| seat.passed)
 }
 
 #[cfg(test)]
@@ -639,34 +661,25 @@ fn review_group(
                     )
                 };
                 let mut seats = spawn(&card, None)?;
-                if args.dry_run {
-                    return Ok(seats);
-                }
-                fallback::recover(
-                    &mut seats,
-                    route_legs,
-                    first_leg_id,
-                    |leg, id| {
-                        let mut replacement_card = card.clone();
-                        if uses_inline_diff(leg) {
-                            if let Some(fields) = replacement_card.as_object_mut() {
-                                fields.remove("review_workspace");
-                                fields.remove("repository_review_required");
-                            }
-                        } else {
-                            place_on_worker_host(&mut replacement_card);
+                recover_initial_dispatch(args, &mut seats, route_legs, first_leg_id, |leg, id| {
+                    let mut replacement_card = card.clone();
+                    if uses_inline_diff(leg) {
+                        if let Some(fields) = replacement_card.as_object_mut() {
+                            fields.remove("review_workspace");
+                            fields.remove("repository_review_required");
                         }
-                        let mut replacement = spawn(&replacement_card, Some(id))?;
-                        if replacement.len() != 1 {
-                            return Err(format!(
-                                "replacement leg {id} returned {} seats",
-                                replacement.len()
-                            ));
-                        }
-                        Ok(replacement.remove(0))
-                    },
-                    std::thread::sleep,
-                )?;
+                    } else {
+                        place_on_worker_host(&mut replacement_card);
+                    }
+                    let mut replacement = spawn(&replacement_card, Some(id))?;
+                    if replacement.len() != 1 {
+                        return Err(format!(
+                            "replacement leg {id} returned {} seats",
+                            replacement.len()
+                        ));
+                    }
+                    Ok(replacement.remove(0))
+                })?;
                 Ok(seats)
             }));
         }
@@ -808,7 +821,6 @@ pub(crate) fn execute_with_reservation(
         return Ok(3);
     }
 
-    let all_pass = !outcomes.is_empty() && outcomes.iter().all(|s| s.passed);
     let approval_path = args.approval.clone().unwrap_or_else(|| {
         resolved
             .git_common_dir
@@ -816,7 +828,7 @@ pub(crate) fn execute_with_reservation(
             .join(format!("approval-{}.txt", resolved.head_sha))
     });
 
-    if all_pass {
+    if all_seats_passed(&outcomes) {
         let body = format_approval(
             &resolved.base_sha,
             &resolved.head_sha,
@@ -923,6 +935,51 @@ fn timed_review(parsed: &ReviewArgs) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_outside_pair_has_no_approval() {
+        let head = "a".repeat(40);
+        let args = parse_args(&[
+            "--head".into(),
+            head.clone(),
+            "--item".into(),
+            "demo:A".into(),
+        ])
+        .unwrap()
+        .unwrap();
+        let legs = [
+            json!({"id":"primary","family":"subq"}),
+            json!({"id":"second","family":"xiaomi"}),
+            json!({"id":"spare","family":"google"}),
+        ];
+        let pass = |index: usize| {
+            json!({
+                "run_id": format!("run-{index}"), "status": "completed", "exit_code": 0,
+                "chosen_leg": legs[index],
+                "stdout_tail": format!("HEAD: {head}\nFILES READ: item.rs\nTEST-GAMING: no\nVERDICT: PASS\n"),
+            })
+        };
+        for (second, approved) in [
+            (
+                json!({"run_id":"run-1","status":"failed","exit_code":7,"chosen_leg":legs[1]}),
+                false,
+            ),
+            (pass(1), true),
+        ] {
+            let mut seats = [pass(0), second]
+                .each_ref()
+                .map(|record| evaluate_seat_record(1, 1, &head, &[], record, None));
+            recover_initial_dispatch(&args, &mut seats, &legs, Some("primary"), |_, _| {
+                panic!("paired review must retain the supervisor outcomes")
+            })
+            .unwrap();
+            assert_eq!(
+                seats.each_ref().map(|seat| seat.run_id.as_str()),
+                ["run-0", "run-1"]
+            );
+            assert_eq!(all_seats_passed(&seats), approved);
+        }
+    }
 
     #[test]
     fn group_prompt_names_its_commits_and_a_plain_prompt_does_not() {
