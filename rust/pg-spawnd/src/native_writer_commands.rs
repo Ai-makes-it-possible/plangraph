@@ -4,6 +4,10 @@ use pg_worker_core::run::record::valid_run_id;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "native_writer_resume_supervisor_tests.rs"]
+mod resume_supervisor_tests;
+
 pub(super) fn read_record(path: &Path) -> Result<Value, String> {
     crate::records::read_record_file(path)
         .map_err(|error| error.into_error_data().message.into_owned())
@@ -23,19 +27,27 @@ pub(super) fn cargo_admission(value: Option<&Value>, resume: bool) -> Result<Pla
     }
 }
 
-/// Bind the saved owner PID to the kernel start token used by cancellation.
+/// Record the native writer process as the owner and supervisor of this activation.
 pub(super) fn mark_process(record: &mut Value) {
-    record["pid"] = json!(std::process::id());
-    record.as_object_mut().unwrap().remove("pid_start");
+    let pid = std::process::id();
+    record["pid"] = json!(pid);
+    record["supervisor_pid"] = json!(pid);
+    let fields = record.as_object_mut().unwrap();
+    fields.remove("pid_start");
+    fields.remove("supervisor_pid_start");
     #[cfg(target_os = "linux")]
-    let start =
-        pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), std::process::id());
+    let start = pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid);
     #[cfg(windows)]
-    let start = pg_worker_core::run::group_windows::creation_time(std::process::id());
+    let start = pg_worker_core::run::group_windows::creation_time(pid);
     #[cfg(not(any(target_os = "linux", windows)))]
     let start: Option<u64> = None;
     if let Some(start) = start {
         record["pid_start"] = json!(start);
+        // Supervisor reconciliation compares Linux start ticks only.
+        #[cfg(target_os = "linux")]
+        {
+            record["supervisor_pid_start"] = json!(start);
+        }
     }
 }
 

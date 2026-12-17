@@ -46,6 +46,7 @@ src/plangraph/routing_support/clients.py -> docs/lean-review-harness.md
 src/plangraph/routing_support/review_mode.py -> docs/lean-review-harness.md
 src/plangraph/spawner/** -> docs/SPAWNER.md
 rust/pg-spawnd/src/reconcile_supervisors.rs -> docs/SPAWNER.md
+rust/pg-spawnd/src/native_writer_resume_supervisor_tests.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/adapter_scope.rs -> docs/SPAWNER.md
 rust/pg-spawnd/tests/reconcile_supervisors.rs -> docs/SPAWNER.md
 rust/plangraph-cli/src/spawner_cli_skill_tests.rs -> docs/SPAWNER.md

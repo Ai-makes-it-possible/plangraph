@@ -612,7 +612,9 @@ Codex writer's owning host. It can resume an ended cancellation when the saved
 session and worktree are still available. The worker verifies any saved final
 head against the worktree. If cancellation interrupted the final head write,
 it resumes from the recorded worktree's current HEAD. Surviving processes
-prevent a resume. See the [native writer run contract](native-codex-writer.md).
+prevent a resume. Before starting the next turn, the worker saves the run as
+`running` with the resume supervisor's PID and Linux start tick. See the
+[native writer run contract](native-codex-writer.md).
 
 For a review-driven fix, the worker groups findings by the file cited in the
 review and includes the original review for context.
