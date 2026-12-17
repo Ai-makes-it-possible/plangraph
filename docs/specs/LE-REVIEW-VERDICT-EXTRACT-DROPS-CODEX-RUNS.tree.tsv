@@ -1,0 +1,26 @@
+path	disposition	budget	entry points	new or changed
+rust/worker-core/src/review_split.rs	write	110	register the parser and re-export the shared grammar projections	changed
+rust/worker-core/src/review_verdict.rs	write	390	typed verdict grammar, shared finding tokenizer and unit replay	new
+rust/pg-spawnd/src/pre_review.rs	write	35	delegate finding tokenization and retain entry-point validation	changed
+rust/pg-spawnd/src/native_review_verdict.rs	write	90	native writer verdict and citation validation	changed
+rust/pg-spawnd/src/cli_review.rs	write	100	seat finalizer uses typed grammar	changed
+rust/pg-spawnd/src/review_split.rs	write	75	split review verdict	changed
+rust/pg-spawnd/src/review_part_keeper.rs	write	65	keeper anchor validates typed joined disposition	changed
+rust/pg-seat-evidence/src/main.rs	write	90	Keeper transcript verdict and real verifier tests	changed
+rust/pg-seat-evidence/Cargo.toml	write	5	depend on shared worker-core grammar	changed
+rust/Cargo.lock	write	5	lock worker-core dependency for transcript verifier	changed
+rust/pg-spawnd/src/native_writer_host_tests.rs	write	120	native approval grammar and proof replay with numbered and fenced findings	changed
+rust/pg-spawnd/src/cli_review_tests.rs	write	105	ordinary finish grammar and proof replay	changed
+rust/worker-core/src/review_part_acceptance.rs	write	100	use parsed fields in the join validator	changed
+rust/worker-core/src/review_part_acceptance_tests.rs	write	120	join grammar and proof replay	changed
+rust/plangraph-cli/src/review_outcome.rs	write	85	ordinary and seat-completion typed outcome	changed
+rust/plangraph-cli/src/review_join.rs	write	75	CLI join and gate verdict proof	changed
+rust/plangraph-cli/src/review_gate_tests.rs	write	85	gate approval grammar and proof replay	changed
+rust/plangraph-cli/src/land/accept.rs	write	90	landing approval uses shared grammar	changed
+rust/plangraph-cli/src/router_batch.rs	write	85	router GO uses typed result before its proof checks	changed
+rust/plangraph-cli/tests/review_verdict_consumers.rs	write	330	real Rust approval consumers replay including joined delta admission	new
+docs/REVIEW-METHOD.md	write	80	shared grammar and approval proof	changed
+docs/SPAWNER.md	write	45	shared finding grammar and proof at the part validator, anchor and join	changed
+docs/landing-train.md	write	50	shared grammar in Rust landing and GO	changed
+.docs-map	write	20	parser and approval documentation mappings	changed
+changelog.d/LE-REVIEW-VERDICT-EXTRACT-DROPS-CODEX-RUNS.md	write	10	shared approval grammar	new

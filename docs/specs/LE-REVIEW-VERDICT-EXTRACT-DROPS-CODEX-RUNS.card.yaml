@@ -1,0 +1,63 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-REVIEW-VERDICT-EXTRACT-DROPS-CODEX-RUNS": {
+      "outcome": "Use one typed Rust verdict grammar throughout the Rust approval path.",
+      "read_set": [
+        "rust/pg-spawnd/src/review_citation.rs",
+        "rust/worker-core/src/review_part_client.rs",
+        "rust/plangraph-cli/src/land/delta.rs",
+        "rust/plangraph-cli/src/review_seat_completion.rs",
+        "docs/specs/OR-REGISTRY-RECONCILE.md",
+        "rust/pg-spawnd/src/native_writer_review_part_join.rs"
+      ],
+      "write_set": [
+        "rust/worker-core/src/review_split.rs",
+        "rust/worker-core/src/review_verdict.rs",
+        "rust/pg-spawnd/src/pre_review.rs",
+        "rust/pg-spawnd/src/native_review_verdict.rs",
+        "rust/pg-spawnd/src/cli_review.rs",
+        "rust/pg-spawnd/src/review_split.rs",
+        "rust/pg-spawnd/src/review_part_keeper.rs",
+        "rust/pg-seat-evidence/src/main.rs",
+        "rust/pg-seat-evidence/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/pg-spawnd/src/native_writer_host_tests.rs",
+        "rust/pg-spawnd/src/cli_review_tests.rs",
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "rust/worker-core/src/review_part_acceptance_tests.rs",
+        "rust/plangraph-cli/src/review_outcome.rs",
+        "rust/plangraph-cli/src/review_join.rs",
+        "rust/plangraph-cli/src/review_gate_tests.rs",
+        "rust/plangraph-cli/src/land/accept.rs",
+        "rust/plangraph-cli/src/router_batch.rs",
+        "rust/plangraph-cli/tests/review_verdict_consumers.rs",
+        "docs/REVIEW-METHOD.md",
+        "docs/SPAWNER.md",
+        "docs/landing-train.md",
+        ".docs-map",
+        "changelog.d/LE-REVIEW-VERDICT-EXTRACT-DROPS-CODEX-RUNS.md"
+      ],
+      "exports": [
+        "parse_verdict_text",
+        "review_split::finding_head",
+        "typed review result",
+        "review_verdict",
+        "evaluate_seat_record"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --lib review && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd review && cargo test --manifest-path rust/Cargo.toml -p pg-seat-evidence && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib review && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test review_verdict_consumers",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 36000
+    }
+  }
+}
