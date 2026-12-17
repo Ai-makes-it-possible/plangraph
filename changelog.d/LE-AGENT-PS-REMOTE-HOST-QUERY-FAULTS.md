@@ -12,3 +12,6 @@ are no longer omitted.
 The installed spawner and MCP refresh remote run metadata from the owner's
 lifecycle journal. A transport outage or page gap keeps the last persisted
 cursor and shows origin receipts as unknown until the owner answers.
+
+`pg-spawnd replay-b16` applies captured owner journal pages to paired dispatcher
+receipts offline and records the projected states in a TSV report.

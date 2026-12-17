@@ -21,3 +21,6 @@ documentation = "docs/spawner-ps.md#owner-projection"
 
 ["plangraph_agent_ps"]
 documentation = "docs/spawner-ps.md#owner-projection"
+
+["pg-spawnd replay-b16"]
+documentation = "docs/spawner-ps.md#b16-bundle-replay"

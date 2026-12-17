@@ -51,3 +51,23 @@ remain visible as `unknown` with `owner_freshness: quarantined` until the owner
 answers for the run. A verified terminal owner row removes the active entry.
 The same refresh supplies installed `wait`, `status` and metadata `result`, as
 well as MCP status and bounded spawn waits.
+
+### B16 bundle replay
+
+Replay an extracted bundle with the daemon from the release under test.
+
+```sh
+PLANGRAPH_B16_BUNDLE=./bundle pg-spawnd replay-b16 b16.tsv
+```
+
+The command joins `owner/runs/<run-id>/record.json` and
+`dispatcher/<run-id>/record.json` by run ID. The bundle's `runs.tsv` is an
+inventory. The paired record files determine which runs are replayed.
+Replay publishes the captured owner records into a temporary journal, then
+applies its pages to the captured dispatcher receipts with the dispatcher
+projection. It uses no live state or network transport.
+
+The report has one row per pair in run ID order, with `run_id`, `owner_state`
+and `dispatcher_state` columns. The command prints the terminal and still
+running counts. An unset or empty `PLANGRAPH_B16_BUNDLE` skips the replay
+without writing the report.

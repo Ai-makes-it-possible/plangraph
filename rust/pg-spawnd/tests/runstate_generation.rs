@@ -192,6 +192,63 @@ fn publish(state: &Path, record: &Value) {
     pg_worker_core::run::lifecycle::publish(state, &path, record).unwrap();
 }
 
+/// Replay synthetic delivered, live and generation-mismatched records through the installed daemon.
+#[test]
+fn owner_b16_bundle_replay() {
+    let home = tempfile::tempdir().unwrap();
+    let mut command = Command::new(install_release(home.path()).join("pg-spawnd"));
+    let bundle = home.path().join("bundle");
+    let report = home.path().join("report/b16.tsv");
+    let write_record = |side: &str, id: &str, row: Value| {
+        let dir = bundle.join(side).join(id);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("record.json"), row.to_string()).unwrap();
+    };
+    for (id, status, ended, generation) in [
+        ("run-done", "completed", json!(2), 2),
+        ("run-failed", "failed", json!(3), 2),
+        ("run-live", "running", Value::Null, 2),
+        ("run-stale", "completed", json!(4), 1),
+    ] {
+        write_record(
+            "owner/runs",
+            id,
+            json!({"run_id":id,"status":status,
+            "role":"research","started":1,"ended":ended,"generation":generation}),
+        );
+        write_record(
+            "dispatcher",
+            id,
+            json!({"run_id":id,"status":"running",
+            "role":"research","started":1,"generation":2,"host":"owner-fixture","overflow_remote":true}),
+        );
+    }
+    fs::write(bundle.join("owner/runs/run-done/parent.delivered"), "").unwrap();
+    let inventory = "run_id\nrun-done\nrun-failed\nrun-live\nrun-stale\n";
+    fs::write(bundle.join("runs.tsv"), inventory).unwrap();
+    command.env_clear().arg("replay-b16").arg(&report);
+    let skipped = command.output().unwrap();
+    assert!(skipped.status.success(), "{skipped:?}");
+    assert!(!report.exists());
+    let output = command
+        .env("PLANGRAPH_B16_BUNDLE", &bundle)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        b"B16 replay: 2 of 4 pairs terminal on the dispatcher side, 1 left running\n"
+    );
+    assert_eq!(
+        fs::read_to_string(&report).unwrap(),
+        concat!(
+            "run_id\towner_state\tdispatcher_state\n",
+            "run-done\tcompleted\tcompleted\nrun-failed\tfailed\tfailed\n",
+            "run-live\trunning\trunning\nrun-stale\tcompleted\tunknown\n",
+        )
+    );
+}
+
 /// Read owner-backed metadata for an unplaced research run.
 #[test]
 fn owner_cardless_projection() {

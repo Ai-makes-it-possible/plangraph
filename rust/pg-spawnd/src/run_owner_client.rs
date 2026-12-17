@@ -248,21 +248,53 @@ impl View {
     }
 
     /// Overlay only current observations from the run's bound owner.
-    pub(crate) fn project(&self, mut record: Value) -> Value {
+    pub(crate) fn project(&self, record: Value) -> Value {
+        Self::project_from(record, |record| {
+            owner_label(record, &self.current)
+                .and_then(|host| self.snapshot.hosts.get(host))
+                .and_then(|owner| owner.runs.get(record["run_id"].as_str()?))
+        })
+    }
+
+    /// Read a captured owner's journal and project paired receipts without a live registry.
+    pub(crate) fn replay_journal(state: &Path) -> io::Result<impl Fn(Value) -> Value> {
+        let mut owner = Owner::default();
+        loop {
+            let page = pg_worker_core::run::lifecycle::page(state, owner.cursor)?;
+            if !owner
+                .apply(&page)
+                .ok_or_else(|| io::Error::other("invalid owner replay page"))?
+            {
+                break;
+            }
+        }
+        Ok(move |record| {
+            Self::project_from(record, |record| {
+                // The bundle supplies one owner's records for the paired receipt IDs.
+                record["host"]
+                    .as_str()
+                    .filter(|host| valid_label(host))
+                    .and_then(|_| owner.runs.get(record["run_id"].as_str()?))
+            })
+        })
+    }
+
+    /// Check the observed row against the dispatcher receipt before overlaying live fields.
+    fn project_from<'a>(
+        mut record: Value,
+        read_owner: impl FnOnce(&Value) -> Option<&'a Value>,
+    ) -> Value {
         if !is_origin_copy(&record) {
             return record;
         }
-        let row = owner_label(&record, &self.current)
-            .and_then(|host| self.snapshot.hosts.get(host))
-            .and_then(|owner| owner.runs.get(record["run_id"].as_str()?))
-            .filter(|row| {
-                same_generation(row, &record)
-                    && !older(row, &record)
-                    && (record["role"].is_null() || row["role"] == record["role"])
-                    && (row["run_kind"].is_null()
-                        || record["run_kind"].is_null()
-                        || row["run_kind"] == record["run_kind"])
-            });
+        let row = read_owner(&record).filter(|row| {
+            same_generation(row, &record)
+                && !older(row, &record)
+                && (record["role"].is_null() || row["role"] == record["role"])
+                && (row["run_kind"].is_null()
+                    || record["run_kind"].is_null()
+                    || row["run_kind"] == record["run_kind"])
+        });
         let Some(row) = row else {
             return quarantine(record);
         };
