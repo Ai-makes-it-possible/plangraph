@@ -1,9 +1,10 @@
 //! Dispatch review seats and read their authoritative run records.
 use super::{
-    completion, no_verdict, outcome::evaluate_seat_record, requires_distinct_families,
-    spawner_command, ReviewArgs, SeatOutcome, SeatVerdict,
+    completion, fallback, no_verdict, outcome::evaluate_seat_record, spawner_command, ReviewArgs,
+    SeatOutcome, SeatVerdict,
 };
 use crate::review_git::ResolvedRange;
+use crate::routing_policy::selected_seats;
 use pg_worker_core::run::record::run_dir;
 use serde_json::Value;
 use std::{
@@ -98,12 +99,14 @@ pub(super) fn spawn_one_seat(
     }
     let records = extract_records(&raw)?;
     evaluate_seats(
+        &range.source_root,
         records,
         state_dir,
         slot,
         total,
         expected_head,
         paths,
+        families,
         args,
         alternate,
     )
@@ -160,12 +163,14 @@ fn spawn_legacy_seat(
 /// Evaluate receipts from either supervisor against the same review criteria.
 #[allow(clippy::too_many_arguments)]
 fn evaluate_seats(
+    source_root: &Path,
     records: Vec<Value>,
     state_dir: Option<&Path>,
     slot: usize,
     total: usize,
     expected_head: &str,
     paths: &[String],
+    families: &[String],
     args: &ReviewArgs,
     alternate: Option<&str>,
 ) -> Result<Vec<SeatOutcome>, String> {
@@ -201,15 +206,101 @@ fn evaluate_seats(
         })
         .collect::<Result<_, String>>()?;
     if requires_distinct_families(args.seats, alternate)
-        && outcomes
-            .iter()
-            .filter(|seat| !seat.family.is_empty() && seat.family != "unknown")
-            .map(|seat| seat.family.as_str())
-            .collect::<std::collections::BTreeSet<_>>()
-            .len()
-            < 2
+        && (outcomes.len() != 2
+            || selected_seats(
+                &outcomes
+                    .iter()
+                    .map(|seat| seat.family.clone())
+                    .collect::<Vec<_>>(),
+                families,
+                Some(source_root),
+            )?
+            .is_empty())
     {
         return Err(format!("SEAT {slot}/{total} verdict=MISSING second family"));
     }
     Ok(outcomes)
+}
+
+/// Determine whether this spawn has to return a pair of different model families.
+fn requires_distinct_families(seats: bool, alternate: Option<&str>) -> bool {
+    seats && alternate.is_none()
+}
+
+/// The supervisor owns paired recovery. Only an ordinary single seat can use CLI fallback.
+pub(super) fn recover_initial_dispatch(
+    args: &ReviewArgs,
+    seats: &mut [SeatOutcome],
+    legs: &[Value],
+    first_leg: Option<&str>,
+    spawn: impl FnMut(&Value, &str) -> Result<SeatOutcome, String>,
+) -> Result<(), String> {
+    if args.seats || args.dry_run {
+        return Ok(());
+    }
+    fallback::recover(seats, legs, first_leg, spawn, std::thread::sleep)
+}
+
+/// Approve a review only after every dispatched outcome passes.
+pub(super) fn all_seats_passed(outcomes: &[SeatOutcome]) -> bool {
+    !outcomes.is_empty() && outcomes.iter().all(|seat| seat.passed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::parse_args;
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_pinned_replacement_does_not_have_to_return_a_pair() {
+        assert!(requires_distinct_families(true, None));
+        assert!(!requires_distinct_families(true, Some("replacement")));
+        assert!(!requires_distinct_families(false, None));
+    }
+
+    #[test]
+    fn failed_outside_pair_has_no_approval() {
+        let head = "a".repeat(40);
+        let args = parse_args(&[
+            "--head".into(),
+            head.clone(),
+            "--item".into(),
+            "demo:A".into(),
+        ])
+        .unwrap()
+        .unwrap();
+        let legs = [
+            json!({"id":"primary","family":"subq"}),
+            json!({"id":"second","family":"xiaomi"}),
+            json!({"id":"spare","family":"google"}),
+        ];
+        let pass = |index: usize| {
+            json!({
+                "run_id": format!("run-{index}"), "status": "completed", "exit_code": 0,
+                "chosen_leg": legs[index],
+                "stdout_tail": format!("HEAD: {head}\nFILES READ: item.rs\nTEST-GAMING: no\nVERDICT: PASS\n"),
+            })
+        };
+        for (second, approved) in [
+            (
+                json!({"run_id":"run-1","status":"failed","exit_code":7,"chosen_leg":legs[1]}),
+                false,
+            ),
+            (pass(1), true),
+        ] {
+            let mut seats = [pass(0), second]
+                .each_ref()
+                .map(|record| evaluate_seat_record(1, 1, &head, &[], record, None));
+            recover_initial_dispatch(&args, &mut seats, &legs, Some("primary"), |_, _| {
+                panic!("paired review must retain the supervisor outcomes")
+            })
+            .unwrap();
+            assert_eq!(
+                seats.each_ref().map(|seat| seat.run_id.as_str()),
+                ["run-0", "run-1"]
+            );
+            assert_eq!(all_seats_passed(&seats), approved);
+        }
+    }
 }

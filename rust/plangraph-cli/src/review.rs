@@ -29,8 +29,8 @@ mod no_verdict;
 mod outcome;
 #[path = "review_part_report.rs"]
 mod part_report;
-use dispatch::spawn_one_seat;
-use outcome::{evaluate_seat_record, print_seat};
+use dispatch::{all_seats_passed, recover_initial_dispatch, spawn_one_seat};
+use outcome::print_seat;
 
 #[derive(Debug, Clone)]
 pub struct ReviewArgs {
@@ -267,23 +267,6 @@ fn run_route(
         .map_err(|e| format!("invalid JSON from spawner route: {e}"))
 }
 
-/// Determine whether this spawn has to return a pair of different model families.
-fn requires_distinct_families(seats: bool, alternate: Option<&str>) -> bool {
-    seats && alternate.is_none()
-}
-
-#[cfg(test)]
-mod seat_family_tests {
-    use super::requires_distinct_families;
-
-    #[test]
-    fn a_pinned_replacement_does_not_have_to_return_a_pair() {
-        assert!(requires_distinct_families(true, None));
-        assert!(!requires_distinct_families(true, Some("replacement")));
-        assert!(!requires_distinct_families(false, None));
-    }
-}
-
 pub use crate::review_join::format_approval;
 
 /// Extend the inferred writer-family exclusions without changing approval attribution.
@@ -438,34 +421,25 @@ fn review_group(
                     )
                 };
                 let mut seats = spawn(&card, None)?;
-                if args.dry_run {
-                    return Ok(seats);
-                }
-                fallback::recover(
-                    &mut seats,
-                    route_legs,
-                    first_leg_id,
-                    |leg, id| {
-                        let mut replacement_card = card.clone();
-                        if uses_inline_diff(leg) {
-                            if let Some(fields) = replacement_card.as_object_mut() {
-                                fields.remove("review_workspace");
-                                fields.remove("repository_review_required");
-                            }
-                        } else if !resolved.local_seats {
-                            place_on_worker_host(&mut replacement_card);
+                recover_initial_dispatch(args, &mut seats, route_legs, first_leg_id, |leg, id| {
+                    let mut replacement_card = card.clone();
+                    if uses_inline_diff(leg) {
+                        if let Some(fields) = replacement_card.as_object_mut() {
+                            fields.remove("review_workspace");
+                            fields.remove("repository_review_required");
                         }
-                        let mut replacement = spawn(&replacement_card, Some(id))?;
-                        if replacement.len() != 1 {
-                            return Err(format!(
-                                "replacement leg {id} returned {} seats",
-                                replacement.len()
-                            ));
-                        }
-                        Ok(replacement.remove(0))
-                    },
-                    std::thread::sleep,
-                )?;
+                    } else if !resolved.local_seats {
+                        place_on_worker_host(&mut replacement_card);
+                    }
+                    let mut replacement = spawn(&replacement_card, Some(id))?;
+                    if replacement.len() != 1 {
+                        return Err(format!(
+                            "replacement leg {id} returned {} seats",
+                            replacement.len()
+                        ));
+                    }
+                    Ok(replacement.remove(0))
+                })?;
                 Ok(seats)
             }));
         }
@@ -624,7 +598,7 @@ fn execute_range(
         return Ok(3);
     }
 
-    let all_pass = !outcomes.is_empty() && outcomes.iter().all(|s| s.passed);
+    let all_pass = all_seats_passed(&outcomes);
     if all_pass && args.advisory() {
         println!(
             "REVIEW head={} verdict=PASS approval=none",

@@ -1,0 +1,12 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/routing_policy.rs	write	54	required-seats request, existing family reader and ordered distinct selection (+39/-15)	changed
+src/plangraph/planner/seats.py	write	5	required_review_pair transport line and fixed-slot deletions (+1/-4)	changed
+src/plangraph/spawner/seat_artifact.py	write	9	reserve_seat_families fixed-arm deletion (+0/-9)	changed
+rust/plangraph-cli/src/review.rs	write	68	initial pair cardinality and family check, skip paired CLI recovery, failed-pair approval unit check (+54/-14)	changed
+rust/plangraph-cli/tests/routing_policy.rs	write	53	required-seats stdin controls and bridge shortage (+49/-4)	changed
+rust/plangraph-cli/tests/review_part.rs	write	158	48-case planner and legacy GO matrix, canned --item cases, family-reuse refusal and Rust responder (+141/-17)	changed
+rust/pg-spawnd/tests/review_route_policy.rs	write	20	quota-admitted alternates and outside pair heldout check (+14/-6)	changed
+docs/routing.md	write	9	ordinary selection and shortage (+6/-3)	changed
+docs/SPAWNER.md	write	8	pair allocation and failed group refusal (+5/-3)	changed
+docs/spawner-leg-state.md	write	6	quota-admitted alternates (+6/-0)	changed
+changelog.d/PIPELINE-REVIEW-SLOT-BOOTSTRAP.md	write	4	bootstrap slot rule (+4/-0)	new

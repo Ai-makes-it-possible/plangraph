@@ -5,7 +5,7 @@ Read when you start or replace a coordinator, or exchange messages with one.
 ## Contents
 
 - Starting and replacing a coordinator
-- The two inboxes
+- Peer decisions
 - Delivery
 - Waiting
 
@@ -22,21 +22,20 @@ Read when you start or replace a coordinator, or exchange messages with one.
 4. Stop a coordinator that is done or idle with no pending work; a stopped session holds no
    claims (release them first). Replace one that is down per the liveness script, not on a guess.
 
-## The two inboxes
+## Peer decisions
 
-- One directory per direction, paths in the site file: yours (the peer writes, you read) and the
-  peer's (you write, it reads). One file per message, named by time and sender.
-- Fixed 30-minute passes. At a pass: read every file in your inbox at once, mark each read, act,
-  and write one answer of at most 40 lines to the peer's inbox. Between passes read nothing
-  and send nothing.
-- Immediate messages (direct send, bypassing the pass) only when production is breaking or work
-  is being destroyed; the message says which in its first line.
+- Send peer decisions over the signed fleet bus. Keep local job notices and authorised
+  steering on their own paths.
+- Fixed 30-minute passes. Read delivered decisions and notices together, act, and send
+  one answer of at most 40 lines. Between passes use one-line `DONE`, `BLOCKED` or
+  `GO-REQ` notices. Send an immediate decision only when production is breaking or
+  work is being destroyed. State which in its first line.
 
 ## Delivery
 
-- A message is delivered when the peer's reply or read mark exists. A direct message queued
-  behind a running turn is not delivered; do not count it. After one pass without a mark, resend
-  the same content once and look at the peer's liveness stamp.
+- Require the recipient's acknowledgement or reply. A local file, private message or
+  transport send alone proves no peer acceptance. After one pass without acknowledgement,
+  reconcile delivery, retry the same message once and check the peer's liveness stamp.
 - Resolve the peer's live session name right before every direct send; sessions hand off and an
   old counter name fails.
 - A coordinator of another vendor's agent reads queued messages only after its turn ends; send
@@ -45,3 +44,9 @@ Read when you start or replace a coordinator, or exchange messages with one.
 ## Waiting
 
 Wait with one background command that exits or a task notification; never poll or sleep.
+For a session digest use the installed wrapper or `plangraph resume-digest --role ROLE`.
+Use `plangraph resume-digest JOB` to recover job waits. A session's missing completion
+still requires the executing attempt and result to be checked.
+Verify parent-session delivery and check your own inbox. Reconcile failed or refused runs
+over the last 24 hours against run records and start safe recovery in that pass. The shared
+`inbox/parent.jsonl` has no reader. Never rely on it for completion.

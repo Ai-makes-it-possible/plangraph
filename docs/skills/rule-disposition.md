@@ -69,26 +69,26 @@ role card.
 | R-lead-05 | card | role card: orchestrator | D-5658 prove live fixes with live runs |
 | R-lead-06 | card | role card: orchestrator | D-5658 route before seat family claims |
 | R-lead-07 | card | role card: orchestrator | D-5661, D-7171 stop writer spawns on stale bases, admit clean-merging reviews |
-| R-batch-01 | card | role card: batch | D-5952 one writer per related change set |
+| R-batch-01 | card | role card: batch | The card assigns one writer per related change set from the fetched default head. For attended batches, the attended operating model and AGENTS.md govern bases, review ownership and train promotion. |
 | R-batch-02 | card | role card: batch | D-5952 fixed brief fields and status line |
-| R-batch-03 | card | role card: batch | D-5952 fast checks before any review |
-| R-batch-04 | card | role card: batch | D-5964 native progress gate: rust/pg-spawnd/src/round_progress_tests.rs; D-5927 narrow fix; automatic replan pending |
-| R-batch-05 | card | role card: batch | review seats Muse Ember, then SubQ Savant, DeepSeek flash only as SubQ substitute; never wait for quota |
-| R-batch-06 | card | role card: batch | D-5952 one verdict vocabulary, full head sha |
+| R-batch-03 | card | role card: batch | The card requires the exact-head fast-checks stamp before review. The attended operating model preserves that order for scripted review and specifies lightweight gates before native review, with affected checks and stamp validation before push. |
+| R-batch-04 | card | role card: batch | The native driver evaluates confirmed HIGH+MED counts in rust/pg-spawnd/src/round_progress.rs (tests in round_progress_tests.rs). Stop on no or slow progress or a ceiling of at most eight rounds. Only the driver grants one eligible narrow fix. Replan at the stop. |
+| R-batch-05 | card | role card: batch | The card names Muse Ember, then SubQ Savant, with DeepSeek flash as the SubQ substitute. It excludes writer families and requires witnessed privileged review. For attended routing, follow the attended operating model, including its private-code checks and the G2a condition for routing required pairs without named slots. |
+| R-batch-06 | card | role card: batch | The card binds writer ACCEPT or REQUEST_CHANGES and legacy merge-delta HEAD then PASS to the full head SHA. Current seat-specific formats and the G3 switch to one Rust grammar are in the review skill. |
 | R-batch-07 | card | role card: batch | D-5946 disk floor 5 GB, stop 2 GB |
 | R-batch-08 | card | role card: batch | D-5952 spawner host placement, no local launcher |
-| R-batch-09 | card | role card: batch | D-5938 one batch PR, full CI, merge-delta review |
-| R-batch-10 | card | role card: batch | D-5952 one GO per batch, Gate-Edit D-id |
-| R-batch-11 | card | role card: batch | D-5852 lessons become LE items same beat |
-| R-batch-12 | card | role card: batch | D-5952 close merged items, sweep worktrees |
+| R-batch-09 | card | role card: batch | The card prescribes merge_batch build, push and land with keeper-bound part reviews, full CI and merge-delta review. Attended landings follow the attended operating model and landing procedure for bound evidence, beta gates and R1 repair proof. |
+| R-batch-10 | card | role card: batch | The card requires one GO per batch with PR, exact head, part review runs, CI result, the PLAN block and a Gate-Edit D-id for gate changes. |
+| R-batch-11 | card | role card: batch | Report the event and evidence in the same beat. The orchestrator deduplicates against existing lessons and assigns the fix. |
+| R-batch-12 | card | role card: batch | Close with bound GO and review evidence. Sweep only clean idle worktrees and branches using a restore list. Preserve dirty, unpushed, live and unit-referenced work. |
 | R-batch-14 | code | rust/pg-policy/tests/plan_item_trailers.rs::part_description_flags_every_key_missing_a_commit_trailer | D-6054 warn for every named key without a writer trailer |
 | R-batch-15 | card | role card: batch | D-6054 plan-order dry-run proof before DONE |
 | R-batch-16 | card | role card: batch | facts-first briefs; measured 2026-12-05 package runs |
-| R-batch-17 | card | role card: batch | plangraph PR #1349 review admission, D-7171 |
-| R-batch-18 | card | role card: batch | WRITERS-COMPILE-AND-TEST-BEFORE-REPORT, plangraph host-run |
-| R-batch-19 | card | role card: batch | plangraph PR #1359 pin fallthrough, route-shadow timer |
-| R-batch-20 | card | role card: batch | spawner parent-inbox delivery (PR #1360), CI-WAIT-RETURNS-WHEN-CI-ENDS |
-| R-batch-21 | card | role card: batch | plangraph PR #1355 land-train finish; LANDING-RHYTHM-TIMER |
+| R-batch-17 | card | role card: batch | The card calls for one independent review per head, fix-only re-review and reuse on an unchanged patch. For attended review, verify reuse receipts and apply the digest and fresh integration checks in the attended operating model when L1 lands. |
+| R-batch-18 | card | role card: batch | The card calls for review, fixes, affected checks on a connected host with their summaries, and one full suite per train. The attended procedure governs driver check order, full beta CI and full-suite proof for repairs. |
+| R-batch-19 | card | role card: batch | The card routes by measured success, forbids hand pins and preserves pin fallthrough. For attended runs, the attended operating model governs exact authenticated owner choices, serving verification and mismatch reporting. |
+| R-batch-20 | card | role card: batch | The card gives broken tools an owner, delivers the workaround in briefs and requires completion to reach the spawning session. The attended waiting procedure requires current-attempt verification if delivery disagrees. Generation-bound recipient acknowledgement waits for U3. |
+| R-batch-21 | card | role card: batch | The card calls for a train at three to five accepted heads or hourly with at least one, merging waiting trains and closing with land-train finish. The attended operating model sets the attended train size, concurrency and deployment/import prerequisites for this cut. |
 | R-worker-01 | card | role card: worker | derive cells from registry render |
 | R-worker-02 | card | role card: worker | portable failing-first tests |
 | R-worker-03 | card | role card: worker | keep runs cheap |

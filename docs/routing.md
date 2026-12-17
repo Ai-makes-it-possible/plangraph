@@ -330,8 +330,10 @@ alternates first. The protected credential, train, and separate GPT-head policie
 For an exact GPT-head diff, Hydrogen-high and MiMo Pro (bounded repository tools)
 precede eligible Claude fallbacks.
 A review route that cannot seat its families refuses before any run is queued, base admission or context pack, with `two distinct review families unavailable: seated <families>; missing <family> (<leg>: <skip reason>), ...` (`planner.seats.plan_refusal_reason`).
-For a required review pair, an admitted substitute fills its slot whenever the
-primary leg is absent from the route. The primary still leads its slot when admitted.
+An ordinary required review pair takes the first two distinct canonical families
+from the admitted route, outside the writer and caller exclusions. A shortage
+returns zero selected seats and zero coverage. The other admitted legs stay in
+route order for seat allocation.
 Bare Antigravity quota models and their effort variants use the stored native quota
 state. Gateway discovery applies to gateway model identifiers.
 Both Sonnet seats bind their review to the checked head and require test evidence

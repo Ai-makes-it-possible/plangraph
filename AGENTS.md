@@ -51,16 +51,23 @@ One set of names for every agent (owner, 2026-12-11). Work moves
   records the base and why; the batch's own change is its diff against that base. A batch whose
   tests fail on beta is dropped from beta, never fixed in place for rounds.
 - `alpha` holds all finished work, reviewed or not.
-- Nothing enters `beta` without a passing review of the whole alpha range against main by two
-  reviewer families outside the writer families (`plangraph review` on the alpha head, in parts,
-  then `plangraph review --gate`); this whole-range review, which also sees the overlaps between
-  batches, is the default way to review while the review models can handle its size. On beta only
-  the full CI run and small fixes (at most 300 changed lines) follow; beta is not reviewed again
-  (owner, 2026-12-15, D-7221).
+- Until the tier gate is enforced, require passing review of the whole alpha range against main,
+  including integration, by two reviewer families outside the writer families. Preserve existing
+  reviews. Hold this alpha cut until T2, L1, L4 and G5 are deployed, reviews are imported against
+  the current tranche manifest, coverage is complete and all blockers are disposed. Once the T2
+  gate is enforced, require one non-writer family per normal part and two distinct non-writer
+  families per strict part, with tiers set by protected-base policy. Require a delta vote for a
+  strict fix tail.
+- Before cutting beta, run the full gate command in `skills/attended-implementer/references/landing.md`.
+  Require exit 0 and successful `review-gate` status on the still-current managed SHA. Run full CI
+  on beta at that SHA. Under the existing gate, beta takes small fixes of at most 300 changed lines
+  without a second review.
 - `beta` (and `beta-2` while `beta` is in CI) is the next train to main: accepted batches only,
   one pull request, one full CI run. Only the attended session cuts and lands it.
 - No other train or integration branch name is used. The rules are in
   `skills/attended-implementer/references/operating-model.md`, "Integration and landing".
+- Only the attended session may use the temporary phase-1 repair path to main. Follow the
+  activation, two-family proof, full CI and expiry rules in its landing procedure.
 
 ## Every role
 
@@ -105,14 +112,14 @@ See [General skills and project fits](docs/general-skills.md) when setting up th
   when the overview of all experiments is rebuilt.
 - `skills/routing-registry/SKILL.md`: before you change a combo, provider, model or route.
 - `skills/router-core/SKILL.md`: at router start and before any router step on more than one item
-  (keeper plan batch, GO of a batch PR, grants for several lanes, grouped asks).
+  (keeper plan batch, GO of a batch PR, grants for several lanes, grouped asks). Apply its
+  per-input checklist and hard rules.
 
 Router skills use `router/config` in the router data checkout. It provides
 `ROUTER_HOME`, `ROUTING_SRC`, `ROUTER_SESSION_NAME`, `ROUTER_CARD`,
 `ROUTER_STATE_DIR` and `COMPAT_LOG`. Read lane handoffs and keeper items
 for placement, ownership and other site inputs.
 
-- `skills/router-core/SKILL.md`: the router's per-input checklist and hard rules.
 - `skills/router-heartbeat/SKILL.md`: the hourly status digest and read-only verification.
 - `skills/router-launch/SKILL.md`: launch, stop and recycle fleet sessions.
 - `skills/router-handoff/SKILL.md`: router card, handoff and changelog before a restart.

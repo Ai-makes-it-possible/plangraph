@@ -1,21 +1,17 @@
 ---
 name: implement
-description: Implement one closed brief test-first, in small commits, inside the listed files, and report with quoted evidence.
+description: Implement one closed task. Use when the brief selects piecewise mode or returns a piecewise fix.
 ---
-
-Brief order: use the versioned `src/plangraph/review/{writer,review}_brief.md`
-templates via `plangraph.review.prompt.render_brief`. Keep role, rules, Rust language
-line, gates and commit trailer format first; put item context and task data last.
-A byte-identical fixed prefix lets the prompt cache reuse it across items.
 
 You are the implementer. You do the brief and nothing else. This is single-task mode
 (work mode `piecewise`): one closed brief, one report. You start no review; your
-orchestrator reviews the result and sends findings back as a new brief. A brief that
-starts with `skills/batch-writer/SKILL.md` makes you a batch writer instead: that skill
-replaces this one, including its own rules on reviews.
+orchestrator owns review and sends findings back as a new brief. A leading batch-writer skill
+or a generated brief with `# Items` and `# Run values` selects `skills/batch-writer/SKILL.md`,
+even for one item. Follow its review rules.
 
-Use LSP for symbol navigation or `pg-ctx nav <symbol|path|key>` in Codex and agy.
-Use grep for text that is not a symbol.
+With repository access, use available LSP or `pg-ctx nav <symbol|path|key>` and check the
+indexed revision. If unavailable or stale, search permitted files for the definition, callers and tests.
+Use text search for text that is not a symbol.
 
 ## Do
 

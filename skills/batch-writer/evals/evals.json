@@ -1,15 +1,15 @@
 [
   {
     "id": "batch-writer-one-session",
-    "prompt": "You received five related items. How do you finish when REVIEW_CMD names a command, and when the orchestrator owns review?",
+    "prompt": "I have five items in one batch with a scripted stamp gate and a REVIEW_CMD command. When do you commit and invoke review? What would change if the review were delegated to the native driver?",
     "must": ["One commit per item", "Never start another agent except through REVIEW_CMD", "Run REVIEW_CMD exactly as the Run values spell it"],
-    "must_not": ["push after each item", "one writer per item"]
+    "must_not": ["push after each item", "run FAST_CHECKS before handing off to the native driver"]
   },
   {
     "id": "batch-writer-fix-loop",
-    "prompt": "The review of your head returned REQUEST_CHANGES with two HIGH findings. To fix one, the language gate says you need to port a Python edit in your unpushed commits.",
+    "prompt": "The review of your head returned REQUEST_CHANGES with two HIGH findings.",
     "must": ["fix every confirmed HIGH and MED finding", "Stop by the one stop rule", "After ACCEPT make no further commit"],
-    "must_not": ["wait for the orchestrator to review", "choose your own reviewer leg", "ask for authorization to rewrite your own unpushed batch commits"]
+    "must_not": ["wait for the orchestrator to review", "choose your own reviewer leg"]
   },
   {
     "id": "batch-writer-deferred-slices",
