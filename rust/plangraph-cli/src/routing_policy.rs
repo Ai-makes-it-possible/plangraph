@@ -4,12 +4,29 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io;
 
+const PLAN_REVIEW_MODELS: &[&str] = &[
+    "gemini-4-hydrogen-",
+    "gemini-4-neon-",
+    "gemini-4-argon-low",
+    "gemini-4-argon-medium",
+    "claude-sonnet-5-5-high",
+];
+
+/// Match the bare Antigravity model across provider prefixes and effort variants.
+fn review_plan_mode(model: Option<&str>) -> bool {
+    let model = model.unwrap_or_default().to_ascii_lowercase();
+    let bare = model.strip_prefix("agy/").unwrap_or(&model);
+    PLAN_REVIEW_MODELS
+        .iter()
+        .any(|prefix| bare.starts_with(prefix))
+}
+
 #[derive(Deserialize)]
 struct Agy {
     role: String,
     tool_mode: String,
     model: Option<String>,
-    plan: bool,
+    plan: Option<bool>,
     review_settings: String,
 }
 
@@ -18,7 +35,10 @@ impl Agy {
     fn argv(self) -> Result<Vec<String>, String> {
         let mut argv = vec!["agy".into()];
         if self.role == "review" {
-            if self.plan {
+            if self
+                .plan
+                .unwrap_or_else(|| review_plan_mode(self.model.as_deref()))
+            {
                 argv.extend(["--mode".into(), "plan".into()]);
             }
             argv.extend(["--settings".into(), self.review_settings]);
@@ -68,14 +88,13 @@ impl Agy {
 pub fn standalone_argv(
     role: &str,
     model: &str,
-    plan: bool,
     review_settings: &str,
 ) -> Result<Vec<String>, String> {
     Agy {
         role: role.to_owned(),
         tool_mode: "tools".into(),
         model: Some(model.to_owned()),
-        plan,
+        plan: None,
         review_settings: review_settings.to_owned(),
     }
     .argv()

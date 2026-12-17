@@ -966,7 +966,8 @@ principal. The median rounds down to a whole character and p90 uses the
 nearest rank. With no open items both sizes are zero.
 ### Keeper GO parser transport
 
-Keeper invokes the Rust GO parser using an installation path. Set
-`PLANGRAPH_KEEPER_PARSER` to an absolute executable path when the parser is
-installed outside the user's local binary directory. An unavailable parser,
-timeout or unreadable reply fails closed.
+Keeper invokes the Rust GO parser using an absolute installation path. Set
+`PLANGRAPH_KEEPER_PARSER` for document parsing and `PG_KEEPER_POLICY_BIN` for
+single-row verdict checks when the parser is installed outside the user's
+local binary directory. An unavailable parser, timeout or unreadable reply
+fails closed.

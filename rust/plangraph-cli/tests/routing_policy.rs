@@ -2,6 +2,12 @@
 mod test_python;
 
 use serde_json::Value;
+use std::{
+    io::Write,
+    process::{Command, Stdio},
+};
+
+const SANDBOXED_WRITER_SETTINGS: &str = r#"{"permissions":{"allow":["command(*)","read_file(*)","list_dir(*)","grep_search(*)","find_by_name(*)","write_to_file(*)","replace_file_content(*)","multi_replace_file_content(*)"]},"toolPermission":"proceed-in-sandbox"}"#;
 
 /// Exercise the legacy routing caller with the Rust policy built by this test.
 fn caller(source: &str) -> Value {
@@ -16,6 +22,45 @@ fn caller(source: &str) -> Value {
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stdout).unwrap()
+}
+
+/// Derive plan mode in the native CLI when the compatibility caller provides only a model.
+#[test]
+fn agy_cli_derives_review_plan_mode_from_the_model() {
+    for (model, expected) in [
+        (Some("AgY/Gemini-4-Neon-high"), true),
+        (Some("agy/claude-sonnet-5-5-high"), true),
+        (Some("claude-opus-5-5-high"), false),
+        (None, false),
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .args(["routing-policy", "agy-argv"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(
+            child.stdin.take().unwrap(),
+            "{}",
+            serde_json::json!({
+                "role":"review", "tool_mode":"tools", "model":model, "review_settings":"{}"
+            })
+        )
+        .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let argv: Vec<String> = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            argv.windows(2).any(|pair| pair == ["--mode", "plan"]),
+            expected,
+            "{model:?}: {argv:?}"
+        );
+    }
 }
 
 #[test]
@@ -113,7 +158,7 @@ print(json.dumps(dict(settings=AGY_REVIEW_SETTINGS,
         .windows(2)
         .find(|pair| pair[0] == "--settings")
         .unwrap();
-    assert_eq!(settings[1], "{\"toolPermission\":\"proceed-in-sandbox\"}");
+    assert_eq!(settings[1], SANDBOXED_WRITER_SETTINGS);
 }
 
 #[test]
@@ -165,7 +210,7 @@ print(json.dumps(rows))
         "accept-edits",
         "--sandbox",
         "--settings",
-        "{\"toolPermission\":\"proceed-in-sandbox\"}",
+        SANDBOXED_WRITER_SETTINGS,
         "--model",
         "test",
         "-p",
