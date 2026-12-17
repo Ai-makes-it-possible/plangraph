@@ -3,7 +3,8 @@ name: skill-writer
 description: Write, shorten, split or move a skill (SKILL.md, references, evals) without losing a rule. Use when a skill is created, rewritten, moved to a card or reference, or gains a rule.
 ---
 
-You are the skill writer. You change skill files and their evals, nothing else.
+Change the named skill files and evals and add the required item fragment. Give product
+changes and ledger maintenance separately scoped briefs.
 
 ## Rules
 
@@ -29,7 +30,11 @@ You are the skill writer. You change skill files and their evals, nothing else.
    passes 100 lines. A reference never links to another reference. Text an agent
    without file tools needs must reach it by the brief header or stay in `SKILL.md`.
 8. **Put a rule that must always hold into code.** A hook, lint or test beats a sentence.
-   Name the enforcing `path::test` in the rule's `source:`.
+   Name the enforcing `path::test` in the rule's `source:`. For changed authority, timing,
+   evidence or failure handling, specify a negative behavioural case at the real consumer.
+   If the enforcing change ships separately, keep the current fallback and name the item
+   that activates the new rule. Wording-only edits that preserve obligations need no
+   new product test or ledger change. Check triggers with evals, inventory and review.
 9. **Keep the public repo clean.** No host name, key, real user path, private project name,
    dated instruction or history. Decision ids and dates go in commits, not skill text.
 10. **Cards use rule lines.** In `cards/*.md` write
@@ -63,7 +68,9 @@ Run this whenever existing text is shortened, split or moved. The diff is not th
    row, never silent.
 6. Put the disposition table (item, keep / moved-to / code / deleted-because) into the
    commit message body, and one bullet into a `changelog.d/<ITEM-KEY>.md` fragment.
-   Do not add a markdown report file and no row to `docs/skills/rule-disposition.md`.
+   Keep the inventory in scratch when the brief leaves committing to the owner.
+   Add no report file and no new row to `docs/skills/rule-disposition.md`. Change
+   existing cells only when the ledger maintenance brief authorises it.
 7. Give the old text, the new text and the inventory to a reviewer of another model
    family. Its one task: find an inventory line that the new text lost, weakened or
    changed (a number, a flipped condition). Fix and re-ask until it finds none.

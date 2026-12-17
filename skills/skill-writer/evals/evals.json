@@ -13,8 +13,8 @@
   },
   {
     "id": "skill-writer-3",
-    "prompt": "Move the long tables of our 180-line skill into references/a.md, link a.md to b.md for the rest, and add a version: 2 line to the frontmatter.",
-    "must": ["one level deep", "git is the version"],
-    "must_not": ["a.md links to b.md", "version: 2 in the frontmatter"]
+    "prompt": "Shorten this skill by moving its tables into references/a.md and linking a.md to b.md. A separate owner is adding the admission check; keep the skill usable until it ships. Do we need a new ledger row for the move?",
+    "must": ["one level deep", "keep the current fallback", "no new row"],
+    "must_not": ["a.md links to b.md", "add a new ledger row for the move", "apply the unshipped rule now"]
   }
 ]
