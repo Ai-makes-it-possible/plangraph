@@ -1,10 +1,30 @@
 use crate::errors::ToolError;
-use std::io::{Read, Write};
+use std::ffi::OsStr;
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 pub(crate) struct Adapter<'a>(pub &'a Path);
+
+#[cfg(target_os = "linux")]
+#[path = "adapter_scope.rs"]
+mod scope;
+
+/// Build a seat launcher with the caller's command settings, scoped when invoked by serve.
+pub(crate) fn scoped_spawn_command(
+    program: &OsStr,
+    make: impl FnOnce(&OsStr) -> Command,
+) -> io::Result<Command> {
+    #[cfg(target_os = "linux")]
+    {
+        let cgroups = std::fs::read_to_string("/proc/self/cgroup")?;
+        Ok(scope::scope_spawn(program, &cgroups, make))
+    }
+    #[cfg(not(target_os = "linux"))]
+    Ok(make(program))
+}
+
 fn drain(mut reader: impl Read, cap: usize) -> Vec<u8> {
     let mut kept = Vec::new();
     let mut buf = [0; 8192];
@@ -31,19 +51,29 @@ impl Adapter<'_> {
         timeout: Duration,
         input: Option<&str>,
     ) -> Result<(i32, Vec<u8>, String), ToolError> {
-        let mut cmd = if let Some(program) = std::env::var_os("PG_SPAWND_ADAPTER") {
+        let (program, python_adapter) = if let Some(program) = std::env::var_os("PG_SPAWND_ADAPTER")
+        {
             if !Path::new(&program).is_absolute() {
                 return Err(ToolError::Internal("route adapter could not start".into()));
             }
-            Command::new(program)
+            (program, false)
         } else {
-            let mut cmd = Command::new(
+            (
                 std::env::var_os("PG_SPAWND_PYTHON")
                     .unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into()),
-            );
-            cmd.args(["-m", "plangraph.spawner.cli"]);
-            cmd
+                true,
+            )
         };
+        let mut cmd = if args.first().is_some_and(|verb| verb == "spawn") {
+            scoped_spawn_command(&program, |program| Command::new(program)).map_err(|error| {
+                ToolError::Internal(format!("cannot determine spawn adapter cgroup: {error}"))
+            })?
+        } else {
+            Command::new(program)
+        };
+        if python_adapter {
+            cmd.args(["-m", "plangraph.spawner.cli"]);
+        }
         cmd.arg("--state").arg(self.0).args(args);
         run_command_input(cmd, timeout, input)
     }
@@ -150,6 +180,7 @@ mod tests {
 
     // PG_SPAWND_ADAPTER is process-global: the tests that set it run one at a time.
     static ADAPTER_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn timeout_kills_group_and_bounds_capture() {
         let _env = ADAPTER_ENV.lock().unwrap_or_else(|e| e.into_inner());
