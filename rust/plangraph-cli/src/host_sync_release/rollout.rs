@@ -20,6 +20,8 @@ use std::{
 mod health_checks;
 #[path = "rollout_mirrors.rs"]
 mod mirrors;
+#[path = "render.rs"]
+mod render;
 #[path = "rollout_restore.rs"]
 pub(super) mod restore;
 use health_checks::{binary_health, failed_units, health};

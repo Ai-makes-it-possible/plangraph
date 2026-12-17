@@ -4,6 +4,12 @@ documentation = "docs/spec-tools.md#start-from-a-plan"
 ["plangraph feed --live-facts"]
 documentation = "docs/writer-feeder.md"
 
+["Keeper merge timers resume after a restart"]
+documentation = "docs/KEEPER.md"
+
+["Host sync installs the managed render unit"]
+documentation = "deploy/README.md#live-page-follow-main-and-render"
+
 ["plangraph spec render"]
 documentation = "docs/spec-tools.md#validate-and-render"
 

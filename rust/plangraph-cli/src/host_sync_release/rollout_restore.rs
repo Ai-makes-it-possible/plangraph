@@ -134,12 +134,20 @@ impl Snapshot {
     }
 
     /// Publish tracked unit files through same-directory replacement.
-    pub(super) fn install_units(&self, config: &Config, home: &Path) -> Result<(), String> {
+    pub(super) fn install_units(&mut self, config: &Config, home: &Path) -> Result<(), String> {
         if config.units.is_empty() {
             return Ok(());
         }
         let target = unit_dir(home);
         fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+        let render = config
+            .units
+            .iter()
+            .any(|name| name == super::render::SERVICE);
+        if render {
+            let revision = self.sha.clone();
+            super::render::install(self, &config.repo, &revision, home, &target)?;
+        }
         for name in &config.units {
             let from = self.repo.join("deploy/systemd").join(name);
             let mode = fs::symlink_metadata(&from).map_err(|e| e.to_string())?;
@@ -148,7 +156,11 @@ impl Snapshot {
             }
             replace(&from, &target.join(name))?;
         }
-        reload(&self.repo)
+        reload(&self.repo)?;
+        if render {
+            super::render::restart(&self.repo)?;
+        }
+        Ok(())
     }
 
     /// Roll the pinned checkout and each captured file back, keeping the journal on any failure.

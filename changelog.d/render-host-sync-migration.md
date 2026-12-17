@@ -1,0 +1,1 @@
+- Host sync installs the approved renderer and trusted gate source, backs up superseded render commands, and verifies that the new unit starts before recording activation.

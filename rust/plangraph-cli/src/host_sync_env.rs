@@ -44,7 +44,8 @@ pub(super) fn create(path: &Path, contents: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn assignment(key: &str, path: &Path) -> io::Result<String> {
+/// Encode a path in the systemd EnvironmentFile syntax used by the managed units.
+pub(super) fn assignment(key: &str, path: &Path) -> io::Result<String> {
     let value = path
         .to_str()
         .filter(|value| !value.contains(['\n', '\r', '\0']))

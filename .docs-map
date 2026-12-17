@@ -185,6 +185,7 @@ rust/pg-spawnd/tests/lane_admit/keeper.rs -> docs/native-writer-progress-admissi
 rust/plangraph-cli/src/ci_watch/keeper/incident.rs -> CONTRIBUTING.md
 rust/plangraph-cli/tests/lessons/keeper_fixture.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/host_sync_release/fleet.rs -> docs/KEEPER.md
+rust/plangraph-cli/tests/merge_close_restart.rs -> docs/KEEPER.md
 rust/plangraph-cli/src/land/parallel.rs -> docs/landing-train.md
 rust/pg-train-model/src/dynamics/** -> rust/pg-train-model/dynamics.md
 rust/pg-train-model/tests/dynamics* -> rust/pg-train-model/dynamics.md
@@ -289,6 +290,8 @@ rust/plangraph-cli/src/ci_watch/train_reds*.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/delivery.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/reseat*.rs -> docs/landing-train.md
 rust/plangraph-cli/src/host_sync_release/rollout*.rs -> deploy/systemd/README.md
+rust/plangraph-cli/src/host_sync_release/render.rs -> deploy/README.md
+rust/plangraph-cli/tests/host_sync_rollout/render.rs -> deploy/README.md
 rust/plangraph-cli/tests/host_sync_rollout.rs -> deploy/systemd/README.md
 rust/plangraph-cli/src/land/deploy_sequence_landed*.rs -> docs/landing-train.md
 rust/worker-core/src/retired.rs -> docs/ci-gate.md

@@ -57,6 +57,14 @@ or copied into a unit or into `render.env`.
 `plangraph-render.service.d/` as `.example` files (`kg.conf.example` for the knowledge-graph sidecar,
 `live-tree.conf.example` for overriding the live tree location); copy without the suffix to make one live.
 
+For a managed host, include `plangraph-render.service` in the host-sync rollout
+policy's `units` list. Prepare `render.env` using the example and include
+`PG_TOKEN_FILE`. On the next gated release, host sync installs the trusted gate
+modules from the approved revision and points `PLANGRAPH_TRUSTED_SRC` at them.
+It backs up drop-ins that replace render commands with a `.conf.backup` suffix,
+reloads the user manager, and restarts the render service before recording the
+activation. A failed restart restores the previous unit, drop-ins and environment.
+
 ## Host Bootstrap & Spawner Setup
 
 `bootstrap.sh` (Linux) and `bootstrap.ps1` (Windows) are the one plangraph-owned worker-online procedure.
