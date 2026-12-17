@@ -1,29 +1,33 @@
 //! Linux scope for adapters that start detached seat supervisors.
 
-use std::{ffi::OsStr, process::Command};
+use std::{ffi::OsStr, io, process::Command};
 
-/// Move the spawning adapter before it can fork a supervisor inside the daemon's service cgroup.
+/// Move spawning adapters out of the daemon's cgroup unless the host opts out.
 #[cfg(target_os = "linux")]
 pub(super) fn scope_spawn(
     program: &OsStr,
-    cgroups: &str,
+    supervisor_scope: Option<&OsStr>,
+    read_cgroups: impl FnOnce() -> io::Result<String>,
     make: impl FnOnce(&OsStr) -> Command,
-) -> Command {
-    let in_serve = cgroups.lines().any(|line| {
+) -> io::Result<Command> {
+    if supervisor_scope == Some(OsStr::new("0")) {
+        return Ok(make(program));
+    }
+    let in_serve = read_cgroups()?.lines().any(|line| {
         line.splitn(3, ':').nth(2).is_some_and(|path| {
             path.split('/')
                 .any(|component| component == "pg-spawnd-serve.service")
         })
     });
     if !in_serve {
-        return make(program);
+        return Ok(make(program));
     }
     // A failed scope launch must fail the spawn. Detached sessions alone inherit the service cgroup.
     let mut scoped = make(OsStr::new("systemd-run"));
     scoped
         .args(["--user", "--scope", "--quiet", "--collect", "--"])
         .arg(program);
-    scoped
+    Ok(scoped)
 }
 
 #[cfg(test)]
@@ -46,9 +50,15 @@ mod tests {
         let program = OsStr::new("seat-adapter");
         let mut wrapped = scope_spawn(
             program,
-            &unified_cgroup("/user.slice/app.slice/pg-spawnd-serve.service"),
+            None,
+            || {
+                Ok(unified_cgroup(
+                    "/user.slice/app.slice/pg-spawnd-serve.service",
+                ))
+            },
             |program| Command::new(program),
-        );
+        )
+        .unwrap();
         wrapped.args(["spawn", "--", "prompt with spaces"]);
         assert_eq!(wrapped.get_program(), "systemd-run");
         assert_eq!(
@@ -67,10 +77,39 @@ mod tests {
         );
         let standalone = scope_spawn(
             program,
-            &unified_cgroup("/user.slice/session.scope"),
+            None,
+            || Ok(unified_cgroup("/user.slice/session.scope")),
             |program| Command::new(program),
-        );
+        )
+        .unwrap();
         assert_eq!(standalone.get_program(), "seat-adapter");
+    }
+
+    /// Opting out retains the command even inside the serve service.
+    #[test]
+    fn scope_opt_out_keeps_the_original_command() {
+        let read = std::cell::Cell::new(false);
+        let mut command = scope_spawn(
+            OsStr::new("seat-adapter"),
+            Some(OsStr::new("0")),
+            || {
+                read.set(true);
+                Ok(unified_cgroup("/pg-spawnd-serve.service"))
+            },
+            |program| Command::new(program),
+        )
+        .unwrap();
+        command.args(["spawn", "--", "prompt with spaces"]);
+
+        assert_eq!(command.get_program(), "seat-adapter");
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            ["spawn", "--", "prompt with spaces"]
+        );
+        assert!(
+            !read.get(),
+            "opt-out must not depend on cgroup availability"
+        );
     }
 
     /// Native review commands retain checkout and host settings when entering a scope.
@@ -79,7 +118,8 @@ mod tests {
         let checkout = tempfile::tempdir().unwrap();
         let scoped = scope_spawn(
             OsStr::new("seat-adapter"),
-            &unified_cgroup("/pg-spawnd-serve.service"),
+            None,
+            || Ok(unified_cgroup("/pg-spawnd-serve.service")),
             |program| {
                 let mut command = Command::new(program);
                 command
@@ -88,7 +128,8 @@ mod tests {
                     .env_remove("PLANGRAPH_PLACED_HOST");
                 command
             },
-        );
+        )
+        .unwrap();
         assert_eq!(scoped.get_program(), "systemd-run");
         assert_eq!(scoped.get_current_dir(), Some(checkout.path()));
         assert!(scoped
@@ -116,9 +157,11 @@ mod tests {
             }
             let mut child = scope_spawn(
                 OsStr::new("sleep"),
-                &unified_cgroup("/pg-spawnd-serve.service"),
+                None,
+                || Ok(unified_cgroup("/pg-spawnd-serve.service")),
                 |program| Command::new(program),
             )
+            .unwrap()
             .arg("60")
             .spawn()
             .unwrap();
