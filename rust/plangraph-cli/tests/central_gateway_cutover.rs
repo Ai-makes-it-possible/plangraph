@@ -1,4 +1,6 @@
 #![cfg(unix)]
+#[path = "central_gateway_cutover/drift_cli.rs"]
+mod drift_cli;
 #[path = "central_gateway_cutover/rollout_policy.rs"]
 mod rollout_policy;
 #[path = "../../test_support/python.rs"]
@@ -310,15 +312,15 @@ fn drift(home: &Path, edge: &Edge) -> Command {
     let bytes = json!({"combos": snapshot}).to_string();
     let export = home.join("approved.json");
     fs::write(&export, &bytes).unwrap();
+    let path = env::var_os("PATH").unwrap();
+    let path = env::join_paths(std::iter::once(home.to_owned()).chain(env::split_paths(&path))).unwrap();
     let mut cmd = Command::new("bash");
-    cmd.env_clear().env("PATH", env::var_os("PATH").unwrap()).env("HOME", home);
+    cmd.env_clear().env("PATH", path).env("HOME", home);
     cmd.env("DATA_DIR", home.join("data")).env("AUTOOS_KEYS_FILE", home.join("absent-keys.yml"));
     cmd.env("AUTOOS_OMNIROUTE_URL", edge.url()).env("AUTOOS_DRIFT_SNAPSHOT", export);
     cmd.env("APPROVED_EXPORT_SHA256", format!("{:x}", Sha256::digest(bytes.as_bytes())));
     cmd.envs([
-        ("OMNIROUTE_CONTEXT_KEYCHAIN_DISABLED", "1"),
         ("OMNIROUTE_API_KEY", "inherited-fixture"),
-        ("OMNIROUTE_CLI_SKIP_REPO_ENV", "1"),
         ("APPROVED_EXPORT_TIME", "2026-12-17T00:00:00Z"),
         ("APPROVED_EXPORT_REF", "fixture-approval"),
         ("APPROVED_DEPLOYMENT_REV", "deployment"), ("CENTRAL_DEPLOYMENT_REV", "deployment"),
@@ -371,6 +373,7 @@ fn central_drift_refuses_missing_management_file() {
 #[rustfmt::skip]
 fn central_drift_reads_with_management_file() {
     let home = tempfile::tempdir().unwrap();
+    drift_cli::install(home.path());
     let file = home.path().join("data/.env");
     fs::create_dir(file.parent().unwrap()).unwrap();
     let mut nonce = [0u8; 12];

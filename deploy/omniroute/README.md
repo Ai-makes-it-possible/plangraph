@@ -64,9 +64,9 @@ The owner (Keeper leaf
 credential in that file and out of the arguments, spawner environment and
 receipts.
 
-The central gateway integration test requires the same CLI and Node runtime on
-PATH. It runs the documented block against a loopback gateway with a temporary
-CLI data directory.
+The central gateway integration test puts an OmniRoute CLI stand-in on PATH.
+It runs the documented block against a loopback fixture, which checks that the
+combo reads use the bearer from the temporary CLI data directory.
 
 Set `AUTOOS_DRIFT_SNAPSHOT` to the read-only export approved through
 RT-P0-OR-DRIFT. Take `APPROVED_EXPORT_SHA256`, `APPROVED_EXPORT_TIME`,

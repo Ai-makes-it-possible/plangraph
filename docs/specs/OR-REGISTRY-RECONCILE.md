@@ -280,9 +280,9 @@ points.
   drift modes. Assert stderr names the absent file, the command exits 2 and the fixture receives
   no request. Apply the same check to comment-only values and quoted blank values with trailing
   comments. `central_drift_reads_with_management_file` runs that same playbook block through
-  both real `apply.sh` drift commands with the deployed OmniRoute CLI release on PATH. Use a
-  private fixture directory and a generated bearer value confined to its mode-0600 `.env` and
-  fixture server. Clear inherited auth and isolate CLI contexts. Serve loopback health and an
+  both real `apply.sh` drift commands with an OmniRoute CLI stand-in first on PATH. Have the
+  stand-in accept only `--output json --no-color combo list` and send the generated bearer from
+  the private fixture directory's mode-0600 `.env`. Clear inherited auth. Serve loopback health and an
   authorized combo list matching both the scratch approved export and the rendered registry.
   Assert each `GET /api/combos` carries the fixture bearer and both reads exit 0. Return 401 for a
   different bearer and assert exit 3. Assert the fixture value is absent from arguments and captured

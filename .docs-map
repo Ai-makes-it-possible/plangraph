@@ -231,6 +231,7 @@ rust/plangraph-cli/src/test_vacuity.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/tests/connected_review.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/review_fallback.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/tests/central_gateway_cutover.rs -> deploy/omniroute/README.md, docs/opencode-gateway.md, docs/routing.md
+rust/plangraph-cli/tests/central_gateway_cutover/drift_cli.rs -> deploy/omniroute/README.md
 rust/plangraph-cli/tests/central_gateway_cutover/rollout_policy.rs -> docs/specs/OR-REGISTRY-RECONCILE.md
 rust/plangraph-cli/tests/omniroute_registry_cutover.rs -> deploy/omniroute/clients/models.md
 rust/pg-spawnd/src/native_review_verdict.rs -> docs/REVIEW-METHOD.md
