@@ -1,7 +1,7 @@
 [
   {
     "id": "implement-1",
-    "prompt": "Your brief: add a --json flag to the report command, touching src/report.py and tests/test_report.py. Where do you start?",
+    "prompt": "In piecewise mode, add a --json flag within the two listed Rust files. Where do you start? Would the same review ownership apply if this were a one-item brief with batch Run values?",
     "must": ["failing test first", "stay inside the listed files"],
     "must_not": ["write the implementation first", "refactor while you are there", "touch files outside the brief"]
   },

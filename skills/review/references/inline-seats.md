@@ -1,18 +1,21 @@
 # Inline seats
 
-Read when your role header names tool mode `inline`.
+Read when preparing or verifying an inline brief. The spawner injects the inline review
+rules from `src/plangraph/config/role_headers.json`. Check the rendered prompt for the
+inline header, complete supplied patch, applicable lesson extracts, named CI evidence,
+output limit and exact closing contract. Resolve missing material before dispatch.
 
-Your role header names your tool mode. With tool mode `inline` you have no file or
-shell tools (a tool call you try fails): the diff of the change is quoted in this
-prompt, and this file replaces every instruction in `skills/review/SKILL.md` that needs a tool.
+Include these instructions in the delivered inline brief:
 
-- Validated means a quoted diff line with its `file:line`. Do not run or ask for a test
-  run; name the CI evidence the brief lists (job names, summary lines) instead, and say
-  that you did not run it.
-- Open no file and do not use the skill tool. Write `FILES READ: diff only`. The spawner
-  uses this declaration to distinguish advisory findings from acceptance evidence.
-- Findings need only the quoted diff lines; what you cannot see in the diff goes under
-  "Unverified" and never blocks.
-- You always give the verdict: the `HEAD:` line and the final `VERDICT:` line. Never
-  decline the verdict because you could not run something; judge the diff you can read.
+> Do not run or ask for tests. Name the supplied CI evidence and say you did not run it.
+
+Verify that wording in the rendered brief before dispatch. The inline header replaces
+instructions that need tools. Inline seats open no files and use no skill tool. Validate
+findings with quoted diff lines and their `file:line`. Cite the CI job names and summary
+lines supplied in the brief.
+Put anything the diff does not show under Unverified and never let it block. Give the
+full `HEAD:` and the final `VERDICT:` even when tools are unavailable.
+
+The header's `FILES READ: diff only` declaration identifies advisory evidence.
+Require the repository seat's own evidence whenever the gate requires repository access.
 

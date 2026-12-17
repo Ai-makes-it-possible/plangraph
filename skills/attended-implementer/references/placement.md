@@ -5,6 +5,7 @@ Read before you start a job that needs memory, CPU or disk, and at each oversigh
 ## Contents
 
 - Measure
+- Load balancing
 - Place
 - Spread finding
 
@@ -20,13 +21,23 @@ Per host, from the host itself (through the spawner's host health,
 
 Read the numbers the same turn you place; a number from an earlier beat is history.
 
+## Load balancing
+
+Use the controller for reading, planning and editing. Run tests, builds and commands over about
+1 GB of memory or one minute of CPU on a connected host in a scratch clone the agent removes.
+Use the controller fallback in the operating model only when every connected host is refused.
+Place checkout-based seats through the spawner. Give a placement fault to a writer or
+fix the authorised host state after backup. Fill the places that remain available.
+
 ## Place
 
 - Pick the host with the most available memory that has free disk above its floor and load below
   its core count. The controller is last: it runs the keeper.
 - The brief names the host in its "where it runs" field. A brief without it is not sent.
-- A job on a connected host works in a scratch clone (`git clone` or a worktree on that host),
-  with its own `CARGO_TARGET_DIR`, and removes it when it reports. Never run in a live checkout.
+- A job on a connected host works in a scratch clone (`git clone` or a worktree on that host).
+  The launcher assigns the per-run `CARGO_TARGET_DIR` and owns its cleanup. Inherit it and
+  build one package at a time. Leave the target and its cleanup to the launcher. Remove the
+  run's scratch checkout when it reports. Never run in a live checkout.
 - Sessions that need a checkout and tests are launched there through the spawner
   (`plangraph_agent_spawn`, `plangraph_session_launch`) with the host set, not as subagents of
   your own process.
