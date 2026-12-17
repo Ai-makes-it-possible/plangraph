@@ -2,22 +2,49 @@
   "project": "plangraph",
   "cards": {
     "LE-ATTENDED-SEAT-EXACT-VERDICT": {
-      "outcome": "Record the landing item as the owner of historical import and defer the seeded audit.",
+      "outcome": "Submit a deterministic second-family audit of the eligible one-family historical scopes already proved by L-min.",
       "read_set": [
-        "docs/specs/LE-ATTENDED-SEAT-EXACT-VERDICT.md",
-        "docs/specs/COMBINED-RANGE-REVIEW-GATE-ON-ALPHA.md"
+        "docs/specs/COMBINED-RANGE-REVIEW-GATE-ON-ALPHA.md",
+        "docs/specs/LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW.md",
+        "docs/specs/PIPELINE-REVIEW-CHOKE-POINTS.md",
+        "rust/worker-core/src/review_part_client.rs",
+        "rust/worker-core/src/review_part_acceptance.rs"
       ],
-      "exports": [],
+      "write_set": [
+        "rust/plangraph-cli/src/review.rs",
+        "rust/plangraph-cli/src/review_gate_seat.rs",
+        "rust/plangraph-cli/src/review_gate_landing.rs",
+        "rust/plangraph-cli/src/review_gate_intake.rs",
+        "rust/plangraph-cli/src/review_gate_audit_import.rs",
+        "rust/plangraph-cli/tests/review_alpha_coverage.rs",
+        "rust/plangraph-cli/tests/review_alpha_coverage/audit_import.rs",
+        "rust/plangraph-cli/tests/review_alpha_coverage/support.rs",
+        "docs/REVIEW-METHOD.md",
+        "docs/landing-train.md",
+        "docs/SPAWNER.md",
+        "changelog.d/LE-ATTENDED-SEAT-EXACT-VERDICT.md"
+      ],
+      "exports": [
+        "rust/plangraph-cli/src/review.rs:run",
+        "rust/plangraph-cli/src/review_gate_audit_import.rs:audit_imported"
+      ],
       "forbid_paths": [
-        "rust/",
-        "src/",
-        "tools/"
+        "src/plangraph/",
+        "tools/new_code_allowlist.txt",
+        ".github/workflows/"
       ],
-      "smoke_checks": [],
-      "window_class": null,
-      "risk_tags": [],
-      "estimate_tokens": 0,
-      "write_set": []
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_choke_points && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test review_alpha_coverage",
+      "heldout_check": "pg-l4-audit-heldout",
+      "window_class": "256k",
+      "risk_tags": [
+        "auth",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 117000
     }
   }
 }

@@ -1,0 +1,40 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "EXPERIMENT-SECOND-REVIEW-FAMILY-MARGINAL-YIELD": {
+      "outcome": "Measure the marginal validated HIGH yield and cost of a second independent review family on already scheduled matched parts.",
+      "read_set": [
+        "rust/pg-spawnd/src/health_cli.rs",
+        "rust/pg-spawnd/src/review_health.rs",
+        "rust/pg-spawnd/src/review_acceptance.rs",
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "docs/specs/LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW.md",
+        "docs/REVIEW-METHOD.md"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/health_cli.rs",
+        "rust/pg-spawnd/src/review_family_yield.rs",
+        "rust/pg-spawnd/tests/review_family_yield.rs",
+        "docs/REVIEW-METHOD.md",
+        "docs/evidence/EXPERIMENT-SECOND-REVIEW-FAMILY-MARGINAL-YIELD.md",
+        ".docs-map",
+        "changelog.d/EXPERIMENT-SECOND-REVIEW-FAMILY-MARGINAL-YIELD.md"
+      ],
+      "exports": [
+        "pg-spawnd health report --review-family-bundle DIR",
+        "review-family evidence bundle schema 1"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_family_yield",
+      "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_family_yield family_yield_requires_served_families_exact_parts_and_followup",
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 24300
+    }
+  }
+}

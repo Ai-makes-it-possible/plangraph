@@ -1,0 +1,19 @@
+path	write	budget	entry points	new or changed
+rust/worker-core/src/lib.rs	write	220	Register the Rust command or call path	changed
+rust/worker-core/src/base_fresh.rs	write	220	Implement the behavior specified above	new
+rust/worker-core/tests/base_fresh.rs	write	260	Production-entry regression and synthetic fixtures	new
+rust/plangraph-cli/src/main.rs	write	220	Register the Rust command or call path	changed
+rust/plangraph-cli/src/base_fresh.rs	write	220	Use the existing production path for this behavior	changed
+rust/plangraph-cli/tests/base_fresh.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/src/native_writer_base.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/native_writer_base_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/src/native_writer_moving_main_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/src/native_writer_placement_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/tests/writer_base_tracking.rs	write	260	Production-entry regression and synthetic fixtures	new
+src/plangraph/spawner/base_fresh.py	write	220	Replace the existing policy body with the Rust command	changed
+.docs-map	write	220	Source-to-document coverage for new Rust paths	changed
+docs/SPAWNER.md	write	100	Document the affected behavior and checks	changed
+docs/placement-rules.md	write	100	Document the affected behavior and checks	changed
+docs/native-codex-writer.md	write	100	Document the affected behavior and checks	changed
+docs/REVIEW-METHOD.md	write	100	Document the affected behavior and checks	changed
+changelog.d/writer-base-tracking.md	write	12	Record this deployed behavior	new

@@ -1,0 +1,59 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LAB-PROFILE-NO-TRAINING-LEGS-AND-JAILED-WRITERS": {
+      "outcome": "Verify the four R1.1/C1 bindings and execute deterministic Step 0 under sealed evidence and receipt-based nested-call budget admission.",
+      "read_set": [
+        "rust/pg-spawnd/src/native_writer_lab.rs",
+        "rust/pg-spawnd/src/seat_admission.rs",
+        "rust/pg-spawnd/src/reconcile_slots.rs",
+        "rust/worker-core/src/lab_profile.rs",
+        "rust/worker-core/src/writer_salvage.rs",
+        "rust/worker-core/src/writer_families.rs",
+        "rust/worker-core/src/run/record_io.rs",
+        "rust/worker/src/phase_workflow.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/lib.rs",
+        "rust/pg-spawnd/src/experiment_admission.rs",
+        "rust/pg-spawnd/src/experiment_checkpoint.rs",
+        "rust/pg-spawnd/src/experiment_step_zero.rs",
+        "rust/pg-spawnd/src/experiment_evidence.rs",
+        "rust/pg-spawnd/src/native_writer_lab.rs",
+        "rust/pg-spawnd/src/native_writer_review_route.rs",
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/tests/experiment_admission.rs",
+        "rust/pg-spawnd/tests/experiment_step_zero.rs",
+        "docs/SPAWNER.md",
+        "docs/native-codex-writer.md",
+        "docs/operations/experiment-step-zero.md",
+        "capabilities.toml",
+        ".docs-map",
+        "changelog.d/LAB-PROFILE-NO-TRAINING-LEGS-AND-JAILED-WRITERS.md",
+        "docs/site-config.md"
+      ],
+      "exports": [
+        "ExperimentBindingV1",
+        "ExperimentEvidenceManifestV1",
+        "ExperimentLiabilityV1",
+        "pg-spawnd lab step-zero --bundle DIR"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test experiment_admission && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test experiment_step_zero",
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "secrets",
+        "money",
+        "live-step"
+      ],
+      "estimate_tokens": 24000
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SCCACHE-INSTALLED-AND-USED-ON-EVERY-HOST": {
+      "outcome": "Decide per host whether sccache improves isolated warm builds across worktrees using paired 10+10 trials.",
+      "read_set": [
+        "rust/plangraph-cli/src/setup_artifact.rs",
+        "rust/plangraph-cli/src/setup.rs",
+        "rust/pg-spawnd/src/native_writer_policy.rs",
+        "rust/worker-core/src/cargo_run_target.rs",
+        "docs/TESTING.md",
+        "docs/host-tools.md",
+        "docs/specs/LE-FIX-ROUND-MINUTES-ARE-WAITS-ON-TESTS-NO-TELEMETRY.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/setup.rs",
+        "rust/plangraph-cli/src/setup_sccache_trial.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/tests/sccache.rs",
+        "docs/host-tools.md",
+        "docs/TESTING.md",
+        "docs/evidence/SCCACHE-INSTALLED-AND-USED-ON-EVERY-HOST.md",
+        ".docs-map",
+        "changelog.d/SCCACHE-INSTALLED-AND-USED-ON-EVERY-HOST.md"
+      ],
+      "exports": [
+        "plangraph setup sccache-trial --bundle DIR"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test sccache && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib native_writer_policy_tests",
+      "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test sccache sccache_trial_replay_refuses_incomplete_pairs_and_shared_stats",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 26100
+    }
+  }
+}

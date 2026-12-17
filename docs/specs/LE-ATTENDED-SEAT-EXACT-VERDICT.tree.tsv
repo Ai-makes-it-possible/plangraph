@@ -1,1 +1,13 @@
 path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/review.rs	write	45	Select authenticated historical audit preview or apply and bind the journal locator	changed
+rust/plangraph-cli/src/review_gate_seat.rs	write	55	Hand verified live or settled freeze and candidate evidence to the historical audit adapter	changed
+rust/plangraph-cli/src/review_gate_landing.rs	write	75	Verify settled historical freeze through a separate audit-only mode	changed
+rust/plangraph-cli/src/review_gate_intake.rs	write	55	Reuse the intake parser against exact settled refs and matching digests	changed
+rust/plangraph-cli/src/review_gate_audit_import.rs	write	220	Select proved one-family scopes and submit only the authorized T2 optional roster	new
+rust/plangraph-cli/tests/review_alpha_coverage.rs	write	12	Register historical audit tests and preserve import regressions	changed
+rust/plangraph-cli/tests/review_alpha_coverage/audit_import.rs	write	300	Compiled preview, apply, settled replay and no duplicate seat or repair	new
+rust/plangraph-cli/tests/review_alpha_coverage/support.rs	write	80	Synthetic settled freeze links, candidate service capture and private audit fixtures	changed
+docs/REVIEW-METHOD.md	write	45	Historical eligibility, explicit apply, provenance and output	changed
+docs/landing-train.md	write	35	Historical archive input, settled locator and replacement replay	changed
+docs/SPAWNER.md	write	15	Shared scope dispatch and deduplication for the historical cohort	changed
+changelog.d/LE-ATTENDED-SEAT-EXACT-VERDICT.md	write	10	Describe deferred historical sample and disposition	new

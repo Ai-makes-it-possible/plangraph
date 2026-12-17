@@ -1,0 +1,10 @@
+path	disposition	budget	entry points	status
+.github/workflows/tests.yml	write	320	CI affected merge-group guard execution and workflow gate	changed
+rust/plangraph-cli/src/ci_select/command.rs	write	320	CI affected merge-group guard execution and workflow gate	changed
+rust/plangraph-cli/src/ci_select/guards.rs	write	320	CI affected merge-group guard execution and workflow gate	new
+rust/plangraph-cli/src/ci_select/gate.rs	write	320	CI affected merge-group guard execution and workflow gate	changed
+rust/plangraph-cli/src/ci_select/policy_tests.rs	write	320	CI affected merge-group guard execution and workflow gate	changed
+rust/plangraph-cli/tests/ci_workflow_rules/pytest_selection.rs	write	220	CI affected merge-group guard execution and workflow gate	changed
+docs/ci-gate.md	write	45	CI affected merge-group guard execution and workflow gate	changed
+docs/TESTING.md	write	45	CI affected merge-group guard execution and workflow gate	changed
+changelog.d/LE-WRITER-FAST-CHECKS-SKIP-TREE-WIDE-GUARD-TESTS.md	write	12	CI affected merge-group guard execution and workflow gate	new

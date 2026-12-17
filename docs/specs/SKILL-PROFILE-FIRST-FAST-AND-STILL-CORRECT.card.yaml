@@ -1,0 +1,40 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SKILL-PROFILE-FIRST-FAST-AND-STILL-CORRECT": {
+      "outcome": "Capture one command's resource use and host traits in a versioned report suitable for an equivalent before and after comparison.",
+      "read_set": [
+        "rust/plangraph-cli/src/site/host_profile.rs",
+        "rust/worker-core/src/host_profile.rs",
+        "rust/worker-core/src/run/record_io.rs",
+        "skills/profiling/SKILL.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/profile_capture.rs",
+        "rust/plangraph-cli/src/profile_capture_linux.rs",
+        "rust/plangraph-cli/tests/profile_capture.rs",
+        "skills/profiling/SKILL.md",
+        "docs/TESTING.md",
+        "capabilities.toml",
+        ".docs-map",
+        "changelog.d/SKILL-PROFILE-FIRST-FAST-AND-STILL-CORRECT.md"
+      ],
+      "exports": [
+        "plangraph profile capture --out FILE -- COMMAND ARG...",
+        "ProfileCaptureV1"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test profile_capture",
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 24000
+    }
+  }
+}

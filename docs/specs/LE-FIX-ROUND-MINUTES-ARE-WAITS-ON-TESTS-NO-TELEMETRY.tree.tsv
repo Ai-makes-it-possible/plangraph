@@ -1,2 +1,22 @@
-path	write	budget	entry points	new or changed
-docs/evidence/LE-FIX-ROUND-MINUTES-ARE-WAITS-ON-TESTS-NO-TELEMETRY.md	write	130	dated deployment evidence	new
+path	disposition	budget	entry points	new or changed
+rust/pg-spawnd/src/session/round_native.rs	write	115	native stage join	changed
+rust/pg-spawnd/src/session/round_native_tests.rs	write	135	round-watch native fixture	changed
+rust/pg-spawnd/src/session/round_cli.rs	write	55	round-watch evidence replay	changed
+rust/pg-spawnd/src/session/round_cli_tests.rs	write	100	round-watch CLI	changed
+rust/pg-spawnd/src/session/round_evidence.rs	write	300	round-watch evidence replay	new
+rust/worker-core/src/run/resource.rs	write	85	process group sampler	changed
+rust/worker-core/src/run/mod.rs	write	55	terminal run record	changed
+rust/worker-core/src/cargo_run_target.rs	write	65	actual seed selection	changed
+rust/worker-core/tests/cargo_run_target.rs	write	85	seed copy fixture	changed
+rust/pg-spawnd/src/native_writer_host.rs	write	100	native scoped phase capture	changed
+rust/plangraph-cli/src/fast_check_readiness.rs	write	60	FAST-CHECK-PHASE	changed
+rust/plangraph-cli/src/fast_check_queue.rs	write	55	queue wait outcome	changed
+rust/plangraph-cli/tests/fast_checks.rs	write	80	fast-checks command	changed
+docs/evidence/LE-FIX-ROUND-MINUTES-ARE-WAITS-ON-TESTS-NO-TELEMETRY.md	write	100	baseline replay	new
+docs/SPAWNER.md	write	45	round-watch	changed
+docs/host-tools.md	write	25	Cargo queue evidence	changed
+CONTRIBUTING.md	write	25	fast-check phase protocol	changed
+.docs-map	write	16	map new Rust module and its tests to the named command reference	changed
+changelog.d/LE-FIX-ROUND-MINUTES-ARE-WAITS-ON-TESTS-NO-TELEMETRY.md	write	12	change and private evidence procedure	changed
+rust/pg-spawnd/src/native_writer_cargo.rs	write	70	native slot acquisition outcome	changed
+docs/native-codex-writer.md	write	30	native resource and queue evidence	changed

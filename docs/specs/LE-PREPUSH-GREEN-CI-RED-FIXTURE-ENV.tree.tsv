@@ -1,0 +1,10 @@
+path	disposition	budget	entry points	status
+rust/worker-core/tests/keeper_placement_report.rs	write	220	host-sync and Keeper placement fixtures	changed
+rust/plangraph-cli/tests/host_sync_env.rs	write	220	host-sync and Keeper placement fixtures	changed
+rust/plangraph-cli/tests/host_sync_env/profile.rs	write	220	host-sync and Keeper placement fixtures	changed
+rust/plangraph-cli/tests/host_sync_env/hermetic.rs	write	220	host-sync and Keeper placement fixtures	new
+docs/placement-rules.md	write	45	host-sync and Keeper placement fixtures	changed
+docs/host-tools.md	write	45	host-sync and Keeper placement fixtures	changed
+docs/TESTING.md	write	45	host-sync and Keeper placement fixtures	changed
+.docs-map	write	10	host-sync and Keeper placement fixtures	changed
+changelog.d/LE-PREPUSH-GREEN-CI-RED-FIXTURE-ENV.md	write	12	host-sync and Keeper placement fixtures	new

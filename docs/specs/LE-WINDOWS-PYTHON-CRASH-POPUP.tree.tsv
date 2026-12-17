@@ -1,0 +1,7 @@
+path	disposition	budget	entry points	status
+rust/plangraph-cli/src/evidence.rs	write	320	offline Windows popup evidence check	changed
+rust/plangraph-cli/src/evidence/popup.rs	write	320	offline Windows popup evidence check	new
+rust/plangraph-cli/tests/popup_evidence.rs	write	220	offline Windows popup evidence check	new
+.docs-map	write	10	offline Windows popup evidence check	changed
+docs/operations/windows-popup-diagnostics.md	write	45	offline Windows popup evidence check	new
+changelog.d/LE-WINDOWS-PYTHON-CRASH-POPUP.md	write	12	offline Windows popup evidence check	new

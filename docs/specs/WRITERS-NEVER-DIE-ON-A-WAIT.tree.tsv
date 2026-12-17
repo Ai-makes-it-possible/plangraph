@@ -1,0 +1,13 @@
+path	write	budget	entry points	new or changed
+src/plangraph/spawner/seat_spawn.py	write	220	Replace the existing policy body with the Rust command	changed
+src/plangraph/spawner/overflow.py	write	220	Replace the existing policy body with the Rust command	changed
+rust/plangraph-cli/src/main.rs	write	220	Register the Rust command or call path	changed
+rust/plangraph-cli/src/fixed_checkout_admission.rs	write	220	Implement the behavior specified above	new
+rust/pg-spawnd/tests/placement_spawn.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/tests/overflow_placed_base.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/tests/fixed_checkout_drain.rs	write	260	Production-entry regression and synthetic fixtures	new
+.docs-map	write	220	Source-to-document coverage for new Rust paths	changed
+docs/SPAWNER.md	write	100	Document the affected behavior and checks	changed
+docs/operations/spawner-admission-queue.md	write	100	Document the affected behavior and checks	changed
+docs/placement-rules.md	write	100	Document the affected behavior and checks	changed
+changelog.d/fixed-checkout-queue.md	write	12	Record this deployed behavior	new

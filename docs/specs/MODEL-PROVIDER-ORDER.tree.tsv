@@ -1,0 +1,54 @@
+path	disposition	budget	entry points	status
+.docs-map	write	24	E1 E2 E3 E4	changed
+changelog.d/MODEL-PROVIDER-ORDER.md	write	12	E1 E2 E3 E4	new
+docs/SPAWNER.md	write	36	E1 E2 E3 E4	changed
+docs/native-codex-writer.md	write	34	E2 E3 E4	changed
+docs/routing.md	write	45	E1 E2 E3	changed
+docs/worker-sandbox.md	write	18	E3	changed
+rust/Cargo.lock	write	12	E1 E2	changed
+rust/pg-spawnd/Cargo.toml	write	3	E1 E2	changed
+rust/pg-spawnd/src/cli.rs	write	28	E1 E2	changed
+rust/pg-spawnd/src/cli_review.rs	write	62	E1 E2 E4	changed
+rust/pg-spawnd/src/dispatch_prepare.rs	write	205	E2 E3	new
+rust/pg-spawnd/src/late_review.rs	write	24	E4	changed
+rust/pg-spawnd/src/launch.rs	write	63	E2 E3	changed
+rust/pg-spawnd/src/main.rs	write	14	E1 E2 E3	changed
+rust/pg-spawnd/src/native_writer.rs	write	26	E2 E3	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	45	E2 E3	changed
+rust/pg-spawnd/src/native_writer_host.rs	write	62	E2 E3	changed
+rust/pg-spawnd/src/native_writer_remote_resume.rs	write	34	E2 E3	changed
+rust/pg-spawnd/src/native_writer_review.rs	write	65	E3 E4	changed
+rust/pg-spawnd/src/native_writer_review_group.rs	write	20	E4	changed
+rust/pg-spawnd/src/native_writer_review_route.rs	write	64	E1 E3	changed
+rust/pg-spawnd/src/native_writer_session.rs	write	32	E2 E3	changed
+rust/pg-spawnd/src/owner_binding_ref.rs	write	200	E1 E2 E3	new
+rust/pg-spawnd/src/owner_order_catalog.rs	write	185	E1 E2	new
+rust/pg-spawnd/src/owner_order_dispatch.rs	write	220	E1 E2 E3 E4	new
+rust/pg-spawnd/src/owner_order_limits.rs	write	165	E1 E2	new
+rust/pg-spawnd/src/placement.rs	write	65	E1 E2 E3	changed
+rust/pg-spawnd/src/placement_admission.rs	write	24	E2 E3	changed
+rust/pg-spawnd/src/prompt.rs	write	34	E2 E3	changed
+rust/pg-spawnd/src/review_part_cli.rs	write	56	E1 E2 E3	changed
+rust/pg-spawnd/src/review_part_executor.rs	write	42	E2 E3	changed
+rust/pg-spawnd/src/review_part_families.rs	write	38	E3 E4	changed
+rust/pg-spawnd/src/review_part_keeper.rs	write	18	E4	changed
+rust/pg-spawnd/src/review_retry.rs	write	46	E2 E3	changed
+rust/pg-spawnd/src/review_split.rs	write	24	E4	changed
+rust/pg-spawnd/src/runs.rs	write	76	E2 E3 E4	changed
+rust/pg-spawnd/src/seat_admission.rs	write	26	E2 E3	changed
+rust/pg-spawnd/src/spawn.rs	write	72	E1 E2 E3	changed
+rust/pg-spawnd/src/tools.rs	write	26	E1 E2 E3	changed
+rust/pg-spawnd/tests/owner_order_dispatch.rs	write	368	E1 E2 E3 E4	new
+rust/pg-spawnd/tests/owner_order_split.rs	write	220	E1 E3 E4	new
+rust/worker-core/src/lib.rs	write	8	E1 E2 E3	changed
+rust/worker-core/src/owner_order.rs	write	165	E1 E2 E3 E4	new
+rust/worker-core/src/project_dispatch_settings.rs	write	165	E1 E2 E3	new
+rust/worker-core/src/review_part_client.rs	write	48	E1 E3	changed
+rust/worker-core/src/review_part_receipt.rs	write	20	E4	changed
+rust/worker-core/src/review_split.rs	write	6	E3	changed
+rust/worker/src/activities.rs	write	35	E3	changed
+rust/worker/src/card_input.rs	write	29	E3	changed
+rust/worker/src/phase.rs	write	27	E3	changed
+rust/worker/src/phase_workflow.rs	write	42	E3	changed
+rust/worker/src/workflow.rs	write	36	E3	changed
+rust/worker/tests/owner_order_dispatch.rs	write	190	E3	new

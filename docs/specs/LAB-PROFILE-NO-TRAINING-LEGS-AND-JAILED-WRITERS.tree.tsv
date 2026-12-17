@@ -1,0 +1,19 @@
+path	disposition	budget	entry points	status
+rust/pg-spawnd/src/lib.rs	write	8	register experiment admission	changed
+rust/pg-spawnd/src/experiment_admission.rs	write	295	durable reservations and settlement	new
+rust/pg-spawnd/src/experiment_checkpoint.rs	write	260	quiesced exact capture and restore	new
+rust/pg-spawnd/src/experiment_step_zero.rs	write	285	frozen C1 fixture	new
+rust/pg-spawnd/src/experiment_evidence.rs	write	245	receipt/review and sealed evidence validation	new
+rust/pg-spawnd/src/native_writer_lab.rs	write	85	lab writer and evaluator producer	changed
+rust/pg-spawnd/src/native_writer_review_route.rs	write	65	shared route admission callback	changed
+rust/pg-spawnd/src/native_writer_review.rs	write	40	native lab consumer of admission	changed
+rust/pg-spawnd/src/cli.rs	write	20	lab step-zero fixture command	changed
+rust/pg-spawnd/tests/experiment_admission.rs	write	330	nested, restart, race and retry	new
+rust/pg-spawnd/tests/experiment_step_zero.rs	write	340	four bindings and deterministic controls	new
+docs/SPAWNER.md	write	42	lab admission and host scope	changed
+docs/native-codex-writer.md	write	35	private lab carrier	changed
+docs/operations/experiment-step-zero.md	write	95	frozen manifest contract and checks	new
+capabilities.toml	write	12	local lab check	new
+.docs-map	write	10	experiment source mappings	changed
+changelog.d/LAB-PROFILE-NO-TRAINING-LEGS-AND-JAILED-WRITERS.md	write	16	change record	changed
+docs/site-config.md	write	20	effective lab policy	changed

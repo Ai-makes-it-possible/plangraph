@@ -1,0 +1,52 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "RESEARCH-GRAPH-SOURCE-CLAIM-LINKS": {
+      "outcome": "Index evidence sources, claims, experiments and decisions by canonical ID in Omnigraph and verify authorized lookup by ID and link.",
+      "read_set": [
+        "skills/evidence-article/SKILL.md",
+        "rust/plangraph-cli/src/evidence/front_matter.rs",
+        "rust/og-memory/src/approved_schema.rs",
+        "rust/og-memory/src/adapters.rs",
+        "rust/og-memory/src/http_recall.rs",
+        "docs/omnigraph/schema.md",
+        "rust/pg-ctx/README.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/evidence.rs",
+        "rust/plangraph-cli/src/evidence/research_graph.rs",
+        "rust/og-memory/src/approved_schema.rs",
+        "rust/og-memory/src/lib.rs",
+        "rust/og-memory/src/research_graph.rs",
+        "rust/og-memory/tests/research_graph.rs",
+        "rust/plangraph-cli/tests/research_graph.rs",
+        "docs/omnigraph/schema.md",
+        "docs/omnigraph/operations.md",
+        "skills/evidence-article/SKILL.md",
+        "capabilities.toml",
+        ".docs-map",
+        "changelog.d/RESEARCH-GRAPH-SOURCE-CLAIM-LINKS.md"
+      ],
+      "exports": [
+        "ResearchGraphManifestV1",
+        "plangraph evidence graph index",
+        "plangraph evidence graph lookup",
+        "plangraph evidence graph compare"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p og-memory --test research_graph && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test research_graph",
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "migration",
+        "public-contract"
+      ],
+      "estimate_tokens": 24000
+    }
+  }
+}

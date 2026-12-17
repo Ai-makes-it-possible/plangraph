@@ -1,0 +1,51 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SETTINGS-EFFECTIVE-PROJECT-LOOP-LIMITS-READBACK": {
+      "outcome": "Show effective project loop limits in the existing Settings tab and save the project's leg-conformance mode through that tab.",
+      "read_set": [
+        "rust/pg-spawnd/src/work_mode_settings.rs",
+        "rust/pg-spawnd/src/round_progress.rs",
+        "rust/pg-spawnd/src/batch_steps_cli.rs",
+        "rust/pg-spawnd/src/step_runner.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "catalog/ai-registry.json",
+        "src/plangraph/web/page_side.js",
+        "src/plangraph/planner/routing.py",
+        "src/plangraph/routing_support/resolver.py"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/settings_web.rs",
+        "rust/pg-spawnd/src/effective_settings.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/worker-core/src/project_dispatch_settings.rs",
+        "rust/pg-spawnd/tests/settings_web.rs",
+        "src/plangraph/web/page_template.html",
+        "docs/site-config.md",
+        "docs/routing.md",
+        "docs/KEEPER.md",
+        ".docs-map",
+        "changelog.d/SETTINGS-EFFECTIVE-PROJECT-LOOP-LIMITS-READBACK.md"
+      ],
+      "exports": [
+        "EffectiveSettingsV1",
+        "GET /settings/project",
+        "POST /settings/project"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test settings_web",
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract"
+      ],
+      "estimate_tokens": 24000
+    }
+  }
+}

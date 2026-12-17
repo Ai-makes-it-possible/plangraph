@@ -1,0 +1,16 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/feeder/capacity.rs	write	75	feeder admission budget	changed
+rust/plangraph-cli/src/feeder/runtime.rs	write	130	feed live and dry run	changed
+rust/plangraph-cli/src/feeder/runtime/live_tests.rs	write	140	production feeder tests	changed
+rust/plangraph-cli/src/feeder/experiment.rs	write	255	feed trial replay and lease	new
+rust/plangraph-cli/tests/feeder.rs	write	85	feed CLI replay	changed
+docs/writer-feeder.md	write	55	feed trial controls	changed
+docs/evidence/WRITERS-PER-HOST-CAPPED-AT-ADMISSION.md	write	80	trial replay	new
+.docs-map	write	16	map new Rust module and its tests to the named command reference	changed
+changelog.d/WRITERS-PER-HOST-CAPPED-AT-ADMISSION.md	write	12	change and private evidence procedure	changed
+changelog.d/feeder-measured-writer-capacity.md	write	14	reuse recorded predecessor change through original entry point	new
+rust/plangraph-cli/src/feeder/mod.rs	write	70	reuse recorded predecessor change through original entry point	changed
+rust/plangraph-cli/src/feeder/run.rs	write	76	reuse recorded predecessor change through original entry point	new
+rust/plangraph-cli/src/oversight/checks/feeder.rs	write	14	reuse recorded predecessor change through original entry point	changed
+rust/plangraph-cli/tests/feeder_batches.rs	write	14	reuse recorded predecessor change through original entry point	changed
+docs/host-tools.md	write	36	document behavior required by the docs map	changed

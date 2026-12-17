@@ -1,0 +1,23 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "REX-USEARCH-DEFERRED": {
+      "outcome": "Record the accepted deferral of Rex and USearch for the planning session.",
+      "read_set": [
+        "skills/plangraph-planning/SKILL.md"
+      ],
+      "write_set": [],
+      "exports": [],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "git diff --check",
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 24000
+    }
+  }
+}

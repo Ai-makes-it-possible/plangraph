@@ -1,0 +1,61 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "EXPERIMENT-SCOPED-MEMORY-RECALL-YIELD": {
+      "outcome": "Measure whether scoped pull memory improves verified task completion over a fixed spec-only control.",
+      "read_set": [
+        "rust/pg-spawnd/src/memory_legs.rs",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/og-memory/src/commands.rs",
+        "docs/og-memory-contract.md",
+        "skills/evidence-acquisition/SKILL.md"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/memory_legs.rs",
+        "rust/pg-spawnd/src/memory_legs_tests.rs",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/native_writer_timing.rs",
+        "rust/pg-spawnd/src/native_writer_test_driver.rs",
+        "rust/pg-spawnd/src/native_writer_tests.rs",
+        "rust/og-memory/src/sync_tests.rs",
+        "rust/plangraph-cli/src/evidence.rs",
+        "rust/plangraph-cli/src/evidence/memory_trial.rs",
+        "rust/plangraph-cli/tests/memory_trial.rs",
+        "docs/og-memory-contract.md",
+        "docs/native-codex-writer.md",
+        "docs/SPAWNER.md",
+        "capabilities.toml",
+        ".docs-map",
+        "changelog.d/EXPERIMENT-SCOPED-MEMORY-RECALL-YIELD.md",
+        "rust/og-memory/src/http.rs",
+        "rust/og-memory/src/http_recall.rs",
+        "rust/og-memory/src/io.rs",
+        "rust/og-memory/src/lib.rs",
+        "rust/og-memory/src/main.rs",
+        "rust/og-memory/src/transport_config.rs",
+        "rust/og-memory/src/writer_privacy.rs",
+        "rust/og-memory/tests/writer_graph.rs",
+        "skills/structured-memory/SKILL.md",
+        "changelog.d/og-memory-native-canary.md",
+        "changelog.d/og-memory-public-writer-graph.md"
+      ],
+      "exports": [
+        "MemoryRecallTelemetryV1",
+        "plangraph evidence memory-trial --bundle DIR"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd memory_legs && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd native_writer && cargo test --manifest-path rust/Cargo.toml -p og-memory --lib && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test memory_trial",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 24000
+    }
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-TRAIN-HOST-SYNC-INSTALLS-PLANGRAPH": {
+      "outcome": "Require each release rollout to prove the installed CLI bytes against the intended release artifact on the same host.",
+      "read_set": [
+        "rust/plangraph-cli/src/deploy_manifest/stamp.rs",
+        "rust/plangraph-cli/src/host_sync_plan.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_restore.rs",
+        "rust/plangraph-cli/src/host_sync_release/fleet.rs",
+        "rust/plangraph-cli/src/host_sync_release/restart_plan.rs",
+        "rust/plangraph-cli/src/host_sync_release/refresh_main.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/host_sync_release.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "rust/plangraph-cli/src/land/deploy_host.rs",
+        "rust/plangraph-cli/src/land/deploy_host_check.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/review.rs",
+        "rust/plangraph-cli/tests/deploy_host_check.rs",
+        "deploy/systemd/README.md",
+        "docs/host-tools.md",
+        "docs/landing-train.md",
+        ".docs-map",
+        "changelog.d/LE-TRAIN-HOST-SYNC-INSTALLS-PLANGRAPH.md"
+      ],
+      "exports": [
+        "host-sync --check-release REPO HEAD structured binary digests"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".filesize-allow",
+        ".filesize-baseline"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout --test deploy_host_check",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 55000
+    }
+  }
+}

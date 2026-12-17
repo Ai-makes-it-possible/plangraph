@@ -1,0 +1,49 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-WRITER-FAST-CHECKS-SKIP-TREE-WIDE-GUARD-TESTS": {
+      "outcome": "Require execution evidence for the independent tree-wide guard set on an affected merge-queue candidate.",
+      "read_set": [
+        ".docs-map",
+        "tools/affected_tests.py",
+        "tests/test_spawner_utf8.py",
+        "tests/test_check_file_size.py",
+        "tests/test_check_new_code_lang.py",
+        "tests/test_check_changelog_docs.py",
+        "rust/plangraph-cli/src/ci_select/args.rs",
+        "rust/plangraph-cli/Cargo.toml",
+        ".github/actions/fleet-helper/action.yml"
+      ],
+      "write_set": [
+        ".github/workflows/tests.yml",
+        "rust/plangraph-cli/src/ci_select/command.rs",
+        "rust/plangraph-cli/src/ci_select/guards.rs",
+        "rust/plangraph-cli/src/ci_select/gate.rs",
+        "rust/plangraph-cli/src/ci_select/policy_tests.rs",
+        "rust/plangraph-cli/tests/ci_workflow_rules/pytest_selection.rs",
+        "docs/ci-gate.md",
+        "docs/TESTING.md",
+        "changelog.d/LE-WRITER-FAST-CHECKS-SKIP-TREE-WIDE-GUARD-TESTS.md"
+      ],
+      "exports": [
+        "plangraph ci run-tree-guards --python PATH --receipt FILE",
+        "plangraph ci tree-guard-ids"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".filesize-allow",
+        ".filesize-baseline"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test ci_workflow_rules tree_guard",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 50000
+    }
+  }
+}

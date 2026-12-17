@@ -1,0 +1,51 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LEG-BENCHMARKS-FETCHED-PER-EFFORT-AND-UTILITY-SHADOWED": {
+      "outcome": "Dispatch twenty concurrent valid spawn cards from a consistent benchmark snapshot while preserving typed admission refusals.",
+      "read_set": [
+        "src/plangraph/planner/routing.py",
+        "src/plangraph/routing_support/catalog_db.py",
+        "src/plangraph/spawner/cli.py",
+        "src/plangraph/spawner/mcp.py",
+        "rust/pg-spawnd/src/errors.rs",
+        "src/plangraph/spawner/overflow.py",
+        "src/plangraph/spawner/bench_entry.py",
+        "src/plangraph/routing_support/catalog_schema.sql"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/benchmark_snapshot.rs",
+        "rust/plangraph-cli/tests/benchmark_snapshot.rs",
+        "src/plangraph/planner/benchmarks.py",
+        "rust/pg-spawnd/tests/benchmark_rows.rs",
+        "rust/pg-spawnd/tests/parallel_spawn.rs",
+        ".docs-map",
+        "docs/routing.md",
+        "docs/SPAWNER.md",
+        "changelog.d/spawn-benchmark-snapshot.md"
+      ],
+      "exports": [
+        "plangraph benchmark-snapshot --db DB",
+        "benchmark_rows_from_db(path) -> (rows, errors)",
+        "BenchRequired",
+        "BenchDataError"
+      ],
+      "forbid_paths": [
+        ".github/workflows",
+        "tools/ci_commit_gate.py",
+        "rust/plangraph-cli/src/land/go_verify.rs"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test benchmark_snapshot && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test benchmark_rows --test parallel_spawn",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 41000
+    }
+  }
+}

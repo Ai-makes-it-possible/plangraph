@@ -1,0 +1,18 @@
+path	disposition	budget	entry points	new or changed
+rust/worker-core/src/review_part_acceptance.rs	write	75	register the G2b policy at the G0 vote boundary and supply the shared coverage result	changed after G0
+rust/worker-core/src/review_authorization.rs	write	40	register the G2b current coverage policy under G0 final action authorization	changed after G0
+rust/worker-core/src/review_part_pin.rs	write	200	typed assignment and pin policy for vote and action checks	new
+rust/worker-core/src/review_part_pin_tests.rs	write	180	pin eligibility, aliases, scope, family and attempt refusals	new
+rust/worker-core/src/review_part_receipt.rs	write	45	versioned references in the existing protected compact receipt	changed after G0 and G1
+rust/pg-spawnd/src/review_part_state.rs	write	55	connect the existing protected assignment store to pin lifecycle	changed
+rust/pg-spawnd/src/review_part_state/pin.rs	write	285	part transaction, slot reservations, generation changes and send claims	new
+rust/pg-spawnd/src/review_part_state/pin_tests.rs	write	170	both-slot races, refusal before send, hedge and crash reconciliation	new
+rust/pg-spawnd/tests/review_part_memory.rs	write	100	Linux large reload uses active bound route fixtures	changed
+rust/plangraph-cli/tests/review_part.rs	write	90	preserve the 48 routing cases and test pinned outside pair and shortage	changed after G2a and G0
+rust/plangraph-cli/tests/review_support/mod.rs	write	95	shared Rust fixture setup and candidate executable checks	changed after G0
+rust/plangraph-cli/tests/review_support/pin_fixture.rs	write	125	protected G2b fixture bindings atop G0 evidence inputs	new
+rust/plangraph-cli/src/review_gate_join_tests.rs	write	100	structured compact receipt, 1001-part reload and stale bindings	changed after G0 and G1
+docs/SPAWNER.md	write	26	protected state and shared pre-send handoff	changed
+docs/REVIEW-METHOD.md	write	32	G2b hook, capacity behavior and current proof	changed
+.docs-map	write	15	map new G2b policy, state and fixture files	changed
+changelog.d/LE-UNREVIEWED-WORK-REACHES-THE-TRAIN-pinned-votes.md	write	8	protected per-part pins and witnesses on reload	new

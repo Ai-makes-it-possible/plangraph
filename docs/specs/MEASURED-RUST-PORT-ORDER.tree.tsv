@@ -1,0 +1,9 @@
+path	disposition	budget	entry points	status
+rust/plangraph-cli/src/throughput.rs	write	35	throughput port-order	changed
+rust/plangraph-cli/src/throughput/port_order.rs	write	245	measured ordering and gaps	new
+rust/plangraph-cli/tests/port_order.rs	write	160	throughput entry and ranking	new
+docs/throughput-telemetry.md	write	48	port-order input and reporting	changed
+docs/ci-gate.md	write	20	S2 retirement handoff	changed
+capabilities.toml	write	10	throughput port-order command	new
+.docs-map	write	8	ranking source and test mappings	changed
+changelog.d/MEASURED-RUST-PORT-ORDER.md	write	16	change record	new

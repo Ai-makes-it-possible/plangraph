@@ -1,0 +1,70 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-PEER-MESSAGES-ROLE-ADDRESS-AND-FORWARD": {
+      "outcome": "Give supported agent harnesses one acknowledged front door for each authorized signed peer message, scoped Keeper mutation and scoped memory submission.",
+      "read_set": [
+        "src/plangraph/fleet_bus/client.py",
+        "src/plangraph/fleet_bus/contract.py",
+        "src/plangraph/keeper/store_messages.py",
+        "src/plangraph/keeper/store_ops.py",
+        "src/plangraph/keeper/api_routes.py",
+        "rust/og-memory/src/legs.rs",
+        "rust/plangraph-cli/src/keeper_events.rs",
+        "rust/pg-spawnd/src/memory_legs.rs",
+        "rust/pg-spawnd/src/adapter_scope.rs",
+        "src/plangraph/keeper/store_verbs.py",
+        "src/plangraph/keeper/api.py",
+        "rust/pg-spawnd/src/session/restart/lifecycle.rs",
+        "src/plangraph/keeper/store_create.py",
+        "tools/fleet-msg"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/agent_write.rs",
+        "rust/plangraph-cli/src/agent_write_tests.rs",
+        "rust/plangraph-cli/src/fleet_msg/mod.rs",
+        "rust/plangraph-cli/src/fleet_msg/endpoint.rs",
+        "rust/plangraph-cli/src/fleet_msg/tests.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/agent_write_relay.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/tests/agent_write_relay.rs",
+        ".docs-map",
+        "docs/KEEPER.md",
+        "docs/keeper-operations.md",
+        "docs/SPAWNER.md",
+        "docs/native-codex-writer.md",
+        "docs/og-memory-contract.md",
+        "changelog.d/agent-write-front-doors.md",
+        "rust/pg-spawnd/src/session/restart/successor.rs",
+        "rust/pg-spawnd/src/session/restart/lifecycle_tests.rs",
+        "docs/spawner-sessions.md"
+      ],
+      "exports": [
+        "plangraph agent-write message",
+        "plangraph agent-write keeper",
+        "plangraph agent-write memory",
+        "agent write request v1"
+      ],
+      "forbid_paths": [
+        ".github/workflows",
+        "tools/ci_commit_gate.py",
+        "rust/plangraph-cli/src/land/go_verify.rs"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph agent_write && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test agent_write_relay && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd ready_starts_the_successor",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "secrets",
+        "public-contract"
+      ],
+      "estimate_tokens": 52000
+    }
+  }
+}

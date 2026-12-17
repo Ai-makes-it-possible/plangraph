@@ -1,0 +1,7 @@
+path	disposition	budget	entry points	status
+skills/scientific-model-building/SKILL.md	write	20	separate calibration and fit requirements	changed
+skills/scientific-model-building/references/tests.md	write	60	definitions and fixture reproduction	changed
+skills/scientific-model-building/evals/evals.json	write	45	skill evaluation examples	changed
+rust/pg-policy/tests/scientific_model_fixtures.rs	write	220	frozen calibration-by-fit controls	new
+AGENTS.md	write	8	docs-map pairing and existing skill index	changed
+changelog.d/SKILL-SCIENTIFIC-MODEL-BUILDING.md	write	16	change record	changed

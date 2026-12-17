@@ -1,0 +1,11 @@
+path	disposition	budget	entry points	status
+rust/plangraph-cli/src/main.rs	write	12	plangraph profile capture	changed
+rust/plangraph-cli/src/lib.rs	write	4	register profile module	changed
+rust/plangraph-cli/src/profile_capture.rs	write	270	capture command and report	new
+rust/plangraph-cli/src/profile_capture_linux.rs	write	260	process and host counter probes	new
+rust/plangraph-cli/tests/profile_capture.rs	write	270	CLI fixture	new
+skills/profiling/SKILL.md	write	48	capture and before/after example	changed
+docs/TESTING.md	write	52	profiling CLI and metric definitions	changed
+capabilities.toml	write	12	profile command	new
+.docs-map	write	8	profile source and test mappings	changed
+changelog.d/SKILL-PROFILE-FIRST-FAST-AND-STILL-CORRECT.md	write	16	change record	changed

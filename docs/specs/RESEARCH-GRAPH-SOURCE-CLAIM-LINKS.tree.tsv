@@ -1,0 +1,14 @@
+path	disposition	budget	entry points	status
+rust/plangraph-cli/src/evidence.rs	write	85	evidence graph index and lookup	changed
+rust/plangraph-cli/src/evidence/research_graph.rs	write	310	manifest import and canonical lookup	new
+rust/og-memory/src/approved_schema.rs	write	110	typed graph nodes and edges	changed
+rust/og-memory/src/lib.rs	write	10	export graph adapter	changed
+rust/og-memory/src/research_graph.rs	write	250	conditional graph publication and revision reads	new
+rust/og-memory/tests/research_graph.rs	write	220	schema and readback	new
+rust/plangraph-cli/tests/research_graph.rs	write	310	CLI privacy and lookup comparison	new
+docs/omnigraph/schema.md	write	65	graph schema and lifecycle	changed
+docs/omnigraph/operations.md	write	45	conditional update and replay	changed
+skills/evidence-article/SKILL.md	write	10	canonical export input	changed
+capabilities.toml	write	12	evidence graph CLI	new
+.docs-map	write	12	research graph and test mappings	changed
+changelog.d/RESEARCH-GRAPH-SOURCE-CLAIM-LINKS.md	write	16	change record	new

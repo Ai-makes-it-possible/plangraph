@@ -1,0 +1,21 @@
+path	disposition	budget	entry points	status
+rust/pg-spawnd/src/lib.rs	write	10	role policy module	changed
+rust/pg-spawnd/src/card_sandbox.rs	write	95	protected role policy selection	changed
+rust/pg-spawnd/src/adapter_scope.rs	write	80	jailed supervised command	changed
+rust/pg-spawnd/src/launch.rs	write	65	prepare and revalidate carrier	changed
+rust/pg-spawnd/src/runs.rs	write	40	supervisor launch boundary	changed
+rust/pg-spawnd/src/native_writer_host.rs	write	35	native admission	changed
+rust/pg-spawnd/src/native_writer_sandbox.rs	write	55	native policy application	changed
+rust/pg-spawnd/src/native_writer_preflight.rs	write	155	reuse preflight commit	new
+rust/pg-spawnd/src/native_writer_preflight_tests.rs	write	55	preflight negative cases	new
+rust/pg-spawnd/src/native_writer_session.rs	write	75	reuse preflight and resume check	changed
+rust/pg-spawnd/src/native_writer_timing.rs	write	10	preflight status	changed
+rust/pg-spawnd/src/cli.rs	write	8	preflight fixture entry point	changed
+rust/pg-spawnd/tests/native_writer_preflight.rs	write	68	headless preflight checks	new
+rust/pg-spawnd/tests/role_sandbox.rs	write	295	carrier and per-role denial checks	new
+rust/pg-spawnd/src/card_sandbox_tests.rs	write	100	update requests and unknown profiles	changed
+docs/SPAWNER.md	write	75	role-by-role policy	changed
+docs/native-codex-writer.md	write	25	preflight and publication	changed
+.docs-map	write	12	sandbox and entitlement test mappings	changed
+changelog.d/native-writer-write-preflight.md	write	10	preflight reuse provenance	new
+changelog.d/AGENT-JAIL.md	write	16	change record	new

@@ -1,0 +1,49 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-LAUNCHERS-IN-REPO-WRITER-SEAT": {
+      "outcome": "Replace attended hand review launch, bundle intake and collector scripts with the existing plangraph review entry point after parity.",
+      "read_set": [
+        "rust/worker-core/src/workspace_bundle.rs",
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "rust/plangraph-cli/src/review_join.rs",
+        "rust/plangraph-cli/src/review_seat_completion.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/review.rs",
+        "rust/plangraph-cli/src/review_git.rs",
+        "rust/plangraph-cli/src/review_part_report.rs",
+        "rust/plangraph-cli/src/review_operator_bundle.rs",
+        "rust/plangraph-cli/src/plan_order_launch.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/tests/plan_order_launch.rs",
+        "rust/plangraph-cli/tests/review_operator_parity.rs",
+        ".docs-map",
+        "docs/SPAWNER.md",
+        "docs/REVIEW-METHOD.md",
+        "skills/attended-implementer/SKILL.md",
+        "changelog.d/LE-LAUNCHERS-IN-REPO-WRITER-SEAT.md"
+      ],
+      "exports": [
+        "plangraph review --git-bundle FILE",
+        "plangraph review --report --collector-bundle DIR"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".filesize-allow",
+        ".filesize-baseline"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test plan_order_launch --test review_operator_parity",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 62000
+    }
+  }
+}

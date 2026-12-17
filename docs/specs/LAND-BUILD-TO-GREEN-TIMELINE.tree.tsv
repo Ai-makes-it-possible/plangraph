@@ -1,0 +1,9 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/landing_report.rs	write	220	Use the existing production path for this behavior	changed
+rust/plangraph-cli/src/landing_report_telemetry.rs	write	220	Implement the behavior specified above	new
+rust/plangraph-cli/tests/landing_report.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/plangraph-cli/tests/fixtures/landing_report_telemetry.json	write	260	Production-entry regression and synthetic fixtures	new
+.docs-map	write	220	Source-to-document coverage for new Rust paths	changed
+docs/landing-train.md	write	100	Document the affected behavior and checks	changed
+docs/throughput-telemetry.md	write	100	Document the affected behavior and checks	changed
+changelog.d/LAND-BUILD-TO-GREEN-TIMELINE.md	write	12	Record this deployed behavior	new

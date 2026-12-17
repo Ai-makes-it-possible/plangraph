@@ -1,0 +1,19 @@
+path	disposition	budget	entry points	new or changed
+capabilities.toml	write	13	Register spec commands in the S1 entry inventory	changed
+.docs-map	write	8	Map spec tools and tests	changed
+rust/plangraph-cli/src/lib.rs	write	3	Register spec CLI module	changed
+rust/plangraph-cli/src/main.rs	write	12	Dispatch spec start and render	changed
+rust/plangraph-cli/src/spec/mod.rs	write	125	Reuse argument and validation dispatch	new
+rust/plangraph-cli/src/spec/start.rs	write	245	Plan-entry producer and current tree format	new
+rust/plangraph-cli/src/spec/render.rs	write	325	Shared validated packet and tree compatibility	new
+rust/plangraph-cli/src/spec/rows.rs	write	220	Typed acceptance and test rows	new
+rust/plangraph-cli/src/spec/reuse.rs	write	160	Base symbol resolver and explicit no-reuse result	new
+rust/plangraph-cli/src/spec/reuse_experiment.rs	write	180	Baseline rescore and deterministic bundle scoring	new
+rust/plangraph-cli/src/batch_size.rs	write	12	Preserve existing batch packet caller	changed
+rust/plangraph-cli/src/batch_spec_facts.rs	write	55	Share packet validation on compatible cards	changed
+rust/plangraph-cli/src/batch_spec_facts_tests.rs	write	48	Keep existing typed-facts behavior and assert shared validation	changed
+rust/plangraph-cli/tests/spec_tools.rs	write	370	CLI red/green fixtures for rendering and scoring	new
+docs/spec-tools.md	write	110	Authoring, compatibility and experiment protocol	new
+docs/KEEPER.md	write	18	Batch spec validation and preserved keeper packet compatibility	changed
+skills/plangraph-planning/references/task-contract.md	write	20	Typed Reuse format and treatment of legacy specs	changed
+changelog.d/SPEC-RENDER-VALIDATES-THE-SET-AND-RENDERS-THREE-BRIEFS.md	write	4	Delivery note	new

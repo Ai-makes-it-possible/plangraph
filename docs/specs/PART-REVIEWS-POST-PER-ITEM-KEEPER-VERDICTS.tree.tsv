@@ -1,0 +1,14 @@
+path	disposition	budget	entry points	status
+rust/pg-spawnd/src/review_part_families.rs	write	320	split review completion and Keeper verdict outbox	changed
+rust/pg-spawnd/src/review_part_keeper.rs	write	320	split review completion and Keeper verdict outbox	changed
+rust/pg-spawnd/src/review_part_credit.rs	write	320	split review completion and Keeper verdict outbox	new
+rust/plangraph-cli/src/keeper_outbox/mod.rs	write	320	split review completion and Keeper verdict outbox	changed
+rust/plangraph-cli/src/keeper_outbox/transport.rs	write	320	split review completion and Keeper verdict outbox	changed
+rust/plangraph-cli/src/keeper_outbox/tests.rs	write	320	split review completion and Keeper verdict outbox	changed
+rust/plangraph-cli/tests/keeper_events.rs	write	220	split review completion and Keeper verdict outbox	changed
+rust/plangraph-cli/tests/keeper_events/part_credit.rs	write	220	split review completion and Keeper verdict outbox	new
+.docs-map	write	10	split review completion and Keeper verdict outbox	changed
+docs/KEEPER.md	write	45	split review completion and Keeper verdict outbox	changed
+docs/SPAWNER.md	write	45	split review completion and Keeper verdict outbox	changed
+docs/REVIEW-METHOD.md	write	45	split review completion and Keeper verdict outbox	changed
+changelog.d/PART-REVIEWS-POST-PER-ITEM-KEEPER-VERDICTS.md	write	12	split review completion and Keeper verdict outbox	new

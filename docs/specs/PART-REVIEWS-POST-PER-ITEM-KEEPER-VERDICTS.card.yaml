@@ -1,0 +1,52 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PART-REVIEWS-POST-PER-ITEM-KEEPER-VERDICTS": {
+      "outcome": "Post one attributable Keeper verdict per eligible item, epoch, round, head and serving family with findings and stable retry behavior.",
+      "read_set": [
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "rust/plangraph-cli/src/review.rs",
+        "src/plangraph/keeper/store_outbox.py",
+        "src/plangraph/keeper/store_review.py",
+        "src/plangraph/keeper/store_tokens.py",
+        "src/plangraph/spawner/notify.py",
+        "tools/seat_verdict.py"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/review_part_families.rs",
+        "rust/pg-spawnd/src/review_part_keeper.rs",
+        "rust/pg-spawnd/src/review_part_credit.rs",
+        "rust/plangraph-cli/src/keeper_outbox/mod.rs",
+        "rust/plangraph-cli/src/keeper_outbox/transport.rs",
+        "rust/plangraph-cli/src/keeper_outbox/tests.rs",
+        "rust/plangraph-cli/tests/keeper_events.rs",
+        "rust/plangraph-cli/tests/keeper_events/part_credit.rs",
+        ".docs-map",
+        "docs/KEEPER.md",
+        "docs/SPAWNER.md",
+        "docs/REVIEW-METHOD.md",
+        "changelog.d/PART-REVIEWS-POST-PER-ITEM-KEEPER-VERDICTS.md"
+      ],
+      "exports": [
+        "Protected split-review item credit input and per-item outcome",
+        "plangraph keeper-outbox part-credit URL BUNDLE_DIR"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".filesize-allow",
+        ".filesize-baseline"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_events part_credit",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract"
+      ],
+      "estimate_tokens": 74000
+    }
+  }
+}

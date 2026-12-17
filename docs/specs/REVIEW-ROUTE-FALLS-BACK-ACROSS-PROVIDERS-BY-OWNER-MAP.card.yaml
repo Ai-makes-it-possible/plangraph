@@ -1,0 +1,67 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "REVIEW-ROUTE-FALLS-BACK-ACROSS-PROVIDERS-BY-OWNER-MAP": {
+      "outcome": "Keep proved independent votes while a quota-limited slot is replaced or parked until its earliest eligible reset.",
+      "read_set": [
+        "docs/specs/LE-UNREVIEWED-WORK-REACHES-THE-TRAIN.md",
+        "docs/specs/RUN-COMPLETION-GENERATION-ACK.md",
+        "docs/specs/TRAIN-SELECTION-MODEL.md",
+        "docs/specs/PIPELINE-REVIEW-CHOKE-POINTS.md",
+        "rust/worker-core/src/reset.rs",
+        "rust/worker-core/src/health_until.rs",
+        "rust/worker-core/src/review_run.rs",
+        "rust/plangraph-cli/src/state_shadow/quota_file.rs",
+        "rust/pg-spawnd/tests/review_part_memory.rs"
+      ],
+      "write_set": [
+        "rust/worker-core/src/run/review_quota.rs",
+        "rust/worker-core/src/run/monitor.rs",
+        "rust/worker-core/src/review_split.rs",
+        "rust/pg-spawnd/src/review_part_state.rs",
+        "rust/pg-spawnd/src/review_part_state/pin.rs",
+        "rust/pg-spawnd/src/review_part_state/quota.rs",
+        "rust/pg-spawnd/src/review_part_attempt.rs",
+        "rust/pg-spawnd/src/review_part_executor.rs",
+        "rust/pg-spawnd/src/review_part_executor_tests.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/src/review_retry/order.rs",
+        "rust/pg-spawnd/src/serve.rs",
+        "rust/plangraph-cli/src/state_shadow/wake.rs",
+        "rust/pg-spawnd/tests/review_quota.rs",
+        "rust/pg-spawnd/tests/review_quota/provider_order.rs",
+        "rust/pg-spawnd/tests/review_quota/managed.rs",
+        "rust/plangraph-cli/tests/completion_generation_ack.rs",
+        ".docs-map",
+        "capabilities.toml",
+        "docs/routing.md",
+        "docs/review-quota-fallthrough.md",
+        "docs/SPAWNER.md",
+        "docs/state-shadow.md",
+        "changelog.d/REVIEW-ROUTE-FALLS-BACK-ACROSS-PROVIDERS-BY-OWNER-MAP.md"
+      ],
+      "exports": [
+        "rust/worker-core/src/run/review_quota.rs:WaitingQuotaV1",
+        "rust/pg-spawnd/src/review_part_state/quota.rs:resume_waiting_slot",
+        "rust/pg-spawnd/src/review_part_executor.rs:run"
+      ],
+      "forbid_paths": [
+        "src/plangraph/",
+        "tools/new_code_allowlist.txt",
+        ".github/workflows/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd review_part_executor && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_quota --test review_part_memory && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test completion_generation_ack",
+      "heldout_check": "pg-g5-heldout",
+      "window_class": "1m",
+      "risk_tags": [
+        "auth",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 254000
+    }
+  }
+}

@@ -1,0 +1,74 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CLAIM-IS-CONDITIONAL-ON-THE-APPROVED-SPEC-REVISION": {
+      "outcome": "Pilot an immutable keeper goal document whose accepted revision controls the approved spec packet used by a fresh claim.",
+      "read_set": [
+        "src/plangraph/keeper/schema_pg_baseline.py",
+        "src/plangraph/keeper/schema_pg.py",
+        "src/plangraph/keeper/store_verbs.py",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/store_context.py",
+        "rust/plangraph-cli/src/keeper_define.rs",
+        "rust/plangraph-cli/src/batch_size.rs",
+        "rust/plangraph-cli/src/batch_spec_facts.rs",
+        "rust/worker/src/keeper_claim.rs",
+        "rust/pg-spawnd/src/native_batch_services.rs",
+        "rust/pg-keeper-backup/src/pg.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/keeper_plan.rs",
+        "rust/plangraph-cli/src/keeper_plan_claim.rs",
+        "rust/plangraph-cli/src/keeper_plan_storage.rs",
+        "rust/plangraph-cli/src/keeper_policy/plan_ingress.rs",
+        "rust/plangraph-cli/src/feeder/workflow.rs",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "rust/plangraph-cli/src/feeder/mod.rs",
+        "rust/plangraph-cli/src/feeder/sources.rs",
+        "rust/plangraph-cli/src/batch_size.rs",
+        "rust/pg-spawnd/src/native_batch_services.rs",
+        "rust/worker/src/keeper.rs",
+        "rust/worker/src/keeper_claim.rs",
+        "rust/worker-core/src/batch_steps.rs",
+        "rust/plangraph-cli/tests/keeper_plan.rs",
+        "rust/plangraph-cli/tests/feeder_specs.rs",
+        "rust/plangraph-cli/tests/keeper_events/postgres_regressions.rs",
+        "rust/plangraph-cli/tests/keeper_storage_schema.rs",
+        "docs/KEEPER.md",
+        "docs/keeper-postgres.md",
+        "docs/writer-feeder.md",
+        "docs/keeper-operations.md",
+        "capabilities.toml",
+        ".docs-map",
+        "changelog.d/CLAIM-IS-CONDITIONAL-ON-THE-APPROVED-SPEC-REVISION.md",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "deploy/systemd/README.md",
+        "deploy/systemd/plangraph-keeper.service"
+      ],
+      "exports": [
+        "PlanRevisionV1",
+        "ApprovedSpecPinV1",
+        "KeeperPlanClaim",
+        "plangraph keeper plan"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_plan && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_specs && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_events && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_storage_schema",
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "migration",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 24000
+    }
+  }
+}

@@ -1,0 +1,17 @@
+path	disposition	budget	entry points	status
+rust/pg-spawnd/src/review_part_executor.rs	write	320	supervisor split review launch and retry	changed
+rust/pg-spawnd/src/review_part_attempt.rs	write	320	supervisor split review launch and retry	changed
+rust/pg-spawnd/src/review_part_launch.rs	write	320	supervisor split review launch and retry	changed
+rust/pg-spawnd/src/review_part_state.rs	write	320	supervisor split review launch and retry	changed
+rust/pg-spawnd/src/review_part_availability.rs	write	320	supervisor split review launch and retry	new
+rust/pg-spawnd/src/placement.rs	write	320	supervisor split review launch and retry	changed
+rust/pg-spawnd/src/spawn.rs	write	320	supervisor split review launch and retry	changed
+rust/pg-spawnd/src/review_health.rs	write	150	existing silent-streak implementation from pushed alpha	changed
+rust/pg-spawnd/src/review_silence.rs	write	150	existing silent-streak implementation from pushed alpha	new
+rust/pg-spawnd/src/review_silence_tests.rs	write	150	existing silent-streak implementation from pushed alpha	new
+rust/pg-spawnd/tests/review_route_policy.rs	write	220	supervisor split review launch and retry	changed
+docs/SPAWNER.md	write	45	supervisor split review launch and retry	changed
+docs/spawner-leg-state.md	write	45	supervisor split review launch and retry	changed
+docs/spawner-seats.md	write	45	supervisor split review launch and retry	changed
+.docs-map	write	10	supervisor split review launch and retry	changed
+changelog.d/ROUTE-HOST-DEAD-LEG-SKIP-BEFORE-SPAWN.md	write	12	supervisor split review launch and retry	new

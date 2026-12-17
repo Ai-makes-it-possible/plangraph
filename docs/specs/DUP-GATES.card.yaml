@@ -1,0 +1,70 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "DUP-GATES": {
+      "outcome": "Enforce one committed capability registry for entry points and named implementations in CI and pre-push.",
+      "read_set": [
+        "AGENTS.md",
+        ".docs-map",
+        "tools/ci_commit_gate.py",
+        "tools/new_code_decisions_index.txt",
+        "tools/check_new_code_lang.py",
+        "deploy/manifest.toml",
+        "rust/worker-core/src/review_split.rs",
+        "rust/pg-spawnd/src/native_review_verdict.rs",
+        "rust/plangraph-cli/src/land/accept.rs",
+        "rust/pg-spawnd/src/records.rs",
+        "src/plangraph/keeper/run_records.py",
+        "rust/worker-core/src/cargo_cache.rs",
+        "src/plangraph/spawner/host_ready.py",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "src/plangraph/spawner/served_telemetry.py",
+        "tools/seat_verdict.py",
+        "src/plangraph/review/verdict.py"
+      ],
+      "write_set": [
+        "capabilities.toml",
+        "rust/pg-policy/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/pg-policy/src/main.rs",
+        "rust/pg-policy/src/capabilities.rs",
+        "rust/pg-policy/src/capabilities_map.rs",
+        "rust/pg-policy/src/capabilities_syntax.rs",
+        "rust/pg-policy/src/capabilities_tree.rs",
+        "rust/pg-policy/src/capabilities_discover.rs",
+        "rust/pg-policy/tests/capabilities_gate.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/push_commit_policy.rs",
+        "rust/plangraph-cli/tests/capability_push.rs",
+        "tools/hooks/pre-push",
+        ".github/workflows/tests.yml",
+        "rust/plangraph-cli/tests/ci_workflow_rules.rs",
+        ".docs-map",
+        "docs/ci-gate.md",
+        "docs/capabilities.md",
+        "CONTRIBUTING.md",
+        "changelog.d/DUP-GATES.md"
+      ],
+      "exports": [
+        "pg-policy --capabilities --base REV --head REV",
+        "plangraph push-commit-policy",
+        "capabilities.toml schema 1"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        "tools/new_code_decisions_index.txt",
+        "CHANGELOG.md"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test capabilities_gate && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test capability_push --test ci_workflow_rules",
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 42000
+    }
+  }
+}

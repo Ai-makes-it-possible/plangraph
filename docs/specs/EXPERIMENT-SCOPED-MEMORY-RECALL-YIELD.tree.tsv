@@ -1,0 +1,29 @@
+path	disposition	budget	entry points	status
+rust/pg-spawnd/src/memory_legs.rs	write	85	recall boundary and telemetry	changed
+rust/pg-spawnd/src/memory_legs_tests.rs	write	110	existing memory transport tests	changed
+rust/pg-spawnd/src/native_writer.rs	write	32	native writer paired control	changed
+rust/pg-spawnd/src/native_writer_host.rs	write	45	native prompt hook	changed
+rust/pg-spawnd/src/native_writer_timing.rs	write	35	native timing receipt	changed
+rust/pg-spawnd/src/native_writer_test_driver.rs	write	30	fixture hook	changed
+rust/pg-spawnd/src/native_writer_tests.rs	write	100	native prompt and telemetry controls	changed
+rust/og-memory/src/sync_tests.rs	write	55	native recall integration fixture	changed
+rust/plangraph-cli/src/evidence.rs	write	24	experiment replay dispatch	changed
+rust/plangraph-cli/src/evidence/memory_trial.rs	write	220	fixed comparison and decision	new
+rust/plangraph-cli/tests/memory_trial.rs	write	205	experiment analysis check	new
+docs/og-memory-contract.md	write	65	role, outcomes and causal comparison	changed
+docs/native-codex-writer.md	write	25	native recall metrics	changed
+docs/SPAWNER.md	write	25	launcher metrics	changed
+capabilities.toml	write	12	evidence memory trial command	new
+.docs-map	write	12	memory trial sources and tests	changed
+changelog.d/EXPERIMENT-SCOPED-MEMORY-RECALL-YIELD.md	write	16	change record	new
+rust/og-memory/src/http.rs	write	55	writer public graph transport	changed
+rust/og-memory/src/http_recall.rs	write	30	writer graph recall	changed
+rust/og-memory/src/io.rs	write	15	typed outcome source	changed
+rust/og-memory/src/lib.rs	write	15	writer privacy module	changed
+rust/og-memory/src/main.rs	write	15	writer command	changed
+rust/og-memory/src/transport_config.rs	write	120	writer transport configuration	new
+rust/og-memory/src/writer_privacy.rs	write	60	scoped visibility	new
+rust/og-memory/tests/writer_graph.rs	write	230	existing writer graph fixture	new
+skills/structured-memory/SKILL.md	write	35	writer graph behavior	changed
+changelog.d/og-memory-native-canary.md	write	12	memory prerequisite	new
+changelog.d/og-memory-public-writer-graph.md	write	12	graph prerequisite	new

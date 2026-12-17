@@ -1,0 +1,48 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "ROUTE-HOST-DEAD-LEG-SKIP-BEFORE-SPAWN": {
+      "outcome": "Measure whether suppressing duplicate availability refusals per eligible review part reduces retries without delaying eligible work.",
+      "read_set": [
+        "src/plangraph/routing_support/leg_state.py",
+        "rust/pg-spawnd/src/seat_admission.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/review_part_executor.rs",
+        "rust/pg-spawnd/src/review_part_attempt.rs",
+        "rust/pg-spawnd/src/review_part_launch.rs",
+        "rust/pg-spawnd/src/review_part_state.rs",
+        "rust/pg-spawnd/src/review_part_availability.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/src/review_health.rs",
+        "rust/pg-spawnd/src/review_silence.rs",
+        "rust/pg-spawnd/src/review_silence_tests.rs",
+        "rust/pg-spawnd/tests/review_route_policy.rs",
+        "docs/SPAWNER.md",
+        "docs/spawner-leg-state.md",
+        "docs/spawner-seats.md",
+        ".docs-map",
+        "changelog.d/ROUTE-HOST-DEAD-LEG-SKIP-BEFORE-SPAWN.md"
+      ],
+      "exports": [
+        "Versioned per-part availability observation in the split run record"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".filesize-allow",
+        ".filesize-baseline"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy availability_refusal",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 62000
+    }
+  }
+}

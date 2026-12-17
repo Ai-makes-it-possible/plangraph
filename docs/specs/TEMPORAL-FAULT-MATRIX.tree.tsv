@@ -1,0 +1,43 @@
+path	disposition	budget	entry points	status
+rust/pg-spawnd/src/lib.rs	write	6	register fixture ports	changed
+rust/pg-spawnd/src/cli.rs	write	18	recovery-matrix command	changed
+rust/pg-spawnd/src/recovery_matrix.rs	write	255	AR-01 receipt validation and matrix	new
+rust/pg-spawnd/src/native_writer_commands.rs	write	155	generation and resume dispatch	changed
+rust/pg-spawnd/src/native_writer_resume.rs	write	285	reused native continuation	new
+rust/pg-spawnd/src/native_writer_fresh_resume.rs	write	170	provider-history-free resume	new
+rust/pg-spawnd/src/native_writer_round.rs	write	225	reused shared round ledger	new
+rust/pg-spawnd/src/native_writer.rs	write	80	launch and budget continuity	changed
+rust/pg-spawnd/src/native_writer_flow.rs	write	150	checkpoint and check evidence	changed
+rust/pg-spawnd/src/native_writer_host.rs	write	65	reused ledger producer	changed
+rust/pg-spawnd/src/native_writer_worktree.rs	write	40	quiescence and Git locks	new
+rust/pg-spawnd/src/native_writer_report.rs	write	95	restored round report	changed
+rust/pg-spawnd/src/native_writer_test_driver.rs	write	30	fault fixture port	changed
+rust/pg-spawnd/src/native_writer_tests.rs	write	65	preserve shared-ledger assertions	changed
+rust/pg-spawnd/src/round_progress.rs	write	50	reused cumulative limits	changed
+rust/pg-spawnd/src/round_progress_history.rs	write	65	reused event read-back	changed
+rust/pg-spawnd/src/round_replan.rs	write	18	consume shared state	changed
+rust/pg-spawnd/src/round_replan_findings.rs	write	70	reused reconciled finding state	new
+rust/pg-spawnd/src/round_replan_planner.rs	write	60	reused cap	new
+rust/pg-spawnd/src/round_replan_ports.rs	write	58	reused ledger source	changed
+rust/pg-spawnd/src/round_replan_return.rs	write	65	reused replan report	changed
+rust/pg-spawnd/src/lane_launch.rs	write	25	fresh resume call path	changed
+rust/pg-spawnd/src/native_batch_steps.rs	write	35	batch state resume	changed
+rust/pg-spawnd/src/native_batch_steps_actions.rs	write	100	authoritative push settlement	changed
+rust/pg-spawnd/src/batch_steps_state.rs	write	95	compare durable intent and replay	changed
+rust/pg-spawnd/src/native_writer_ledger_tests.rs	write	125	shared budget cases	new
+rust/pg-spawnd/tests/native_resume_route.rs	write	120	extend deployed route fixtures	changed
+rust/pg-spawnd/tests/batch_steps_cli.rs	write	220	existing action and receipt assertions	changed
+rust/pg-spawnd/tests/recovery_matrix.rs	write	285	fault matrix CLI and state fence	new
+rust/worker/tests/card_resume_restore.rs	write	96	Temporal positive/fault controls	changed
+rust/worker/tests/replay.rs	write	32	CI-driven history replay	changed
+rust/worker/tests/replay_phase/recovery_history.json	write	260	synthetic fault history	new
+docs/spawner-sessions.md	write	45	matrix and resume behavior	changed
+docs/native-codex-writer.md	write	60	native recoverability and evidence	changed
+docs/native-writer-progress-admission.md	write	28	shared budget continuation	changed
+docs/SPAWNER.md	write	28	replay and attempt ownership	changed
+docs/operations/batch-step-runner-actions.md	write	42	push effect and park	changed
+docs/TESTING.md	write	35	temporal fixture executable	changed
+capabilities.toml	write	15	matrix CLI	new
+.docs-map	write	12	new recovery sources	changed
+changelog.d/LE-RESUME-REFUSED-FOR-A-RUN-STOPPED-AFTER-TURN-ONE.md	write	12	upstream continuation change	new
+changelog.d/TEMPORAL-FAULT-MATRIX.md	write	16	change record	new

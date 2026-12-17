@@ -1,0 +1,11 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/main.rs	write	220	Register the Rust command or call path	changed
+rust/plangraph-cli/src/benchmark_snapshot.rs	write	220	Implement the behavior specified above	new
+rust/plangraph-cli/tests/benchmark_snapshot.rs	write	260	Production-entry regression and synthetic fixtures	new
+src/plangraph/planner/benchmarks.py	write	220	Replace the existing policy body with the Rust command	changed
+rust/pg-spawnd/tests/benchmark_rows.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/tests/parallel_spawn.rs	write	260	Production-entry regression and synthetic fixtures	new
+.docs-map	write	220	Source-to-document coverage for new Rust paths	changed
+docs/routing.md	write	100	Document the affected behavior and checks	changed
+docs/SPAWNER.md	write	100	Document the affected behavior and checks	changed
+changelog.d/spawn-benchmark-snapshot.md	write	12	Record this deployed behavior	new

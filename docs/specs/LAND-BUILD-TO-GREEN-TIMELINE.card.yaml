@@ -1,0 +1,49 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LAND-BUILD-TO-GREEN-TIMELINE": {
+      "outcome": "Reconstruct the first I-04 ready-to-main trace pair per evidenced work mode with explicit coverage gaps and alert actions.",
+      "read_set": [
+        "rust/plangraph-cli/src/landing.rs",
+        "rust/plangraph-cli/src/land/timeline.rs",
+        "rust/plangraph-cli/src/oversight/checks/ready.rs",
+        "rust/plangraph-cli/src/oversight/inbox.rs",
+        "rust/plangraph-cli/src/throughput/readiness.rs",
+        "src/plangraph/keeper/store_merge_locks.py",
+        "src/plangraph/keeper/store_card_updates.py",
+        "rust/plangraph-cli/src/review_gate.rs",
+        "src/plangraph/keeper/landing_stage_list.sql",
+        "src/plangraph/keeper/landing_ci_jobs.sql"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/landing_report.rs",
+        "rust/plangraph-cli/src/landing_report_telemetry.rs",
+        "rust/plangraph-cli/tests/landing_report.rs",
+        "rust/plangraph-cli/tests/fixtures/landing_report_telemetry.json",
+        ".docs-map",
+        "docs/landing-train.md",
+        "docs/throughput-telemetry.md",
+        "changelog.d/LAND-BUILD-TO-GREEN-TIMELINE.md"
+      ],
+      "exports": [
+        "plangraph landing report OWNER/REPO --telemetry --bundle DIR",
+        "I-04 replay bundle v1"
+      ],
+      "forbid_paths": [
+        ".github/workflows",
+        "tools/ci_commit_gate.py",
+        "rust/plangraph-cli/src/land/go_verify.rs"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test landing_report",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 35000
+    }
+  }
+}

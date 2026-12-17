@@ -1,0 +1,35 @@
+path	disposition	budget	entry points	status
+.docs-map	write	14	W2 W3 W4	changed
+changelog.d/PIPELINE-LEG-CONFORMANCE-MODE.md	write	12	W1 W2 W3 W4 W5	new
+docs/KEEPER.md	write	22	W1 W4 W5	changed
+docs/SPAWNER.md	write	20	W3	changed
+docs/native-codex-writer.md	write	22	W3 W5	changed
+docs/projector.md	write	28	W4	changed
+docs/routing.md	write	24	W2 W3	changed
+docs/site-config.md	write	18	W3	changed
+rust/pg-spawnd/src/dispatch_prepare.rs	write	30	W3	changed
+rust/pg-spawnd/src/lab.rs	write	14	W3	changed
+rust/pg-spawnd/src/main.rs	write	2	W3	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	24	W3	changed
+rust/pg-spawnd/src/native_writer_remote_resume.rs	write	28	W3	changed
+rust/pg-spawnd/src/native_writer_session.rs	write	35	W3 W5	changed
+rust/pg-spawnd/src/plan_conformance_dispatch.rs	write	120	W3 W5	new
+rust/pg-spawnd/src/writer_dispatch_loop.rs	write	36	W3	changed
+rust/pg-spawnd/tests/plan_conformance.rs	write	360	W3 W5	new
+rust/worker-core/src/lib.rs	write	4	W2 W3 W4	changed
+rust/worker-core/src/plan_conformance.rs	write	155	W2 W3 W4 W5	new
+rust/worker/Cargo.lock	write	220	W4	changed
+rust/worker/Cargo.toml	write	6	W4	changed
+rust/worker/src/activities.rs	write	42	W1 W2 W3 W4	changed
+rust/worker/src/attempt.rs	write	85	W3 W4	changed
+rust/worker/src/attempt_result_helpers.rs	write	12	W4	changed
+rust/worker/src/bin/worker.rs	write	35	W4	changed
+rust/worker/src/card_input.rs	write	24	W2 W4	changed
+rust/worker/src/harness.rs	write	44	W3 W4	changed
+rust/worker/src/lib.rs	write	4	W4	changed
+rust/worker/src/phase.rs	write	38	W2	changed
+rust/worker/src/phase_workflow.rs	write	36	W2	changed
+rust/worker/src/workflow.rs	write	42	W2 W4	changed
+rust/worker/src/writer_attempt_evidence.rs	write	320	W1 W4 W5	new
+rust/worker/tests/plan_conformance.rs	write	360	W1 W2 W3 W4	new
+rust/worker/tests/workflow_commands.rs	write	72	W2 W4	changed

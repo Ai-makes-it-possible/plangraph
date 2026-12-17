@@ -1,0 +1,27 @@
+path	disposition	budget	entry points	new or changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	110	all native reopen modes	changed
+rust/pg-spawnd/src/native_writer.rs	write	90	native initial and recheck paths	changed
+rust/pg-spawnd/src/native_writer_round.rs	write	180	native ledger adapter	new
+rust/pg-spawnd/src/round_progress.rs	write	95	admission stop based on saved rounds	changed
+rust/pg-spawnd/src/round_progress_history.rs	write	100	held/returned rounds and child charges	changed
+rust/pg-spawnd/src/native_writer_ledger_tests.rs	write	150	native resume driver fixture	new
+rust/pg-spawnd/src/native_writer_resume_supervisor_tests.rs	write	115	native resume CLI/socket	changed
+rust/pg-spawnd/tests/batch_steps_cli.rs	write	100	batch step reopen	changed
+docs/native-writer-progress-admission.md	write	65	durable ledger semantics	changed
+docs/native-codex-writer.md	write	45	native resume behavior	changed
+changelog.d/native-round-reopen.md	write	12	change and private evidence procedure	new
+rust/pg-spawnd/src/native_writer_timing.rs	write	55	child timing restored with same round	changed
+rust/pg-spawnd/src/native_writer_remote_resume.rs	write	75	resume common S1 hold	new
+.docs-map	write	15	reuse recorded predecessor change through original entry point	changed
+rust/pg-spawnd/src/native_batch_steps.rs	write	24	reuse recorded predecessor change through original entry point	changed
+rust/pg-spawnd/src/native_batch_steps_actions.rs	write	35	reuse recorded predecessor change through original entry point	changed
+rust/pg-spawnd/src/native_writer_flow.rs	write	189	reuse recorded predecessor change through original entry point	changed
+rust/pg-spawnd/src/native_writer_host.rs	write	47	reuse recorded predecessor change through original entry point	changed
+rust/pg-spawnd/src/native_writer_report.rs	write	126	reuse recorded predecessor change through original entry point	changed
+rust/pg-spawnd/src/native_writer_test_driver.rs	write	17	reuse recorded predecessor change through original entry point	changed
+rust/pg-spawnd/src/native_writer_tests.rs	write	16	reuse recorded predecessor change through original entry point	changed
+rust/pg-spawnd/src/round_replan.rs	write	15	reuse recorded predecessor change through original entry point	changed
+rust/pg-spawnd/src/round_replan_findings.rs	write	94	reuse recorded predecessor change through original entry point	new
+rust/pg-spawnd/src/round_replan_planner.rs	write	15	reuse recorded predecessor change through original entry point	new
+rust/pg-spawnd/src/round_replan_ports.rs	write	79	reuse recorded predecessor change through original entry point	changed
+rust/pg-spawnd/src/round_replan_return.rs	write	45	reuse recorded predecessor change through original entry point	changed

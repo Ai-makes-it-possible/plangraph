@@ -1,0 +1,95 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PIPELINE-LEG-CONFORMANCE-MODE": {
+      "outcome": "Apply per-project writer leg preference in off, warn and enforce modes with protected attempt evidence and private-input admission.",
+      "read_set": [
+        "docs/specs/MODEL-PROVIDER-ORDER.md",
+        "docs/specs/PIPELINE-REVIEW-CHOKE-POINTS.md",
+        "rust/pg-hook/src/writer_commit.rs",
+        "rust/worker-core/src/lab_profile.rs",
+        "rust/worker-core/src/project_dispatch_settings.rs",
+        "rust/worker/src/activities_gate.rs",
+        "rust/worker/src/keeper.rs",
+        "rust/worker/src/workflow_park.rs",
+        "src/plangraph/keeper/schema_pg.py",
+        "src/plangraph/keeper/store_card_updates.py",
+        "src/plangraph/planner/phase.py",
+        "src/plangraph/projector/apply.py",
+        "src/plangraph/projector/ddl.py",
+        "src/plangraph/projector/history.py"
+      ],
+      "write_set": [
+        ".docs-map",
+        "changelog.d/PIPELINE-LEG-CONFORMANCE-MODE.md",
+        "docs/KEEPER.md",
+        "docs/SPAWNER.md",
+        "docs/native-codex-writer.md",
+        "docs/projector.md",
+        "docs/routing.md",
+        "docs/site-config.md",
+        "rust/pg-spawnd/src/dispatch_prepare.rs",
+        "rust/pg-spawnd/src/lab.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/native_writer_remote_resume.rs",
+        "rust/pg-spawnd/src/native_writer_session.rs",
+        "rust/pg-spawnd/src/plan_conformance_dispatch.rs",
+        "rust/pg-spawnd/src/writer_dispatch_loop.rs",
+        "rust/pg-spawnd/tests/plan_conformance.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/plan_conformance.rs",
+        "rust/worker/Cargo.lock",
+        "rust/worker/Cargo.toml",
+        "rust/worker/src/activities.rs",
+        "rust/worker/src/attempt.rs",
+        "rust/worker/src/attempt_result_helpers.rs",
+        "rust/worker/src/bin/worker.rs",
+        "rust/worker/src/card_input.rs",
+        "rust/worker/src/harness.rs",
+        "rust/worker/src/lib.rs",
+        "rust/worker/src/phase.rs",
+        "rust/worker/src/phase_workflow.rs",
+        "rust/worker/src/workflow.rs",
+        "rust/worker/src/writer_attempt_evidence.rs",
+        "rust/worker/tests/plan_conformance.rs",
+        "rust/worker/tests/workflow_commands.rs"
+      ],
+      "exports": [
+        "rust/worker-core/src/plan_conformance.rs:PlanConformance",
+        "rust/worker-core/src/plan_conformance.rs:PlanPreference",
+        "rust/worker-core/src/plan_conformance.rs:PlanDeviation",
+        "rust/worker-core/src/plan_conformance.rs:resolve_plan_conformance",
+        "rust/worker-core/src/plan_conformance.rs:compare_preference",
+        "rust/worker/src/writer_attempt_evidence.rs:read_writer_attempt_evidence"
+      ],
+      "forbid_paths": [
+        "catalog/ai-registry.json",
+        "tools/new_code_allowlist.txt",
+        "rust/pg-spawnd/src/settings_web.rs",
+        "src/plangraph/spawner",
+        "src/plangraph/keeper/evidence_spawner.py",
+        "src/plangraph/keeper/store_outbox.py",
+        "src/plangraph/keeper/store_review.py",
+        "src/plangraph/keeper/store_waiver.py",
+        "src/plangraph/planner/routing.py",
+        "tools/seat_record.py",
+        "tools/seat_verdict.py",
+        "deploy"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test plan_conformance && cargo test --manifest-path rust/worker/Cargo.toml -p pg-worker --test plan_conformance --test workflow_commands",
+      "heldout_check": "sh -ec 'head=$(git rev-parse HEAD); result=$(pg-models-heldout plan-conformance-writer \"$head\"); expected=$(printf \"%s\\n\" \"head=$head\" \"lab_disabled_resume_private_sends=0\" \"refused_resume_carriers=0\" \"refused_resume_children=0\" \"refused_resume_new_acks=0\" \"exact_execution_readbacks=1\" \"wrong_execution_readbacks=0\" \"copied_attempt_readbacks=0\" \"unmarked_attempt_readbacks=0\" \"legacy_replay_dispatches=0\"); test \"$result\" = \"$expected\"'",
+      "window_class": "1m",
+      "risk_tags": [
+        "auth",
+        "secrets",
+        "migration",
+        "public-contract"
+      ],
+      "estimate_tokens": 230000
+    }
+  }
+}

@@ -1,0 +1,23 @@
+path	disposition	budget	entry points	new or changed
+capabilities.toml	write	2300	Canonical registry, migrated entries and debt	new
+rust/pg-policy/Cargo.toml	write	8	Parser dependencies	changed
+rust/Cargo.lock	write	12	Dependency resolution	changed
+rust/pg-policy/src/main.rs	write	35	Committed range and shared checker dispatch	changed
+rust/pg-policy/src/capabilities.rs	write	340	Registry and source delta checking	new
+rust/pg-policy/src/capabilities_map.rs	write	300	Schema, base authority and report	new
+rust/pg-policy/src/capabilities_syntax.rs	write	430	Syntax selectors, normalized comparison and adapter validation	new
+rust/pg-policy/src/capabilities_tree.rs	write	180	Committed blob and registry evidence access	new
+rust/pg-policy/src/capabilities_discover.rs	write	350	Committed entry point enumeration	new
+rust/pg-policy/tests/capabilities_gate.rs	write	420	Real Git ranges, migration and debt	new
+rust/plangraph-cli/src/main.rs	write	8	Installed push commit policy dispatch	changed
+rust/plangraph-cli/src/lib.rs	write	2	Register push policy module	changed
+rust/plangraph-cli/src/push_commit_policy.rs	write	110	Run trusted policy and existing trailer checker	new
+rust/plangraph-cli/tests/capability_push.rs	write	170	Installed hook fixtures	new
+tools/hooks/pre-push	write	5	Single Rust invocation from commit_gate	changed
+.github/workflows/tests.yml	write	35	Protected-base policy invocation	changed
+rust/plangraph-cli/tests/ci_workflow_rules.rs	write	38	Required CI gate and revision binding	changed
+.docs-map	write	8	Map registry and checker docs	changed
+docs/ci-gate.md	write	35	CI job and trusted activation contract	changed
+docs/capabilities.md	write	115	Schema, selectors and ownership migration	new
+CONTRIBUTING.md	write	15	Registration workflow	changed
+changelog.d/DUP-GATES.md	write	4	Delivery note	new

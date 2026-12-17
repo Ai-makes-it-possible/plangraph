@@ -1,0 +1,57 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-REVIEW-ROUNDS-DO-NOT-CONVERGE": {
+      "outcome": "Trial evidence-grounded review rules and budgeted investigations in the existing review workflow.",
+      "read_set": [
+        "skills/review/SKILL.md",
+        "skills/batch-writer/SKILL.md",
+        "rust/pg-spawnd/src/round_progress.rs",
+        "rust/pg-spawnd/src/pre_review.rs",
+        "rust/pg-spawnd/src/session/round_watch.rs",
+        "docs/specs/EXPERIMENT-SECOND-REVIEW-FAMILY-MARGINAL-YIELD.md",
+        "rust/pg-spawnd/src/native_writer_commands.rs"
+      ],
+      "write_set": [
+        "skills/review/SKILL.md",
+        "docs/REVIEW-METHOD.md",
+        "rust/pg-spawnd/src/native_writer_timing.rs",
+        "rust/pg-spawnd/src/pre_review.rs",
+        "rust/pg-spawnd/src/round_progress.rs",
+        "rust/pg-spawnd/src/native_writer_ledger_tests.rs",
+        "rust/pg-spawnd/src/review_rule_evidence.rs",
+        "rust/pg-spawnd/src/health_cli.rs",
+        "rust/pg-spawnd/tests/review_rule_evidence.rs",
+        "docs/native-writer-progress-admission.md",
+        "docs/native-codex-writer.md",
+        "docs/evidence/LE-REVIEW-ROUNDS-DO-NOT-CONVERGE.md",
+        ".docs-map",
+        "changelog.d/LE-REVIEW-ROUNDS-DO-NOT-CONVERGE.md",
+        "changelog.d/review-fix-class-churn.md",
+        "rust/pg-spawnd/src/native_batch_steps_actions.rs",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/native_writer_flow.rs",
+        "rust/pg-spawnd/src/native_writer_round.rs",
+        "rust/pg-spawnd/src/native_writer_test_driver.rs",
+        "rust/pg-spawnd/src/round_progress_churn.rs",
+        "rust/pg-spawnd/src/round_replan.rs",
+        "rust/pg-spawnd/src/round_replan_findings.rs",
+        "rust/pg-spawnd/src/round_replan_planner.rs"
+      ],
+      "exports": [
+        "pg-spawnd health report --review-rules-bundle DIR"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_rule_evidence",
+      "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_rule_evidence required_guard_replacement_must_show_equal_protection",
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 39600
+    }
+  }
+}

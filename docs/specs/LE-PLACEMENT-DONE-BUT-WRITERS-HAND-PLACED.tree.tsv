@@ -1,0 +1,43 @@
+path	disposition	budget	entry points	new or changed
+rust/pg-spawnd/src/place.rs	write	115	place replay and shadow route	changed
+rust/pg-spawnd/src/placement_admission.rs	write	85	health sample-placement	changed
+rust/pg-spawnd/src/session/placement.rs	write	65	overflow and actual placement	changed
+rust/worker-core/src/admission/decide.rs	write	75	shared rank and eligibility	changed
+rust/worker-core/src/admission/reading.rs	write	65	typed host sample	changed
+rust/pg-spawnd/tests/placement_shadow.rs	write	145	place CLI and spawn fixtures	changed
+rust/pg-spawnd/tests/placement_tools.rs	write	75	sample-placement fixture	changed
+docs/evidence/LE-PLACEMENT-DONE-BUT-WRITERS-HAND-PLACED.md	write	85	placement trial replay	new
+docs/placement-rules.md	write	55	readings and canary	changed
+docs/SPAWNER.md	write	25	actual placement provenance	changed
+docs/operations/spawner-placement-shadow.md	write	45	shadow comparison	new
+.docs-map	write	16	map new Rust module and its tests to the named command reference	changed
+changelog.d/LE-PLACEMENT-DONE-BUT-WRITERS-HAND-PLACED.md	write	12	change and private evidence procedure	changed
+docs/host-tools.md	write	30	route sampling and eligibility	changed
+configuration/hosts/example-host.toml	write	14	reuse recorded predecessor change through original entry point	changed
+docs/operations/spawner-remote-placement.md	write	37	reuse recorded predecessor change through original entry point	changed
+docs/spawner-sessions.md	write	17	reuse recorded predecessor change through original entry point	changed
+rust/pg-spawnd/src/cli.rs	write	20	reuse recorded predecessor change through original entry point	changed
+rust/pg-spawnd/src/main.rs	write	14	reuse recorded predecessor change through original entry point	changed
+rust/pg-spawnd/src/overflow_placement.rs	write	517	reuse recorded predecessor change through original entry point	new
+rust/pg-spawnd/src/overflow_readiness.rs	write	77	reuse recorded predecessor change through original entry point	new
+rust/pg-spawnd/src/session/external_run.rs	write	24	reuse recorded predecessor change through original entry point	changed
+rust/pg-spawnd/src/session/mod.rs	write	15	reuse recorded predecessor change through original entry point	changed
+rust/pg-spawnd/src/session/placement_capacity.rs	write	105	reuse recorded predecessor change through original entry point	new
+rust/pg-spawnd/src/session/remote.rs	write	16	reuse recorded predecessor change through original entry point	changed
+rust/pg-spawnd/src/session/request.rs	write	24	reuse recorded predecessor change through original entry point	changed
+rust/pg-spawnd/tests/fleet_launch/cpu_placement.rs	write	50	reuse recorded predecessor change through original entry point	new
+rust/pg-spawnd/tests/fleet_launch/remote.rs	write	116	reuse recorded predecessor change through original entry point	changed
+rust/pg-spawnd/tests/fleet_launch/remote_mirror.rs	write	100	reuse recorded predecessor change through original entry point	new
+rust/pg-spawnd/tests/fleet_launch_parity.rs	write	21	reuse recorded predecessor change through original entry point	changed
+rust/pg-spawnd/tests/overflow_placement.rs	write	192	reuse recorded predecessor change through original entry point	new
+rust/worker-core/src/host_probe.rs	write	66	reuse recorded predecessor change through original entry point	changed
+rust/worker-core/src/host_profile.rs	write	29	reuse recorded predecessor change through original entry point	changed
+src/plangraph/spawner/overflow.py	write	120	reuse recorded predecessor change through original entry point	changed
+docs/operations/spawner-disk-admission.md	write	19	reuse recorded predecessor change through original entry point	changed
+rust/plangraph-cli/src/fast_check_dispatch.rs	write	101	reuse recorded predecessor change through original entry point	changed
+rust/plangraph-cli/src/fast_check_dispatch_tests.rs	write	66	reuse recorded predecessor change through original entry point	changed
+rust/plangraph-cli/src/fast_check_fleet.rs	write	27	reuse recorded predecessor change through original entry point	changed
+rust/plangraph-cli/src/fast_check_fleet_tests.rs	write	16	reuse recorded predecessor change through original entry point	changed
+rust/plangraph-cli/tests/fast_checks_dispatch.rs	write	35	reuse recorded predecessor change through original entry point	changed
+rust/pg-spawnd/tests/placement_tools_fixture/controller.rs	write	115	reuse recorded predecessor change through original entry point	new
+rust/worker-core/src/hosts/validate.rs	write	15	reuse recorded predecessor change through original entry point	changed

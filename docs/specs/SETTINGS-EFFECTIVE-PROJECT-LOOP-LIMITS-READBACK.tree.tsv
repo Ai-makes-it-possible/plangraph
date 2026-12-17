@@ -1,0 +1,12 @@
+path	disposition	budget	entry points	status
+rust/pg-spawnd/src/settings_web.rs	write	175	Settings tab fragment, read and save	changed
+rust/pg-spawnd/src/effective_settings.rs	write	220	scope-specific resolver projection	new
+rust/pg-spawnd/src/main.rs	write	12	register settings projection	changed
+rust/worker-core/src/project_dispatch_settings.rs	write	105	project compare and set	new
+rust/pg-spawnd/tests/settings_web.rs	write	300	HTTP/tab and real consumer read-back	new
+src/plangraph/web/page_template.html	write	12	static Settings tab frame anchor	changed
+docs/site-config.md	write	52	scope and policy sources	changed
+docs/routing.md	write	22	effective route settings	changed
+docs/KEEPER.md	write	16	keeper conformance read-back	changed
+.docs-map	write	8	settings source and tests	changed
+changelog.d/SETTINGS-EFFECTIVE-PROJECT-LOOP-LIMITS-READBACK.md	write	16	change record	new

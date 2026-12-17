@@ -1,5 +1,23 @@
 path	disposition	budget	entry points	status
-rust/plangraph-cli/src/baseline.rs	write	unknown	baseline::run	changed
-rust/plangraph-cli/src/baseline_test_replay.rs	write	unknown	capture and replay	new
-rust/plangraph-cli/tests/baseline_test_replay.rs	write	unknown	plangraph baseline capture-test and replay-test	new
-changelog.d/LE-BASELINE-REPLAY-BINDS-TEST-SCOPE-AND-ENVIRONMENT.md	write	unknown	baseline test replay	new
+rust/plangraph-cli/src/baseline.rs	write	20	baseline::run	changed
+rust/plangraph-cli/src/baseline_test_replay.rs	write	125	capture, paired replay, I-05 validation	changed
+rust/plangraph-cli/src/baseline_test_result.rs	write	110	structured suite observations	changed
+rust/plangraph-cli/src/baseline_roadmap.rs	write	240	I-01/I-02/I-05 bundle receipts	new
+rust/plangraph-cli/tests/baseline_test_replay.rs	write	180	paired replay fixtures and regression cases	changed
+rust/plangraph-cli/tests/baseline_roadmap.rs	write	200	I-01 through I-05 evidence chain	new
+rust/plangraph-cli/src/ci_select/policy_tests.rs	write	90	root-only and unrelated changes selection	changed
+rust/plangraph-cli/src/ci_select/selection.rs	write	48	protected CI fixture selection	changed
+rust/plangraph-cli/tests/ci_workflow_rules.rs	write	95	real job selects and runs fixture suites	changed
+rust/pg-spawnd/src/role_header.rs	write	56	wrong-role and header fixtures	changed
+rust/pg-hook/tests/guard_hook.rs	write	50	background CI wait safety control	changed
+.github/workflows/tests.yml	write	28	executed I-02 fixture lane and receipt	changed
+.docs-map	write	12	fixture and replay mappings	changed
+capabilities.toml	write	12	baseline roadmap command	new
+docs/TESTING.md	write	60	executed replay and controls	changed
+docs/ci-gate.md	write	46	I-02 deployed selector and invocation proof	changed
+docs/native-codex-writer.md	write	22	resolved replay and prompt policy	changed
+docs/REVIEW-METHOD.md	write	24	I-05 tier and independent review	changed
+docs/rust-hooks.md	write	12	CI wait safety fixture	changed
+changelog.d/LE-ZERO-TESTS-RUN-IS-NEVER-EVIDENCE.md	write	10	reuse execution evidence slice	new
+changelog.d/LE-BASELINE-REPLAY-BINDS-TEST-SCOPE-AND-ENVIRONMENT.md	write	16	change record	changed
+changelog.d/LE-WAIT-TOOLS-PASS-EVERY-GUARD-AND-REPORT-ERRORS.md	write	10	ancillary wait-fixture reuse	new

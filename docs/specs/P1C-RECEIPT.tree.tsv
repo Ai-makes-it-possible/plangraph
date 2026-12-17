@@ -1,0 +1,32 @@
+path	disposition	budget	entry points	new or changed
+rust/pg-spawnd/src/main.rs	write	5	register the witness producer module	changed
+rust/pg-spawnd/src/cli.rs	write	24	declare the gateway probe command and its typed input	changed
+rust/pg-spawnd/src/review_retry.rs	write	24	bind the producer to the common supervisor witness boundary	changed
+rust/pg-spawnd/src/review_witness.rs	write	215	protected attempt state and terminal capture at the supervisor boundary	new
+rust/pg-spawnd/src/review_witness_gateway.rs	write	245	authenticated stock gateway reader and per-host probe	new
+rust/pg-spawnd/Cargo.toml	write	4	reuse the existing HTTPS client dependency	changed
+rust/Cargo.lock	write	4	lockfile delta for the HTTPS client	changed
+rust/worker-core/src/review_split.rs	write	6	register the shared witness policy module	changed
+rust/worker-core/src/review_part_acceptance.rs	write	14	install the G1 VotePolicy in validate_vote	changed
+rust/worker-core/src/review_authorization.rs	write	12	install the G1 action policy in authorize_review_action	changed after G0
+rust/worker-core/src/review_part_witness.rs	write	185	typed protected vote evidence and action eligibility	new
+rust/worker-core/src/review_part_acceptance_tests.rs	write	70	protected acceptance fixtures and terminal decision replay	changed
+rust/pg-spawnd/tests/common/binary.rs	write	85	share verified candidate resolution and detect executable replacement	changed
+rust/pg-spawnd/tests/review_gateway_witness.rs	write	230	live probe and protected launch and native replay tests	new
+rust/pg-spawnd/src/native_writer_review_group_tests.rs	write	35	upgrade group positive and refuse the reserved-family control	changed
+rust/pg-spawnd/src/seat_fallback_tests.rs	write	45	assert fallback parsed-only refusal and protected pair on the routed path	changed
+rust/pg-spawnd/tests/review_part_memory.rs	write	45	protected history positive and zero-reuse control	changed
+rust/pg-spawnd/tests/review_diff_split.rs	write	45	preserve packing with proven scopes and test uncovered witness	changed
+rust/plangraph-cli/src/review_gate_join_tests.rs	write	65	protected split positives and 1001-part reload	changed
+rust/plangraph-cli/src/review_gate_tests.rs	write	50	protected ordinary positives and text-only refusals	changed
+rust/plangraph-cli/tests/review_transport_witness.rs	write	200	join, fresh gate and production proof mutation tests	new
+rust/plangraph-cli/tests/review_support/mod.rs	write	42	reuse the candidate resolver and share opt-in witness fixtures	changed
+rust/plangraph-cli/tests/review_support/witness_driver.rs	write	85	forward canned response after protected fixture installation	new
+rust/plangraph-cli/tests/review_cmd.rs	write	30	ordinary positive fixture wiring and unbound controls	changed
+rust/plangraph-cli/tests/review_cmd/late.rs	write	25	late fixture wiring and unbound replay	changed
+rust/plangraph-cli/tests/review_part.rs	write	25	ordinary paired positive fixture wiring and unbound control	changed
+rust/pg-spawnd/tests/fixtures/review_gateway_call_log.json	write	72	sanitized stock gateway fixture	new
+docs/SPAWNER.md	write	25	gateway probe, capture and attempt ownership	changed
+docs/REVIEW-METHOD.md	write	26	witness policy at vote and action	changed
+.docs-map	write	14	source and test mappings	changed
+changelog.d/P1C-RECEIPT.md	write	8	witness policy and capture fragment	new

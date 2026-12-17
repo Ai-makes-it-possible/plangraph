@@ -1,0 +1,42 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PROMPT-ORDER-REVIEW-MEASUREMENT": {
+      "outcome": "Measure whether objective-and-acceptance-first review briefs reduce constraint misses at equal cached-input cost.",
+      "read_set": [
+        "docs/operations/spawner-prompt-rules.md",
+        "docs/spawner-reliability.md",
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/role_header.rs",
+        "docs/specs/LE-FIX-ROUND-MINUTES-ARE-WAITS-ON-TESTS-NO-TELEMETRY.md"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/native_writer_host_tests.rs",
+        "rust/pg-spawnd/src/review_order.rs",
+        "rust/pg-spawnd/src/review_order_tests.rs",
+        "docs/operations/spawner-prompt-rules.md",
+        "docs/spawner-reliability.md",
+        "docs/evidence/PROMPT-ORDER-REVIEW-MEASUREMENT.json",
+        ".docs-map",
+        "rust/pg-spawnd/src/native_writer_prompt.rs",
+        "changelog.d/PROMPT-ORDER-REVIEW-MEASUREMENT.md",
+        "docs/native-codex-writer.md"
+      ],
+      "exports": [
+        "pg-spawnd health review-order --bundle DIR"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib review_order && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib native_writer_host_tests",
+      "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib review_order_trial_replays_attested_pairs_and_exclusions",
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 27900
+    }
+  }
+}

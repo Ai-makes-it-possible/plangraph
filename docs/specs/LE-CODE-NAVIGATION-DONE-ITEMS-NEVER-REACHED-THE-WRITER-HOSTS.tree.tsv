@@ -1,0 +1,38 @@
+path	write	budget	entry points	new or changed
+rust/pg-spawnd/src/main.rs	write	220	Register the Rust command or call path	changed
+rust/pg-spawnd/src/agent_read_tools.rs	write	220	Implement the behavior specified above	new
+rust/pg-spawnd/src/runs.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/cli_review.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/cli_review_isolation_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/src/native_writer_host.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/native_writer_test_driver.rs	write	220	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/src/native_writer_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/src/native_writer_timing.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/native_writer.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/memory_legs.rs	write	220	Use the existing production path for this behavior	changed
+rust/pg-spawnd/src/memory_legs_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/tests/review_part_memory.rs	write	260	Production-entry regression and synthetic fixtures	changed
+rust/pg-spawnd/tests/agent_read_tools.rs	write	260	Production-entry regression and synthetic fixtures	new
+rust/og-memory/src/http.rs	write	220	Use the existing production path for this behavior	changed
+rust/og-memory/src/http_recall.rs	write	220	Use the existing production path for this behavior	changed
+rust/og-memory/src/io.rs	write	220	Use the existing production path for this behavior	changed
+rust/og-memory/src/lib.rs	write	220	Register the Rust command or call path	changed
+rust/og-memory/src/main.rs	write	220	Register the Rust command or call path	changed
+rust/og-memory/src/adapters.rs	write	220	Choose the configured scoped graph transport	changed
+rust/og-memory/src/writer_privacy.rs	write	220	Implement the behavior specified above	new
+rust/og-memory/tests/writer_graph.rs	write	260	Production-entry regression and synthetic fixtures	new
+rust/og-memory/src/sync_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
+src/plangraph/spawner/opencode_isolation.py	write	220	Replace the existing policy body with the Rust command	changed
+.docs-map	write	220	Source-to-document coverage for new Rust paths	changed
+docs/SPAWNER.md	write	100	Document the affected behavior and checks	changed
+docs/REVIEW-METHOD.md	write	100	Document the affected behavior and checks	changed
+docs/repo-mirror.md	write	100	Document the affected behavior and checks	changed
+docs/native-codex-writer.md	write	100	Document the affected behavior and checks	changed
+docs/og-memory-contract.md	write	100	Document the affected behavior and checks	changed
+skills/structured-memory/SKILL.md	write	100	Document the affected behavior and checks	changed
+changelog.d/og-memory-native-canary.md	write	12	Record this deployed behavior	new
+changelog.d/og-memory-public-writer-graph.md	write	12	Record this deployed behavior	new
+changelog.d/agent-read-tools.md	write	12	Record this deployed behavior	new
+rust/plangraph-cli/src/main.rs	write	220	Register the Rust command or call path	changed
+rust/plangraph-cli/src/opencode_review_permissions.rs	write	220	Implement the behavior specified above	new
+rust/plangraph-cli/tests/opencode_review_permissions.rs	write	260	Production-entry regression and synthetic fixtures	new

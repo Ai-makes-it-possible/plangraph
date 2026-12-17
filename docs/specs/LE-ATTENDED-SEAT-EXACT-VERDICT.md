@@ -1,39 +1,48 @@
-# Attended historical review import and deferred audit
+# Sample proved one-family alpha imports for the deferred audit
 
-plan_source: PLAN-pipeline-2026-12-17.v1.1.md §3.4 L4/T2 and §12 D-z. This replaces the draft built on the full choke-point interface and supersedes the earlier design on alpha-attended at d9a4b2159 for this split.
-base commit: 1eaad4bb1ff9ed9d524e24729c76f12787fb6336
-card SHA-256: 1633b2926f494c8e6645b121a0cae16c3d24a3124cbcc0afce80f20a6f10b364
-tree SHA-256: 891bf623d60edde4f8143c1471310c9374a3da737613c8c8f37f1263ea04dab2
-evidence_after_deploy: Use the archive and gate replay evidence defined by the linked landing spec.
+plan_source: PLAN-pipeline-2026-12-17.v1.1.md §2 D-h/D-i/D-m/D-o, §3.4 L4, §7, §11 and §12 D-u/D-x/D-z/D-7251.
+base commit: 9b942c361cfe597f91bce5c4d73be8ab06c5d430 (reference main; use the T2 prerequisite head for the shared PR).
+card SHA-256: 2966182a8ff6e61692946af37800cee814c4939cc31db4bc95ab8ccd8d3a080a
+tree SHA-256: 208fafc98350f2914d52c3de49c7d978a284494c1cbd2ee445fc23fe6336e9c1
+evidence_after_deploy: Replay a bundle supplied by argument and attach the frozen manifest digest, provenance and exclusion counts, cohort selection count, run bindings, dispositions and late repair count. Keep original history and seat records in the restricted bundle.
 
 ## Objective
 
-Deliver historical review import through [COMBINED-RANGE-REVIEW-GATE-ON-ALPHA](COMBINED-RANGE-REVIEW-GATE-ON-ALPHA.md).
+Submit a deterministic second-family audit of the eligible one-family historical scopes already proved by L-min.
 
 ## Decision sources
 
-D-z moves L4 archive import and binding to the landing item. D-m and T2 leave the seeded audit sample and its stop rule for later. The pending sample is non-blocking for this landing.
+- [L-min](COMBINED-RANGE-REVIEW-GATE-ON-ALPHA.md) owns the deployed import and original authority, including original delivered hunks, dependencies, criteria, archived dissent and the summary-payload refusal. R2 supplies versioned intake JSON and authoritative frozen manifest JSON with its digest, exact repository/base/head, approved criteria mapping and archive digest. Replay the frozen archive with the L-min Rust import and protected G0a `ArchivedUnpinned` branch. Consume its per-part verified historical coverage, scopes, families, findings and launched-slot evidence. A public count, workspace label or planned-but-unproved seat is insufficient. D-x(5) allows the original protected planned leg only where the stored seat genuinely lacks a serving model. Favor actual verified service where present. Never fabricate a G2b live pin for the archived vote.
+- Start after the initial alpha landing and the exact same LP, L-min, G0a, G1, G2b recovery and G5 bases as [T2](LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW.md). Write L4 and T2 in one PR because L4 calls T2's audit policy and they share the G0a journal and candidate scope. Use green main after the prerequisites land, or stack on the latest pushed prerequisite head containing the ordered dependencies under D-7251. Require two passes for each predecessor before seating, rebase on a changed predecessor head and review this delta against that head.
+- Use only a current authoritative R2 freeze or the original verified freeze referenced by a settled managed landing journal. The historical campaign's capture ceiling, original R2 manifest and archive digests are immutable. Recheck exact landed SHA and compatible scope links against G0a's settlement before selecting from historical artifacts. On replacement, carry decisions once per compatible scope via L1 and treat changed or unproved scopes as a coverage gap on the current live path. Gate-source changes carry `Gate-Edit: D-7247`. This write set has zero Python edits.
 
 ## State and ownership
 
-The landing item owns archive custody and replay. Later audit work owns the deterministic sample, assignments, deadlines, result dispositions and class escalation.
+The attended owner registers the campaign and original linked freeze in the T2 journal. Define an eligible row as a part classified normal both in the freeze and under the current effective protected policy, whose complete historical proof supplies one independent canonical family and whose entire applicable evidence set supplies exactly one family at cohort freeze. Require complete hunk and dependency proof under the accepted criteria and no outstanding scoped objection. A strict or integration scope, omitted/unproved delivery, missing input, two already proved families, or indexed compatible second seat is excluded. Enumerate once from digest-bound evidence and record exclusion reasons. Before actual reservation, recheck retained proof, current policy, candidate link and second-seat state under G0a/G2b. If a compatible independent run now occupies the slot, attach its current binding and make no optional launch. Keep the original deadline. Record a terminal compatible independent proof as externally covered in the cohort without counting it as a clean audit unless the sealed dispatch also proves blindness. A scope incompatible with the frozen evidence receives no newly sampled seat in this historical cohort.
+
+Pass eligible scopes and their proved historical family to T2's single classifier, seed, rate, deadline and escalation policy. Include the old canonical voting family in the second seat's exclusions alongside writers. L4 owns no separate seed, quota clock, run journal or repair queue. Record the sorted scope decisions and selected audit locators in the existing campaign generation and return an output row containing freeze digest, scope and class, historical family and source provenance type, selection status, and current optional receipt locator or exclusion reason. Only the authenticated supervisor roster may claim launches. Deduplicate restart and exact replay before touching either the roster or a launch. Refused or dry-run requests hold no locks after return and create no assignment. Failed sends follow G2b's recoverable claim lifecycle. A pending sample has no required coverage effect.
 
 ## Call paths
 
-The landing item specifies the attended whole-range review and gate entry points. The deferred audit requires its own approved dispatch spec.
+- Extend L-min's compiled `plangraph review --alpha-coverage` preview to show the eligible historical sample, using its pinned inputs and private archive argument. Add explicit attended-only `--audit-imported` to apply the optional sample. It uses the same protected `--alpha-manifest`, `--manifest-sha256` and `--alpha-archive` inputs. For a landed historical freeze it additionally requires the G0a settled landing journal locator via `--landing-journal`; authenticate the original freeze, repository, exact landed SHA and source/fork Git objects through the journal rather than demanding those historical refs still be current. Apply cannot be combined with `--seat-missing` or status publication. A stale live freeze or a caller-supplied landed SHA without matching settlement refuses. Read the original pinned checkout and send the full measured scope using the normal typed managed split transport, with blind payload isolated from prior answers.
+- Extend L-min's `review_gate_landing.rs` freeze reader with an audit-only branch. Its server-created input is G0a's settled exact repository, old base, source and landed root, original intake and freeze digests, and settlement generation. Pass those expected identities through the existing `review_gate_intake.rs` parser. Verify historical Git objects and all intake and archive digests. The live reader continues to verify live refs. The historical branch returns only a historical audit input and cannot feed gate status or required-seat dispatch. Return stable per-scope audit identities to the roster adapter in `review_gate_seat.rs`.
+- Inventory B05/B06 and D01 provide reuse, archive proof and coverage facts through the existing common validator. E14–E16 carry the historical audit scope into the same T2/G2b managed, measured roster. C04/C13 and the managed cut, GO and main effect IDs listed by T2 handle result, deadline and arrival. No extra entry-point counter, approval path or asynchronous launcher is needed. Historic audit disposition is a post-land repair when its linked candidate already landed. For a compatible still-live candidate T2 also checks shared indexed dissent under the effect fence.
 
 ## Reuse
 
-Reference the landing item's verified imported receipts and the accepted [train model](TRAIN-SELECTION-MODEL.md) for audit result arrival and disposition.
+Keep the L-min archive, landing coverage and frozen dispatch formats defined in its tree, and the G0a typed archived provenance and candidate index. Main's `rust/worker-core/src/review_part_acceptance.rs::validate_review_join_with_families` verifies scoped seat evidence, and `rust/worker-core/src/review_part_plan.rs::plan_review_parts` supplies measured parts. The exact-head handoff changes at `52371cbb3:rust/plangraph-cli/src/review_handoff.rs` and `1a3914dcd:rust/plangraph-cli/src/review_handoff.rs` are earlier attended evidence handling. Reuse them through the landed L-min import where present. They do not prove historical scope compatibility or replace its archive reader. The earlier contract is retained in history at `1a4291ce6`; this extension implements the deferred audit.
 
 ## Tests
 
-The landing item owns import and gate regressions. Later audit work covers seeded replay without duplicate seats, all three audit answer arrival times, and the sampled-receipt stop rule.
+- `historical_audit_selects_only_proved_one_family` drives compiled preview and apply. Include a D-x(5) protected planned-leg vote with no original model or fresh pin, a contradictory observed model, a canonical alias of the old family, a copied run, missing input, two eligible families, strict and integration parts, conflicting dissent, and matched file-summary bytes for different binary content. Assert selection only for a complete compatible normal one-family part and pre-send exclusion of the historical family. Retain the L-min base-red archive and summary-payload tests as integration controls.
+- `historical_audit_resume_and_landed_repair` drives actual CLI to supervisor with a fixed seed, two concurrent invocations, a lost reply and restart. Replay the authoritative frozen inputs, then move main and replay via the verified settled landing journal. Observe the same audit ID, optional run and selection output and at most one dispatch. Rebind a compatible replacement without redrawing, refuse changed live R2 head and forged or wrong journal, and verify a valid late negative requests a single attended repair even with no later gate invocation. Preserve source evidence byte-for-byte. Both named cases fail on main before the eligible sample and settled replay operations exist.
 
 ## Non-goals
 
-This pointer grants no implementation write set or dispatch. Audit implementation, including its non-blocking sample and stop rule, follows the landing.
+L-min owns the historical importer, applied tiers and the first beta cut. T2 owns sampling policy and settlement. Past approvals are retained as recorded under D-u and D-x(5). This audit supplies scoped findings and prospective tier changes.
 
 ## Acceptance
 
-The landing item owns the implementation check command. This card has an empty write set until the deferred audit is specified.
+Run the card's CLI and supervisor checks on the shared PR. The attended reviewer supplies `pg-l4-audit-heldout` on protected PATH with a separate frozen bundle for compatible replacement, suppressed duplicate launch and landed replay. It checks case results through the compiled managed CLI and supervisor and fails if the bundle or candidate service is unavailable. Use synthetic fixtures in the repository.
+
+Ship with: LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW

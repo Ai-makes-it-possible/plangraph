@@ -1,0 +1,126 @@
+path	disposition	budget	entry points	new or changed
+docs/skills/rule-disposition.md	write	3800	Canonical occurrence and obligation ledger beside legacy rows	changed
+rust/worker-core/src/lib.rs	write	2	Expose the shared rule-ledger decoder	changed
+rust/worker-core/src/skill_rules.rs	write	250	Parse typed rule rows and scoped selectors	new
+rust/pg-policy/src/main.rs	write	35	Invoke the committed rule gate and compatibility linter	changed
+rust/pg-policy/src/skill_lint.rs	write	360	Port lint and enforce base-relative rule disposition	new
+rust/pg-policy/src/skill_trial.rs	write	210	Replay rollout evidence without changing policy	new
+rust/pg-policy/tests/skill_lint.rs	write	420	Run legacy lint parity, committed-delta and rollout fixtures	new
+tools/skill-rules.py	write	5	Single Rust CLI invocation after porting behavior	changed
+tests/test_skill_rules.py	write	220	Retire legacy in-process Python tests with Rust parity	changed
+.github/workflows/tests.yml	write	35	Run trusted policy against committed candidate evidence	changed
+rust/plangraph-cli/tests/ci_workflow_rules.rs	write	32	Required CI gate proof	changed
+rust/plangraph-cli/src/feeder/workflow.rs	write	45	Pass admitted tier and write set in typed input	changed
+rust/plangraph-cli/src/feeder/specs.rs	write	36	Reuse admitted card write set and risk facts	changed
+rust/plangraph-cli/tests/feeder_support/mod.rs	write	30	End-to-end typed projection fixture	changed
+rust/pg-spawnd/src/batch_writer_brief.rs	write	80	Shared rule projection on typed writer packets	changed
+rust/pg-spawnd/src/batch_writer_brief_tests.rs	write	110	Scope, tier, fallback and resume parity	changed
+rust/pg-spawnd/src/prompt.rs	write	48	Project item facts for scoped reviewer packets	changed
+rust/pg-spawnd/src/prompt_tests.rs	write	80	Native, inline and retry preserve actual projected brief	changed
+.docs-map	write	11	Map the new linter, ledger, spawner and tests	changed
+docs/ci-gate.md	write	35	Gate activation and refusal behavior	changed
+docs/SPAWNER.md	write	28	Typed brief input and rollout fallback	changed
+docs/TESTING.md	write	18	Skill checks and true negative fixtures	changed
+CONTRIBUTING.md	write	25	Skill lint and ledger workflow	changed
+AGENTS.md	write	25	Name the deployed rule gate and durable owner references	changed
+changelog.d/SKILL-RULES-TO-GATES.md	write	4	Delivery note	new
+skills/attended-implementer/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/attended-implementer/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/attended-implementer/references/coordination.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/attended-implementer/references/landing.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/attended-implementer/references/operating-model.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/attended-implementer/references/placement.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/attended-implementer/references/small-edits.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/batch-writer/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/batch-writer/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/batch-writer/references/procedures.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/coding-principles/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/coding-principles/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/coding-principles/references/changelog-backtracking.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/coding-principles/references/checklist.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/coding-principles/references/red-flags.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/coding-principles/references/small-batches.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/coding-principles/references/telemetry.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/evidence-acquisition/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/evidence-acquisition/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/evidence-article/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/evidence-article/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/experiment-pages/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/experiment-pages/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/fleet-handoff/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/fleet-handoff/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/implement/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/implement/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/keeper-item/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/keeper-item/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/mcp-servers-setup/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/mcp-servers-setup/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/mcp-servers-setup/references/context7.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/mcp-servers-setup/references/graphify.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/mcp-servers-setup/references/infrastructure-harbor.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/mcp-servers-setup/references/omnigraph.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/mcp-servers-setup/references/playwright.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/mcp-servers-setup/references/serena.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/mcp-servers-setup/references/superpowers.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/phase-batch-orchestration/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/phase-batch-orchestration/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/phase-batch-orchestration/references/dispatch.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/plangraph-oversight/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/plangraph-oversight/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/plangraph-oversight/references/detection.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/plangraph-oversight/references/item-standard.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/plangraph-planning/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/plangraph-planning/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/plangraph-planning/references/schemas.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/plangraph-planning/references/task-contract.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/plangraph-spawn/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/plangraph-spawn/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/profiling/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/profiling/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/research/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/research/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/review/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/review/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/review/references/class-search.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/review/references/inline-seats.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/review/references/seat-output.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/review/references/split-review.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/route-question/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/route-question/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/router-accept-record/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/router-accept-record/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/router-core/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/router-core/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/router-handoff/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/router-handoff/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/router-heartbeat/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/router-heartbeat/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/router-launch/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/router-launch/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/routing-registry/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/routing-registry/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/routing-registry/references/add-modify.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/routing-registry/references/file-map.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/routing-registry/references/live-state.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/routing-registry/references/remove.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/routing-registry/references/tier-order.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/rust-builds/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/rust-builds/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/scientific-model-building/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/scientific-model-building/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/scientific-model-building/references/ledger-and-runs.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/scientific-model-building/references/predictive-models.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/scientific-model-building/references/tests.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/skill-writer/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/skill-writer/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/spec-creation/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/spec-creation/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/structured-memory/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/structured-memory/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/unattended-orchestration/SKILL.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/unattended-orchestration/cards/batch.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/unattended-orchestration/cards/orchestrator.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/unattended-orchestration/cards/planner.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/unattended-orchestration/cards/reviewer.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/unattended-orchestration/cards/worker.md	write	75	Scoped disposition, gate pointer or equivalent eval after evidence	changed
+skills/unattended-orchestration/evals/evals.json	write	25	Scoped disposition, gate pointer or equivalent eval after evidence	changed

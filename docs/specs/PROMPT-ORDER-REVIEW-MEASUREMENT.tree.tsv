@@ -1,0 +1,12 @@
+path	disposition	budget	entry points	new or changed
+rust/pg-spawnd/src/native_writer_review.rs	write	80	native review brief dispatch	changed
+rust/pg-spawnd/src/native_writer_host_tests.rs	write	95	native review prompt fixture	changed
+rust/pg-spawnd/src/review_order.rs	write	150	health review-order query	changed
+rust/pg-spawnd/src/review_order_tests.rs	write	155	query cohort tests	changed
+docs/operations/spawner-prompt-rules.md	write	50	bounded layout switch	changed
+docs/spawner-reliability.md	write	45	attested cohort replay	changed
+docs/evidence/PROMPT-ORDER-REVIEW-MEASUREMENT.json	write	180	attested aggregate report	new
+.docs-map	write	10	map new prompt fixture to spawner prompt rules	changed
+rust/pg-spawnd/src/native_writer_prompt.rs	write	70	stable native brief layout boundary	changed
+changelog.d/PROMPT-ORDER-REVIEW-MEASUREMENT.md	write	12	change and private evidence procedure	new
+docs/native-codex-writer.md	write	36	document behavior required by the docs map	changed

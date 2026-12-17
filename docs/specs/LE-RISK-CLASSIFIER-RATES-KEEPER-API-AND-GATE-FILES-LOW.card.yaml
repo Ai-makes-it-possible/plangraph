@@ -1,0 +1,59 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW": {
+      "outcome": "Sample eligible normal reviews at assignment and restore strict coverage for classes that fail the protected audit.",
+      "read_set": [
+        "docs/specs/PIPELINE-REVIEW-CHOKE-POINTS.md",
+        "docs/specs/COMBINED-RANGE-REVIEW-GATE-ON-ALPHA.md",
+        "docs/specs/TRAIN-SELECTION-MODEL.md",
+        "docs/specs/REVIEW-ROUTE-FALLS-BACK-ACROSS-PROVIDERS-BY-OWNER-MAP.md",
+        "docs/specs/LE-ATTENDED-SEAT-EXACT-VERDICT.md",
+        "rust/worker-core/src/review_part_plan.rs",
+        "rust/pg-spawnd/src/review_part_families.rs",
+        "rust/pg-spawnd/tests/common/binary.rs"
+      ],
+      "write_set": [
+        "rust/worker-core/src/review_authorization.rs",
+        "rust/worker-core/src/review_authorization/audit.rs",
+        "rust/worker-core/src/review_authorization/audit_tests.rs",
+        "rust/worker-core/src/review_admission.rs",
+        "rust/worker-core/src/review_split.rs",
+        "rust/pg-spawnd/src/review_audit_relay.rs",
+        "rust/plangraph-cli/src/review_gate_scope.rs",
+        "rust/plangraph-cli/src/land/review_audit.rs",
+        "rust/pg-spawnd/tests/review_choke_points.rs",
+        "rust/plangraph-cli/tests/review_choke_points.rs",
+        "rust/plangraph-cli/tests/review_choke_points/audit.rs",
+        ".docs-map",
+        "docs/SPAWNER.md",
+        "docs/REVIEW-METHOD.md",
+        "docs/landing-train.md",
+        "changelog.d/LE-RISK-CLASSIFIER-RATES-KEEPER-API-AND-GATE-FILES-LOW.md"
+      ],
+      "exports": [
+        "rust/worker-core/src/review_admission.rs:admit_and_dispatch",
+        "rust/worker-core/src/review_authorization.rs:authorize_review_action",
+        "rust/worker-core/src/review_authorization/audit.rs:select_audit",
+        "rust/worker-core/src/review_authorization/audit.rs:evaluate_audit_deadline"
+      ],
+      "forbid_paths": [
+        "src/plangraph/",
+        "tools/new_code_allowlist.txt",
+        ".github/workflows/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_choke_points && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test review_choke_points --test review_alpha_coverage",
+      "heldout_check": "pg-t2-audit-heldout",
+      "window_class": "1m",
+      "risk_tags": [
+        "auth",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 244000
+    }
+  }
+}

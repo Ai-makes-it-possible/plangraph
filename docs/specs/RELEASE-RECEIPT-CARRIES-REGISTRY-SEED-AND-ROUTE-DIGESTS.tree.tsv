@@ -1,0 +1,21 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/deploy_manifest/stamp.rs	write	110	release identity	changed
+rust/plangraph-cli/src/deploy_manifest/stamp_tests.rs	write	95	stamp unit tests	changed
+rust/plangraph-cli/src/host_sync_release.rs	write	115	host-sync install and check	changed
+rust/plangraph-cli/src/host_sync_release/rollout.rs	write	100	canary activation and rollback	changed
+rust/plangraph-cli/src/host_sync_release/rollout_health.rs	write	95	running identity smoke	changed
+rust/plangraph-cli/src/host_sync_release/tests.rs	write	75	release build reuse fixtures	changed
+rust/plangraph-cli/tests/host_sync_rollout.rs	write	145	rollout and restore	changed
+rust/plangraph-cli/tests/deploy_manifest.rs	write	90	stamp/install commands	changed
+rust/plangraph-cli/tests/host_sync_release.rs	write	100	host-sync installed state	changed
+.github/workflows/tests.yml	write	115	tested release receipt producer	changed
+deploy/systemd/README.md	write	45	rollout receipt and restore	changed
+docs/host-tools.md	write	65	artifact identity	changed
+docs/evidence/RELEASE-RECEIPT-CARRIES-REGISTRY-SEED-AND-ROUTE-DIGESTS.md	write	100	identity and promotion evidence	new
+docs/ci-gate.md	write	35	CI release receipt and policy coverage	changed
+changelog.d/RELEASE-RECEIPT-CARRIES-REGISTRY-SEED-AND-ROUTE-DIGESTS.md	write	12	change and private evidence procedure	new
+rust/plangraph-cli/tests/ci_workflow_rules.rs	write	55	CI release evidence shape	changed
+rust/plangraph-cli/src/host_sync_release/rollout_restore.rs	write	55	verified prior identity recovery	changed
+rust/plangraph-cli/src/land/deploy_host.rs	write	35	reuse recorded predecessor change through original entry point	changed
+rust/plangraph-cli/src/land/deploy_host_check.rs	write	17	reuse recorded predecessor change through original entry point	changed
+rust/plangraph-cli/tests/deploy_host_check.rs	write	104	reuse recorded predecessor change through original entry point	changed

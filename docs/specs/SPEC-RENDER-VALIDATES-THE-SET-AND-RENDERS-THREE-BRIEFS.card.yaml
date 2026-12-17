@@ -1,0 +1,59 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SPEC-RENDER-VALIDATES-THE-SET-AND-RENDERS-THREE-BRIEFS": {
+      "outcome": "Validate spec Reuse against the declared Git base and render the same validated packet for writers, reviewers and fix rounds.",
+      "read_set": [
+        "AGENTS.md",
+        ".docs-map",
+        "docs/specs/DUP-GATES.md",
+        "rust/pg-ctx/src/nav/mod.rs",
+        "rust/pg-ctx/src/nav/query.rs",
+        "src/plangraph/planner/card.py",
+        "skills/plangraph-planning/SKILL.md",
+        "skills/spec-creation/SKILL.md"
+      ],
+      "write_set": [
+        "capabilities.toml",
+        ".docs-map",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/spec/mod.rs",
+        "rust/plangraph-cli/src/spec/start.rs",
+        "rust/plangraph-cli/src/spec/render.rs",
+        "rust/plangraph-cli/src/spec/rows.rs",
+        "rust/plangraph-cli/src/spec/reuse.rs",
+        "rust/plangraph-cli/src/spec/reuse_experiment.rs",
+        "rust/plangraph-cli/src/batch_size.rs",
+        "rust/plangraph-cli/src/batch_spec_facts.rs",
+        "rust/plangraph-cli/src/batch_spec_facts_tests.rs",
+        "rust/plangraph-cli/tests/spec_tools.rs",
+        "docs/spec-tools.md",
+        "docs/KEEPER.md",
+        "skills/plangraph-planning/references/task-contract.md",
+        "changelog.d/SPEC-RENDER-VALIDATES-THE-SET-AND-RENDERS-THREE-BRIEFS.md"
+      ],
+      "exports": [
+        "plangraph spec start",
+        "plangraph spec render",
+        "plangraph spec reuse-trial",
+        "Reuse::Resolved",
+        "Reuse::JustifiedNoReuse"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        "tools/new_code_decisions_index.txt",
+        "CHANGELOG.md"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test spec_tools && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib batch_spec_facts",
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 32000
+    }
+  }
+}

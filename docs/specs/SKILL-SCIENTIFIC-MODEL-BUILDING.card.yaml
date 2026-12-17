@@ -1,0 +1,34 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SKILL-SCIENTIFIC-MODEL-BUILDING": {
+      "outcome": "Make the scientific-model skill demonstrate independent failure of calibration and empirical fit with fixed synthetic fixtures.",
+      "read_set": [
+        "skills/scientific-model-building/SKILL.md",
+        "skills/scientific-model-building/references/tests.md",
+        "skills/scientific-model-building/evals/evals.json",
+        "rust/pg-policy/Cargo.toml",
+        "AGENTS.md"
+      ],
+      "write_set": [
+        "skills/scientific-model-building/SKILL.md",
+        "skills/scientific-model-building/references/tests.md",
+        "skills/scientific-model-building/evals/evals.json",
+        "rust/pg-policy/tests/scientific_model_fixtures.rs",
+        "AGENTS.md",
+        "changelog.d/SKILL-SCIENTIFIC-MODEL-BUILDING.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-policy --test scientific_model_fixtures",
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 24000
+    }
+  }
+}

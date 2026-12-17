@@ -1,0 +1,8 @@
+path	disposition	budget	entry points	new or changed
+rust/pg-spawnd/src/health_cli.rs	write	45	health report review-family replay	changed
+rust/pg-spawnd/src/review_family_yield.rs	write	310	read-only matched family evidence	new
+rust/pg-spawnd/tests/review_family_yield.rs	write	160	health CLI synthetic private bundle	new
+docs/REVIEW-METHOD.md	write	55	review yield and blinding protocol	changed
+docs/evidence/EXPERIMENT-SECOND-REVIEW-FAMILY-MARGINAL-YIELD.md	write	85	cohort aggregate	new
+.docs-map	write	16	map new Rust module and its tests to the named command reference	changed
+changelog.d/EXPERIMENT-SECOND-REVIEW-FAMILY-MARGINAL-YIELD.md	write	12	change and private evidence procedure	new

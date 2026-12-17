@@ -1,0 +1,59 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "FIX-ROUNDS-S3-NATIVE-CODEX-IN-THE-LEDGER": {
+      "outcome": "Carry durable native writer round counts and child costs across every reopen while preserving the existing stops.",
+      "read_set": [
+        "rust/pg-spawnd/src/round_progress_history.rs",
+        "rust/pg-spawnd/src/round_progress.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/native_writer_flow.rs",
+        "skills/attended-implementer/references/operating-model.md",
+        "docs/native-writer-progress-admission.md"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/native_writer_round.rs",
+        "rust/pg-spawnd/src/round_progress.rs",
+        "rust/pg-spawnd/src/round_progress_history.rs",
+        "rust/pg-spawnd/src/native_writer_ledger_tests.rs",
+        "rust/pg-spawnd/src/native_writer_resume_supervisor_tests.rs",
+        "rust/pg-spawnd/tests/batch_steps_cli.rs",
+        "docs/native-writer-progress-admission.md",
+        "docs/native-codex-writer.md",
+        "changelog.d/native-round-reopen.md",
+        "rust/pg-spawnd/src/native_writer_timing.rs",
+        "rust/pg-spawnd/src/native_writer_remote_resume.rs",
+        ".docs-map",
+        "rust/pg-spawnd/src/native_batch_steps.rs",
+        "rust/pg-spawnd/src/native_batch_steps_actions.rs",
+        "rust/pg-spawnd/src/native_writer_flow.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/native_writer_report.rs",
+        "rust/pg-spawnd/src/native_writer_test_driver.rs",
+        "rust/pg-spawnd/src/native_writer_tests.rs",
+        "rust/pg-spawnd/src/round_replan.rs",
+        "rust/pg-spawnd/src/round_replan_findings.rs",
+        "rust/pg-spawnd/src/round_replan_planner.rs",
+        "rust/pg-spawnd/src/round_replan_ports.rs",
+        "rust/pg-spawnd/src/round_replan_return.rs"
+      ],
+      "exports": [
+        "shared native writer hold/return round projection"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test batch_steps_cli",
+      "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib native_reopen_replays_child_cost_after_lost_reply_once",
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 41400
+    }
+  }
+}

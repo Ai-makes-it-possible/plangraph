@@ -2,8 +2,10 @@
   "project": "plangraph",
   "cards": {
     "LE-BASELINE-REPLAY-BINDS-TEST-SCOPE-AND-ENVIRONMENT": {
-      "outcome": "Classify a test failure only after base and candidate run the same recorded suite in equivalent execution contexts.",
+      "outcome": "Bind the roadmap's decisive change replay to executed suite evidence and the effective protected review tier.",
       "read_set": [
+        "AGENTS.md",
+        "skills/attended-implementer/references/operating-model.md",
         "rust/pg-telemetry/src/main.rs",
         "rust/plangraph-cli/src/fast_check_replay.rs",
         "rust/plangraph-cli/src/fast_check_selector.rs",
@@ -12,27 +14,55 @@
         "rust/plangraph-cli/src/land/mod.rs",
         "rust/plangraph-cli/src/lib.rs",
         "rust/plangraph-cli/src/main.rs",
-        "rust/worker-core/src/run/record_io.rs"
+        "rust/worker-core/src/run/record_io.rs",
+        "rust/plangraph-cli/src/review_gate.rs",
+        "rust/plangraph-cli/src/ci_select/selection.rs",
+        "rust/pg-spawnd/src/role_header.rs",
+        "docs/KEEPER.md",
+        "docs/routing.md",
+        "docs/REVIEW-METHOD.md"
       ],
       "write_set": [
         "rust/plangraph-cli/src/baseline.rs",
         "rust/plangraph-cli/src/baseline_test_replay.rs",
+        "rust/plangraph-cli/src/baseline_test_result.rs",
+        "rust/plangraph-cli/src/baseline_roadmap.rs",
         "rust/plangraph-cli/tests/baseline_test_replay.rs",
-        "changelog.d/LE-BASELINE-REPLAY-BINDS-TEST-SCOPE-AND-ENVIRONMENT.md"
+        "rust/plangraph-cli/tests/baseline_roadmap.rs",
+        "rust/plangraph-cli/src/ci_select/policy_tests.rs",
+        "rust/plangraph-cli/src/ci_select/selection.rs",
+        "rust/plangraph-cli/tests/ci_workflow_rules.rs",
+        "rust/pg-spawnd/src/role_header.rs",
+        "rust/pg-hook/tests/guard_hook.rs",
+        ".github/workflows/tests.yml",
+        ".docs-map",
+        "capabilities.toml",
+        "docs/TESTING.md",
+        "docs/ci-gate.md",
+        "docs/native-codex-writer.md",
+        "docs/REVIEW-METHOD.md",
+        "docs/rust-hooks.md",
+        "changelog.d/LE-ZERO-TESTS-RUN-IS-NEVER-EVIDENCE.md",
+        "changelog.d/LE-BASELINE-REPLAY-BINDS-TEST-SCOPE-AND-ENVIRONMENT.md",
+        "changelog.d/LE-WAIT-TOOLS-PASS-EVERY-GUARD-AND-REPORT-ERRORS.md"
       ],
-      "exports": [],
+      "exports": [
+        "RoadmapReplayV1",
+        "plangraph baseline roadmap --bundle DIR"
+      ],
       "forbid_paths": [
-        "tools/new_code_allowlist.txt",
-        ".github/workflows/tests.yml"
+        "tools/new_code_allowlist.txt"
       ],
-      "smoke_checks": [],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test baseline_test_replay",
-      "heldout_check": null,
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test baseline_test_replay && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test baseline_roadmap && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test ci_workflow_rules && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd role_header && cargo test --manifest-path rust/Cargo.toml -p pg-hook --test guard_hook",
       "window_class": "128k",
       "risk_tags": [
-        "public-contract"
+        "public-contract",
+        "live-step"
       ],
-      "estimate_tokens": 16564
+      "estimate_tokens": 24000
     }
   }
 }

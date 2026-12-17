@@ -1,0 +1,57 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-MERGED-HEAD-SEATS-BASE-STALE": {
+      "outcome": "Base writer admission on a per-project pushed tracking ref and implement the existing ancestry gate in Rust.",
+      "read_set": [
+        "src/plangraph/spawner/service.py",
+        "src/plangraph/spawner/runner.py",
+        "src/plangraph/spawner/sessions.py",
+        "src/plangraph/spawner/git_guard.py",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/plangraph-cli/src/review_git.rs"
+      ],
+      "write_set": [
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/base_fresh.rs",
+        "rust/worker-core/tests/base_fresh.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/base_fresh.rs",
+        "rust/plangraph-cli/tests/base_fresh.rs",
+        "rust/pg-spawnd/src/native_writer_base.rs",
+        "rust/pg-spawnd/src/native_writer_base_tests.rs",
+        "rust/pg-spawnd/src/native_writer_moving_main_tests.rs",
+        "rust/pg-spawnd/src/native_writer_placement_tests.rs",
+        "rust/pg-spawnd/tests/writer_base_tracking.rs",
+        "src/plangraph/spawner/base_fresh.py",
+        ".docs-map",
+        "docs/SPAWNER.md",
+        "docs/placement-rules.md",
+        "docs/native-codex-writer.md",
+        "docs/REVIEW-METHOD.md",
+        "changelog.d/writer-base-tracking.md"
+      ],
+      "exports": [
+        "plangraph base-fresh REPO",
+        "plangraph base-fresh REPO --writer --json",
+        "plangraph.writerBaseRef",
+        "base_stale"
+      ],
+      "forbid_paths": [
+        ".github/workflows",
+        "tools/ci_commit_gate.py",
+        "rust/plangraph-cli/src/land/go_verify.rs"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --test base_fresh && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test base_fresh && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test writer_base_tracking && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 44000
+    }
+  }
+}

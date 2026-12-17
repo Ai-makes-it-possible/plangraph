@@ -1,0 +1,15 @@
+path	disposition	budget	entry points	status
+rust/plangraph-cli/src/review.rs	write	320	plangraph review launch, bundle intake and report	changed
+rust/plangraph-cli/src/review_git.rs	write	320	plangraph review launch, bundle intake and report	changed
+rust/plangraph-cli/src/review_part_report.rs	write	320	plangraph review launch, bundle intake and report	changed
+rust/plangraph-cli/src/review_operator_bundle.rs	write	320	plangraph review launch, bundle intake and report	new
+rust/plangraph-cli/src/plan_order_launch.rs	write	320	plangraph review launch, bundle intake and report	changed
+rust/plangraph-cli/src/lib.rs	write	320	plangraph review launch, bundle intake and report	changed
+rust/plangraph-cli/src/main.rs	write	320	plangraph review launch, bundle intake and report	changed
+rust/plangraph-cli/tests/plan_order_launch.rs	write	220	plangraph review launch, bundle intake and report	changed
+rust/plangraph-cli/tests/review_operator_parity.rs	write	220	plangraph review launch, bundle intake and report	new
+.docs-map	write	10	plangraph review launch, bundle intake and report	changed
+docs/SPAWNER.md	write	45	plangraph review launch, bundle intake and report	changed
+docs/REVIEW-METHOD.md	write	45	plangraph review launch, bundle intake and report	changed
+skills/attended-implementer/SKILL.md	write	45	plangraph review launch, bundle intake and report	changed
+changelog.d/LE-LAUNCHERS-IN-REPO-WRITER-SEAT.md	write	12	plangraph review launch, bundle intake and report	new

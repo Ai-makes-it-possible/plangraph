@@ -1,0 +1,49 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WRITERS-NEVER-DIE-ON-A-WAIT": {
+      "outcome": "Admit or queue ten fixed-folder writer cards and execute each exact pinned commit on a registered checkout while respecting the RAM floor.",
+      "read_set": [
+        "rust/worker-core/src/hosts.rs",
+        "rust/worker-core/src/host_probe.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "src/plangraph/spawner/stall_watchdog.py"
+      ],
+      "write_set": [
+        "src/plangraph/spawner/seat_spawn.py",
+        "src/plangraph/spawner/overflow.py",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/fixed_checkout_admission.rs",
+        "rust/pg-spawnd/tests/placement_spawn.rs",
+        "rust/pg-spawnd/tests/overflow_placed_base.rs",
+        "rust/pg-spawnd/tests/fixed_checkout_drain.rs",
+        ".docs-map",
+        "docs/SPAWNER.md",
+        "docs/operations/spawner-admission-queue.md",
+        "docs/placement-rules.md",
+        "changelog.d/fixed-checkout-queue.md"
+      ],
+      "exports": [
+        "plangraph fixed-checkout-admission",
+        "queued_until",
+        "owner_pid_start",
+        "PLANGRAPH_PLACED_BASE"
+      ],
+      "forbid_paths": [
+        ".github/workflows",
+        "tools/ci_commit_gate.py",
+        "rust/plangraph-cli/src/land/go_verify.rs"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test fixed_checkout_drain --test placement_spawn --test overflow_placed_base",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 43000
+    }
+  }
+}

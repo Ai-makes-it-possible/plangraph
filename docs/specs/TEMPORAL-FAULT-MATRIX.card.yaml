@@ -1,0 +1,80 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "TEMPORAL-FAULT-MATRIX": {
+      "outcome": "Demonstrate fenced continuation and recovery across the deployed capability matrix using the existing native and Temporal entry points.",
+      "read_set": [
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/batch_steps_state.rs",
+        "rust/pg-spawnd/src/native_writer_push.rs",
+        "rust/pg-spawnd/src/native_writer_flow.rs",
+        "rust/pg-spawnd/src/session/resume_contract.rs",
+        "rust/pg-spawnd/src/reconcile_slots.rs",
+        "rust/worker/tests/card_resume_restore.rs",
+        "rust/worker/tests/replay.rs",
+        "docs/operations/batch-step-runner-actions.md"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/lib.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/recovery_matrix.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/native_writer_resume.rs",
+        "rust/pg-spawnd/src/native_writer_fresh_resume.rs",
+        "rust/pg-spawnd/src/native_writer_round.rs",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/native_writer_flow.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/native_writer_worktree.rs",
+        "rust/pg-spawnd/src/native_writer_report.rs",
+        "rust/pg-spawnd/src/native_writer_test_driver.rs",
+        "rust/pg-spawnd/src/native_writer_tests.rs",
+        "rust/pg-spawnd/src/round_progress.rs",
+        "rust/pg-spawnd/src/round_progress_history.rs",
+        "rust/pg-spawnd/src/round_replan.rs",
+        "rust/pg-spawnd/src/round_replan_findings.rs",
+        "rust/pg-spawnd/src/round_replan_planner.rs",
+        "rust/pg-spawnd/src/round_replan_ports.rs",
+        "rust/pg-spawnd/src/round_replan_return.rs",
+        "rust/pg-spawnd/src/lane_launch.rs",
+        "rust/pg-spawnd/src/native_batch_steps.rs",
+        "rust/pg-spawnd/src/native_batch_steps_actions.rs",
+        "rust/pg-spawnd/src/batch_steps_state.rs",
+        "rust/pg-spawnd/src/native_writer_ledger_tests.rs",
+        "rust/pg-spawnd/tests/native_resume_route.rs",
+        "rust/pg-spawnd/tests/batch_steps_cli.rs",
+        "rust/pg-spawnd/tests/recovery_matrix.rs",
+        "rust/worker/tests/card_resume_restore.rs",
+        "rust/worker/tests/replay.rs",
+        "rust/worker/tests/replay_phase/recovery_history.json",
+        "docs/spawner-sessions.md",
+        "docs/native-codex-writer.md",
+        "docs/native-writer-progress-admission.md",
+        "docs/SPAWNER.md",
+        "docs/operations/batch-step-runner-actions.md",
+        "docs/TESTING.md",
+        "capabilities.toml",
+        ".docs-map",
+        "changelog.d/LE-RESUME-REFUSED-FOR-A-RUN-STOPPED-AFTER-TURN-ONE.md",
+        "changelog.d/TEMPORAL-FAULT-MATRIX.md"
+      ],
+      "exports": [
+        "RecoveryCapabilityMatrixV1",
+        "pg-spawnd recovery-matrix --bundle DIR"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test recovery_matrix && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test native_resume_route && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test batch_steps_cli && cargo test --manifest-path rust/Cargo.toml -p pg-worker --test card_resume_restore && cargo test --manifest-path rust/Cargo.toml -p pg-worker --test replay",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 24000
+    }
+  }
+}

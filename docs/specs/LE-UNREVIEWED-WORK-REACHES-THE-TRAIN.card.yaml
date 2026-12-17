@@ -1,0 +1,71 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-UNREVIEWED-WORK-REACHES-THE-TRAIN": {
+      "outcome": "Bind per-part votes and their reloads to active protected assignments at the G0 policy boundaries.",
+      "read_set": [
+        "docs/specs/PIPELINE-REVIEW-CHOKE-POINTS.md",
+        "docs/specs/PIPELINE-REVIEW-SLOT-BOOTSTRAP.md",
+        "docs/specs/P1C-RECEIPT.md",
+        "rust/worker-core/src/writer_families.rs",
+        "rust/worker-core/src/lockfile.rs",
+        "rust/worker-core/src/review_part_client.rs",
+        "rust/pg-spawnd/src/review_part_families.rs",
+        "rust/pg-spawnd/src/review_part_executor.rs",
+        "rust/pg-spawnd/src/review_part_attempt.rs",
+        "rust/pg-spawnd/src/review_part_launch.rs",
+        "rust/plangraph-cli/src/review_gate.rs",
+        "rust/plangraph-cli/src/land/accept_tests.rs",
+        "rust/plangraph-cli/src/land/go_verify_tests.rs",
+        "src/plangraph/planner/routing.py",
+        "src/plangraph/planner/seats.py",
+        "src/plangraph/spawner/seat_spawn.py",
+        "src/plangraph/spawner/service.py",
+        "src/plangraph/keeper/evidence.py"
+      ],
+      "write_set": [
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "rust/worker-core/src/review_authorization.rs",
+        "rust/worker-core/src/review_part_pin.rs",
+        "rust/worker-core/src/review_part_pin_tests.rs",
+        "rust/worker-core/src/review_part_receipt.rs",
+        "rust/pg-spawnd/src/review_part_state.rs",
+        "rust/pg-spawnd/src/review_part_state/pin.rs",
+        "rust/pg-spawnd/src/review_part_state/pin_tests.rs",
+        "rust/pg-spawnd/tests/review_part_memory.rs",
+        "rust/plangraph-cli/tests/review_part.rs",
+        "rust/plangraph-cli/tests/review_support/mod.rs",
+        "rust/plangraph-cli/tests/review_support/pin_fixture.rs",
+        "rust/plangraph-cli/src/review_gate_join_tests.rs",
+        "docs/SPAWNER.md",
+        "docs/REVIEW-METHOD.md",
+        ".docs-map",
+        "changelog.d/LE-UNREVIEWED-WORK-REACHES-THE-TRAIN-pinned-votes.md"
+      ],
+      "exports": [
+        "review_part_families::dispatch",
+        "validate_vote",
+        "authorize_review_action",
+        "compact_receipt"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        "tools/merge_batch_land.py",
+        "src/plangraph/keeper/evidence_spawner.py",
+        "rust/plangraph-cli/src/land/go_verify.rs"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "candidate() { artifacts=$(cargo build --manifest-path rust/Cargo.toml -p \"$1\" --bin \"$2\" --message-format=json) && printf '%s\\n' \"$artifacts\" | python3 -c 'import json,sys; print(next(row[\"executable\"] for row in map(json.loads, sys.stdin) if row.get(\"executable\") and row[\"target\"][\"name\"] == sys.argv[1]))' \"$2\"; }; review_cli=$(candidate plangraph-cli plangraph) && review_daemon=$(candidate pg-spawnd pg-spawnd) && test -x \"$review_cli\" && test -x \"$review_daemon\" && unset PLANGRAPH_BIN PG_KEEPER_POLICY_BIN PLANGRAPH_TEST_CLI PLANGRAPH_SPAWNER_CMD && export PATH=\"$(dirname \"$review_cli\"):$(dirname \"$review_daemon\"):$PATH\" PLANGRAPH_BIN=\"$review_cli\" PG_KEEPER_POLICY_BIN=\"$review_cli\" && test \"$(realpath \"$(command -v plangraph)\")\" = \"$(realpath \"$review_cli\")\" && test \"$(realpath \"$(command -v pg-spawnd)\")\" = \"$(realpath \"$review_daemon\")\" && test \"$(realpath \"$PLANGRAPH_BIN\")\" = \"$(realpath \"$review_cli\")\" && test \"$(realpath \"$PG_KEEPER_POLICY_BIN\")\" = \"$(realpath \"$review_cli\")\" && cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --lib && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_part_memory --test review_route_policy && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 22000
+    }
+  }
+}

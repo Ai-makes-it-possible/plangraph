@@ -1,0 +1,39 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "MEASURED-RUST-PORT-ORDER": {
+      "outcome": "Rank eligible port-and-delete work under S2 by its observed critical-path delay and billed delivery cost.",
+      "read_set": [
+        "rust/worker-core/src/retired.rs",
+        "rust/plangraph-cli/src/throughput.rs",
+        "rust/plangraph-cli/src/throughput/report.rs",
+        "docs/weekly-five-numbers.md",
+        "docs/ci-gate.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/throughput.rs",
+        "rust/plangraph-cli/src/throughput/port_order.rs",
+        "rust/plangraph-cli/tests/port_order.rs",
+        "docs/throughput-telemetry.md",
+        "docs/ci-gate.md",
+        "capabilities.toml",
+        ".docs-map",
+        "changelog.d/MEASURED-RUST-PORT-ORDER.md"
+      ],
+      "exports": [
+        "plangraph throughput port-order --bundle DIR",
+        "PortOrderV1"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test port_order",
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 24000
+    }
+  }
+}

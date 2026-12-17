@@ -1,0 +1,51 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "HOST-LOAD-TELEMETRY": {
+      "outcome": "Surface per-host process creation rates, CPU by program group and restarting units in the existing oversight pass.",
+      "read_set": [
+        "rust/plangraph-cli/src/oversight/probe.rs",
+        "rust/plangraph-cli/src/oversight/inbox.rs",
+        "rust/worker-core/src/host_probe.rs",
+        "rust/pg-spawnd/src/fleet_snapshot.rs",
+        "rust/worker-core/src/host_metrics.rs",
+        "deploy/systemd/plangraph-oversight-check.timer",
+        "rust/worker-core/src/host_command.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/oversight/checks/mod.rs",
+        "rust/plangraph-cli/src/oversight/checks.toml",
+        "rust/plangraph-cli/src/oversight/checks/host_load.rs",
+        "rust/plangraph-cli/src/oversight/checks/host_load_tests.rs",
+        "rust/plangraph-cli/src/oversight/runner_tests.rs",
+        "rust/worker-core/src/host_load.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/tests/host_load.rs",
+        ".docs-map",
+        "docs/host-tools.md",
+        "docs/throughput-telemetry.md",
+        "changelog.d/host-load-telemetry.md",
+        "rust/plangraph-cli/src/oversight/runner.rs"
+      ],
+      "exports": [
+        "oversight check host.load",
+        "host load observations v1"
+      ],
+      "forbid_paths": [
+        ".github/workflows",
+        "tools/ci_commit_gate.py",
+        "rust/plangraph-cli/src/land/go_verify.rs"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --test host_load && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph host_load",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 39000
+    }
+  }
+}

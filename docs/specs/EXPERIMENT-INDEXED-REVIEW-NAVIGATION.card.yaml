@@ -1,0 +1,49 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "EXPERIMENT-INDEXED-REVIEW-NAVIGATION": {
+      "outcome": "Measure the effect of indexed navigation on equivalent review tasks and verify the source delivered to inline-only seats.",
+      "read_set": [
+        "AGENTS.md",
+        ".docs-map",
+        "docs/evidence/navigation/tasks.md",
+        "docs/evidence/navigation/references.md",
+        "rust/pg-ctx/README.md",
+        "rust/pg-ctx/src/nav/mod.rs",
+        "rust/pg-ctx/src/nav/connected.rs",
+        "rust/plangraph-cli/src/review_pack.rs",
+        "rust/worker-core/src/review_part_integration.rs",
+        "rust/pg-spawnd/src/native_writer_nav.rs",
+        "rust/pg-spawnd/src/prompt.rs",
+        "rust/pg-spawnd/src/prompt_git.rs",
+        "src/plangraph/spawner/prompt_input.py",
+        "src/plangraph/spawner/opencode_isolation.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/evidence.rs",
+        "rust/plangraph-cli/src/evidence/navigation.rs",
+        "rust/plangraph-cli/src/evidence/navigation_trace.rs",
+        "rust/plangraph-cli/tests/navigation_experiment.rs",
+        ".docs-map",
+        "docs/evidence/navigation/README.md",
+        "docs/REVIEW-METHOD.md",
+        "changelog.d/EXPERIMENT-INDEXED-REVIEW-NAVIGATION.md"
+      ],
+      "exports": [
+        "plangraph evidence navigation --bundle DIR"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        "tools/new_code_decisions_index.txt",
+        "CHANGELOG.md"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test navigation_experiment",
+      "window_class": null,
+      "risk_tags": [],
+      "estimate_tokens": 23000
+    }
+  }
+}

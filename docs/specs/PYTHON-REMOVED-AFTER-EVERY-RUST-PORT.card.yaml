@@ -1,0 +1,56 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PYTHON-REMOVED-AFTER-EVERY-RUST-PORT": {
+      "outcome": "Require a Rust port to retire its Python twin and preserve behavior through the Rust caller in the same change.",
+      "read_set": [
+        "AGENTS.md",
+        ".docs-map",
+        "docs/specs/DUP-GATES.md",
+        "configuration/retired.toml",
+        "tools/new_code_decisions_index.txt",
+        "tools/hooks/pre-push",
+        "tools/check_new_code_lang.py",
+        ".github/workflows/tests.yml",
+        "rust/plangraph-cli/src/site/resume_git.rs",
+        "rust/plangraph-cli/tests/site_resume_cli.rs"
+      ],
+      "write_set": [
+        "capabilities.toml",
+        "rust/pg-policy/src/capabilities_map.rs",
+        "rust/pg-policy/src/capabilities.rs",
+        "rust/pg-policy/src/capabilities_syntax.rs",
+        "rust/pg-policy/src/main.rs",
+        "rust/pg-policy/src/line_policy.rs",
+        "rust/pg-policy/src/python_ports.rs",
+        "rust/pg-policy/tests/python_ports.rs",
+        "rust/pg-policy/tests/language_gate.rs",
+        "rust/plangraph-cli/tests/capability_push.rs",
+        ".docs-map",
+        "docs/ci-gate.md",
+        "docs/capabilities.md",
+        "docs/PY-TO-RUST-MIGRATION-PLAN.md",
+        "changelog.d/PYTHON-REMOVED-AFTER-EVERY-RUST-PORT.md"
+      ],
+      "exports": [
+        "pg-policy --capabilities --base REV --head REV",
+        "pg-policy --python-port-report"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        "tools/new_code_decisions_index.txt",
+        "CHANGELOG.md"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test python_ports --test language_gate && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test capability_push",
+      "window_class": null,
+      "risk_tags": [
+        "migration",
+        "public-contract"
+      ],
+      "estimate_tokens": 26500
+    }
+  }
+}

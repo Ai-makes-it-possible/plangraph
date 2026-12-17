@@ -1,0 +1,62 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "RELEASE-RECEIPT-CARRIES-REGISTRY-SEED-AND-ROUTE-DIGESTS": {
+      "outcome": "Bind tested release bytes to installation and the running service, then trial reuse of tested binaries per compatible target.",
+      "read_set": [
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/plangraph-cli/src/deploy_manifest/stamp.rs",
+        "rust/plangraph-cli/src/host_sync_release.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_health.rs",
+        ".github/workflows/tests.yml",
+        "docs/host-tools.md",
+        "docs/specs/LE-FIX-ROUND-MINUTES-ARE-WAITS-ON-TESTS-NO-TELEMETRY.md",
+        "catalog/ai-registry.json",
+        "deploy/omniroute/combos.json",
+        "rust/plangraph-cli/src/host_sync_release/projections.rs",
+        "src/plangraph/planner/routing.py",
+        "rust/plangraph-cli/tests/loaded_catalog_seed.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/deploy_manifest/stamp.rs",
+        "rust/plangraph-cli/src/deploy_manifest/stamp_tests.rs",
+        "rust/plangraph-cli/src/host_sync_release.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_health.rs",
+        "rust/plangraph-cli/src/host_sync_release/tests.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout.rs",
+        "rust/plangraph-cli/tests/deploy_manifest.rs",
+        "rust/plangraph-cli/tests/host_sync_release.rs",
+        ".github/workflows/tests.yml",
+        "deploy/systemd/README.md",
+        "docs/host-tools.md",
+        "docs/evidence/RELEASE-RECEIPT-CARRIES-REGISTRY-SEED-AND-ROUTE-DIGESTS.md",
+        "docs/ci-gate.md",
+        "changelog.d/RELEASE-RECEIPT-CARRIES-REGISTRY-SEED-AND-ROUTE-DIGESTS.md",
+        "rust/plangraph-cli/tests/ci_workflow_rules.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_restore.rs",
+        "rust/plangraph-cli/src/land/deploy_host.rs",
+        "rust/plangraph-cli/src/land/deploy_host_check.rs",
+        "rust/plangraph-cli/tests/deploy_host_check.rs"
+      ],
+      "exports": [
+        "ReleaseReceipt schema 3"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib deploy_manifest && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_manifest --test host_sync_release --test host_sync_rollout --test deploy_host_check --test ci_workflow_rules",
+      "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout promotion_refuses_artifact_profile_target_or_candidate_mismatch",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 36900
+    }
+  }
+}

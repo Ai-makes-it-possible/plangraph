@@ -1,0 +1,78 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-PLACEMENT-DONE-BUT-WRITERS-HAND-PLACED": {
+      "outcome": "Compare CPU- and Cargo-aware shadow placement with actual placement before an independently authorized live canary.",
+      "read_set": [
+        "rust/pg-spawnd/src/placement_admission.rs",
+        "rust/pg-spawnd/src/session/placement.rs",
+        "rust/pg-spawnd/src/place.rs",
+        "rust/worker-core/src/admission/decide.rs",
+        "rust/worker-core/src/cargo_pool_command.rs",
+        "rust/plangraph-cli/src/fast_check_dispatch.rs",
+        "docs/specs/LE-FIX-ROUND-MINUTES-ARE-WAITS-ON-TESTS-NO-TELEMETRY.md",
+        "docs/placement-rules.md"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/place.rs",
+        "rust/pg-spawnd/src/placement_admission.rs",
+        "rust/pg-spawnd/src/session/placement.rs",
+        "rust/worker-core/src/admission/decide.rs",
+        "rust/worker-core/src/admission/reading.rs",
+        "rust/pg-spawnd/tests/placement_shadow.rs",
+        "rust/pg-spawnd/tests/placement_tools.rs",
+        "docs/evidence/LE-PLACEMENT-DONE-BUT-WRITERS-HAND-PLACED.md",
+        "docs/placement-rules.md",
+        "docs/SPAWNER.md",
+        "docs/operations/spawner-placement-shadow.md",
+        ".docs-map",
+        "changelog.d/LE-PLACEMENT-DONE-BUT-WRITERS-HAND-PLACED.md",
+        "docs/host-tools.md",
+        "configuration/hosts/example-host.toml",
+        "docs/operations/spawner-remote-placement.md",
+        "docs/spawner-sessions.md",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/overflow_placement.rs",
+        "rust/pg-spawnd/src/overflow_readiness.rs",
+        "rust/pg-spawnd/src/session/external_run.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/session/placement_capacity.rs",
+        "rust/pg-spawnd/src/session/remote.rs",
+        "rust/pg-spawnd/src/session/request.rs",
+        "rust/pg-spawnd/tests/fleet_launch/cpu_placement.rs",
+        "rust/pg-spawnd/tests/fleet_launch/remote.rs",
+        "rust/pg-spawnd/tests/fleet_launch/remote_mirror.rs",
+        "rust/pg-spawnd/tests/fleet_launch_parity.rs",
+        "rust/pg-spawnd/tests/overflow_placement.rs",
+        "rust/worker-core/src/host_probe.rs",
+        "rust/worker-core/src/host_profile.rs",
+        "src/plangraph/spawner/overflow.py",
+        "docs/operations/spawner-disk-admission.md",
+        "rust/plangraph-cli/src/fast_check_dispatch.rs",
+        "rust/plangraph-cli/src/fast_check_dispatch_tests.rs",
+        "rust/plangraph-cli/src/fast_check_fleet.rs",
+        "rust/plangraph-cli/src/fast_check_fleet_tests.rs",
+        "rust/plangraph-cli/tests/fast_checks_dispatch.rs",
+        "rust/pg-spawnd/tests/placement_tools_fixture/controller.rs",
+        "rust/worker-core/src/hosts/validate.rs"
+      ],
+      "exports": [
+        "pg-spawnd place --json --bundle DIR"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_shadow && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_tools --test overflow_placement --test fleet_launch_parity && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_checks_dispatch",
+      "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_shadow placement_replay_rejects_stale_or_noneligible_rank_winners",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 57600
+    }
+  }
+}

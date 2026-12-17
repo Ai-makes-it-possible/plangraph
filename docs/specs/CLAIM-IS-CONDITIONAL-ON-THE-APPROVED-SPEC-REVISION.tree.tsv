@@ -1,0 +1,30 @@
+path	disposition	budget	entry points	status
+rust/plangraph-cli/src/main.rs	write	12	keeper plan CLI dispatch	changed
+rust/plangraph-cli/src/lib.rs	write	6	register plan revision	changed
+rust/plangraph-cli/src/keeper_plan.rs	write	310	publish, read, export and restore	new
+rust/plangraph-cli/src/keeper_plan_claim.rs	write	235	transactional compare-and-claim hook	new
+rust/plangraph-cli/src/keeper_plan_storage.rs	write	285	additive schema and transactional plan port	new
+rust/plangraph-cli/src/keeper_policy/plan_ingress.rs	write	85	M1 keeper ingress operation dispatch	new
+rust/plangraph-cli/src/feeder/workflow.rs	write	65	ready pin and fresh claim	changed
+rust/plangraph-cli/src/feeder/adapters.rs	write	65	claim request and ack	changed
+rust/plangraph-cli/src/feeder/mod.rs	write	60	optional spec pin and legacy compatibility	changed
+rust/plangraph-cli/src/feeder/sources.rs	write	65	ready view source	changed
+rust/plangraph-cli/src/batch_size.rs	write	75	resolve claimed packet	changed
+rust/pg-spawnd/src/native_batch_services.rs	write	75	batch claim and reattach	changed
+rust/worker/src/keeper.rs	write	85	worker single and next claim transport	changed
+rust/worker/src/keeper_claim.rs	write	55	optional immutable claim binding	changed
+rust/worker-core/src/batch_steps.rs	write	55	persist claim binding	changed
+rust/plangraph-cli/tests/keeper_plan.rs	write	335	real transaction, export restore and readers	new
+rust/plangraph-cli/tests/feeder_specs.rs	write	125	existing feeder launch and skip expectations	changed
+rust/plangraph-cli/tests/keeper_events/postgres_regressions.rs	write	95	transaction, revision and epoch assertions	changed
+rust/plangraph-cli/tests/keeper_storage_schema.rs	write	70	additive schema assertions	changed
+docs/KEEPER.md	write	75	goal document and claim contract	changed
+docs/keeper-postgres.md	write	65	schema, compare lock and restore	changed
+docs/writer-feeder.md	write	35	ready spec pins and skips	changed
+docs/keeper-operations.md	write	35	approved rollout and parity	changed
+capabilities.toml	write	14	keeper plan CLI	new
+.docs-map	write	12	plan source mappings	changed
+changelog.d/CLAIM-IS-CONDITIONAL-ON-THE-APPROVED-SPEC-REVISION.md	write	16	change record	new
+rust/plangraph-cli/src/keeper_policy.rs	write	45	authenticated claim and plan ingress	changed
+deploy/systemd/README.md	write	22	keeper routing and rollback	changed
+deploy/systemd/plangraph-keeper.service	write	22	registered pilot claim routing	changed
