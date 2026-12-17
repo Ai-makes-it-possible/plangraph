@@ -882,7 +882,8 @@ Use a warm `CARGO_TARGET_DIR`; the profile does not install dependencies.
 The fleet snapshot selection builds `pg-spawnd` from the checkout under the
 Cargo pool lease before pytest. Fast checks and the native writer gate validate
 Class-Search body lines in the commit range using `pg-policy`.
-The affected and CI PostgreSQL test lists share the `pg-spawnd` backend check.
+The affected and CI PostgreSQL test lists share the Rust backend classifier.
+The `plangraph postgres-tests HEAD` command reads the CI inventory at the pinned revision.
 Contract tests and designated Keeper tests retain their declared scope.
 The import-based fallback excludes SQLite-only fixtures.
 OpenHands profile sync uses the matching `pg-spawnd` build for private writes.

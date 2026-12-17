@@ -31,9 +31,27 @@ fn build_target_refusal_precedes_slot_acquisition() {
         );
         assert_eq!(super::owned::run(&root, &[]).unwrap_err(), expected);
         assert!(!root.join("cache").exists() && !root.join("missing").exists());
+        assert!(!pg_worker_core::worktree::fast_check_state_dir(&root)
+            .unwrap()
+            .exists());
         return;
     }
     let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let selector = root.join(super::gate::SELECTOR);
+    std::fs::create_dir_all(selector.parent().unwrap()).unwrap();
+    std::fs::write(selector, "").unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &["add", "."],
+        &["commit", "-qm", "selector"],
+    ] {
+        let output = pg_worker_core::git_test_support::command(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
     let output = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -41,6 +59,7 @@ fn build_target_refusal_precedes_slot_acquisition() {
         ])
         .env(ROOT, temp.path())
         .env("PLANGRAPH_BUILD_MOUNTS", temp.path().join("missing"))
+        .env_remove(pg_worker_core::host_profile::BUILD_POLICY)
         .env_remove("PLANGRAPH_DISK_MIN_FREE_PERCENT")
         .env_remove("PLANGRAPH_ADMITTED_CARGO_TARGET")
         .output()

@@ -92,6 +92,7 @@ pub mod private_targets;
 pub mod probe;
 #[cfg(unix)]
 mod proc_mounts;
+pub mod pytest_postgres;
 #[cfg(target_os = "linux")]
 pub use proc_mounts::filesystem_type_at;
 #[cfg(unix)]

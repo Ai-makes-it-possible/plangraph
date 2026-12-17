@@ -165,11 +165,8 @@ fn commands(
         ])]);
     }
     if class == "pytest-postgres" {
-        let within: Vec<String> = serde_json::from_value(python_json(
-            checkout,
-            &strings(&["tools/merge_batch_plan.py", "postgres-tests", head]),
-        )?)
-        .map_err(|e| e.to_string())?;
+        let within = pg_worker_core::pytest_postgres::inventory(&checkout.root, head)
+            .map_err(|error| error.to_string())?;
         let mut argv = strings(&["env", "PG_KEEPER_BACKEND=postgres", &checkout.python]);
         if plan.fallback {
             argv.extend(strings(&["-m", "pytest", "-q"]));

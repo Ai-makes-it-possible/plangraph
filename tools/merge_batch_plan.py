@@ -584,10 +584,7 @@ def _postgres_test(root, head, path):
 
 def postgres_tests(root, head):
     """The `pytest-postgres` CI job's test set: tests/contract plus the top-level Postgres tests."""
-    root = Path(root)
-    return (["tests/contract"] if (root / "tests/contract").is_dir() else []) + [
-        f"tests/{path.name}" for path in sorted((root / "tests").glob("test_*.py"))
-        if _postgres_test(root, head, f"tests/{path.name}")]
+    return json.loads(subprocess.run([os.environ.get("PLANGRAPH_BIN") or "plangraph", "postgres-tests", head], cwd=root, capture_output=True, check=True, timeout=60).stdout)
 
 
 def _rust_replay_inventory(root, fork, head, paths, inventories):

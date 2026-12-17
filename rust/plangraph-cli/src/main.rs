@@ -10,7 +10,6 @@ use std::path::PathBuf;
 
 mod keeper_restart;
 mod port_commands;
-mod pytest_postgres;
 mod standalone_agy;
 
 fn main() {

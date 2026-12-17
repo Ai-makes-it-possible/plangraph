@@ -259,6 +259,12 @@ pub(crate) fn execute(
     if verb.as_deref() == Some("postgres-keeper-source") && rest.is_empty() {
         return crate::postgres_test_source::execute(std::io::stdin().lock(), out);
     }
+    if verb.as_deref() == Some("postgres-tests") {
+        let [head] = rest.as_slice() else {
+            return Err("usage: postgres-tests HEAD".into());
+        };
+        return crate::postgres_test_source::list(head, out);
+    }
     if verb.as_deref() == Some("worker-liveness") {
         return crate::worker_liveness::execute(&rest, out);
     }

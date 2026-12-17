@@ -27,10 +27,14 @@ Rust toolchain without loading compiler-cache settings from the PR checkout.
 
 Local affected checks and landing replay use the Rust `postgres-test-source`
 classifier. A SQLite import excludes a test selected only by the keeper import heuristic.
+The entry inventory reads top-level test names and source from the requested Git
+revision. Tests cover a dirty checkout and an untracked test alongside both backends.
 The CI dependency test checks that both Linux Rust jobs use the shared hashed lockfile when
 running the fast-check integration tests.
 The fast-check plan tests verify the selected steps and whether affected pytest
 already includes the bare-Python subprocess guard.
+For an owned checkout with a CI selector, a refused build mount leaves no check
+state or slot lease.
 
 `pg-host-readiness --project PATH` checks that Cargo starts for both the
 checkout's `rust-toolchain.toml` pin and `stable`. A broken stable Cargo

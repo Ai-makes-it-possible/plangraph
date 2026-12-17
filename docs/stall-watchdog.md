@@ -139,7 +139,8 @@ API has no target. This holds whether keeper transport is configured or absent.
 The x64 Windows task runs `plangraph orphan-keepalives --apply` after its stall tick.
 Put the installed `plangraph` on `PATH` when installing the task. The installer pins
 that executable and the checkout directory with `plangraph windows-watchdog-render CHECKOUT PYTHON OUTPUT`
-before registering the UTF-16 task XML. The two actions share a
+before registering the UTF-16 task XML. The renderer escapes the supplied paths
+for XML. The two actions share a
 two-minute execution limit. The command checks for exact `tail -f /dev/null`
 and `sleep infinity` invocations at least 12 hours old whose parent is gone and
 whose CPU time stays flat during the sample. A process with unavailable ownership

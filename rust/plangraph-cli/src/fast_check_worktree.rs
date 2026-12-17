@@ -134,6 +134,9 @@ pub(super) fn slot_checkout(slot: &Path) -> Result<PathBuf> {
 /// Run committed checks in a checkout and publish the stamp only after cleanup.
 pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
     let head = git(root, &["rev-parse", "HEAD"]).map_err(|error| error.to_string())?;
+    // Selector-owned checks need an admitted mount before creating any check state.
+    let selector = super::gate::selector_at(root, &head)?;
+    let pin = selector.then(super::resolve_placement).transpose()?;
     let tree = git(root, &["rev-parse", &format!("{head}^{{tree}}")])
         .map_err(|error| error.to_string())?;
     let source = worktree::detached::git_dir(root).map_err(|error| error.to_string())?;
@@ -143,9 +146,6 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
     let local_vars =
         git(root, &["rev-parse", "--local-env-vars"]).map_err(|error| error.to_string())?;
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-    // Only a numbered slot has a persistent checkout.
-    let selector = super::gate::selector_at(root, &head)?;
-    let pin = selector.then(super::resolve_placement).transpose()?;
     let lease_started = Instant::now();
     let wait = if selector {
         super::target::configured_slot_wait()?

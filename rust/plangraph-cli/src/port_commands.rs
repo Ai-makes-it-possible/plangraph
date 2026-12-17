@@ -1,5 +1,6 @@
 //! Command entry points used by the Python-to-Rust bridges.
-use super::{pytest_postgres, standalone_agy};
+use super::standalone_agy;
+use pg_worker_core::pytest_postgres;
 
 /// Execute a named bridge with its expected arguments and output format.
 pub(super) fn dispatch(args: &[String]) -> Option<i32> {
@@ -10,9 +11,17 @@ pub(super) fn dispatch(args: &[String]) -> Option<i32> {
             return Some(overflow_fallback_placement(head, prefix));
         }
         ("overflow-placed-base", [head]) => return Some(overflow_placed_base(head)),
-        ("postgres-test-source", [path]) => pytest_postgres::run(path)
-            .map(|selects| selects.to_string())
-            .map_err(|error| format!("{command}: {error}")),
+        ("postgres-test-source", [path]) => {
+            pytest_postgres::read_source(path, std::io::stdin().lock())
+                .map(|selects| selects.to_string())
+                .map_err(|error| format!("{command}: {error}"))
+        }
+        ("postgres-tests", [head]) => std::env::current_dir()
+            .map_err(|error| error.to_string())
+            .and_then(|root| {
+                pytest_postgres::inventory(&root, head).map_err(|error| error.to_string())
+            })
+            .map(|paths| serde_json::json!(paths).to_string()),
         ("review-cleanup-owner", [role, status, cancelled]) => {
             let owner = pg_worker_core::review_completion::cleanup_owner_can_finish(
                 role,

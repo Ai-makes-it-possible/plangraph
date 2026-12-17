@@ -607,6 +607,23 @@ mod tests {
             .unwrap()
             .parent()
             .unwrap();
+        if crate::test_python::cargo_binary("pg-spawnd").is_none() {
+            let status = Command::new("cargo")
+                .args(["build", "--locked", "-p", "pg-spawnd", "--bin", "pg-spawnd"])
+                .current_dir(root.join("rust"))
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        let mut fixture_python = crate::test_python::command();
+        assert!(crate::test_python::use_cargo_binary(
+            &mut fixture_python,
+            "pg-spawnd"
+        ));
+        let executable_path = fixture_python
+            .get_envs()
+            .find_map(|(key, value)| (key == "PATH").then_some(value).flatten())
+            .unwrap();
         let d = tempfile::tempdir().unwrap();
         let parent = d.path().join("parent.json");
         fs::write(&parent, r#"{"hosts":{"remote":{}}}"#).unwrap();
@@ -622,9 +639,13 @@ rows={n:dict(ssh='fake',ok=True,fresh=True,live_runs=0,mem_available_mb=10000,ro
 print(json.dumps(dict(host=decide(100,2000,3000,rows,True).host)))
 "#;
         let mut control = python(&env, root);
+        control
+            .env("PATH", executable_path)
+            .env_remove("PG_JAIL_BIN");
         control.args(["-c", script]);
         assert_eq!(output(control).unwrap()["host"], "remote");
         let mut local = python(&env, root);
+        local.env("PATH", executable_path).env_remove("PG_JAIL_BIN");
         pin_local(&mut local, d.path()).unwrap();
         local.args(["-c", script]);
         assert!(output(local).unwrap()["host"].is_null());

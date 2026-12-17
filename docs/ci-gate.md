@@ -35,6 +35,11 @@ Python policy. The Python jobs use `tools/affected_tests.py --base` with the sel
 base. Rust lints and affected replays use the selected Cargo packages and test targets.
 Full runs build and replay the nextest archive.
 
+The Rust entry planner and the `postgres-tests HEAD` compatibility command
+share the Postgres inventory. Top-level tests are classified at the requested
+revision. Rust CI also covers the batch writer procedures, planning task
+contract, and review writer brief because Rust tests consume those files.
+
 The GitHub merge queue runs the full suite against the merge group candidate and requires its own green `ci-gate` before landing. A manual `workflow_dispatch` also runs the full suite. Pushes to `main` run the fast gates, including the commit-trailer check against the pushed-over base.
 
 The public scrub uses the PR or merge-group base, or the pushed-over commit on main.
