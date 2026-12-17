@@ -1,0 +1,57 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PIPELINE-REVIEW-SLOT-BOOTSTRAP": {
+      "outcome": "Let ordinary required-pair review plan, launch and count two distinct eligible non-writer families from the admitted route even when both legacy slots are unavailable, and refuse a pair without a valid second family before booking either seat.",
+      "read_set": [
+        "src/plangraph/planner/routing.py",
+        "src/plangraph/planner/legs.py",
+        "src/plangraph/review/family.py",
+        "src/plangraph/spawner/cli.py",
+        "src/plangraph/spawner/seat_spawn.py",
+        "src/plangraph/spawner/service.py",
+        "rust/plangraph-cli/src/review_outcome.rs",
+        "rust/plangraph-cli/src/router_batch.rs",
+        "rust/plangraph-cli/tests/review_support/mod.rs",
+        "rust/plangraph-cli/tests/support/fast_check_pytest.rs",
+        "rust/worker-core/src/review_part_client.rs",
+        "rust/worker-core/src/writer_families.rs",
+        ".docs-map"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/routing_policy.rs",
+        "src/plangraph/planner/seats.py",
+        "src/plangraph/spawner/seat_artifact.py",
+        "rust/plangraph-cli/src/review.rs",
+        "rust/plangraph-cli/tests/routing_policy.rs",
+        "rust/plangraph-cli/tests/review_part.rs",
+        "rust/pg-spawnd/tests/review_route_policy.rs",
+        "docs/routing.md",
+        "docs/SPAWNER.md",
+        "docs/spawner-leg-state.md",
+        "changelog.d/PIPELINE-REVIEW-SLOT-BOOTSTRAP.md"
+      ],
+      "exports": [
+        "routing-policy required-seats",
+        "required_review_pair"
+      ],
+      "forbid_paths": [
+        "rust/plangraph-cli/src/review_fallback.rs",
+        "rust/plangraph-cli/src/router_batch.rs",
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "pg-policy --base 1eaad4bb1ff9ed9d524e24729c76f12787fb6336 --head HEAD"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib --test routing_policy --test review_part",
+      "heldout_check": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 15000
+    }
+  }
+}

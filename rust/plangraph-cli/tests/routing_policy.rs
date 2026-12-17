@@ -214,8 +214,63 @@ print(json.dumps({
         );
         assert_eq!(alternative[1][1]["covers"], serde_json::json!(["gpt"]));
     }
-    assert_eq!(
-        result["unfilled"][0],
-        serde_json::json!(["opencode-go-deepseek-v4-flash"])
-    );
+    assert_eq!(result["unfilled"], serde_json::json!([[], []]));
+}
+
+/// Check the native request boundary with one common two-family positive control.
+#[test]
+fn required_seats_use_route_order_and_canonical_families() {
+    use serde_json::json;
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+
+    for (families, writers, expected) in [
+        (json!(["xiaomi", "gpt"]), json!(["google"]), json!([0, 1])),
+        (
+            json!(["xiaomi", "gpt", "subq"]),
+            json!(["google"]),
+            json!([0, 1]),
+        ),
+        (
+            json!(["gpt", "openai", "xiaomi"]),
+            json!(["google"]),
+            json!([0, 2]),
+        ),
+        (json!(["gpt", "openai"]), json!(["google"]), json!([])),
+        (
+            json!(["xiaomi", "gpt", "subq"]),
+            json!(["openai"]),
+            json!([0, 2]),
+        ),
+        (json!(["xiaomi", "gpt"]), json!(["openai"]), json!([])),
+        (
+            json!(["", " Unknown ", "xiaomi"]),
+            json!(["google"]),
+            json!([]),
+        ),
+        (json!(["xiaomi"]), json!(["google"]), json!([])),
+    ] {
+        let request = json!({"families": families, "writers": writers});
+        let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .args(["routing-policy", "required-seats"])
+            .env(
+                "PYTHONPATH",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/../../src"),
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        write!(child.stdin.take().unwrap(), "{request}").unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{request}: {out:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+            expected,
+            "{request}"
+        );
+    }
 }
