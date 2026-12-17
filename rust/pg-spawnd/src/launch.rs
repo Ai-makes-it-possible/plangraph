@@ -18,12 +18,18 @@ const MAX_ADAPTER_BYTES: usize = 16 * 1024 * 1024;
 #[cfg(unix)]
 #[path = "launch_io.rs"]
 mod io;
+#[path = "launch_opencode.rs"]
+mod opencode;
 
 pub(crate) struct LaunchAdapter {
     program: Option<std::ffi::OsString>,
     python: std::ffi::OsString,
     resolve_review_build: fn() -> std::io::Result<Placement>,
+    opencode_config_dirs: Vec<PathBuf>,
 }
+#[cfg(all(test, unix))]
+#[path = "launch_opencode_tests.rs"]
+mod opencode_tests;
 #[cfg(all(test, unix))]
 #[path = "launch_tests.rs"]
 mod tests;
@@ -204,6 +210,7 @@ impl LaunchAdapter {
             python: lookup("PG_SPAWND_PYTHON")
                 .unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into()),
             resolve_review_build: || cargo_build_target::resolve(None),
+            opencode_config_dirs: opencode::global_config_dirs(lookup),
         }
     }
     /// Ask the configured adapter to render one launch spec without starting its reviewer.
@@ -267,7 +274,15 @@ impl LaunchAdapter {
             .code()
             .ok_or_else(|| internal("launch adapter killed by a signal"))?;
         match code {
-            0 if stdout.len() <= MAX_ADAPTER_BYTES => parse(&stdout),
+            0 if stdout.len() <= MAX_ADAPTER_BYTES => {
+                let mut spec = parse(&stdout)?;
+                if request["role"] == "review" && request["leg"]["harness"] == "opencode" {
+                    opencode::prepare(&mut spec, &self.opencode_config_dirs).map_err(|error| {
+                        spawn_refused(&format!("OpenCode review MCP config: {error}"))
+                    })?;
+                }
+                Ok(spec)
+            }
             0 => Err(invalid()),
             2 | 10 => {
                 let text = String::from_utf8_lossy(&stderr);
