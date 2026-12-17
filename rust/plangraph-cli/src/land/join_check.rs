@@ -133,6 +133,7 @@ pub(super) fn tree_cli(
     if !super::chain::full_sha(base)
         || !super::chain::full_sha(head)
         || !(source == "refs/heads/alpha" || source.starts_with("refs/heads/land/train-"))
+        || git::out(repo, &["check-ref-format", source]).is_err()
     {
         return Err("joined-tree: expected exact commits and an alpha or train source".into());
     }
@@ -187,13 +188,16 @@ pub(super) fn tree_cli(
     Ok(vec![format!("joined check passed for {head}")])
 }
 
-/// Verification hook executed against the joined scratch checkout.
+#[path = "join_entry.rs"]
+mod entry;
+use entry::{entry_output, RustEntrySet};
+/// Verification hook for a joined scratch checkout.
 pub(super) trait Checks {
     /// Runs checks in `checkout` over the range `base..head` (train head to joined head).
     fn run(&self, checkout: &Path, base: &str, head: &str) -> Result<(), String>;
 }
 
-/// Runs `tools/ci_select.py entry-set --run` under an isolated Python interpreter in the scratch checkout.
+/// Run the pinned Python entry policy for pre-port trains.
 pub(super) struct EntrySet<'a> {
     pub script: &'a Path,
     pub python: &'a dyn Fn() -> Command,
@@ -227,20 +231,7 @@ impl Checks for EntrySet<'_> {
             .current_dir(checkout)
             .output()
             .map_err(|e| format!("entry-set unavailable: {e}"))?;
-        if out.status.success() {
-            return Ok(());
-        }
-        let mut combined = String::from_utf8_lossy(&out.stdout).into_owned();
-        if !combined.is_empty() && !combined.ends_with('\n') && !out.stderr.is_empty() {
-            combined.push('\n');
-        }
-        combined.push_str(&String::from_utf8_lossy(&out.stderr));
-        let lines: Vec<&str> = combined.lines().collect();
-        if lines.is_empty() {
-            return Err(format!("entry-set exited with {}", out.status));
-        }
-        let start = lines.len().saturating_sub(TAIL_LINES);
-        Err(lines[start..].join("\n"))
+        entry_output(out)
     }
 }
 
@@ -339,9 +330,7 @@ fn short(sha: &str) -> &str {
     sha.get(..12).unwrap_or(sha)
 }
 
-/// `join-check --repo DIR --train-head REV --batch-base REV --batch-head REV`.
-/// Checks out `train-head` scripts in a separate temp dir outside the join checkout so batch edits
-/// cannot alter `tools/ci_select.py` or the helper tools it loads.
+/// Verify a scratch join using the policy and helpers from its pinned train head.
 pub fn run_cli(
     flags: &BTreeMap<String, String>,
     python: &dyn Fn() -> Command,
@@ -361,17 +350,29 @@ pub fn run_cli(
     let batch_head = resolve(CMD, &repo, &batch_head_rev)?;
     let count = git::commits(&repo, &format!("{batch_base}..{batch_head}"))?.len();
     let train_scripts = git::Checkout::new(&repo, &train_head)?;
-    let script = train_scripts.path().join("tools/ci_select.py");
-    if !script.is_file() {
-        return Err(format!(
-            "{CMD}: tools/ci_select.py not found in train head {train_head}"
-        ));
+    if train_scripts
+        .path()
+        .join(pg_worker_core::check_role::CI_POLICY_SOURCE)
+        .is_file()
+    {
+        let checks = RustEntrySet {
+            policy: train_scripts.path(),
+            python,
+        };
+        join(&repo, &train_head, &batch_base, &batch_head, &checks)?;
+    } else {
+        let script = train_scripts.path().join("tools/ci_select.py");
+        if !script.is_file() {
+            return Err(format!(
+                "{CMD}: tools/ci_select.py not found in train head {train_head}"
+            ));
+        }
+        let checks = EntrySet {
+            script: &script,
+            python,
+        };
+        join(&repo, &train_head, &batch_base, &batch_head, &checks)?;
     }
-    let checks = EntrySet {
-        script: &script,
-        python,
-    };
-    let _joined = join(&repo, &train_head, &batch_base, &batch_head, &checks)?;
     Ok(vec![format!(
         "join ok: {count} commits checked on {}, checks passed (scratch head not retained)",
         short(&train_head),

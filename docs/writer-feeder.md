@@ -243,7 +243,7 @@ checks Keeper directly using the batch members' key areas and write sets.
 Cards with more than twenty items are refused.
 
 Policy `batch_max_items` defaults to 6 in both the shipped policy loaded by the feeder service
-and the built-in policy. The range is 1..=50. Set it to 1 for single-item runs. A value outside
+and the built-in policy. The range is 1..=20. Set it to 1 for single-item runs. A value outside
 the range refuses the tick as `invalid_policy`. A batch holds the
 first eligible item in launch order plus later eligible items of its family or sharing its
 files, in launch order. Every item is claimed on its own, then checked against the claimed
@@ -251,7 +251,11 @@ items of every host (the keeper snapshot, queued runs included): a claim whose f
 another live claim outside the batch is released by its own epoch and skipped as
 `files_reserved_by:<key>`, so two hosts that claim at once never both keep overlapping files
 (both may yield; the next tick retries). A failed launch releases only its own batch's claims.
-The card of a batch lists every key as `item_keys` and the union of the files. Its
+Multi-item cards list every key as `item_keys` and carry the union of the files.
+For a roster below five items, the feeder requests the `no-related-ready-item`
+exception and Keeper checks the relationship against its current ready set.
+When the configured cap would split a related set into a short roster, the
+feeder emits a single-item card using `item_key`. Its
 `PLANGRAPH-BATCH-INPUT-V1` brief gives the batch-writer one `Plan-Item` trailer per key.
 Each live launch reserves its own status file in the review directory. The batch brief's
 `STATUS_FILE` and the recorded `writer_status_path` name that same file, so review briefs read

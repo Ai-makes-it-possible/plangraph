@@ -18,8 +18,12 @@ pub(crate) fn scoped_spawn_command(
 ) -> io::Result<Command> {
     #[cfg(target_os = "linux")]
     {
-        let cgroups = std::fs::read_to_string("/proc/self/cgroup")?;
-        Ok(scope::scope_spawn(program, &cgroups, make))
+        scope::scope_spawn(
+            program,
+            std::env::var_os("PLANGRAPH_SUPERVISOR_SCOPE").as_deref(),
+            || std::fs::read_to_string("/proc/self/cgroup"),
+            make,
+        )
     }
     #[cfg(not(target_os = "linux"))]
     Ok(make(program))

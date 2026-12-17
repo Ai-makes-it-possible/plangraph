@@ -1,0 +1,1 @@
+- Use a public fixture identifier in the PostgreSQL placement report test while preserving class seed and host override coverage.

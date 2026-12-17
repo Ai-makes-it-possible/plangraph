@@ -298,10 +298,12 @@ def test_evidence_paths_must_be_literal(facts, field, code, path, refuse):
     (os, "system"), (os, "popen"), (socket, "socket"),
     (socket, "create_connection"), (socket, "create_server"), (urllib.request, "urlopen")])
 def test_no_effects_covers_entrypoints(facts, monkeypatch, module, name, core):
-    effect = getattr(module, name)
-    # Assert the guard is installed BEFORE any attempted effect, even on a red run.
-    assert effect.__name__ == "forbidden"
-    monkeypatch.setattr(core.seat_verdict, "coverage", lambda *a, **kw: effect())
+    def coverage(*args, **kwargs):
+        effect = getattr(module, name)
+        assert effect.__name__ == "forbidden"
+        return effect()
+
+    monkeypatch.setattr(core.seat_verdict, "coverage", coverage)
     with pytest.raises(pytest.fail.Exception, match="external effect"):
         core.decide(facts)
 
@@ -317,7 +319,13 @@ def test_selected_check_floor_cannot_be_trivialized(facts, path, omitted, refuse
 
 
 def test_local_required_policy_is_live(facts, monkeypatch, core, refuse):
-    monkeypatch.setattr(core.ci_select, "ALWAYS", (*core.ci_select.ALWAYS, "new-mandatory"))
+    actual = core.ci_data
+
+    def policy(operation, facts=None):
+        data = actual(operation, facts)
+        return {**data, "always": [*data["always"], "new-mandatory"]} if operation == "policy" else data
+
+    monkeypatch.setattr(core, "ci_data", policy)
     refuse(facts, "ci_pending")
 
 
@@ -325,14 +333,15 @@ def test_local_required_policy_is_live(facts, monkeypatch, core, refuse):
     dict(full=False, pytest=False, **{"pytest-postgres": False, "rust": False,
          "rust-worker": False, "rust-spike": "UNKNOWN"})])
 def test_malformed_selection_cannot_establish_policy(facts, monkeypatch, core, refuse, selection):
-    monkeypatch.setattr(core.ci_select, "select", lambda _: selection)
+    actual = core.ci_data
+    monkeypatch.setattr(core, "ci_data", lambda operation, data=None: selection if operation == "select" else actual(operation, data))
     refuse(facts, "ci_pending")
 
 
 def test_policy_exception_is_safe_refusal(facts, monkeypatch, core, refuse):
     def broken(*args, **kwargs):
         raise RuntimeError("policy unavailable")
-    monkeypatch.setattr(core.ci_select, "select", broken)
+    monkeypatch.setattr(core, "ci_data", broken)
     refuse(facts, "ci_pending")
 
 

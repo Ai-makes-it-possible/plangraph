@@ -155,7 +155,7 @@ pub fn check_lifecycle(launcher: &Launcher) {
         "agents.json",
         json!([{"sessionId":SID,"kind":"background","state":"done"}]),
     );
-    let mut recover = std::process::Command::new(env!("CARGO_BIN_EXE_pg-spawnd"));
+    let mut recover = std::process::Command::new(crate::spawnd_env::spawnd_binary());
     s.isolate(&mut recover);
     recover.arg("record-recover");
     for _ in 0..2 {
@@ -319,6 +319,32 @@ pub fn check_id_resolution(launcher: &Launcher) {
         Value::Null
     );
     assert!(!s.path("oom").exists() && !s.path("guard").exists());
+}
+
+/// An acknowledged background job is stopped if its full session ID never resolves.
+pub fn check_unresolved_background_job(launcher: &Launcher) {
+    let s = Sandbox::new(launcher);
+    fs::write(s.path("child.stdout"), "backgrounded 12345678\n").unwrap();
+    s.write_json(
+        "agents.json",
+        json!([{
+            "id":"12345678","kind":"background","name":"review-0001",
+            "cwd":s.path("work"),"state":"working"
+        }]),
+    );
+    let output = s
+        .launch("review")
+        .env("FLEET_RESOLVE_BUDGET", "0")
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "{}",
+        s.normalize(&output.stderr)
+    );
+    assert_eq!(fs::read_to_string(s.path("stopped")).unwrap(), "12345678");
+    assert_eq!(s.json("agents.json"), json!([]));
 }
 
 pub fn check_router_prompt(launcher: &Launcher) {

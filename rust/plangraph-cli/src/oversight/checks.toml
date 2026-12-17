@@ -50,7 +50,7 @@ clear_after = 1
 
 [[check]]
 id = "cargo.queue"
-signal = "fast-check slot waits over ten minutes or over the last hour's build time"
+signal = "active fast-check slot waits over five minutes, finished waits over ten minutes, or waits over the last hour's build time"
 algorithm = "threshold"
 period = 120
 hosts = ["worker", "keeper"]

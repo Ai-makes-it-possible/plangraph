@@ -13,10 +13,9 @@ import tomllib
 from contextlib import contextmanager
 from pathlib import Path
 
-from ci_select import REPLAY_ENVIRONMENTS, REPLAY_RUNS, stable_observations
 from merge_batch_util import (BATCH_READY, NEEDS_UPDATE, MergeBatchError, first_line, gh_json, git,
                               plangraph_command, pr_labels, run, save_state, worktrees)
-from preflight import run_test_process
+from preflight import ci_data, failing_tests, run_test_process
 from pgtest import postgres_test_source
 
 try:
@@ -26,6 +25,8 @@ except ImportError:  # merge_batch copied away from its sibling: high_patterns r
 
 #: Always HIGH, even if the gate's own list is renamed.
 KEEPER_PATHS = ("src/plangraph/keeper/*",)
+REPLAY_ENVIRONMENTS = ("default", "postgres", "browser", "windows")
+REPLAY_RUNS = 5
 
 
 def high_patterns(extra=()):
@@ -214,10 +215,8 @@ def windows_commands(workflow_text):
 
 
 def windows_needed(paths, full=False):
-    """The Windows job runs whenever CI selects Rust, also for a Python-only change (tools/ci_select.py), and
-    always when CI runs the full suite: the merge candidate into main (ci_select.full_run_required)."""
-    import ci_select
-    return bool(full or ci_select.select(list(paths))["rust"])
+    """Select the standalone Windows entry check for Rust changes and full runs."""
+    return bool(full or ci_data("select", list(paths))["rust"])
 
 
 def windows_script(bundle, head, commands, cap_gb):
@@ -251,8 +250,8 @@ def windows_gate(st, workflow_text, transport=_transport):
     ids, when the run is red. The line and its duration are kept in the state for the GO-REQ."""
     wt, head = st["worktree"], git("rev-parse", "HEAD", cwd=st["worktree"]).stdout.strip()
     paths = git("diff", "--name-only", f"{st['base_head']}...{head}", cwd=wt).stdout.split()
-    import ci_select
-    full = ci_select.full_run_required("pull_request", st.get("base", "main"), st["branch"], pr_labels(st))
+    full = ci_data("full-required", {"event": "pull_request", "base": st.get("base", "main"),
+                                     "head": st["branch"], "labels": pr_labels(st)})
     if not windows_needed(paths, full):
         return None
     host = os.environ.get(WINDOWS_HOST_ENV, "").strip()
@@ -272,8 +271,7 @@ def windows_gate(st, workflow_text, transport=_transport):
                          windows_script(bundle_name, head, commands, WINDOWS_TARGET_CAP_GB), WINDOWS_TIMEOUT)
     seconds = int(time.monotonic() - started)
     if done.returncode:
-        import ci_select
-        ids = ci_select._load_tool("preflight").failing_tests(done.stdout or "")
+        ids = failing_tests(done.stdout or "")
         detail = ", ".join(ids) if ids else first_line(done.stdout or done.stderr)
         raise MergeBatchError(f"windows tests failed on {host} for {head[:12]} after {seconds}s: {detail}")
     line = f"windows ok head={head[:12]} host={host} commands={len(commands)} seconds={seconds}"
@@ -290,7 +288,7 @@ def windows_report(st, head):
 
 RUNNER_PATHS = frozenset({
     "pytest.ini", "requirements-ci.txt", "pyproject.toml", "rust-toolchain.toml",
-    "tools/affected_tests.py", "tools/ci_select.py", "tools/pgtest.py", "tools/preflight.py",
+    "tools/affected_tests.py", "rust/plangraph-cli/src/ci_select/mod.rs", "tools/pgtest.py", "tools/preflight.py",
     "tools/dell_ci_jobs.py", "tools/dell_ci_run.py",
     "src/plangraph/spawner/proc_kill.py", "src/plangraph/spawner/winjob.py",
     "rust/worker-core/src/run/group.rs", "rust/worker-core/src/run/group_unix.rs",
@@ -316,7 +314,6 @@ def runner_wide_path(path):
 def runner_wide_receipts(repo, infos, order, api=gh_json):
     """Require a green full Tests run at the exact head of every runner-wide part."""
     from merge_batch_land import full_job_problems
-    from ci_select import CI_FULL, ci_full_description
 
     endpoint = f"repos/{repo}/actions"
     receipts = {}
@@ -339,8 +336,8 @@ def runner_wide_receipts(repo, infos, order, api=gh_json):
                     tree = git("rev-parse", f"{head}^{{tree}}").stdout.strip()
                     statuses = api("api", f"repos/{repo}/commits/{head}/statuses?per_page=100")
                     pr_evidence = {s.get("description") for s in statuses
-                                   if (s.get("context"), s.get("state")) == (CI_FULL, "success")}
-                if ci_full_description(run_id, attempt, tree, tree) not in pr_evidence:
+                                   if (s.get("context"), s.get("state")) == ("ci-full", "success")}
+                if ci_data("landing-description", {"run": str(run_id), "attempt": str(attempt), "tested": tree, "head": tree}) not in pr_evidence:
                     continue
             elif row.get("event") != "workflow_dispatch":
                 continue
@@ -764,7 +761,7 @@ def entry_replay(root, base, head, environment):
         finally:
             git("worktree", "remove", "--force", str(checkout), cwd=root)
     flaky = sorted(name for name, states in observations.items() if len(set(states) - {"missing"}) > 1)
-    unsuccessful = sorted(name for name, states in observations.items() if not stable_observations(states))
+    unsuccessful = sorted(name for name, states in observations.items() if not ci_data("stable", states))
     if unsuccessful:
         errors.append("unsuccessful observations: " + ", ".join(unsuccessful))
     result = {"base": base, "head": head, "environment": environment, "inventory": selected,
@@ -777,3 +774,13 @@ def entry_replay(root, base, head, environment):
     index.write_text(raw, encoding="utf-8")
     index.replace(destination / f"{environment}.json")
     return result | {"record": str(evidence / "receipt.json")}
+
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "postgres-tests":
+        print(json.dumps(postgres_tests(Path.cwd(), sys.argv[2])))
+    elif len(sys.argv) == 5 and sys.argv[1] == "entry-replay":
+        print(json.dumps(entry_replay(Path.cwd(), *sys.argv[2:])))
+    else:
+        raise SystemExit("expected postgres-tests HEAD or entry-replay BASE HEAD ENVIRONMENT")

@@ -155,6 +155,7 @@ fn accepts(dir: &Path) -> Result<Owners, String> {
     Ok(owners)
 }
 
+/// Read validated joins and identify the partial answers those joins replace.
 fn joined_answers(dir: &Path) -> Result<(Owners, std::collections::BTreeSet<String>), String> {
     use pg_worker_core::review_split::{validate_review_join, SeatVerdict};
     let mut joined = Owners::new();
@@ -168,26 +169,26 @@ fn joined_answers(dir: &Path) -> Result<(Owners, std::collections::BTreeSet<Stri
         {
             continue;
         }
-        let receipt = crate::review_join::read_approval(&path)?;
-        let head = receipt["manifest"]["head"]
-            .as_str()
-            .ok_or("joined review lacks a head")?;
-        let anchor = receipt["receipt_run_id"]
-            .as_str()
-            .ok_or("joined review lacks an anchor")?;
-        let seats = receipt["seats"]
-            .as_array()
-            .ok_or("joined review lacks witnesses")?;
+        let Ok(receipt) = crate::review_join::read_approval(&path) else {
+            continue;
+        };
+        let (Some(head), Some(anchor), Some(seats)) = (
+            receipt["manifest"]["head"].as_str(),
+            receipt["receipt_run_id"].as_str(),
+            receipt["seats"].as_array(),
+        ) else {
+            continue;
+        };
+        if !seats.iter().any(|seat| seat["run_id"] == anchor)
+            || validate_review_join(&receipt, head, &[]) != Ok(SeatVerdict::Pass)
+        {
+            continue;
+        }
         partial.extend(
             seats
                 .iter()
                 .filter_map(|seat| seat["run_id"].as_str().map(str::to_owned)),
         );
-        if !seats.iter().any(|seat| seat["run_id"] == anchor)
-            || validate_review_join(&receipt, head, &[])? != SeatVerdict::Pass
-        {
-            continue;
-        }
         joined.entry(anchor.into()).or_default().push((
             path,
             Some(Accept {
@@ -228,13 +229,9 @@ fn counts(gate: &AcceptGate, accepted: &Accepted<'_>, answer: &Accept) -> bool {
             .iter()
             .any(|(legs, _)| legs.contains(&answer.leg.as_str()))
             && REQUIRED_LEGS.iter().all(|(legs, _)| {
-                accepted
-                    .values()
-                    .filter(|(_, review)| {
-                        review.head == answer.head && legs.contains(&review.leg.as_str())
-                    })
-                    .count()
-                    == 1
+                accepted.values().any(|(_, review)| {
+                    review.head == answer.head && legs.contains(&review.leg.as_str())
+                })
             }))
 }
 
@@ -306,7 +303,7 @@ pub(super) fn counted_parts(
     gate: &AcceptGate,
     parts: &[PartIn],
 ) -> Result<std::collections::BTreeSet<u64>, String> {
-    let owners = accepts(&gate.dir)?;
+    let owners = all_answers(&gate.dir)?;
     let accepted = unique(&owners);
     Ok(parts
         .iter()

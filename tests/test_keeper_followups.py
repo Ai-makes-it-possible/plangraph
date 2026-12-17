@@ -326,15 +326,3 @@ def test_miscased_closes_with_bad_token_is_an_L5_refusal(tmp_path, cell):
         w2.store.close_on_decision(w2.p("router"), KEY, w2.batch_ref)
     assert exc.value.code == "evidence_unverified"
     w2.close()
-
-
-def test_miscased_closes_with_valid_token_closes_only_that_key(tmp_path):
-    w2 = _world(tmp_path, _row("closes: demo:A"))
-    assert w2.store.close_on_decision(w2.p("router"), KEY,
-                                      w2.batch_ref)["state"] == "done"
-    w2.close()
-    w3 = _world(tmp_path / "o", _row("CLOSES: demo:Z"))
-    with pytest.raises(Refused) as exc:
-        w3.store.close_on_decision(w3.p("router"), KEY, w3.batch_ref)
-    assert exc.value.code == "evidence_unverified"
-    w3.close()

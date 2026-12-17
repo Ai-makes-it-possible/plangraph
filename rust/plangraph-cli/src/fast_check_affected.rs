@@ -165,14 +165,14 @@ mod tests {
         let mut changed = (0..count)
             .map(|index| format!("src/{}/{index:04}-{}.rs", "d".repeat(120), "f".repeat(120)))
             .collect::<Vec<_>>();
-        changed[0] = "tools/ci_select.py".into();
+        changed[0] = "rust-toolchain.toml".into();
         changed.push("tools/preflight.py".into());
         let found = references(&root, &changed).unwrap();
         assert_eq!(
             found,
             references(
                 &root,
-                &["tools/ci_select.py".into(), "tools/preflight.py".into()]
+                &["rust-toolchain.toml".into(), "tools/preflight.py".into()]
             )
             .unwrap()
         );

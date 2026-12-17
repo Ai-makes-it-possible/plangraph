@@ -50,8 +50,35 @@ fn test_ci_uses_affected_on_every_non_full_event_and_has_no_nightly_full_run() {
     let wf = workflow();
     assert!(wf["on"].is_object());
     assert!(wf["on"].get("schedule").is_none());
+    for event in ["push", "merge_group", "workflow_dispatch"] {
+        assert!(wf["on"].get(event).is_some(), "missing {event} trigger");
+    }
     let general = &wf["jobs"]["pytest"];
     let postgres = &wf["jobs"]["pytest-postgres"];
+    let postgres_step = steps(postgres)
+        .into_iter()
+        .find(|step| {
+            step["name"]
+                .as_str()
+                .is_some_and(|name| name.starts_with("pytest ("))
+        })
+        .unwrap();
+    let sources = postgres_step["with"]["command"]
+        .as_str()
+        .unwrap()
+        .lines()
+        .find(|line| line.contains("printf '%s\\n' tests/test_keeper_*.py"))
+        .unwrap();
+    for path in [
+        "tests/test_projector_ddl.py",
+        "tests/test_worker_claim.py",
+        "tests/test_claim_parity_dispatch.py",
+    ] {
+        assert!(
+            sources.split_whitespace().any(|word| word == path),
+            "{path}"
+        );
+    }
     let general_test = "tests/test_split_ci_test_affected_tests.py";
     let keeper_tests = [
         "tests/test_keeper_pg_unit.py",
@@ -121,4 +148,67 @@ fn test_ci_uses_affected_on_every_non_full_event_and_has_no_nightly_full_run() {
             .collect::<Vec<_>>();
         assert_eq!(within[within.len() - tail.len()..], tail);
     }
+}
+
+/// Selection uses Rust and the job verdict uses the policy from the comparison base.
+#[test]
+fn workflow_selects_with_rust_and_gates_from_base() {
+    let wf = super::workflow();
+    let select = super::steps(&wf["jobs"]["select"])
+        .into_iter()
+        .find(|step| step["id"] == "sel")
+        .unwrap()["run"]
+        .as_str()
+        .unwrap();
+    assert!(
+        select.contains(r#"ci select --event "${{ github.event_name }}""#),
+        "selection must receive the event that triggered the workflow"
+    );
+    assert!(select.contains("ci reuse-full"));
+    for job in ["rust-windows", "rust-windows-core"] {
+        assert!(wf["jobs"][job]["if"]
+            .as_str()
+            .unwrap()
+            .contains("outputs.windows-required == 'true'"));
+    }
+    let gate = super::steps(&wf["jobs"]["ci-gate"]);
+    for job in ["select", "ci-gate"] {
+        assert!(super::steps(&wf["jobs"][job]).iter().any(|step| {
+            step["uses"] == super::SETUP && step["with"]["configure-cache"] == "false"
+        }));
+    }
+    let base = gate
+        .iter()
+        .find(|step| step["name"] == "Build the base CI policy")
+        .unwrap();
+    assert!(base["run"]
+        .as_str()
+        .unwrap()
+        .contains("git archive \"$BASE_SHA\""));
+    let verdict = gate.iter().find(|step| step["name"] == "Gate").unwrap();
+    assert!(verdict["run"]
+        .as_str()
+        .unwrap()
+        .contains("\"$CI_BASE_POLICY\" ci gate"));
+    assert!(verdict["env"]["BASE_SHA"]
+        .as_str()
+        .unwrap()
+        .contains("pull_request.base.sha"));
+}
+
+#[test]
+fn landing_journal_fixture_reports_when_postgres_is_unconfigured() {
+    let check = |dsn: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+        command
+            .args(["ci", "check-pg-fixture"])
+            .env_remove("PG_DSN");
+        if let Some(dsn) = dsn {
+            command.env("PG_DSN", dsn);
+        }
+        command.status().unwrap().code()
+    };
+    assert_eq!(check(None), Some(77));
+    assert_eq!(check(Some("")), Some(77));
+    assert_eq!(check(Some("postgresql://example.invalid/fixture")), Some(0));
 }

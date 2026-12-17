@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from merge_batch_env import conflicting, env_fixture, first_parent, two
+from merge_batch_env import conflicting, env_fixture, first_parent, two, train_cli
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell stubs")
 
@@ -29,8 +29,8 @@ LEDGER = "# Changelog\n\n## Unreleased\n\n- old entry\n"
 
 
 @pytest.fixture
-def env(tmp_path):
-    yield from env_fixture(tmp_path)
+def env(tmp_path, train_cli):
+    yield from env_fixture(tmp_path, train_cli)
 
 
 @pytest.mark.parametrize("response", [
@@ -76,6 +76,7 @@ def test_build_reports_an_unbound_review_and_unmet_keeper_dependency_before_bran
         f"on {head} (run plangraph review --repo . --head {head} --item plangraph:PART)']}}))\n"
     )
     journal.chmod(0o755)
+    env.env["PLANGRAPH_TEST_FLEET_SPAWND"] = str(__import__("_spawnd").fleet_spawnd())
     result = env.run("build", "--name", "preflight", "--prs", "1")
     assert result.returncode == 1, result.stdout + result.stderr
     assert "cannot land before plangraph:DEP (run pg show plangraph:DEP)" in result.stderr

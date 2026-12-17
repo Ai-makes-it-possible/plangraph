@@ -25,8 +25,6 @@
 "Rust workspace tests (shard 1 of 3)" = "rust"
 "Rust workspace tests (shard 2 of 3)" = "rust"
 "Rust workspace tests (shard 3 of 3)" = "rust"
-"Rust spawner and worker core tests on Windows" = "rust-windows"
-"Rust pg-worker-core tests on Windows" = "rust-windows"
 "Rust worker crate: fmt, clippy, tests" = "rust-worker"
 "Rust worker crate: tests (shard 2 of 2)" = "rust-worker"
 "Rust worker admission-policy guard tests" = "rust-worker"
@@ -56,8 +54,6 @@
 "Rust workspace tests (shard 1 of 3)" = "rust"
 "Rust workspace tests (shard 2 of 3)" = "rust"
 "Rust workspace tests (shard 3 of 3)" = "rust"
-"Rust spawner and worker core tests on Windows" = "rust-windows"
-"Rust pg-worker-core tests on Windows" = "rust-windows"
 "Rust worker crate: fmt, clippy, tests" = "rust-worker"
 "Rust worker crate: tests (shard 2 of 2)" = "rust-worker"
 "Rust worker admission-policy guard tests" = "rust-worker"
@@ -71,3 +67,8 @@
 "New code is Rust" = "new-code-lang"
 "Changelog fragment and docs" = "changelog-docs"
 "ci-gate" = "ci-gate"
+
+# Transitional jobs for runs whose comparison base still uses the Python gate.
+[optional]
+"Rust spawner and worker core tests on Windows" = "rust-windows"
+"Rust pg-worker-core tests on Windows" = "rust-windows"

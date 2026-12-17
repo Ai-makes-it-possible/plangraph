@@ -1,0 +1,1 @@
+- Cover the public diagnostic for an unreadable projector alarms table using a disposable PostgreSQL schema.

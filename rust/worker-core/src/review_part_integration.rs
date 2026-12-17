@@ -66,22 +66,27 @@ fn targets(files: &[MeasuredPatch]) -> Targets {
     targets
 }
 
-fn bounded(command: &mut Command) -> Option<Vec<u8>> {
+/// Share the review stage's absolute deadline across every Git and index lookup.
+fn bounded(command: &mut Command, deadline: Instant) -> Option<Vec<u8>> {
+    let now = Instant::now();
+    if now >= deadline {
+        return None;
+    }
     let (status, bytes) = git_output_until(
         command,
-        Instant::now() + Duration::from_secs(10),
+        deadline.min(now + Duration::from_secs(10)),
         4 * 1024 * 1024,
     )
     .ok()?;
     status.success().then_some(bytes)
 }
 
-fn indexed(repo: &Path, head: &str, symbol: &str) -> Option<Vec<(String, u64)>> {
+fn indexed(repo: &Path, head: &str, symbol: &str, deadline: Instant) -> Option<Vec<(String, u64)>> {
     let mut command = Command::new("pg-ctx");
     command
         .current_dir(repo)
         .args(["nav", "--commit", head, symbol]);
-    let result: Value = serde_json::from_slice(&bounded(&mut command)?).ok()?;
+    let result: Value = serde_json::from_slice(&bounded(&mut command, deadline)?).ok()?;
     if result["index_commit"] != head || result["stale"] != false {
         return None;
     }
@@ -106,7 +111,7 @@ fn indexed(repo: &Path, head: &str, symbol: &str) -> Option<Vec<(String, u64)>> 
     )
 }
 
-fn text_references(repo: &Path, head: &str, symbol: &str) -> Vec<(String, u64)> {
+fn text_references(repo: &Path, head: &str, symbol: &str, deadline: Instant) -> Vec<(String, u64)> {
     let mut cmd = git_command(repo);
     cmd.args([
         "--no-replace-objects",
@@ -121,7 +126,7 @@ fn text_references(repo: &Path, head: &str, symbol: &str) -> Vec<(String, u64)> 
         head,
         "--",
     ]);
-    let Some(bytes) = bounded(&mut cmd) else {
+    let Some(bytes) = bounded(&mut cmd, deadline) else {
         return Vec::new();
     };
     String::from_utf8_lossy(&bytes)
@@ -141,6 +146,7 @@ pub fn add_integration_parts(
     repo: &Path,
     files: &[MeasuredPatch],
     criteria: &str,
+    scope: Option<&[String]>,
 ) {
     if plan.manifest.parts.len() < 2 && !files.iter().any(|file| file.omitted) {
         return;
@@ -151,27 +157,34 @@ pub fn add_integration_parts(
     // Large ranges get one scope per group of changed contracts. Scanning the
     // entire pinned tree once per symbol makes planning scale with repository
     // size and turns common names into hundreds of speculative caller seats.
-    if targets.values().map(BTreeSet::len).sum::<usize>() > INTEGRATION_EDGE_LIMIT {
+    // Explicit scopes keep the bounded lookups so callers stay within that scope.
+    if scope.is_none()
+        && targets.values().map(BTreeSet::len).sum::<usize>() > INTEGRATION_EDGE_LIMIT
+    {
         add_contract_scopes(plan, targets, criteria);
         return;
     }
-    let index_budget = Instant::now() + Duration::from_secs(90);
+    let deadline = Instant::now() + Duration::from_secs(90);
     let mut fallback = false;
     let mut edges = BTreeSet::new();
     let mut unresolved = BTreeSet::new();
     for (symbol, definitions) in targets {
-        let references = (!fallback && Instant::now() < index_budget)
-            .then(|| indexed(repo, head, &symbol))
+        let references = (!fallback)
+            .then(|| indexed(repo, head, &symbol, deadline))
             .flatten()
             .unwrap_or_else(|| {
                 fallback = true;
-                text_references(repo, head, &symbol)
+                text_references(repo, head, &symbol, deadline)
             });
         if fallback && references.is_empty() {
             unresolved.extend(definitions.iter().cloned());
         }
         let mut found = false;
         for (caller, line) in references {
+            if scope.is_some_and(|paths| !paths.contains(&caller)) {
+                unresolved.extend(definitions.iter().cloned());
+                continue;
+            }
             if definitions.contains(&caller) {
                 continue;
             }
@@ -210,7 +223,8 @@ pub fn add_integration_parts(
                 "--end-of-options",
                 &format!("{head}:{path}"),
             ]);
-            bounded(&mut command).map(|oid| String::from_utf8_lossy(&oid).trim().to_owned())
+            bounded(&mut command, deadline)
+                .map(|oid| String::from_utf8_lossy(&oid).trim().to_owned())
         };
         for part in &mut plan.manifest.parts {
             if part.paths.iter().any(|path| unresolved.contains(path)) {
@@ -328,65 +342,5 @@ fn add_contract_scopes(plan: &mut ReviewPlan, targets: Targets, criteria: &str) 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn integration_reports_cross_part_and_unchanged_callers_without_an_index() {
-        let repo = tempfile::tempdir().unwrap();
-        let git = |args: &[&str]| {
-            let output = crate::git_test_support::command(repo.path())
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{output:?}");
-            String::from_utf8(output.stdout).unwrap().trim().to_owned()
-        };
-        git(&["init", "-q"]);
-        let put = |file, text| std::fs::write(repo.path().join(file), text).unwrap();
-        put("api.rs", "pub fn count() -> u8 { 1 }\n");
-        put("caller.rs", "fn caller() { let _ = count(); }\n");
-        put("unchanged.rs", "fn unchanged() { let _ = count(); }\n");
-        git(&["add", "."]);
-        git(&["commit", "-qm", "original callers"]);
-        let base = git(&["rev-parse", "HEAD"]);
-        put("api.rs", "pub fn count() -> u16 { 1 }\n");
-        put("caller.rs", "fn caller() { let value = count(); }\n");
-        git(&["commit", "-qam", "change the signature"]);
-        let head = git(&["rev-parse", "HEAD"]);
-        let files = super::super::measure_review_patches(repo.path(), &base, &head, None).unwrap();
-        let limits = super::super::ReviewLimits {
-            max_changed_lines: 400,
-            max_files: 1,
-            max_patch_bytes: super::super::DEFAULT_DIFF_CAP,
-            max_attempts_per_part: 3,
-        };
-        let mut plan = super::super::plan_review_parts(
-            &base,
-            &head,
-            &files,
-            limits,
-            &Value::Null,
-            "",
-            false,
-            false,
-        )
-        .unwrap();
-        assert_eq!(plan.manifest.parts.len(), 2);
-        add_integration_parts(
-            &mut plan,
-            repo.path(),
-            &files,
-            "Maintain the caller contract",
-        );
-        assert_eq!(plan.manifest.parts.len(), 3);
-        let evidence = std::str::from_utf8(&plan.patches[2]).unwrap();
-        assert!(
-            evidence.contains("caller.rs:1") && evidence.contains("unchanged.rs:1"),
-            "{evidence}"
-        );
-        assert!(
-            evidence.contains("Text-search") && evidence.contains("Maintain the caller contract")
-        );
-    }
-}
+#[path = "review_part_integration_tests.rs"]
+mod tests;

@@ -399,6 +399,26 @@ fn outages_do_not_starve_other_local_tasks_and_pending_delivery_retries() {
     assert_eq!(tasks(other.path())[0].test, "<job-failure>");
 }
 #[test]
+fn recorded_permanent_create_refusal_keeps_delivery_pending() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut gh = Fixture::new();
+    scan(&mut gh, "o/r", dir.path(), &BTreeMap::new(), false, |_| {
+        Ok(false)
+    })
+    .unwrap();
+    let mut task = tasks(dir.path()).remove(0);
+    let refusal = "fixture parent must be active";
+    super::save(
+        &dir.path().join("create-refusals.json"),
+        &BTreeMap::from([(task.key.clone(), refusal)]),
+    )
+    .unwrap();
+    let result = keeper::define(&BTreeMap::new(), &mut task, &dir.path().join("tasks.jsonl"));
+    assert!(result.unwrap_err().contains(refusal));
+    assert!(!task.keeper_defined);
+}
+
+#[test]
 fn rerun_request_failure_escalates_without_another_request() {
     let temp = tempfile::tempdir().unwrap();
     let mut gh = Fixture::new();

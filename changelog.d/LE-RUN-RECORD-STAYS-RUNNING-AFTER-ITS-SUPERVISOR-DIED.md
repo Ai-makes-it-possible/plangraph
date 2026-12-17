@@ -1,1 +1,2 @@
 - Reconcile abandoned supervisor records on the owning host before reporting live runs or admitting new work, preserve recorded child exits, and isolate detached seat supervisors from serve restarts. Compatibility reads keep using saved records when supervisor evidence is unreadable or the reconciliation helper is unavailable.
+- Native writer resumes publish the new supervisor identity before starting the next turn. Reconciliation follows the current native process in records saved by earlier resume commands.

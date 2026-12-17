@@ -114,7 +114,7 @@ fn large_split_daemon_reuses_one_prior_manifest() {
     )
     .unwrap();
     old.manifest.criteria_digest = "fixture".into();
-    add_integration_parts(&mut old, &repo, &files, "review");
+    add_integration_parts(&mut old, &repo, &files, "review", None);
     assert_eq!(old.manifest.parts.len(), 1002);
     let digest = old.manifest.digest();
     let mut seats = Vec::new();

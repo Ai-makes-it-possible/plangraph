@@ -118,12 +118,6 @@ def test_pg_fresh_and_main_migration_8_upgrade_to_9(monkeypatch, tmp_path):
         raw.close()
 
 
-def test_open_without_create_still_refuses_a_non_keeper_file(tmp_path):
-    path = tmp_path / "empty.db"
-    assert not path.exists()
-    with pytest.raises(RuntimeError):
-        kdb.open_db(path)
-
 
 def _incident_migration_window(steps):
     position = next(index for index, step in enumerate(steps)

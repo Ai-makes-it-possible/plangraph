@@ -4,6 +4,9 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+mod brief_stats;
+pub use brief_stats::brief_stats;
+
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Page {
     pub rows: Vec<Value>,
@@ -44,21 +47,29 @@ impl Client {
     }
 
     pub(crate) fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, String> {
-        self.agent
-            .get(format!("{}/{path}", self.url))
-            .header("Authorization", format!("Bearer {}", self.token.trim()))
+        self.request(path)
             .call()
-            .map_err(|error| match error {
-                ureq::Error::StatusCode(status) => format!("keeper returned HTTP {status}"),
-                _ => "keeper request failed".into(),
-            })?
+            .map_err(request_error)?
             .body_mut()
             .read_json()
             .map_err(|_| "invalid keeper response".into())
     }
 
+    fn request(&self, path: &str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
+        self.agent
+            .get(format!("{}/{path}", self.url))
+            .header("Authorization", format!("Bearer {}", self.token.trim()))
+    }
+
     pub(crate) fn events(&self, since: u64, limit: u16) -> Result<Page, String> {
         self.get(&format!("v1/events?since={since}&limit={limit}"))
+    }
+}
+
+fn request_error(error: ureq::Error) -> String {
+    match error {
+        ureq::Error::StatusCode(status) => format!("keeper returned HTTP {status}"),
+        _ => "keeper request failed".into(),
     }
 }
 

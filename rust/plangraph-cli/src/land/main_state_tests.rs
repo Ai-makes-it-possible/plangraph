@@ -38,7 +38,10 @@ fn matrix() -> Matrix {
     .map(|n| (n.to_string(), n.to_string()))
     .collect();
     tiers.insert("fast".to_owned(), fast);
-    Matrix { tiers }
+    Matrix {
+        tiers,
+        ..Matrix::default()
+    }
 }
 
 fn job(name: &str, conclusion: &str) -> Job {
@@ -695,6 +698,7 @@ fn selection_matrix() -> Matrix {
     .map(|(j, s)| (j.to_string(), s.to_string()))
     .collect();
     Matrix {
+        optional: Default::default(),
         tiers: BTreeMap::from([("hosted".to_owned(), hosted)]),
     }
 }

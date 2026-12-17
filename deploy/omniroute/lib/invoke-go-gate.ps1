@@ -1,15 +1,11 @@
 ﻿<#
 .SYNOPSIS
-  Call the one fleet rule D-825 GO-reference implementation (_go_gate.py) from PowerShell.
+  Call the fleet rule D-825 Rust GO verifier from PowerShell.
 
 .DESCRIPTION
   apply.ps1, apply-capability-overrides.ps1 and compact-graphs.ps1 all gate a live
-  gateway or live store change behind -Go <ref> / -GoSha <sha>. What a reference is
-  ALLOWED to name is decided in one place - deploy/omniroute/lib/_go_gate.py, the
-  module the Python live-store tools import and the bash gates exec - and this script is
-  its PowerShell front: it resolves an interpreter, runs `verify-ref`, and hands the
-  caller back the exit code plus the lines to print. No ref grammar, no artefact lookup,
-  no verdict lives here.
+  gateway or live store change behind -Go <ref> / -GoSha <sha>. This front end
+  runs plangraph omniroute-go verify-ref and returns its result to the caller.
 
   The reference must not only look like a judge GO but name something that EXISTS: a
   line with that exact id in the routing decisions log (AUTOOS_DECISIONS_LOG, else
@@ -44,7 +40,6 @@ Set-StrictMode -Version Latest
 # and the refusal this call is made to produce is written to stderr.
 $ErrorActionPreference = 'Continue'
 
-$GateScript = Join-Path $PSScriptRoot '_go_gate.py'
 if (-not $Root) {
     # Two trees up from deploy/omniroute, three from infra/mcp-servers/scripts:
     # the caller knows its own layout, so it passes -Root. Falling back to the gate's
@@ -52,49 +47,36 @@ if (-not $Root) {
     $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 }
 
-function Get-AutoOSPython {
-    # The Store 'python3' stub on Windows answers a shrug and exit 0-ish, so each
-    # candidate is proven by running it, not by finding it.
-    $candidates = @('python3', 'python')
-    if ([Environment]::OSVersion.Platform -eq 'Win32NT') { $candidates = @('python', 'python3') }
-    foreach ($c in $candidates) {
-        if (-not (Get-Command $c -CommandType Application -ErrorAction SilentlyContinue)) { continue }
-        & $c -c 'import sys' *> $null
-        if ($LASTEXITCODE -eq 0) { return $c }
+$application = Get-Command plangraph -CommandType Application -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+if (-not $application) {
+    return [pscustomobject]@{
+        Code = 2
+        Out = @()
+        Err = @("$Tool`: cannot verify -Go '$Ref' without the plangraph executable (fleet rule D-825).")
     }
-    return $null
 }
 
+$gateArgs = @('omniroute-go', 'verify-ref', '--tool', $Tool, '--ref', $Ref,
+              '--root', $Root, '--flag-style', 'ps')
+$expected = 'GO-VERIFIED'
+if ($Offline) {
+    $gateArgs += '--offline'
+    $expected = "GO-OFFLINE: $Ref unverified"
+}
+$captured = & $application.Source @gateArgs 2>&1
+$code = $LASTEXITCODE
 $outLines = @()
 $errLines = @()
-$code = 0
-$python = Get-AutoOSPython
-if (-not $python -or -not (Test-Path -LiteralPath $GateScript)) {
-    # No way to read the artefact tree at all: an unverifiable GO is not a GO, unless
-    # the operator said so with -GoOffline, which is then logged as unverified.
-    if (-not $Offline) {
-        $code = 2
-        $errLines += "$Tool`: cannot verify -Go '$Ref' - no python interpreter or no $GateScript, so the GO's artefact tree cannot be read here (fleet rule D-825)."
-        $errLines += '  Install python, or pass -GoOffline to run with the ref logged as unverified.'
+foreach ($line in $captured) {
+    if ($line -is [System.Management.Automation.ErrorRecord]) {
+        $errLines += "$($line.Exception.Message)"
     }
-    else {
-        $outLines += "GO-OFFLINE: $Ref unverified"
-    }
+    else { $outLines += "$line" }
 }
-else {
-    $gateArgs = @($GateScript, 'verify-ref', '--tool', $Tool, '--ref', $Ref,
-                  '--root', $Root, '--flag-style', 'ps')
-    if ($Offline) { $gateArgs += '--offline' }
-    $captured = & $python @gateArgs 2>&1
-    $code = $LASTEXITCODE
-    foreach ($line in $captured) {
-        # 5.1 wraps native stderr in ErrorRecord; the record, not its .ToString(),
-        # carries the stream it came from.
-        if ($line -is [System.Management.Automation.ErrorRecord]) {
-            $errLines += "$($line.Exception.Message)"
-        }
-        else { $outLines += "$line" }
-    }
+if ($code -eq 0 -and ($outLines.Count -ne 1 -or $outLines[0] -cne $expected)) {
+    $code = 2
+    $errLines += "$Tool`: GO verifier returned no matching proof."
 }
-
+if (-not $Offline -or $code -ne 0) { $outLines = @() }
 [pscustomobject]@{ Code = $code; Out = $outLines; Err = $errLines }

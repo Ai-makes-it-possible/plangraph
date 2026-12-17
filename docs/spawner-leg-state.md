@@ -147,6 +147,7 @@ Hydrogen keys with either separator and any effort remain readable. Neon,
 Antigravity Sonnet, and Antigravity Opus each use a separate quota pool, and
 bookings apply only within that pool. Native CLI models use this local
 evidence independently of the aggregate gateway snapshot.
+Bare Antigravity Opus identifiers use this same lookup before gateway discovery.
 Explicit provider resets (including `agy` and `opencode-go`) survive the six-hour
 probe-failure TTL and the 24-hour flat `down_s` cap until their stated `reset_at`.
 The native Claude-harness Sonnet-high fallback reads and books the separate
@@ -186,4 +187,13 @@ Launch admission rereads quota evidence rather than trusting an earlier plan. `Q
 `plangraph quota [--db PATH]` prints usage by provider, account and window with the
 recorded observation time. `--db` selects an explicit read-only snapshot store.
 
+The recorded-health and review-route Rust fixtures run the routing policy
+from the checkout's Cargo build, using `PLANGRAPH_BIN` in the Python subprocess.
+
 A leg reads its provider state under the gateway provider slug of its model prefix: the catalog row's `omniroute_id` (`catalog_seed.omniroute_provider_id`; `mimo` is `xiaomi-mimo`), the value OmniRoute puts in the `provider` field of its provider list and call log. A slug missing from a nonempty snapshot is `down` / `unreachable` with `evidence.looked_up_provider` naming the slug; a `stale`, rate-limited or inactive row of that slug gives `unknown` / `stale`, `limited` or `down` / `provider_inactive`, and a healthy row under the local prefix never answers for it. The call-log reader maps the slug back through the same row (`catalog_seed.local_provider_id`), for the `provider` field of a bare model and for the prefix of a qualified one; a slug two catalog rows claim attests no model. This guarantee covers readers that go through `LegAdapter`: a `stale` row is recorded provider health, so routing skips the leg as `stale` and native launch (`launch_spec.build`) refuses it as `leg_unavailable` before launch preparation; snapshot read errors still fall back to the local store in `leg_state_flag.default_reader` and `service_plan`.
+
+Probe inventory consumes the original request timeout. If it spends the deadline before dispatch, the probe reports a local infrastructure timeout without booking provider downtime.
+
+The inventory-timeout fixture supplies an admitted Cargo target and a local
+clock. It records whether execution crosses the same dispatch fence used by
+the runner.

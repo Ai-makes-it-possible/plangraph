@@ -33,14 +33,18 @@ fn a_queued_review_dispatches_only_once_and_stays_queued_on_a_stale_base() {
     assert!(dispatch(
         &path,
         |_| Ok(()),
-        |_| Err("refused: base_stale: behind=1".into())
+        |_, reserve| {
+            reserve()?;
+            Err("refused: base_stale: behind=1".into())
+        }
     )
     .is_err());
     assert_eq!(read(&path).unwrap().status, QueueState::Queued);
     let result = dispatch(
         &path,
         |request| Ok(request.head.clone()),
-        |reviewed_head| {
+        |reviewed_head, reserve| {
+            reserve()?;
             assert_eq!(reviewed_head, head);
             Ok(3)
         },
@@ -48,7 +52,7 @@ fn a_queued_review_dispatches_only_once_and_stays_queued_on_a_stale_base() {
     .unwrap();
     assert_eq!(result, QueueState::Submitted { exit: 3 });
     assert_eq!(
-        dispatch(&path, |_| Ok(()), |_| panic!("duplicate submission")).unwrap(),
+        dispatch(&path, |_| Ok(()), |_, _| panic!("duplicate submission")).unwrap(),
         result
     );
 }
@@ -59,7 +63,44 @@ fn a_lost_submission_result_does_not_resubmit_blindly() {
     let gate = AcceptGate::new(home.path().into(), "current-seat");
     let row = Waiting::new("a".repeat(40), 100, 160, Status::ReviewUncounted);
     let path = enqueue(home.path(), "owner/repo", &gate, &row, 160).unwrap();
-    assert!(dispatch(&path, |_| Ok(()), |_| Err("response lost".into())).is_err());
+    assert!(dispatch(
+        &path,
+        |_| Ok(()),
+        |_, reserve| {
+            reserve()?;
+            Err("response lost".into())
+        }
+    )
+    .is_err());
     assert_eq!(read(&path).unwrap().status, QueueState::Submitting);
-    assert!(dispatch(&path, |_| Ok(()), |_| panic!("unknown submission retried")).is_err());
+    assert!(dispatch(
+        &path,
+        |_| Ok(()),
+        |_, _| panic!("unknown submission retried")
+    )
+    .is_err());
+}
+
+/// A known pre-launch failure keeps the request queued for a later dispatch.
+#[test]
+fn review_followup_prelaunch_failure_keeps_review_queued() {
+    let home = tempfile::tempdir().unwrap();
+    let gate = AcceptGate::new(home.path().into(), "current-seat");
+    let row = Waiting::new("a".repeat(40), 100, 160, Status::ReviewUncounted);
+    let path = enqueue(home.path(), "owner/repo", &gate, &row, 160).unwrap();
+    let error = dispatch(&path, |_| Ok(()), |_, _| Err("route unavailable".into())).unwrap_err();
+    assert_eq!(error, "route unavailable");
+    assert_eq!(read(&path).unwrap().status, QueueState::Queued);
+    assert_eq!(
+        dispatch(
+            &path,
+            |_| Ok(()),
+            |_, reserve| {
+                reserve()?;
+                Ok(3)
+            }
+        )
+        .unwrap(),
+        QueueState::Submitted { exit: 3 },
+    );
 }

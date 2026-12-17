@@ -16,6 +16,8 @@ use std::process::Command;
 
 #[path = "review_seat_completion.rs"]
 mod completion;
+#[path = "review_fallback.rs"]
+mod fallback;
 #[path = "review_gate.rs"]
 mod gate;
 #[path = "review_outcome.rs"]
@@ -61,6 +63,9 @@ pub struct SeatOutcome {
     pub test_gaming: TestGaming,
     pub paths_summary: String,
     pub passed: bool,
+    considered_legs: Vec<String>,
+    transport_interrupted: bool,
+    transport_retries: usize,
 }
 
 pub fn usage() -> &'static str {
@@ -528,8 +533,8 @@ fn review_group(
     state_dir: Option<&Path>,
     work: &Path,
     focus_text: Option<&str>,
-    writers: &[String],
-    group: Option<&WriterGroup>,
+    (writers, group): (&[String], Option<&WriterGroup>),
+    reserve: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<Vec<SeatOutcome>, String> {
     let exclusions = family_exclusions(writers, &args.excluded_families);
     let families = exclusions.as_slice();
@@ -586,6 +591,7 @@ fn review_group(
     let route_legs = route_json["legs"].as_array().map_or(&[][..], Vec::as_slice);
     let first_leg_id = first_leg["id"].as_str();
     let total = groups.len();
+    reserve()?;
     let mut outcomes: Vec<SeatOutcome> = std::thread::scope(|scope| {
         let mut handles = Vec::with_capacity(total);
         for (idx, group_paths) in groups.iter().enumerate() {
@@ -615,7 +621,7 @@ fn review_group(
             let work_dir = work;
             let fams = families;
             let expected_head = resolved.head_sha.as_str();
-            handles.push(scope.spawn(move || {
+            handles.push(scope.spawn(move || -> Result<Vec<SeatOutcome>, String> {
                 let spawn = |card: &Value, alternate: Option<&str>| {
                     spawn_one_seat(
                         repo_root,
@@ -636,58 +642,31 @@ fn review_group(
                 if args.dry_run {
                     return Ok(seats);
                 }
-                let mut used: std::collections::HashSet<_> =
-                    seats.iter().map(|seat| seat.leg.clone()).collect();
-                let mut reserved_families: std::collections::HashSet<_> =
-                    seats.iter().map(|seat| seat.family.clone()).collect();
-                for seat in &mut seats {
-                    if seat.verdict.is_some() || seat.status == "cancelled" {
-                        continue;
-                    }
-                    let Some(previous) = route_legs
-                        .iter()
-                        .position(|leg| leg["id"] == seat.leg)
-                        .or_else(|| {
-                            route_legs
-                                .iter()
-                                .position(|leg| leg["id"].as_str() == first_leg_id)
-                        })
-                    else {
-                        continue;
-                    };
-                    let Some((leg, id)) = route_legs[previous + 1..]
-                        .iter()
-                        .filter_map(|leg| Some((leg, leg["id"].as_str()?)))
-                        .find(|(leg, id)| {
-                            let family = leg["family"].as_str().unwrap_or("unknown");
-                            !used.contains(*id)
-                                && (family == seat.family || !reserved_families.contains(family))
-                        })
-                    else {
-                        continue;
-                    };
-                    used.insert(id.to_owned());
-                    print_seat(seat);
-                    let mut replacement_card = card.clone();
-                    if uses_inline_diff(leg) {
-                        if let Some(fields) = replacement_card.as_object_mut() {
-                            fields.remove("review_workspace");
-                            fields.remove("repository_review_required");
+                fallback::recover(
+                    &mut seats,
+                    route_legs,
+                    first_leg_id,
+                    |leg, id| {
+                        let mut replacement_card = card.clone();
+                        if uses_inline_diff(leg) {
+                            if let Some(fields) = replacement_card.as_object_mut() {
+                                fields.remove("review_workspace");
+                                fields.remove("repository_review_required");
+                            }
+                        } else {
+                            place_on_worker_host(&mut replacement_card);
                         }
-                    } else {
-                        place_on_worker_host(&mut replacement_card);
-                    }
-                    let mut replacement = spawn(&replacement_card, Some(id))?;
-                    if replacement.len() != 1 {
-                        return Err(format!(
-                            "replacement leg {id} returned {} seats",
-                            replacement.len()
-                        ));
-                    }
-                    reserved_families.remove(&seat.family);
-                    *seat = replacement.remove(0);
-                    reserved_families.insert(seat.family.clone());
-                }
+                        let mut replacement = spawn(&replacement_card, Some(id))?;
+                        if replacement.len() != 1 {
+                            return Err(format!(
+                                "replacement leg {id} returned {} seats",
+                                replacement.len()
+                            ));
+                        }
+                        Ok(replacement.remove(0))
+                    },
+                    std::thread::sleep,
+                )?;
                 Ok(seats)
             }));
         }
@@ -707,7 +686,16 @@ fn review_group(
     Ok(outcomes)
 }
 
+/// Run a review through its ordinary entry point.
 pub fn execute(args: &ReviewArgs) -> Result<i32, String> {
+    execute_with_reservation(args, &mut || Ok(()))
+}
+
+/// Reserve a queued submission immediately before the first seat dispatch.
+pub(crate) fn execute_with_reservation(
+    args: &ReviewArgs,
+    reserve: &mut dyn FnMut() -> Result<(), String>,
+) -> Result<i32, String> {
     let resolved = resolve_and_check_fresh(&args.repo, &args.base, &args.head, !args.no_fetch)?;
     let groups = writer_groups(&resolved.repo_root, &resolved.base_sha, &resolved.head_sha)?;
     let families: Vec<String> = groups
@@ -744,6 +732,7 @@ pub fn execute(args: &ReviewArgs) -> Result<i32, String> {
             focus_text.as_deref(),
             None,
         );
+        reserve()?;
         let group = pg_worker_core::review_split::dispatch_review_parts(
             &resolved.repo_root,
             card,
@@ -768,8 +757,8 @@ pub fn execute(args: &ReviewArgs) -> Result<i32, String> {
             state_dir.as_deref(),
             tmp.path(),
             focus_text.as_deref(),
-            &families,
-            None,
+            (&families, None),
+            reserve,
         )?;
     } else {
         // Several writer families: one pass per group, its seat from outside that group's families.
@@ -782,8 +771,8 @@ pub fn execute(args: &ReviewArgs) -> Result<i32, String> {
                 state_dir.as_deref(),
                 &dir,
                 focus_text.as_deref(),
-                &group.families,
-                Some(group),
+                (&group.families, Some(group)),
+                reserve,
             )?);
         }
         let total = outcomes.len();
@@ -849,8 +838,17 @@ pub fn execute(args: &ReviewArgs) -> Result<i32, String> {
         );
         Ok(0)
     } else {
+        let verdict = if has_pending
+            || outcomes.iter().any(|seat| {
+                seat.verdict
+                    .is_some_and(|verdict| verdict != SeatVerdict::Pending)
+            }) {
+            "REQUEST_CHANGES"
+        } else {
+            "NOREVIEW"
+        };
         println!(
-            "REVIEW head={} seats={} verdict=REQUEST_CHANGES approval=none",
+            "REVIEW head={} seats={} verdict={verdict} approval=none",
             resolved.head_sha,
             outcomes.len()
         );

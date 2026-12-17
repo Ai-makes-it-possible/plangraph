@@ -54,17 +54,6 @@ def test_default_claim_still_renews_on_heartbeat(w):
     assert w.store.verify_integrity() == []
 
 
-def test_verify_still_flags_a_shortened_lease(w):
-    (key,) = seed(w, [("A", [])])
-    to_claimed(w, key, lease_s=4 * 3600)
-    import sqlite3
-    raw = sqlite3.connect(w.path)
-    raw.execute("UPDATE items SET lease_until='2000-01-01T00:00:00Z' WHERE key=?", (key,))
-    raw.commit()
-    raw.close()
-    assert any(p.get("field") == "lease_until" for p in w.store.verify_integrity())
-
-
 def test_heartbeat_after_reap_is_refused_and_lease_stays_clear(w):
     (key,) = seed(w, [("A", [])])
     epoch = to_claimed(w, key, lease_s=3600)

@@ -21,6 +21,7 @@ struct Fake {
     unstoppable: Vec<&'static str>,
     ghost: RefCell<Option<&'static str>>,
     handoff_refusal: Option<&'static str>,
+    stop_during_resume: Option<std::path::PathBuf>,
     turns: RefCell<Vec<String>>,
     calls: RefCell<Vec<String>>,
     alerts: RefCell<Vec<String>>,
@@ -43,6 +44,7 @@ impl Fake {
             unstoppable: Vec::new(),
             ghost: RefCell::default(),
             handoff_refusal: None,
+            stop_during_resume: None,
             turns: RefCell::new(turns),
             calls: RefCell::default(),
             alerts: RefCell::default(),
@@ -130,6 +132,9 @@ impl Host for Fake {
         self.handoff_refusal.map_or(Ok(()), |why| Err(why.into()))
     }
     fn assistant_turn(&self, id: &str) -> bool {
+        if let Some(stop) = &self.stop_during_resume {
+            fs::write(stop, "{}").unwrap();
+        }
         self.turns.borrow().iter().any(|t| t == id)
     }
     fn alert(&self, line: &str) {
@@ -446,6 +451,9 @@ fn boot_resume_starts_a_dead_role_once_per_boot_from_the_shutdown_pair() {
     );
 }
 
+#[path = "lifecycle_recovery_tests.rs"]
+mod recovery_tests;
+
 #[test]
 fn boot_resume_leaves_a_live_role_a_stopped_role_and_an_empty_record_alone() {
     let dir = tempfile::tempdir().unwrap();
@@ -623,6 +631,16 @@ fn a_shutdown_pair_older_than_the_newest_real_session_is_not_the_source() {
 }
 
 #[test]
+fn batch_fix_interactive_row_cannot_use_a_recycled_or_dead_pid() {
+    let row =
+        json!({"id":"aaaaaaaa", "status":"idle", "state":"waiting", "pid":5, "procStart":"7"});
+    let workers = json!({});
+    assert!(row_is_live(&row, &workers, &|_| Some("7".into())));
+    assert!(!row_is_live(&row, &workers, &|_| None));
+    assert!(!row_is_live(&row, &workers, &|_| Some("8".into())));
+}
+
+#[test]
 fn a_background_row_is_live_only_with_a_running_worker_of_the_same_process() {
     let row = json!({"id": "aaaaaaaa", "sessionId": OLD, "state": "working"});
     let alive = |_: i64| Some("7".to_owned());
@@ -648,7 +666,7 @@ fn a_background_row_is_live_only_with_a_running_worker_of_the_same_process() {
         &alive
     ));
     assert!(row_is_live(
-        &json!({"status": "idle", "state": "waiting"}),
+        &json!({"status": "idle", "state": "waiting", "pid": 5, "procStart": "7"}),
         &json!({}),
         &alive
     ));

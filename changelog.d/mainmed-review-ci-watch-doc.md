@@ -1,0 +1,1 @@
+- Clarify when CI Watch creates the Keeper goal and how it handles an existing terminal goal.

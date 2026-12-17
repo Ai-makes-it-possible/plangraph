@@ -133,4 +133,6 @@ Standalone agy uses the client's normal permissions. Models with an explicit
 review profile still use plan mode and its configured tool permissions. Every other
 standalone review leg passes the same session-only read allow list (`--settings`)
 without plan mode, because headless agy denies a tool without an allow rule and answers
-nothing. Standalone writer legs carry no allow list.
+nothing. Standalone implementation and research sessions use workspace edit mode
+with the terminal sandbox enabled. Commands that fit the sandbox can run from
+headless sessions, and commands that require leaving the sandbox need approval.

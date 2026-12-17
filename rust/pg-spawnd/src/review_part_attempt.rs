@@ -44,16 +44,17 @@ pub(super) fn missing_scope(text: &str) -> bool {
     .any(|message| text.contains(message))
 }
 
-fn usable_verdict(state: &Path, record: &Value) -> bool {
+fn usable_verdict(state: &Path, record: &Value) -> Option<SeatVerdict> {
     match seat_verdict(state, record) {
-        SeatVerdict::Pass => true,
-        SeatVerdict::RequestChanges => {
+        Some(SeatVerdict::Pass) => Some(SeatVerdict::Pass),
+        Some(SeatVerdict::RequestChanges) => {
             let tail = record["stdout_tail"].as_str().unwrap_or("");
-            !missing_scope(tail)
+            (!missing_scope(tail)
                 && !crate::review_artifacts::review_text(state, record)
-                    .is_ok_and(|text| missing_scope(&text))
+                    .is_ok_and(|text| missing_scope(&text)))
+            .then_some(SeatVerdict::RequestChanges)
         }
-        _ => false,
+        _ => None,
     }
 }
 
@@ -61,8 +62,8 @@ fn usable_verdict(state: &Path, record: &Value) -> bool {
 pub(super) fn inspect(
     state: &Path,
     attempts: &[Attempt],
-) -> (Option<Value>, Option<u64>, Option<Value>) {
-    let mut best: Option<Value> = None;
+) -> (Option<(SeatVerdict, Value)>, Option<u64>, Option<Value>) {
+    let mut best: Option<(SeatVerdict, Value)> = None;
     let mut active_since = None;
     let mut latest = None;
     for attempt in attempts {
@@ -73,13 +74,17 @@ pub(super) fn inspect(
         latest = Some(record.clone());
         if !crate::runs::terminal(&record) {
             active_since = Some(attempt.dispatched);
-        } else if usable_verdict(state, &record)
-            && best.as_ref().is_none_or(|prior| {
-                record["ended"].as_f64().unwrap_or_default()
-                    < prior["ended"].as_f64().unwrap_or_default()
-            })
-        {
-            best = Some(record);
+        } else if let Some(verdict) = usable_verdict(state, &record) {
+            if best.as_ref().is_none_or(|(prior_verdict, prior)| {
+                if verdict == *prior_verdict {
+                    record["ended"].as_f64().unwrap_or_default()
+                        < prior["ended"].as_f64().unwrap_or_default()
+                } else {
+                    verdict == SeatVerdict::RequestChanges
+                }
+            }) {
+                best = Some((verdict, record));
+            }
         }
     }
     (best, active_since, latest)
@@ -95,8 +100,9 @@ pub(super) fn needs_attempt(
     count < limit && active_since.is_none_or(|since| now.saturating_sub(since) >= HEDGE_SECONDS)
 }
 
-/// Follow the admitted route after a silent stop, keeping the most recent leg on other retries.
+/// Move to the next admitted leg when the prior seat yielded no review.
 pub(super) fn next_leg<'a>(
+    state: &Path,
     route: &'a Value,
     initial: &'a Value,
     latest: Option<&Value>,
@@ -114,32 +120,100 @@ pub(super) fn next_leg<'a>(
         .iter()
         .find(|leg| leg["id"] == *previous)
         .unwrap_or(initial);
-    let timed_out = latest.is_some_and(|record| {
-        crate::runs::terminal(record)
-            && record["reason"] == pg_worker_core::run::review_silence::FIRST_OUTPUT_TIMEOUT
+    let no_review = latest.is_some_and(|record| {
+        crate::runs::terminal(record) && seat_verdict(state, record).is_none()
     });
-    if !timed_out {
+    if !no_review {
         return Some(current);
     }
     if !allow_fallthrough {
         return None;
     }
     let part = &scopes.plan.manifest.parts[index];
-    legs.iter()
-        .skip_while(|leg| leg["id"] != current["id"])
-        .skip(1)
-        .find(|leg| {
-            let limits = ReviewLimits::from_policy(&scopes.policy, leg);
-            (scopes.inline || !crate::prompt::is_inline_only(leg))
-                && scopes.plan.patches[index].len() <= limits.max_patch_bytes
-                && part.changed_lines <= limits.max_changed_lines
-                && part.file_count <= limits.max_files
-        })
+    let previous = legs.iter().position(|leg| leg["id"] == current["id"])?;
+    pg_worker_core::review_run::fallback_legs(&legs[previous + 1..]).find(|leg| {
+        let limits = ReviewLimits::from_policy(&scopes.policy, leg);
+        (scopes.inline || !crate::prompt::is_inline_only(leg))
+            && scopes.plan.patches[index].len() <= limits.max_patch_bytes
+            && part.changed_lines <= limits.max_changed_lines
+            && part.file_count <= limits.max_files
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pg_worker_core::review_split::{plan_review_parts, MeasuredPatch};
+
+    #[test]
+    fn fixround_missing_part_verdict_advances_to_the_next_eligible_leg() {
+        let state = tempfile::tempdir().unwrap();
+        let limits = ReviewLimits::from_policy(&Value::Null, &Value::Null);
+        let files = [MeasuredPatch {
+            paths: vec!["sample.rs".into()],
+            bytes: b"@@ -0,0 +1 @@\n+fixture\n".to_vec(),
+            item: None,
+            generated: false,
+            omitted: false,
+        }];
+        let scopes = ScopePlan {
+            plan: plan_review_parts(
+                &"a".repeat(40),
+                &"b".repeat(40),
+                &files,
+                limits,
+                &Value::Null,
+                "",
+                false,
+                false,
+            )
+            .unwrap(),
+            limits,
+            policy: Value::Null,
+            inline: true,
+            reused: vec![],
+        };
+        let first = json!({"id":"mimo-v2.6-pro"});
+        let next = json!({"id":"next"});
+        let route = json!({"legs":[{"id":"earlier"},first,next]});
+        let mut latest = json!({"status":"completed","exit_code":0,
+            "stdout_tail":"VERDICT:", "attempts":[{"leg":first}]});
+        assert_eq!(
+            next_leg(
+                state.path(),
+                &route,
+                &first,
+                Some(&latest),
+                &scopes,
+                0,
+                true
+            ),
+            Some(&next)
+        );
+        assert!(next_leg(
+            state.path(),
+            &route,
+            &first,
+            Some(&latest),
+            &scopes,
+            0,
+            false
+        )
+        .is_none());
+        latest["stdout_tail"] = json!("VERDICT: PASS\n");
+        assert_eq!(
+            next_leg(
+                state.path(),
+                &route,
+                &first,
+                Some(&latest),
+                &scopes,
+                0,
+                true
+            ),
+            Some(&first)
+        );
+    }
 
     /// A part dispatcher never queues inside admission. Pinned routes also bound unlisted legs.
     #[test]

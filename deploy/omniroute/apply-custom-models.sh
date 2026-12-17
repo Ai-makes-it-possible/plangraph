@@ -13,7 +13,7 @@
 # key of the docker AI stack. The key goes to curl through a private 0600 config
 # file, never argv, and is never printed. A run that MUTATES the gateway needs
 # the same explicit GO as apply.sh (fleet rule D-825: --go <ref> --go-sha <sha>,
-# verified by deploy/omniroute/lib/_go_gate.py); --dry-run needs none and
+# verified by plangraph omniroute-go verify-ref); --dry-run needs none and
 # makes no write (it still reads the list when a manage key is available).
 # Requires python3 and curl.
 set -euo pipefail
@@ -64,18 +64,16 @@ if [[ $DRY -ne 1 ]]; then
         echo "apply-custom-models.sh: --go-sha '$GO_SHA' is not this checkout's HEAD '${CHECKOUT_HEAD:-unreadable}'." >&2
         exit 2
     }
-    _go_gate="$ROOT/deploy/omniroute/lib/_go_gate.py"
     _go_offline_arg=()
-    [[ $GO_OFFLINE -eq 1 ]] && _go_offline_arg=(--offline)
-    if [[ ! -f "$_go_gate" ]]; then
-        [[ $GO_OFFLINE -eq 1 ]] || { echo "apply-custom-models.sh: cannot verify --go '$GO_REF' ($_go_gate missing); pass --go-offline to log it as unverified." >&2; exit 2; }
-        echo "GO-OFFLINE: $GO_REF unverified"
-    elif ! _go_verified="$(python3 "$_go_gate" verify-ref --tool apply-custom-models.sh --ref "$GO_REF" \
-                --root "$ROOT" ${_go_offline_arg[@]+"${_go_offline_arg[@]}"})"; then
-        exit 2
-    elif [[ -n "$_go_verified" ]]; then
-        printf '%s\n' "$_go_verified"
+    _go_expected=GO-VERIFIED
+    if [[ $GO_OFFLINE -eq 1 ]]; then
+        _go_offline_arg=(--offline)
+        _go_expected="GO-OFFLINE: $GO_REF unverified"
     fi
+    _go_verified="$(plangraph omniroute-go verify-ref --tool apply-custom-models.sh --ref "$GO_REF" \
+                --root "$ROOT" ${_go_offline_arg[@]+"${_go_offline_arg[@]}"})" || exit 2
+    [[ "$_go_verified" == "$_go_expected" ]] || { echo "apply-custom-models.sh: GO verifier returned no matching proof." >&2; exit 2; }
+    [[ $GO_OFFLINE -ne 1 ]] || printf '%s\n' "$_go_verified"
     echo "GO: $GO_REF sha=$CHECKOUT_HEAD"
 else
     echo "This is a dry run - nothing is written to the gateway."

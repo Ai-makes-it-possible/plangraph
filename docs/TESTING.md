@@ -12,6 +12,10 @@ except for a change under `src/plangraph/spawner/`, `planner/` or `routing_suppo
 test that reaches it (the pre-push hook keeps the bound with `--keep-local-bound`).
 The Rust workflow test replays both pytest shard commands with a fixture runner to verify
 affected selection and the general and PostgreSQL test partition.
+It also checks that push, merge queue, and manual dispatch trigger the workflow,
+that `plangraph ci select` receives the triggering event name, and that the
+verdict runs the policy from the comparison base. These jobs install the pinned
+Rust toolchain without loading compiler-cache settings from the PR checkout.
 The CI dependency test checks that both Linux Rust jobs use the shared hashed lockfile when
 running the fast-check integration tests.
 
@@ -63,7 +67,11 @@ Pytest CI environment (read by `tests/conftest.py`, implemented in `tests/_split
    field, including both Python matrices and their timing uploads. The README smoke job
    installs the hashed dependency lock and imports Plangraph from the checkout's `src` directory.
 - `PYTEST_SHARD_SLOWEST_OUT`: path updated incrementally with in-flight and slowest completed
-  tests so `bounded-step` prints them when a shard hits `CI_STEP_SECONDS`.
+  tests so `bounded-step` prints them when a shard hits `CI_STEP_SECONDS`. Pytest
+  gives the serialized snapshot to `pg-spawnd ci-slowest-snapshot FILE` for atomic
+  publication. An unavailable diagnostic destination leaves the test outcome intact.
+  The Windows spawner job installs the pinned pytest dependencies to exercise
+  this publication path.
 - `PYTEST_SHARD_TELEMETRY_OUT`: path where `bounded-step` writes per-shard wall duration, bound,
   and exit status JSON (uploaded from the `pytest` CI job as `pytest-shard-telemetry-<shard>`).
 - `PYTEST_QUARANTINE_FILE`: JSON ledger mapping a canonical test ID to
@@ -317,6 +325,12 @@ From a clean candidate checkout, capture the affected command with
 Use the original Cargo test arguments or the repository's `ci-temporal` wrapper.
 Capture preserves the suite's exit status and writes its streams and receipt to a
 fresh directory.
+The receipt keeps a unit or integration failure's identity when Cargo runs a
+doctest phase afterward. The Temporal launcher's own Cargo startup line does
+not count as a test target.
+
+GitHub retries replace the same shard telemetry and PostgreSQL fixture
+artifacts so downloads keep using the established artifact names.
 
 Run `plangraph baseline replay-test --receipt CAPTURE/receipt.json --out REPLAY`
 from the same repository and build placement. The comparison records the two
@@ -324,3 +338,10 @@ pinned revisions, the original selector and environment, and both observations.
 It reports a definitive result only when the original failing test repeats on
 the candidate and the base supplies usable evidence. Inspect the separate
 stdout and stderr files if the result is inconclusive.
+
+Keeper journal tests use `plangraph ci check-pg-fixture` to detect an absent
+`PG_DSN` before opening the journal. The landing-mode fixture passes the
+checkout-built train CLI to both the test harness and that check.
+The Rust PostgreSQL archive exercises
+cache integrity, anchoring, CLI administration, and the other migrated keeper
+contracts against disposable schemas. The outbox tests run on PostgreSQL.

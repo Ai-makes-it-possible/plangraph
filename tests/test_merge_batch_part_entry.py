@@ -6,17 +6,18 @@ from pathlib import Path
 
 import pytest
 
-from merge_batch_env import env_fixture
+from merge_batch_env import env_fixture, train_cli
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import merge_batch_build as build  # noqa: E402
+from preflight import ci_command  # noqa: E402
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell stubs")
 
 
 @pytest.fixture
-def env(tmp_path):
-    yield from env_fixture(tmp_path)
+def env(tmp_path, train_cli):
+    yield from env_fixture(tmp_path, train_cli)
 
 
 def recording(code=0, out=""):
@@ -245,7 +246,8 @@ def test_stacked_readiness_uses_its_parent_receipt(env, tmp_path):
     env.env["PLANGRAPH_TELEMETRY_DIR"] = str(telemetry)
     env.env["PYTHONPATH"] = str(Path(pytest.__file__).resolve().parents[1])
     generated = subprocess.run(
-        [sys.executable, str(Path(build.__file__).with_name("ci_select.py")), "entry-set",
+        [*ci_command(), "entry-set", "--python", sys.executable,
+         "--tools", str(Path(build.__file__).resolve().parents[1]),
          "--base", parent, "--head", child, "--replay"],
         cwd=env.repo, env=env.env, capture_output=True, text=True, timeout=60,
     )

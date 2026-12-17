@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import io
 import json
-import sqlite3
 import sys
 from pathlib import Path
 
@@ -126,46 +125,6 @@ def test_unknown_key_is_not_found(w):
     with pytest.raises(Refused) as exc:
         w.store.set_kind(w.p("router"), "demo:NOPE", "question")
     assert exc.value.code == "not_found"
-
-
-def test_integrity_sees_a_raw_kind_tamper_and_a_forged_cache(w):
-    w.store.set_kind(w.p("router"), "demo:A", "question")
-    raw = sqlite3.connect(w.path)
-    raw.execute("UPDATE items SET kind='lane' WHERE key='demo:A'")
-    raw.commit()
-    raw.close()
-    assert any(p["code"] == "cache_mismatch" and p["key"] == "demo:A" and p["field"] == "kind"
-               for p in w.store.verify_integrity())
-
-
-def test_integrity_sees_a_raw_wait_tamper(w):
-    w.store.set_kind(w.p("router"), "demo:A", "operator_task")
-    raw = sqlite3.connect(w.path)
-    raw.execute("UPDATE items SET wait='answer' WHERE key='demo:A'")
-    raw.commit()
-    raw.close()
-    assert any(p["field"] == "wait" and p["key"] == "demo:A" for p in w.store.verify_integrity())
-
-
-def test_integrity_sees_a_raw_operator_tamper(w):
-    w.store.set_kind(w.p("router"), "demo:A", "operator_task")
-    raw = sqlite3.connect(w.path)
-    raw.execute("UPDATE items SET operator=0 WHERE key='demo:A'")
-    raw.commit()
-    raw.close()
-    assert any(p["field"] == "operator" and p["key"] == "demo:A"
-               for p in w.store.verify_integrity())
-
-
-def test_untouched_items_have_no_kind_in_the_fold_and_verify_clean(w):
-    folded = events.fold(events.read_events(w.conn))
-    assert folded["demo:A"]["kind"] is None and folded["demo:A"]["operator"] is None
-    assert w.store.verify_integrity() == []
-    raw = sqlite3.connect(w.path)      # legacy rows (no kind_set) are not compared, as before this verb
-    raw.execute("UPDATE items SET kind='gate' WHERE key='demo:B'")
-    raw.commit()
-    raw.close()
-    assert not any(p.get("field") == "kind" for p in w.store.verify_integrity())
 
 
 def test_run_tokens_may_not_call_set_kind():

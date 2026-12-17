@@ -45,7 +45,7 @@ Two different removals — do not conflate them:
   leg). `providers.<id>.available` reflects the **provider**, not the model.
 
 Either way: dated reason in the route's `$comment` (decision id) and a ledger
-record — `python tools/probe-ledger.py record --leg <provider/model> --status
+record — `plangraph probe-ledger record --leg <provider/model> --status
 failed --reason <text>` — and re-render every surface (shape 1, step 4).
 
 ## 3. Remove or suspend a provider
@@ -62,7 +62,7 @@ failed --reason <text>` — and re-render every surface (shape 1, step 4).
 ## 4. Close every removal the same way
 
 - [ ] Reason + date in the `$comment` (the decision id is the citation).
-- [ ] Ledger record for any leg that moved (`probe-ledger.py record`).
+- [ ] Ledger record for any leg that moved (`plangraph probe-ledger record`).
 - [ ] All five render surfaces + `sync-ide-models.py --check` green.
 - [ ] `python tools/combo-contract.py`, `python tools/registry.py check`,
       `validate`, `python tools/audit-router.py --offline` green.

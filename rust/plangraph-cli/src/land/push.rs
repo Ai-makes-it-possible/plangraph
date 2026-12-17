@@ -59,12 +59,13 @@ fn write_order(repo: &Path, branch: &str, manifest: &Manifest, new: bool) -> Res
         file.persist_noclobber(&path)?;
         Ok(())
     };
+    let save_error = |e| format!("cannot save push manifest for {branch}: {e}");
     if new {
-        create()
-    } else {
-        atomic_write_private(&path, heads.as_bytes())
+        // A frozen delivery receipt is idempotent. Save it before reserving the new order file.
+        super::delivery::record(repo, manifest)?;
+        return create().map_err(save_error);
     }
-    .map_err(|e| format!("cannot save push manifest for {branch}: {e}"))?;
+    atomic_write_private(&path, heads.as_bytes()).map_err(save_error)?;
     super::delivery::record(repo, manifest)
 }
 
@@ -77,8 +78,27 @@ pub(super) fn run(repo: &Path, branch: &str) -> Result<(), String> {
     }
     let reference = format!("refs/heads/{branch}");
     let head = git::out(repo, &["rev-parse", "--verify", &reference])?;
-    if repo.join("tools/ci_select.py").is_file()
-        || git::out(repo, &["cat-file", "-t", "origin/main:tools/ci_select.py"]).is_ok()
+    let policy_paths = [
+        "tools/ci_select.py",
+        pg_worker_core::check_role::CI_POLICY_SOURCE,
+    ];
+    let pinned_policy = git::out(
+        repo,
+        &[
+            "ls-tree",
+            "-r",
+            "--name-only",
+            &head,
+            "--",
+            policy_paths[0],
+            policy_paths[1],
+        ],
+    )?;
+    if !pinned_policy.is_empty()
+        || policy_paths.into_iter().any(|path| {
+            repo.join(path).is_file()
+                || git::out(repo, &["cat-file", "-t", &format!("origin/main:{path}")]).is_ok()
+        })
     {
         pg_worker_core::fast_check_stamp::landing_gate::require_green(repo, &head)?;
     }
@@ -112,6 +132,45 @@ mod tests {
     use super::super::build::{build, publish};
     use super::super::build_tests::{g, part, Fx};
     use super::super::cli;
+
+    /// A branch's own selector requires an exact-head gate receipt even from an older checkout.
+    #[test]
+    fn review_regression_train_push_reads_the_pinned_tree() {
+        let fx = Fx::new();
+        let base = fx.base();
+        std::fs::create_dir_all(fx.path().join("tools")).unwrap();
+        let head = fx.commit(&base, "tools/ci_select.py", "fixture\n");
+        let branch = "land/train-fixture";
+        g(fx.path(), &["branch", branch, &head]);
+        g(fx.path(), &["checkout", "-q", "main"]);
+        let manifest = super::manifest_path(fx.path(), branch).unwrap();
+        std::fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+        std::fs::write(manifest, "fixture\n").unwrap();
+        let error = super::run(fx.path(), branch).unwrap_err();
+        assert!(
+            error.contains("requires a green lane gate receipt"),
+            "{error}"
+        );
+    }
+
+    /// Delivery failure leaves a fresh train's manifest available for retry.
+    #[test]
+    fn review_regression_failed_delivery_allows_manifest_retry() {
+        let fx = Fx::new();
+        let head = fx.commit(&fx.base(), "part.txt", "part\n");
+        let manifest = build(&fx.input(vec![part(1, &head, None)], "", None))
+            .unwrap()
+            .manifest
+            .unwrap();
+        let branch = "land/train-fixture";
+        let block = fx.path().join(".git/plangraph/train-parts");
+        std::fs::create_dir_all(block.parent().unwrap()).unwrap();
+        std::fs::write(&block, "blocking receipt directory").unwrap();
+        assert!(super::write_new_manifest(fx.path(), branch, &manifest).is_err());
+        std::fs::remove_file(&block).unwrap();
+        super::write_new_manifest(fx.path(), branch, &manifest).unwrap();
+        assert!(super::manifest_path(fx.path(), branch).unwrap().is_file());
+    }
 
     #[test]
     fn train_push_uses_the_built_manifest_and_runs_the_hook() {

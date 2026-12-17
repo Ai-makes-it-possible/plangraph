@@ -10,13 +10,32 @@ pub fn sh_quote(value: &str) -> String {
 
 /// A configured remote value goes inside double quotes so `$HOME` expands; refuse anything
 /// that could end the quotes or start a command substitution.
-fn remote_value(key: &str, value: &str) -> Result<String, String> {
+pub(super) fn remote_value(key: &str, value: &str) -> Result<String, String> {
     if value.is_empty() || value.contains(['"', '`', '\\', '\n', '\r']) || value.contains("$(") {
         return Err(format!(
             "site config host_run.{key} has characters host-run refuses"
         ));
     }
     Ok(format!("\"{value}\""))
+}
+
+#[cfg(all(test, unix))]
+mod drive_probe_tests {
+    use super::super::remote_free_gb;
+
+    /// The drive probe rejects an invalid configured path before using the remote shell.
+    #[test]
+    fn review_regression_drive_probe_validates_configured_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = pg_worker_core::executable_test_support::write_ready_script(
+            dir.path(),
+            "fixture",
+            "#!/bin/sh\nIFS= read -r script || exit 0\nprintf 'a b c 2097152 d\\n'\n",
+        );
+        let prefix = [program.to_string_lossy().into_owned()];
+        assert_eq!(remote_free_gb(&prefix, "~/valid drive"), Some(2));
+        assert_eq!(remote_free_gb(&prefix, "~/invalid\"drive"), None);
+    }
 }
 
 pub struct Plan<'a> {

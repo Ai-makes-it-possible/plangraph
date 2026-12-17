@@ -71,39 +71,7 @@ with tempfile.TemporaryDirectory() as tmp:
 }
 
 #[test]
-fn browser_selection_and_failure_are_enforced() {
-    python(
-        r#"
-import sys
-sys.path.insert(0, 'tools')
-import ci_select as ci
-assert ci.select(['src/plangraph/keeper/store.py'])['browser'] is False
-workflow_selection = ci.select(['.github/workflows/tests.yml'])
-assert {job for job, selected in workflow_selection.items() if selected} == {'pytest', 'rust'}
-for path in ['src/plangraph/web/app.js', 'tests/browser/test_ui.py', 'requirements-ci.txt', 'vendor/htmx.js', 'tests/conftest.py', 'pyproject.toml', 'src/plangraph/render.py']:
-    assert ci.select([path])['browser'] is True, path
-needs = {'select': {'result': 'success', 'outputs': {s: 'true' for s in ci.SUITES}}}
-needs.update({s: {'result': 'success'} for s in ci.ALWAYS + ci.SUITES})
-needs['browser']['result'] = 'failure'
-assert 'browser: failure' in ci.gate(needs)
-"#,
-    );
-}
-
-#[test]
-fn full_tier_requires_windows_and_every_workflow_job() {
-    python(
-        r#"
-import sys
-sys.path.insert(0, 'tools')
-import ci_select as ci
-needs = {'select': {'result': 'success', 'outputs': {'full': 'true', **{s: 'false' for s in ci.SUITES}}}}
-needs.update({s: {'result': 'success'} for s in ci.ALWAYS + ci.SUITES})
-needs['rust-test'] = {'result': 'success'}
-needs['rust-windows'] = {'result': 'skipped'}
-assert ci.gate(needs) == ['rust-windows: skipped'], ci.gate(needs)
-"#,
-    );
+fn full_tier_needs_every_workflow_job() {
     // A Windows checkout may carry CRLF line ends; the job scan below splits on LF.
     let workflow = std::fs::read_to_string(root().join(".github/workflows/tests.yml"))
         .unwrap()
@@ -180,7 +148,7 @@ sys.path.insert(0, 'tools')
 import merge_batch_land as land
 head = 'a' * 40
 run = {'id': 7, 'head_sha': head, 'head_branch': 'batch/test', 'event': 'pull_request', 'status': 'completed', 'conclusion': 'success', 'run_attempt': 1}
-names = ['select', 'scrub', 'file-size', 'new-code-lang', 'changelog-docs', 'readme-clean', 'pytest (0)', 'pytest (1)', 'pytest (2)', 'pytest-postgres (0)', 'pytest-postgres (1)', 'pytest-postgres (2)', 'browser', 'rust', 'rust-test (0)', 'rust-test (1)', 'rust-test (2)', 'rust-windows', 'rust-worker', 'rust-spike', 'ci-gate']
+names = ['select', 'scrub', 'file-size', 'new-code-lang', 'changelog-docs', 'readme-clean', 'pytest (0)', 'pytest (1)', 'pytest (2)', 'pytest-postgres (0)', 'pytest-postgres (1)', 'pytest-postgres (2)', 'browser', 'rust', 'rust-test (0)', 'rust-test (1)', 'rust-test (2)', 'rust-worker', 'rust-spike', 'ci-gate']
 steps = [{'name': s, 'status': 'completed', 'conclusion': 'success'} for s in land.PUSH_PYTEST_STEP.values()]
 jobs = [{'name': n, 'status': 'completed', 'conclusion': 'success', 'steps': steps} for n in names]
 def api(*args):
@@ -194,21 +162,24 @@ def api(*args):
     return {'workflow_runs': [run]}
 with patch.object(land, 'gh_json', side_effect=api):
     assert land.require_full_run('o/r', head, 'batch/test') == []
+    jobs.append({'name': 'rust-windows', 'status': 'completed', 'conclusion': 'skipped'})
+    assert land.require_full_run('o/r', head, 'batch/test') == []
+    jobs.pop()
     for bad in ('skipped', 'failure', 'cancelled'):
-        jobs[names.index('rust-windows')]['conclusion'] = bad
+        jobs[names.index('rust')]['conclusion'] = bad
         try:
             land.require_full_run('o/r', head, 'batch/test')
             raise AssertionError('accepted ' + bad)
         except land.MergeBatchError as exc:
-            assert 'rust-windows' in str(exc), str(exc)
-    jobs[names.index('rust-windows')]['conclusion'] = 'success'
-    jobs.pop(names.index('rust-windows'))
+            assert 'rust' in str(exc), str(exc)
+    jobs[names.index('rust')]['conclusion'] = 'success'
+    jobs.pop(names.index('rust'))
     try:
         land.require_full_run('o/r', head, 'batch/test')
-        raise AssertionError('accepted missing windows')
+        raise AssertionError('accepted missing Linux Rust job')
     except land.MergeBatchError as exc:
-        assert 'rust-windows' in str(exc)
-    jobs.append({'name': 'rust-windows', 'status': 'completed', 'conclusion': 'success'})
+        assert 'rust' in str(exc)
+    jobs.append({'name': 'rust', 'status': 'completed', 'conclusion': 'success'})
     run['head_sha'] = 'b' * 40
     try:
         land.require_full_run('o/r', head, 'batch/test')
@@ -218,7 +189,7 @@ with patch.object(land, 'gh_json', side_effect=api):
     run['head_sha'] = head
     run['run_attempt'] = 2
     reruns = land.require_full_run('o/r', head, 'batch/test')
-    assert reruns and 'rust-windows' in '\n'.join(reruns)
+    assert reruns and 'rust' in '\n'.join(reruns)
     # A PR run that reused a verified full dispatch skips the heavy suites. The dispatch on the
     # same head holds the full job set, so land accepts it instead of relabelling ci-full forever.
     reused = dict(run, id=9, run_attempt=1)
@@ -241,15 +212,15 @@ with patch.object(land, 'gh_json', side_effect=api):
         assert land.require_full_run('o/r', head, 'batch/test') == []
         # Refuse with the last candidate's problems, not the skipped reuse run's list: the dispatch
         # failure must be the one reported.
-        next(job for job in reused_jobs if job['name'] == 'rust-windows')['conclusion'] = 'failure'
-        next(job for job in dispatch_jobs if job['name'] == 'rust-windows')['conclusion'] = 'skipped'
+        next(job for job in reused_jobs if job['name'] == 'rust')['conclusion'] = 'failure'
+        next(job for job in dispatch_jobs if job['name'] == 'rust')['conclusion'] = 'skipped'
         try:
             land.require_full_run('o/r', head, 'batch/test')
             raise AssertionError('accepted a dispatch without the full job set')
         except land.MergeBatchError as exc:
-            assert 'rust-windows=skipped' in str(exc), str(exc)
+            assert 'rust=skipped' in str(exc), str(exc)
         # An accepted dispatch records its own rerun attempts and the dispatch runs it replaced.
-        next(job for job in dispatch_jobs if job['name'] == 'rust-windows')['conclusion'] = 'success'
+        next(job for job in dispatch_jobs if job['name'] == 'rust')['conclusion'] = 'success'
         dispatch['run_attempt'] = 2
         dispatches.append(dict(dispatch, id=8, run_attempt=1))
         reruns = land.require_full_run('o/r', head, 'batch/test')
@@ -317,10 +288,10 @@ def gh(*args):
     body = pathlib.Path(payload[len('body=@'):]).read_text()
     assert args[:4] == ('api', '--method', 'POST', 'repos/o/r/issues/7/comments')
     assert body.startswith('CI reruns')
-    assert 'rust-windows' in body and 'attempt 2' in body
+    assert 'rust' in body and 'attempt 2' in body
     calls.append(args)
 with patch.object(land, 'gh_json', return_value=[]), patch.object(land, 'gh', side_effect=gh):
-    land.record_reruns('o/r', 7, ['tests run 7 attempt 2: rust-windows'])
+    land.record_reruns('o/r', 7, ['tests run 7 attempt 2: rust'])
 assert len(calls) == 1
 "#,
     );
@@ -367,12 +338,12 @@ def post(*args):
     assert '-F' in args
     payload = args[args.index('-F') + 1]
     body = pathlib.Path(payload[len('body=@'):]).read_text()
-    assert 'run 7 attempt 2' in body and 'rust-windows' in body
+    assert 'run 7 attempt 2' in body and 'rust' in body
     comments.append({'body': body})
     calls.append(args)
 with patch.object(land, 'gh_json', side_effect=read), patch.object(land, 'gh', side_effect=post):
-    land.record_reruns('o/r', 7, ['tests run 7 attempt 2: rust-windows'])
-    land.record_reruns('o/r', 7, ['tests run 7 attempt 2: rust-windows'])
+    land.record_reruns('o/r', 7, ['tests run 7 attempt 2: rust'])
+    land.record_reruns('o/r', 7, ['tests run 7 attempt 2: rust'])
 assert len(calls) == 1, calls
 "#,
     );

@@ -1,0 +1,1 @@
+- Generate the ready-hook fixture with the checkout Rust binary instead of an ambient installed CLI.

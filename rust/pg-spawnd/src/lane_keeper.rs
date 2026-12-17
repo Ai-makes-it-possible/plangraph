@@ -50,8 +50,9 @@ pub fn admit(
         return Ok(false);
     };
     let own = repo.and_then(current_branch);
-    match lanes(&fetch, keys, own.as_deref()) {
-        Err(refusal) if override_reason.is_some_and(|reason| !reason.trim().is_empty()) => {
+    let override_requested = override_reason.is_some_and(|reason| !reason.trim().is_empty());
+    match lanes(&fetch, keys, own.as_deref(), override_requested) {
+        Err(refusal) if override_requested && refusal.code == "lane_collision" => {
             eprintln!("lane guard: overridden {}", refusal.message);
             Ok(true)
         }
@@ -74,7 +75,13 @@ fn current_branch(repo: &Path) -> Option<String> {
 }
 
 /// Refuse a remotely held key or an unknown Keeper answer before admitting the request.
-fn lanes(fetch: &Fetch, keys: &[String], own: Option<&str>) -> Result<(), Refusal> {
+fn lanes(
+    fetch: &Fetch,
+    keys: &[String],
+    own: Option<&str>,
+    verify_all: bool,
+) -> Result<(), Refusal> {
+    let mut collision = None;
     for key in keys {
         let remote = fetch(key)
             .and_then(|response| lanes_of(key, &response))
@@ -89,9 +96,14 @@ fn lanes(fetch: &Fetch, keys: &[String], own: Option<&str>) -> Result<(), Refusa
                 own != Some(name)
             })
             .collect();
-        refuse_held(std::slice::from_ref(key), &other)?;
+        if let Err(refusal) = refuse_held(std::slice::from_ref(key), &other) {
+            if !verify_all || refusal.code != "lane_collision" {
+                return Err(refusal);
+            }
+            collision.get_or_insert(refusal);
+        }
     }
-    Ok(())
+    collision.map_or(Ok(()), Err)
 }
 
 /// An unset PG_URL selects local-only admission. Incomplete configuration is an unknown answer.
@@ -167,4 +179,25 @@ fn show(
         return Err(format!("keeper unreachable for {key}"));
     }
     serde_json::from_slice(&out.stdout).map_err(|_| "keeper returned invalid JSON".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn keeper_override_checks_the_keys_after_a_known_collision() {
+        let fetch: Fetch = Box::new(|key| {
+            if key == "fixture:FIRST" {
+                Ok(json!({"work_exists":{"lanes":["lane/first"]}}))
+            } else {
+                Err("unavailable".into())
+            }
+        });
+        let keys = ["fixture:FIRST".into(), "fixture:SECOND".into()];
+        let error = lanes(&fetch, &keys, None, true).unwrap_err();
+        assert_eq!(error.code, "keeper_lanes_unknown");
+        assert!(error.message.contains("fixture:SECOND"));
+    }
 }

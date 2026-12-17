@@ -382,7 +382,7 @@ fn large_integration_plan_covers_each_changed_contract() {
     let mut plan = plan(&files, Value::Null);
     let changed_parts = plan.manifest.parts.len();
     let repo = tempfile::tempdir().unwrap();
-    add_integration_parts(&mut plan, repo.path(), &files, "Check readers");
+    add_integration_parts(&mut plan, repo.path(), &files, "Check readers", None);
     let integration = &plan.manifest.parts[changed_parts..];
     assert_eq!(integration.len(), 2);
     assert!(integration.iter().all(|part| part.paths.len() <= 12));

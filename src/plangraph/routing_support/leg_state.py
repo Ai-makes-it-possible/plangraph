@@ -738,8 +738,7 @@ class LegAdapter:
         stored = self.store.leg_status(leg, **kwargs) if self.store is not None else None
         if stored and stored.get('reason') == 'auth_required':
             return stored
-        if (not self.enabled or kwargs.get('harness') == 'codex' or leg.startswith((
-                "agy:", "agy/", "gemini-4-hydrogen-", "gemini-4-argon-", "gemini-4-neon-", "claude-sonnet-5-5"))):
+        if not self.enabled or kwargs.get('harness') == 'codex' or leg.startswith(('agy:', 'agy/')) or '/' not in leg and __import__('json').loads(__import__('subprocess').run([os.environ.get('PLANGRAPH_BIN') or 'plangraph', 'routing-policy', 'agy-quota-leg'], input=__import__('json').dumps(dict(leg=leg, models=_AGY_QUOTA_MODELS)), encoding='utf-8', capture_output=True, check=True, timeout=5).stdout):
             return stored
         from .resolver import OPERATOR_REMOVED_MODELS
         if leg in OPERATOR_REMOVED_MODELS:

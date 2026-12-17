@@ -518,10 +518,10 @@ pub(crate) const RESUME_REOPEN_FIELDS: &[&str] = &[
     "pushed",
     "ledger_error",
 ];
-/// Reopen an ended run: drop `fields` and the stop fields of a quota stop, so a resumed run
-/// reports its own outcome, never the stop it resumed from.
+/// Reopen an ended run by clearing the previous outcome, including any supervisor error.
 pub(crate) fn clear_ended(record: &mut Value, fields: &[&str]) {
     if let Some(map) = record.as_object_mut() {
+        map.remove("error");
         for key in fields {
             map.remove(*key);
         }

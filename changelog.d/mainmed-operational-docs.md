@@ -1,0 +1,1 @@
+- Refresh the keeper quickstart readiness marker, document ready-queue reconciliation fields, and clarify the CI and spawner admission and watchdog rules.

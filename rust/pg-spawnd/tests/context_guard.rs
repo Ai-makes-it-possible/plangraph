@@ -4,11 +4,19 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[path = "common/spawnd_env.rs"]
+mod spawnd_env;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+use spawnd_env::spawnd_binary as context_spawnd;
+
 /// Run the guard with the test-built transcript reader and an isolated search path.
 fn post_tool_hook(state: &Path, rows: &str) -> String {
+    post_tool_hook_using(state, rows, &context_spawnd(), false)
+}
+
+fn post_tool_hook_using(state: &Path, rows: &str, reader: &Path, strict: bool) -> String {
     let transcript = state.join("transcript.jsonl");
     let hook = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/hooks/context_guard.py");
     std::fs::write(&transcript, rows).unwrap();
@@ -23,9 +31,10 @@ fn post_tool_hook(state: &Path, rows: &str) -> String {
         .env("AUTOOS_CTX_HARD", "300000")
         .env_remove("AUTOOS_CTX_HANDOFF_PATH")
         .env("AUTOOS_HANDOFF_CHECK", state.join("missing-checker"))
+        .env("PLANGRAPH_TEST_FLEET_SPAWND", reader)
         .env(
-            "PLANGRAPH_TEST_FLEET_SPAWND",
-            env!("CARGO_BIN_EXE_pg-spawnd"),
+            "PLANGRAPH_GUARD_FAIL_CLOSED",
+            if strict { "1" } else { "0" },
         )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -48,6 +57,28 @@ fn post_tool_hook(state: &Path, rows: &str) -> String {
     assert!(output.status.success(), "{output:?}");
     assert!(output.stderr.is_empty(), "{output:?}");
     String::from_utf8(output.stdout).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn fixround_unavailable_context_reader_stays_optional_in_strict_hook_mode() {
+    let state = tempfile::tempdir().unwrap();
+    for (name, contents) in [
+        ("missing", None),
+        ("failed", Some("#!/bin/sh\nexit 1\n")),
+        ("empty", Some("#!/bin/sh\nexit 0\n")),
+        ("malformed", Some("#!/bin/sh\nprintf invalid\n")),
+        ("timeout", Some("#!/bin/sh\nexec /bin/sleep 10\n")),
+    ] {
+        let reader = state.path().join(name);
+        if let Some(contents) = contents {
+            pg_worker_core::executable_test_support::write_private_executable(&reader, contents);
+        }
+        assert!(
+            post_tool_hook_using(state.path(), "", &reader, true).is_empty(),
+            "{name}"
+        );
+    }
 }
 
 /// Exercise the guard entry point without agent metadata in the hook payload.
@@ -90,7 +121,7 @@ fn context_usage_only_reads_the_bounded_tail() {
     let invalid = r#"{"type":"assistant","message":{"usage":{"input_tokens":true}}}"#;
     let read = |rows: &str| {
         std::fs::write(&transcript, rows).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        let output = Command::new(context_spawnd())
             .arg("context-usage")
             .arg(&transcript)
             .output()
@@ -101,4 +132,44 @@ fn context_usage_only_reads_the_bounded_tail() {
     assert_eq!(read(&format!("{main}\n{invalid}")), Some(310000));
     let padding = " ".repeat(256 * 1024);
     assert_eq!(read(&format!("{main}\n{padding}\n{invalid}")), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn context_usage_returns_null_promptly_for_a_fifo() {
+    use std::{ffi::CString, time::Duration};
+
+    let state = tempfile::tempdir().unwrap();
+    let fifo = state.path().join("transcript");
+    let path = CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: the path is NUL-terminated and lives through this call.
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+
+    let mut command = Command::new(context_spawnd());
+    command.arg("context-usage").arg(&fifo);
+    let output = pg_worker_core::host_command::output(&mut command, Duration::from_secs(2))
+        .expect("context usage should return before the FIFO has a writer");
+    assert_eq!(output, b"null");
+}
+
+#[test]
+fn fix_bhxe_context_guard_prefers_the_archived_daemon() {
+    const FIXTURE: &str = "PG_CONTEXT_ARCHIVE_DAEMON_FIXTURE";
+    if let Some(expected) = std::env::var_os(FIXTURE) {
+        assert_eq!(context_spawnd(), std::path::PathBuf::from(expected));
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let archived = temp.path().join("pg-spawnd");
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "fix_bhxe_context_guard_prefers_the_archived_daemon",
+        ])
+        .env(FIXTURE, &archived)
+        .env("NEXTEST_BIN_EXE_pg-spawnd", &archived)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }

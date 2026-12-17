@@ -288,15 +288,15 @@ systemd user scope. Use `affected` or `full` to measure each separately.
 Rust review record assertions run on every platform; keeper-backed assertions run only on Unix because the keeper imports POSIX `fcntl`.
 Rust review tests also execute keeper evidence and planner routing code; changes to `src/plangraph/keeper/errors.py`, `src/plangraph/planner/routing.py`, `src/plangraph/planner/measured_down.py`, `src/plangraph/planner/provider_stop.py` and `src/plangraph/routing_support/liveness.py` select Rust CI through `RUST_INPUTS`. `rust/pg-spawnd/tests/witness_job_identity.rs` reads `src/plangraph/config/prompt_transport_v1.json`, so that contract file is a `RUST_INPUTS` entry as well. `rust/plangraph-cli/src/runner/config.rs` tests parse `docs/operations/ci-runners.example.toml`, which is a `RUST_INPUTS` entry too. `rust/plangraph-cli/tests/site_config.rs` parses the example in `docs/site-config.md`, so that page is a `RUST_INPUTS` entry as well. `rust/pg-spawnd/tests/ci_step_timeout.rs` reads `.github/actions/bounded-step/action.yml`, so that action file is a `RUST_INPUTS` entry as well. `rust/pg-spawnd/src/role_header.rs` embeds `src/plangraph/config/role_headers.json`, so that header table is a `RUST_INPUTS` entry too. `rust/pg-spawnd/src/round_progress_tests.rs` reads the round setting in `src/plangraph/settings.py`, so that file is a `RUST_INPUTS` entry as well.
 
-`tools/ci_select.py` selects `rust` and `rust-windows` through the shared `rust`
+`plangraph ci select` selects `rust` and `rust-windows` through the shared `rust`
 output for paths in `RUST_INPUTS`, including documentation under `docs/schemas/`.
 The Claude writer launcher embeds `skills/batch-writer/SKILL.md`, so edits to that
-skill also select Rust CI; og-memory pins `skills/structured-memory/SKILL.md` the same way. `src/plangraph/config/secret_paths.json` is a `RUST_WORKER_INPUTS` entry, so a change to it alone selects `rust` and `rust-worker`. `tests/test_ci_select_rust_inputs.py` scans `rust/` for include
-literals, manifest-relative reads and paths leaving `rust/`; new repository inputs belong in `RUST_INPUTS`. For deployment tests, register each systemd unit
+skill also select Rust CI. og-memory pins `skills/structured-memory/SKILL.md` the same way. `src/plangraph/config/secret_paths.json` is a `WORKER_INPUTS` entry, so a change to it alone selects `rust` and `rust-worker`. `rust/plangraph-cli/src/ci_select/input_tests.rs` scans `rust/` for include
+literals, manifest-relative reads and checkout-relative inputs. Register new inputs in `rust/plangraph-cli/src/ci_select/inputs.rs`. For deployment tests, register each systemd unit
 and environment template they read. The merge-close tests read the
 `pg-reconcile-merged` and `pg-merge-close` (with `-continue`) service and timer units.
 `deploy/manifest.toml` and every unit suffix of `DEPLOY_UNIT_SUFFIXES` (also as `.in` templates) are `RUST_INPUTS` entries: the `deploy_manifest` tests read them.
-Add an explicit test case in `tests/test_ci_select_rust_inputs.py` for inputs the scan misses, such as unit
+Add an explicit selection case in `rust/plangraph-cli/src/ci_select/input_tests.rs` for inputs the scan misses, such as unit
 filenames joined to a deployment directory by a helper. `rust/pg-spawnd/` and
 `rust/Cargo.*` also select `rust-worker`; its helper and tests share the cached target.
 Files read or executed by Rust tests (for example `src/plangraph/catalog_data.py` and `src/plangraph/routing_errors.py` run by `rust/pg-spawnd/tests/mimo_output_cap.rs`, and `.claude/settings.json`, whose SendMessage hook entry `rust/pg-hook/tests/settings_registration.rs` runs) are listed in `ci_select.RUST_INPUTS` so changes to them select the Rust suite.
@@ -434,6 +434,8 @@ Only `--tool-mode tools` advertises follow-up reads; `inline-only` reads the
 spawner-inlined diff without tools, and `prompt-only` uses supplied evidence.
 Gateway prompt-only config is file-backed via a portable launcher, never argv.
 New Python files require a reasoned rule 9.14 entry in `tools/new_code_allowlist.txt`.
+Remove a script's entry when a Rust port deletes the script. The OmniRoute GO
+verification exception retired with `plangraph omniroute-go verify-ref`.
 
 ## File size
 
@@ -766,6 +768,7 @@ configuration is supplied; explicit jail settings are preserved and other check 
 Rust test builds, including nested admission checks and Python placement fixtures, inherit `CARGO_TARGET_DIR`; keep the host shared target when it is configured.
 
 Local worker preflight runs library and binary unit tests offline. CI runs the full worker suite, including Temporal-dependent integrations, through `ci-temporal`.
+Affected tests for worker packages also use `ci-temporal` when Cargo addresses the package through the root workspace.
 
 Install Git message validation with `tools/hooks/install_hooks.sh --git`
 (using the shared host `CARGO_TARGET_DIR` and [compiler cache](docs/host-tools.md)). Non-merge commits require a strict
@@ -827,6 +830,10 @@ Run it alone with `cargo run --manifest-path rust/Cargo.toml -p pg-policy --
 --test-sources .`; `python3 tools/check_new_code_lang.py` runs it in fast checks
 and CI. No allowlist is provided.
 
+The native writer supplies a pinned base for the language and Class-Search
+checks. When it has no prebuilt `PG_POLICY_BIN`, the gate builds `pg-policy`
+from the checkout and runs those checks with that base.
+
 The fleet Stop hook reads the commit SHA from plan-order's `DONE JOB-fix SHA`
 report and verifies it against the checkout HEAD before calling the prebuilt
 `pg-policy` from `PG_POLICY_BIN` or PATH. Launchers can also select a fix by
@@ -834,6 +841,10 @@ setting `PG_LESSON_FIX_COMMIT`. A missing or unverified Class-Search record
 is filed as a LESSON-TO-GATE failure.
 
 ## Fast local CI (D-6054)
+
+Push preflight reports the revision used for its credential scrub and includes
+the command and exception detail when a check family fails to start or prepare.
+The [CI gate guide](docs/ci-gate.md) describes which upstream revision a main refresh uses.
 
 Run `cargo run --manifest-path rust/Cargo.toml -p plangraph-cli -- fast-checks`
 from a checkout. Use `--base <revision>` to override `origin/main`, or
@@ -853,6 +864,11 @@ Use a warm `CARGO_TARGET_DIR`; the profile does not install dependencies.
 The fleet snapshot selection builds `pg-spawnd` from the checkout under the
 Cargo pool lease before pytest. Fast checks and the native writer gate validate
 Class-Search body lines in the commit range using `pg-policy`.
+The affected and CI PostgreSQL test lists share the `pg-spawnd` backend check.
+Contract tests and designated Keeper tests retain their declared scope.
+The import-based fallback excludes SQLite-only fixtures.
+OpenHands profile sync uses the matching `pg-spawnd` build for private writes.
+The batch and context hooks use `pg-spawnd` for their optional native inputs.
 A non-Rust lane push can reuse a current cached policy executable even when
 the shared target is at the build cap.
 Each step and the total report wall seconds; exceeding 300 seconds emits a
@@ -870,6 +886,8 @@ required before claiming that host's five-minute done criterion.
 D-6054: OpenCode catalog integration tests use the shipped provider configuration
 and existing Python rendering helpers. Their inputs are listed in `RUST_INPUTS`
 so changes to catalog identities or rendering select the Rust CI suite.
+Run `plangraph probe-ledger` from the checkout to read or update measured routing
+availability. An unreadable or corrupt ledger refuses the command.
 
 Notification smoke: `tools/smoke-run-exit-notify.sh` targets
 `omniroute/cx-gpt-6.2-sol-medium` (D-6310).
@@ -921,3 +939,6 @@ against Keeper history before retrying. [Batch reference](docs/BATCH.md)
 
 The Bash and context guards have a fail-closed fleet registration and an
 isolated missing-file, crash, and timeout fixture. [Guard hooks](docs/guard-hooks.md)
+
+The SQLite brief-stats script was retired with the PostgreSQL test port.
+Use the Keeper's authenticated `plangraph keeper brief-stats` read command.

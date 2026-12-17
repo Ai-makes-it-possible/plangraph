@@ -28,7 +28,7 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell stu
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     monkeypatch.setenv("PLANGRAPH_LANDING_DB", str(tmp_path / "landing.sqlite3"))
-    for built in env_fixture(tmp_path):
+    for built in env_fixture(tmp_path, __import__("subprocess").check_output([os.path.abspath(os.getenv("PLANGRAPH_TEST_CLI") or sys.modules["_split_ci_environment"].timeout_extended(660)(sys.modules["merge_batch_env"].build_train_cli)(tmp_path.parents[int("PYTEST_XDIST_WORKER" in os.environ)])), "ci", "executable"], text=True, timeout=15).strip()):
         built.env["PLANGRAPH_LANDING_DB"] = str(tmp_path / "landing.sqlite3")
         built.env["PLANGRAPH_SETTINGS"] = "plangraph.json"
         built.env["PG_MERGE_CLOSE_REQUIRE_SEATS"] = "off"  # tested-ff needs the explicit acknowledgement
@@ -55,6 +55,7 @@ def rows(env):
 
 @pytest.fixture
 def journal(env):
+    if __import__('subprocess').run([env.env['PLANGRAPH_CI_BIN'], 'ci', 'check-pg-fixture'], timeout=15).returncode == 77: pytest.skip('landing journal requires PG_DSN')
     path = env.tmp / "keeper.db"
     db = open_db(path, create=True)
     add_principal(db, "lander", "router", [])

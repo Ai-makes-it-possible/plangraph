@@ -15,9 +15,14 @@ const WORKFLOW: &str = "actions/workflows/tests.yml/runs";
 
 /// The matrix file `deploy/ci-watch/matrix.toml`: tier name -> job display name -> suite.
 pub fn matrix_from_toml(text: &str) -> Result<Matrix, String> {
-    let tiers: BTreeMap<String, BTreeMap<String, String>> =
+    let mut tiers: BTreeMap<String, BTreeMap<String, String>> =
         toml::from_str(text).map_err(|e| format!("invalid job matrix: {e}"))?;
-    Ok(Matrix { tiers })
+    let optional = tiers
+        .remove("optional")
+        .into_iter()
+        .flat_map(BTreeMap::into_keys)
+        .collect();
+    Ok(Matrix { tiers, optional })
 }
 
 fn epoch(value: &Value, field: &str) -> i64 {

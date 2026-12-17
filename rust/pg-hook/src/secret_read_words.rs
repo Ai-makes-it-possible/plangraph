@@ -2,6 +2,11 @@
 
 use std::collections::VecDeque;
 
+#[path = "secret_read_ansi_quote.rs"]
+mod ansi_quote;
+#[path = "secret_read_case.rs"]
+mod case;
+
 struct Heredoc {
     end: String,
     strip_tabs: bool,
@@ -127,18 +132,28 @@ fn skip_heredocs(
 /// Split a command into simple commands of words. Operators and substitutions start a new
 /// command; a bare `<` is kept as its own word so the redirect target can be checked.
 pub(super) fn simple_commands(text: &str) -> Vec<Vec<String>> {
+    struct Substitution {
+        end: char,
+        outer_double: bool,
+        expanded_word: bool,
+    }
     let mut commands: Vec<Vec<String>> = vec![Vec::new()];
     let (mut word, mut in_word) = (String::new(), false);
     let (mut single, mut double, mut escaped) = (false, false, false);
     let chars: Vec<char> = text.chars().collect();
     let mut index = 0;
     let mut pending = VecDeque::new();
+    let mut substitutions: Vec<Substitution> = Vec::new();
+    let mut cases = case::Cases::default();
+    let mut plain_word = true;
     macro_rules! flush {
         () => {
             if in_word {
+                cases.word(substitutions.len(), &word, plain_word);
                 commands.last_mut().unwrap().push(std::mem::take(&mut word));
             }
             in_word = false;
+            plain_word = true;
         };
     }
     macro_rules! boundary {
@@ -147,16 +162,22 @@ pub(super) fn simple_commands(text: &str) -> Vec<Vec<String>> {
             if !commands.last().unwrap().is_empty() {
                 commands.push(Vec::new());
             }
+            cases.boundary();
         }};
     }
     while index < chars.len() {
         let c = chars[index];
         let next = chars.get(index + 1).copied();
         index += 1;
+        // A final "esac)" can close the case before the substitution delimiter.
+        if c == ')' && !escaped && !single && !double && cases.in_pattern(substitutions.len()) {
+            flush!();
+        }
         if escaped {
             if c != '\n' {
                 word.push(c);
                 in_word = true;
+                plain_word = false;
             }
             escaped = false;
         } else if single {
@@ -167,37 +188,88 @@ pub(super) fn simple_commands(text: &str) -> Vec<Vec<String>> {
             }
         } else if c == '\\' {
             escaped = true;
-        } else if c == '`' || (c == '$' && next == Some('(')) {
+        } else if matches!(c, '(' | ')') && !double && cases.in_pattern(substitutions.len()) {
             boundary!();
-            if c == '$' {
-                index += 1;
-                commands.last_mut().unwrap().push("(".into());
-                boundary!();
+            cases.paren(substitutions.len(), c == '(');
+        } else if substitutions.last().is_some_and(|frame| frame.end == c) && (c == '`' || !double)
+        {
+            boundary!();
+            commands.last_mut().unwrap().push(")".into());
+            commands.push(Vec::new());
+            let frame = substitutions.pop().unwrap();
+            double = frame.outer_double;
+            cases.leave(substitutions.len());
+            in_word |= double;
+            if frame.expanded_word {
+                cases.expanded_word();
+                plain_word = false;
             }
+        } else if c == '`' || (next == Some('(') && (c == '$' || !double && matches!(c, '<' | '>')))
+        {
+            boundary!();
+            cases.substitution(substitutions.len());
+            index += usize::from(c != '`');
+            let end = if c == '`' { '`' } else { ')' };
+            substitutions.push(Substitution {
+                end,
+                outer_double: std::mem::take(&mut double),
+                expanded_word: true,
+            });
+            commands.last_mut().unwrap().push("(".into());
+            commands.push(Vec::new());
         } else if double {
             if c == '"' {
                 double = false;
             } else {
                 word.push(c);
             }
+        } else if c == '$' && next == Some('\'') {
+            index += 1;
+            word.push_str(&ansi_quote::consume(&chars, &mut index));
+            in_word = true;
+            plain_word = false;
+        } else if c == '$' && next == Some('"') {
+            index += 1;
+            double = true;
+            in_word = true;
+            plain_word = false;
         } else if c == '\'' {
             single = true;
             in_word = true;
+            plain_word = false;
         } else if c == '"' {
             double = true;
             in_word = true;
+            plain_word = false;
         } else if c == '#' && !in_word {
             while index < chars.len() && chars[index] != '\n' {
                 index += 1;
             }
-        } else if matches!(c, ';' | '&' | '|' | '\n' | '(' | ')' | '{' | '}')
-            && (c != '{' && c != '}' || !in_word)
+        } else if matches!(c, ';' | '&' | '|' | '\n' | '(' | ')')
+            || (matches!(c, '{' | '}')
+                && !in_word
+                && next.is_none_or(|ch| {
+                    ch.is_whitespace() || matches!(ch, ';' | '&' | '|' | '(' | ')' | '<' | '>')
+                }))
         {
             if c == '&' && next == Some('>') {
                 continue;
             }
             boundary!();
+            if c == ';' && matches!(next, Some(';' | '&')) && cases.next_arm(substitutions.len()) {
+                index += 1;
+                if next == Some(';') && chars.get(index) == Some(&'&') {
+                    index += 1;
+                }
+            }
             if matches!(c, '(' | ')') {
+                if c == '(' && !substitutions.is_empty() {
+                    substitutions.push(Substitution {
+                        end: ')',
+                        outer_double: false,
+                        expanded_word: false,
+                    });
+                }
                 commands.last_mut().unwrap().push(c.to_string());
                 boundary!();
             }
@@ -274,4 +346,67 @@ pub(super) fn is_assignment(word: &str) -> bool {
 
 pub(super) fn base(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Substitutions parse their own words inside an outer double-quoted string.
+    #[test]
+    fn quoted_substitutions_keep_independent_command_words() {
+        for script in [
+            r#"echo "$(printf '%s' 'two words') suffix"; printf done"#,
+            r#"echo "`printf '%s' 'two words'` suffix"; printf done"#,
+            r#"echo "$(echo "$(printf '%s' 'two words')") suffix"; printf done"#,
+        ] {
+            let commands = simple_commands(script);
+            assert!(
+                commands
+                    .iter()
+                    .any(|words| words == &["printf", "%s", "two words"]),
+                "{commands:?}"
+            );
+            assert_eq!(commands.last().unwrap(), &["printf", "done"], "{script}");
+        }
+    }
+
+    /// A case pattern closes its arm header while the substitution stays open.
+    #[test]
+    fn case_patterns_keep_quoted_substitutions_open() {
+        for script in [
+            r#"echo "$(case x in x) : ;; esac; printf '%s' fixture)"; printf done"#,
+            r#"echo "$(case x in (x|y) : ;& z) printf '%s' fixture ;; esac)"; printf done"#,
+            r#"echo "$(case x in x) case y in y) : ;; esac ;; esac; printf '%s' fixture)"; printf done"#,
+            r#"echo "$(if :; then case x in x) : ;; esac; fi; printf '%s' fixture)"; printf done"#,
+        ] {
+            let commands = simple_commands(script);
+            assert!(
+                commands
+                    .iter()
+                    .any(|words| words == &["printf", "%s", "fixture"]),
+                "{commands:?}"
+            );
+            assert_eq!(commands.last().unwrap(), &["printf", "done"]);
+        }
+    }
+
+    /// Timed case headers and expanded words preserve subsequent arm boundaries.
+    #[test]
+    fn timed_and_expanded_case_arm_words() {
+        for script in [
+            r#"echo "$(time -p case x in x) printf '%s' fixture ;; esac)"; printf done"#,
+            r#"echo "$(case z in x) $(printf '')esac ;; z) printf '%s' fixture ;; esac)"; printf done"#,
+            r#"echo "$(case z in x) $(printf '') esac ;; z) printf '%s' fixture ;; esac)"; printf done"#,
+        ] {
+            let commands = simple_commands(script);
+            assert!(
+                commands
+                    .iter()
+                    .any(|words| words == &["printf", "%s", "fixture"]),
+                "{script}: {commands:?}"
+            );
+            assert_eq!(commands.last().unwrap(), &["printf", "done"]);
+        }
+    }
 }

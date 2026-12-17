@@ -35,10 +35,13 @@ from before the audience migration lack recipient membership.
 ### `GET /v1/ready`
 Any role. Query: `n` (default 10), `all` (any value: no limit), `project`,
 `owner`, `mine` (`1`/`true`: items whose `owner` is the caller), `agent`
-(`1`/`true`: drop operator items). Default text; `fmt=json` gives
-`{items: [Item], unblocks: {key: count}}` [Ready]. Items are `open` with every
-dependency `done`, ordered by priority desc, `unblocks` desc, `estimate_h`,
-key. Errors: `400` for a non-integer `n`.
+(`1`/`true`: drop operator items). Default text. `fmt=json` gives
+`{items: [Item], needs_reconcile: [Item], merged_count: count, unblocks: {key: count}}`
+[Ready]. `items` contains claimable work, ordered by priority desc, `unblocks`
+desc, `estimate_h`, and key. For JSON, `include_merged=1` includes work already
+merged on the default branch in `needs_reconcile`. Merged work stays out of
+`items`. `merged_count` counts merged rows among the selected candidates before applying `n`
+and is independent of `include_merged`. A non-integer `n` returns `400`.
 
 ### `GET /v1/close_pending`
 Any role. Optional `project` filter. Returns JSON

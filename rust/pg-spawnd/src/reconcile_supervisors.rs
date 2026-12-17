@@ -11,6 +11,14 @@ pub(super) fn gone(record: &Value) -> Option<u32> {
     if record["overflow_remote"] == true || record["origin_receipt"] == true {
         return None;
     }
+    // Earlier native resumes updated this pair before publishing `running`, while the
+    // supervisor fields could still describe their original launcher.
+    if record["run_kind"] == "native-codex" {
+        let native_pid = record["pid"].as_u64().and_then(valid_pid);
+        if let Some((pid, start)) = native_pid.zip(record["pid_start"].as_u64()) {
+            return process_gone(pid, Some(start)).then_some(pid);
+        }
+    }
     let pid = if record["supervisor_pid"].is_null() {
         // Older supervisors wrote the PID beside their stderr log.
         let log = record["supervisor_stderr_path"].as_str()?;
@@ -20,14 +28,18 @@ pub(super) fn gone(record: &Value) -> Option<u32> {
             .take(32)
             .read_to_string(&mut text)
             .ok()?;
-        text.trim().parse().ok()?
+        text.trim().parse().ok().and_then(valid_pid)?
     } else {
-        u32::try_from(record["supervisor_pid"].as_u64()?).ok()?
+        valid_pid(record["supervisor_pid"].as_u64()?)?
     };
-    if pid == 0 || pid > i32::MAX as u32 {
-        return None;
-    }
     process_gone(pid, record["supervisor_pid_start"].as_u64()).then_some(pid)
+}
+
+/// Accept only positive PIDs representable by the platform's process probe.
+#[cfg(unix)]
+fn valid_pid(pid: u64) -> Option<u32> {
+    let pid = i32::try_from(pid).ok()?;
+    (pid > 0).then_some(pid as u32)
 }
 
 /// Process identity comes from procfs, including the original start tick when recorded.
@@ -237,6 +249,12 @@ mod tests {
         record["supervisor_pid"] = json!(0);
         assert_eq!(gone(&record), None);
         record["supervisor_pid"] = Value::Null;
+        assert_eq!(gone(&record), Some(expired_pid));
+
+        // A detached harness's supervisor owns the run even while its child is alive.
+        record["pid"] = json!(pid);
+        record["pid_start"] = json!(start);
+        record["supervisor_pid"] = json!(expired_pid);
         assert_eq!(gone(&record), Some(expired_pid));
     }
 

@@ -60,7 +60,7 @@ gate after touching them.
   `combos.json` instead, including `retired`/`omitted`.
 - `deploy/omniroute/probes/` — recorded probe output (the `probe-d657-*`
   TSVs and leg files): what was measured, when, and what answered.
-- **Availability ledger**: `python tools/probe-ledger.py` (`record`, `check`,
+- **Availability ledger**: `plangraph probe-ledger` (`record`, `check`,
   `credit`, `dump`). State lives in `logs/routing/availability.json` —
   git-ignored runtime state, never committed; recording a leg is a live-host
   step.

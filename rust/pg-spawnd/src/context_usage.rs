@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 use std::{
-    fs::File,
+    fs::OpenOptions,
     io::{Read, Seek, SeekFrom, Write},
     path::Path,
 };
@@ -16,8 +16,19 @@ const FIELDS: [&str; 3] = [
 
 /// Return the newest usable main-transcript fill from the bounded tail.
 fn transcript_fill(path: &Path) -> Option<i128> {
-    let mut file = File::open(path).ok()?;
-    let size = file.metadata().ok()?.len();
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let mut file = options.open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    let size = metadata.len();
     let tail_len = size.min(TAIL_BYTES);
     let offset = size - tail_len;
     file.seek(SeekFrom::Start(offset)).ok()?;

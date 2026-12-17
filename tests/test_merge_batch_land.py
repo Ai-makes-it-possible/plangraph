@@ -19,14 +19,14 @@ from pathlib import Path
 
 import pytest
 
-from merge_batch_env import ROLLUP, env_fixture, head_of, land, pushed
+from merge_batch_env import ROLLUP, env_fixture, head_of, land, pushed, train_cli
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell stubs")
 
 
 @pytest.fixture
-def env(tmp_path):
-    yield from env_fixture(tmp_path)
+def env(tmp_path, train_cli):
+    yield from env_fixture(tmp_path, train_cli)
 
 
 #: approval texts (``{h}`` = the batch head) that land must refuse, with the message it gives.

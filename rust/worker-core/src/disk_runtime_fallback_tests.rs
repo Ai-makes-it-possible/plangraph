@@ -260,6 +260,27 @@ fn reader_that_rejects_the_hygiene_flag_is_named_incompatible() {
     );
 }
 
+/// Privileged processes with a matching UID can still reach every cleanup candidate.
+#[test]
+fn batch_fix_denied_mixed_uid_and_capable_processes_invalidate_inventory() {
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    if uid == 0 {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let proc = temp.path().join("proc");
+    process(&proc, 100, uid, "fixture-process", temp.path(), true);
+    for status in [
+        format!("Uid:\t{uid}\t0\t0\t0\nCapPrm:\t0000000000000000\n"),
+        format!("Uid:\t{uid}\t{uid}\t{uid}\t{uid}\nCapPrm:\t0000000000000080\n"),
+    ] {
+        fs::write(proc.join("100/status"), status).unwrap();
+        let result = scan_degraded_processes(&proc, Instant::now() + Duration::from_secs(10), uid);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    }
+}
+
 /// A denied process owned by the hygiene user leaves readable evidence in the fallback.
 #[test]
 fn degraded_scan_skips_and_counts_denied_own_process() {

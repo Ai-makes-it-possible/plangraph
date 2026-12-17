@@ -1,0 +1,1 @@
+- Restore CI regression checks for the push, merge-queue and manual triggers and the event value passed to suite selection.

@@ -15,6 +15,25 @@ struct CheckCall {
     log_body: String,
 }
 
+/// The source is a single branch ref and cannot name a fetch destination.
+#[test]
+fn review_regression_joined_tree_rejects_a_refspec() {
+    let head = "a".repeat(40);
+    let dir = tempfile::tempdir().unwrap();
+    let flags = [
+        ("repo", dir.path().to_str().unwrap()),
+        ("source", "refs/heads/land/train-fixture:refs/heads/main"),
+        ("base", &head),
+        ("head", &head),
+        ("tests", "5b5d"),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_owned(), value.to_owned()))
+    .collect();
+    let error = super::join_check::tree_cli(&flags, &|| panic!("invalid source")).unwrap_err();
+    assert!(error.contains("an alpha or train source"), "{error}");
+}
+
 struct FakeChecks {
     result: Result<(), String>,
     calls: RefCell<Vec<CheckCall>>,

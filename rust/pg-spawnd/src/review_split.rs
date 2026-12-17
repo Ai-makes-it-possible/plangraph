@@ -19,34 +19,29 @@ pub(crate) fn plan_groups_from_measured(
         .map_err(InlineDiffError::Oversized)
 }
 
-pub(crate) fn seat_verdict(state: &Path, record: &Value) -> SeatVerdict {
+/// Only an answer from this run can establish its verdict.
+pub(crate) fn seat_verdict(state: &Path, record: &Value) -> Option<SeatVerdict> {
     let status = record["status"].as_str().unwrap_or("");
     if matches!(status, "running" | "queued" | "dry_run") {
-        return SeatVerdict::Pending;
+        return Some(SeatVerdict::Pending);
     }
     if status != "completed" || record["exit_code"].as_i64() != Some(0) {
-        return SeatVerdict::Fail;
+        return None;
     }
-    if let Some(v) = record["verdict"].as_str() {
-        match v.to_ascii_uppercase().as_str() {
-            "PASS" | "ACCEPT" => return SeatVerdict::Pass,
-            "REQUEST_CHANGES" => return SeatVerdict::RequestChanges,
-            "FAIL" | "HALT" | "NO_VERDICT" => return SeatVerdict::Fail,
-            _ => {}
-        }
+    let recorded = record["verdict"]
+        .as_str()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if recorded == "no_verdict" {
+        return None;
     }
-    if let Ok(text) = crate::review_artifacts::review_text(state, record) {
-        if text == crate::review_artifacts::DIAGNOSTIC_REVIEW_TEXT {
-            if let Some(tail) = record["stdout_tail"].as_str() {
-                if matches!(parse_verdict_text(tail), Some(SeatVerdict::RequestChanges)) {
-                    return SeatVerdict::RequestChanges;
-                }
-            }
-            return SeatVerdict::Fail;
-        }
-        return parse_verdict_text(&text).unwrap_or(SeatVerdict::Fail);
-    }
-    SeatVerdict::Fail
+    let answer = parse_verdict_text(&crate::review_health::answer(state, record))?;
+    // A parser or checkout guard may have rejected an apparent approval.
+    Some(match (answer, recorded.as_str()) {
+        (SeatVerdict::Pass, "fail" | "halt") => SeatVerdict::Fail,
+        (SeatVerdict::Pass, "request_changes") => SeatVerdict::RequestChanges,
+        _ => answer,
+    })
 }
 
 pub(crate) fn aggregate_group_seats(
@@ -55,10 +50,13 @@ pub(crate) fn aggregate_group_seats(
     records: &[Value],
     dry: bool,
 ) -> Value {
-    let verdicts: Vec<SeatVerdict> = records.iter().map(|r| seat_verdict(state, r)).collect();
-    let any_pending = !dry && verdicts.contains(&SeatVerdict::Pending);
-    let any_request_changes = verdicts.contains(&SeatVerdict::RequestChanges);
-    let all_pass = !records.is_empty() && verdicts.iter().all(|v| *v == SeatVerdict::Pass);
+    let verdicts: Vec<_> = records
+        .iter()
+        .map(|record| seat_verdict(state, record))
+        .collect();
+    let any_pending = !dry && verdicts.contains(&Some(SeatVerdict::Pending));
+    let any_request_changes = verdicts.contains(&Some(SeatVerdict::RequestChanges));
+    let all_pass = !records.is_empty() && verdicts.iter().all(|v| *v == Some(SeatVerdict::Pass));
 
     let groups: Vec<Value> = records
         .iter()
@@ -70,7 +68,7 @@ pub(crate) fn aggregate_group_seats(
                 "total": record["review_group"]["total"],
                 "paths": record["review_group"]["paths"],
                 "status": record["status"],
-                "verdict": if dry { Value::Null } else { json!(verdict.as_str()) },
+                "verdict": if dry { Value::Null } else { json!(verdict.map(SeatVerdict::as_str).unwrap_or("NOREVIEW")) },
             })
         })
         .collect();
@@ -98,6 +96,14 @@ pub(crate) fn aggregate_group_seats(
             json!("REQUEST_CHANGES"),
             false,
             json!("review_request_changes"),
+        )
+    } else if verdicts.iter().all(Option::is_none) {
+        (
+            "failed",
+            json!(1),
+            json!("NOREVIEW"),
+            false,
+            json!("no_review"),
         )
     } else {
         (
@@ -212,7 +218,10 @@ pub(crate) fn unstarted_groups(
     envelope["status"] = json!("failed");
     envelope["exit_code"] = json!(1);
     envelope["passed"] = json!(false);
-    if envelope["verdict"] != json!("REQUEST_CHANGES") {
+    if !matches!(
+        envelope["verdict"].as_str(),
+        Some("REQUEST_CHANGES" | "NOREVIEW")
+    ) {
         envelope["verdict"] = json!("FAIL");
     }
     envelope["reason"] = json!(error.into_error_data().message);

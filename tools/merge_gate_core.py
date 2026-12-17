@@ -8,7 +8,7 @@ import fnmatch
 import re
 
 import ci_commit_gate
-import ci_select
+from preflight import ci_data
 import seat_verdict
 
 FACT_KEYS = frozenset({
@@ -83,9 +83,18 @@ def _gate_path(path):
                  or "/split/" in path)))
 
 
+def required_policy(paths):
+    """Read the local policy floor, withholding it if the Rust CLI is unavailable."""
+    try:
+        return _required_policy(paths)
+    except Exception:
+        return None
+
+
 def _required_policy(paths):
     """Local policy floor, not a claim about live branch protection/rulesets."""
-    always, suites = ci_select.ALWAYS, ci_select.SUITES
+    policy = ci_data("policy")
+    always, suites = policy["always"], policy["suites"]
     for table in (always, suites):
         if (not isinstance(table, (tuple, list)) or not table
                 or not _strings(list(table)) or len(set(table)) != len(table)):
@@ -93,7 +102,7 @@ def _required_policy(paths):
     normalized = [_path(p) for p in paths] if _strings(paths) else []
     # The selector is case-sensitive. Union raw and conservative normalized
     # paths so normalization can add requirements, never discard real suites.
-    selected = ci_select.select([*paths, *normalized] if normalized and all(normalized) else [])
+    selected = ci_data("select", [*paths, *normalized] if normalized and all(normalized) else [])
     if (not _keys(selected, set(suites) | {"full"})
             or any(type(value) is not bool for value in selected.values())
             or (selected["full"] and not all(selected[s] for s in suites))):
@@ -109,15 +118,15 @@ def _accepts(text):
             and type(parsed[1]) is int and 0 <= parsed[1] < len(text.splitlines()))
 
 
-def decide(facts):
+def decide(facts, policy):
     """Never expose an unexpected dependency/validation exception to callers."""
     try:
-        return _decide(facts)
+        return _decide(facts, policy)
     except Exception:
         return _refuse("ci_pending", "facts unavailable or invalid")
 
 
-def _decide(facts):
+def _decide(facts, policy):
     """Return one Decision; first refusal wins in the documented order.
 
     ci_checks is the complete latest-per-name set, each with name/head_sha/
@@ -142,7 +151,6 @@ def _decide(facts):
            for c in current):
         return _refuse("ci_red", "completed check is not green")
     names = [c.get("name") for c in checks]
-    policy = _required_policy(facts.get("changed_paths"))
     if (not _strings(required) or not required or not _strings(names)
             or policy is None or not policy.issubset(required)
             or len(set(required)) != len(required) or len(set(names)) != len(names)

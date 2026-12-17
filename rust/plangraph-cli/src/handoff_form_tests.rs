@@ -12,6 +12,13 @@ fn the_form_with_every_section_none_passes() {
     assert_eq!(check_text(&template()), Vec::<String>::new());
 }
 
+/// Headings in a bulleted code block do not consume the headings that follow it.
+#[test]
+fn review_regression_bulleted_handoff_fence() {
+    let text = with_section("Writers", "- ```text\n## Inside example\n  ```");
+    assert_eq!(check_text(&text), Vec::<String>::new());
+}
+
 #[test]
 fn a_filled_form_with_branch_lines_passes() {
     let text = with_section(

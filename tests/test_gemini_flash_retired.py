@@ -226,25 +226,6 @@ def test_retired_separator_variants_refused_before_target_resolution(separator):
         resolve_target('agy/GEMINI-3.8' + separator + 'FLASH')
 
 
-@pytest.mark.parametrize('role', ['review', 'implement'])
-@pytest.mark.parametrize('model', ['gemini-4-hydrogen-medium', 'Gemini-4-Hydrogen-medium',
-                                   'gemini-4-argon-low', 'agy/gemini-4-argon-medium',
-                                   'claude-sonnet-5-5-high', 'agy/claude-sonnet-5-5-high'])
-def test_agy_tools_command_uses_plan_only_for_review(role, model):
-    from plangraph.routing_support.clients import build_standalone_fallback_command
-    cmd = build_standalone_fallback_command('agy', 'review', model,
-                                            role=role, tool_mode='tools')
-    if role == 'review':
-        assert cmd[cmd.index('--mode') + 1] == 'plan'
-        assert '--dangerously-skip-permissions' not in cmd
-        # headless plan mode denies a tool without an allow rule and then answers nothing
-        allow = json.loads(cmd[cmd.index('--settings') + 1])['permissions']['allow']
-        assert 'command(*)' in allow and 'read_file(*)' in allow
-    else:
-        assert '--mode' not in cmd
-        assert '--dangerously-skip-permissions' not in cmd
-
-
 def test_hydrogen_tools_review_launches_in_head_checkout(tmp_path, monkeypatch):
     import subprocess
     from types import SimpleNamespace

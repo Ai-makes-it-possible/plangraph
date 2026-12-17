@@ -219,7 +219,7 @@ fn record(state: &std::path::Path, id: &str, status: &str) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("record.json"),
-        json!({"run_id": id, "role": "review", "status": status, "verdict": "PASS",
+        json!({"run_id": id, "role": "review", "status": status, "verdict": "PASS", "stdout_tail": "VERDICT: PASS\n",
             "exit_code": 0, "plan": {"first_leg": {"id": "x"}}})
         .to_string(),
     )

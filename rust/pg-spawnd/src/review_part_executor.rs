@@ -4,7 +4,7 @@ use crate::{
     launch::LaunchSpec,
     placement::{parameter, Args},
     review_part_scope::{PartDispatch, ScopePlan},
-    review_split::{admit_group, aggregate_group_seats, save_seat_group},
+    review_split::{admit_group, aggregate_group_seats, save_seat_group, SeatVerdict},
     runs::Runs,
     seat_admission::{is_queue_refusal, Fixed, TOKEN_FIELD},
 };
@@ -131,7 +131,8 @@ pub(crate) fn run(
             }
             let attempts = &mut saved.attempts[index];
             let (accepted, active, latest) = inspect(state, attempts);
-            if let Some(record) = accepted {
+            if let Some((verdict, record)) = accepted {
+                complete &= active.is_none() || verdict == SeatVerdict::RequestChanges;
                 if dry {
                     records.push(record);
                 }
@@ -152,6 +153,7 @@ pub(crate) fn run(
                 continue;
             }
             let next_leg = attempt::next_leg(
+                state,
                 route,
                 leg,
                 latest.as_ref(),
@@ -278,9 +280,17 @@ pub(crate) fn run(
                     usable += 1;
                     return Some(record.clone());
                 }
-                let (verdict, _, latest) = inspect(state, attempts);
-                usable += usize::from(verdict.is_some());
-                verdict.or(latest)
+                let (verdict, active, latest) = inspect(state, attempts);
+                match verdict {
+                    Some((SeatVerdict::Pass, _)) if active.is_some() => {
+                        latest.filter(|record| !crate::runs::terminal(record))
+                    }
+                    Some((_, record)) => {
+                        usable += 1;
+                        Some(record)
+                    }
+                    None => latest,
+                }
             })
             .collect();
     }
@@ -298,7 +308,7 @@ pub(crate) fn run(
     if !dry {
         envelope["passed"] = json!(false);
         if usable != total || envelope["verdict"] == "PASS" {
-            if envelope["verdict"] != "REQUEST_CHANGES" {
+            if envelope["verdict"] != "REQUEST_CHANGES" && envelope["verdict"] != "NOREVIEW" {
                 envelope["verdict"] = json!("FAIL");
             }
             if usable != total {
@@ -329,41 +339,5 @@ pub(crate) fn run(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn launch_failure_count_resets_on_start_and_skips_refusals() {
-        let mut count = 0;
-        for outcome in [
-            Some(false),
-            Some(false),
-            None,
-            Some(false),
-            Some(true),
-            Some(false),
-        ] {
-            count = next_launch_failures(count, outcome);
-        }
-        assert_eq!(count, 2);
-        assert_eq!(
-            next_launch_failures(count, Some(false)),
-            LAUNCH_FAILURE_LIMIT
-        );
-    }
-
-    #[test]
-    fn missing_verdict_reseats_only_its_part() {
-        let now = 10_000;
-        assert!(needs_attempt(1, 3, None, now));
-        assert!(!needs_attempt(1, 3, Some(now - HEDGE_SECONDS + 1), now));
-        assert!(needs_attempt(1, 3, Some(now - HEDGE_SECONDS), now));
-        assert!(!needs_attempt(3, 3, None, now));
-        assert!(attempt::missing_scope(
-            "Could not read the diff.\nVERDICT: REQUEST_CHANGES"
-        ));
-        assert!(!attempt::missing_scope(
-            "HIGH src/lib.rs:1 - wrong caller\nVERDICT: REQUEST_CHANGES"
-        ));
-    }
-}
+#[path = "review_part_executor_unit_tests.rs"]
+mod tests;

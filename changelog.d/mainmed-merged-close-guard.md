@@ -1,0 +1,1 @@
+- Exercise the local merged-close path with subprocess and socket guards around the real GO parser.

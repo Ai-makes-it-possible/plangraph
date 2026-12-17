@@ -105,7 +105,7 @@ fn seat_reason(
             let modified = fs::metadata(root.join(path))
                 .and_then(|m| m.modified())
                 .map_err(|_| "could not read fix-round artifact")?;
-            if modified > ended {
+            if modified > ended && verdict.is_some() {
                 return Ok(None);
             }
         }
@@ -194,4 +194,33 @@ fn report(file: &Path) -> Result<(String, bool), String> {
     }
     let output = serde_json::to_string(&alerts).map_err(|_| "could not write alerts")?;
     Ok((output, !alerts.is_empty()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A newer fix-round artifact cannot make a partial seat answer count.
+    #[test]
+    fn review_followup_a_truncated_seat_never_counts_as_reviewed() {
+        let root = tempfile::tempdir().unwrap();
+        let seat = Seat {
+            head: "a".repeat(40),
+            output: "seat.txt".into(),
+        };
+        let out = root.path().join(&seat.output);
+        fs::write(&out, "MED src/lib.rs:2 incomplete finding\n").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(out)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH)
+            .unwrap();
+        let fix = Path::new("fix.txt");
+        fs::write(root.path().join(fix), "follow-up").unwrap();
+        assert_eq!(
+            seat_reason(root.path(), &seat, Some(fix)).unwrap(),
+            Some("findings_unhandled")
+        );
+    }
 }

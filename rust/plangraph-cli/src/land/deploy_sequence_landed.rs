@@ -37,12 +37,11 @@ impl<'a> Sequence<'a> {
             return Ok(false);
         }
         let _lock = crate::atomic::try_lock(self.path).map_err(Fault::journal)?;
-        let journal = Journal::load(self.path)?;
+        let mut journal = Journal::load(self.path)?;
         if journal.state(self.revision, step) != State::Done {
             return Ok(false);
         }
-        self.check_landing(step)?;
-        journal.check_landing(self.revision, step, self.landed_for(step))?;
+        let legacy_landing = self.legacy_landing_for(&journal, step)?;
         if apply {
             let scope = self
                 .scope
@@ -50,8 +49,27 @@ impl<'a> Sequence<'a> {
             scope.validate()?;
             self.authority
                 .require(self.token, scope, self.step_revision(step), (self.clock)())?;
+            if let Some(landed) = legacy_landing {
+                journal.bind_landing(self.path, self.revision, landed)?;
+            }
         }
         Ok(true)
+    }
+
+    /// Recheck the settled main tip before adopting legacy post-merge journal entries.
+    pub(super) fn legacy_landing_for(
+        &self,
+        journal: &Journal,
+        step: Step,
+    ) -> Result<Option<&'a str>, Fault> {
+        self.check_landing(step)?;
+        let landed = self.landed_for(step);
+        journal.check_landing(self.revision, step, landed)?;
+        let legacy = landed.filter(|_| journal.has_legacy_landing(self.revision));
+        if legacy.is_some() && step != Step::VerifyMerge {
+            self.check_landing(Step::VerifyMerge)?;
+        }
+        Ok(legacy)
     }
 
     /// Use the landed revision for post-merge authority and host actions.

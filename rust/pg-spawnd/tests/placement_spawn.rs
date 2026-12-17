@@ -284,7 +284,8 @@ fn mimo_inline_diff_respects_effective_request_limit() {
 }
 
 fn registered_mimo_diff(routed: u64, prepared: Option<u64>, fits: bool) {
-    let f = Fixture::new("cat > observed_stdin", json!("review"), &[]);
+    let review = "cat > observed_stdin && echo \"VERDICT: REQUEST_CHANGES\"";
+    let f = Fixture::new(review, json!("review"), &[]);
     let repo = f.state.path().join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     let run_git = |args: &[&str]| -> String {
@@ -361,7 +362,7 @@ fn registered_mimo_diff(routed: u64, prepared: Option<u64>, fits: bool) {
 
     if let Some(prepared) = prepared {
         let spec = json!({
-            "argv": ["/bin/sh", "-c", "cat > observed_stdin"],
+            "argv": ["/bin/sh", "-c", review],
             "cwd": f.state.path(),
             "env": {},
             "prompt": "review",
@@ -427,7 +428,9 @@ fn completed_review_persists_classification() {
         json!({"card":{"x":1},"role":"review",
         "writer_families":["gpt"],"prompt":"review","wait_seconds":5,"verbose":true}),
     ));
-    assert_eq!(run["status"], "completed");
+    assert_eq!(run["status"], "failed");
+    assert_eq!(run["exit_code"], 6);
+    assert_eq!(run["review_status"], "no_verdict");
     assert_eq!(run["review_result"], "missing_verdict");
     let path = fixture
         .state

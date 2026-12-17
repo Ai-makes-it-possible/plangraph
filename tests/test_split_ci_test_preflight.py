@@ -23,6 +23,8 @@ def test_slow_passing_check(repo, monkeypatch, capsys, command, family):
 
     def sleeping_check(argv, **kwargs):
         import sys
+        if any(argv[i:i + 2] == ["ci", "data"] for i in range(len(argv) - 1)):
+            return real_subprocess(argv, **kwargs)
         assert kwargs["timeout"] == (0.6 if family == "rust" else 0.9)
         # Rust checks run from repo/rust, so a relative interpreter path breaks.
         return real_subprocess([str(Path(sys.executable).resolve()), "-c",

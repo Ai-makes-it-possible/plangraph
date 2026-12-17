@@ -46,20 +46,6 @@ pub(super) fn prepare(
     // Older text in a prompt never refuses a restart: the launcher writes the correct
     // preamble itself. What disagrees with it is reported as a warning.
     let mut warnings = Vec::new();
-    // The caller's chosen handoff: a leading restart line naming a readable file.
-    let mut card = card;
-    if let Some(chosen) = chosen_handoff(&supplied, cwd, &paths.home).filter(|c| *c != card.handoff)
-    {
-        // The card belongs to the chosen handoff, never to another handoff's pair.
-        card.path = chosen.with_extension("card.md");
-        if !card.path.is_file() {
-            warnings.push(format!(
-                "no card {} for the chosen handoff",
-                card.path.display()
-            ));
-        }
-        card.handoff = chosen;
-    }
     for named in handoff_paths(&supplied) {
         let path = card::absolute(cwd, &paths.home, named);
         if path != card.handoff {
@@ -107,16 +93,6 @@ pub(super) fn prepare(
         handoff: card.handoff,
         prompt,
     }))
-}
-
-/// The file a leading "Restart from handoff X" line names, when it is readable.
-fn chosen_handoff(supplied: &str, cwd: &Path, home: &Path) -> Option<PathBuf> {
-    let line = supplied
-        .starts_with("Restart from handoff ")
-        .then(|| supplied.lines().next())??;
-    let named = handoff_paths(line).next()?;
-    let path = card::absolute(cwd, home, named);
-    path.is_file().then_some(path)
 }
 
 static MD_PATH: LazyLock<Regex> = LazyLock::new(|| {

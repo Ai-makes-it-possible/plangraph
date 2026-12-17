@@ -16,7 +16,8 @@ relative or empty overrides are refused with `PG_HOOK_PYTHON must be an absolute
 a best-effort JSONL harness fault and exit 0. Otherwise the default is `python3`.
 RUST-HOOKS slice 1 is Unix-only; non-Unix test branches are gated with `cfg(unix)`.
 A new `rust/pg-hook/tests/*.rs` file starts with `#![cfg(unix)]` unless `tests/portable.txt` lists it;
-`cargo test -p pg-hook` (`tests/unix_header.rs`) and the Windows-job pytest both name the file that lacks the line.
+The Rust test `tests/unix_header.rs` names files that lack the line. The native Windows CI
+job targets the spawner and worker core packages.
 The guard-hook tests give a guard that must finish a 20 s budget, so a loaded host reports "crashed", not "timed out".
 Python's exit code, stdout and stderr remain authoritative; Rust errors, unwind panics
 and log-write failures cannot change that result. Logs append JSONL `{entry, same, py, rust}`;
@@ -159,8 +160,8 @@ the timestamp and exits 2.
 
 `.claude/settings.json` registers `message-route` on `PreToolUse` for `SendMessage`
 through the guarded form `sh -c 'test -x "$1" || exit 1; exec "$1" <mode>'
-_ "$HOME/.local/share/plangraph/hooks/pg-hook"`, so a host without the installed
-`pg-hook` sends as before (exit 1 is not a block). The registration covers sessions whose
+_ "$HOME/.local/share/plangraph/hooks/pg-hook"`. The `onFailure: block` setting
+blocks the message if the executable is missing or the hook fails. The registration covers sessions whose
 working directory is in this repository; a session elsewhere (plan-order, plan-roadmap) needs
 the same entries in the fleet launch settings of the data repository
 (slice `plangraph:LE-SENDMESSAGE-HOOKS-REGISTERED-ON-FLEET-HOSTS`). `rust/pg-hook/tests/settings_registration.rs` runs the registered commands. The
@@ -253,8 +254,12 @@ runs in the Unix hook test suite.
 The context guard reads transcript usage through `pg-spawnd context-usage
 TRANSCRIPT`. It reports the latest usable main-session input and cache token
 count from the last 256 KiB as JSON, or `null` when none is available.
+Non-regular transcript paths, including FIFOs, return `null` without waiting
+for a writer.
 Assistant records marked `isSidechain: true` are skipped. Install the matching
-`pg-spawnd` build with the updated hook.
+`pg-spawnd` build with the updated hook. A missing reader, timeout or malformed
+reply leaves usage unknown. Strict hook mode still applies to the other checks.
+The context-guard fixtures use nextest's runtime daemon path when run from an archive.
 
 The hook test suite publishes fake executables, the fixture `commit-msg` binary
 and the fixture pre-push hook through the shared Rust writer. The workspace
@@ -279,10 +284,20 @@ The project Claude settings register `pg-hook secret-read` as a blocking
 `PreToolUse` hook with matcher `Bash|Read|Grep`. Install the binary with
 `tools/hooks/install_hooks.sh --session-rust` before using these settings.
 The guard checks direct reads and shell file operands against
-`secret_paths.json`. It follows literal directory changes, checks operands
-around descriptor redirects, and checks substitutions in expandable
-here-documents. The fleet-bus inventory and sourcing files outside the
-credential paths are allowed. Refusals name the affected path. Use `ls` to
+`secret_paths.json`. A Grep call without a path uses the session working directory.
+Recursive Grep searches are checked for credential directories below the search root.
+The guard follows literal directory changes, including `cd -` after a tracked change. In clustered
+`cd` options, the last `L` or `P` selects logical or physical paths. The guard checks
+brace alternatives and ranges before tilde expansion. It resolves symlinks before checking parent
+components and preserves the closing quote when an ANSI-C control escape has no operand. It checks operands
+around descriptor redirects, inspects shell commands after attached options, and checks
+command substitutions inside double-quoted words and expandable here-documents. The tokenizer
+keeps case-pattern parentheses separate from substitution delimiters. Timed case
+commands keep their headers intact, and a word expanded by substitution counts
+as part of the containing command when recognizing reserved words. Process
+substitutions follow the same rule.
+The fleet-bus inventory and sourcing files outside the credential paths are
+allowed. Refusals name the affected path. Use `ls` to
 list names and `test -s`, `stat`, or `wc -c` to inspect file metadata.
 Report a credential print as `SECRET-PRINTED <file>` using only the file name.
 
@@ -292,3 +307,5 @@ The changelog job fetches `origin/main` on manual dispatch and lets the checker
 resolve the merge base. The Rust fixture exercises a multi-commit lane after
 main advances, with and without a changelog fragment in its first commit.
 The same test target checks the required jobs and the file-size ratchet.
+
+The ready test fixture generates its handoff with the checkout-built Rust CLI. Pytest can pass that executable as `PLANGRAPH_CI_BIN` or build it from the checkout with Cargo.

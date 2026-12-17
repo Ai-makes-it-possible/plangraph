@@ -372,12 +372,10 @@ fn the_generated_go_row_is_read_by_the_keepers_parser_as_a_go_bound_to_pr_and_he
         from plangraph.keeper.store_waiver import _go_binding, _go_statement\n\
         text = DecisionsAdapter(Path(sys.argv[1])).text('D-6400')\n\
         print(*_go_binding(_go_statement(text), 'demo'))";
-    let mut python = test_python::command();
-    assert!(
-        test_python::use_cargo_binary(&mut python, "plangraph"),
-        "build the checkout's plangraph binary before running the keeper parser test"
-    );
-    let out = python
+    let policy = test_python::cargo_binary("plangraph")
+        .expect("build the checkout's plangraph binary before running the keeper parser test");
+    let out = test_python::command()
+        .env("PG_KEEPER_POLICY_BIN", policy)
         .args(["-I", "-c", script])
         .arg(&log)
         .arg(root.join("src"))

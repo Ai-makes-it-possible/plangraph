@@ -1,0 +1,1 @@
+- Drop the unsupported strict parameter from every direct Cohere deployment, align credit tier overrides with provider tiers, and document the actual LiteLLM deployment groups and config path.

@@ -154,6 +154,10 @@ pub fn validate_review_join_with_families(
         {
             continue;
         }
+        let text = crate::review_text::record_answer(record).unwrap_or_default();
+        let Some(verdict) = super::parse_verdict_text(&text) else {
+            continue;
+        };
         let family = record["served_family"]
             .as_str()
             .ok_or("split review has no serving family")?;
@@ -170,8 +174,6 @@ pub fn validate_review_join_with_families(
         {
             return Err("split review serving witness is invalid".into());
         }
-        let text = crate::review_text::record_answer(record).unwrap_or_default();
-        let verdict = super::parse_verdict_text(&text).unwrap_or(SeatVerdict::Pending);
         if verdict == SeatVerdict::Pass
             && (!super::has_files_read(&text)
                 || super::parse_head_line_text(&text).as_deref() != Some(seen)
@@ -240,13 +242,14 @@ pub fn validate_review_join_with_families(
     Ok((verdict, passing_families))
 }
 
-/// Persist a reviewed group in the spawner state, keyed by the exact reviewed head.
+/// Persist an exact-head acceptance after verifying reviewer independence from the writers.
 pub fn publish_review_join(
     state: &std::path::Path,
     group: &Value,
     head: &str,
+    writers: &[String],
 ) -> Result<(), String> {
-    if validate_review_join(group, head, &[])? != SeatVerdict::Pass {
+    if validate_review_join(group, head, writers)? != SeatVerdict::Pass {
         return Err("split review lacks independent acceptance".into());
     }
     let path = receipt_path(state, head)?;
@@ -298,35 +301,9 @@ fn receipt_path(state: &std::path::Path, head: &str) -> Result<std::path::PathBu
         .join(format!("joined-{head}.json")))
 }
 
-/// Keep the full manifest and witnessed seat identities alongside succinct verdict evidence.
-pub fn compact_receipt(group: &Value) -> Value {
-    let seats: Vec<_> = group["seats"].as_array().into_iter().flatten().map(|seat| {
-        let text = crate::review_text::record_answer(seat).unwrap_or_default();
-        let evidence = serde_json::json!({
-            "files_read": super::files_read_text(&text),
-            "verdict": super::parse_verdict_text(&text).map(SeatVerdict::as_str),
-        });
-        serde_json::json!({
-            "run_id": seat["run_id"], "head_sha": seat["head_sha"], "host":seat["host"],
-            "role": seat["role"], "status":seat["status"], "exit_code":seat["exit_code"],
-            "review_group":seat["review_group"], "chosen_leg":seat["chosen_leg"],
-            "served_family":seat["served_family"], "served_model":seat["served_model"],
-            "served_model_mismatch":seat["served_model_mismatch"],
-            "witness_kind":seat["witness_kind"], "review_replay_digest":seat["review_replay_digest"],
-            "item_key":seat["item_key"], "started":seat["started"], "ended":seat["ended"],
-            "stdout_tail":format!("HEAD: {}\nFILES READ: {}\nTEST-GAMING: {}\nVERDICT: {}\n",
-                super::parse_head_line_text(&text).unwrap_or_default(),
-                evidence["files_read"].as_str().unwrap_or("none"),
-                super::parse_test_gaming_text(&text).as_str(),
-                evidence["verdict"].as_str().unwrap_or("PENDING")),
-        })
-    }).collect();
-    serde_json::json!({
-        "seat_group":group["seat_group"], "manifest":group["manifest"], "manifest_digest":group["manifest_digest"],
-        "receipt_run_id":group["receipt_run_id"], "seats":seats, "reused":group["reused"],
-        "reuse_manifest":group["reuse_manifest"],
-    })
-}
+#[path = "review_part_receipt.rs"]
+mod receipt;
+pub use receipt::compact_receipt;
 
 /// Find compatible witnesses. The caller carries the prior manifest once for the whole join.
 pub fn reusable_part_receipts(current: &ReviewManifest, prior: &Value) -> Vec<Value> {

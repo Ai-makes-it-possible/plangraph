@@ -1,0 +1,1 @@
+- Align the LiteLLM paid-group and OpenCode seat guidance with their configured deployment strategy, current context window, and contributor privacy terms.

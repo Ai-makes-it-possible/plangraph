@@ -51,6 +51,7 @@ The keeper walkthrough uses PostgreSQL. Set `PG_DSN` to an existing database and
 that can create a schema there. If `PG_DSN` is unset, the walkthrough uses Docker to start a
 disposable PostgreSQL 16 database on a dynamically allocated loopback port. The demo creates
 an isolated schema based on its local path.
+Put `plangraph`, `pg-spawnd`, and `jq` on `PATH` before running the walkthrough.
 
 The clean-container CI job runs the render and keeper commands in Python 3.12 with the pinned
 dependencies from `requirements-ci.txt`. The Python container connects to the PostgreSQL
@@ -62,6 +63,8 @@ service on the job network. The job verifies that the rendered page is nonempty 
 (
 set -euo pipefail
 umask 077
+PG_KEEPER_POLICY_BIN=$(command -v plangraph)
+export PG_KEEPER_POLICY_BIN
 POSTGRES_ID=
 DAEMON_PID=
 cleanup() {
@@ -88,7 +91,7 @@ export PG_DSN
 mkdir -p .keeper-demo && chmod 700 .keeper-demo
 git init --quiet .keeper-demo/repo
 ROOT=$(git rev-parse --show-toplevel)
-python -c 'import json, os; print(json.dumps({"db": "keeper.db", "snapshot": "plan.snapshot.json", "repos": {"demo": {"path": os.path.abspath(".keeper-demo/repo"), "ref": "HEAD"}}}))' > .keeper-demo/config.json
+jq -n --arg root "$ROOT/.keeper-demo" '{db:"keeper.db", snapshot:"plan.snapshot.json", spawner_records_dir:($root+"/checks"), repos:{demo:{path:($root+"/repo"), ref:"HEAD"}}}' > .keeper-demo/config.json
 chmod 600 .keeper-demo/config.json
 export PG_CONFIG="$ROOT/.keeper-demo/config.json"
 
@@ -99,6 +102,7 @@ python -m plangraph.keeper.cli admin add-principal worker --role worker --projec
 python -m plangraph.keeper.cli admin add-principal reviewer --role reviewer --projects orchard,lighthouse,demo --family gemini | awk -F': ' '/token/{print $NF}' > .keeper-demo/reviewer.token
 chmod 600 .keeper-demo/worker.token .keeper-demo/reviewer.token
 
+rm -f .keeper-demo/ready.json
 python -m plangraph.keeper.daemon --config "$PG_CONFIG" --host 127.0.0.1 --port 8765 \
   --ready-file .keeper-demo/ready.json 2>.keeper-demo/daemon.err &
 DAEMON_PID=$!
@@ -112,15 +116,26 @@ EOF
 PG_TOKEN_FILE=.keeper-demo/router.token python -m plangraph.keeper.cli define --file .keeper-demo/item.json
 PG_TOKEN_FILE=.keeper-demo/worker.token python -m plangraph.keeper.cli claim demo:LOCAL-1
 
-# Make a local commit and record the check's exit code:
+# Run a model-free check on the exact demo commit and save its spawner result.
 GIT_AUTHOR_NAME=readme-demo GIT_AUTHOR_EMAIL=demo@example.invalid \
   GIT_COMMITTER_NAME=readme-demo GIT_COMMITTER_EMAIL=demo@example.invalid \
   git -C .keeper-demo/repo commit --allow-empty -m "demo: local check"
-CHECK_COMMAND='python3 -c "print(1)"'
-CHECK_EXIT=0
-bash -c "$CHECK_COMMAND" || CHECK_EXIT=$?
+CHECK_HEAD=$(git -C .keeper-demo/repo rev-parse HEAD)
+CHECK_HOST=quickstart
+CHECK_RUN=run-quickstart-check
+CHECK_RECORD="$ROOT/.keeper-demo/checks/$CHECK_HOST/$CHECK_RUN"
+mkdir -p "$CHECK_RECORD"
+jq -n --arg sha "$CHECK_HEAD" --arg python "$(command -v python)" '{sha:$sha, commands:[[$python,"-c","print(1)"]]}' |
+  pg-spawnd check --repo "$ROOT/.keeper-demo/repo" --python "$(command -v python)" \
+    --plangraph "$PG_KEEPER_POLICY_BIN" > "$CHECK_RECORD/check.log"
+tail -n 1 "$CHECK_RECORD/check.log" |
+  jq -ce --arg host "$CHECK_HOST" --arg run "$CHECK_RUN" --arg head "$CHECK_HEAD" '
+    select(.run_kind == "check" and .head_sha == $head and .status == "completed" and .exit_code == 0)
+    | {role:"check", run_kind, head_sha, status, exit_code, checks,
+       check_preflight:.preflight, check_output_hash:.output_hash,
+       host:$host, run_id:$run, item_key:"demo:LOCAL-1"}' > "$CHECK_RECORD/record.json"
 PG_TOKEN_FILE=.keeper-demo/worker.token python -m plangraph.keeper.cli evidence demo:LOCAL-1 \
-  --kind local --commit "$(git -C .keeper-demo/repo rev-parse HEAD)" --command "$CHECK_COMMAND" --exit-code "$CHECK_EXIT"
+  --kind local --commit "$CHECK_HEAD" --host "$CHECK_HOST" --run "$CHECK_RUN"
 PG_TOKEN_FILE=.keeper-demo/worker.token python -m plangraph.keeper.cli submit demo:LOCAL-1
 PG_TOKEN_FILE=.keeper-demo/reviewer.token python -m plangraph.keeper.cli verdict demo:LOCAL-1 --pass
 PG_TOKEN_FILE=.keeper-demo/worker.token python -m plangraph.keeper.cli --json show demo:LOCAL-1 |

@@ -235,6 +235,9 @@ pub fn boot_resume(host: &dyn Host, ctx: &Ctx, role: &str, boot_id: &str) -> Res
     };
     // Under the lock the boot record and the roster are read again: a launcher that held the
     // lock before may have started the role.
+    if role_stopped(&ctx.state, role) {
+        return Resume::Skipped("role deliberately stopped".to_owned());
+    }
     if read_json(&record).is_some_and(|r| r["boot_id"] == boot_id) {
         return Resume::Skipped("already resumed once this boot".to_owned());
     }

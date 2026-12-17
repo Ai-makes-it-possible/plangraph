@@ -1,0 +1,357 @@
+//! GitHub workflow entry points for suite selection and gating.
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::Path;
+use std::{env, fs};
+
+use pg_worker_core::git::{git, git_bytes};
+use serde_json::Value;
+
+use super::{affected, args::Args, dispatch, entry, evidence, facts, gate, selection};
+
+/// Append a GitHub Actions output or environment record.
+fn append(variable: &str, data: &str) -> Result<(), String> {
+    let path = env::var_os(variable)
+        .filter(|path| !path.is_empty())
+        .ok_or_else(|| format!("{variable} is required"))?;
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .and_then(|mut out| out.write_all(data.as_bytes()))
+        .map_err(|error| format!("{variable}: {error}"))
+}
+
+/// Normalize a NUL-separated Git path listing.
+fn paths(bytes: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(bytes)
+        .split_terminator('\0')
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Determine whether all first-parent changes in a pushed merge are text.
+fn text_merge(root: &Path, head: &str) -> bool {
+    if head.is_empty() {
+        return false;
+    }
+    let Ok(parents) = git(root, &["rev-list", "--parents", "-n1", head]) else {
+        return false;
+    };
+    if parents.split_whitespace().count() < 3 {
+        return false;
+    }
+    let Ok(diff) = git_bytes(
+        root,
+        &[
+            "diff",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            &format!("{head}^1"),
+            head,
+        ],
+    ) else {
+        return false;
+    };
+    !diff.is_empty()
+        && paths(&diff)
+            .iter()
+            .all(|p| !p.contains('\u{fffd}') && selection::is_text(p))
+}
+
+/// Record workflow selection in the same order as the job outputs.
+pub(super) fn write_selection(
+    selected: [bool; 7],
+    affected: bool,
+    packages: &[String],
+    proof: Option<&str>,
+    duplicate: Option<&str>,
+) -> String {
+    let mut output = String::new();
+    for (job, enabled) in selection::KEYS.into_iter().zip(selected) {
+        output.push_str(&format!("{job}={enabled}\n"));
+    }
+    if affected {
+        output.push_str("affected=true\n");
+    }
+    if !packages.is_empty() {
+        output.push_str(&format!("rust-packages={}\n", packages.join(" ")));
+    }
+    if let Some(proof) = proof {
+        output.push_str(&format!("tested=true\nevidence={proof}\n"));
+    }
+    if let Some(result) = duplicate {
+        output.push_str(&format!("duplicate={result}\n"));
+    }
+    output
+}
+
+/// Select from explicit paths, a diff, or the event's required full coverage.
+fn select(root: &Path, argv: &[String]) -> Result<(), String> {
+    let args = Args::parse(
+        argv,
+        &["affected", "full", "files", "json"],
+        &[
+            "base",
+            "head",
+            "event",
+            "base-ref",
+            "head-ref",
+            "labels",
+            "pr-number",
+            "merge",
+            "run-id",
+            "statuses",
+            "tree",
+            "land-creator-id",
+        ],
+    )?;
+    let candidate = args.candidate()?;
+    let (full, affected) = selection_mode(&args, candidate);
+    let (base, head) = (args.get("base"), args.get("head"));
+    let changed = if full {
+        None
+    } else if !base.is_empty() && !head.is_empty() {
+        git_bytes(
+            root,
+            &[
+                "diff",
+                "--no-renames",
+                "--name-only",
+                "-z",
+                &format!("{base}...{head}"),
+            ],
+        )
+        .ok()
+        .map(|diff| paths(&diff))
+    } else if !args.map.contains_key("base") && !args.map.contains_key("head") {
+        args.files.clone()
+    } else {
+        None
+    };
+    let mut selected = changed.as_deref().map_or([true; 7], selection::select);
+    if affected {
+        selected = selection::budget(changed.as_deref(), selected);
+    }
+    let statuses: Vec<Value> = fs::read(args.get("statuses"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let mut proof = None;
+    if args.get("event") == "push" {
+        proof = evidence::landing(&statuses, args.get("tree"), args.id("land-creator-id")?)
+            .or_else(|| {
+                (!args.map.contains_key("full")
+                    && env::var("GITHUB_SHA").is_ok_and(|sha| text_merge(root, &sha)))
+                .then(|| "text-only merge".into())
+            });
+    }
+    let duplicate = if candidate && args.get("event") == "pull_request" {
+        evidence::duplicate(
+            &statuses,
+            args.get("merge"),
+            args.id("pr-number")?,
+            args.id("run-id")?,
+        )
+    } else {
+        None
+    };
+    if proof.is_some() || duplicate.is_some() {
+        selected = [false; 7];
+    }
+    if args.map.contains_key("json") {
+        let record = selection::KEYS
+            .into_iter()
+            .zip(selected)
+            .collect::<BTreeMap<_, _>>();
+        println!("{}", serde_json::json!(record));
+        return Ok(());
+    }
+    let packages = if base.is_empty() {
+        Vec::new()
+    } else {
+        selection::packages(root, changed.as_deref().unwrap_or_default(), &selected)
+    };
+    let result = write_selection(selected, affected, &packages, proof.as_deref(), duplicate);
+    print!("{result}");
+    if env::var_os("GITHUB_OUTPUT").is_some_and(|path| !path.is_empty()) {
+        append("GITHUB_OUTPUT", &result)?;
+    }
+    Ok(())
+}
+
+/// Derive the coverage mode from the event and the caller's options.
+fn selection_mode(args: &Args<'_>, candidate: bool) -> (bool, bool) {
+    let force_full = args.has("full");
+    let affected = !force_full && (args.has("affected") || (args.has("event") && !candidate));
+    (candidate || force_full, affected)
+}
+
+/// Judge the workflow's needs object and record dispatch reuse in the environment.
+fn gate(argv: &[String]) -> Result<(), String> {
+    let args = Args::parse(
+        argv,
+        &[],
+        &["needs", "event", "base-ref", "head-ref", "labels"],
+    )?;
+    let candidate = args.candidate()?;
+    let needs: Value =
+        serde_json::from_str(args.required("needs")?).map_err(|_| "bad needs json")?;
+    let problems = gate::problems(&needs, candidate);
+    if !problems.is_empty() {
+        return Err(problems.join("\n"));
+    }
+    if gate::reused(&needs["select"]["outputs"]) {
+        if env::var_os("GITHUB_ENV").is_none_or(|path| path.is_empty()) {
+            return Err("GITHUB_ENV is required to record full-run reuse".into());
+        }
+        append("GITHUB_ENV", "CI_REUSED_FULL=true\n")?;
+    }
+    println!("ci-gate: ok");
+    Ok(())
+}
+
+/// Print evidence for a matching tree when suites ran in this workflow.
+fn ci_full(argv: &[String]) -> Result<(), String> {
+    let args = Args::parse(
+        argv,
+        &[],
+        &["run-id", "attempt", "tested-tree", "head-tree"],
+    )?;
+    if env::var("CI_REUSED_FULL").as_deref() == Ok("true") {
+        return Err("this run reused a dispatch; no evidence posted".into());
+    }
+    let text = evidence::describe(
+        args.required("run-id")?,
+        args.required("attempt")?,
+        args.required("tested-tree")?,
+        args.required("head-tree")?,
+    )
+    .ok_or("the tested tree is not the head tree; no evidence posted")?;
+    println!("{text}");
+    Ok(())
+}
+
+/// Return a selection with no heavy jobs only after verifying the dispatch.
+fn reuse_full(root: &Path, argv: &[String]) -> Result<(), String> {
+    let args = Args::parse(
+        argv,
+        &[],
+        &[
+            "repo",
+            "repo-id",
+            "actor-id",
+            "run-id",
+            "base",
+            "head",
+            "merge",
+            "workflow-sha",
+        ],
+    )?;
+    let coordinates = dispatch::Coordinates {
+        repo: args.required("repo")?,
+        repo_id: args.id("repo-id")?,
+        actor_id: args.id("actor-id")?,
+        run_id: args.id("run-id")?,
+        base: args.required("base")?,
+        head: args.required("head")?,
+        merge: args.required("merge")?,
+        workflow_sha: args.required("workflow-sha")?,
+    };
+    let proof = dispatch::reusable(root, &coordinates)?;
+    eprintln!(
+        "reuse-full: head {}, verified run {proof}",
+        coordinates.head
+    );
+    let mut selected = [false; 7];
+    selected[6] = true;
+    print!(
+        "{}",
+        write_selection(selected, false, &[], Some(&proof), None)
+    );
+    Ok(())
+}
+
+/// Report the landing fixture's CLI, using the bridge when no test CLI was supplied.
+fn landing_fixture_executable() -> Result<(), String> {
+    let has_test_cli = env::var_os("PLANGRAPH_TEST_CLI").is_some_and(|path| !path.is_empty());
+    let path = match env::var_os("PLANGRAPH_CI_BIN") {
+        Some(bridge) if !has_test_cli && !bridge.is_empty() => std::path::absolute(bridge),
+        _ => env::current_exe(),
+    };
+    path.map(|path| println!("{}", path.display()))
+        .map_err(|error| format!("cannot locate the landing fixture executable: {error}"))
+}
+
+/// Dispatch CI workflow commands and preserve their pass or fail exit status.
+pub(super) fn run(argv: &[String]) -> i32 {
+    let Some((command, args)) = argv.split_first() else {
+        eprintln!("usage: plangraph ci select|gate|ci-full|reuse-full|run-affected-rust|entry-set|part-cost");
+        return 1;
+    };
+    let root = Path::new(".");
+    let result = match command.as_str() {
+        "select" => select(root, args),
+        "gate" => gate(args),
+        "ci-full" => ci_full(args),
+        "reuse-full" => reuse_full(root, args),
+        "part-cost" => facts::record_cost(args),
+        "data" => facts::data(args),
+        "executable" => landing_fixture_executable(),
+        "check-pg-fixture" if args.is_empty() => {
+            return if env::var_os("PG_DSN").is_some_and(|dsn| !dsn.is_empty()) {
+                0
+            } else {
+                77
+            };
+        }
+        "entry-set" => match entry::run(args) {
+            Ok(failed) => return i32::from(failed),
+            Err(error) => Err(error),
+        },
+        "run-affected-rust" => match affected::run(args) {
+            Ok(failed) => return i32::from(failed),
+            Err(error) => Err(error),
+        },
+        _ => Err(format!("unknown command: {command}")),
+    };
+    if let Err(error) = result {
+        match command.as_str() {
+            "gate"
+                if args.iter().any(|arg| arg == "--needs")
+                    && (error.contains(": ") || error.contains('\n')) =>
+            {
+                eprintln!("{error}")
+            }
+            "gate" => eprintln!("ci-gate: {error}"),
+            _ => eprintln!("{command}: {error}"),
+        }
+        1
+    } else {
+        0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A manually dispatched workflow retains the caller's explicit full selection.
+    #[test]
+    fn review_regression_ci_full_on_an_explicit_event() {
+        let argv = [
+            "--full",
+            "--event",
+            "workflow_dispatch",
+            "--head-ref",
+            "refs/heads/feature",
+        ]
+        .map(str::to_owned);
+        let args = Args::parse(&argv, &["full"], &["event", "head-ref"]).unwrap();
+        assert_eq!(
+            selection_mode(&args, args.candidate().unwrap()),
+            (true, false)
+        );
+    }
+}

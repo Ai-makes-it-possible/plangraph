@@ -54,8 +54,8 @@ pub struct Task {
     pub fields: BTreeMap<String, Value>,
 }
 
-/// Most items one batch run holds: the run record keeps at most this many `item_keys`.
-pub const MAX_BATCH_ITEMS: usize = 50;
+/// Maximum explicit writer roster accepted by spawn admission.
+pub const MAX_BATCH_ITEMS: usize = batch_admission::MAX_ITEMS;
 pub const TICK_WORK_SECS: u64 = 60;
 pub const TICK_LAUNCH_SECS: u64 = 80;
 pub const TICK_DEADLINE_SECS: u64 = 100;
