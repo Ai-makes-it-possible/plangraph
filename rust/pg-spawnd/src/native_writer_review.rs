@@ -519,7 +519,7 @@ impl Host {
             .as_ref()
             .and_then(|(id, _)| (crate::muse::leg()["id"] == id.as_str()).then(|| id.clone()));
         let native_route = if (self.review_override.is_none() || muse_pin.is_some())
-            && std::env::var_os("PLANGRAPH_NATIVE_REVIEW_CLI").is_none()
+            && super::review_route::uses_default_review_cli(&self.review_cli)
             && crate::muse::executable().is_some()
             && pg_worker_core::env_check::has_cli("pg-spawnd")
         {
@@ -835,11 +835,9 @@ pub(super) fn review_cli() -> Result<Vec<String>, String> {
             .ok_or_else(|| {
                 "PLANGRAPH_NATIVE_REVIEW_CLI must be a non-empty JSON string array".into()
             }),
-        Err(_) => Ok(vec![
-            if cfg!(windows) { "python" } else { "python3" }.into(),
-            "-m".into(),
-            "plangraph.spawner.cli".into(),
-        ]),
+        Err(_) => Ok(super::review_route::DEFAULT_REVIEW_CLI
+            .map(str::to_owned)
+            .into()),
     }
 }
 /// The run record a spawner CLI printed: the whole output, or its last top-level object.

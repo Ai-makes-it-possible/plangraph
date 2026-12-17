@@ -649,6 +649,9 @@ promotion use the [memory contract](og-memory-contract.md).
 
 ### Review admission deadline
 
+When `PLANGRAPH_NATIVE_REVIEW_CLI` selects a review CLI, native writer route
+preview and ordinary seat launch use that command.
+
 The native writer shares one deadline across route and seat attempts, receipt
 locks and remote refreshes. Set `PLANGRAPH_NATIVE_REVIEW_SECONDS` on the writer
 host to override the 1800-second default. A deadline or admission refusal ends the

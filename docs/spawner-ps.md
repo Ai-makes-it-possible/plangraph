@@ -60,3 +60,4 @@ before reporting `cancelled`.
 The Rust MCP service uses the bounded CLI fleet query when the ps inventory
 exists. Its local records remain available if the fleet query fails entirely,
 along with an unknown row for the failed query.
+With no ps inventory, MCP ps reconciles and lists the local records.

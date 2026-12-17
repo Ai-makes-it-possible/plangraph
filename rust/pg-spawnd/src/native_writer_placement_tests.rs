@@ -108,6 +108,7 @@ fn repository_review_overflow_launches_at_the_unpublished_head() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let folder = tempfile::tempdir().unwrap();
     let mut python = test_python::command();
+    assert!(test_python::use_cargo_binary(&mut python, "pg-spawnd"));
     let executable = python.get_program().to_string_lossy();
     let script = r#"from pathlib import Path
 import asyncio, json, os, subprocess, sys

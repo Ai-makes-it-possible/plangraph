@@ -60,8 +60,9 @@ If placement runs out of writer places, the capacity queue publishes
 for up to 24 hours and records the admitted run ID as `child_run_id`. Health
 reports flag live occupancy above the last recorded capacity.
 
-The placement integration test puts the Cargo-built `pg-spawnd` first on its
-Python child's executable search path so it exercises the current writer policy.
+The placement integration tests put the Cargo-built `pg-spawnd` first on their
+Python child's executable search path so they exercise the current writer and
+repository review policy.
 
 ### Remote-first orchestration (D-5188, slice 1)
 

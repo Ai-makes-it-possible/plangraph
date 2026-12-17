@@ -137,7 +137,7 @@ impl Runs {
         let timeout = wait_duration(args.get("wait_seconds"));
         wait_until(state, &run_id, |record, elapsed| {
             elapsed >= timeout
-                && (record["status"] != "queued" || elapsed >= Duration::from_secs(5))
+                && (record["first_heartbeat_at"].is_number() || elapsed >= Duration::from_secs(5))
         })
     }
 
@@ -606,7 +606,7 @@ pub(crate) fn wait(state: &Path, id: &str, timeout: Duration) -> Result<Value, T
     wait_until(state, id, |_, elapsed| elapsed >= timeout)
 }
 
-/// Read the live record until it ends or the caller's wait condition is satisfied.
+/// Read until the run ends or reaches the caller's wait condition, such as a first heartbeat.
 fn wait_until(
     state: &Path,
     id: &str,

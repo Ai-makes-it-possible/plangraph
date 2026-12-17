@@ -7,6 +7,18 @@ use std::{
     time::Duration,
 };
 
+pub(super) const DEFAULT_REVIEW_CLI: [&str; 3] = [
+    if cfg!(windows) { "python" } else { "python3" },
+    "-m",
+    "plangraph.spawner.cli",
+];
+
+/// Preserve the configured transport when a caller selects a review CLI.
+pub(super) fn uses_default_review_cli(argv: &[String]) -> bool {
+    argv.iter().map(String::as_str).eq(DEFAULT_REVIEW_CLI)
+        && std::env::var_os("PLANGRAPH_NATIVE_REVIEW_CLI").is_none()
+}
+
 /// Remaining wall-clock budget from the persisted review phase, including retries.
 pub(crate) fn remaining(deadline: f64) -> Result<Duration, String> {
     let seconds = deadline - pg_worker_core::run::finalize::now();

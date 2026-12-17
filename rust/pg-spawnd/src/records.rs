@@ -80,6 +80,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn ps_and_status_reconcile_dead_run_records() {
+        if crate::records_ps::ran_with_empty_inventory() {
+            return;
+        }
         use pg_worker_core::run::group_unix::proc_start_time;
         let state = tempfile::tempdir().unwrap();
         let pid = std::process::id();
@@ -125,7 +128,9 @@ mod tests {
         assert_eq!(status["status"], "exited");
         assert_eq!(status["reason"], "pid_gone");
         let ps = call("plangraph_agent_ps", json!({}));
-        for row in ps["runs"].as_array().unwrap() {
+        let rows = ps["runs"].as_array().unwrap();
+        assert_eq!(rows.len(), 4);
+        for row in rows {
             let path = run_dir(state.path(), row["run_id"].as_str().unwrap()).unwrap();
             let saved = read_record_file(&path.join("record.json"))
                 .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));

@@ -119,25 +119,28 @@ pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
     let Some(pid) = dead_supervisor(&current) else {
         return current;
     };
-    let finished =
-        if !current["pid"].is_null() && current["exit_code"].is_null() && cfg!(target_os = "linux")
-        {
-            super::reap::stalled(&current)
+    // The native writer's PID is its supervisor identity. Other runs can record a separate child.
+    let finished = if current["run_kind"] != "native-codex"
+        && !current["pid"].is_null()
+        && current["exit_code"].is_null()
+        && cfg!(target_os = "linux")
+    {
+        super::reap::stalled(&current)
+    } else {
+        let mut finished = current.clone();
+        finished["ended"] = json!(now().max(current["started"].as_f64().unwrap_or_default()));
+        finished["status"] = json!(if current["exit_code"].as_i64() == Some(0) {
+            "completed"
         } else {
-            let mut finished = current.clone();
-            finished["ended"] = json!(now().max(current["started"].as_f64().unwrap_or_default()));
-            finished["status"] = json!(if current["exit_code"].as_i64() == Some(0) {
-                "completed"
-            } else {
-                "failed"
-            });
-            if current["exit_code"].is_null() {
-                finished["exit_code"] = json!(1);
-                finished["reason"] = json!("orphaned");
-                finished["error"] = json!(format!("orphaned: supervisor pid {pid} is gone"));
-            }
-            finished
-        };
+            "failed"
+        });
+        if current["exit_code"].is_null() {
+            finished["exit_code"] = json!(1);
+            finished["reason"] = json!("orphaned");
+            finished["error"] = json!(format!("orphaned: supervisor pid {pid} is gone"));
+        }
+        finished
+    };
     if let Err(error) = publish_recovered(state, path, &current, &finished) {
         eprintln!("supervisor reconciliation for {id}: {error}");
     }
@@ -153,6 +156,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn dead_supervisor_frees_placement_and_ends_on_ps() {
+        if crate::records_ps::ran_with_empty_inventory() {
+            return;
+        }
         let state = tempfile::tempdir().unwrap();
         let mut supervisor = std::process::Command::new("true").spawn().unwrap();
         let pid = supervisor.id();
@@ -186,11 +192,9 @@ mod tests {
                     crate::tools::dispatch(&request, state.path(), "fixture", None).unwrap();
                 let payload: Value =
                     serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
-                assert!(payload["runs"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .all(|row| row["status"] == "failed"));
+                let rows = payload["runs"].as_array().unwrap();
+                assert_eq!(rows.len(), 2);
+                assert!(rows.iter().all(|row| row["status"] == "failed"));
             }
             let saved = pg_spawnd::record_file::read_json(&path).unwrap();
             assert_eq!(saved["status"], "failed");
