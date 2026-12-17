@@ -275,40 +275,6 @@ pub fn bound_draft_pr(
         .map_err(|_| "no pull request number in forge response".into())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A closed draft is still an existing effect of the accepted publication.
-    #[test]
-    fn bound_draft_lookup_includes_closed_prs() {
-        let head = "a".repeat(40);
-        let mut lookups = 0;
-        let pr = bound_draft_pr(
-            "lane/fixture",
-            Some(&head),
-            Some("demo/repo"),
-            None,
-            "fixture",
-            "fixture",
-            |args| {
-                lookups += 1;
-                assert!(args.windows(2).any(|args| args == ["pr", "list"]));
-                assert!(args.windows(2).any(|args| args == ["--state", "all"]));
-                assert!(args.windows(2).any(|args| args == ["--repo", "demo/repo"]));
-                Ok(
-                    serde_json::json!([{"number":41,"headRefName":"lane/fixture",
-                    "headRefOid":head,"isCrossRepository":false,"isDraft":true,"state":"CLOSED"}])
-                    .to_string(),
-                )
-            },
-        )
-        .unwrap();
-        assert_eq!(pr, 41);
-        assert_eq!(lookups, 1);
-    }
-}
-
 /// Assemble the normal forge draft creation command.
 fn draft_args(branch: &str, base: Option<&str>, title: &str, body: &str) -> Vec<String> {
     let mut args = argv(&[
@@ -359,5 +325,39 @@ impl<R: CommandRunner, A: StepActions> StepActions for Composite<R, A> {
         attempt: u32,
     ) -> Result<TrainJoin, String> {
         self.rest.train_join(head, pr, run, attempt)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A closed draft is still an existing effect of the accepted publication.
+    #[test]
+    fn bound_draft_lookup_includes_closed_prs() {
+        let head = "a".repeat(40);
+        let mut lookups = 0;
+        let pr = bound_draft_pr(
+            "lane/fixture",
+            Some(&head),
+            Some("demo/repo"),
+            None,
+            "fixture",
+            "fixture",
+            |args| {
+                lookups += 1;
+                assert!(args.windows(2).any(|args| args == ["pr", "list"]));
+                assert!(args.windows(2).any(|args| args == ["--state", "all"]));
+                assert!(args.windows(2).any(|args| args == ["--repo", "demo/repo"]));
+                Ok(
+                    serde_json::json!([{"number":41,"headRefName":"lane/fixture",
+                    "headRefOid":head,"isCrossRepository":false,"isDraft":true,"state":"CLOSED"}])
+                    .to_string(),
+                )
+            },
+        )
+        .unwrap();
+        assert_eq!(pr, 41);
+        assert_eq!(lookups, 1);
     }
 }
