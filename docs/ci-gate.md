@@ -46,8 +46,8 @@ For an older base the job extracts its historical Python policy from Git.
 Local preflight and landing callers pass facts to the Rust CI CLI. The part
 entry command uses the test interpreter selected by the caller and reads
 the affected Python inventory through the existing affected-test tool.
-Train join entry checks use the cut gate's pinned Git environment and report
-up to 40 lines from the end of the combined output on failure.
+Both train join entry selectors use the cut gate's pinned Git environment and
+share the limit of 40 lines from the end of combined output on failure.
 The affected-test runner exports the checkout-built policy CLI for Keeper and
 standalone routing tests. The clean-container README job uses the same fleet
 helper binaries to run the documented check before it attaches evidence.
