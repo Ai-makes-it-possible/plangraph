@@ -277,6 +277,7 @@ rust/plangraph-cli/tests/maintained_docs.rs -> docs/ci-gate.md
 rust/worker-core/tests/keeper_placement_report.rs -> docs/placement-rules.md
 rust/plangraph-cli/src/omniroute_go.rs -> deploy/omniroute/README.md
 rust/plangraph-cli/tests/ci_workflow_rules/toolchain.rs -> docs/ci-gate.md
+rust/plangraph-cli/tests/ci_workflow_rules/tree_reuse.rs -> docs/ci-gate.md
 rust/plangraph-cli/tests/omniroute_litellm.rs -> deploy/omniroute/clients/models.md
 rust/plangraph-cli/tests/keeper_events/contract.rs -> docs/KEEPER.md
 rust/plangraph-cli/tests/keeper_storage_schema/locking.rs -> docs/keeper-postgres.md
