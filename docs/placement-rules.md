@@ -5,8 +5,10 @@
 Default CLI/MCP admission and SSH target selection use the registry role RAM
 reservation above `caps.mem_floor_mb`. Native writer admission also checks the
 host's writer places.
-A shared placement fixture fixes local worker hardware at one writer place when
-checking disk refusals, so the result is independent of CI runner capacity.
+The shared placement fixture uses the Cargo-built `pg-spawnd` and a temporary
+host profile. It fixes local hardware at one writer place and supplies a
+build-drive mount on debug Linux or a pinned legacy Cargo target on other
+builds, so disk refusal checks are independent of the runner's setup.
 Healthy, fresh targets are ranked by available RAM above their floor, then name.
 The overflow routing file supplies `hosts`, the `public_repos` allowlist and
 the orchestration thresholds below; legacy local limit overrides are ignored. A repository absent from the allowlist
@@ -53,9 +55,6 @@ If placement runs out of writer places, the capacity queue publishes
 `reason=no_writer_place` and `queue_position`. The supervisor rechecks admission
 for up to 24 hours and records the admitted run ID as `child_run_id`. Health
 reports flag live occupancy above the last recorded capacity.
-
-The placement integration test puts the Cargo-built `pg-spawnd` first on its
-Python child's executable search path so it exercises the current writer policy.
 
 ### Remote-first orchestration (D-5188, slice 1)
 
