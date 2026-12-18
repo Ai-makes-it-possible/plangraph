@@ -173,10 +173,11 @@ fn sync_cherry_pick(
     };
     let base = commit("old\n", "base");
     g(repo, &["checkout", "-qb", "alpha"]);
-    let patch = commit("fixed\n", "hotfix");
+    let first = commit("intermediate fix\n", "start hotfix");
+    let patch = commit("fixed\n", "finish hotfix");
     commit("extended fix\n", "extend hotfix");
     g(repo, &["checkout", "-q", "main"]);
-    g(repo, &["cherry-pick", "-x", &patch]);
+    g(repo, &["cherry-pick", "-x", &first, &patch]);
     assert_ne!(g(repo, &["rev-parse", "HEAD"]), patch);
     if let Some(path) = extra {
         std::fs::write(repo.join(path), "main addition\n").unwrap();

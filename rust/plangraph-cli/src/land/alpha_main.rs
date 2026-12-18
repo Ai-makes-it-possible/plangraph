@@ -1,6 +1,6 @@
 //! Isolate the only conflict the main catch-up can resolve automatically.
 use super::git;
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 /// Prove that main's entire change to each conflicted path is already present in alpha's history.
 pub(super) fn equivalent(
@@ -10,7 +10,7 @@ pub(super) fn equivalent(
     conflicts: &[String],
 ) -> Result<bool, String> {
     let cherry = git::out(repo, &["cherry", alpha, main])?;
-    let patches: Vec<_> = cherry
+    let patches: BTreeSet<_> = cherry
         .lines()
         .filter_map(|line| line.strip_prefix("- "))
         .collect();
@@ -21,19 +21,35 @@ pub(super) fn equivalent(
     if fork.contains('\n') {
         return Ok(false);
     }
+    let main_commits = git::out(
+        repo,
+        &[
+            "rev-list",
+            "--first-parent",
+            "--reverse",
+            "--parents",
+            &format!("{fork}..{main}"),
+        ],
+    )?;
     for path in conflicts {
-        let main_change = path_delta(repo, &fork, main, path)?;
-        if main_change.is_empty() {
+        if path_delta(repo, &fork, main, path)?.is_empty() {
             return Ok(false);
         }
-        let mut proven = false;
-        for commit in &patches {
-            if path_delta(repo, &format!("{commit}^"), commit, path)? == main_change {
-                proven = true;
-                break;
+        let mut from = fork.as_str();
+        for line in main_commits.lines() {
+            let mut fields = line.split_ascii_whitespace();
+            let (Some(commit), Some(parent)) = (fields.next(), fields.next()) else {
+                return Ok(false);
+            };
+            if parent != from
+                || (!path_delta(repo, parent, commit, path)?.is_empty()
+                    && !patches.contains(commit))
+            {
+                return Ok(false);
             }
+            from = commit;
         }
-        if !proven {
+        if from != main {
             return Ok(false);
         }
     }
