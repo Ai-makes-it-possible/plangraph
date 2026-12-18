@@ -134,6 +134,8 @@ rust/plangraph-cli/src/fast_check_affected.rs -> docs/native-codex-writer.md
 rust/plangraph-cli/tests/support/fast_check_pytest.rs -> docs/native-codex-writer.md
 rust/plangraph-cli/src/fast_check_red.rs -> docs/native-codex-writer.md
 rust/plangraph-cli/src/fast_checks.rs -> docs/native-codex-writer.md
+rust/plangraph-cli/tests/fast_checks.rs -> docs/native-codex-writer.md
+rust/plangraph-cli/tests/fast_checks/red_results.rs -> docs/native-codex-writer.md
 rust/plangraph-cli/src/fast_check_retry.rs -> docs/native-codex-writer.md
 rust/plangraph-cli/src/router_ruling.rs -> docs/routing.md
 rust/pg-spawnd/src/lane_keeper.rs -> docs/native-writer-progress-admission.md

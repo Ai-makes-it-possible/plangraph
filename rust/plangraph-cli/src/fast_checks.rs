@@ -475,17 +475,7 @@ fn execute(args: &[String]) -> Result<()> {
     } else {
         retry::previous_steps(&root)?
     };
-    let python = if steps
-        .iter()
-        .chain(previous.iter().map(|(_, step)| step))
-        .any(|step| step.args[0] == "python3" && step.is_test())
-    {
-        let python = python::resolve(&root)?;
-        println!("fast-checks Python: {}", python.display());
-        Some(python)
-    } else {
-        None
-    };
+    let mut python = None;
     if let Some((pin, encoded, _mount, target, cargo_path, deadline)) =
         cargo.as_ref().filter(|_| !candidate)
     {
@@ -544,22 +534,33 @@ fn execute(args: &[String]) -> Result<()> {
         .chain(previous)
         .chain(steps.into_iter().map(|step| (None, step)))
     {
-        if prior.is_none()
-            && failures
-                .iter()
-                .any(|label: &String| label.starts_with("previous/"))
-        {
-            break;
-        }
         let test = step.is_test();
         if !lane && prior.is_none() && !failures.is_empty() && !test {
             continue;
         }
         let tick = Instant::now();
         let program = if step.args[0] == "python3" && test {
-            python
-                .as_deref()
-                .unwrap_or_else(|| Path::new(&step.args[0]))
+            match python.get_or_insert_with(|| {
+                python::resolve(&root)
+                    .inspect(|path| println!("fast-checks Python: {}", path.display()))
+            }) {
+                Ok(path) => path.as_path(),
+                Err(error) => {
+                    let label = if prior.is_some() {
+                        format!("previous/{}", step.label)
+                    } else {
+                        step.label
+                    };
+                    eprintln!("fast-checks: {label}: {error}");
+                    checks.push(Check {
+                        label: label.clone(),
+                        rc: 1,
+                        seconds: tick.elapsed().as_secs_f64(),
+                    });
+                    failures.push(label);
+                    continue;
+                }
+            }
         } else {
             Path::new(&step.args[0])
         };
@@ -706,7 +707,8 @@ fn execute(args: &[String]) -> Result<()> {
     );
     if !red_tests.is_empty() {
         println!("fast-checks red tests:");
-        for test in red_tests {
+        let mut printed = std::collections::HashSet::new();
+        for test in red_tests.iter().filter(|test| printed.insert(*test)) {
             println!("{test}");
         }
     }
