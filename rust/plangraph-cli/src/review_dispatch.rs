@@ -97,10 +97,10 @@ pub(super) fn spawn_one_seat(
             raw["seat_group"].as_str().unwrap_or("unknown")
         ));
     }
-    let records = extract_records(&raw)?;
     evaluate_seats(
         &range.source_root,
-        records,
+        &raw,
+        native,
         state_dir,
         slot,
         total,
@@ -164,7 +164,8 @@ fn spawn_legacy_seat(
 #[allow(clippy::too_many_arguments)]
 fn evaluate_seats(
     source_root: &Path,
-    records: Vec<Value>,
+    raw: &Value,
+    native: bool,
     state_dir: Option<&Path>,
     slot: usize,
     total: usize,
@@ -174,12 +175,18 @@ fn evaluate_seats(
     args: &ReviewArgs,
     alternate: Option<&str>,
 ) -> Result<Vec<SeatOutcome>, String> {
+    let records = extract_records(raw)?;
     let pair = requires_distinct_families(args.seats, alternate);
     let missing_pair = || format!("SEAT {slot}/{total} verdict=MISSING second family");
     if pair && records.len() != 2 {
         return Err(missing_pair());
     }
-    if !pair && records.len() != 1 {
+    let supervisor_pair = native
+        && alternate.is_none()
+        && raw["seat_group"].is_string()
+        && raw["seats"].as_array() == Some(&records)
+        && records.len() == 2;
+    if !pair && records.len() != 1 && !supervisor_pair {
         return Err(format!(
             "SEAT {slot}/{total}: expected 1 run record, received {}",
             records.len()
@@ -245,7 +252,7 @@ pub(super) fn recover_initial_dispatch(
     first_leg: Option<&str>,
     spawn: impl FnMut(&Value, &str) -> Result<SeatOutcome, String>,
 ) -> Result<(), String> {
-    if args.seats || args.dry_run {
+    if args.seats || args.dry_run || seats.len() != 1 {
         return Ok(());
     }
     fallback::recover(seats, legs, first_leg, spawn, std::thread::sleep)
@@ -269,17 +276,15 @@ mod tests {
         assert!(!requires_distinct_families(false, None));
     }
 
+    /// A native ordinary review can receive both fallback seats and needs both to pass.
     #[test]
     fn failed_outside_pair_has_no_approval() {
         let head = "a".repeat(40);
-        let args = parse_args(&[
-            "--head".into(),
-            head.clone(),
-            "--item".into(),
-            "demo:A".into(),
-        ])
-        .unwrap()
-        .unwrap();
+        let mut options = vec!["--head".into(), head.clone()];
+        let ordinary = parse_args(&options).unwrap().unwrap();
+        options.extend(["--item".into(), "demo:A".into()]);
+        let required = parse_args(&options).unwrap().unwrap();
+        assert!(!ordinary.seats && required.seats);
         let legs = [
             json!({"id":"primary","family":"subq"}),
             json!({"id":"second","family":"xiaomi"}),
@@ -299,18 +304,40 @@ mod tests {
             ),
             (pass(1), true),
         ] {
-            let mut seats = [pass(0), second]
-                .each_ref()
-                .map(|record| evaluate_seat_record(1, 1, &head, &[], record, None));
-            recover_initial_dispatch(&args, &mut seats, &legs, Some("primary"), |_, _| {
-                panic!("paired review must retain the supervisor outcomes")
-            })
-            .unwrap();
-            assert_eq!(
-                seats.each_ref().map(|seat| seat.run_id.as_str()),
-                ["run-0", "run-1"]
-            );
-            assert_eq!(all_seats_passed(&seats), approved);
+            let group = json!({"seat_group":"seats-fixture", "seats":[pass(0), second]});
+            let evaluate = |raw, native, args, alternate| {
+                evaluate_seats(
+                    Path::new("."),
+                    raw,
+                    native,
+                    None,
+                    1,
+                    1,
+                    &head,
+                    &[],
+                    &[],
+                    args,
+                    alternate,
+                )
+            };
+            assert!(evaluate(&group["seats"], true, &ordinary, None).is_err());
+            assert!(evaluate(&group, false, &ordinary, None).is_err());
+            assert!(evaluate(&group, true, &ordinary, Some("replacement")).is_err());
+            for args in [&ordinary, &required] {
+                let mut seats = evaluate(&group, true, args, None).unwrap();
+                recover_initial_dispatch(args, &mut seats, &legs, Some("primary"), |_, _| {
+                    panic!("paired review must retain the supervisor outcomes")
+                })
+                .unwrap();
+                assert_eq!(
+                    seats
+                        .iter()
+                        .map(|seat| seat.run_id.as_str())
+                        .collect::<Vec<_>>(),
+                    ["run-0", "run-1"]
+                );
+                assert_eq!(all_seats_passed(&seats), approved);
+            }
         }
     }
 }
