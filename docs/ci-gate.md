@@ -209,6 +209,25 @@ a commit that removes more Python lines than it adds and adds only one literal
 extensions require net deletions or a matching
 allowlist entry backed by an operator decision from the base.
 
+## Merge candidate checks before queueing
+
+Fetch `origin/main` in the checkout of the exact pull request head. Run the lane gate for
+the commits it introduces and check the merge candidate in a detached checkout.
+
+```sh
+git fetch origin main
+plangraph fast-checks --lane --owned-worktree
+plangraph fast-checks --merge-candidate --owned-worktree
+plangraph fast-checks --require-merge-candidate "$(git rev-parse HEAD)"
+```
+
+The candidate receipt records the pull request head, main SHA, merged tree ID, and results
+of `cargo fmt --all --check`, workspace Clippy with `-D warnings`, and workspace tests
+with `--no-fail-fast`. Verify it immediately before offering the pull request to the queue.
+The verifier reads main from origin at admission and refuses stale evidence or a failed
+command. The legacy `land` path calls the same verifier before offering a Plangraph train.
+If main advances, refresh the candidate receipt against the new main SHA.
+
 ## Changed-test replay for the legacy Python batch builder
 
 For new work, use the [pull request and merge queue rules](../AGENTS.md#branches-and-landing).

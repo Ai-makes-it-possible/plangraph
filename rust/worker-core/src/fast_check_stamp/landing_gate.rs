@@ -1,33 +1,40 @@
 //! Exact-head evidence for the whole-workspace landing gate.
 
-use super::{bound_tree, fast_check_stamp, receipt_tree, render, text_is_green, Check};
+use super::{fast_check_stamp, object_id, receipt_tree, render, text_is_green, Check};
 use std::path::{Path, PathBuf};
 
+pub mod candidate;
+
+/// Formatting and lint commands shared by the lane gate and merge candidate.
+pub const FMT: (&str, &[&str]) = (
+    "gate-fmt",
+    &[
+        "cargo",
+        "fmt",
+        "--all",
+        "--check",
+        "--manifest-path",
+        "rust/Cargo.toml",
+    ],
+);
+pub const CLIPPY: (&str, &[&str]) = (
+    "gate-clippy",
+    &[
+        "cargo",
+        "clippy",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--workspace",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings",
+    ],
+);
+
 pub const COMMANDS: &[(&str, &[&str])] = &[
-    (
-        "gate-fmt",
-        &[
-            "cargo",
-            "fmt",
-            "--check",
-            "--manifest-path",
-            "rust/Cargo.toml",
-        ],
-    ),
-    (
-        "gate-clippy",
-        &[
-            "cargo",
-            "clippy",
-            "--manifest-path",
-            "rust/Cargo.toml",
-            "--workspace",
-            "--all-targets",
-            "--",
-            "-D",
-            "warnings",
-        ],
-    ),
+    FMT,
+    CLIPPY,
     (
         "gate-file-size",
         &[
@@ -49,14 +56,31 @@ fn path(repo: &Path, head: &str) -> Result<PathBuf, String> {
 
 /// Bind an ordered record of the checks and their precise commands to the verified tree.
 pub fn publish(repo: &Path, head: &str, tree: &str, checks: &[Check]) -> Result<(), String> {
-    let mut text = render(head, checks) + &format!("tree {tree}\n");
-    bound_tree(repo, head, &text)?;
-    for (label, argv) in COMMANDS {
+    if object_id(repo, &format!("{head}^{{tree}}"))? != tree {
+        return Err(format!("receipt tree differs from commit {head}"));
+    }
+    let text = render_gate(head, &format!("tree {tree}\n"), checks, COMMANDS);
+    write(&path(repo, head)?, &text)
+}
+
+/// Render the commands that actually have a result, including failed commands.
+fn render_gate(
+    head: &str,
+    metadata: &str,
+    checks: &[Check],
+    commands: &[(&str, &[&str])],
+) -> String {
+    let mut text = render(head, checks) + metadata;
+    for (label, argv) in commands {
         if checks.iter().any(|check| check.label == *label) {
             text.push_str(&format!("command {label} {}\n", argv.join(" ")));
         }
     }
-    let stamp = path(repo, head)?;
+    text
+}
+
+/// Replace the gate record atomically so readers never see a partial proof.
+fn write(stamp: &Path, text: &str) -> Result<(), String> {
     let parent = stamp.parent().ok_or("landing gate directory missing")?;
     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
@@ -65,16 +89,24 @@ pub fn publish(repo: &Path, head: &str, tree: &str, checks: &[Check]) -> Result<
     Ok(())
 }
 
-/// Require all three successful commands and the immutable tree of the landing candidate.
+/// Require all three successful commands and the literal tree of one commit.
 pub fn require_green(repo: &Path, head: &str) -> Result<(), String> {
     let refusal = || {
         format!("landing head {head} requires a green lane gate receipt (run fast-checks --lane --owned-worktree)")
     };
     let text = std::fs::read_to_string(path(repo, head)?).map_err(|_| refusal())?;
-    if receipt_tree(&text)?.is_none() || !text_is_green(&text, head) {
+    let tree = object_id(repo, &format!("{head}^{{tree}}"))?;
+    if !matches_gate(&text, head, &tree, COMMANDS) {
         return Err(refusal());
     }
-    bound_tree(repo, head, &text)?;
+    Ok(())
+}
+
+/// Verify the ordered check results, their exact commands and the verified tree.
+fn matches_gate(text: &str, head: &str, tree: &str, expected: &[(&str, &[&str])]) -> bool {
+    if receipt_tree(text) != Ok(Some(tree)) || !text_is_green(text, head) {
+        return false;
+    }
     let labels: Vec<_> = text
         .lines()
         .filter_map(|line| line.strip_prefix("check "))
@@ -84,15 +116,12 @@ pub fn require_green(repo: &Path, head: &str) -> Result<(), String> {
         .lines()
         .filter_map(|line| line.strip_prefix("command "))
         .collect();
-    let expected_labels: Vec<_> = COMMANDS.iter().map(|(label, _)| *label).collect();
-    let expected_commands: Vec<_> = COMMANDS
+    let expected_labels: Vec<_> = expected.iter().map(|(label, _)| *label).collect();
+    let expected_commands: Vec<_> = expected
         .iter()
         .map(|(label, argv)| format!("{label} {}", argv.join(" ")))
         .collect();
-    if labels != expected_labels || commands != expected_commands {
-        return Err(refusal());
-    }
-    Ok(())
+    labels == expected_labels && commands == expected_commands
 }
 
 #[cfg(test)]

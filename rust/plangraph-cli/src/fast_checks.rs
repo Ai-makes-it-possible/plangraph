@@ -182,6 +182,12 @@ fn execute(args: &[String]) -> Result<()> {
     if args.first().map(String::as_str) == Some("--dispatch") {
         return fleet::run(&args[1..]);
     }
+    if args.first().map(String::as_str) == Some("--require-merge-candidate") {
+        let [_, head] = args else {
+            return Err("--require-merge-candidate requires one full head object ID".into());
+        };
+        return lane_gate::require_candidate(Path::new("."), head);
+    }
     if args.first().map(String::as_str) == Some("--receipt-ref") {
         // The pre-push hook asks which receipt ref belongs to a lane ref: one mapping, in one place.
         let target = args.get(1).ok_or("--receipt-ref requires a ref")?;
@@ -259,6 +265,7 @@ fn execute(args: &[String]) -> Result<()> {
     let mut owned = false;
     let mut train = false;
     let mut lane = false;
+    let mut candidate = false;
     let mut rust_test_plan = false;
     let mut retry_unchanged = false;
     let mut retry_base = None;
@@ -269,6 +276,7 @@ fn execute(args: &[String]) -> Result<()> {
             "--plan" => dry = true,
             "--train" => train = true,
             "--lane" => lane = true,
+            "--merge-candidate" => candidate = true,
             "--retry-unchanged" => retry_unchanged = true,
             "--retry-base" => {
                 index += 1;
@@ -291,11 +299,15 @@ fn execute(args: &[String]) -> Result<()> {
     if retry_base.is_some() && !retry_unchanged {
         return Err("--retry-base requires --retry-unchanged".into());
     }
-    if lane && (train || rust_test_plan || retry_unchanged || files.is_some()) {
-        return Err("--lane runs only the whole-workspace gate".into());
+    if (lane || candidate)
+        && (lane && candidate || train || rust_test_plan || retry_unchanged || files.is_some())
+    {
+        return Err(
+            "--lane and --merge-candidate each require a dedicated whole-workspace run".into(),
+        );
     }
-    if lane && !dry && !owned && std::env::var_os(owned::RESULTS_ENV).is_none() {
-        return Err("--lane requires --owned-worktree".into());
+    if (lane || candidate) && !dry && !owned && std::env::var_os(owned::RESULTS_ENV).is_none() {
+        return Err("--lane and --merge-candidate require --owned-worktree".into());
     }
     if rust_test_plan {
         if owned || train || files.is_some() {
@@ -311,9 +323,17 @@ fn execute(args: &[String]) -> Result<()> {
         if dry || files.is_some() {
             return Err("--owned-worktree checks the committed HEAD and cannot be used with --plan or --files".into());
         }
-        return owned::run(&root, args);
+        let head = pg_worker_core::git::git(&root, &["rev-parse", "--verify", "HEAD"])
+            .map_err(|error| error.to_string())?;
+        let merged = candidate
+            .then(|| {
+                use stamp::landing_gate::candidate::{tracking_main, Candidate};
+                Candidate::merge(&root, &head, &tracking_main(&root)?)
+            })
+            .transpose()?;
+        return owned::run_at(&root, args, &head, merged);
     }
-    let (gate, paths) = if lane {
+    let (gate, paths) = if lane || candidate {
         (gate::Gate::Selector, Vec::new())
     } else {
         gate::inputs(&root, &base, files, dry)?
@@ -322,10 +342,14 @@ fn execute(args: &[String]) -> Result<()> {
         selection,
         mut steps,
         _scratch,
-    } = if lane {
+    } = if lane || candidate {
         gate::Plan {
             selection: String::new(),
-            steps: lane_gate::steps(),
+            steps: if lane {
+                lane_gate::steps()
+            } else {
+                lane_gate::candidate_steps()
+            },
             _scratch: None,
         }
     } else {
@@ -341,7 +365,7 @@ fn execute(args: &[String]) -> Result<()> {
     let retry_paths = retry_base
         .map(|base| gate::inputs(&root, base, None, true).map(|(_, paths)| paths))
         .transpose()?;
-    let base_replay = if lane {
+    let base_replay = if lane || candidate {
         None
     } else {
         replay::failed_check(&root, &base)
@@ -443,7 +467,7 @@ fn execute(args: &[String]) -> Result<()> {
     };
     let mut failures = Vec::new();
     let mut red_tests = Vec::new();
-    let previous = if lane {
+    let previous = if lane || candidate {
         Vec::new()
     } else {
         retry::previous_steps(&root)?
@@ -459,7 +483,9 @@ fn execute(args: &[String]) -> Result<()> {
     } else {
         None
     };
-    if let Some((pin, encoded, _mount, target, cargo_path, deadline)) = &cargo {
+    if let Some((pin, encoded, _mount, target, cargo_path, deadline)) =
+        cargo.as_ref().filter(|_| !candidate)
+    {
         for step in steps.iter().filter(|step| readiness::applies(step)) {
             let mut command = Command::new(&step.args[0]);
             replay::scrub_test_env(&mut command);

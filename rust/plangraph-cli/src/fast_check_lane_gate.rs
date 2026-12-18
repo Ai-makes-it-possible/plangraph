@@ -1,14 +1,34 @@
 //! Run the whole-workspace push gate without selecting or executing test commands.
 
-use super::{step, Step};
+use super::{step, Result, Step};
+use pg_worker_core::fast_check_stamp::landing_gate::{self, candidate};
+use std::path::Path;
 
 /// The exact formatting, lint and document headroom commands required of the landing head.
 pub(super) fn steps() -> Vec<Step> {
-    use pg_worker_core::fast_check_stamp::landing_gate::COMMANDS;
-    COMMANDS
+    steps_for(landing_gate::COMMANDS)
+}
+
+/// Check the entire merged workspace before queue admission.
+pub(super) fn candidate_steps() -> Vec<Step> {
+    steps_for(candidate::COMMANDS)
+}
+
+/// Project the receipt command policy directly into the existing runner.
+fn steps_for(commands: &[(&str, &[&str])]) -> Vec<Step> {
+    commands
         .iter()
         .map(|(label, argv)| step(label, argv))
         .collect()
+}
+
+/// Read main from origin at admission, so an outdated tracking ref cannot admit a pull request.
+pub(super) fn require_candidate(root: &Path, head: &str) -> Result<()> {
+    let main = pg_worker_core::lane_delete::remote_sha(root, "origin", "refs/heads/main")
+        .map_err(|error| format!("cannot read current origin/main for queue admission: {error}"))?
+        .ok_or("origin has no refs/heads/main for queue admission")?;
+    candidate::require_green(root, head, &main)?;
+    landing_gate::require_green(root, head)
 }
 
 #[cfg(test)]
@@ -26,6 +46,7 @@ mod tests {
             [
                 "cargo",
                 "fmt",
+                "--all",
                 "--check",
                 "--manifest-path",
                 "rust/Cargo.toml"
