@@ -25,7 +25,7 @@ pub(super) fn forge(ctx: &Context<'_>) -> Result<(Gh, PathBuf), String> {
             repo: repository(slug)?,
         }
     } else {
-        repo_check::source(&repo, "main")?.gh
+        repo_check::source(&repo, "main", ctx.env)?.gh
     };
     Ok((forge, repo))
 }

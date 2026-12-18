@@ -1,12 +1,25 @@
 use super::repo::{candidates, red_signals, Candidate};
 use crate::land::{
     main_gh,
-    main_state::{Attempt, Job, Run},
+    main_state::{Attempt, Job, Matrix, Run},
 };
 use crate::oversight::finding::Severity;
 use pg_worker_core::{fast_check_stamp::full, git_test_support, worktree};
 use serde_json::json;
 use sha2::{Digest, Sha256};
+
+/// Supply a complete CI attempt with a single controlled gate conclusion.
+fn jobs_for(matrix: &Matrix, tier: &str, gate: &str) -> Vec<Job> {
+    matrix.tiers[tier]
+        .keys()
+        .map(|name| Job {
+            name: name.clone(),
+            conclusion: Some(if name == "ci-gate" { gate } else { "success" }.into()),
+            partial_log: false,
+            tests: vec![],
+        })
+        .collect()
+}
 
 #[test]
 fn red_required_job_for_15_min_fires() {
@@ -23,12 +36,7 @@ fn red_required_job_for_15_min_fires() {
             started: 100,
             concluded: 1000,
             tier: "hosted".into(),
-            jobs: vec![Job {
-                name: "ci-gate".into(),
-                conclusion: Some("failure".into()),
-                partial_log: false,
-                tests: vec![],
-            }],
+            jobs: jobs_for(&matrix, "hosted", "failure"),
         }],
     }];
     let (early, previous) = red_signals(&runs, &matrix, &Default::default(), 1899, 900);
@@ -55,19 +63,14 @@ fn main_red_ignores_later_success_on_another_ref() {
             started: 100,
             concluded: 1000,
             tier: "hosted".into(),
-            jobs: vec![Job {
-                name: "ci-gate".into(),
-                conclusion: Some("failure".into()),
-                partial_log: false,
-                tests: vec![],
-            }],
+            jobs: jobs_for(&matrix, "hosted", "failure"),
         }],
     };
     let mut green = red.clone();
     green.id = 2;
     green.attempts[0].concluded = 1100;
     green.attempts[0].conclusion = Some("success".into());
-    green.attempts[0].jobs[0].conclusion = Some("success".into());
+    green.attempts[0].jobs = jobs_for(&matrix, "hosted", "success");
     for fast in [false, true] {
         green.fast = fast;
         green.refname = "land/train-fixture".into();
@@ -86,6 +89,7 @@ fn main_red_ignores_later_success_on_another_ref() {
     let mut fast = red.clone();
     fast.fast = true;
     fast.attempts[0].tier = "fast".into();
+    fast.attempts[0].jobs = jobs_for(&matrix, "fast", "failure");
     let (signals, _) = red_signals(
         &[fast.clone(), green.clone()],
         &matrix,
@@ -94,9 +98,9 @@ fn main_red_ignores_later_success_on_another_ref() {
         900,
     );
     assert_eq!(signals.len(), 1);
-    fast.attempts[0].jobs[0].conclusion = Some("success".into());
+    fast.attempts[0].jobs = jobs_for(&matrix, "fast", "success");
     green.attempts[0].concluded = 1000;
-    green.attempts[0].jobs[0].conclusion = Some("failure".into());
+    green.attempts[0].jobs = jobs_for(&matrix, "hosted", "failure");
     let (signals, _) = red_signals(&[fast, green], &matrix, &Default::default(), 1900, 900);
     assert_eq!(signals[0].evidence["run"], 2);
 }
@@ -178,7 +182,17 @@ fn stamp_for_other_head_does_not_count() {
             std::slice::from_ref(row),
             now,
             1800,
-            |repo, head, now| full::verify_recorded_with_registry(repo, head, now, &registry_path),
+            |repo, head, now| {
+                super::repo::verify_full(
+                    &std::collections::BTreeMap::from([(
+                        full::REGISTRY_ENV.into(),
+                        registry_path.to_string_lossy().into(),
+                    )]),
+                    repo,
+                    head,
+                    now,
+                )
+            },
         )
     };
     let check = |stamp: &serde_json::Value| {
@@ -219,4 +233,67 @@ fn stamp_for_other_head_does_not_count() {
         wrong[field] = other;
         assert_eq!(check(&wrong).len(), 1, "{field}");
     }
+}
+
+/// Select and the gate are required even when GitHub marks a job neutral or skipped.
+#[test]
+fn required_jobs_report_missing_skipped_and_neutral() {
+    let matrix = main_gh::matrix_from_toml(main_gh::MATRIX).unwrap();
+    let job = |name: &str, conclusion: &str| Job {
+        name: name.into(),
+        conclusion: Some(conclusion.into()),
+        partial_log: false,
+        tests: vec![],
+    };
+    let select_name = matrix.tiers["hosted"]
+        .iter()
+        .find(|(_, suite)| suite.as_str() == "select")
+        .unwrap()
+        .0;
+    for conclusion in [None, Some("neutral"), Some("skipped")] {
+        let mut jobs = vec![job("ci-gate", "success")];
+        jobs.extend(conclusion.map(|value| job(select_name, value)));
+        let runs = [Run {
+            id: 1,
+            event: "push".into(),
+            refname: "main".into(),
+            fast: false,
+            attempts: vec![Attempt {
+                number: 1,
+                status: "completed".into(),
+                conclusion: Some("success".into()),
+                started: 10,
+                concluded: 100,
+                tier: "hosted".into(),
+                jobs,
+            }],
+        }];
+        let signals = red_signals(&runs, &matrix, &Default::default(), 200, 100).0;
+        let select = signals
+            .iter()
+            .find(|signal| signal.subject == *select_name)
+            .unwrap();
+        assert_eq!(
+            select.evidence["conclusion"],
+            conclusion.unwrap_or("missing")
+        );
+    }
+}
+
+/// The forge source trusts the landing app from the service's effective settings.
+#[test]
+fn main_source_uses_the_effective_landing_app() {
+    let (dir, _) = candidate();
+    let status = git_test_support::command(dir.path())
+        .args(["remote", "add", "origin", "fixture/repository"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let env = std::collections::BTreeMap::from([("PLANGRAPH_LAND_APP_ID".into(), "123456".into())]);
+    assert_eq!(
+        super::repo::source(dir.path(), "main", &env)
+            .unwrap()
+            .land_app,
+        Some(123456)
+    );
 }
