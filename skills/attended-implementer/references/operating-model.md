@@ -199,8 +199,8 @@ queue checks are green. A ready pull request needs no separate owner approval.
   The keeper handles the close automatically. Report feeder state with each landing.
 - The installed host-sync unit invokes `plangraph host-sync run` on each host to install the
   new main. Read it back. Fix a host that stays behind in host-sync and never update it by hand.
-- Keep the owner's approval for a keeper schema change, keeper restart or feeder switch. Never
-  restart the keeper on a schema older than the code needs. Write rollout and rollback in code
+- Keep the owner's approval for a keeper schema change, keeper restart or feeder switch.
+  Never restart the keeper on a schema older than the code needs. Write rollout and rollback in code
   with precondition, change, readback and rollback per step. Run them dry and obtain another
   family's review before first use.
 

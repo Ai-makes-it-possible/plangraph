@@ -15,7 +15,7 @@ Read before a landing, a close, or a keeper verb.
 - The assigned attended session admits reviewed pull requests to the GitHub merge queue.
   Open each against `main` from its own batch branch. Run pull request checks in parallel
   and require the applicable review coverage and required checks before queueing. Verify
-  the review against the candidate head and keep legacy approvals confined to legacy jobs.
+  each review's binding to the exact PR head and keep legacy approvals confined to legacy jobs.
 - Reuse stored passes for unchanged reviewed blobs. Re-review the delta from the last
   reviewed head after a substantive fix. For a `.docs-map` conflict, merge main into the
   affected branch and retain the union of mappings from both sides.
