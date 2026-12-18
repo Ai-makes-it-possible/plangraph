@@ -5,8 +5,8 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::process::Stdio;
 
-/// Exercise the Keeper adapter against coverage with one reporting host.
-fn proof(required: &str) -> Value {
+/// Exercise the Keeper adapter against a two-host roster, optionally missing one receipt.
+fn proof(required: &str, second_covers: bool) -> Value {
     let mut command = test_python::command();
     let mut child = command
         .args([
@@ -19,9 +19,10 @@ fn proof(required: &str) -> Value {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let second = second_covers.then(|| json!(["release-two", ["landed"], ["plangraph"]]));
     let input = json!([
         {"description": required},
-        {"host-one": ["release-one", ["landed"], ["plangraph"]]},
+        {"host-one": ["release-one", ["landed"], ["plangraph"]], "host-two": second},
         ["landed"],
         ["bin:plangraph"],
     ]);
@@ -37,12 +38,24 @@ fn proof(required: &str) -> Value {
 
 #[test]
 fn host_sync_proof_requires_every_named_host() {
-    assert!(proof("Deploy-Hosts: host-two").is_null());
-    assert!(proof("Deploy-Hosts: host-one, host-two").is_null());
-    let covered = proof("Deploy-Hosts: host-one");
+    assert!(proof("Deploy-Hosts: host-two", false).is_null());
+    assert!(proof("Deploy-Hosts: host-one, host-two", false).is_null());
+    let covered = proof("Deploy-Hosts: host-one", false);
     assert_eq!(covered["hosts"], json!({"host-one": "release-one"}));
     assert_eq!(covered["binaries"], json!({"host-one": ["bin:plangraph"]}));
-    assert_eq!(proof("No explicit hosts"), covered);
+    assert!(proof("No explicit hosts", false).is_null());
+}
+
+/// Words outside the roster cannot narrow deployment scope or block a named host's proof.
+#[test]
+fn deploy_host_prose_is_resolved_against_the_registered_hosts() {
+    let named = proof("Deploy-Hosts: host-one for the next rollout", false);
+    assert_eq!(named["hosts"], json!({"host-one": "release-one"}));
+    assert!(proof("Deploy-Hosts: for the next rollout", false).is_null());
+    assert_eq!(
+        proof("Deploy-Hosts: for the next rollout", true)["hosts"],
+        json!({"host-one": "release-one", "host-two": "release-two"})
+    );
 }
 
 #[test]
@@ -56,12 +69,12 @@ from plangraph.keeper.store_close import CloseMixin
 
 class Store(CloseMixin):
     def _frozen_release_coverage(self, item):
-        return {'host-one': None}
+        return {'host-one': None, 'host-two': None, 'host-three': None}
     def _evidence(self, key):
         return []
 
 print(json.dumps(Store()._deploy_pending(
-    {'key': 'demo:H-1', 'description': 'Deploy-Hosts: host-one, host-two'},
+    {'key': 'demo:H-1', 'description': 'Deploy-Hosts: host-one, host-two for the rollout'},
     ['rust/example/src/main.rs'], None)))
 "#,
         ])

@@ -64,7 +64,7 @@ impl ScheduleTiming {
 #[derive(Debug, PartialEq)]
 pub enum Refresh {
     Ready,
-    /// The keeper scan was still `running` when the wait ended.
+    /// The refresh was running or interrupted by a restart when the wait ended.
     Pending {
         waited_secs: u64,
     },
@@ -506,8 +506,7 @@ fn refresh_call(control: &dyn Transport, action: &str, deadline: Instant) -> Res
     }
 }
 
-/// Start the keeper scan (`resume` continues a fresh completed one) and wait for it. A scan still
-/// `running` at the wait is [`Refresh::Pending`]; every other failure stays an error.
+/// Wait for the keeper scan, resuming it if a replacement keeper has lost its refresh state.
 fn refresh_index(
     control: &dyn Transport,
     timeout: Duration,
@@ -518,8 +517,9 @@ fn refresh_index(
     let verb = if resume { "resume" } else { "start" };
     let started = refresh_call(control, verb, deadline)?;
     let mut running = started["scan"].as_str() == Some("running");
+    let mut action = "status";
     loop {
-        let reply = match refresh_call(control, "status", deadline) {
+        let reply = match refresh_call(control, action, deadline) {
             Err(error) if running && error == KEEPER_TIMEOUT => {
                 return Ok(Refresh::Pending {
                     waited_secs: begun.elapsed().as_secs(),
@@ -529,8 +529,9 @@ fn refresh_index(
         };
         match reply["scan"].as_str() {
             Some("ready") => return Ok(Refresh::Ready),
-            Some("running") => {
+            Some(scan @ ("running" | "idle")) => {
                 running = true;
+                action = if scan == "idle" { "resume" } else { "status" };
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
                     return Ok(Refresh::Pending {

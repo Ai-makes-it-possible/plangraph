@@ -2,6 +2,13 @@
 
 See [Keeper](KEEPER.md) for the storage model and verb contracts.
 
+## Registered deployment hosts
+
+Keeper resolves `Deploy-Hosts:` against the host-sync roster. If the line
+contains no registered host, every registered host must be covered. A registered
+host with an unreadable or missing receipt still belongs to the roster and
+blocks closure if the item requires it.
+
 ## Router retier of an in-review item (D-950 rule)
 
 The router may `edit` `review_tier` / `evidence_kinds` of a `claimed` or `in_review` item (the keeper allows it; an L1

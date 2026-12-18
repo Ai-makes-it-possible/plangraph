@@ -2,7 +2,7 @@
 
 - plan_source. Keeper item `plangraph:GATE-EVENT-REACTOR-STARTS-THE-NEXT-MECHANICAL-STEP` and the owner's site observations on 2026-12-16.
 - base commit. `ba40a0cf51dc80d7f955e8e35bffefc0fe6b8eec`
-- card SHA-256. `9dd16253160ccf86575eef7fea41175edcff6f0dff495730fa098adbe72a5f85`
+- card SHA-256. `6d99a00a64eddf50f52e9c8c5c979a8a02daaf484d83483f50e28bba4c9be5d0`
 - tree SHA-256. `1bf5a7e909f57b506e03fcbc0b96063c5007975d1663e0e67e668d943d0b8136`
 - evidence_after_deploy. Collect a 24-hour reaction and idle ledger from both target work hosts, with the cutover and retirement receipts for the polling script.
 

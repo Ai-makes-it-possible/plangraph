@@ -149,7 +149,10 @@ initializer selects local tests that explicitly import the package or a changed
 export. Local selection stops at re-export boundaries. The selector reports
 additional files deferred to CI. Workflow-only changes select CI regression
 tests in local preflight and affected pull request CI. Merge groups and manual
-dispatches run the full suite. Pushes to main run the fast gates.
+dispatches run the full suite. Full-suite evidence for a same-repository train or
+`ci-full` pull request into the default branch can come from a verified dispatch
+for the candidate tree. Run the full suite when there is no reusable evidence.
+Pushes to main run the fast gates.
 Bounded `plangraph fast-checks` also selects Rust tests that name a changed
 Python input, including the Keeper priority fixture for `store_input.py`.
 Outside file-only local preflight, conftest/shared helpers, config, and deleted or unmapped files can

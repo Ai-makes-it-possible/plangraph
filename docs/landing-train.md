@@ -441,10 +441,11 @@ in a private shared scratch checkout (`git::Checkout::new`, never adopted and re
 stay untouched). Picks whose patch makes no change against the train head (already applied upstream or initially empty)
 are dropped with `cherry-pick --skip`; a conflict aborts the pick and refuses naming the sorted unmerged files.
 
-When the replay succeeds, `tools/ci_select.py entry-set --base <train head> --head <joined head> --root <checkout> --run`
-runs from a separate scratch checkout of the train-head object (never from the batch) under isolated Python (`-I -B`)
-and `cut_gate::pin_env`. On success it prints `join ok` noting that the scratch head is not retained; on failure it
-refuses with the exact batch base, batch head and train head, followed by the last 40 lines of combined output.
+When the replay succeeds, the entry selector runs from a separate scratch checkout of the train-head object
+with `cut_gate::pin_env`. It uses the train's Rust `plangraph ci entry-set` when present, or its historical
+`tools/ci_select.py entry-set` under isolated Python (`-I -B`). After either selector succeeds, the join command
+prints `join ok` and notes that the scratch head is discarded. When a selector fails, the join command reports
+the exact batch base, batch head and train head, followed by up to 40 lines from the end of combined output.
 The joined regression inventory runs the Rust pre-push fixtures with the built CLI, including missing-preflight and refusal logging checks.
 
 ## Documentation writeback
