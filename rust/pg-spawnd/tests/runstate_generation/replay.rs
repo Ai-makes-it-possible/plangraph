@@ -54,13 +54,44 @@ fn bundle_pairs(bundle: &Path) -> Vec<Pair> {
         .collect()
 }
 
-/// Install the release and run all 12 pairs through the same public entry points.
+/// The explicit B16 replay must fail before setup when its bundle is missing.
 #[test]
+fn owner_state_replay_requires_bundle() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "replay::owner_state_replay",
+            "--include-ignored",
+            "--nocapture",
+        ])
+        .env_remove("PLANGRAPH_B16_BUNDLE")
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("set PLANGRAPH_B16_BUNDLE"),
+        "{output:?}"
+    );
+}
+
+/// Replay the supplied B16 captures through the installed CLI and MCP.
+#[test]
+#[ignore = "requires an extracted B16 bundle in PLANGRAPH_B16_BUNDLE"]
 fn owner_state_replay() {
-    let pairs = match std::env::var_os("PLANGRAPH_B16_BUNDLE").filter(|path| !path.is_empty()) {
-        Some(bundle) => bundle_pairs(Path::new(&bundle)),
-        None => fixture_pairs(),
-    };
+    let bundle = std::env::var_os("PLANGRAPH_B16_BUNDLE")
+        .filter(|path| !path.is_empty())
+        .expect("set PLANGRAPH_B16_BUNDLE to an extracted B16 bundle directory");
+    assert_owner_state_projection(&bundle_pairs(Path::new(&bundle)));
+}
+
+/// Exercise installed owner-state projection in CI with repository fixtures.
+#[test]
+fn owner_state_projection_fixtures() {
+    assert_owner_state_projection(&fixture_pairs());
+}
+
+/// Install the release and verify the supplied pairs through the public entry points.
+fn assert_owner_state_projection(pairs: &[Pair]) {
     assert_eq!(pairs.len(), 12, "B16 paired inventory size");
 
     let root = crate::common::TempDir::new();
@@ -72,7 +103,7 @@ fn owner_state_replay() {
     let mut ids = BTreeSet::new();
     let mut hosts = BTreeSet::new();
     let mut failures = 0;
-    for pair in &pairs {
+    for pair in pairs {
         let id = pair.dispatcher["run_id"]
             .as_str()
             .filter(|id| valid_run_id(id))
@@ -115,7 +146,7 @@ fn owner_state_replay() {
     };
     assert_active_pairs(&cli_ps(), &ids);
 
-    for pair in &pairs {
+    for pair in pairs {
         let id = pair.owner["run_id"].as_str().unwrap();
         let code = i32::try_from(
             pair.owner["exit_code"]
@@ -162,7 +193,7 @@ fn owner_state_replay() {
     );
     let mcp_ps = |shim: &mut Shim| shim.run_tool("plangraph_agent_ps", json!({}));
     assert_active_pairs(&mcp_ps(&mut shim), &ids);
-    for pair in &pairs {
+    for pair in pairs {
         let id = pair.owner["run_id"].as_str().unwrap();
         publish(&mcp_owner, &pair.owner);
         let spawned = shim.run_tool(
