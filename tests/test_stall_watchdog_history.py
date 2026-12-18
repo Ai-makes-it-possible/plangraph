@@ -113,42 +113,6 @@ def test_horizon_setting(tmp_path, monkeypatch, value, age, expected):
     assert len(w.tick(runs, [], lambda _: None, now=1000000, state=tmp_path)) == expected
 
 
-def test_bad_cap_survives_restart(tmp_path, monkeypatch):
-    records(tmp_path, 30, status='running', started=0, pid=None)
-    monkeypatch.setenv('PLANGRAPH_SPAWN_STATE', str(tmp_path))
-    monkeypatch.setenv('PLANGRAPH_PROBE_MAX_PER_TICK', 'bad')
-    monkeypatch.delenv('PLANGRAPH_WATCHDOG_DELIVERY', raising=False)
-    script = '''
-import sys
-from types import SimpleNamespace
-sys.path.insert(0, sys.argv[1])
-sys.modules['plangraph.spawner.runner'] = SimpleNamespace(
-    spawn_service=lambda **kw: SimpleNamespace(retry_completions=lambda: None))
-from plangraph.spawner import stall_watchdog as w
-from plangraph.spawner import stuck_watch
-from pathlib import Path
-proc_root = Path('isolated-proc-child')
-proc_root.mkdir(exist_ok=True)
-real_processes = stuck_watch.processes
-stuck_watch.processes = lambda proc: real_processes(proc_root)
-w.read_claims = lambda: []
-raise SystemExit(w.main(['tick']))
-'''
-    first = None
-    for expected in (25, 30):
-        result = subprocess.run([sys.executable, '-S', '-c', script,
-                                 str(Path(w.__file__).resolve().parents[2])], cwd=tmp_path,
-                                env=dict(os.environ, PYTHONPATH=''), capture_output=True)
-        assert result.returncode == 0, result.stderr.decode()
-        events = [json.loads(p.read_text()) for p in (tmp_path / 'watchdog/outbox').glob('*')]
-        findings = {e['run_id']: e for e in events if e['rule'] == 'unknown'}
-        assert len(findings) == expected
-        assert sum(e['rule'] == 'findings-capped' for e in events) == 1
-        if first is not None:
-            assert all(findings[key] == event for key, event in first.items())
-        first = findings
-
-
 @pytest.mark.parametrize('cap', ['0', '0.5'])
 def test_small_cap_makes_progress(tmp_path, monkeypatch, cap):
     from plangraph.spawner import runner

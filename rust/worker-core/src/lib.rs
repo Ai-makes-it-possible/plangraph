@@ -171,5 +171,6 @@ mod cargo_pool_trim;
 pub mod cargo_run_target;
 pub mod claude_job_reports;
 pub mod cleanup_policy;
+pub mod compiler_cache;
 #[cfg(target_os = "linux")]
 mod disk_finished_runs;

@@ -1,6 +1,7 @@
 //! Build resources shared by commands using a Cargo target pool.
 use super::try_pool_slots;
 use crate::cargo_cache::try_exclusive_lease;
+use crate::rust_build::BuildMode;
 use std::{io, path::Path, process::Command};
 
 /// The effective CPU count of this process, including the host's affinity restrictions.
@@ -26,11 +27,13 @@ pub fn busy_slots(primary: &Path) -> io::Result<usize> {
     Ok(busy)
 }
 
+/// Configure a build using the admitted pool's job budget and the caller's reuse mode.
 pub fn configure_build_command(
     command: &mut Command,
     primary: &Path,
     cores: usize,
     job_limit: Option<usize>,
+    mode: BuildMode,
 ) -> io::Result<()> {
     let busy = busy_slots(primary)?;
     let settings = crate::rust_build::RustBuild::current();
@@ -38,7 +41,10 @@ pub fn configure_build_command(
     if let Some(limit) = job_limit {
         jobs = jobs.min(limit).max(1);
     }
-    settings.apply(command, jobs);
+    match mode {
+        BuildMode::Writer => settings.apply(command, jobs),
+        BuildMode::Suite => settings.apply_suite(command, jobs),
+    }
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;

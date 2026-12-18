@@ -144,7 +144,9 @@ fn ci_select_rust_repository_inputs_are_selected() {
         "tools/probe_admission_policy_guard.py",
         "tests/test_fleet_snapshot.py",
         "deploy/omniroute/lib/invoke-go-gate.ps1",
+        "deploy/omniroute/README.md",
         "deploy/omniroute/clients/models.md",
+        "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv",
         "AGENTS.md",
         "skills/fleet-handoff/SKILL.md",
     ] {
