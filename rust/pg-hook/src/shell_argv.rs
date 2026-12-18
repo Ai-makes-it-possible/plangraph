@@ -267,13 +267,21 @@ pub fn directory_builtin<'a>(verb: &str, args: &'a [String]) -> Option<Directory
                 ["-n", rest @ ..] => (true, rest),
                 rest => (false, rest),
             };
-            let operands = operands.strip_prefix(&["--"]).unwrap_or(operands);
+            let (terminated, operands) = match operands {
+                ["--", rest @ ..] => (true, rest),
+                rest => (false, rest),
+            };
             Some(match (verb, operands, no_cd) {
-                ("pushd", [path], true) if !path.starts_with(['+', '-']) => StackPush(path),
+                ("pushd", [path], true) if terminated || !path.starts_with(['+', '-']) => {
+                    StackPush(path)
+                }
                 (_, _, true) => StackOnly,
                 ("pushd", [], false) => Swap,
+                ("popd", _, false) if terminated => Pop,
                 ("popd", [] | ["+0"], false) => Pop,
-                ("pushd", [path], false) if !path.starts_with(['+', '-']) => Push(path),
+                ("pushd", [path], false) if terminated || !path.starts_with(['+', '-']) => {
+                    Push(path)
+                }
                 ("pushd" | "popd", [position], false) => {
                     stack_index(position).map_or(Unknown, |(index, from_end)| {
                         if verb == "pushd" {

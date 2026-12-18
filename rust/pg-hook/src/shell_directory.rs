@@ -50,10 +50,6 @@ impl ShellDirectories {
     ) -> bool {
         use DirectoryBuiltin::*;
         match action {
-            Cd("-", physical) => self
-                .previous
-                .clone()
-                .is_some_and(|path| self.enter(&path, physical)),
             Cd(word, _) | Push(word) | StackPush(word) => {
                 let path = expand(word);
                 if matches!(action, StackPush(_)) {
@@ -125,7 +121,7 @@ impl ShellDirectories {
             return stack.remove(offset - 1).is_some();
         }
         if offset == 0 && !remove {
-            return true;
+            return self.enter(Path::new("."), false);
         }
         let offset = offset.max(1);
         let Some(path) = stack.get(offset - 1).cloned() else {
@@ -154,12 +150,21 @@ impl ShellDirectories {
         true
     }
 
-    /// Update working and previous directories after a successful change.
+    /// Update working and previous directories after a successful change, including `cd -`.
     fn enter(&mut self, path: &Path, physical: bool) -> bool {
-        let Some(destination) = self
-            .resolve(path)
-            .and_then(|path| destination(&path, physical))
-        else {
+        let path = if path.as_os_str() == "-" {
+            let Some(previous) = self.previous.clone() else {
+                self.invalidate();
+                return false;
+            };
+            previous
+        } else {
+            let Some(path) = self.resolve(path) else {
+                return false;
+            };
+            path
+        };
+        let Some(destination) = destination(&path, physical) else {
             return false;
         };
         self.previous = self.cwd.replace(destination);
@@ -187,4 +192,23 @@ fn destination(path: &Path, physical: bool) -> Option<PathBuf> {
         }
     }
     logical.is_dir().then_some(logical)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A rotation to the current entry must still verify that the directory exists.
+    #[test]
+    fn review_current_rotation_checks_deleted_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let gone = temp.path().join("gone");
+        std::fs::create_dir(&gone).unwrap();
+        let mut directory = ShellDirectories::new(Some(gone.clone()));
+        std::fs::remove_dir(gone).unwrap();
+        for from_end in [false, true] {
+            let rotate = DirectoryBuiltin::Rotate { index: 0, from_end };
+            assert!(!directory.apply(rotate, |_| unreachable!()));
+        }
+    }
 }

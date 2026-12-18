@@ -313,12 +313,13 @@ The project Claude settings register `pg-hook secret-read` as a blocking
 The guard checks direct reads and shell file operands against
 `secret_paths.json`. A Grep call without a path uses the session working directory.
 Recursive Grep searches are checked for credential directories below the search root.
-The guard follows literal directory changes, including `cd -` after a tracked change and
-Bash directory stack operations. It validates directories before applying logical parent
-components and again before entering a saved directory. The guard refuses printing commands
-with unresolved relative operands. In clustered `cd` options, the last `L` or `P` selects logical or physical
-paths. Search exceptions follow option arity and output mode, including abbreviated GNU
-grep and ag values and ripgrep's JSON mode. The guard checks
+The guard follows literal directory changes and Bash directory stack operations, including
+the `--` option boundary. It validates directories before applying logical parent components
+and before entering a stack entry. Rotating to the current directory rechecks it and updates
+the previous directory. After `cd -` with an unknown previous directory, the guard refuses
+printing commands with unresolved relative operands. In clustered `cd` options, the last
+`L` or `P` selects logical or physical paths. Search exceptions follow option arity and output
+mode, including abbreviated GNU grep and ag values and ripgrep's JSON mode. The guard checks
 brace alternatives and ranges before tilde expansion. It resolves symlinks before checking parent
 components and preserves the closing quote when an ANSI-C control escape has no operand. It checks operands
 around descriptor redirects, inspects shell commands after attached options, and checks

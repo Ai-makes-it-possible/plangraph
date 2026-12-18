@@ -175,3 +175,56 @@ fn review_ripgrep_json_overrides_output_mode() {
         assert!(bash(&f, &command).is_none(), "{command}");
     }
 }
+
+/// Ripgrep consumes a separate value before reading the next output flag.
+#[test]
+fn review_ripgrep_value_options() {
+    let f = fixture();
+    for flag in ["--glob-not", "-G", "--in", "--max-bytes"] {
+        let command = format!("rg {flag} -q fixture ~/.config/plangraph/client.key");
+        assert!(bash(&f, &command).is_some(), "{command}");
+    }
+    let command = "rg --glob-not fixture -q pattern ~/.config/plangraph/client.key";
+    assert!(bash(&f, command).is_none());
+}
+
+/// Rotating to the current stack entry makes it the previous directory as well.
+#[test]
+fn review_current_stack_entry_updates_previous() {
+    let f = fixture();
+    for command in [
+        "cd ~/.config/plangraph; pushd +0; cd -; cat client.key",
+        "pushd ~/.config/plangraph; pushd -1; cd -; cat client.key",
+    ] {
+        assert!(bash(&f, command).is_some(), "{command}");
+    }
+}
+
+/// The option terminator distinguishes literal paths and an unindexed pop.
+#[test]
+fn review_stack_option_terminator() {
+    let f = fixture();
+    for name in ["+1", "-1"] {
+        std::fs::create_dir(f.config.join(name)).unwrap();
+    }
+    for command in [
+        "pushd ~/.config/plangraph; pushd -- +1; cat ../client.key",
+        "pushd ~/.config/plangraph; pushd -- -1; cat ../client.key",
+        "cd ~/.config/plangraph; pushd ~/work; popd -- +1; cat client.key",
+        "cd ~/.config/plangraph; cd ~/work; pushd -- -; cat client.key",
+        "pushd ~/.config/plangraph; pushd -n -- +1; popd; cat ../client.key",
+    ] {
+        let reason = bash(&f, command).unwrap_or_else(|| panic!("{command}"));
+        assert!(reason.contains("which holds keys"), "{reason}");
+    }
+}
+
+/// An inherited previous directory cannot be resolved from the tool's current directory.
+#[test]
+fn review_unknown_previous_invalidates_directory() {
+    let f = fixture();
+    let reason = bash(&f, "cd -; cat .config/plangraph/client.key").unwrap();
+    assert!(reason.contains("unresolved directory change"), "{reason}");
+    assert!(bash(&f, "cd -; cat ~/work/notes.txt").is_none());
+    assert!(bash(&f, "cd -; cd ~/work; cat notes.txt").is_none());
+}

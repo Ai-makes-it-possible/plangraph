@@ -22,7 +22,7 @@ impl SearchTool {
     fn short_value(self, flag: char) -> bool {
         match self {
             Self::Grep => "efmABCdD",
-            Self::Ripgrep => "efmABCgtTjMErd",
+            Self::Ripgrep => "efmABCgGtTjMErd",
             Self::Ag => "ABCgGmpW",
         }
         .contains(flag)
@@ -93,6 +93,7 @@ impl SearchTool {
                 "before-context",
                 "context",
                 "glob",
+                "glob-not",
                 "type",
                 "type-not",
                 "replace",
@@ -105,6 +106,8 @@ impl SearchTool {
                 "regex-size-limit",
                 "iglob",
                 "ignore-file",
+                "in",
+                "max-bytes",
                 "max-depth",
                 "max-filesize",
                 "type-add",
