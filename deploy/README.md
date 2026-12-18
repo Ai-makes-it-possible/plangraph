@@ -89,8 +89,9 @@ directory and `$HOME/.local/bin` on PATH, with Node.js available for Pyright.
 Append `--dry-run` to print the install commands.
 
 Normal bootstrap calls `python3 -m plangraph.spawner.stall_watchdog install --host linux`, which creates user
-units and enables `plangraph-stall-watchdog.timer`. Windows calls
-`python -m plangraph.spawner.stall_watchdog install --host windows`: it creates the recurring **Plangraph Stall Watchdog** scheduled task, not a systemd timer.
+units and enables `plangraph-stall-watchdog.timer`. On Windows,
+`plangraph windows-watchdog-install CHECKOUT PYTHON` creates the recurring **Plangraph Stall Watchdog** scheduled task.
+Bootstrap honors `PLANGRAPH_BIN` and builds the installer from the checkout when the installed CLI lacks that command.
 These persistent steps require human action or explicit pre-authorization; no sudo or linger workaround.
 On the orchestrator, separately run the same dry-run/review/authorized bootstrap to create units; the remote
 timer stays disabled: enrollment never enables it. On the orchestrator, run `bootstrap.sh --probe-host NAME --probe-config FILE`
@@ -126,3 +127,9 @@ Unchanged files and cached pins are skipped on rerun; verification still runs.
 Dry-run only describes these steps: no reads of secrets, writes, npm or network.
 No npm/curl diagnostics or private values are printed. A failed health check
 reports only its status; an unconfirmed path is skipped without another request.
+
+On Linux, bootstrap also calls `plangraph bootstrap-memory-copy` with the
+checkout and dry-run mode. On a host with `og-memory.env`, the Rust command
+installs the outage-copy timer through the deploy manifest. A dry run shows
+the planned timer without reading the checkout or writing user configuration.
+See [outage copy](../docs/og-memory-contract.md#read-only-outage-copy).

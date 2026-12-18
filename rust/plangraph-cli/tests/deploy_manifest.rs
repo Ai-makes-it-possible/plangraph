@@ -1,14 +1,36 @@
 //! The coverage gate: a unit file under `deploy/` or a binary target of a workspace crate that
 //! `deploy/manifest.toml` does not name fails here, in the existing `cargo test` job.
+#[path = "../../test_support/cargo_manifest.rs"]
+mod cargo_manifest;
+
 use plangraph_cli::deploy_manifest::{scan, Manifest};
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    cargo_manifest::manifest_dir()
         .join("../..")
         .canonicalize()
         .unwrap()
+}
+
+#[test]
+fn claude_hook_paths_are_deployed_on_every_host() {
+    let repo = repo();
+    let mut manifest = Manifest::load_from_repo(&repo).unwrap();
+    let settings = std::fs::read_to_string(repo.join(".claude/settings.json")).unwrap();
+    let hooks = manifest.claude_hook_binaries(&settings).unwrap();
+    let path = "~/.local/share/plangraph/hooks/pg-hook";
+    assert_eq!(hooks.get(path), Some(&("pg-hook", "pg-hook")));
+    manifest
+        .binary
+        .iter_mut()
+        .find(|entry| entry.bin == "pg-hook")
+        .unwrap()
+        .install_paths
+        .retain(|entry| entry.path != path);
+    let error = manifest.claude_hook_binaries(&settings).unwrap_err();
+    assert!(error.contains(path), "{error}");
 }
 
 #[test]
@@ -228,7 +250,7 @@ fn deploy_manifest_stall_watchdog_without_its_installer_fails_the_installer_chec
     );
 }
 
-/// A failure in the new observer leaves the Keeper's scheduled check running.
+/// The keeper check refreshes its host inputs and writes to the deployed keeper digest path.
 #[test]
 fn oversight_service_continues_to_keeper_after_an_observer_failure() {
     let unit =
@@ -239,7 +261,29 @@ fn oversight_service_continues_to_keeper_after_an_observer_failure() {
         .filter_map(|line| line.strip_prefix("ExecStart="));
     assert_eq!(
         commands.next(),
-        Some("-%h/.local/bin/plangraph oversight run --due")
+        Some("/usr/bin/python3 -m plangraph.keeper.cli --config %h/.local/share/plangraph/keeper.json oversight-check --out-dir %h/.local/share/plangraph/oversight")
     );
-    assert!(commands.next().unwrap().contains("plangraph.keeper.cli"));
+    assert!(commands.next().is_none());
+    assert!(unit
+        .lines()
+        .any(|line| line == "Wants=pg-oversight.service"));
+    assert!(unit.lines().any(
+        |line| line.strip_prefix("After=").is_some_and(|targets| targets
+            .split_whitespace()
+            .any(|unit| unit == "pg-oversight.service"))
+    ));
+    assert!(unit.contains("WorkingDirectory=%h/code/plangraph"));
+    assert!(unit.contains("Environment=PYTHONPATH=%h/code/plangraph/src"));
+}
+
+/// A timer-started landing tick pulls network readiness into its start transaction.
+#[test]
+fn land_train_tick_waits_for_network_online() {
+    let unit = include_str!("../../../deploy/systemd/pg-land-train-tick.service");
+    assert!(unit
+        .lines()
+        .any(|line| line == "Wants=network-online.target"));
+    assert!(unit
+        .lines()
+        .any(|line| line == "After=network-online.target"));
 }

@@ -86,10 +86,13 @@ const RUST_INPUTS: &[&str] = &[
     "catalog/review-leg-limits.json", // worker-core embeds review scope and runtime limits.
     "deploy/omniroute/clients/litellm/config.yaml",
     "deploy/omniroute/combos.json",
+    "deploy/omniroute/README.md",
+    "deploy/watchdog/watchdog.xml",
     "src/plangraph/config/improve_protected_paths.json",
     "docs/schemas/**",
     "docs/flow-watchdog.md",
     "docs/site-config.md", // rust/plangraph-cli/tests/site_config.rs parses its example.
+    "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv",
     "docs/placement-rules.md",
     "docs/rust-hooks.md",
     "docs/spawner-reliability.md",

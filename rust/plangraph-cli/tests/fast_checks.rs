@@ -1,3 +1,5 @@
+#[path = "fast_checks/plan.rs"]
+mod plan;
 #[cfg(test)]
 #[path = "../../test_support/python.rs"]
 mod test_python;
@@ -6,6 +8,7 @@ use pg_worker_core::{
     cargo_build_target::{BUILD_MOUNTS, PIN_ENV},
     fast_check_stamp::{self as stamp, Check},
 };
+use plan::{guard_runs, plan_line};
 use std::{fs, path::Path, process::Command};
 
 fn git(root: &Path, args: &[&str]) -> String {
@@ -44,38 +47,6 @@ fn publish_green_receipt(writer: &Path, head: &str) {
         }],
     )
     .unwrap();
-}
-
-/// How often a plan runs the bare-Python guard: as its own step, plus once inside the affected
-/// tests when their selection holds it.
-fn guard_runs(root: &std::path::Path, plan: &str, changed: &str) -> usize {
-    let own =
-        plan.contains("rust-test-env: python3 -m pytest -q tests/test_spawner_import_guard.py");
-    let selection = test_python::command()
-        .current_dir(root)
-        .args([
-            "tools/affected_tests.py",
-            "--base",
-            "origin/main",
-            "--local",
-            "--files-only",
-        ])
-        .args(["--changed", changed])
-        .output()
-        .unwrap();
-    let selected = String::from_utf8_lossy(&selection.stdout)
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .contains("\"tests/test_spawner_import_guard.py\"");
-    usize::from(own) + usize::from(plan.contains("affected-tests:") && selected)
-}
-
-/// The command of the plan step `label`.
-fn plan_line<'a>(plan: &'a str, label: &str) -> &'a str {
-    plan.lines()
-        .find_map(|line| line.strip_prefix(&format!("{label}: ")))
-        .unwrap_or_else(|| panic!("no {label} step: {plan}"))
 }
 
 #[test]
@@ -278,8 +249,13 @@ printf '%s\n' 'test result: ok. 1 passed; 0 failed; 0 ignored'
 
 #[path = "support/fast_check_pytest.rs"]
 mod fixture_pytest;
+#[cfg(unix)]
+#[path = "fast_checks/nextest.rs"]
+mod nextest;
 #[path = "support/fast_check_replay.rs"]
 mod replay;
+#[path = "support/fast_check_paths.rs"]
+mod runtime_paths;
 
 #[test]
 fn fast_checks_scrubs_affected_tests_and_refuses_a_passing_base_replay() {
@@ -809,6 +785,7 @@ esac
         "cargo",
         r#"#!/bin/sh
 case "$1" in
+nextest) echo '{"rust-suites":{}}';;
 clippy) test -z "$FAIL_CLIPPY";;
 test)
     case " $* " in *' --no-fail-fast '*) ;; *) exit 4;; esac
@@ -926,6 +903,10 @@ fn cargo_preparation_reports_cache_before_a_harness_can_run() {
         bin.path(),
         "cargo",
         r#"#!/bin/sh
+if [ "$1" = nextest ]; then
+    echo '{"rust-suites":{}}'
+    exit 0
+fi
 case " $* " in
   *" test "*" --no-run "*)
     if test "${FIXTURE_COMPILE_FAIL:-}" = 1; then

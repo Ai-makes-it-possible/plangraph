@@ -1,6 +1,19 @@
 //! Host rollout command dispatch and per-cycle output.
 use super::{oversight, Cycle};
-use std::{ffi::OsString, fs::File, io, path::PathBuf};
+use std::{
+    ffi::OsString,
+    fs::File,
+    io,
+    path::{Path, PathBuf},
+};
+
+/// Resolve the host-local policy shared by the timer and readback.
+pub(super) fn policy_path(home: &Path, xdg_config: Option<&Path>) -> PathBuf {
+    xdg_config
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| home.join(".config"))
+        .join("plangraph/host-sync.json")
+}
 
 /// Run one timer cycle with the local rollout policy or an explicit fixture config.
 pub(in crate::host_sync) fn run(args: &[OsString]) -> i32 {
@@ -10,10 +23,7 @@ pub(in crate::host_sync) fn run(args: &[OsString]) -> i32 {
         return 2;
     };
     let path = match args {
-        [] => env
-            .xdg_config_home
-            .unwrap_or_else(|| home.join(".config"))
-            .join("plangraph/host-sync.json"),
+        [] => policy_path(&home, env.xdg_config_home.as_deref()),
         [path] => PathBuf::from(path),
         _ => {
             eprintln!("usage: host-sync run [CONFIG]");

@@ -1,5 +1,6 @@
 [Unit]
 Description=plangraph mechanical native writer feeder
+Wants=network-online.target
 After=network-online.target
 
 [Service]
@@ -8,6 +9,6 @@ Type=oneshot
 KillMode=process
 WorkingDirectory=%h/code/plangraph
 EnvironmentFile=-%h/.config/plangraph/plangraph.env
-ExecStart=%h/.local/bin/plangraph feed --once --live-facts
+ExecStart=%h/.local/bin/plangraph feed --once --dry-run --live-facts
 TimeoutStartSec=110
 UMask=0077

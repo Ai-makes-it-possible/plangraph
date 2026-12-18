@@ -138,6 +138,14 @@ flags statically identifiable PowerShell, Node and Cargo launches with limits be
 Targets: typical affected run under 3 minutes; full parallel run under 8 minutes.
 These are performance goals, not assertions to weaken when a host is overloaded.
 
+### Workspace test inventory
+
+Fast checks run `cargo nextest list --workspace` before compiling the selected
+test targets when the main Rust job is selected or a workflow changes.
+Nextest must report at least one case for each harness-free integration target.
+Fast checks use Cargo metadata to resolve member globs and exclusions before
+reading the harness declarations in those manifests.
+
 ## Preflight Rust target and sccache
 
 Install the repository-pinned cargo-nextest release (see `.github/actions/setup-nextest/action.yml`)
@@ -152,6 +160,18 @@ nonempty `# reason:` comment above any nextest timeout override.
 The hosted `rust-test` jobs reuse the archive's `pg-spawnd` executable once the
 test helper verifies that the namespace target is the current shard's private
 target. Local checkouts that share a Cargo target keep checkout-specific CLI builds.
+The fast-check, dispatch, and foreign-repository integration fixtures use
+`NEXTEST_BIN_EXE_plangraph` when a nextest archive is relocated. Fixtures that
+read repository files resolve their checkout from the runner's
+`CARGO_MANIFEST_DIR`. Plain Cargo test runs can use the paths provided at
+compilation.
+
+Fleet fast-check dispatch applies the registry's `env.PATH` to capacity probes
+and check commands on remote WSL hosts. The WSL launcher accepts a
+colon-separated list of absolute guest directories.
+
+`plangraph postgres-test-source PATH` reads a test's source from stdin and
+returns the same Boolean classification used for committed Postgres inventories.
 
 `tools/preflight.py` runs its Rust family with a private `CARGO_TARGET_DIR`
 (`preflight-cargo-*` under `PLANGRAPH_PREFLIGHT_RUN_DIR`, default the parent of

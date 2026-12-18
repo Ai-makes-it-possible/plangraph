@@ -285,6 +285,24 @@ pub fn unit_env_files(
 /// them (`cargo metadata`): explicit `[[bin]]`, `src/main.rs`, `src/bin/*`, member globs, `exclude`
 /// and `autobins = false` are Cargo's own business, not a second implementation here.
 pub fn bin_targets(repo: &Path) -> Result<BTreeSet<(String, String)>, String> {
+    let metadata = workspace_metadata(repo)?;
+    let mut out = BTreeSet::new();
+    for package in metadata["packages"].as_array().into_iter().flatten() {
+        let name = package["name"].as_str().ok_or("package without a name")?;
+        for target in package["targets"].as_array().into_iter().flatten() {
+            let is_bin = target["kind"]
+                .as_array()
+                .is_some_and(|kinds| kinds.iter().any(|k| k == "bin"));
+            if let (true, Some(bin)) = (is_bin, target["name"].as_str()) {
+                out.insert((name.to_owned(), bin.to_owned()));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Use Cargo's resolved workspace inventory for members and their target declarations.
+pub(crate) fn workspace_metadata(repo: &Path) -> Result<serde_json::Value, String> {
     let rust = repo.join("rust");
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut command = Command::new(cargo);
@@ -308,21 +326,7 @@ pub fn bin_targets(repo: &Path) -> Result<BTreeSet<(String, String)>, String> {
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    let metadata: serde_json::Value =
-        serde_json::from_slice(&output.stdout).map_err(|e| format!("cargo metadata: {e}"))?;
-    let mut out = BTreeSet::new();
-    for package in metadata["packages"].as_array().into_iter().flatten() {
-        let name = package["name"].as_str().ok_or("package without a name")?;
-        for target in package["targets"].as_array().into_iter().flatten() {
-            let is_bin = target["kind"]
-                .as_array()
-                .is_some_and(|kinds| kinds.iter().any(|k| k == "bin"));
-            if let (true, Some(bin)) = (is_bin, target["name"].as_str()) {
-                out.insert((name.to_owned(), bin.to_owned()));
-            }
-        }
-    }
-    Ok(out)
+    serde_json::from_slice(&output.stdout).map_err(|e| format!("cargo metadata: {e}"))
 }
 
 /// `true` when the tracked unit file `deploy/<key>` is a template an installer must render: a `*.in`

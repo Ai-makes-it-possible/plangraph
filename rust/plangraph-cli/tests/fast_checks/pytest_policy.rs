@@ -54,6 +54,7 @@ test "$PG_KEEPER_POLICY_BIN" = "$built" || exit 7
 test "$PLANGRAPH_BIN" = "$built" || exit 8
 test "$(cat "$built")" = "checkout policy" || exit 9
 printf '%s\n' "$label" >> order
+if [ "$label" = replay ]; then printf '%s\n' 'PASSED test_example.py::test_example'; fi
 "#,
     );
     write_script(

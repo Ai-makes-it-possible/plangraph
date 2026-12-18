@@ -1,4 +1,5 @@
 use crate::git::{check_rev, git_bytes, GitError};
+use std::io::{self, Read};
 use std::path::{Component, Path};
 
 /// Classify a repository-relative test path and optional source for the keeper job.
@@ -76,6 +77,13 @@ pub fn inventory(root: &Path, head: &str) -> Result<Vec<String>, GitError> {
         }
     }
     Ok(paths)
+}
+
+/// Classify source supplied through the standalone Postgres selection bridge.
+pub fn read_source(path: &str, mut input: impl Read) -> io::Result<bool> {
+    let mut source = String::new();
+    input.read_to_string(&mut source)?;
+    Ok(selects(Path::new(path), &source))
 }
 
 /// A dirty checkout may contain a contract directory that the pinned head lacks.

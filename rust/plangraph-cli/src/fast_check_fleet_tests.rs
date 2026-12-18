@@ -5,8 +5,10 @@ fn host(route: Option<&str>, distro: Option<&str>) -> Candidate {
         name: "worker-a".into(),
         route: route.map(Into::into),
         wsl_distro: distro.map(Into::into),
+        wsl_path: None,
         cwd: "/srv/it's".into(),
         mem_floor_mb: 0,
+        cpu_load_threshold: pg_worker_core::host_probe::DEFAULT_CPU_LOAD_THRESHOLD,
     }
 }
 fn words(items: &[&str]) -> Vec<String> {
@@ -83,6 +85,40 @@ fn an_invalid_wsl_distribution_is_refused() {
         assert!(
             remote_command(&host(Some("worker-a"), Some(distro)), &words(&["x"]), true).is_err()
         );
+    }
+}
+
+/// The probe and the in-checkout command both resolve tools on the registry's guest PATH.
+#[test]
+fn wsl_dispatch_uses_the_registry_guest_path() {
+    let mut registry = HostRegistry::from_json_str(include_str!(
+        "../../../docs/schemas/examples/hosts.example.json"
+    ))
+    .unwrap();
+    registry.self_host = "workstation".into();
+    for (path, valid) in [("/opt/worker/bin:/usr/bin", true), ("/bin:%PATH%", false)] {
+        registry
+            .hosts
+            .iter_mut()
+            .find(|h| h.id == "code")
+            .unwrap()
+            .env
+            .insert("PATH".into(), path.into());
+        let available = candidates(&registry, "plangraph", &["code".into()]).unwrap();
+        for in_cwd in [false, true] {
+            let command = remote_command(&available[0], &words(&["pg-spawnd", "probe"]), in_cwd);
+            if valid {
+                assert!(args(&command.unwrap()).ends_with(&words(&[
+                    "--exec",
+                    "/usr/bin/env",
+                    "PATH=/opt/worker/bin:/usr/bin",
+                    "pg-spawnd",
+                    "probe",
+                ])));
+            } else {
+                assert_eq!(command.unwrap_err(), "invalid WSL PATH");
+            }
+        }
     }
 }
 
@@ -168,6 +204,7 @@ fn log_attempts_appends_one_row_per_attempt_and_report_reads_the_file_back() {
     let attempt = |host: &str, verdict| Attempt {
         host: host.into(),
         verdict,
+        reason: "cpu_headroom load_per_core=0.10 psi_avg10=1.00 free_mb=4096".into(),
     };
     let busy_then_pass = Done {
         verdict: Verdict::Pass,
@@ -188,6 +225,7 @@ fn log_attempts_appends_one_row_per_attempt_and_report_reads_the_file_back() {
     log_attempts(&log, &failed).unwrap();
     let text = std::fs::read_to_string(&log).unwrap();
     assert_eq!(text.lines().count(), 3, "{text}");
+    assert!(text.lines().all(|line| line.contains("cpu_headroom")));
     assert!(
         text.lines().nth(1).unwrap().contains(r#""attempt":2"#),
         "{text}"
@@ -247,4 +285,23 @@ fn a_prompt_remote_probe_is_read_and_a_failing_or_garbled_one_is_not() {
 #[test]
 fn the_probe_deadline_is_short_of_a_minute() {
     assert!(PROBE_TIMEOUT.as_secs() <= 10);
+}
+
+#[test]
+fn capacity_reports_workers_without_the_dispatch_repository() {
+    let host_row = |id, class, max_runs| {
+        serde_json::json!({
+            "id": id, "class": class, "aliases": [], "transport": "local",
+            "os":"linux", "state_dir":"/fixture/state",
+            "caps":{"max_runs":max_runs,"max_writers":0,"max_seats":0,"max_sessions":0,"mem_floor_mb":0},
+            "warmup":{"warmup_s":0,"ramp_mb":{}}, "session_mb":1, "roles":[], "repos":{}
+        })
+    };
+    let registry: HostRegistry = serde_json::from_value(serde_json::json!({
+        "version":1, "self":"inventory", "hosts":[host_row("inventory","server",0), host_row("worker-a","worker",1)]
+    })).unwrap();
+    let readings = registry_capacity(&registry).unwrap();
+    assert_eq!(readings.len(), 1);
+    assert_eq!(readings[0].0, "worker-a");
+    assert!(readings[0].1.is_none());
 }
