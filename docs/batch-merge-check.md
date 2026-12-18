@@ -1,5 +1,8 @@
 # Batch merge admission (rule 3.39, D-5938 / D-6019)
 
+This check describes legacy batch merge admission. For new work, follow the
+[pull request and merge queue rules](../AGENTS.md#branches-and-landing).
+
 `plangraph batch-merge-check FACTS.json` is a side-effect-free Rust admission
 check for router callers. Exit 0 prints the admitted head and batch part numbers;
 exit 1 prints a refusal such as `batch_required`. It runs before home/environment

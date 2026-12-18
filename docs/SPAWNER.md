@@ -381,7 +381,7 @@ designated DeepSeek leg can fill that slot. Landed approvals carry the joined
 receipt and preserve the reviewers' actual run and family identities.
 The spawner checks the group's writer exclusions before saving the joined receipt.
 The receipt and review history record the final join verdict and completion status.
-The beta review gate reuses the split join validator to verify receipt
+The legacy beta review gate used the split join validator to verify receipt
 coverage and writer exclusions before counting serving families.
 
 Small integration plans list up to 150 cross-scope and unchanged reader edges
