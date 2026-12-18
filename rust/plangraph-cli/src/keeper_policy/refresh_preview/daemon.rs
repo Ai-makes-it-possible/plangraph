@@ -160,7 +160,15 @@ fn run_pass(
     if let Some(scope) = &mut scope {
         scope.retain_ready(&session)?;
     }
-    let report = pages(&session, scope.as_ref(), &request)?;
+    let mut apply_attempted = false;
+    let report = pages(&session, scope.as_ref(), &request, &mut apply_attempted);
+    // Individual transactions can commit before a later page or cursor settlement fails.
+    if apply_attempted {
+        if let Err(error) = publish_snapshot(&session) {
+            eprintln!("keeper: merge close snapshot publication failed: {error}");
+        }
+    }
+    let report = report?;
     if request.apply {
         let bundle = session.refresh.attr("_bundle")?;
         if let Some(scope) = scope {
@@ -228,6 +236,7 @@ fn pages(
     session: &Session<'_>,
     scope: Option<&scope::Selection>,
     request: &Request,
+    apply_attempted: &mut bool,
 ) -> Result<Pages> {
     let py = session.py;
     let apply = request.apply;
@@ -261,6 +270,7 @@ fn pages(
                     &[&session.server.attr("lock")?, &py.text("merge_close")?],
                 )?;
                 py.with(&lock, |_| {
+                    *apply_attempted = true;
                     apply_page(session, scope, &principal, &bundle, cursor, &yes, &seats)
                 })
             } else {
@@ -346,19 +356,22 @@ fn apply_page<'py>(
             .server
             .method("fail", &[&py.text("postgres connection lost")?])?;
     }
-    if result.is_ok() {
-        let snapshot = session.server.attr("snapshot_writer")?;
-        if snapshot.truth()? {
-            snapshot.method("mark", &[])?;
-        } else {
-            // As on the ordinary HTTP path, failure to publish a derived snapshot
-            // does not change a committed close result.
-            let _ = py
-                .module("plangraph.keeper.api")?
-                .method("write_snapshot", &[&session.server, principal]);
-        }
-    }
     result
+}
+
+/// The configured snapshot captures through a separate committed reader.
+fn publish_snapshot(session: &Session<'_>) -> Result<()> {
+    let server = &session.server;
+    let writer = server.attr("snapshot_writer")?;
+    if writer.truth()? {
+        writer.method("mark", &[])?;
+    } else {
+        session
+            .py
+            .module("plangraph.keeper.api")?
+            .method("write_snapshot", &[server, &server.attr("system")?])?;
+    }
+    Ok(())
 }
 
 impl Pages {

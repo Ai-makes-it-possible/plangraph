@@ -437,12 +437,16 @@ Keeper system credential. It warms the cursor range outside the writer lock
 and closes through Keeper in individual pages. A complete apply advances the
 per-repository cursor and retains keys that still need evidence. Failed
 repositories keep their preceding cursors. The cursor file is private to the
-Keeper service's state directory.
+Keeper service's state directory. The service journal includes `merged-part`
+lines for partial deliveries. Keeper publishes the snapshot after the close
+pages release the writer lock, or queues it if snapshot debounce is enabled.
 
 Run `plangraph merge-close --keeper-scope --full` once to rebuild the historical
 index, apply eligible items, and seed the cursors. The same explicit command
 repairs a rewritten cursor and adds a newly registered repository. The full
-generation runs outside the usual 180-second budget.
+generation runs outside the usual 180-second budget. A full apply retains
+pending keys even when an explicit revision hint or an early refusal leaves
+them without a repository index entry.
 
 For a read-only controller check use `plangraph merge-close --keeper-scope
 --dry-run`. To check an unseeded repository, add `--since` followed by its

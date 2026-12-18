@@ -210,6 +210,16 @@ fn deployment_text(text: &mut String, row: &Value) {
     );
 }
 
+fn part_text(text: &mut String, row: &Value) {
+    let _ = writeln!(
+        text,
+        "merged-part\t{}\t{}\t{}",
+        row["key"].as_str().unwrap_or("?"),
+        row["pr"],
+        row["merge_sha"].as_str().unwrap_or("?")
+    );
+}
+
 fn page_text(text: &mut String, result: &Value) {
     let rows = |name: &str| result[name].as_array().into_iter().flatten();
     for (label, name) in [("closed", "closed"), ("would-close", "would_close")] {
@@ -230,13 +240,7 @@ fn page_text(text: &mut String, result: &Value) {
         }
     }
     for row in rows("parts") {
-        let _ = writeln!(
-            text,
-            "merged-part\t{}\t{}\t{}",
-            row["key"].as_str().unwrap_or("?"),
-            row["pr"],
-            row["merge_sha"].as_str().unwrap_or("?")
-        );
+        part_text(text, row);
     }
     for row in rows("listed") {
         let _ = writeln!(

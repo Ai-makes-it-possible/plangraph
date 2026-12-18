@@ -281,6 +281,7 @@ pub(super) fn settle_full(
         .method("list", &[&warmed.method("keys", &[])?])?
         .decode_json()?;
     let mut scopes = BTreeMap::new();
+    let mut attributed = BTreeSet::new();
     for project in projects {
         let name = py.text(&project)?;
         let index = warmed.method("get", &[&name])?;
@@ -308,7 +309,7 @@ pub(super) fn settle_full(
             .method("list", &[&commits.method("keys", &[])?])?
             .decode_json()?;
         let already_pending = ledger.repositories().get(&project);
-        let unresolved = pending
+        let unresolved: BTreeSet<_> = pending
             .iter()
             .filter(|key| {
                 let bare = key.split_once(':').map_or(key.as_str(), |(_, bare)| bare);
@@ -319,6 +320,7 @@ pub(super) fn settle_full(
             })
             .cloned()
             .collect();
+        attributed.extend(unresolved.iter().cloned());
         scopes.insert(
             project,
             merge_scope::Scope {
@@ -330,6 +332,13 @@ pub(super) fn settle_full(
     }
     if scopes.is_empty() {
         return Err("full merge refresh has no verified repository tips".into());
+    }
+    // Revision hints and refusals before repository resolution need not
+    // appear in any trailer index. Keep them available to the next scoped
+    // pass even if only a subset of the warmed repositories is then ready.
+    let unattributed = pending.difference(&attributed).cloned();
+    for scope in scopes.values_mut() {
+        scope.keys.extend(unattributed.clone());
     }
     ledger.commit(
         path,

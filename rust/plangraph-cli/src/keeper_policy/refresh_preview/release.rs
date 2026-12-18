@@ -77,7 +77,11 @@ mod tests {
         assert!(!already_recorded(&[], &item, &offer));
         let saved = json!({"verified":true,"kind":"deploy","epoch":1,
             "ref":{"source":"host-sync","landings":["b", "a"], "id":"host-sync:older"}});
-        assert!(already_recorded(&[saved.clone()], &item, &offer));
+        assert!(already_recorded(
+            std::slice::from_ref(&saved),
+            &item,
+            &offer
+        ));
         assert!(!already_recorded(
             &[saved],
             &item,

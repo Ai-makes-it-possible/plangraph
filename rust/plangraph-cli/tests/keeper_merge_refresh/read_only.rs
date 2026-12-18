@@ -272,6 +272,15 @@ fn dry_refresh_reports_python_import_traceback() {
 
 #[cfg(unix)]
 #[test]
+fn forge_fixture_keeps_its_ssh_url_visible_to_text_scanners() {
+    assert!(include_str!("read_only.rs").lines().any(|line| {
+        let line = line.trim();
+        line.starts_with("let remote = \"ssh://") && line.ends_with(".git\";")
+    }));
+}
+
+#[cfg(unix)]
+#[test]
 fn merged_pr_batch_uses_one_forge_call_and_keeps_incomplete_associations_unknown() {
     use pg_worker_core::executable_test_support::write_executable;
 
@@ -290,8 +299,8 @@ fn merged_pr_batch_uses_one_forge_call_and_keeps_incomplete_associations_unknown
     let checkout = workspace.path().join("checkout");
     std::fs::create_dir(&checkout).unwrap();
     git(&checkout, &["init", "-qb", "main"]);
-    let remote = ["ssh://", "git", "@", "github.com/example/demo.git"].concat();
-    git(&checkout, &["remote", "add", "origin", &remote]);
+    let remote = "ssh://git@github.com/example/demo.git";
+    git(&checkout, &["remote", "add", "origin", remote]);
     for mode in ["example/demo", checkout.to_str().unwrap()] {
         let result = policy(
             "batch-merged-prs",

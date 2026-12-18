@@ -1,5 +1,5 @@
 //! Call the native refresh and transactional close through the authenticated Keeper endpoint.
-use super::{deployment_text, Env, SlowKeeper, Transport};
+use super::{deployment_text, part_text, Env, SlowKeeper, Transport};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fmt::Write as _};
 
@@ -44,7 +44,7 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
     let report = keeper.call("close_merged_auto", Some(request));
     match report {
         Ok(report) if report["scan"] == "ready" => {
-            render(&report, apply);
+            print!("{}", render(&report, apply));
             0
         }
         Ok(report) => {
@@ -63,10 +63,9 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
     }
 }
 
-fn render(report: &Value, apply: bool) {
+fn render(report: &Value, apply: bool) -> String {
     if !apply {
-        println!("{report}");
-        return;
+        return format!("{report}\n");
     }
     let mut lines = String::new();
     for key in report["closed"]
@@ -76,6 +75,9 @@ fn render(report: &Value, apply: bool) {
         .filter_map(Value::as_str)
     {
         let _ = writeln!(lines, "closed\t{key}");
+    }
+    for row in report["parts"].as_array().into_iter().flatten() {
+        part_text(&mut lines, row);
     }
     for row in report["listed"].as_array().into_iter().flatten() {
         let _ = writeln!(
@@ -99,7 +101,7 @@ fn render(report: &Value, apply: bool) {
         );
     }
     let _ = writeln!(lines, "merged-not-done\t{}", report["merged_not_done"]);
-    print!("{lines}");
+    lines
 }
 
 fn usage() -> i32 {
@@ -107,4 +109,19 @@ fn usage() -> i32 {
         "usage: plangraph merge-close --keeper-scope [--full] [--dry-run [--since REPO=COMMIT]]"
     );
     2
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn scheduled_apply_reports_partial_deliveries() {
+        let report = serde_json::json!({
+            "parts":[{"key":"demo:PART","pr":17,"merge_sha":"part-merge"}],
+            "merged_not_done":1,
+        });
+        assert_eq!(
+            super::render(&report, true),
+            "merged-part\tdemo:PART\t17\tpart-merge\nmerged-not-done\t1\n"
+        );
+    }
 }

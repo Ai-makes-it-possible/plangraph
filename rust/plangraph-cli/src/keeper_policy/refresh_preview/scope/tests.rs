@@ -1,5 +1,6 @@
 mod release;
 mod trace;
+mod writer;
 
 use super::*;
 use crate::keeper_policy::refresh_preview::{shared_library, Python};
@@ -41,6 +42,9 @@ fn scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch() {
         candidate_ms: 0,
         fetch_ms: 0,
     };
+    scope
+        .keys
+        .extend(["demo:GOAL", "demo:OPERATOR", "peer:LANE"].map(str::to_owned));
     let rows = py.dict().unwrap();
     let json_module = py.module("json").unwrap();
     for key in scope
@@ -49,6 +53,12 @@ fn scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch() {
         .chain(["demo:UNRELATED".to_owned()].iter())
     {
         let mut row = json!({"key": key, "kind": "lane", "project": "demo", "state": "open"});
+        match key.as_str() {
+            "demo:GOAL" => row["kind"] = json!("goal"),
+            "demo:OPERATOR" => row["kind"] = json!("operator_task"),
+            "peer:LANE" => row["project"] = json!("peer"),
+            _ => {}
+        }
         if key == "demo:27" {
             row["state"] = json!("done");
         }
@@ -68,24 +78,31 @@ fn scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch() {
     )
     .unwrap();
     let project = py.text("demo").unwrap();
-    let get = |after| {
-        scope.bind_page(&session, &view, &project, after).unwrap();
+    let get = |project, after| {
+        scope.bind_page(&session, &view, project, after).unwrap();
         let page = view
             .method(
                 "_auto_merge_candidates",
-                &[&project, after, &py.int(25).unwrap()],
+                &[project, after, &py.int(25).unwrap()],
             )
             .unwrap();
         page.decode_json::<Vec<serde_json::Value>>().unwrap()
     };
-    assert_eq!(get(&session.none).len(), PAGE_SIZE + 1);
-    let remaining = get(&py.text("demo:24").unwrap());
+    assert_eq!(get(&project, &session.none).len(), PAGE_SIZE + 1);
+    let after = py.text("demo:24").unwrap();
+    let keys = |rows: Vec<serde_json::Value>| {
+        rows.iter()
+            .map(|row| row["key"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(keys(get(&project, &after)), ["demo:25", "demo:26"]);
     assert_eq!(
-        remaining
-            .iter()
-            .map(|row| row["key"].as_str().unwrap())
-            .collect::<Vec<_>>(),
-        ["demo:25", "demo:26"]
+        keys(get(&session.none, &after)),
+        ["demo:25", "demo:26", "peer:LANE"]
+    );
+    assert_eq!(
+        keys(get(&py.text("peer").unwrap(), &session.none)),
+        ["peer:LANE"]
     );
 
     let observed = py.dict().unwrap();
@@ -136,6 +153,7 @@ fn scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch() {
     prepare_and_settle_real_refs(&py, &session, &namespace.call(&[], &[]).unwrap());
     release::exercise_host_sync_close(&py);
     trace::exercise_caught_worker_trace(&py);
+    writer::exercise_native_control(&py);
 }
 
 fn prepare_and_settle_real_refs(py: &Python, session: &Session<'_>, scan: &Object<'_>) {
@@ -253,6 +271,31 @@ fn prepare_and_settle_real_refs(py: &Python, session: &Session<'_>, scan: &Objec
     assert_eq!(
         latest.repositories()["demo"].unresolved,
         BTreeSet::from(["demo:WAIT".into()])
+    );
+    session.server.set("store", scan).unwrap();
+    let full = py
+        .json(&json!({"_warmed":{
+            "demo":{"target":tip,"commits":{"NEW":[]}},
+            "alias":{"target":tip,"commits":{}}
+        }}))
+        .unwrap();
+    settle_full(
+        session,
+        &full,
+        &latest,
+        &path,
+        &BTreeSet::from(["demo:NEW".into(), "demo:HINT".into(), "demo:WAIT".into()]),
+        &BTreeSet::new(),
+    )
+    .unwrap();
+    let latest = Ledger::read(&path).unwrap();
+    assert_eq!(
+        latest.repositories()["demo"].unresolved,
+        BTreeSet::from(["demo:HINT".into(), "demo:NEW".into(), "demo:WAIT".into()])
+    );
+    assert_eq!(
+        latest.repositories()["alias"].unresolved,
+        BTreeSet::from(["demo:HINT".into(), "demo:WAIT".into()])
     );
     git(&["commit", "--allow-empty", "-qm", "advance"]);
     let changed = Selection::prepare(
