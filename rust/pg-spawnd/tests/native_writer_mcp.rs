@@ -328,6 +328,7 @@ fn native_mcp_spawn_through_the_python_launch_boundary_reports_the_lane_reason()
     );
 }
 
+/// A running adapter acknowledgement resolves to the refusal saved in the run state.
 #[test]
 fn native_mcp_spawn_wait_reports_settled_refusal() {
     let mut fixture = Fixture::new(false, "running");
@@ -335,12 +336,17 @@ fn native_mcp_spawn_wait_reports_settled_refusal() {
     pg_worker_core::executable_test_support::write_private_executable(
         adapter,
         r#"#!/bin/sh
+set -eu
+test "$1" = --state
+test "$3" = spawn
+state=$2
+shift 3
 while [ "$#" -gt 1 ]; do
     if [ "$1" = '--' ]; then break; fi
-    test "$1" != --wait || exit 2
+    case "$1" in --wait|--wait=*) exit 2 ;; esac
     shift
 done
-cat > "$2/runs/run-native/record.json" <<'EOF'
+cat > "$state/runs/run-native/record.json" <<'EOF'
 {"run_id":"run-native","run_kind":"native-codex","status":"refused","ended":1760000000,"exit_code":0,"error":"fixture refused"}
 EOF
 printf '%s' '{"run_id":"run-native","run_kind":"native-codex","status":"running"}'
