@@ -394,7 +394,17 @@ rejects a cursor outside the retained first-parent history or a selected tip
 that differs from the completed index. Existing peer indexes still
 participate in historical proof and repository ambiguity checks. Use
 `--full` for a separate full diagnostic run outside the usual 180-second
-generation budget. All of these options are read-only.
+generation budget.
+
+Add `--cursor-state "$HOME/.local/state/plangraph/merge-preview.json"` to
+save preview progress locally. On the first run, supply a `--since` seed for
+each repository to track. Subsequent runs can use the state file alone with
+the same Keeper config. The state advances atomically after the selected
+tips are verified and all preview pages finish. Concurrent previews cannot
+overwrite a newer state. Since a preview applies no closes, its active
+keys stay in the retry set until Keeper reports them inactive. This option
+writes only local cursor state. A preview without it leaves no persistent
+state.
 
 The report prints the refresh outcome, elapsed and budget seconds, then one
 line per journal stage. The stage seconds sum worker time and may overlap.

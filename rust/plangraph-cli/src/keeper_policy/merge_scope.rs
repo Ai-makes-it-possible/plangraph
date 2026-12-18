@@ -1,4 +1,7 @@
 //! Find delivered item keys in a pinned default-ref interval.
+#[cfg(unix)]
+pub(super) mod cursor;
+
 use super::{deploy_snapshot::objects::trailer_values, merge_refresh::valid_ref};
 use gix::ObjectId;
 use pg_worker_core::host_command::capture;
@@ -41,6 +44,9 @@ impl Request {
             self.active_keys
                 .iter()
                 .filter(|key| {
+                    if !valid_key(key) {
+                        return false;
+                    }
                     let bare = key.split_once(':').map_or(key.as_str(), |(_, bare)| bare);
                     self.unresolved.contains(*key) || named.contains(*key) || named.contains(bare)
                 })

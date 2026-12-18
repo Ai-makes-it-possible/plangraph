@@ -159,6 +159,29 @@ fn dry_refresh_reports_the_swallowed_scan_exception_and_marks_budget_false() {
 
 #[cfg(unix)]
 #[test]
+fn dry_refresh_does_not_create_a_cursor_for_an_unsuccessful_pass() {
+    let root = tempfile::tempdir().unwrap();
+    let config = fixture_config(root.path());
+    let path = root.path().join("cursor.json");
+    let unseeded = preview_with_fixture(&config)
+        .arg("--cursor-state")
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert_eq!(unseeded.status.code(), Some(1), "{unseeded:?}");
+    assert!(String::from_utf8_lossy(&unseeded.stderr).contains("explicit --since seed"));
+    let seeded = preview_with_fixture(&config)
+        .arg("--cursor-state")
+        .arg(&path)
+        .args(["--since", &"a".repeat(40)])
+        .output()
+        .unwrap();
+    assert_eq!(seeded.status.code(), Some(1), "{seeded:?}");
+    assert!(!path.exists());
+}
+
+#[cfg(unix)]
+#[test]
 fn dry_refresh_reports_python_import_traceback() {
     let root = tempfile::tempdir().unwrap();
     let package = root.path().join("plangraph");

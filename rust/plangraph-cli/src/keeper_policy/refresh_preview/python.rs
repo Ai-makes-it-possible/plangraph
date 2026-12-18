@@ -1,5 +1,6 @@
 //! Bind the installed Keeper interpreter only when running the offline preview.
 //! Calls go to existing Python objects. The regular CLI has no libpython dependency.
+mod batch;
 mod trace;
 
 use libc::{c_char, c_int, c_long, c_void, wchar_t};
@@ -78,6 +79,7 @@ python_api! {
     decref: "Py_DecRef" => unsafe extern "C" fn(Raw),
     clear: "PyErr_Clear" => unsafe extern "C" fn(),
     fetch_error: "PyErr_Fetch" => unsafe extern "C" fn(*mut Raw, *mut Raw, *mut Raw),
+    restore_error: "PyErr_Restore" => unsafe extern "C" fn(Raw, Raw, Raw),
     normalize_error: "PyErr_NormalizeException" => unsafe extern "C" fn(*mut Raw, *mut Raw, *mut Raw),
     display_error: "PyErr_Display" => unsafe extern "C" fn(Raw, Raw, Raw),
     set_trace: "PyEval_SetTrace" => unsafe extern "C" fn(Option<TraceFn>, Raw),
@@ -85,6 +87,7 @@ python_api! {
     tuple_item: "PyTuple_GetItem" => unsafe extern "C" fn(Raw, isize) -> Raw,
     dict_item: "PyDict_GetItemWithError" => unsafe extern "C" fn(Raw, Raw) -> Raw,
     error_set: "PyErr_Occurred" => unsafe extern "C" fn() -> Raw,
+    set_error: "PyErr_SetString" => unsafe extern "C" fn(Raw, *const c_char),
     new_function: "PyCFunction_NewEx" => unsafe extern "C" fn(*const MethodDef, Raw, Raw) -> Raw,
     truth: "PyObject_IsTrue" => unsafe extern "C" fn(Raw) -> c_int,
 }
@@ -263,6 +266,16 @@ impl<'py> Object<'py> {
     /// Set an argument or field on a private Python object.
     pub(super) fn set(&self, name: &str, value: &Self) -> Result<()> {
         let rc = unsafe { (self.python.0.set_attr)(self.value, cstr(name)?.as_ptr(), value.value) };
+        if rc != 0 {
+            return Err(self.python.error(name));
+        }
+        Ok(())
+    }
+
+    /// Remove an instance override so subsequent repos use the original class method.
+    pub(super) fn delete(&self, name: &str) -> Result<()> {
+        let rc =
+            unsafe { (self.python.0.set_attr)(self.value, cstr(name)?.as_ptr(), ptr::null_mut()) };
         if rc != 0 {
             return Err(self.python.error(name));
         }

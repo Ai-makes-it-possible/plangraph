@@ -115,7 +115,7 @@ def _git(git, repo, args):
     Answers about full object ids are kept (a failure or timeout never is; a
     ``--is-ancestor`` "no" is an answer, any other non-zero code is not).
     """
-    key = "\0".join((str(repo), *args))
+    key = (str(repo), tuple(args))
     cache = _pure_cache(git) if _pure_answer(args) else None
     if cache is not None:
         with _PURE_CACHE_LOCK:
@@ -791,7 +791,8 @@ def open_lanes(git, project, key, fresh=False, *, closed=None, cache=None, froze
             continue
         head, _, rest = name.partition("/")
         short = rest if remote_ref and head in remotes and rest else name
-        code, _ = _git(git, repo, ["merge-base", "--is-ancestor", "--end-of-options", shas.get(full, full), target])
+        code, _ = _git(git, repo, ["merge-base", "--is-ancestor",
+                                   "--end-of-options", shas.get(full, full), target])
         if code == 0:            # already on the ref: finished, not open
             continue
         if code != 1:            # git error: the whole answer is unknown

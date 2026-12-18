@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import subprocess
 from bisect import bisect_left
-from collections import ChainMap, defaultdict
 from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import quote
@@ -99,7 +98,7 @@ def merged_pr_for(adapter, project, merge_sha, target_ref):
     return None
 
 
-def landing_record(ci, project, merge_sha, target_ref, observations=None):
+def landing_record(ci, project, merge_sha, target_ref):
     """The forge's record of one landing and its pre-merge required checks, or ``None``.
 
     The merged PR is found by its ``merge_commit_sha``, so a merge commit and a squash merge
@@ -109,9 +108,8 @@ def landing_record(ci, project, merge_sha, target_ref, observations=None):
     error on the check-runs leaves ``checks`` unverified with a fixed reason; it never raises
     for them.  Returns ``None`` when the forge names no merged PR for the commit.
     """
-    pr = ChainMap(observations or {}, defaultdict(lambda: timing.merge_lookup(
-        ("merged_pr_for", id(ci), project, merge_sha, target_ref), lambda: timing.merge_stage_call(
-            "merged_pr_for", ci.merged_pr_for, project, merge_sha, target_ref))))[merge_sha]
+    pr = timing.merge_lookup(("merged_pr_for", id(ci), project, merge_sha, target_ref), lambda:
+                             timing.merge_stage_call("merged_pr_for", ci.merged_pr_for, project, merge_sha, target_ref))
     if not isinstance(pr, Mapping):
         return None
     head_ref = pr.get("head")

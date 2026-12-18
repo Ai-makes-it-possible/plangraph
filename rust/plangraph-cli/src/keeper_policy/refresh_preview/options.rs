@@ -4,7 +4,7 @@ use std::{
     path::PathBuf,
 };
 
-pub(super) const USAGE: &str = "usage: plangraph keeper-policy merge-refresh --dry-run --project PROJECT [--store KEEPER_CONFIG] [--python KEEPER_PYTHON] [--full | --since [REPOSITORY=]COMMIT [--retry-key KEY]]";
+pub(super) const USAGE: &str = "usage: plangraph keeper-policy merge-refresh --dry-run --project PROJECT [--store KEEPER_CONFIG] [--python KEEPER_PYTHON] [--full | [--since [REPOSITORY=]COMMIT] [--cursor-state FILE] [--retry-key KEY]]";
 pub(super) struct Options {
     pub(super) project: String,
     pub(super) store: PathBuf,
@@ -12,6 +12,7 @@ pub(super) struct Options {
     pub(super) cursors: BTreeMap<String, String>,
     pub(super) retry_keys: BTreeSet<String>,
     pub(super) full: bool,
+    pub(super) cursor_state: Option<PathBuf>,
 }
 
 impl Options {
@@ -24,6 +25,7 @@ impl Options {
         let mut since = Vec::new();
         let mut retry_keys = BTreeSet::new();
         let mut full = false;
+        let mut cursor_state = None;
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -35,8 +37,13 @@ impl Options {
                 "--store" if store.is_none() => store = Some(PathBuf::from(args.next()?)),
                 "--python" if python.is_none() => python = Some(PathBuf::from(args.next()?)),
                 "--since" => since.push(args.next()?.clone()),
+                "--cursor-state" if cursor_state.is_none() => {
+                    cursor_state = Some(PathBuf::from(args.next()?));
+                }
                 "--retry-key" => {
-                    retry_keys.insert(args.next()?.clone());
+                    let key = args.next()?;
+                    crate::keeper_policy::refresh_observations::item_id(key)?;
+                    retry_keys.insert(key.clone());
                 }
                 _ => return None,
             }
@@ -45,16 +52,18 @@ impl Options {
         let mut cursors = BTreeMap::new();
         for entry in &since {
             let (repository, cursor) = entry.split_once('=').unwrap_or((&project, entry));
+            let cursor = gix::ObjectId::from_hex(cursor.as_bytes()).ok()?;
             if repository.is_empty()
-                || gix::ObjectId::from_hex(cursor.as_bytes()).is_err()
                 || cursors
-                    .insert(repository.to_owned(), cursor.to_owned())
+                    .insert(repository.to_owned(), cursor.to_string())
                     .is_some()
             {
                 return None;
             }
         }
-        if (cursors.is_empty() && !retry_keys.is_empty()) || (full && !cursors.is_empty()) {
+        if (cursors.is_empty() && cursor_state.is_none() && !retry_keys.is_empty())
+            || (full && (!cursors.is_empty() || cursor_state.is_some()))
+        {
             return None;
         }
         let store = store.or_else(|| {
@@ -68,6 +77,29 @@ impl Options {
             cursors,
             retry_keys,
             full,
+            cursor_state,
         })
+    }
+
+    /// Keep the recorded base for an existing repository, even when a caller supplies a seed.
+    pub(super) fn resume_cursor(&mut self, ledger: &super::Ledger) -> super::Result<()> {
+        for (project, cursor) in ledger.repositories() {
+            if self
+                .cursors
+                .get(project)
+                .is_some_and(|supplied| supplied != &cursor.tip)
+            {
+                return Err(format!(
+                    "--since differs from the durable cursor for {project}"
+                ));
+            }
+            self.cursors.insert(project.clone(), cursor.tip.clone());
+        }
+        if self.cursors.is_empty() {
+            return Err(
+                "--cursor-state requires an explicit --since seed on its first pass".into(),
+            );
+        }
+        Ok(())
     }
 }

@@ -35,6 +35,8 @@ rust/plangraph-cli/src/feeder/batch_admission.rs -> docs/writer-feeder.md
 rust/plangraph-cli/src/batch_spec_facts*.rs -> docs/KEEPER.md
 src/plangraph/fleet_sync/** -> docs/fleet-sync.md
 src/plangraph/keeper/** -> docs/KEEPER.md
+rust/plangraph-cli/src/keeper_policy/merge_scope/** -> docs/keeper-operations.md
+rust/plangraph-cli/src/keeper_policy/refresh_preview/** -> docs/keeper-operations.md
 src/plangraph/routing_support/clients.py -> docs/lean-review-harness.md
 src/plangraph/routing_support/review_mode.py -> docs/lean-review-harness.md
 src/plangraph/routing_support/risk.py -> docs/operations/spawner-risk-assessment.md

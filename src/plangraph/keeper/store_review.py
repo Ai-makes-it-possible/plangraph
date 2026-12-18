@@ -43,18 +43,17 @@ from .store_outbox import _StoredReceipt
 from .store_waiver import _known_family
 
 
-def _read_landing(ci, git, project, sha, now, observations=None):
+def _read_landing(ci, git, project, sha, now):
     if valid_commit_ref(sha) and callable(getattr(ci, "merged_pr_for", None)) and git is not None:
         try:
-            return timing.merge_lookup(("landing_record", id(ci), project, sha, git.repo_ref(project)),
-                                       lambda: landing_record(ci, project, sha, git.repo_ref(project), observations)), now
+            return landing_record(ci, project, sha, git.repo_ref(project)), now
         except Exception:  # An unreadable forge proves nothing and leaves the landing cache alone.
             pass
     return None
 
 
-def _read_landings(ci, git, project, shas, now, observations=None):
-    return {sha: _read_landing(ci, git, project, sha, now, observations) for sha in shas}
+def _read_landings(ci, git, project, shas, now):
+    return {sha: _read_landing(ci, git, project, sha, now) for sha in shas}
 
 
 class ReviewMixin:
@@ -386,8 +385,7 @@ class ReviewMixin:
             return found[0]
         if self.__dict__.get("_frozen_lanes"):
             return None
-        fetched = (_read_landing(self._adapter("ci"), self._adapter("git"), project, sha, now,
-                                 getattr(self, "_refresh_prs", {}).get(project))
+        fetched = (_read_landing(self._adapter("ci"), self._adapter("git"), project, sha, now)
                    if warmed is None else warmed.get(sha))
         if fetched is not None:
             cache[key] = fetched
@@ -403,7 +401,7 @@ class ReviewMixin:
         now, cache = self.now(), self.__dict__.get("_landings", {})
         misses = [sha for sha in dict.fromkeys(shas) if not self._landing_cached(cache.get((project, sha)), now)]
         pending = submit("landing_warm", _read_landings, self._adapter("ci"), self._adapter("git"),
-                         project, misses, now, getattr(self, "_refresh_prs", {}).get(project), attempt=False)
+                         project, misses, now, attempt=False)
 
         def finish():
             records = pending.result()

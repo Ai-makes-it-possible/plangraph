@@ -450,22 +450,17 @@ Each of `candidate_snapshot`, `decision_snapshot`, `default_ref`, `work_index`,
 calls that raise, and unvisited stages show zero. The `merged_pr_for` and
 `check_runs` durations and attempts, along with `landing_cache_hits`, describe
 forge work during the scan. Four workers share the generation's deadline and
-read landing records, lanes and pinned deploy history and diffs. For ordinary
-deliveries with an updated proof, the workers share one deployment batch per
-repository and pinned tip. The batch opens the Git object store once and reuses
-tree comparisons across items. The refresh thread handles explicit named
-revisions and applies results to its private caches in candidate order. Merge
-and CI lookups reuse one observation per adapter and exact arguments for the
-generation. Nested attempts count actual adapter calls, including failures.
-For a pinned tip, the lane readers share a repository ancestry batch and use
-the existing hosted-branch verification for lanes that still need it.
-The Rust refresh call publishes eligible deploy proofs and immutable lane
-memo entries together, once per repository. Candidates without a complete
-native observation use the existing Keeper checks.
-The deployment batch indexes default ancestry once and reuses it when
-scoping part diffs. Hosted PR observations are collected in repository
-batches by merge commit. Landing evidence still checks each distinct CI head
-and reuses verified records across refreshes.
+read landing records, lanes and pinned deploy history and diffs. The refresh
+thread handles explicit named revisions and applies results to its private
+caches in candidate order. Merge and CI lookups reuse one observation per
+adapter and exact arguments for the generation. Nested attempts count actual
+adapter calls, including failures.
+
+The [Rust preview](keeper-operations.md#read-only-keeper-merge-refresh)
+prepares ordinary deployment proofs, immutable lane ancestry and hosted PR
+observations in repository batches before calling the same evidence policy.
+The preview uses the existing readers for observations that the native
+batch could not verify.
 
 Stage durations sum work across threads, so they can exceed elapsed wall time.
 `residual_ms` subtracts the wall time covered by any top-level stage before

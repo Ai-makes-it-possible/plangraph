@@ -551,7 +551,8 @@ class CloseMixin:
                     and previous["text"] == text and previous["commits"] == commits):
                 token, changes = (head, *previous["token"][1:]), previous["changes"]
             elif revision is None and submit is not None:
-                pending = submit(unnamed_deploy, self._adapter("git"), project, dict(tagged, _close_head=head))
+                pending = submit(unnamed_deploy, self._adapter("git"), self._merge_project(tagged),
+                                 dict(tagged, _close_head=head))
                 return partial(self._finish_unnamed_deploy, key, head, record, pending)
             else:
                 token, changes = self._deploy_changes(dict(tagged, _close_head=head))

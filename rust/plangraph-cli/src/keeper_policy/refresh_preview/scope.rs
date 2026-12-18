@@ -1,11 +1,11 @@
 //! Bind the read-only preview to a Git scope without changing Keeper's close policy.
-use super::{Object, Options, Result, Session};
+use super::{Ledger, Object, Options, Result, Session};
 use crate::keeper_policy::{merge_refresh::order_projects, merge_scope};
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Bound::{Excluded, Unbounded},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -21,7 +21,11 @@ pub(super) struct Selection {
 
 impl Selection {
     /// Take the original committed snapshot and retain only the requested deliveries and retries.
-    pub(super) fn prepare(session: &Session<'_>, options: &Options) -> Result<Self> {
+    pub(super) fn prepare(
+        session: &Session<'_>,
+        options: &Options,
+        ledger: Option<&Ledger>,
+    ) -> Result<Self> {
         let started = Instant::now();
         let deadline = started + SCAN_BUDGET;
         let py = session.py;
@@ -65,12 +69,16 @@ impl Selection {
             }
             let yes = py.module("builtins")?.attr("True")?;
             fetched.method("__setitem__", &[&name, &yes])?;
+            let mut unresolved = options.retry_keys.clone();
+            if let Some(saved) = ledger.and_then(|state| state.repositories().get(&project)) {
+                unresolved.extend(saved.unresolved.iter().cloned());
+            }
             let request = merge_scope::Request {
                 repo: repo.clone(),
                 reference: reference.clone(),
                 cursor: options.cursors[&project].clone(),
                 active_keys: active_keys.clone(),
-                unresolved: options.retry_keys.clone(),
+                unresolved,
             };
             let scope = request.plan(deadline)?;
             keys.extend(scope.keys.iter().cloned());
@@ -122,12 +130,28 @@ impl Selection {
                     "merge scope tip for {project} differs from the completed index"
                 ));
             }
+        }
+        Ok(())
+    }
+
+    /// Announce the verified candidate interval and retained work for every repository.
+    pub(super) fn print(&self) {
+        for (project, (_, _, scope)) in &self.pins {
             println!(
                 "merge_scope {}",
                 json!({"project": project, "selection": scope})
             );
         }
-        Ok(())
+    }
+
+    /// A preview has no applied receipts, so all selected active keys remain unresolved.
+    pub(super) fn settle(&self, ledger: &Ledger, path: &Path) -> Result<()> {
+        ledger.commit(
+            path,
+            self.pins
+                .iter()
+                .map(|(project, (_, _, scope))| (project.as_str(), scope)),
+        )
     }
 
     /// Read only the selected active keys in this committed preview transaction.
@@ -261,6 +285,45 @@ mod tests {
             .unwrap());
         assert!(!callback
             .call(&[&session.none, &py.text("peer").unwrap()], &[])
+            .unwrap()
+            .truth()
+            .unwrap());
+
+        let sha = py.text("commit").unwrap();
+        let reference = py.text("origin/main").unwrap();
+        let identity = py.arguments(&[&project, &sha, &reference]).unwrap();
+        observed.method("__setitem__", &[&identity, &yes]).unwrap();
+        let callback = py.batch_lookup(&fallback, &observed).unwrap();
+        assert!(callback
+            .call(&[&project, &sha, &reference], &[])
+            .unwrap()
+            .truth()
+            .unwrap());
+        assert!(!callback
+            .call(&[&project, &sha, &py.text("origin/other").unwrap()], &[])
+            .unwrap()
+            .truth()
+            .unwrap());
+
+        let scan = namespace.call(&[], &[]).unwrap();
+        scan.set("_warm_merge_candidates", &fallback).unwrap();
+        let empty = builtins.method("list", &[]).unwrap();
+        let snapshot = py.snapshot(&[&empty, &scan]).unwrap();
+        let batch = py
+            .batch_snapshot(&snapshot)
+            .unwrap()
+            .call(&[], &[])
+            .unwrap();
+        let warm = batch
+            .tuple_at(1)
+            .unwrap()
+            .attr("_warm_merge_candidates")
+            .unwrap();
+        assert!(!warm
+            .call(
+                &[&session.none, &project, &session.none, &empty, &observed],
+                &[]
+            )
             .unwrap()
             .truth()
             .unwrap());

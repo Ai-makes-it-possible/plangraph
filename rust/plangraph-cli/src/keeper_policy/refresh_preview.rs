@@ -1,12 +1,15 @@
 //! Run the existing Keeper refresh and close preview in a private, read-only view.
+mod installation;
+mod observations;
 mod options;
 mod python;
 mod report;
 mod repos;
 mod scope;
 
+use super::merge_scope::cursor::Ledger;
+use installation::{interpreter, shared_library, validate_prefix};
 use options::{Options, USAGE};
-use pg_worker_core::host_command::capture_with_environment_until;
 use python::{Object, Python, Result};
 use report::{IndexedLanding, Proposals, Timing};
 use serde_json::Value;
@@ -14,18 +17,27 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
-    process::{Command, Stdio},
-    time::{Duration, Instant},
+    path::Path,
 };
 
 /// Run the Keeper preview with local access to its configured PostgreSQL store.
 pub(super) fn run(args: &[String]) -> i32 {
-    let Some(options) = Options::parse(args) else {
+    let Some(mut options) = Options::parse(args) else {
         eprintln!("{USAGE}");
         return 2;
     };
-    match preview(&options) {
+    let result = (|| {
+        let ledger = options
+            .cursor_state
+            .as_deref()
+            .map(Ledger::read)
+            .transpose()?;
+        if let Some(ledger) = &ledger {
+            options.resume_cursor(ledger)?;
+        }
+        preview(&options, ledger.as_ref())
+    })();
+    match result {
         Ok(ready) => i32::from(!ready),
         Err(error) => {
             eprintln!("keeper-policy merge-refresh: {error}");
@@ -35,7 +47,7 @@ pub(super) fn run(args: &[String]) -> i32 {
 }
 
 /// Run the authoritative Python entry points with isolated Git refs and committed DB views.
-fn preview(options: &Options) -> Result<bool> {
+fn preview(options: &Options, ledger: Option<&Ledger>) -> Result<bool> {
     let metadata = fs::metadata(&options.store).map_err(|_| "cannot read Keeper config")?;
     if !metadata.is_file() || metadata.permissions().mode() & 0o777 != 0o600 {
         return Err("Keeper config must be a regular file with mode 0600".into());
@@ -77,7 +89,7 @@ fn preview(options: &Options) -> Result<bool> {
     let result = (|| {
         validate_prefix(&py, &sys, &interpreter)?;
         let session = Session::new(&py, &options.store, &config)?;
-        let scope = session.refresh(options)?;
+        let scope = session.refresh(options, ledger)?;
         let counters = py.decode(&capture.method("getvalue", &[])?)?;
         let mut timing = Timing::parse(&counters)?;
         if let Some(scope) = &scope {
@@ -93,9 +105,14 @@ fn preview(options: &Options) -> Result<bool> {
         }
         if let Some(scope) = &scope {
             scope.verify(&session)?;
+            scope.print();
         }
         let proposals = session.proposals(&options.project, scope.as_ref())?;
         proposals.print(&session.indexed_landings(&proposals)?);
+        if let (Some(scope), Some(ledger), Some(path)) = (&scope, ledger, &options.cursor_state) {
+            scope.verify(&session)?;
+            scope.settle(ledger, path)?;
+        }
         Ok(true)
     })();
     sys.set("stderr", &previous)?;
@@ -107,72 +124,6 @@ fn preview(options: &Options) -> Result<bool> {
         eprintln!("{}", pg_worker_core::redact::redact(line));
     }
     result
-}
-
-/// Resolve the explicit interpreter while preserving symlinks that identify a venv.
-fn interpreter(options: &Options) -> Result<PathBuf> {
-    let choice = options
-        .python
-        .clone()
-        .or_else(|| std::env::var_os("PG_KEEPER_PYTHON").map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("/usr/bin/python3"));
-    if choice.components().count() > 1 {
-        return std::path::absolute(choice).map_err(|_| "invalid Keeper Python path".into());
-    }
-    let path = std::env::var_os("PATH").ok_or("cannot locate Keeper Python without PATH")?;
-    std::env::split_paths(&path)
-        .map(|directory| directory.join(&choice))
-        .find(|path| path.is_file())
-        .ok_or_else(|| "cannot locate the selected Keeper Python executable on PATH".into())
-}
-
-/// A venv executable must load its own site-packages even if the executable is a symlink.
-fn validate_prefix(py: &Python, sys: &Object<'_>, executable: &Path) -> Result<()> {
-    if let Some(venv) = executable
-        .parent()
-        .and_then(Path::parent)
-        .filter(|path| path.join("pyvenv.cfg").is_file())
-    {
-        let prefix = py.decode(&sys.attr("prefix")?)?;
-        if venv.canonicalize().ok() != Path::new(&prefix).canonicalize().ok() {
-            return Err(format!(
-                "selected Keeper virtualenv {} was not activated (Python prefix {prefix})",
-                venv.display()
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// Locate the shared library belonging to the Python interpreter used by Keeper.
-fn shared_library(executable: &Path) -> Result<PathBuf> {
-    let mut command = Command::new(executable);
-    command.args(["-m", "sysconfig"]).stdin(Stdio::null());
-    let output =
-        capture_with_environment_until(&mut command, Instant::now() + Duration::from_secs(10))
-            .map_err(|_| "cannot query the Keeper Python installation")?;
-    if !output.status.success() {
-        if !output.stderr.is_empty() {
-            eprintln!(
-                "{}",
-                pg_worker_core::redact::redact(&String::from_utf8_lossy(&output.stderr))
-            );
-        }
-        return Err("cannot query the Keeper Python installation".into());
-    }
-    let output =
-        String::from_utf8(output.stdout).map_err(|_| "invalid Keeper Python configuration")?;
-    let get = |key: &str| {
-        output.lines().find_map(|line| {
-            let (name, value) = line.trim().split_once(" = ")?;
-            (name == key).then_some(value.trim_matches(['"', '\'']))
-        })
-    };
-    let directory = get("LIBDIR").ok_or("Keeper Python has no library directory")?;
-    let name = get("INSTSONAME")
-        .or_else(|| get("LDLIBRARY"))
-        .ok_or("Keeper Python has no shared library")?;
-    Ok(Path::new(directory).join(name))
 }
 
 struct Session<'py> {
@@ -249,7 +200,11 @@ impl<'py> Session<'py> {
     }
 
     /// Run the daemon's builder synchronously while collecting otherwise handled failures.
-    fn refresh(&self, options: &Options) -> Result<Option<scope::Selection>> {
+    fn refresh(
+        &self,
+        options: &Options,
+        ledger: Option<&Ledger>,
+    ) -> Result<Option<scope::Selection>> {
         if options.full {
             self.refresh
                 .set("SCAN_BUDGET_SECONDS", &self.py.module("math")?.attr("inf")?)?;
@@ -258,10 +213,16 @@ impl<'py> Session<'py> {
         let scope = if options.cursors.is_empty() {
             None
         } else {
-            Some(scope::Selection::prepare(self, options)?)
+            Some(scope::Selection::prepare(self, options, ledger)?)
         };
         let build = self.refresh.attr("_build")?;
         let scan = self.server.attr("store")?.attr("warm_merge_scan")?;
+        self.refresh.set(
+            "_read_candidates",
+            &self
+                .py
+                .batch_snapshot(&self.refresh.attr("_read_candidates")?)?,
+        )?;
         self.py.trace_refresh(&build, &scan, || {
             build.call(&[&self.py.int(0)?, &started], &[])?;
             Ok(scope)
