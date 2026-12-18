@@ -8,7 +8,7 @@ the touched crates (`-p <crate>`) using the inherited Cargo target. Never set
 
 For a fails-at-base note, quote the replay command, full base SHA, failing pytest node IDs
 and the scrubbed fast-check output. Use a `Fails-at-Base: <base-sha> <pytest-node-id>`
-trailer for each claimed failure.
+trailer for each claimed failure unless the Run values say otherwise.
 
 ## Train resolver
 

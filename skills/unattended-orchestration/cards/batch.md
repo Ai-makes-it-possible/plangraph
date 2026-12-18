@@ -69,9 +69,9 @@ R-batch-18: The writer finishes the package, has its head reviewed through REVIE
 R-batch-19: Route writers and seats by measured success (share of runs ending with a commit and passing tests, per leg), not price; no hand pins, and a pin keeps the route's fallthrough.
   (why: 70% of runs were pinned; pinned writers died silently on a 429; source: plangraph PR #1359, route-shadow report)
 R-batch-20: A broken tool is the first priority: it gets an owner in the same pass and the briefs carry the workaround; every run's end reaches the session that spawned it.
-  (why: a broken wait and an unread inbox cost 9 hours; source: plangraph PRs #1355, spawner parent-inbox)
   Use `plangraph_package_probe` for registered package progress and
   `plangraph_package_wait` for bounded waits on package run IDs.
+  (why: a broken wait and an unread inbox cost 9 hours; source: plangraph PRs #1355, spawner parent-inbox)
 R-batch-21: Land on a fixed rhythm: one train when 3 to 5 heads are accepted, or every hour with at least one; waiting trains merge into one.
   The product builds it (`tools/merge_batch.py`, `plangraph wait ci`) and `plangraph land-train finish --apply` closes it in one step.
   Claim a package once at its start; no keeper ceremony in between.
