@@ -56,10 +56,15 @@ pub(super) fn collect(
             .join("collect")
             .join(role)
             .join(format!("{}.json", target.id));
-        let result = fetch(target, role).and_then(|text| parse_remote(&text, &target.id, role));
+        let result = fetch(target, role)
+            .and_then(|text| parse_remote(&text, &target.id, role))
+            .and_then(|report| {
+                write_json(&cached, &report.findings)
+                    .map_err(|error| format!("cannot write remote inbox cache: {error}"))?;
+                Ok(report)
+            });
         let (report, reason) = match result {
             Ok(report) => {
-                write_json(&cached, &report.findings)?;
                 let reason = report
                     .line
                     .starts_with("RUNNER STALE")
@@ -68,7 +73,13 @@ pub(super) fn collect(
             }
             Err(error) => {
                 // A failed collection preserves the last verified remote listing.
-                let findings = read_json(&cached)?.unwrap_or_default();
+                let (findings, error) = match read_json(&cached) {
+                    Ok(findings) => (findings.unwrap_or_default(), error),
+                    Err(cache_error) => (
+                        Vec::new(),
+                        format!("{error}; cannot read remote inbox cache: {cache_error}"),
+                    ),
+                };
                 let report = RemoteInbox {
                     line: format!("RUNNER STALE {} unknown", target.id),
                     findings,
