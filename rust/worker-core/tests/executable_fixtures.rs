@@ -146,6 +146,9 @@ fn mode_is_not_a_fixture_write(path: &str, line: &str) -> bool {
                 || line.contains("DirBuilder::new().mode(0o700).create(")
                 || line.contains("set_permissions(base,")
                 || line.contains("set_permissions(&dir,")
+                || line.contains(
+                    "set_permissions(temp.path(), std::fs::Permissions::from_mode(0o755))",
+                )
         }
         "pg-spawnd/tests/native_evidence.rs" => line.contains("directory.chmod("),
         "worker-core/src/fleet_foundation_tick_state_tests.rs" => {

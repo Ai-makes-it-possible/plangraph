@@ -212,6 +212,8 @@ cat/head/tail/grep/rg/ls/stat/test/ps/pgrep. Recognised mutations include file o
 shell syntax, variable expansion, aliases, heredocs and arbitrary custom checks
 are not a sandbox: they fail open rather than being guessed read-only. The
 existing security-focused `bash_guard.py` remains independent and unchanged.
+The [Bash runner](guard-hooks.md) uses this shell parser for its full-command-line
+process wait rule.
 Simple variable arguments do not hide an otherwise recognised sleep loop or
 sleep-then-read chain. The loop/sleep scan runs on the original command independently
 of read/scope parsing: substitutions, backticks, redirects, unbalanced quotes and

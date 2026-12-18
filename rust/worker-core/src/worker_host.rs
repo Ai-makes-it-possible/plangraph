@@ -41,13 +41,13 @@ struct State {
 }
 
 impl State {
+    /// Update the placement hold from this beat's SSH result and any maintenance window.
     fn advance(&mut self, now: u64, reachable: bool) -> io::Result<()> {
         if now < self.observed_at {
             return Err(io::Error::other(
                 "worker host observation clock moved backwards",
             ));
         }
-        let was_rejoining = self.phase == Phase::Rejoining;
         self.maintenance_until = self.maintenance_until.filter(|until| *until > now);
         if !reachable {
             self.outage_since.get_or_insert(now);
@@ -55,7 +55,7 @@ impl State {
         }
         self.phase = if self.maintenance_until.is_some() {
             Phase::Rejoining
-        } else if !reachable && (self.missed >= 2 || was_rejoining) {
+        } else if !reachable {
             Phase::Unreachable
         } else {
             Phase::Ready

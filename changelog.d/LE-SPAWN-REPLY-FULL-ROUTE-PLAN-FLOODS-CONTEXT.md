@@ -1,0 +1,1 @@
+- Keep pg-spawnd MCP route and spawn receipts under 4 KiB by default and return the full plan or record with `verbose: true`.

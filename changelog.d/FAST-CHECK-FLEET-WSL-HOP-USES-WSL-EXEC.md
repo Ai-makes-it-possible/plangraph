@@ -1,0 +1,1 @@
+- Apply the registry's guest PATH to fleet fast-check probes and commands over WSL, with the same PATH validation as host launch.

@@ -133,9 +133,10 @@ pub(super) fn slot_checkout(slot: &Path) -> Result<PathBuf> {
 
 /// Run committed checks in a checkout and publish the stamp only after cleanup.
 pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
-    let pin = super::resolve_placement()?;
-    let encoded = serde_json::to_string(&pin).map_err(|error| error.to_string())?;
     let head = git(root, &["rev-parse", "HEAD"]).map_err(|error| error.to_string())?;
+    // Selector-owned checks need an admitted mount before creating any check state.
+    let selector = super::gate::selector_at(root, &head)?;
+    let pin = selector.then(super::resolve_placement).transpose()?;
     let tree = git(root, &["rev-parse", &format!("{head}^{{tree}}")])
         .map_err(|error| error.to_string())?;
     let source = worktree::detached::git_dir(root).map_err(|error| error.to_string())?;
@@ -145,15 +146,13 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
     let local_vars =
         git(root, &["rev-parse", "--local-env-vars"]).map_err(|error| error.to_string())?;
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-    // Only a numbered slot has a persistent checkout.
-    let selector = super::gate::selector_at(root, &head)?;
     let lease_started = Instant::now();
     let wait = if selector {
         super::target::configured_slot_wait()?
     } else {
         None
     };
-    let lease = if selector {
+    let lease = if let Some(pin) = &pin {
         super::readiness::phase(
             "lease",
             "started",
@@ -165,7 +164,7 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
         if let Some(slot) = super::target::Held::from_supervisor(&pin.primary)? {
             Some(slot)
         } else {
-            lease_slot(root, &pin, &head, wait)
+            lease_slot(root, pin, &head, wait)
                 .map_err(|error| match error.split_once('\n') {
                     // Keep the holders with the busy outcome of the owned check.
                     Some((summary, holders)) if summary.starts_with(POOL_BUSY) => {
@@ -219,10 +218,15 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
     let mut check = Command::new(executable);
     check
         .env(RESULTS_ENV, &results)
-        .env(pg_worker_core::cargo_build_target::PIN_ENV, encoded)
         .current_dir(&checkout)
         .arg("fast-checks")
         .args(args.iter().filter(|arg| arg.as_str() != "--owned-worktree"));
+    if let Some(pin) = &pin {
+        let encoded = serde_json::to_string(pin).map_err(|error| error.to_string())?;
+        check.env(pg_worker_core::cargo_build_target::PIN_ENV, encoded);
+    } else {
+        check.env_remove(pg_worker_core::cargo_build_target::PIN_ENV);
+    }
     match &lease {
         Some(lease) => check.env(super::LEASED_SLOT_ENV, &lease.path),
         None => check.env_remove(super::LEASED_SLOT_ENV),
@@ -243,7 +247,10 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
                 .as_millis()
                 .to_string(),
         );
-        let status = pin.revalidate().and_then(|()| check.status());
+        let status = pin
+            .as_ref()
+            .map_or(Ok(()), |pin| pin.revalidate())
+            .and_then(|()| check.status());
         verify_checkout(&checkout, &identity, &head, &tree)?;
         status.map_err(|error| error.to_string())
     })();
@@ -262,6 +269,10 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
     if compiled.is_file() {
         fs::rename(&compiled, stamp.with_extension("compile.json"))
             .map_err(|error| error.to_string())?;
+    }
+    if status.code() == Some(receipt::HOST_BUSY_EXIT) {
+        let _ = fs::remove_file(&results);
+        return Err(format!("{}: no receipt for {head}", receipt::HOST_BUSY));
     }
     if args.iter().any(|arg| arg == "--lane") && status.code() != Some(receipt::BUSY_EXIT) {
         let (checks, _) = read_checks(&results)?;

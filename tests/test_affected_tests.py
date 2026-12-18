@@ -13,61 +13,6 @@ def selector():
     return module
 
 
-@pytest.mark.parametrize('build_code', [0, 1])
-def test_local_fleet_selection_builds_pg_spawnd_before_pytest(tmp_path, monkeypatch, build_code):
-    import sys
-    from types import SimpleNamespace
-
-    module = selector()
-    fleet = 'tests/test_fleet_snapshot.py'
-    (tmp_path / 'tests').mkdir()
-    (tmp_path / fleet).write_text('def test_build(): pass\n')
-    monkeypatch.setattr(sys, 'argv', ['affected_tests', '--base', 'HEAD', '--changed', fleet,
-                                    '--run', '--local', '--files-only', '--workers', '0'])
-    monkeypatch.setattr(module, 'test_environment', lambda root, env: dict(env))
-    monkeypatch.setattr(module, 'tree_hash', lambda root: 'fixture')
-    calls = []
-
-    def run(command, *, cwd, env, **kwargs):
-        assert cwd == tmp_path
-        if command[:3] == [sys.executable, '-m', 'pytest']:
-            assert env['PLANGRAPH_TEST_FLEET_SPAWND'] == calls[-1][2]
-        calls.append(command)
-        return SimpleNamespace(returncode=build_code if command[0] == 'cargo' else 0)
-
-    monkeypatch.setattr(module.subprocess, 'run', run)
-    assert module.main(root=tmp_path) == build_code
-    assert calls[0] == ['cargo', 'build', '--locked', '--manifest-path', 'rust/Cargo.toml',
-                        '-p', 'pg-spawnd']
-    assert len(calls) == (1 if build_code else 3)
-    if not build_code:
-        assert calls[1][:2] == [sys.executable, 'tests/_spawnd.py']
-        assert calls[2][:3] == [sys.executable, '-m', 'pytest']
-
-
-@pytest.mark.parametrize('outcome', ['passed', 'skipped', 'no-selection'])
-def test_require_tests_cannot_green_without_positive_execution(tmp_path, monkeypatch, capsys, outcome):
-    import sys
-
-    module = selector()
-    path = tmp_path / 'tests' / 'test_selected.py'
-    path.parent.mkdir()
-    path.write_text('import pytest\ndef test_selected():\n    ' +
-                    ('pytest.skip("fixture")\n' if outcome == 'skipped' else 'assert True\n'))
-    monkeypatch.setattr(module, 'test_environment', lambda root, env: dict(env))
-    monkeypatch.setattr(module, 'tree_hash', lambda root: 'fixture')
-    changed = 'docs/guide.md' if outcome == 'no-selection' else 'tests/test_selected.py'
-    arguments = ['affected_tests', '--base', 'HEAD', '--changed', changed, '--run', '--local',
-                 '--files-only', '--workers', '0']
-    monkeypatch.setattr(sys, 'argv', [*arguments, '--require-tests'])
-    expected = 0 if outcome == 'passed' else 1
-    assert module.main(root=tmp_path) == expected
-    assert f'AFFECTED rc={expected}' in capsys.readouterr().out
-    if outcome != 'passed':
-        monkeypatch.setattr(sys, 'argv', arguments)
-        assert module.main(root=tmp_path) == 0
-
-
 @pytest.mark.parametrize("changed,expected", [
     (["src/pkg/core.py"], ["tests/test_api.py"]),
     (["tests/test_api.py"], ["tests/test_api.py"]),
@@ -447,54 +392,6 @@ def test_cli_existing_within_file_and_dir_accepted(tmp_path, capsys, monkeypatch
     import json
     plan = json.loads(captured.out.splitlines()[0])
     assert sorted(plan["tests"]) == ["tests/contract/test_inbox.py", "tests/test_api.py"]
-
-
-def test_run_invocation_passes_dist_loadgroup(tmp_path, monkeypatch):
-    """The --run pytest argv must carry --dist loadgroup like the pg run."""
-    import types
-
-    sel = selector()
-    files = {
-        "src/pkg/__init__.py": "",
-        "src/pkg/core.py": "VALUE = 1",
-        "tests/test_api.py": "from pkg import core",
-    }
-    for name, text in files.items():
-        path = tmp_path / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-    argv = {}
-
-    def fake_run(cmd, cwd=None, env=None, *, pass_fds=()):
-        argv["env"] = env
-        argv["cmd"] = list(cmd)
-        argv["pass_fds"] = pass_fds
-        return types.SimpleNamespace(returncode=0)
-
-    monkeypatch.setenv('GIT_DIR', 'caller-binding')
-    installed = tmp_path / 'installed'
-    monkeypatch.setenv('PYTHONPATH', str(installed))
-    monkeypatch.setattr(sel.subprocess, 'check_output', lambda *a, **k: 'GIT_DIR\n' if '--local-env-vars' in a[0] else b'')
-    monkeypatch.setattr(sel.subprocess, 'run', fake_run)
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(
-        "sys.argv",
-        [
-            "affected_tests.py",
-            "--base", "HEAD",
-            "--changed", "src/pkg/core.py",
-            "--run",
-        ],
-    )
-    rc = sel.main(root=tmp_path)
-    assert rc == 0
-    assert "GIT_DIR" not in argv["env"]
-    assert argv["env"]["PYTHONPATH"].split(os.pathsep)[-2:] == [
-        str(tmp_path / 'src'), str(installed)]
-    cmd = argv["cmd"]
-    assert bool(argv["pass_fds"]) == (os.name == "posix")
-    assert "--dist" in cmd
-    assert cmd[cmd.index("--dist") + 1] == "loadgroup"
 
 
 @pytest.mark.parametrize('launch', [

@@ -216,8 +216,8 @@ After a landing, main is merged into alpha and `beta` is cut anew. While the bat
      train test run on beta. Under the existing gate beta then takes small fixes (at most
      300 changed lines) without a second review. In force when item T2 lands. Check each
      part's protected tier and coverage, and require a delta vote on a strict fix tail.
-     Every fix round, of a batch or of a train, runs the tests that failed last first and only those until they are
-     green, then the full selection once (owner, 2026-12-12). A brief for a red names the failing test ids and the
+     Use [test-coverage](../../test-coverage/SKILL.md) for batch and train fix rounds.
+     A brief for a red names the failing test ids and the
      command that runs just them; one writer per cause, not one writer for every red at once.
   6a. Beta is cut and published by the land driver (`plangraph land-train`), never by hand, only when it enforces
      the landing procedure's exact-candidate gate. A red train lands its
@@ -283,6 +283,8 @@ After a landing, main is merged into alpha and `beta` is cut anew. While the bat
 - Report to the owner at most every 30 minutes, six lines, only what changed; nothing else unless he asks.
 
 ## Quality
+
+Use [test coverage](../../test-coverage/SKILL.md) to select and verify affected landing checks.
 
 - Every issue becomes a lesson row and a keeper item whose done criterion is a gate, check or test that stops
   the issue from recurring; a note to be careful is no fix. This is the last step of every pass: each error,

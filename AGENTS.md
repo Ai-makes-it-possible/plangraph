@@ -45,9 +45,11 @@ skill text names the role in its first lines: follow that role's skill.
 One set of names for every agent (owner, 2026-12-11). Work moves
 `codex/batch-<topic> -> alpha -> beta -> main`.
 
-- Every writer starts from green `main`. A writer that needs a batch still in `beta` starts from
-  `beta` only when that beta is accepted, green and frozen and lands first. A batch whose tests
-  fail on beta is dropped from beta, never fixed in place for rounds.
+- Every writer starts from the newest code its head will merge into, so the head merges without
+  a rebase: by default the tip of `alpha` (main plus all queued and finished batches); another
+  branch (`main`, `beta`, another batch) when the work belongs there or depends on it. The launch
+  records the base and why; the batch's own change is its diff against that base. A batch whose
+  tests fail on beta is dropped from beta, never fixed in place for rounds.
 - `alpha` holds all finished work, reviewed or not.
 - Until the tier gate is enforced, require passing review of the whole alpha range against main,
   including integration, by two reviewer families outside the writer families. Preserve existing
@@ -88,6 +90,11 @@ One set of names for every agent (owner, 2026-12-11). Work moves
 
 ## Other skills, and when to read them
 
+See [General skills and project fits](docs/general-skills.md) when setting up these skills for a project.
+
+- `skills/parallel-work/SKILL.md`: before assigning concurrent writers or integrating their changes.
+- `skills/test-coverage/SKILL.md`: before selecting affected tests, verifying a test
+  selector or guard, or investigating coverage, slow tests, or weak assertions.
 - `skills/rust-builds/SKILL.md`: before you run cargo build, check, clippy or test, and when a build
   is slow: check first, one package, one build at a time, no target or incremental setting of your own.
 - `skills/plangraph-spawn/SKILL.md`: before you dispatch an agent to a host with a card.

@@ -6,6 +6,8 @@
 The collector requires an initialized landing table keyed by repository and
 landed SHA. The CLI uses bundled SQLite. It stores UTC hourly and daily rows
 in that file without changing the lander's rows.
+The landing CI-per-item check uses the latest complete 24-hour sample.
+The sample ends at most two hours before the check runs.
 
 Run collection from the repository whose main history is being measured. Use
 the same forge repository identity as the lander and a keeper snapshot covering
@@ -28,6 +30,12 @@ extending a collection replaces buckets by key. An earlier cutoff cannot
 replace a later observation of the same bucket. The weekly comparison returns
 both seven-day windows with observed seconds and commits per observed day.
 
+The oversight CI-pressure check compares main CI attempts against the item
+keys in the landed-item ledger for the same rolling 24-hour window. It uses
+the latest observed cutoff at or before the check time and requires the cutoff
+to be at most two hours old. A gap in hourly coverage or a stale cutoff makes
+the sample unavailable.
+
 Train counts, part counts and elapsed build-to-land time come from the
 existing landing table. Set `PLANGRAPH_THROUGHPUT_RUNS` to a path list of runs directories
 containing native writer and associated reviewer records. The collector uses
@@ -38,6 +46,12 @@ running time without contributing to that share. Set
 `PLANGRAPH_THROUGHPUT_QUOTA` to a JSON array exported by the quota snapshot
 reader to record provider headroom. Unmatched records and unavailable historical
 observations remain unknown.
+
+Operational oversight reads landed item keys from the existing throughput
+database in a single read-only transaction. Each sample covers the previous
+24 hours ending at the latest recorded hourly observation for the repository.
+An observation more than two hours old or without coverage for the full day
+is unavailable to the oversight check.
 
 The hourly collector reprocesses the previous two completed UTC hours and
 catches up from its last bucket after downtime. The shipped unit starts a

@@ -1,0 +1,1 @@
+Document the orchestration incident rules for writer resumption, detached runs, review seats, trial merges, shared launch failures, run estimates, clone cleanup, class scope, and queued operator questions.

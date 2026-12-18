@@ -1,27 +1,42 @@
 use std::fs;
-use std::path::Path;
-use std::process::Command;
 
-fn oversight_command(home: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
-    command
-        .current_dir(home)
-        .env_clear()
-        .env("HOME", home)
-        .env("PLANGRAPH_ENV_FILE", home.join("empty.env"))
-        .arg("oversight");
-    command
-}
+#[path = "support/oversight_cli.rs"]
+mod fixture;
+use fixture::{oversight, oversight_command};
 
-fn oversight(home: &Path, args: &[&str]) -> String {
-    let output = oversight_command(home).args(args).output().unwrap();
-    assert!(
-        output.status.success(),
-        "oversight {args:?} exited {}: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
+/// Exercise repository resolution, the GitHub request, and distinct inbox findings.
+#[cfg(unix)]
+#[test]
+fn ci_variables_records_every_missing_name_in_the_inbox() {
+    use pg_worker_core::executable_test_support::write_private_executable;
+
+    let home = tempfile::tempdir().unwrap();
+    write_private_executable(
+        home.path().join("git"),
+        "#!/bin/sh\n[ \"$#:$*\" = '3:remote get-url origin' ] || exit 1\necho https://example.test/team/repo.git",
     );
-    String::from_utf8(output.stdout).unwrap()
+    write_private_executable(
+        home.path().join("gh"),
+        "#!/bin/sh\n[ \"$#:$*\" = '6:variable list --repo team/repo --json name' ] || exit 1\necho '[]'",
+    );
+    let run = oversight_command(home.path())
+        .env("PATH", home.path())
+        .env("PLANGRAPH_HOST_NAME", "fixture")
+        .args(["run", "--check", "ci.variables"])
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    let stdout = String::from_utf8(run.stdout).unwrap();
+    assert!(stdout.contains("blind=0"), "{stdout}");
+    let output = oversight(home.path(), &["inbox", "--role", "overseer", "--json"]);
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(output.lines().last().unwrap()).unwrap();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    for name in ["LAND_CREATOR_ID", "CI_SELF_HOSTED", "CI_SELF_HOSTED_WIN"] {
+        let key = format!("ci.variables:fixture:{name}");
+        let row = rows.iter().find(|row| row["key"] == key).unwrap();
+        assert_eq!(row["evidence"]["variable"], name);
+    }
 }
 
 #[test]
@@ -107,6 +122,33 @@ fn custom_dedup_template_controls_the_finding_key() {
         rows[0]["key"],
         "feeder.error:custom:fixture:keeper unavailable"
     );
+}
+
+/// Repeated feeder observations share one inbox entry and acknowledgement clears the action.
+#[test]
+fn feeder_alarm_is_deduplicated_and_acknowledged() {
+    let home = tempfile::tempdir().unwrap();
+    let feeder = home.path().join(".local/state/plangraph/feeder");
+    fs::create_dir_all(&feeder).unwrap();
+    let event = include_str!("fixtures/oversight/feeder-error.jsonl");
+    fs::write(feeder.join("events.jsonl"), event).unwrap();
+    oversight(home.path(), &["run", "--check", "feeder.error"]);
+    fs::write(feeder.join("events.jsonl"), event.repeat(2)).unwrap();
+    oversight(home.path(), &["run", "--check", "feeder.error"]);
+    let actionable = || {
+        let output = oversight(home.path(), &["inbox", "--json", "--actionable"]);
+        serde_json::from_str::<Vec<serde_json::Value>>(output.lines().last().unwrap()).unwrap()
+    };
+    let rows = actionable();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["severity"], "URGENT");
+    let id = rows[0]["id"].as_str().unwrap();
+    oversight(home.path(), &["ack", id, "--item", "plangraph:FIXTURE"]);
+    assert!(actionable().is_empty());
+    let history = oversight(home.path(), &["inbox", "--json"]);
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(history.lines().last().unwrap()).unwrap();
+    assert_eq!(rows[0]["ack"]["item"], "plangraph:FIXTURE");
 }
 
 #[test]

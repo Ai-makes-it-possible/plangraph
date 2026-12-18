@@ -1,0 +1,3 @@
+- Correct native writer and review admission, persisted round and deadline state, and the terminal receipts used by the train candidate.
+- Fix alpha train review findings in CLI validation, landing proof and recovery, host rollout rollback, oversight observations, and affected test coverage.
+- Preserve native fallback review seats, review effort evidence, and writer resume state. Resolve train test ownership from the frozen tree and recover interrupted or merge-updated decisions-row work. Check literal Python import callers and run pushed-tree fixtures with the linked checker.

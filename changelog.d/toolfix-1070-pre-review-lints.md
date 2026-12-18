@@ -1,0 +1,1 @@
+Fix all-target Clippy findings in the merged Fleet session process code and host-profile rollout fixture. The Fleet bootstrap tests follow the production functions, and the rollout fixture uses a mounted drive and checks the selected Cargo target in the restarted process.

@@ -44,7 +44,7 @@ role card.
 | R-orch-10 | card | role card: orchestrator | privileged changes get Sonnet final |
 | R-orch-11 | code | none (gap) | grep every route-id consumer |
 | R-orch-12 | code | none (gap) | trust_worktree before first session |
-| R-orch-13 | card | role card: planner | cross-family review for big diffs |
+| R-orch-13 | card | role card: planner | cross-family review for plans, specs and decisions |
 | R-orch-14 | card | role card: planner | record writer, reviewer, verdict |
 | R-orch-15 | card | role card: planner | one lesson line per bug |
 | R-orch-16 | card | role card: planner | re-audit code that gates |
@@ -127,3 +127,8 @@ D-6054: wait continuations use transient user services and durable job results.
 Enforcement: `rust/plangraph-cli/src/watchers.rs::tests::watcher_service_is_detached_and_executes_durable_runner`
 and `rust/plangraph-cli/tests/watchers.rs::resume_digest_keeps_pending_and_completed_watcher_outcomes`.
 Protocol and startup recovery: `skills/plangraph-spawn/SKILL.md`.
+
+## Merge writer mode
+
+The brief must open with the merge-writer mode to authorize the named heads.
+Enforcement: `rust/pg-spawnd/src/role_header.rs::merge_writer_mode_precedes_the_header_and_retains_all_three_heads`.

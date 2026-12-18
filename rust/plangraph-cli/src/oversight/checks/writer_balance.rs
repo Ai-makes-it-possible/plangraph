@@ -1,0 +1,184 @@
+//! Detect an unused worker while another worker is at its writer limit.
+use crate::oversight::inbox::{entries, read_json};
+use pg_worker_core::{host_profile::HostProfile, hosts::HostRegistry};
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, path::Path};
+
+const READY_MAX_AGE: i64 = 600;
+
+struct Sample {
+    host: String,
+    at: i64,
+    live_runs: u64,
+    writers: u64,
+    places: u64,
+}
+
+/// Observe fresh readiness using the same profile ceiling the native writer dispatcher sees.
+pub(super) fn observe(
+    home: &Path,
+    repo: &Path,
+    host_ready: &Path,
+    starts: &BTreeMap<String, i64>,
+    prior: &Value,
+    now: i64,
+) -> Result<(BTreeMap<String, Value>, usize), String> {
+    let registry = home.join(".config/plangraph/hosts.json");
+    if !registry.try_exists().map_err(|error| error.to_string())? {
+        return Ok((BTreeMap::new(), 0));
+    }
+    let registry = HostRegistry::load(&registry).map_err(|error| error.to_string())?;
+    let mut samples = Vec::new();
+    let mut invalid = 0;
+    for path in entries(host_ready, false)? {
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(host) = path.file_stem().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let Some(entry) = registry.hosts.iter().find(|row| row.id == host) else {
+            continue;
+        };
+        if entry.orchestration_only || !(entry.remote_placement || entry.id == registry.self_host) {
+            continue;
+        }
+        let row = match read_json::<Value>(&path) {
+            Ok(Some(row)) => row,
+            Ok(None) => continue,
+            Err(_) => {
+                invalid += 1;
+                continue;
+            }
+        };
+        let Some(at) = row["checked_at"]
+            .as_str()
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+            .map(|at| at.timestamp())
+        else {
+            continue;
+        };
+        if row["ok"] != true
+            || row["host"] != host
+            || !(0..=READY_MAX_AGE).contains(&now.saturating_sub(at))
+        {
+            continue;
+        }
+        let (Some(live_runs), Some(writers)) = (
+            row["live_runs"].as_u64(),
+            row["live_native_writers"]
+                .as_array()
+                .map(|rows| rows.len() as u64),
+        ) else {
+            continue;
+        };
+        let profile = HostProfile::path_in(repo, host);
+        let places = match profile
+            .try_exists()
+            .map_err(|error| error.to_string())
+            .and_then(|exists| {
+                if exists {
+                    HostProfile::load(&profile).map(Some)
+                } else {
+                    Ok(None)
+                }
+            }) {
+            Ok(profile) => profile.and_then(|profile| profile.writer_limit().map(u64::from)),
+            Err(_) => {
+                invalid += 1;
+                continue;
+            }
+        };
+        if let Some(places) = places.or(entry.writer_places).filter(|places| *places > 0) {
+            samples.push(Sample {
+                host: host.to_owned(),
+                at,
+                live_runs,
+                writers,
+                places,
+            });
+        }
+    }
+    let Some(loaded) = samples
+        .iter()
+        .filter(|row| row.writers >= row.places)
+        .min_by_key(|row| &row.host)
+    else {
+        return Ok((BTreeMap::new(), invalid));
+    };
+    Ok((samples.iter().filter(|row| row.live_runs == 0 && row.writers == 0).map(|row| {
+        let old = &prior[&row.host];
+        let since = old["at"].as_i64()
+            .filter(|at| (0..=READY_MAX_AGE).contains(&row.at.saturating_sub(*at)))
+            .and_then(|_| old["since"].as_i64())
+            .unwrap_or(row.at)
+            .max(starts.get(&row.host).copied().unwrap_or_default());
+        (row.host.clone(), json!({"at":row.at,"since":since,"ready":true,"free":row.places,"host":row.host,"loaded_host":loaded.host}))
+    }).collect(), invalid))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    /// A profile-limited worker enables idle tracking on a second ready worker.
+    #[test]
+    fn idle_span_carries_forward_only_while_another_worker_is_loaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let hosts = ["fixture-idle", "fixture-loaded"];
+        let registry = root.join(".config/plangraph/hosts.json");
+        fs::create_dir_all(registry.parent().unwrap()).unwrap();
+        let os = if cfg!(windows) { "windows" } else { "linux" };
+        let rows = hosts.map(|host| json!({
+            "id":host, "aliases":[], "transport":"local", "remote_placement":true,
+            "os":os, "state_dir":root, "writer_places":3,
+            "caps":{"max_runs":3,"max_writers":3,"max_seats":3,"max_sessions":3,"mem_floor_mb":1},
+            "warmup":{"warmup_s":1,"ramp_mb":{"implement":1,"session":1}},
+            "session_mb":1, "roles":["implement"], "repos":{}
+        }));
+        fs::write(
+            &registry,
+            json!({"self":hosts[0],"version":1,"hosts":rows}).to_string(),
+        )
+        .unwrap();
+        let profile = HostProfile::path_in(root, hosts[1]);
+        fs::create_dir_all(profile.parent().unwrap()).unwrap();
+        fs::write(&profile, "host = 'fixture-loaded'\nmax_writers = 1\n").unwrap();
+        let ready = root.join("ready");
+        fs::create_dir(&ready).unwrap();
+        let now = 2_000;
+        let at = chrono::DateTime::from_timestamp(now, 0)
+            .unwrap()
+            .to_rfc3339();
+        let write_ready = |host, live_runs, writers: &[&str]| {
+            let row = json!({"host":host,"ok":true,"checked_at":at,
+                "live_runs":live_runs,"live_native_writers":writers});
+            fs::write(ready.join(format!("{host}.json")), row.to_string()).unwrap();
+        };
+        write_ready(hosts[0], 0, &[]);
+        write_ready(hosts[1], 1, &["run-one"]);
+        let mut starts = BTreeMap::new();
+        let prior = json!({(hosts[0]):{"since":1000,"at":now - 60}});
+        let (observed, invalid) = observe(root, root, &ready, &starts, &prior, now).unwrap();
+        assert_eq!(invalid, 0);
+        assert_eq!(observed.len(), 1);
+        assert_eq!(observed[hosts[0]]["since"], 1000);
+        assert_eq!(observed[hosts[0]]["loaded_host"], hosts[1]);
+        starts.insert(hosts[0].into(), 1500);
+        let (observed, invalid) = observe(root, root, &ready, &starts, &prior, now).unwrap();
+        assert_eq!(invalid, 0);
+        assert_eq!(observed[hosts[0]]["since"], 1500);
+        write_ready(hosts[1], 0, &[]);
+        assert!(observe(root, root, &ready, &starts, &prior, now)
+            .unwrap()
+            .0
+            .is_empty());
+        fs::write(&profile, "broken profile").unwrap();
+        write_ready(hosts[1], 1, &["run-one"]);
+        let (observed, invalid) = observe(root, root, &ready, &starts, &prior, now).unwrap();
+        assert!(observed.is_empty());
+        assert_eq!(invalid, 1);
+    }
+}

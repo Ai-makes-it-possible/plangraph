@@ -1,9 +1,31 @@
 ---
 name: plangraph-planning
-description: Use when planning and executing multi-step work with layered agents (project, phase, task). Defines the three layers, which model/effort each runs at, how planning and work phases spawn research, implementer and reviewer agents, the one-agent-per-task rule, the task-size contract, failure handling and report schemas, all mirrored as items in the plangraph plan graph; emits execution cards (readiness-gated, routed) for every task in that batch.
+description: Plan and deliver layered work with scoped task contracts and readiness checks. Use when a project needs phases, dependency ordering, independent review, or briefs for multiple workers.
 ---
 
-# plangraph-planning
+# Plan multi-step work
+
+Read the plan graph first and confirm the objective, dependencies, and existing decisions.
+Ask only what the plan leaves open. Research disputed assumptions and have a reviewer
+challenge the plan before staffing it. Give each phase a verifiable outcome and each
+task a closed brief with its why, what it unblocks, scope, dependencies, and acceptance
+checks. Keep write sets disjoint for work that runs concurrently. Gate dispatch on
+prerequisites and review on the exact candidate revision. State retries as facts only.
+
+Trace each task through its callers, data ownership and failure paths before assigning
+it. Put real ordering constraints in dependency edges. If two tasks need the same
+write scope, consolidate them or make the shared change a prerequisite. When a check
+fails, send the owning writer the failing case, reproduction and candidate revision.
+Update the plan when evidence changes a decision or a dependency.
+
+## Project fit
+
+Set the plan's system of record, hierarchy and readiness rules, who can approve
+decisions, brief and report formats, and who assigns and integrates work.
+
+<!-- end general skill -->
+
+### Plangraph
 
 For spawned writers/seats, use `plangraph-spawn wait RUN_ID --timeout SECONDS`.
 Never use `pgrep -f` wait loops; completion is determined by the durable run record.
@@ -70,9 +92,9 @@ proof, claimant authorization and operator-task restrictions still apply.
 
 ### Small-fix rule (D-1272, operator 2026-10-13)
 
-L1 writes no code. An L2 orchestrator may write a fix itself only when it is **at most ~10 changed
-lines** and touches **no auth, access or secrets** code; anything larger or in those areas goes
-to an L3 writer. Such a fix still gets **2 seats plus the judge** like any other change, and the
+L1 writes no code. An L2 orchestrator may write a fix itself if it touches
+**no auth, access or secrets** code. Send fixes in those areas to an L3 writer.
+Such a fix still gets **2 seats plus the judge** like any other change, and the
 lane record names `Writer: L2` (commit trailer `Writer: L2`). Every L1 and L2 brief carries this
 clause (`references/task-contract.md`, "Orchestrator briefs").
 
@@ -379,7 +401,7 @@ research and review. If only Claude is available, record that coverage in the re
 - [ ] One design review and one correction round on the spec before its writer starts; open points are listed in the spec
 - [ ] Every task item has a card in the same batch; cards relative-pathed, risk tags explicit
 - [ ] One agent per task; implementers parallel only when independent
-- [ ] L1/L2 briefs carry the D-1272 small-fix clause; an L2 self-fix is <= ~10 lines, never auth/access/secrets, `Writer: L2`, 2 seats + judge
+- [ ] L1/L2 briefs carry the D-1272 small-fix clause with the auth/access/secrets exclusion, `Writer: L2`, and two seats plus the judge.
 - [ ] Readiness and routing left to the keeper; refused cards answered from the planner queue
 - [ ] Reviewers cheap and cross-family; failures become fix-tasks (max 2) then escalate
 - [ ] Done reports, error records and the phase digest filed; plan-graph states updated

@@ -157,14 +157,14 @@ fn workflow_selects_with_rust_and_gates_from_base() {
     let select = super::steps(&wf["jobs"]["select"])
         .into_iter()
         .find(|step| step["id"] == "sel")
-        .unwrap()["run"]
-        .as_str()
         .unwrap();
+    assert_eq!(select["env"]["EVENT"], "${{ github.event_name }}");
+    let select = select["run"].as_str().unwrap();
     assert!(
-        select.contains(r#"ci select --event "${{ github.event_name }}""#),
-        "selection must receive the event that triggered the workflow"
+        select.contains(r#"--event "$EVENT""#),
+        "affected selection must receive the event that triggered the workflow"
     );
-    assert!(select.contains("ci reuse-full"));
+    assert!(select.contains("ci select --full"));
     for job in ["rust-windows", "rust-windows-core"] {
         assert!(wf["jobs"][job]["if"]
             .as_str()

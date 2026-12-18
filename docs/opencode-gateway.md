@@ -85,8 +85,7 @@ The host key reader uses `AUTOOS_OMNIROUTE_KEY` first, then
 current user must own the regular file and its containing directory, with
 modes `0600` and `0700` or stricter. An absent file allows the legacy key
 source. An invalid file leaves the key unresolved. The renderer keeps an
-environment reference in the child configuration. This guidance carries
-forward attended commit `6376eec1a`.
+environment reference in the child configuration.
 
 The management token for the gateway management API (call logs, the
 provider-state and quota-utilization readers in `quota_snapshots`) is read by `opencode_render.load_token`:

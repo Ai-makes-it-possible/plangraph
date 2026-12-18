@@ -1,0 +1,1 @@
+Restore the native writer recovery, preflight and fix progress, Fleet MCP helper ownership, and standalone Rust affected-test runner changes dropped by the attended alpha merge. Keeper integration tests now use the affected runner's Rust PostgreSQL fixture.

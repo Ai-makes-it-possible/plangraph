@@ -1,0 +1,1 @@
+- Native writers use the admitted interpreter for brief rendering, review and resume. Late review finishers can recover legacy writer records. Route deferrals release the writer place and leave the exact head eligible for a later review.

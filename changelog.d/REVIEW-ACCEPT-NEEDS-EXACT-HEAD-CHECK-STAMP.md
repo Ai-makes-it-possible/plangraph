@@ -1,0 +1,1 @@
+- Native review history keeps a proposed ACCEPT as `needs-check` until the reviewed head has a passing check stamp. The acceptance record retains the exact-head check result and the seat runs.

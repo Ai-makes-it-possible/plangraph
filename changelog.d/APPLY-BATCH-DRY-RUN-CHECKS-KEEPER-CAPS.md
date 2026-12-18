@@ -1,0 +1,1 @@
+- Local Keeper batch dry runs check the serialized request size and report decision-tier and definition refusals against the original operation numbers, using the checked-out Keeper policy.

@@ -298,6 +298,7 @@ fn native_mcp_spawn_through_the_python_launch_boundary_reports_the_lane_reason()
     );
 }
 
+/// A separate owner wait returns the settled refusal after spawn acknowledges the run.
 #[test]
 fn native_mcp_spawn_wait_reports_settled_refusal() {
     let mut fixture = Fixture::new(false, "running");
@@ -305,15 +306,27 @@ fn native_mcp_spawn_wait_reports_settled_refusal() {
     pg_worker_core::executable_test_support::write_private_executable(
         adapter,
         r#"#!/bin/sh
-while [ "$#" -gt 1 ]; do
-    if [ "$1" = '--' ]; then break; fi
-    if [ "$1" = '--wait' ] && [ "$2" = 1.25 ]; then
-        printf '%s' '{"run_id":"run-native","run_kind":"native-codex","status":"refused","ended":1760000000,"exit_code":0,"error":"fixture refused"}'
-        exit 1
-    fi
-    shift
-done
-echo 'native wait was not forwarded' >&2
+case "$3" in
+    spawn)
+        shift 3
+        while [ "$#" -gt 0 ] && [ "$1" != '--' ]; do
+            if [ "$1" = '--wait' ]; then
+                echo 'spawn acknowledgement must not block on the caller wait' >&2
+                exit 2
+            fi
+            shift
+        done
+        printf '%s' '{"run_id":"run-native","run_kind":"native-codex","status":"running"}'
+        exit 0
+        ;;
+    wait)
+        if [ "$#" -eq 6 ] && [ "$4" = run-native ] && [ "$5" = --timeout ] && [ "$6" = 1.25 ]; then
+            printf '%s' '{"run_id":"run-native","run_kind":"native-codex","status":"refused","ended":1760000000,"exit_code":0,"error":"fixture refused"}'
+            exit 1
+        fi
+        ;;
+esac
+echo 'unexpected native wait request' >&2
 exit 2
 "#,
     );

@@ -1,0 +1,1 @@
+- Exempt alpha from the open-PR ancestry gate. Check writer merges against their recorded launch base and published main in Rust, and require frozen parts and exact green CI before pushing beta or beta-2.

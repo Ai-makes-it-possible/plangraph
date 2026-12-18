@@ -21,6 +21,8 @@ pub mod cpu;
 #[cfg(target_os = "linux")]
 pub mod cpu_linux;
 pub mod diffscan;
+#[cfg(target_os = "linux")]
+mod disk_growth;
 pub mod disk_hygiene;
 pub mod disk_runtime;
 #[cfg(target_os = "linux")]
@@ -65,6 +67,8 @@ pub mod host_overflow;
 pub mod host_policy_copy;
 pub mod host_probe;
 pub mod host_profile;
+pub mod host_projection;
+pub mod host_projection_cli;
 pub mod host_readiness;
 pub mod hosts;
 pub mod idle_targets;
@@ -76,6 +80,7 @@ pub mod live_probe;
 pub mod lockfile;
 pub mod main_target;
 pub mod merged_sweep;
+pub mod muse;
 pub mod outcome;
 pub mod package_placement;
 pub mod packet;
@@ -87,6 +92,9 @@ pub mod private_targets;
 pub mod probe;
 #[cfg(unix)]
 mod proc_mounts;
+pub mod pytest_postgres;
+#[cfg(target_os = "linux")]
+pub use proc_mounts::filesystem_type_at;
 #[cfg(unix)]
 mod reap_journal;
 #[cfg(unix)]
@@ -101,17 +109,26 @@ mod shared_target;
 pub mod sweep_facts;
 mod sweep_runs;
 pub use sweep_runs::finished as run_finished;
+pub use sweep_runs::pending_recovery as pending_writer_recovery;
+#[cfg(windows)]
+mod disk_runtime_windows;
 pub mod unit_refs;
+pub mod work_copies;
 pub mod work_disks;
 pub mod worker_host;
 /// Minimum body length redacted for the `gh[pousr]_` token family.
-pub const GITHUB_TOKEN_BODY_FLOOR: usize = redact_tokens::SPECS[1].floor;
+pub const GITHUB_TOKEN_BODY_FLOOR: usize =
+    match redact_tokens::github_token_body_floor(redact_tokens::SPECS) {
+        Some(floor) => floor,
+        None => panic!("missing gh[pousr]_ token policy"),
+    };
 pub mod fast_check_stamp;
 mod redact_wrapped;
 pub mod reset;
 pub mod retired;
 pub mod retired_orders;
 pub mod review_completion;
+pub mod review_leg_limits;
 pub mod review_run;
 pub mod review_split;
 pub mod review_text;
@@ -124,8 +141,11 @@ pub mod shadow_follow;
 pub mod shadow_seed;
 pub mod slots;
 pub mod stall;
+pub mod test_postgres;
+pub mod test_process;
 pub mod turn_budget;
 pub mod watch;
+pub mod windows_ci_commands;
 pub mod work_mode;
 pub mod work_mode_auto;
 pub mod workspace;
@@ -137,6 +157,7 @@ pub mod worktree;
 pub mod writer_blob;
 pub mod writer_cleanup;
 pub mod writer_families;
+pub mod writer_prompt;
 pub mod writer_result;
 pub mod writer_salvage;
 pub mod writer_sanitize;
@@ -164,7 +185,11 @@ pub mod cargo_pool;
 mod cargo_pool_telemetry;
 mod cargo_pool_trim;
 pub mod cargo_run_target;
+mod cargo_target_links;
 pub mod claude_job_reports;
 pub mod cleanup_policy;
 #[cfg(target_os = "linux")]
 mod disk_finished_runs;
+
+#[cfg(any(test, all(windows, target_arch = "x86_64")))]
+pub mod orphan_keepalives;

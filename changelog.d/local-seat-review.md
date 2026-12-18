@@ -1,0 +1,1 @@
+- Allow unbound `plangraph review --seats` to review a commit range in a checkout without a Git remote. Resolve `plangraph review --run` from the local writer record and use a linked checkout if the writer has moved on.

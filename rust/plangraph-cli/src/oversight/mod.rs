@@ -2,6 +2,7 @@
 
 mod checks;
 mod clock;
+mod collect;
 mod config;
 mod finding;
 mod inbox;
@@ -9,6 +10,8 @@ mod probe;
 mod runner;
 mod schedule;
 
+#[cfg(test)]
+mod collect_tests;
 #[cfg(test)]
 mod inbox_tests;
 #[cfg(test)]
@@ -28,7 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) use checks::ready::observe as landing_waiting;
@@ -49,25 +52,43 @@ pub(crate) fn release_failure(
         &format!("{sha} {step}: {error}"),
     );
     signal.evidence = serde_json::json!({"host": host, "sha": sha, "step": step, "error": error});
-    release_observation(home, host, vec![signal], false)
+    release_observation(home, host, "host-sync", vec![signal], false)
 }
 
 /// Close the active findings once a host verifies a complete activation.
 pub(crate) fn release_recovered(home: &Path, host: &str) -> Result<(), String> {
-    release_observation(home, host, Vec::new(), true)
+    release_observation(home, host, "host-sync", Vec::new(), true)
+}
+
+/// Publish worker profile drift without fencing an otherwise healthy binary release.
+pub(crate) fn host_profile_observation(
+    home: &Path,
+    host: &str,
+    findings: Vec<String>,
+) -> Result<(), String> {
+    let signals = findings
+        .into_iter()
+        .map(|message| {
+            use sha2::{Digest, Sha256};
+            let subject = format!("profile:{:x}", Sha256::digest(message.as_bytes()));
+            finding::Signal::new(&subject, finding::Severity::Warn, &message)
+        })
+        .collect();
+    release_observation(home, host, "host-profile", signals, true)
 }
 
 /// Apply a release observation through the shared finding lifecycle.
 fn release_observation(
     home: &Path,
     host: &str,
+    check: &str,
     signals: Vec<finding::Signal>,
     complete: bool,
 ) -> Result<(), String> {
     let store = Store::new(&home.join(".local/state/plangraph/oversight"));
     let reading = inbox::Reading {
         host,
-        check: "host-sync",
+        check,
         probe: None,
         dedup: "<host>:<check>:<normalized reason>",
         to: &["attended-impl".into()],
@@ -81,7 +102,7 @@ fn release_observation(
     })
 }
 
-const USAGE: &str = "usage: plangraph oversight run --due | run --check ID | inbox --role ROLE [--json] [--open] | ack ID --item KEY [--lesson LE] [--fix SHA] | handoff-check";
+const USAGE: &str = "usage: plangraph oversight run --due | run --check ID | inbox --role ROLE [--hosts all] [--json] [--open] [--actionable] | ack ID --item KEY [--lesson LE] [--fix SHA] | collect | baseline --accept | handoff-check";
 
 /// Runs the oversight command with the CLI's effective environment.
 pub fn run(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> i32 {
@@ -122,13 +143,22 @@ fn command(
                 host: host.into(),
                 roles: host_roles(home, env)?,
                 home: home.into(),
-                probe: Arc::new(SystemProbe),
+                probe: Arc::new(SystemProbe { env: env.clone() }),
             };
             let report = run_checks(clock, Arc::new(runtime), &store, forced, CHECK_TIMEOUT)?;
+            let push_deadline = Instant::now() + Duration::from_secs(8);
+            for (id, reason) in collect::notify_transitions(&report.urgent, |role, message| {
+                collect::push(home, role, message, push_deadline)
+            }) {
+                eprintln!("NOTIFY-FAILED {id} {reason}");
+            }
             println!(
                 "OVERSIGHT checked={} blind={} dropped={}",
                 report.checked, report.blind, report.dropped
             );
+            if let Some(shadow) = report.shadow {
+                println!("FEEDER-SHADOW {shadow}");
+            }
             for row in store.read()?.list("overseer", clock.now()) {
                 if !row.is_open() || forced.is_some_and(|id| id != row.check) {
                     continue;
@@ -143,15 +173,63 @@ fn command(
                 }
             }
         }
+        "collect" if args.is_empty() => {
+            for report in collect::collect(
+                &store,
+                "overseer",
+                clock.now(),
+                &collect::targets(home)?,
+                collect::remote,
+            )? {
+                println!("{}", report.line);
+            }
+        }
+        "baseline" if args == ["--accept"] => {
+            if env
+                .get("PLANGRAPH_ROLE")
+                .is_some_and(|role| role != "overseer")
+            {
+                return Err("baseline acceptance requires the overseer role".into());
+            }
+            let probe = SystemProbe { env: env.clone() };
+            let failed = checks::units::failed_units(&probe)?;
+            inbox::write_json(&home.join(checks::units::BASELINE), &failed)?;
+            println!("BASELINE accepted {} failed units", failed.len());
+        }
         "inbox" => {
-            let role = options(args, &["--role"], &["--json", "--open"])?;
+            let role = options(
+                args,
+                &["--role", "--hosts"],
+                &["--json", "--open", "--actionable"],
+            )?;
             let target = role.get("--role").copied().unwrap_or("overseer");
             println!("{}", runner_line(&store, clock, host));
+            let remote = match role.get("--hosts").copied() {
+                Some("all") => collect::collect(
+                    &store,
+                    target,
+                    clock.now(),
+                    &collect::targets(home)?,
+                    collect::remote,
+                )?,
+                None => Vec::new(),
+                _ => return Err(USAGE.into()),
+            };
+            for report in &remote {
+                println!("{}", report.line);
+            }
             let inbox = store.read()?;
             let rows = inbox
                 .list(target, clock.now())
                 .into_iter()
+                .chain(remote.iter().flat_map(|report| {
+                    report
+                        .findings
+                        .iter()
+                        .filter(|row| row.check != "oversight.stale")
+                }))
                 .filter(|row| !role.contains_key("--open") || row.is_open())
+                .filter(|row| !role.contains_key("--actionable") || row.ack.is_none())
                 .collect::<Vec<_>>();
             if role.contains_key("--json") {
                 println!(
@@ -188,7 +266,10 @@ fn command(
             let (id, args) = args.split_first().ok_or(USAGE)?;
             let flags = options(args, &["--item", "--lesson", "--fix", "--role"], &[])?;
             let role = flags.get("--role").copied().unwrap_or("overseer");
-            store.edit(|inbox| {
+            let local = store.edit(|inbox| {
+                if !inbox.contains(id) {
+                    return Ok(false);
+                }
                 inbox.ack(
                     id,
                     role,
@@ -196,8 +277,15 @@ fn command(
                     flags.get("--item").copied(),
                     flags.get("--lesson").copied(),
                     flags.get("--fix").copied(),
-                )
+                )?;
+                Ok(true)
             })?;
+            if !local {
+                let targets = collect::targets(home)?;
+                let target = collect::cached_target(&store, role, id, &targets)?
+                    .ok_or("finding not found")?;
+                collect::remote_ack(target, role, id, &flags)?;
+            }
             println!("ACK {id}");
         }
         _ => return Err(USAGE.into()),

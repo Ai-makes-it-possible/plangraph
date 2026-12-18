@@ -15,9 +15,11 @@ fn keeper_case(case: &str) {
         .unwrap()
         .parent()
         .unwrap();
-    let output = keeper_postgres::command()
+    let Some(mut python) = keeper_postgres::command() else {
+        return;
+    };
+    let output = python
         .current_dir(root)
-        .env("PYTHONPATH", root.join("src"))
         .args([CASE, case])
         .output()
         .expect("run keeper regression");

@@ -130,6 +130,13 @@ the URL shape), private repo names and paths, site ports, timezone. The file sta
 repo (`scrub/words.txt`); its content never reaches output: hits are `path:line: private-word`,
 paths containing a word are shown as `<path-hash:...>`, counts only.
 
+The Git pre-commit hook installed by setup checks the staged changes with the
+same scanner. It reads `PLANGRAPH_SCRUB_WORDS` when set, then looks for
+`plangraph/scrub-words.txt` under `XDG_CONFIG_HOME` (default `~/.config`).
+The public CI scrub job checks public patterns using the scanner and rules
+from the event's base revision. The private list stays on trusted hosts under
+D-1751. The local Git hooks and public export apply that list.
+
 A value that is functional in the public code (for example the keeper's default port) is not
 removed from the list: add a reviewed `[[scrub.allow]]` entry with `rules = ["private-word"]` for
 that exact path in the private `rules.toml`.

@@ -22,6 +22,10 @@ enforced.
 
 ## Every beat
 
+Read `plangraph oversight inbox --role overseer --hosts all --actionable`
+at the start of the beat. Link each finding to its fix item with
+`plangraph oversight ack ID --item KEY`.
+
 Measure each line from its source, never from memory or an earlier message. Report the
 number with its time. Then run the detection checks of `references/detection.md`: run endings by
 layer, writers told to commit again, flaky tests on unrelated heads, build capacity, review seats,
@@ -46,6 +50,8 @@ lapsing claims, quota runway, duplicate work, stale waits and changes on the sam
    queue to work by hand.
 5. **Placement.** Runs per host and role against free memory. All writers on one host while
    another host admits is a finding, even when the placement items are done.
+   On each feeder host, run `plangraph oversight run --check feeder.shadow` and read
+   its `FEEDER-SHADOW` line on every pass for differences and idle slots.
 6. **Reviews.** The seats actually used per head against the rule in force: one smart seat,
    or two seats of two different families when only weaker models serve. Count seats that
    ran against the rule.

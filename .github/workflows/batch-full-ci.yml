@@ -1,0 +1,49 @@
+name: Dispatch full CI for legacy batch landing
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [labeled, synchronize]
+
+permissions: {}
+
+jobs:
+  dispatch:
+    # This job uses the base workflow and never checks out or runs pull request code.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'batch/') &&
+      (github.event.label.name == 'ci-full' ||
+       (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'ci-full')))
+    concurrency:
+      group: batch-full-ci-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
+      - name: Dispatch tests for the current batch head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
+          if [ "$current" != "$HEAD" ]; then
+            echo "Batch head moved to $current; its synchronize event requests CI"
+            exit 0
+          fi
+          existing=$(gh run list --repo "$REPO" --workflow tests.yml --branch "$BRANCH" \
+            --commit "$HEAD" --event workflow_dispatch --limit 100 --json status,conclusion \
+            --jq 'any(.[]; .status != "completed" or .conclusion == "success")')
+          if [ "$existing" = "true" ]; then
+            echo "Full CI already requested or green for $HEAD"
+            exit 0
+          fi
+          gh workflow run tests.yml --repo "$REPO" --ref "$BRANCH"
+          echo "Requested full CI on $BRANCH at $HEAD"

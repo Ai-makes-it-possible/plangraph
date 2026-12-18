@@ -138,13 +138,16 @@ pub fn named_spawn_refusal(host: &str) -> Option<String> {
     })
 }
 
-fn valid_decision(id: &str) -> bool {
-    id.strip_prefix("D-").is_some_and(|number| {
-        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-    })
-}
+pub use pg_worker_core::review_run::valid_decision;
 
 fn policy_date(text: &str) -> Option<NaiveDate> {
     let date = text.parse::<NaiveDate>().ok()?;
     (text.len() == 10 && date.to_string() == text).then_some(date)
+}
+
+/// Resolve the local execution host label for writer test and build instructions.
+pub(crate) fn test_build_host() -> String {
+    std::env::var("PLANGRAPH_HOST_NAME")
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .unwrap_or_else(|_| pg_worker_core::cargo_pool::host_name())
 }

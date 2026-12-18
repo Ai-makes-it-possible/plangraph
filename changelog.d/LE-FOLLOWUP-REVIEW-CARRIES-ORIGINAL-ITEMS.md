@@ -1,0 +1,1 @@
+- Refuse native writer fix receipts with an empty assignment unless the original brief declares review-only scope.

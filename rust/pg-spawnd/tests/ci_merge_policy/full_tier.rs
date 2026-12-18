@@ -37,6 +37,7 @@ fn fixround_python_artifact_uploads_can_be_retried() {
     }
 }
 
+/// Read the committed backend inputs and ignore dirty and untracked files in the checkout.
 #[test]
 fn fixround_postgres_entry_selection_excludes_sqlite_only_imports() {
     let temp = tempfile::tempdir().unwrap();
@@ -59,15 +60,18 @@ fn fixround_postgres_entry_selection_excludes_sqlite_only_imports() {
     git(&["init", "-q"]);
     git(&["add", "."]);
     git(&["commit", "-qm", "test inputs"]);
+    std::fs::write(root.join("tests/test_postgres.py"), "import sqlite3\n").unwrap();
+    std::fs::write(
+        root.join("tests/test_untracked.py"),
+        "import plangraph.keeper\n",
+    )
+    .unwrap();
     let script = super::root().join("tools/merge_batch_plan.py");
     let output = super::test_python::command()
         .arg(&script)
         .args(["postgres-tests", &git(&["rev-parse", "HEAD"])])
         .current_dir(root)
-        .env(
-            "PLANGRAPH_TEST_FLEET_SPAWND",
-            env!("CARGO_BIN_EXE_pg-spawnd"),
-        )
+        .env("PLANGRAPH_BIN", env!("CARGO_BIN_EXE_pg-spawnd"))
         .output()
         .unwrap();
     assert!(
@@ -114,10 +118,25 @@ fn visit_jobs(workflow: &str, mut visit: impl FnMut(&str, &str)) {
     }
 }
 
-/// Check the full-tier selector's consumers apart from the separately tested aggregate gate.
+/// Pin full-tier consumers and keep the migration check on main-bound pull requests.
 pub(super) fn assert_selector_consumers(workflow: &str) {
     let mut actual = BTreeMap::new();
+    let mut main_pr_steps = BTreeMap::from([
+        ("early-policy/steps/actions/cache/restore@v4/if", false),
+        (
+            "early-policy/steps/Require MIGRATION on a keeper schema rise/if",
+            false,
+        ),
+    ]);
     visit_jobs(workflow, |path, text| {
+        if let Some(seen) = main_pr_steps.get_mut(path) {
+            assert_eq!(
+                text,
+                "${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' }}",
+                "{path}"
+            );
+            *seen = true;
+        }
         let count = text.matches("needs.select.outputs.full").count();
         if count != 0 && !path.starts_with("ci-gate/") {
             *actual.entry(path.to_owned()).or_default() += count;
@@ -125,8 +144,6 @@ pub(super) fn assert_selector_consumers(workflow: &str) {
     });
     let expected = BTreeMap::from([
         "helper/if",
-        "new-code-lang/steps/actions/cache/restore@v4/if",
-        "new-code-lang/steps/Require MIGRATION on a keeper schema rise/if",
         "pytest/strategy/matrix/include",
         "pytest/steps/Check nonempty selection/with/command",
         "pytest/steps/Fleet projection helper/with/shared",
@@ -137,10 +154,15 @@ pub(super) fn assert_selector_consumers(workflow: &str) {
         "pytest-postgres/steps/Fleet projection helper/with/shared",
         "pytest-postgres/steps/pytest (affected_tests.py run, contract suite + keeper storage tests on Postgres)/with/command",
         "pytest-postgres/steps/Upload Postgres per-test durations/if",
+        "readme-clean/if",
         "rust-test/steps/Report Rust tests nearing their timeout/if",
         "rust-test/steps/Upload Rust timeout advisories/if",
     ].map(|path| (path.to_owned(), 1)));
     assert_eq!(actual, expected, "full-tier selector consumers");
+    assert!(
+        main_pr_steps.values().all(|seen| *seen),
+        "main-bound migration steps: {main_pr_steps:?}"
+    );
 }
 
 /// Require exactly one install from the shared hashed lockfile in each job that needs it.

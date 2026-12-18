@@ -270,14 +270,7 @@ pub(super) fn launch(mut args: Vec<String>, paths: &Paths, out: &mut dyn Write) 
         placement.policy_host(&host),
         &paths.state,
     );
-    super::local(
-        &request,
-        paths,
-        &admission,
-        host.name(),
-        resume.as_ref(),
-        out,
-    )
+    super::local(&request, paths, &admission, &host, resume.as_ref(), out)
 }
 
 /// A session whose round the wait watchdog closed as BLOCKED is not restarted on its own.

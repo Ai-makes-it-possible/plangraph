@@ -9,7 +9,8 @@ use std::{
     process::Command,
     time::{Duration, UNIX_EPOCH},
 };
-
+mod omnigraph;
+pub use omnigraph::enqueue_omnigraph_contract_mismatch;
 /// File delivery reports this exit code for a permanent Keeper payload refusal.
 pub const WORKER_ALERT_REFUSED_EXIT: i32 = 3;
 pub const DISK_HYGIENE_ZERO_PROGRESS: &str = "disk-hygiene-zero-progress";

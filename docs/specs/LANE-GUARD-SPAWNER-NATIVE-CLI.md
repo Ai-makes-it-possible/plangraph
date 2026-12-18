@@ -3,7 +3,7 @@
 - plan_source. Controller item `plangraph:LANE-GUARD-SPAWNER-NATIVE-CLI`, D-6826, and its full slice in the data repository handover `pr5-replan.json`.
 - base commit. 5303b2902ab8c834b39aaccd3ba7e3485e4bd309
 - card SHA-256. d74d0ac8311dbc7385e7981e26b0065bd42e1e438e5d5245db96d0fa14c8a47c
-- tree SHA-256. 073470ac8e8ff5d5cbb7661fb5ba8cf83243aecd4a65f97765d4703bbb0909fa
+- tree SHA-256. bed78ed1169cdcd062cd6838ddcb777592186aff5384eb6b330bd5c044127e7e
 - evidence_after_deploy. Attended rollout on one eligible native-launch target. Capture exit 2 and the held key and lane on stderr, then an admitted run's sanitized keys and override, queue-to-running identity, and reservation cleanup at the deployed revision.
 
 ## Objective

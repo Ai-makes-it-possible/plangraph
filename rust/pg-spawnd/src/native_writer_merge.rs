@@ -1,5 +1,5 @@
 //! Prepare an isolated native writer checkout for resolving a pinned merge.
-use super::{output, Host};
+use super::{output, worktree::Admission, Host};
 use serde_json::Value;
 
 /// Read two distinct, fully qualified source refs from a conflict-resolution card.
@@ -28,9 +28,14 @@ impl Host {
     }
 
     /// Fetch both admitted operands into a fresh clone and leave Git's merge index intact.
-    pub(super) fn prepare_merge_clone(&self, base: &str, other: &str) -> Result<(), String> {
+    pub(super) fn prepare_merge_clone(
+        &self,
+        admission: &Admission,
+        base: &str,
+        other: &str,
+    ) -> Result<(), String> {
         let merge_pin = self.merge_pin();
-        self.pin_ref(other, &merge_pin)?;
+        self.pin_ref_at(admission, other, &merge_pin)?;
         let main = self.repo_git(&["rev-parse", "--verify", "refs/remotes/origin/main"])?;
         let main_pin = self.review_main_pin();
         let origin = self.repo_git(&["remote", "get-url", "origin"])?;

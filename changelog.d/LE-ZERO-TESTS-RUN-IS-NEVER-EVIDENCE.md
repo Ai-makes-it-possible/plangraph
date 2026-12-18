@@ -1,0 +1,1 @@
+- Fast-check retries require a pass for the selected pytest node. Baseline capture rejects zero executed tests, and replay requires the original test to run on both revisions and treats missing Keeper transport as an infrastructure failure.

@@ -1,0 +1,1 @@
+- Worktree guard regression coverage verifies background launches of `plangraph wait ci` and `gh run watch`.

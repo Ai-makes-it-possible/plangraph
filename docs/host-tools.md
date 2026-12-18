@@ -4,9 +4,14 @@
 `google/protobuf/field_mask.proto` and prints its include status. It uses
 `PROTOC` and `PROTOC_INCLUDE` when configured.
 
-`host-sync --install-wsl-guard POLICY HOST` installs the WSL guard system units
-and writes the configured floor for hosts with Windows memory placement.
+`plangraph host-sync --install-wsl-guard POLICY HOST` installs the WSL guard
+system units and writes the configured floor for hosts with Windows memory
+placement. Append `--dry-run` to preview the installation and root executable
+prerequisite.
 See [the WSL rollout notes](operations/worker-disks.md#wsl-cache-guard).
+
+Landed deployment can use the `host-sync` subcommand of the installed
+`plangraph` binary when the host has no standalone `host-sync` executable.
 
 NOTE Host-sync sessions. Add `host-sync --check-protoc` to the host setup check
 and record its output on all three workers. On the affected worker, install the
@@ -25,6 +30,10 @@ reclaims ignored `target/`, `rust/target/`, `node_modules/`, and nested
 idle over 24 hours. The timer can also remove clean linked worktrees from
 terminal native runs. Git probe failures keep the affected checkout. Freed
 bytes include caches and eligible worktrees actually removed.
+On Windows the command processes registered disposable clones and accepts
+`--state PATH`, `--apply`, and `--dry-run`. It writes the same hygiene
+report and journal to the specified state directory. Device pressure
+samples are unavailable in that report.
 The main checkout, locked trees, pinned paths, `plangraph-md-sync`, keeper
 `live-*` paths, active runs and process working directories are protected.
 The mandatory pins file is a JSON array of absolute paths exported by md-sync;
@@ -91,16 +100,18 @@ emits only the resolved paths. It never starts children.
 reader. The legacy modes return `[absolute_cwd_paths, build_running_boolean]`.
 Host release installs stage the same build of `pg-process-cwds` and
 `pg-disk-hygiene` in the user binary directory, with both artifact digests in
-the release receipt. The landed deployment for `bin:pg-process-cwds` uses
-the host's approved noninteractive privileged commands to prepare the new
-reader and atomically replace the root-owned copy. Its readback checks the
-artifact, owner, executable mode and capability. Verify both legacy modes
-and the new mode before enabling the updated hygiene service. The helper
+the release receipt. The landed deployment for `bin:pg-process-cwds` checks
+that receipt for both binaries before using the host's approved noninteractive
+privileged commands. It tests the capability and inventory protocol on the
+prepared reader before atomically replacing the root-owned copy. Readback
+checks the published reader against that release, including its ownership,
+mode, capability and inventory response. The helper
 serves as the fallback after denied direct access and is authoritative in
 reader mode. If direct access and the reader fail, hygiene can still use readable
 process evidence for owner-private paths when all unreadable processes lack
 the ability to bypass that privacy. The fallback counts unreadable processes
-owned by the hygiene user in `skipped`. Cleanup still checks readable
+owned by the hygiene user in `skipped`. The inventory ignores exited
+processes whose parent has yet to reap their PID. Cleanup still checks readable
 references, leases, run ownership, and age. An incomplete inventory that cannot prove
 a path idle keeps the path. Apply reports a reader fault as a failed invocation
 and includes the named cause in the report and any associated pressure alert.
@@ -117,6 +128,10 @@ An unreadable or malformed local record stops cleanup.
 Per-run Cargo targets inside a pool participate in the existing idle sweep.
 A live run, a lease, readable process references or a young target keeps the
 target. The pool's warm slots keep their existing capacity policy.
+Seeding a run from the primary Cargo target uses a shared lease, so concurrent
+launches can acquire their leases. Cargo's own locks still exclude a running
+build from the copy. A seed may copy at most 4 GiB of logical file contents and
+must also fit the available space above the writer's start floor.
 
 ### Project protection and removal journal
 
@@ -136,12 +151,16 @@ for unassigned shared caches), `rule`, `time`, and `event`. A
 interrupted or unconfirmed removal.
 
 The disk hygiene timer checks terminal native worktrees under the run-state
-directory. A checkout must be clean, idle for three days, registered to its
-recorded repository, and contained in that repository's local
-`refs/remotes/origin/main`. Mounts, pins, process references and writer
-locks keep their existing protection. Run records and refs stay available
-for the separate approved reaper. When rolling out this version, retire the
-old site-local scheduled run-worktree reaper after verifying the Rust dry run.
+directory. A checkout must be clean, idle for three days, and registered to
+its recorded repository. Its HEAD must be reachable from a locally recorded
+`refs/remotes/origin/` branch, including `origin/main` and pushed lanes.
+The timer uses local Git evidence. After scanning files and processes, it
+checks publication and HEAD again before removing the checkout. Mounts, pins,
+process references and writer locks protect it. Run records and refs stay
+available for the separate approved reaper. During a work-copy registry outage it reports the
+error and continues to check idle legacy run directories using local Git, ownership and process evidence. When rolling out this version,
+retire the old site-local scheduled run-worktree reaper after verifying the
+Rust dry run.
 
 Install the service and 30-minute timer under `~/.config/systemd/user/` and the
 binary under `~/.local/bin`. Set `PG_REPO`, `PG_WORKTREES`, `PG_PINS` in
@@ -274,10 +293,19 @@ Run `pg-host-readiness --project PATH --registry FILE --state DIR` on each
 candidate. The registry's `self` entry sets the recorded host. The default
 sandbox is `workspace-write`, matching the native Codex writer. The tool
 checks configuration trust, login, CLI version, and sandbox startup in a
-temporary directory. After startup succeeds, it checks commit access in a
-temporary linked Git worktree with both Git directories named as writable
-roots. The probes make no model call. Use `--scratch-root` for a
-filesystem matching the intended worktree. Readiness accepts configured hooks
+temporary directory. After startup succeeds, it commits in both a linked Git
+worktree and a packed local clone. For pinned Rust checkouts it also checks
+[Cargo toolchain readiness](TESTING.md#fast-writer-l2-and-pr-checks). The probe gives the sandbox writable access
+to the Git directories for each checkout and fails admission if either commit
+fails. For writers launched in a standalone local clone, prepare the checkout
+with `pg-host-readiness --clone-writer SOURCE DESTINATION` before running
+readiness. This transfers objects into the destination without hard links or
+alternates, including when the source itself is a local clone. The probes make
+no model call. Use `--scratch-root` for a
+filesystem matching the intended worktree. The default is the process's
+temporary directory. A scratch filesystem with less than 10 GiB available
+reports `tmp_low` before running the sandbox probes.
+Readiness accepts configured hooks
 with an entry in the user's Codex `[hooks.state]` for the existing source file
 and handler. The configured and canonical project paths identify the same
 source file. Path comparisons use platform separators. On Windows, native and
@@ -326,7 +354,9 @@ After merge, install the matching spawner and `pg-host-readiness` binaries on
 the three hosts and ensure noninteractive SSH can find them. Configure the
 registry on each host so `self` names that host. `host-sync --install-release`
 refreshes both projections during installation. After a registry-only edit,
-run `python3 -m plangraph.fleet_sync genconfig write` to refresh them immediately.
+run `plangraph genconfig write` to refresh them immediately.
+Use `plangraph genconfig check` to inspect drift. See [Fleet code sync](fleet-sync.md) for registry diagnostics.
+Remote `ps` uses `genconfig sources` and falls back to `ps-hosts.json` if the projection is unavailable.
 Restart the affected spawner units. Run
 `python3 -m plangraph.spawner.host_ready --json` on each placement origin.
 Confirm each host reports a trusted checkout, matching main SHA, working
@@ -364,7 +394,7 @@ worker and workstation SSH entries in the fleet registry. Set
 differs from the SSH hostname. The SSH result governs placement because
 launch uses SSH. The recorded Tailscale result helps diagnose a link failure.
 
-After two misses the worker is refused and `pg alerts` lists an open
+The first missed SSH probe outside maintenance blocks placement and `pg alerts` lists an open
 finding with the affected run IDs. The probe combines the coordinator's
 placed run records with the last available remote inventory. Recovery clears
 the finding and records which runs to check. Placement continues to apply its
@@ -388,12 +418,31 @@ coordinator timer for the fleet to avoid redundant SSH monitors.
 
 ### Oversight handoff
 
+The keeper host's oversight timer runs the regular checks every minute.
+See the [oversight inbox guide](operations/oversight-inbox.md) for the
+check schedule, fleet collection, acknowledgements and failed-unit baseline.
+
 On the keeper host, `plangraph oversight run --due` evaluates local spawner run
 records, native writer push refusals, failed jobs on open main-bound PR heads,
-and failed user units. Failures are grouped by normalized reason over the
-preceding 24 hours. A currently failed unit stays visible until it recovers.
-An unreadable source produces a blind finding. Malformed run rows leave the
-valid incidents visible and mark run coverage incomplete.
+missing or invalid [full host-suite receipts](spawner-seats.md#full-host-suite-evidence-for-integration), and failed user units.
+The check groups failures by normalized reason over 24 hours. Failed units stay visible until recovery.
+An unreadable source produces a blind finding.
+Unreadable native run records and quota windows report partial coverage while
+readable entries still contribute evidence. Missing session measurements also
+report partial coverage, so the inbox retains findings without a fresh reading.
+Keeper health checks the endpoint's status and compares schema versions when
+the response supplies an applied version. The quota hold check reads
+`quota-pause` from the configured spawner state directory.
+The repository checks use `PG_REPO` or the checkout
+under `~/code/plangraph`, independent of the service's working directory.
+
+The keeper host's `ci.variables` check reads the GitHub Actions repository
+variable names for the checkout's `origin` every 30 minutes. The oversight
+inbox gets one finding for each missing variable among `LAND_CREATOR_ID`,
+`CI_SELF_HOSTED`, and `CI_SELF_HOSTED_WIN`. The check reports a blind finding
+if the probe cannot resolve `origin` or list its variables. Run
+`plangraph oversight run --check ci.variables` from the
+repository to refresh the check. Variable values are excluded from the observation.
 
 To link a fix, copy the finding's `evidence.signature` from the JSON inbox into
 the open keeper item's description or note on a line beginning
@@ -419,6 +468,9 @@ current state and age of the repository’s accepted heads, including those with
 draft, red, conflicting, or missing pull requests. An acceptance voided by
 policy is queued for native recheck on its owning worker. Without a local
 owner, the finding links to a durable review request for manual dispatch.
+The inbox and recheck queue use the same single-seat rules as the train builder.
+Set `PLANGRAPH_ROUTE_POLICY` consistently on the landing and oversight processes
+when using a replacement review policy.
 A green PR remains pending while the forge computes mergeability.
 
 `alpha.intake` reports writer heads that have waited 15 minutes outside alpha,
@@ -456,3 +508,174 @@ a `By` column, and the same `PG_URL` and `PG_TOKEN_FILE` used for keeper reads.
 and source are inspected. The check reports remaining matches after seven UTC
 days and items with a verified operator decision and no recorded start after
 48 hours. If either source fails, the other source still contributes its findings.
+
+### Host work root
+
+Configure each producer with `PLANGRAPH_WORK_COPY_DSN` pointing to the same
+PostgreSQL database and `PLANGRAPH_WORK_COPY_HOST` set to its fleet host id
+(`HOST_LINK_ID` is accepted when already configured). Use a local PostgreSQL
+socket or a protected tunnel. The registry connects without PostgreSQL TLS and
+creates the `plangraph_work_copies` table in the connection search path on first
+use. Keep the connection string in the host service environment.
+
+`plangraph work-root --copies` prints one JSON row per checkout on all hosts.
+Run `plangraph work-root --reconcile` on the host that owns the paths. It records
+newly discovered or vanished copies as orphans and refreshes size and HEAD for
+present copies. It prints changed rows and exits 1 when it finds drift.
+
+`plangraph work-root --usage` reports measured checkout bytes and copy counts
+by host and project using the registry samples. Disk hygiene considers terminal
+registered writer checkouts and disposable clones, records what it removes,
+and keeps work copies whose publication, ownership or process checks fail.
+Before each disposable clone removal, it refreshes process evidence within
+the hygiene pass deadline. On Windows it checks process working directories and keeps
+a candidate when its session inventory is incomplete.
+A managed Windows checkout can restore inherited permissions on its pytest cache
+when its worker finishes or its clone is removed.
+
+The feeder skips work drives above 85% used before applying profile drive order
+and free-space floors. When all configured work drives are above the high-water
+mark, the host has no eligible work drive for new feeder placements.
+
+`plangraph work-root --project PROJECT --kind runs|clones|trains|review` prints and
+prepares the checkout parent inside the selected host work filesystem. Native
+spawns, train builds and disposable review clones use the same project layout.
+Keep run records in the spawner state directory so disk hygiene can verify
+ownership and publication before removing their managed checkouts.
+
+Run `plangraph work-root --outside DIRECTORY...` with the host's source and
+legacy checkout directories. It lists Git work copies outside all configured
+drive roots, including live linked checkouts registered to repositories in the scan.
+The exit status is 1 when it finds a copy and 2 when it cannot complete the scan.
+
+Host-run invokes `plangraph work-root --attach REPO PATH REV` and
+`plangraph work-root --detach REPO PATH` for its temporary linked checkout.
+Both forms appear in the command's usage output.
+The linked checkout operations use the repository mutation lock and update the
+work-copy registry when configured. Use the project and kind resolver to select
+the checkout parent on the destination host.
+
+The host profile at `configuration/hosts/<host-id>.toml` supplies the ordered
+`[[drives]]` list. Set each drive's `path`, `roles`, `order` and `min_free_gb`,
+and set `ssd = true` for an SSD. Under `[selection]`, set `worktree`, `build`
+and `tmp` to `ordered` to use the first eligible configured drive.
+`plangraph host-profile env` generates the mount lists and their matching
+drive policies, including `TMPDIR` from the drive with the `tmp` role.
+Pre-create the worktree, Cargo pool and scratch roots on the mounted
+filesystems. Apply the generated scratch path to the user environment,
+feeder environment file and spawner launch environment.
+
+Disk hygiene compares complete measurements of its configured directories in
+`disk-growth.json`. A device that gains more than 10 GiB per hour across
+those directories raises a growth alarm with the five directories that gained
+the most bytes, even when the disk is below the usage watermark. An incomplete
+pass keeps the previous sample.
+
+The `host.memory` findings check samples registered work hosts for available
+RAM and swap. It raises a finding when a host has less than 25% RAM available
+and a peer has more than 75%. Recent process names come from the fleet series.
+On the controller, configure the Bash guard with the remote test host's
+registry id as described in [Rust hooks](rust-hooks.md).
+
+Cleanup checks the caller's repository hint and the Git checkout enclosing
+the candidate. A relative cleanup target uses the current checkout when
+its ancestors name no enclosing checkout above it.
+
+Profile-based admission applies each drive's configured byte floor. An
+explicit `PLANGRAPH_DISK_MIN_FREE_PERCENT` adds a percentage floor. The
+implicit 10% threshold applies to legacy mount lists.
+
+Scheduled run cleanup verifies the local Git object database before removing
+a linked checkout. It retains the checkout if Git cannot confirm integrity
+within the remaining cleanup budget.
+
+`pg-host-readiness --profile PROFILE` reports local drive drift. With
+`--registry` and `--state`, it also looks for the registered host's profile
+under the project checkout. The JSON report carries `profile_drift`; the
+text report prints each finding as `DRIFT`. These findings stay separate
+from the readiness result so placement can use an eligible fallback drive.
+
+Dotted repository IDs use one lowercase project directory under the managed
+work root. Host profile checkout keys use the same repository ID grammar as
+the host registry.
+
+Reusing a pooled review seat checks the owning project's cleanup policy
+before a forced checkout or clean. A new seat populates its checkout with
+a regular detached checkout.
+
+Scheduled retirement and approved quarantine deletion share the same Git
+object integrity check.
+
+Approved run-directory cleanup keeps nested directories with protected
+project names as well as nested Git checkouts.
+
+On Linux the local drive probe checks the mount table for build and worktree
+roles. A mount directory left behind by an absent drive appears as missing
+in the readiness report.
+
+Fleet memory reporting covers registered work hosts regardless of checkout
+placement. Hosts without a usable capacity probe appear as unavailable in
+the findings check.
+
+The Codex readiness commit probe creates its disposable source and linked
+checkout inside the managed project runs directory on a configured host.
+
+A native Windows host profile uses fixed drive roots such as `D:/` in
+`[[drives]]`. Generated worktree mount lists use semicolons and retain the
+configured drive order. Profile generation selects the initial Cargo target
+and supplies `TEMP` and `TMP` for the selected temporary drive.
+
+For a native Windows work root, prepare `plangraph/worktrees` on each
+eligible fixed drive. The resolver checks that the volume is writable and
+the checkout root stays on that drive. `plangraph work-root` prints a path
+in the native spelling accepted by Git.
+
+The PR conflict probe uses the shared cleanup policy before creating a
+disposable checkout. Its checkout removal is recorded in the cleanup
+journal. A refused cleanup retains the registered checkout.
+
+Native readiness records saved with `--registry` and `--state` retain the
+host profile's drive drift findings. Placement reads the readiness result
+independently, so an eligible fallback drive can still serve the host.
+
+Under disk pressure, a displaced Cargo pool slot remains protected when a
+live process names it as its Cargo target. The pressure pass can reclaim
+an idle sibling in the same pool.
+
+On hosts with a configured work root, PR conflict-probe checkouts use the
+repository's managed `review` directory.
+
+## Worker environment from host profiles
+
+`host-sync run` applies the local profile from `configuration/hosts/` on each
+rollout cycle. Use `host-sync --install-host-profile PROFILE` to apply a
+specific file. The generated block in `plangraph.env` and the environment
+file for the three worker unit drop-ins carry the ordered build and worktree
+mount lists, their drive policies, and the configured writer cap. An eligible
+mounted build drive also supplies the default Cargo target path. Host-sync
+preserves other assignments, reloads the user manager, and restarts active
+units whose profile values differ from their main process environment. After
+restarting a unit, host-sync reads the current main PID and verifies its
+environment. Inactive timer services read the file when they next start.
+
+`plangraph host-profile drift PROFILE` checks the installed files, live
+processes, and drive floors. A drive with a `[drives.wsl]` table must be
+mounted at the declared path. A missing WSL mount finding names its logon
+task.
+
+`pg-host-readiness --json` reports `ok` using the admission and sandbox
+checks. Build and worktree admission failures appear in `errors`. A build
+layout refusal includes the affected cache path. A relocated native writer
+pool or run target must resolve to an owned, writable directory on a
+separate mounted filesystem outside a checkout. The writer leases and uses
+the resolved path. Terminal cleanup retains a relocated run directory when
+it cannot verify that it belongs to the pool.
+
+Native pre-review Clippy uses the reserved target and host build settings
+for each crate selected by the lint plan.
+
+The oversight `alpha.intake` check raises a finding when a ready worker with
+a configured writer cap sits unused for 30 minutes while a peer is at its cap.
+Pool enforcement can reclaim a cancelled writer's target on the first sweep
+after terminal cancellation. It checks project protection, run state,
+the per-target lease, and Cargo locks.

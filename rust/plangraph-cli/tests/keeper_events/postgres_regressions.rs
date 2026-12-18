@@ -5,8 +5,9 @@ use std::path::Path;
 
 fn observe(script: &str) -> Option<Value> {
     let dir = tempfile::tempdir().unwrap();
-    let output = keeper_postgres::command()
+    let output = keeper_postgres::command()?
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .env("PLANGRAPH_KEEPER_PARSER", env!("CARGO_BIN_EXE_plangraph"))
         .arg(
             r#"
 import json, os, sys

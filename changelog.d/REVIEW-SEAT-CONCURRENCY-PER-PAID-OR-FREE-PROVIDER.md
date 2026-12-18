@@ -1,0 +1,1 @@
+Native review admission shares a concurrency limit across paid OpenCode Go models, keeps keyless limits per model, moves eligible unpinned reviews to an available provider, and reports occupied seats by provider.

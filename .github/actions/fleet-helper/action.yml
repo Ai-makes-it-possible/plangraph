@@ -86,6 +86,7 @@ runs:
         test -x "$dir/pg-spawnd"
         test -x "$dir/plangraph"
         echo "PLANGRAPH_TEST_FLEET_SPAWND=$dir/pg-spawnd" >> "$GITHUB_ENV"
+        echo "PLANGRAPH_KEEPER_PARSER=$dir/plangraph" >> "$GITHUB_ENV"
         echo "PG_KEEPER_POLICY_BIN=$dir/plangraph" >> "$GITHUB_ENV"
         echo "PLANGRAPH_BIN=$dir/plangraph" >> "$GITHUB_ENV"
         echo "$dir" >> "$GITHUB_PATH"

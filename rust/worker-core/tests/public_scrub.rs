@@ -89,7 +89,13 @@ fn public_scrub_callers_share_one_implementation() {
     let scanner = fs::read_to_string(root.join("tools/split/scrub_check.py")).unwrap();
     assert!(scanner.contains("found, binary = scan_content("));
     let ci = fs::read_to_string(root.join(".github/workflows/tests.yml")).unwrap();
-    assert!(ci.contains("tools/split/scrub_check.py . --rules tools/split/manifest.toml --rules tools/split/scrub_ci.toml"));
+    for token in [
+        "scrub-policy/tools/split/scrub_check.py candidate",
+        "--rules scrub-policy/tools/split/manifest.toml",
+        "--rules scrub-policy/tools/split/scrub_ci.toml",
+    ] {
+        assert!(ci.contains(token), "CI scrub is missing {token}");
+    }
 }
 
 #[test]
@@ -159,7 +165,9 @@ fn committed_scrub_checks_private_words_in_gitlink_paths() {
         .unwrap();
     let head = String::from_utf8(head.stdout).unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut hook = test_python::command()
+    let mut python = test_python::command();
+    test_python::use_cargo_binary(&mut python, "plangraph");
+    let mut hook = python
         .arg(root.join("tools/hooks/pre-push"))
         .arg("origin")
         .current_dir(repo.path())

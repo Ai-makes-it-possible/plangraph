@@ -22,7 +22,7 @@ Forbidden:     <API changes, new dependencies, unrelated refactors, repo-wide gi
 Interfaces:    <signatures/contracts the task must honour; copied, not discovered>
 Acceptance:    <one command; pass = exit 0 and "N passed">
 Toolchain:     <lint, format, type-check, test commands, provided by the spawner>
-Language:      all code is Rust with Rust tests; Python is frozen (D-7207); no new shell file; an allowlist line needs an operator D-id
+Language:      all code is Rust with Rust tests. For a Python fix, port the capability and its tests to Rust, switch callers and delete the old implementation and tests (D-7207). No new shell file. An allowlist line needs an operator D-id.
 Rules:         load `coding-principles`; failing test first; document the why
 Worktree:      <branch/worktree name>; commit early; no repo-wide git operations
 Return:        done report (schema), or error record on tool failure
@@ -72,9 +72,9 @@ No exit footer is supplied here. The static task budget stays on the card.
 Every L1 and L2 brief carries this clause verbatim (D-1272, operator 2026-10-13):
 
 ```
-Small fixes: L1 writes no code. An L2 may write a fix itself only if it is <= ~10 changed lines
-and touches no auth, access or secrets code; larger or such changes go to an L3 writer. The fix
-needs 2 seats + the judge like any change, and the lane record and commit trailer say
+L1 writes no code. An L2 may write a fix itself if it touches no auth, access or secrets code.
+Send fixes in those areas to an L3 writer. The fix needs two seats plus the judge like any
+change, and the lane record and commit trailer say
 `Writer: L2`.
 ```
 

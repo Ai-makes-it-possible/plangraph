@@ -1,0 +1,1 @@
+- Native batch writers retain their reporting requirements after a fresh resume, save terminal failures, reclaim private build targets, and skip patch recovery after a Git configuration gate failure.

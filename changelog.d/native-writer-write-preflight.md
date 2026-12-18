@@ -1,0 +1,1 @@
+- Probe writes to the admitted Git worktree, Cargo target and applicable cache directories inside the native Codex sandbox before fresh and resumed turns.

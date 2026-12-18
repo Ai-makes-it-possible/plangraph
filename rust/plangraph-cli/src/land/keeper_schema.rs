@@ -20,6 +20,11 @@ pub const SCHEMA_PATH: &str = "src/plangraph/keeper/schema_pg.py";
 /// The text of that file as built into this binary; only its `registry_version` function is run.
 const READER_SOURCE: &str = include_str!("../../../../src/plangraph/keeper/schema_pg.py");
 
+/// Read the schema version shipped with this binary through the registry's own reader.
+pub(crate) fn compiled_version() -> Result<u32, String> {
+    parse_latest(&|| crate::base_fresh::python_command(None), READER_SOURCE)
+}
+
 /// Reads `{"reader": <file text>, "text": <registry text>}` from stdin, runs `registry_version` of the first
 /// on the second and prints the version, or exits with the reason.
 const LOADER: &str = "import ast, json, sys\nrequest = json.load(sys.stdin)\nnode = next(n for n in ast.parse(request['reader']).body if isinstance(n, ast.FunctionDef) and n.name == 'registry_version')\nnamespace = {'ast': ast}\nexec(compile(ast.Module([node], []), 'registry_version', 'exec'), namespace)\ntry:\n    print(namespace['registry_version'](request['text']))\nexcept ValueError as exc:\n    sys.exit(str(exc))\n";
@@ -94,25 +99,30 @@ pub fn rise(
 /// `land-train keeper-schema --repo DIR --base SHA --head SHA [--go-statement TEXT --pr N --slug OWNER/NAME]`:
 /// the two evidence fields of a train as one JSON line, `{"keeper_schema": {"base": N, "head": M},
 /// "migration": K|null}`. The versions come from the pinned revisions; `migration` is the field of the GO
-/// statement, which must name this exact pull request and head or the command refuses.
+/// statement, which must name this pull request and canonical head or the command refuses.
 pub(super) fn run_cli(
     flags: &std::collections::BTreeMap<String, String>,
     python: &dyn Fn() -> Command,
 ) -> Result<Vec<String>, String> {
     let need = |k: &str| flags.get(k).ok_or_else(|| format!("missing --{k}"));
     let repo = Path::new(need("repo")?);
-    let head_rev = need("head")?;
-    let (base, head) = (
-        at(repo, need("base")?, python)?,
-        at(repo, head_rev, python)?,
-    );
+    let slug = flags.get("slug");
+    let aliases = match slug {
+        Some(slug) => {
+            crate::keeper_commit_map::Aliases::configured(slug.rsplit('/').next().unwrap_or(slug))?
+        }
+        None => Default::default(),
+    };
+    let head_rev = aliases.required(need("head")?)?;
+    let base_rev = aliases.required(need("base")?)?;
+    let (base, head) = (at(repo, base_rev, python)?, at(repo, head_rev, python)?);
     let migration = match flags.get("go-statement") {
         Some(text) => {
             let pr = need("pr")?
                 .parse::<u64>()
                 .map_err(|e| format!("--pr: {e}"))?;
             let full = git::out(repo, &["rev-parse", &format!("{head_rev}^{{commit}}")])?;
-            super::go_statement::migration_for(text, need("slug")?, pr, &full)?
+            super::go_statement::migration_for(text, need("slug")?, pr, &full, &aliases)?
         }
         None => None,
     };

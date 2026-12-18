@@ -1,0 +1,1 @@
+- Apply the host registry's controller reserve and remote placement switch to spawner shadow decisions.

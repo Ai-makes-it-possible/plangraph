@@ -1,0 +1,2 @@
+The native owner binds accepted pushes to the saved head and push endpoint, settles verified remote updates without another push, and preserves batch push attempts through interrupted checkpoints.
+Publication preserves an intent through unavailable read-back, records confirmed local hook declines for safe replay, and verifies batch drafts against the accepted repository and head. Lab resumes probe the admitted paths in the writer's jail.

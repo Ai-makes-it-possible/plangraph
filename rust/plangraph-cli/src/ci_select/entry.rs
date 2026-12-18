@@ -62,15 +62,14 @@ fn pythonpath(root: &Path) -> Result<OsString, String> {
 
 /// Run an existing Python test tool that emits a JSON result.
 fn python_json(checkout: &Checkout, command: &[String]) -> Result<Value, String> {
+    let policy = std::env::current_exe().map_err(|e| e.to_string())?;
     let result = Command::new(&checkout.python)
         .arg(checkout.tools.join(&command[0]))
         .args(&command[1..])
         .current_dir(&checkout.root)
         .env("PYTHONPATH", pythonpath(&checkout.tools)?)
-        .env(
-            "PLANGRAPH_CI_BIN",
-            std::env::current_exe().map_err(|e| e.to_string())?,
-        )
+        .env("PLANGRAPH_CI_BIN", &policy)
+        .env("PLANGRAPH_BIN", &policy)
         .output()
         .map_err(|e| e.to_string())?;
     if !result.status.success() {
@@ -166,11 +165,8 @@ fn commands(
         ])]);
     }
     if class == "pytest-postgres" {
-        let within: Vec<String> = serde_json::from_value(python_json(
-            checkout,
-            &strings(&["tools/merge_batch_plan.py", "postgres-tests", head]),
-        )?)
-        .map_err(|e| e.to_string())?;
+        let within = pg_worker_core::pytest_postgres::inventory(&checkout.root, head)
+            .map_err(|error| error.to_string())?;
         let mut argv = strings(&["env", "PG_KEEPER_BACKEND=postgres", &checkout.python]);
         if plan.fallback {
             argv.extend(strings(&["-m", "pytest", "-q"]));
@@ -300,6 +296,7 @@ pub(super) fn run(argv: &[String]) -> Result<bool, String> {
     );
     io::stdout().flush().map_err(|e| e.to_string())?;
     if run {
+        let policy = std::env::current_exe().map_err(|e| e.to_string())?;
         for argv in commands(&plan, class, &checkout, base, head)? {
             let mut command = Command::new(&argv[0]);
             if argv[0] == "cargo" {
@@ -307,7 +304,9 @@ pub(super) fn run(argv: &[String]) -> Result<bool, String> {
             } else {
                 command
                     .current_dir(root)
-                    .env("PYTHONPATH", pythonpath(root)?);
+                    .env("PYTHONPATH", pythonpath(root)?)
+                    .env("PLANGRAPH_BIN", &policy)
+                    .env("PG_AFFECTED_RUNNER", &policy);
             }
             if !command
                 .args(&argv[1..])

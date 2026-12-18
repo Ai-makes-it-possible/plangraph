@@ -3,6 +3,8 @@
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+#[path = "ci_merge_policy/draft_lane.rs"]
+mod draft_lane;
 #[path = "ci_merge_policy/full_tier.rs"]
 mod full_tier;
 #[path = "ci_merge_policy/python_inputs.rs"]
@@ -111,31 +113,31 @@ fn full_tier_needs_every_workflow_job() {
     assert!(browser.contains("if: needs.select.outputs.browser == 'true'"));
     let selection = jobs.split_once("\n  scrub:").unwrap().0;
     for input in [
-        "PR_BASE_REF",
-        "PR_HEAD_REF",
-        "PR_LABELS",
-        "--event",
-        "--base-ref",
-        "--head-ref",
-        "--labels",
+        "merge_group|workflow_dispatch)",
+        "pull_request)",
+        "push)",
+        "select --affected --base",
         "steps.sel.outputs.browser",
         "steps.sel.outputs.full",
     ] {
         assert!(selection.contains(input), "missing {input}");
     }
     assert!(!selection.contains("PR_DRAFT"));
-    // Only a train push or a trusted full dispatch selects the full tier; no step forces `--full`.
-    assert_eq!(selection.matches("--full").count(), 0);
-    for input in ["--event", "--base-ref", "--head-ref", "--labels"] {
+    for input in [
+        "merge_group:true|workflow_dispatch:true|pull_request:false|push:false",
+        r#""$CI_BASE_POLICY" ci gate "${args[@]}""#,
+        "Verify computed GO on an affected PR",
+    ] {
         assert!(gate.contains(input), "ci-gate missing {input}");
     }
     full_tier::assert_selector_consumers(&workflow);
-    assert!(gate.contains("- name: Post ci-full evidence"));
+    assert!(!gate.contains("- name: Post ci-full evidence"));
+    assert!(!gate.contains("- name: Record the full PR gate result"));
     assert!(gate.contains(
         "success() && github.event_name == 'pull_request' && needs.select.outputs.full == 'true'"
     ));
-    assert!(workflow.contains("types: [opened, synchronize, reopened, edited, labeled]"));
-    assert!(!workflow.contains("ready_for_review"));
+    assert!(workflow
+        .contains("types: [opened, synchronize, reopened, edited, labeled, ready_for_review]"));
 }
 
 #[test]
@@ -310,9 +312,12 @@ g = f.__globals__
 clean = SimpleNamespace(returncode=0, stdout='', stderr='')
 whitespace_clean = SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
 g['git'] = lambda *a: whitespace_clean
-for response, expected in [(SimpleNamespace(returncode=1, stdout='', stderr='offline'), 0), (SimpleNamespace(returncode=0, stdout='invalid json', stderr=''), 1), (SimpleNamespace(returncode=0, stdout='[{"headRefOid": "bad"}]', stderr=''), 1)]:
-    with patch.dict(g, git_out=lambda *a: 'b' * 40), patch.object(g['subprocess'], 'run', side_effect=[clean, response]):
-        assert f('a' * 40) == expected
+for code in [0, 1, 2]:
+    result = SimpleNamespace(returncode=code)
+    with patch.dict(g, git_out=lambda *a: 'b' * 40), patch.object(g['shutil'], 'which', return_value='/fixture/bin/plangraph'), patch.object(g['subprocess'], 'run', side_effect=[clean, result]) as run:
+        assert f('a' * 40, 'refs/heads/fixture', 'c' * 40) == code
+        assert run.call_args.args[0] == ['/fixture/bin/plangraph', 'pre-push-open-pr', 'refs/heads/fixture', 'c' * 40, 'b' * 40, 'a' * 40]
+        assert run.call_args.kwargs == {'timeout': 120}
 with patch.dict(g, git_out=lambda *a: 'b' * 40), patch.object(g['subprocess'], 'run', return_value=SimpleNamespace(returncode=1, stdout='bad trailers', stderr='')) as run:
     assert f('a' * 40) != 0
     assert run.call_count == 1

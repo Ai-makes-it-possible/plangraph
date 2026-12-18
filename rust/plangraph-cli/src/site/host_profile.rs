@@ -8,14 +8,6 @@ use std::path::{Path, PathBuf};
 
 const USAGE: &str = "usage: plangraph host-profile (check|env|drift) PROFILE_FILE_OR_HOST";
 
-/// `$HOME/x` and `~/x` stand for the home directory; other values stay as they are.
-pub fn expand_home(home: &Path, value: &str) -> PathBuf {
-    match value.strip_prefix("$HOME/") {
-        Some(rest) => home.join(rest),
-        None => expand(home, value),
-    }
-}
-
 /// The profile of `host` in the product checkout, when it has one.
 pub fn load_for_host(
     home: &Path,
@@ -29,15 +21,12 @@ pub fn load_for_host(
     HostProfile::load(&path).map(Some)
 }
 
-fn free_gb(home: &Path) -> impl Fn(&Drive) -> Option<u64> + '_ {
-    move |drive| {
-        let path = expand_home(home, &drive.path);
-        pg_worker_core::disk_runtime::disk_usage(&path)
-            .ok()
-            .map(|bytes| bytes >> 30)
-    }
+/// Sample configured drives using the same mount checks as host readiness.
+pub(crate) fn free_gb(home: &Path) -> impl Fn(&Drive) -> Option<u64> + '_ {
+    move |drive| drive.local_free_gb(home)
 }
 
+/// Print, validate, or compare a host's profile using the local drive probe.
 pub fn run(home: &Path, cfg: &SiteConfig, args: &[String]) -> Result<i32, String> {
     let [action, target, rest @ ..] = args else {
         return Err(USAGE.into());
@@ -63,10 +52,16 @@ pub fn run(home: &Path, cfg: &SiteConfig, args: &[String]) -> Result<i32, String
             for drift in &found {
                 println!("DRIFT {drift}");
             }
-            if found.is_empty() {
+            let rollout = crate::host_sync::host_profile::drift(home, &profile)
+                .unwrap_or_else(|error| vec![format!("worker environment readback: {error}")]);
+            for drift in &rollout {
+                println!("DRIFT {drift}");
+            }
+            let drift = !found.is_empty() || !rollout.is_empty();
+            if !drift {
                 println!("OK host={} no drift", profile.host);
             }
-            Ok(i32::from(!found.is_empty()))
+            Ok(i32::from(drift))
         }
         _ => Err(USAGE.into()),
     }

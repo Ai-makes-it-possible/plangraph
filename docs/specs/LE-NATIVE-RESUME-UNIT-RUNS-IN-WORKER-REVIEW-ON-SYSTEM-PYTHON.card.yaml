@@ -1,0 +1,101 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-NATIVE-RESUME-UNIT-RUNS-IN-WORKER-REVIEW-ON-SYSTEM-PYTHON": {
+      "outcome": "Carry a trusted in-worker routing failure to the writer as a typed deferral that leaves the exact head unreviewed.",
+      "read_set": [
+        "rust/pg-spawnd/src/lab.rs",
+        "rust/pg-spawnd/src/native_batch_services.rs",
+        "rust/pg-spawnd/src/native_writer_push.rs",
+        "rust/pg-spawnd/src/prompt.rs",
+        "rust/pg-spawnd/src/review_part_scope.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/src/seat_fallback.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/plangraph-cli/src/land/delta.rs",
+        "rust/plangraph-cli/src/review.rs",
+        "rust/worker-core/src/hosts.rs",
+        "src/plangraph/spawner/cli.py",
+        "src/plangraph/spawner/service.py"
+      ],
+      "write_set": [
+        ".docs-map",
+        "capabilities.toml",
+        "changelog.d/LE-UNSEATABLE-REVIEW-HOLDS-A-WRITER-PLACE-FOR-HOURS.md",
+        "changelog.d/le-native-resume-unit-runs-in-worker-review-on-system-python.md",
+        "docs/REVIEW-METHOD.md",
+        "docs/SPAWNER.md",
+        "docs/native-codex-writer.md",
+        "rust/pg-spawnd/src/adapter.rs",
+        "rust/pg-spawnd/src/batch_steps_cli.rs",
+        "rust/pg-spawnd/src/batch_steps_state.rs",
+        "rust/pg-spawnd/src/batch_writer_brief.rs",
+        "rust/pg-spawnd/src/errors.rs",
+        "rust/pg-spawnd/src/late_review.rs",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/native_batch_steps.rs",
+        "rust/pg-spawnd/src/native_batch_steps_actions.rs",
+        "rust/pg-spawnd/src/native_batch_steps_replay.rs",
+        "rust/pg-spawnd/src/native_batch_steps_replay_tests.rs",
+        "rust/pg-spawnd/src/native_review_verdict.rs",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/native_writer_deferral_tests.rs",
+        "rust/pg-spawnd/src/native_writer_flow.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/native_writer_host_review_tests.rs",
+        "rust/pg-spawnd/src/native_writer_push_tests.rs",
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/native_writer_review_group.rs",
+        "rust/pg-spawnd/src/native_writer_review_range_tests.rs",
+        "rust/pg-spawnd/src/native_writer_review_record.rs",
+        "rust/pg-spawnd/src/native_writer_review_route.rs",
+        "rust/pg-spawnd/src/native_writer_session.rs",
+        "rust/pg-spawnd/src/native_writer_test_driver.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/review_part_cli.rs",
+        "rust/pg-spawnd/src/review_part_families.rs",
+        "rust/pg-spawnd/src/step_runner.rs",
+        "rust/pg-spawnd/src/step_runner_ports.rs",
+        "rust/pg-spawnd/src/step_runner_shell.rs",
+        "rust/pg-spawnd/src/step_runner_state.rs",
+        "rust/pg-spawnd/src/step_runner_tests.rs",
+        "rust/pg-spawnd/tests/batch_steps_cli.rs",
+        "rust/pg-spawnd/tests/batch_steps_cli_fixture/mod.rs",
+        "rust/pg-spawnd/tests/common/binary.rs",
+        "rust/pg-spawnd/tests/native_resume_route.rs",
+        "rust/pg-spawnd/tests/native_writer_fixture/review_interpreter_cases.rs",
+        "rust/pg-spawnd/tests/native_writer_fixture/review_split_cases.rs",
+        "rust/pg-spawnd/tests/native_writer_fixture/review_transport.rs",
+        "rust/pg-spawnd/tests/step_runner_agent_resume.rs",
+        "rust/worker-core/src/batch_steps.rs",
+        "rust/worker-core/src/cargo_run_target.rs",
+        "rust/worker-core/src/host_command.rs",
+        "rust/worker-core/src/review_part_client.rs",
+        "rust/worker-core/src/review_split.rs",
+        "rust/worker-core/src/run/record.rs",
+        "rust/worker-core/src/writer_families.rs"
+      ],
+      "exports": [
+        "deferred_to_batch_seat",
+        "ReviewPreflight",
+        "review_round",
+        "BatchSteps",
+        "ReviewPartsError"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer::tests::deferral:: && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer::tests::push:: && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test native_resume_route && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test batch_steps_cli && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test step_runner_agent_resume",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 57000
+    }
+  }
+}

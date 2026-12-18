@@ -75,10 +75,21 @@ on main are eligible, not their second-parent commits.
 Check results are selected by completed/started (or status updated/created)
 timestamp, not API response order; equal-time conflicting results fail closed.
 
-`genconfig write --registry PATH` derives ps-hosts.json and overflow-hosts.json
+`plangraph genconfig write --registry PATH` derives ps-hosts.json and overflow-hosts.json
 under `$XDG_CONFIG_HOME/plangraph` (default `~/.config/plangraph`). Each file is
-atomically replaced; the pair is not a transaction. `genconfig check` exits 1
-on semantic drift, including hand edits. Both print a one-line summary.
+atomically replaced; the pair is not a transaction. `plangraph genconfig check` exits 1
+on semantic drift, including hand edits. Both print a one-line summary. The legacy
+fleet-sync command forwards to the installed `plangraph` on PATH. In-memory callers
+can pass `--registry - --status-json` to read a JSON exit code on standard output.
+The native command generates both projections. For a rejected
+registry field, the command prints its path and bounded value on one error
+line before writing either projection. Release installation uses the same
+generator and includes the diagnostic in its failure log.
+Remote `ps` uses `genconfig sources --registry PATH` to derive checkout routes
+by host name, alias, and SSH target. It retains the configured routes when
+the compiler is unavailable, rejects the registry, or times out.
+Writer placement uses the same projection. A rejected registry or unavailable
+projection helper disables remote overflow and preserves the native diagnostic.
 The default registry is that directory's `hosts.json`. The projections use
 the current main checkout at `repos.plangraph.root` and route to `ssh_target`
 or the host ID. Add a Linux registry entry with `wsl_distro` for a WSL host
@@ -95,7 +106,7 @@ sets `remote_placement: true`; the default is off and the host refuses with
 "remote placement closed". The generated overflow
 projection retains `floor_mb` from the registry for status consumers.
 `host-sync --install-release` regenerates both projections from `hosts.json`,
-including when its binaries are already current. Use `genconfig write` to
+including when its binaries are already current. Use `plangraph genconfig write` to
 apply a registry edit between installs. See
 [post-merge verification](host-tools.md#three-host-writer-and-review-rollout).
 
@@ -177,6 +188,10 @@ atomically symlinks `<checkout>/router/bin/<tool>` into the target bin directory
 It re-verifies resolution on `PATH` and prints `LINKED <tool>: ...` on success
 or a named `FAIL <tool>: ...` line (exiting `1`) when the tool cannot be linked
 or still does not resolve on `PATH`.
+
+The Rust host-sync command and release installer look for Muse Code in the
+service PATH and then the user's `~/.local/bin`, including `muse.cmd` on Windows.
+A missing installation prints `WARN muse`.
 
 ## Keeper lazy-import review disposition
 

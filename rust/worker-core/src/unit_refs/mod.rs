@@ -210,12 +210,19 @@ fn lexical(path: &Path) -> PathBuf {
     out
 }
 
-/// The worktree root a path lives in, when it lives in one: the first component below a
-/// `*worktrees` directory, or `runs/<run>/worktree*` of a state directory.
+/// Resolve the checkout leaf from a managed, flat, or state-directory worktree path.
 fn worktree_root(path: &Path) -> Option<PathBuf> {
     let parts: Vec<_> = path.components().collect();
     let name = |i: usize| parts[i].as_os_str().to_string_lossy();
     for i in 0..parts.len() {
+        if i > 0
+            && i + 3 < parts.len()
+            && name(i - 1) == "plangraph"
+            && name(i) == "worktrees"
+            && crate::work_disks::CheckoutKind::parse(&name(i + 2)).is_some()
+        {
+            return Some(parts.iter().take(i + 4).collect());
+        }
         if name(i).ends_with("worktrees") && i + 1 < parts.len() {
             return Some(parts.iter().take(i + 2).collect());
         }

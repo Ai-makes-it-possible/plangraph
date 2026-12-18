@@ -1,0 +1,1 @@
+- Register the native agy Hydrogen high and Neon review IDs. The Rust `agy-cli` selector accepts these IDs and filters retired Argon and unused Carbon candidates before seat admission.
