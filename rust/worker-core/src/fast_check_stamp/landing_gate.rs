@@ -1,6 +1,8 @@
 //! Exact-head evidence for the whole-workspace landing gate.
 
-use super::{fast_check_stamp, git, object_id, receipt_tree, render, text_is_green, Check};
+use super::{
+    fast_check_stamp, git, object_id, receipt_tree, render, text_is_green, BudgetOverrun, Check,
+};
 use std::path::{Path, PathBuf};
 
 pub mod candidate;
@@ -55,11 +57,17 @@ fn path(repo: &Path, head: &str) -> Result<PathBuf, String> {
 }
 
 /// Bind an ordered record of the checks and their precise commands to the verified tree.
-pub fn publish(repo: &Path, head: &str, tree: &str, checks: &[Check]) -> Result<(), String> {
+pub fn publish(
+    repo: &Path,
+    head: &str,
+    tree: &str,
+    checks: &[Check],
+    budget: Option<BudgetOverrun>,
+) -> Result<(), String> {
     if object_id(repo, &format!("{head}^{{tree}}"))? != tree {
         return Err(format!("receipt tree differs from commit {head}"));
     }
-    let text = render_gate(head, &format!("tree {tree}\n"), checks, COMMANDS);
+    let text = render_gate(head, &format!("tree {tree}\n"), checks, COMMANDS, budget);
     write(&path(repo, head)?, &text)
 }
 
@@ -69,12 +77,17 @@ fn render_gate(
     metadata: &str,
     checks: &[Check],
     commands: &[(&str, &[&str])],
+    budget: Option<BudgetOverrun>,
 ) -> String {
     let mut text = render(head, checks) + metadata;
     for (label, argv) in commands {
         if checks.iter().any(|check| check.label == *label) {
             text.push_str(&format!("command {label} {}\n", argv.join(" ")));
         }
+    }
+    if let Some(budget) = budget {
+        text.push_str(&budget.line());
+        text.push('\n');
     }
     text
 }
@@ -182,16 +195,44 @@ mod tests {
             })
             .collect();
         assert!(require_commit_green(root, &head).is_err());
-        publish(root, &head, &tree, &checks).unwrap();
+        publish(root, &head, &tree, &checks, None).unwrap();
         assert!(require_commit_green(root, &head).is_err());
         let stamp = std::fs::read_to_string(path(root, &head).unwrap()).unwrap();
         for (label, _) in COMMANDS {
             assert!(stamp.contains(&format!("check {label} rc=1")));
         }
         checks.iter_mut().for_each(|check| check.rc = 0);
-        publish(root, &head, &tree, &checks[..2]).unwrap();
+        publish(root, &head, &tree, &checks[..2], None).unwrap();
         assert!(require_commit_green(root, &head).is_err());
-        publish(root, &head, &tree, &checks).unwrap();
+        publish(root, &head, &tree, &checks, None).unwrap();
+        assert!(require_commit_green(root, &head).is_ok());
+    }
+
+    /// A green landing gate retains the elapsed overrun and each command's timing.
+    #[test]
+    fn landing_gate_accepts_and_preserves_over_budget_evidence() {
+        let (repo, head) = crate::testutil::repo();
+        let root = repo.path();
+        let tree = super::super::object_id(root, &format!("{head}^{{tree}}")).unwrap();
+        let checks: Vec<_> = COMMANDS
+            .iter()
+            .map(|(label, _)| Check {
+                label: (*label).into(),
+                rc: 0,
+                seconds: 151.0,
+            })
+            .collect();
+        let budget = super::super::BudgetOverrun::new(453_000_000_000, 300).unwrap();
+        let expected = budget.line();
+        publish(root, &head, &tree, &checks, Some(budget)).unwrap();
+        let text = std::fs::read_to_string(path(root, &head).unwrap()).unwrap();
+        assert_eq!(
+            super::super::read_budget(&text)
+                .unwrap()
+                .map(|row| row.line()),
+            Some(expected)
+        );
+        assert!(text.contains("check gate-clippy rc=0 wall=151.000"));
         assert!(require_commit_green(root, &head).is_ok());
     }
 }

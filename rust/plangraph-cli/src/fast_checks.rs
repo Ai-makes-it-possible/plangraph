@@ -499,7 +499,7 @@ fn execute(args: &[String]) -> Result<()> {
                 )?;
                 let label = format!("{}/compile", step.label);
                 return finish(
-                    Duration::ZERO,
+                    start.elapsed(),
                     &[stamp::Check {
                         label: label.clone(),
                         rc: output.status.code().unwrap_or(-1),
@@ -511,9 +511,6 @@ fn execute(args: &[String]) -> Result<()> {
             }
         }
     }
-    let admission = cargo
-        .as_ref()
-        .map_or(Duration::ZERO, |_| lease_started.elapsed());
     let replay_policy = if matches!(gate, gate::Gate::Selector)
         && previous
             .iter()
@@ -699,12 +696,7 @@ fn execute(args: &[String]) -> Result<()> {
     if base_replay_failed {
         failures.push("base-replay".into());
     }
-    let result = finish(
-        start.elapsed().saturating_sub(admission),
-        &checks,
-        &failures,
-        results.as_deref(),
-    );
+    let result = finish(start.elapsed(), &checks, &failures, results.as_deref());
     if !red_tests.is_empty() {
         println!("fast-checks red tests:");
         let mut printed = std::collections::HashSet::new();

@@ -1,6 +1,6 @@
 //! A merge candidate and the receipt that binds its workspace checks to both parents.
 
-use super::super::{fast_check_stamp, full_oid, git_env, object_id, Check};
+use super::super::{fast_check_stamp, full_oid, git_env, object_id, BudgetOverrun, Check};
 use super::{matches_gate, render_gate, write, CLIPPY, FMT};
 use std::path::{Path, PathBuf};
 
@@ -99,9 +99,14 @@ impl Candidate {
     }
 
     /// Publish the commands that ran against these exact parents and merged tree.
-    pub fn publish(&self, repo: &Path, checks: &[Check]) -> Result<(), String> {
+    pub fn publish(
+        &self,
+        repo: &Path,
+        checks: &[Check],
+        budget: Option<BudgetOverrun>,
+    ) -> Result<(), String> {
         let metadata = format!("tree {}\nmain {}\n", self.tree, self.main);
-        let text = render_gate(&self.head, &metadata, checks, COMMANDS);
+        let text = render_gate(&self.head, &metadata, checks, COMMANDS, budget);
         write(&path(repo, &self.head)?, &text)
     }
 

@@ -283,19 +283,19 @@ pub(super) fn run_at(
             .map_err(|error| error.to_string())?;
     }
     if (lane || candidate.is_some()) && status.code() != Some(receipt::BUSY_EXIT) {
-        let (checks, _) = read_checks(&results)?;
+        let (checks, budget) = read_checks(&results)?;
         let gate = if let Some(candidate) = candidate {
             if candidate.tree != tree {
                 return Err("FC-REFUSED: checkout tree differs from the merge candidate".into());
             }
-            candidate.publish(root, &checks)?;
+            candidate.publish(root, &checks, budget)?;
             candidate.require_published_green(root)?;
             if status.success() {
                 return Ok(());
             }
             "merge-candidate gate"
         } else {
-            receipt::landing_gate::publish(root, head, &tree, &checks)?;
+            receipt::landing_gate::publish(root, head, &tree, &checks, budget)?;
             if status.success() {
                 return receipt::landing_gate::require_commit_green(root, head);
             }
