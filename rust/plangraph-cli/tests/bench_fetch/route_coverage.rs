@@ -7,9 +7,17 @@ fn muse_spark_cells_match_their_benchmark_efforts() {
     let cells = fetch(&["--config", config.to_str().unwrap(), "--cells"]);
     assert!(cells.status.success(), "{cells:?}");
     let cells: Vec<Value> = serde_json::from_slice(&cells.stdout).unwrap();
-    let slug = |effort| cells.iter().find(|cell| {
-        cell["model"] == "opencode-go/muse-spark-1.3-contributor" && cell["effort"] == effort
-    }).unwrap()["slug"].as_str().unwrap();
+    let slug = |effort| {
+        cells
+            .iter()
+            .find(|cell| {
+                cell["model"] == "opencode-go/muse-spark-1.3-contributor"
+                    && cell["effort"] == effort
+            })
+            .unwrap()["slug"]
+            .as_str()
+            .unwrap()
+    };
     assert_eq!(slug(""), "muse-spark-1-3-contributor");
     assert_eq!(slug("xhigh"), "muse-spark-1-3-xhigh");
 }
@@ -67,7 +75,7 @@ fn every_route_candidate_has_a_benchmark_row_after_a_fixture_fetch() {
         .map(|cell| cell["slug"].as_str().unwrap())
         .collect::<BTreeSet<_>>()
         .into_iter()
-        .map(|slug| entry(slug, json!(50.0), json!(0.5)))
+        .map(|slug| entry(slug, json!(53.125), json!(0.547)))
         .collect();
     let source = tmp.path().join("source.json");
     let snapshot = json!({"tier": "free", "intelligence_index_version": 5, "data": data});
@@ -124,7 +132,10 @@ fn every_route_candidate_has_a_benchmark_row_after_a_fixture_fetch() {
         });
         for candidate in plan["candidates"].as_array().unwrap() {
             seen += 1;
-            if !candidate["u_core"].is_number() {
+            if !candidate["u_core"].is_number()
+                || candidate["intelligence"].as_f64() != Some(53.125)
+                || candidate["cost_per_task"].as_f64() != Some(0.547)
+            {
                 missing.push(format!("{role}:{}", candidate["leg"]));
             }
         }
@@ -137,6 +148,16 @@ fn every_route_candidate_has_a_benchmark_row_after_a_fixture_fetch() {
     assert!(seen > 10, "the routes named only {seen} candidates");
     assert!(
         missing.is_empty(),
-        "legs without a benchmark row: {missing:?}"
+        "legs without the fixture measurement: {missing:?}"
     );
+}
+
+/// Unsupported windows are usage errors before opening the catalog or fetching data.
+#[test]
+fn oversized_history_window_is_a_usage_error() {
+    for days in ["1000000000000000", "18446744073709551615", "1000000000"] {
+        let output = fetch(&["--days", days, "--config", "missing"]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("--days is outside"));
+    }
 }

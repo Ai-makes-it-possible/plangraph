@@ -218,7 +218,6 @@ fn options(args: &[String]) -> Result<Options, String> {
     }
     Ok(options)
 }
-
 /// Fetch the source before atomically storing its models and the route benchmark rows.
 fn run(
     home: &Path,
@@ -226,6 +225,12 @@ fn run(
     options: &Options,
     out: &mut dyn Write,
 ) -> Result<bool, String> {
+    let now = Utc::now();
+    let since = i64::try_from(options.days)
+        .ok()
+        .and_then(chrono::Duration::try_days)
+        .and_then(|window| now.checked_sub_signed(window))
+        .ok_or("--days is outside the supported date range")?;
     let text = std::fs::read_to_string(&options.config)
         .map_err(|_| format!("cannot read {}", options.config.display()))?;
     let config: Config =
@@ -275,9 +280,7 @@ fn run(
     let tier = document.tier.as_deref();
     let data = &document.data;
     let measured = source::measurements(data, tier);
-    let now = Utc::now();
     let own = if options.own {
-        let since = now - chrono::Duration::days(options.days as i64);
         let (rows, _) = input::attempts(env, options.attempts.as_deref(), since, now)?;
         own_rates(&rows, since)
     } else {
@@ -381,12 +384,8 @@ pub fn cli(args: &[String]) -> i32 {
 }
 
 #[cfg(test)]
-#[test]
-fn round_two_repository_endpoint_cannot_select_the_key_destination() {
-    assert!(approved_source(SOURCE_URL, None).is_ok());
-    assert!(approved_source("https://example.invalid/api", None).is_err());
-    assert!(approved_source("https://artificialanalysis.ai@example.invalid/api", None).is_err());
-}
+#[path = "bench_fetch/tests.rs"]
+mod tests;
 
 /// Bind credential use to the official URL or an exact process-level operator override.
 fn approved_source<'a>(endpoint: &'a str, trusted: Option<&str>) -> Result<&'a str, String> {
