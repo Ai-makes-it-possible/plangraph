@@ -256,6 +256,7 @@ const REQUIRED_TESTS: &str = "Required test files:";
 
 /// Query the repository's shared cross-language test inventory using its installed selector.
 pub fn named_tests(
+    mut python: std::process::Command,
     tool_checkout: &Path,
     checkout: &Path,
     paths: &[&str],
@@ -264,18 +265,20 @@ pub fn named_tests(
     if paths.is_empty() || !tool.is_file() {
         return Ok(Vec::new());
     }
-    let result = pg_worker_core::writer_families::python_command(Some(tool_checkout))
+    python
         .arg(tool)
         .arg("brief-tests")
         .arg("--root")
         .arg(checkout)
         .arg("--")
-        .args(paths)
-        .current_dir(tool_checkout)
-        .output()
-        .map_err(|error| error.to_string())?;
+        .args(paths);
+    let result =
+        pg_worker_core::host_command::capture(&mut python, std::time::Duration::from_secs(30))
+            .map_err(|error| error.to_string())?;
     if !result.status.success() {
-        return Err(String::from_utf8_lossy(&result.stderr).trim().to_owned());
+        return Err(pg_worker_core::redact::redact(
+            String::from_utf8_lossy(&result.stderr).trim(),
+        ));
     }
     serde_json::from_slice(&result.stdout)
         .map_err(|error| format!("invalid required test list: {error}"))

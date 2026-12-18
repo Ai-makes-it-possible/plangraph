@@ -149,17 +149,24 @@ pub fn capture_with_stdout_limit(
     stdout_limit: usize,
 ) -> io::Result<Output> {
     isolate_git(command);
-    capture_output(command, timeout, Some(stdout_limit))
+    capture_output(command, Some(timeout), None, Some(stdout_limit))
 }
 
 /// Run a bounded tool step with its prepared environment and report complete output.
 pub fn capture_task(command: &mut Command, timeout: Duration) -> io::Result<Output> {
-    capture_output(command, timeout, None)
+    capture_output(command, Some(timeout), None, None)
 }
 
+/// Capture bounded streams before an absolute deadline, retaining caller stdin.
+pub fn capture_with_stdin(command: &mut Command, deadline: Instant) -> io::Result<Output> {
+    capture_output(command, None, Some((deadline, deadline)), Some(1024 * 1024))
+}
+
+/// Capture both streams using the caller's timeout and output budget.
 fn capture_output(
     command: &mut Command,
-    timeout: Duration,
+    timeout: Option<Duration>,
+    window: Option<(Instant, Instant)>,
     stdout_limit: Option<usize>,
 ) -> io::Result<Output> {
     let stdout = tempfile::tempfile()?;
@@ -167,7 +174,7 @@ fn capture_output(
     command
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?);
-    run_bounded(command, Some(timeout), None, &mut false, false, |status| {
+    run_bounded(command, timeout, window, &mut false, false, |status| {
         Ok(Output {
             status,
             stdout: read_output(stdout, stdout_limit)?,

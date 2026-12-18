@@ -321,6 +321,14 @@ scope and the manifest digest. Joined receipts store each seat once and share
 one prior manifest across reused witnesses. The validator also reads older
 receipts with a prior manifest embedded in each witness. Dispatch releases
 the patch plan before validating and writing the joined receipt.
+
+Live split dispatch checks both required families again after route preview.
+When a family is unavailable, the supervisor returns a typed
+`review_route_refusal` with kind `policy`, stage `split_dispatch` and reason
+`required_review_family_unavailable` before launching any seats.
+Native review family lookup and brief rendering use the owning writer's
+admitted interpreter. Helper failures retain bounded, redacted stderr.
+
 On a host with build mounts, the launch adapter takes an admitted Cargo
 placement from Rust. Launch preparation revalidates the pin before assigning
 the review's Cargo target. The request refuses an unavailable mount before

@@ -2,7 +2,7 @@
 use super::{Admitted, Args};
 use crate::{
     record_file::{open_record, MAX_RECORD_BYTES},
-    step_runner::{step_name, Inputs, Limits, Runner, StageSink},
+    step_runner::{step_name, Inputs, Limits, Runner, StageSink, StepActions},
     step_runner_log::StepLog,
 };
 use pg_worker_core::{
@@ -52,6 +52,8 @@ struct Checkpoint<I> {
     #[serde(flatten)]
     inputs: I,
     steps_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous_review_prefix_sha256: Option<String>,
 }
 
 fn canonical(path: &Path, kind: &str) -> Result<PathBuf, String> {
@@ -194,7 +196,9 @@ impl Files {
         args: &Args,
         admitted: &Admitted,
         limits: Limits,
-    ) -> Result<(Runner, BatchSink), String> {
+        actions: &mut dyn StepActions,
+        clock: &mut dyn FnMut() -> i64,
+    ) -> Result<(Runner, BatchSink, bool), String> {
         if admitted.base != args.base {
             return Err("requested base differs from the admitted base".into());
         }
@@ -247,6 +251,7 @@ impl Files {
             binding,
             prefix: String::new(),
         };
+        let mut recovered = false;
         let runner = match (previous, saved) {
             (None, None) if intent.is_none() => {
                 executable(&sink.binding.files.ci_class_command)?;
@@ -263,11 +268,18 @@ impl Files {
                     ));
                 }
                 let path = &sink.log.path;
+                let saved_digest = digest(&saved);
+                let interrupted_deferred_write = previous.previous_review_prefix_sha256.as_deref()
+                    == Some(saved_digest.as_str())
+                    && intent.as_ref().is_some_and(|intent| {
+                        intent.step == "review"
+                            && (intent.prior.is_empty() || intent.prior == saved_digest)
+                    });
                 let steps = if let Some(intent) =
                     intent.as_ref().filter(|intent| intent.candidate.is_some())
                 {
                     intent.recover_checkpoint(&previous.steps_sha256, &saved, path)?
-                } else if previous.steps_sha256 != digest(&saved) {
+                } else if previous.steps_sha256 != saved_digest && !interrupted_deferred_write {
                     return Err(format!(
                         "steps file digest differs from the saved batch inputs: {}",
                         path.display()
@@ -277,11 +289,31 @@ impl Files {
                 };
                 sink.prefix =
                     digest(&serde_json::to_vec_pretty(&steps).map_err(|error| error.to_string())?);
-                let runner = Runner::resume(inputs, limits, steps)
+                let mut runner = Runner::resume(inputs, limits, steps)
                     .map_err(|error| format!("steps file {}: {error}", path.display()))?;
                 verify_worktree(runner.steps(), &sink.binding.worktree)?;
                 if let Some(intent) = intent {
-                    if intent.step != "push" || intent.prior != sink.prefix {
+                    let settled = intent_matches_last(&intent, runner.steps());
+                    if !settled
+                        && intent.step == "review"
+                        && (intent.prior.is_empty() || intent.prior == sink.prefix)
+                        && runner.recover_review(
+                            actions,
+                            intent.step_index,
+                            intent.attempt,
+                            clock(),
+                        )?
+                    {
+                        sink.record(runner.steps())?;
+                        recovered = true;
+                    } else if interrupted_deferred_write {
+                        return Err(
+                            "interrupted deferred review has no verified native result".into()
+                        );
+                    } else if intent.step != "push" || intent.prior != sink.prefix {
+                        recovered = settled
+                            && intent.step == "review"
+                            && runner.deferred_outcome().is_some();
                         settle_intent(&sink.intent_path, &intent, runner.steps())?;
                     }
                 }
@@ -300,7 +332,7 @@ impl Files {
                 ))
             }
         };
-        Ok((runner, sink))
+        Ok((runner, sink, recovered))
     }
 }
 
@@ -395,13 +427,7 @@ fn remove_intent(path: &Path) -> Result<(), String> {
 }
 
 fn settle_intent(path: &Path, intent: &Intent, steps: &BatchSteps) -> Result<(), String> {
-    // The intent is for the last published row, since a later attempt cannot begin before cleanup.
-    if steps.rows.last().is_some_and(|row| {
-        needs_intent(&intent.step)
-            && step_name(&row.step) == intent.step
-            && row.stage.step_index == intent.step_index
-            && row.stage.attempt == intent.attempt
-    }) {
+    if intent_matches_last(intent, steps) {
         return remove_intent(path);
     }
     Err(format!(
@@ -411,6 +437,16 @@ fn settle_intent(path: &Path, intent: &Intent, steps: &BatchSteps) -> Result<(),
         intent.attempt,
         path.display()
     ))
+}
+
+/// An intent can refer only to the last published row.
+fn intent_matches_last(intent: &Intent, steps: &BatchSteps) -> bool {
+    steps.rows.last().is_some_and(|row| {
+        needs_intent(&intent.step)
+            && step_name(&row.step) == intent.step
+            && row.stage.step_index == intent.step_index
+            && row.stage.attempt == intent.attempt
+    })
 }
 
 pub(super) struct BatchSink {
@@ -424,6 +460,15 @@ pub(super) struct BatchSink {
 impl BatchSink {
     fn record_checkpoint(&mut self, steps: &BatchSteps) -> Result<(), String> {
         let mut next = String::new();
+        let previous_review_prefix_sha256 = if steps
+            .rows
+            .last()
+            .is_some_and(|row| row.step.review_deferral().is_some())
+        {
+            read_optional(&self.log.path, "steps file")?.map(|bytes| digest(&bytes))
+        } else {
+            None
+        };
         self.log.record_bound(steps, |bytes| {
             if bytes.len() as u64 > MAX_RECORD_BYTES {
                 return Err("steps file exceeds the record size limit".into());
@@ -461,6 +506,7 @@ impl BatchSink {
             let checkpoint = Checkpoint {
                 inputs: &self.binding,
                 steps_sha256: next.clone(),
+                previous_review_prefix_sha256,
             };
             save(&self.binding_path, &checkpoint, "batch inputs not saved")
         })?;

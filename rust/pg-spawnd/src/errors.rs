@@ -11,6 +11,8 @@ pub(crate) enum RefusalKind {
     /// A parameter refusal of the lane guard; the data carries its stable `reason` code
     /// (`lane_unreadable`, `lane_collision`, ...).
     Lane(&'static str),
+    /// A trusted review dispatch refused before allocating its required seats.
+    ReviewRoute(pg_worker_core::batch_steps::ReviewRouteCause),
 }
 #[allow(dead_code)]
 pub(crate) enum ToolError {
@@ -37,7 +39,7 @@ impl ToolError {
                     _ => None,
                 };
                 let (code, name, exit) = match kind {
-                    RefusalKind::Parameter | RefusalKind::Lane(_) => {
+                    RefusalKind::Parameter | RefusalKind::Lane(_) | RefusalKind::ReviewRoute(_) => {
                         (-32602, "ParameterRefused", 2)
                     }
                     RefusalKind::Spawn | RefusalKind::Base(_) => (-32000, "SpawnRefused", 2),
@@ -46,6 +48,10 @@ impl ToolError {
                 let mut data = json!({"type":name,"exit_code":exit,"legs":legs});
                 if let Some(reason) = reason {
                     data["reason"] = json!(reason);
+                }
+                if let RefusalKind::ReviewRoute(cause) = kind {
+                    data["reason"] = json!(cause.reason);
+                    data["review_route_cause"] = json!(cause);
                 }
                 (code, message, data)
             }

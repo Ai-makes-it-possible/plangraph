@@ -1,6 +1,7 @@
 use super::{native_writer, writer_effort, Driver, Host, WRITER_EFFORT};
 use pg_worker_core::cargo_build_target::{self, Placement};
 use pg_worker_core::run::record::valid_run_id;
+use pg_worker_core::writer_families::{probe_review_helpers, ReviewPython};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -84,6 +85,104 @@ fn writer_base(record: &Value, card: &Value) -> Result<String, String> {
 }
 
 impl Host {
+    /// Admit the review interpreter before rendering the brief or starting a writer turn.
+    pub(super) fn configure_for_run(
+        &mut self,
+        request: &Value,
+        record: &mut Value,
+    ) -> Result<(), String> {
+        crate::card_sandbox::refuse(&request["card"])?;
+        let python = admit_review_python(record, &self.repo, &self.tool_path)
+            .map_err(|reason| format!("review_interpreter_unavailable: {reason}"))?;
+        if self.review_cli.is_empty() {
+            self.review_cli = vec![
+                python
+                    .program
+                    .to_str()
+                    .ok_or("review_interpreter_unavailable: invalid interpreter path")?
+                    .into(),
+                "-P".into(),
+                "-s".into(),
+                "-m".into(),
+                "plangraph.spawner.cli".into(),
+            ];
+        }
+        self.configure_with_python(request, Some(&python))?;
+        record["review_python"] = json!(python);
+        #[cfg(not(test))]
+        {
+            self.admitted_review_python = Some(python);
+        }
+        Ok(())
+    }
+}
+
+/// Select a pinned or managed interpreter from the owning supervisor and verify its imports.
+pub(crate) fn admit_review_python(
+    record: &Value,
+    repo: &Path,
+    tool_path: &str,
+) -> Result<ReviewPython, String> {
+    let registry = crate::prompt::repos();
+    let entry = registry.get("plangraph");
+    let checkout = entry.map_or_else(|| repo.to_owned(), |repo| PathBuf::from(&repo.root));
+    let checkout = checkout.canonicalize().map_err(|error| error.to_string())?;
+    let managed = entry
+        .and_then(|repo| repo.python.as_ref())
+        .map(PathBuf::from);
+    let roots = entry
+        .into_iter()
+        .flat_map(|repo| &repo.import_roots)
+        .map(|root| checkout.join(root))
+        .collect::<Vec<_>>();
+    let setting = std::env::var_os("PG_SPAWND_PYTHON").map(PathBuf::from);
+    let python = if let Some(saved) = record.get("review_python").filter(|value| !value.is_null()) {
+        let saved = ReviewPython::from_saved(saved)?;
+        let expected = setting.as_ref().or_else(|| {
+            (!saved.supervisor_override)
+                .then_some(managed.as_ref())
+                .flatten()
+        });
+        if saved.checkout != checkout
+            || saved.roots != roots
+            || expected.is_some_and(|path| *path != saved.program)
+            || (expected.is_none() && !saved.supervisor_override)
+        {
+            return Err("saved interpreter does not match the owning host settings".into());
+        }
+        saved
+    } else {
+        let supervisor_override = setting.is_some();
+        let program = setting
+            .or(managed)
+            .ok_or("owning host has no managed review interpreter")?;
+        ReviewPython::admit(program, checkout, roots, supervisor_override)?
+    };
+    let command = || {
+        let mut command = python.command();
+        command.env("PATH", tool_path);
+        command
+    };
+    probe_review_helpers(&command)?;
+    let mut help = command();
+    help.args(["-m", "plangraph.spawner.cli", "--help"])
+        .stdin(std::process::Stdio::null());
+    let output =
+        pg_worker_core::host_command::capture(&mut help, std::time::Duration::from_secs(20))
+            .map_err(|error| {
+                format!("managed interpreter could not probe the review spawner: {error}")
+            })?;
+    if !output.status.success() {
+        let detail = pg_worker_core::redact::redact(String::from_utf8_lossy(&output.stderr).trim());
+        return Err(format!(
+            "managed interpreter could not load the review spawner ({}): {detail}",
+            output.status
+        ));
+    }
+    Ok(python)
+}
+
+impl Host {
     pub(super) fn from_request(
         request: &Value,
         record: &Value,
@@ -140,11 +239,32 @@ impl Host {
             review_override: None,
             review_cli: super::review::review_cli()?,
             python_src: None,
+            #[cfg(not(test))]
+            admitted_review_python: None,
         })
     }
 
-    /// Resolve and validate the saved writer launch configuration.
+    /// Configure a resumed writer using its saved interpreter binding.
     pub(super) fn configure(&mut self, request: &Value) -> Result<(), String> {
+        #[cfg(not(test))]
+        {
+            let mut record = match read_record(&self.record_path) {
+                Ok(record) => record,
+                Err(_) if !self.record_path.try_exists().map_err(|e| e.to_string())? => Value::Null,
+                Err(error) => return Err(error),
+            };
+            self.configure_for_run(request, &mut record)
+        }
+        #[cfg(test)]
+        self.configure_with_python(request, None)
+    }
+
+    /// Render the brief and inventory through the interpreter admitted for this activation.
+    fn configure_with_python(
+        &mut self,
+        request: &Value,
+        python: Option<&ReviewPython>,
+    ) -> Result<(), String> {
         crate::card_sandbox::refuse(&request["card"])?;
         super::check_push_ref(&request["card"])?;
         if let Some((base, other)) = super::merge::request(&request["card"])? {
@@ -165,8 +285,7 @@ impl Host {
         self.validate_outputs(&request["card"])?;
         if let Some(files) = request["card"]["files"].as_array() {
             let paths = files.iter().filter_map(Value::as_str).collect::<Vec<_>>();
-            let required =
-                pg_spawnd::batch_writer_brief::named_tests(&self.repo, &self.repo, &paths)?;
+            let required = self.named_tests(python, &self.repo, &paths)?;
             pg_spawnd::batch_writer_brief::include_required_tests(&mut self.brief, &required)?;
         }
         self.effort = writer_effort(&request["card"])?;
@@ -194,6 +313,9 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     super::batch_steps::refuse_legacy(&record_path)?;
     let mut record = request["record"].clone();
+    if let Some(fields) = record.as_object_mut() {
+        fields.remove("review_python");
+    }
     record["native_request_sha256"] = json!(request_digest);
     mark_process(&mut record);
     if !crate::writer_control::claim_launch(&record_path, &record)? {
@@ -340,7 +462,7 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
             Ok(owner) => owner,
             Err(reason) => return refuse_card(record, &host.record_path, reason),
         };
-    if let Err(reason) = host.configure(request) {
+    if let Err(reason) = host.configure_for_run(request, &mut record) {
         record["status"] = json!(if reason.starts_with("output_outside_run:") {
             "refused"
         } else {
@@ -348,6 +470,7 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
         });
         record["exit_code"] = json!(5);
         record["reason"] = json!(reason);
+        record["ended"] = json!(pg_worker_core::run::finalize::now());
         return host.save(&record);
     }
     if let Some((leg, reason)) = &host.review_override {

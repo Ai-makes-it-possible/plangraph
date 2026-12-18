@@ -180,6 +180,40 @@ pub(crate) fn route_args_for_card(args: &Args, card: Value) -> Result<Vec<String
     argv.push("--json".into());
     Ok(argv)
 }
+
+/// Recover the interpreter for a locally supervised split from its private writer record.
+pub(crate) fn split_review_python(
+    state: &Path,
+    card: &Value,
+) -> Result<Option<pg_worker_core::writer_families::ReviewPython>, ToolError> {
+    let Some(id) = card["native_writer_run"]
+        .as_str()
+        .filter(|_| card["review_parts"] == true && card["review_checkout"].is_string())
+    else {
+        return Ok(None);
+    };
+    let unavailable = |detail: &str| parameter(format!("review_interpreter_unavailable: {detail}"));
+    let directory = pg_worker_core::run::record::run_dir(state, id)
+        .map_err(|_| unavailable("invalid split writer run"))?;
+    let writer = crate::records::read_record_file(&directory.join("record.json"))?;
+    let head = &card["diff_ref"]["head"];
+    if writer["run_kind"] != "native-codex"
+        || writer["run_id"] != id
+        || writer["cwd"] != card["review_checkout"]
+        || writer["repo"] != card["diff_ref"]["repo"]
+        || !head.is_string()
+        || (&writer["review_ready"]["head"] != head && &writer["fast_checks"]["head"] != head)
+    {
+        return Err(unavailable(
+            "split review differs from the owning writer record",
+        ));
+    }
+    let python =
+        pg_worker_core::writer_families::ReviewPython::from_saved(&writer["review_python"])
+            .map_err(|reason| unavailable(&reason))?;
+    Ok(Some(python))
+}
+
 pub(crate) fn route(state: &Path, args: &Args) -> Result<String, ToolError> {
     let text = route_plan(state, args)?;
     let role = args

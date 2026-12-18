@@ -234,8 +234,9 @@ impl Driver for Fake {
             .is_some_and(|call| self.reviews.len() >= call)
         {
             return Ok(json!({"status":"deferred_to_batch_seat","head":head,
-                "causes":[{"leg":"mimo-v2.6-pro","reason":"repository_review_tools_unavailable"},
-                          {"leg":"agy-gemini-4-hydrogen-high","reason":"limited"}]}));
+                "cause":{"kind":"policy","stage":"route_preview","reason":"no_eligible_review_route",
+                    "reasons":[{"leg":"mimo-v2.6-pro","reason":"repository_review_tools_unavailable"},
+                               {"leg":"agy-gemini-4-hydrogen-high","reason":"limited"}]}}));
         }
         let (verdict, high) = if self.verdicts.is_empty() {
             ("ACCEPT", 0)

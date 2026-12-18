@@ -176,6 +176,10 @@ families, findings by severity and part, and repeated seats. Select a head with
 show HIGH findings absent from the split review. Missing comparison results
 remain visible as incomplete evidence.
 
+A native writer counts a finalized `no_verdict` seat with exit code 6 as a
+weak review when the run identity, completion and head match. Route deferrals
+carry no vote and leave the exact head eligible for review on a later attempt.
+
 ## Review gate from alpha to beta
 
 Work enters beta, and through beta main, only after a review of the whole range

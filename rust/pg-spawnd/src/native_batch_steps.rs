@@ -210,7 +210,13 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     record["review_dir"] = json!(directory.join("reviews"));
     pg_spawnd::lane_guard::publish_marker(&request, &mut record);
     let mut host = Host::from_request(&request, &record, path)?;
-    host.configure(&request)?;
+    if !resume {
+        record
+            .as_object_mut()
+            .expect("native batch record")
+            .remove("review_python");
+    }
+    host.configure_for_run(&request, &mut record)?;
     if !resume && record["round_cause"].is_null() {
         let admission = crate::native_writer::rounds::admit(&state, &request, &mut record)?;
         host.save(&record)?;

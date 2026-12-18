@@ -204,7 +204,7 @@ The spawner checks cleanup ownership through the Rust CLI. If the probe cannot
 confirm an owner, cancellation stops the task and saves the terminal record.
 The writer keeps its inherited target for preflight. The worker releases the
 directory at review teardown. `PLANGRAPH_NATIVE_REVIEW_CLI`, a JSON argv array, replaces
-`python3 -m plangraph.spawner.cli`. The review prompt uses the versioned review
+the default spawner module command. The review prompt uses the versioned review
 brief and includes the writer's done criteria and invariants, both SHAs, changed
 public symbols and their first callers, the writer session log and any test evidence
 already available for the exact head. The completed run's
@@ -293,6 +293,31 @@ Native split reviews allow two attempts per part and family slot. Exhausted
 parts or two exact-head no-verdict results from unsplit reviews bind the same
 deferred head with the seat details in `review_causes`. Exact-head checks
 and final gates precede publication to a managed lane and `status_line: DEFERRED`.
+
+A typed routing refusal or verified quota limit records `review_status: deferred_to_batch_seat` with
+`review_deferred_head`, the review basis and a structured `review_cause`.
+The cause records the stage and reason for a policy refusal, verified quota
+limit, or routing infrastructure failure. An untyped command failure retains
+its redacted diagnostic as infrastructure evidence. A completed seat still
+uses the existing verdict checks and retry budget. Live split dispatch
+rechecks both required families after preview. A missing family produces
+`required_review_family_unavailable` at `split_dispatch` before any seat launches.
+
+A typed deferral releases the writer's place with exit 12 (`review_unseated`) and leaves the
+head ineligible for publication. A batch stores the deferral against its exact
+head, stamp and review attempt. An explicit restart retries that same review
+step. If the restart recovers a settled deferral whose intent survived an
+interruption, it first reports the recovered attempt. The next invocation can
+retry it. The original verdict checkpoint format remains readable.
+
+The owning supervisor pins its absolute `PG_SPAWND_PYTHON` override or its
+registered Plangraph interpreter and import roots before a writer turn. The
+worker checks the spawner import and review helpers, saves the verified pin
+in the private run record, and uses it for test inventory, preflight, review
+and resume. An independent late finisher binds to the writer's pin and
+resolves the owning host's interpreter for legacy records. Missing or changed
+bindings report `review_interpreter_unavailable`. Failed helper imports
+include bounded, redacted diagnostics.
 
 A writer turn that leaves staged or unstaged tracked edits fails with
 `uncommitted_edits` before review or slice registration. The failed run

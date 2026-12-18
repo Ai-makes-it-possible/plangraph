@@ -1,9 +1,10 @@
 //! Review the completed writer batch before running its affected checks.
 use super::{
     checks::run_checked_head, pre_review::final_gates, prompt_text, push, push_failure,
-    record_head_acceptance, record_review, report, resume, resume_review_fix, review_round,
-    round_cap, rounds, stage, timing, verify_round_head, Driver, ReviewRound, FAST_CHECK_FIXES,
-    NO_COMMIT_RESUMES, PUSH_FIXES, REVIEW_DEFERRED, REVIEW_TRIES, STOPPED,
+    record_head_acceptance, record_review, report, resume, resume_review_fix, review_record,
+    review_round, round_cap, rounds, stage, timing, verify_round_head, Driver, ReviewRound,
+    FAST_CHECK_FIXES, NO_COMMIT_RESUMES, PUSH_FIXES, REVIEW_DEFERRED, REVIEW_TRIES,
+    REVIEW_UNSEATED_EXIT, STOPPED,
 };
 use serde_json::{json, Value};
 
@@ -223,7 +224,8 @@ pub(super) fn writer_attempt(
         let accepted = record["review"]["head"].as_str().unwrap_or_default();
         let deferred_head = super::review_record::deferred_head(record);
         let deferred_route = deferred_head.is_some() || record["review_status"] == REVIEW_DEFERRED;
-        let mut checks_only = deferred_head == Some(head.as_str());
+        let mut checks_only =
+            deferred_head == Some(head.as_str()) && record["review_cause"].is_null();
         let seat_accepted = !deferred_route && record["review"]["verdict"] == "ACCEPT";
         let accepted_exactly = seat_accepted && accepted == head;
         let accepted_check_fix = seat_accepted
@@ -262,6 +264,17 @@ pub(super) fn writer_attempt(
                 ReviewRound::Exhausted(causes) => json!({
                     "head":head,"status":REVIEW_DEFERRED,"causes":causes,"deferred_reason":"no_verdict",
                 }),
+                ReviewRound::Deferred {
+                    cause,
+                    prior_attempt,
+                } => {
+                    review_record::record_deferral(record, &head, &cause);
+                    record["review_prior_attempt"] = json!(prior_attempt);
+                    return Err((
+                        REVIEW_UNSEATED_EXIT,
+                        format!("review deferred for {head}: {}", cause.reason),
+                    ));
+                }
             };
             if review["status"] == "base_stale" {
                 base_retries += 1;

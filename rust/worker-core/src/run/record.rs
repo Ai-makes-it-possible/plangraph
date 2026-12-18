@@ -35,6 +35,7 @@ pub enum Status {
     DryRun,
     NeedsInput,
     Orphaned,
+    ReviewUnseated,
 }
 
 impl Status {
@@ -53,6 +54,7 @@ impl Status {
             Self::DryRun => "dry_run",
             Self::NeedsInput => "needs_input",
             Self::Orphaned => "orphaned",
+            Self::ReviewUnseated => REVIEW_UNSEATED,
         }
     }
     pub fn parse(value: &str) -> Option<Self> {
@@ -70,6 +72,7 @@ impl Status {
             Self::DryRun,
             Self::NeedsInput,
             Self::Orphaned,
+            Self::ReviewUnseated,
         ]
         .into_iter()
         .find(|s| s.as_str() == value)
@@ -79,8 +82,10 @@ impl Status {
     }
 }
 
-/// A native writer ended before its head obtained a complete review.
+/// A writer ended with a head that still needs a review seat.
 pub const REVIEW_UNSEATED: &str = "review_unseated";
+/// Exit status used when a native writer or batch parks before review.
+pub const REVIEW_UNSEATED_EXIT: i32 = 12;
 
 /// Whether a persisted run status releases its item and worktree ownership.
 pub fn releases_ownership(status: &str) -> bool {
@@ -98,6 +103,15 @@ pub fn releases_ownership(status: &str) -> bool {
                 | REVIEW_UNSEATED
         ),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn unseated_review_is_terminal_and_releases_ownership() {
+    let status = Status::parse(REVIEW_UNSEATED).expect("persisted native status");
+    assert_eq!(status.as_str(), REVIEW_UNSEATED);
+    assert!(status.is_terminal());
+    assert!(releases_ownership(REVIEW_UNSEATED));
 }
 
 /// The most item keys one card or run record holds (a batch or a landed part).
@@ -234,6 +248,7 @@ impl RunRecord {
                         | Timeout
                         | NeedsInput
                         | Orphaned
+                        | ReviewUnseated
                 )
         ) {
             return Err(RecordError::BadTransition);

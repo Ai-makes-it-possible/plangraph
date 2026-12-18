@@ -1,40 +1,5 @@
 use super::*;
 
-/// A saved seat acceptance can supersede an unbound legacy deferred marker.
-#[test]
-fn follow_up_push_retry_recovers_a_legacy_seated_head() {
-    let mut driver = Fake {
-        push_failures: 1,
-        push_error: Some("cargo push preflight: fixture lease held"),
-        ..fake()
-    };
-    let mut blocked = run(&mut driver, json!({}), "brief");
-    blocked["review_status"] = json!(REVIEW_DEFERRED);
-    assert_eq!(blocked["push_pending"], "final-head");
-    assert_eq!(
-        blocked["reviews"][0]["head_acceptance"]["head"],
-        "final-head"
-    );
-
-    let mut unproven = blocked.clone();
-    unproven["reviews"][0]["head_acceptance"] = Value::Null;
-    let refused = run_resume(&mut driver, unproven, "same-session", "retry");
-    assert_eq!(refused["status"], "failed");
-
-    let mut bound = blocked.clone();
-    bound["review_deferred_head"] = json!("final-head");
-    let refused = run_resume(&mut driver, bound, "same-session", "retry");
-    assert_eq!(refused["status"], "failed");
-    assert_eq!(driver.pushed, ["final-head"]);
-
-    let resumed = run_resume(&mut driver, blocked, "same-session", "retry");
-    assert_eq!(resumed["status"], "completed", "{resumed}");
-    assert!(resumed["review_status"].is_null());
-    assert_eq!(resumed["pushed"], "refs/heads/lane/fixture");
-    assert_eq!(driver.calls, [None]);
-    assert_eq!(driver.reviews.len(), 1);
-}
-
 /// Retrying publication keeps the checks-only result and its exact head.
 #[test]
 fn alpha_regression_push_retry_does_not_promote_a_deferred_head() {
@@ -74,6 +39,47 @@ fn native_head_acceptance_requires_its_own_passing_stamp() {
         record["fast_checks"]
     );
     assert_eq!(review["head_acceptance"]["head"], record["final_head"]);
+}
+
+/// Stale acceptance and checks-only receipts confer no authority on a deferred head.
+#[test]
+fn deferred_green_head_cannot_publish() {
+    let mut writer = fake();
+    let mut saved = run(&mut writer, json!({}), "brief");
+    saved["review_status"] = json!("deferred_to_batch_seat");
+    saved["review_deferred_head"] = json!("final-head");
+    saved["writer_checks_only"] = json!({"head":"final-head"});
+    saved["push_pending"] = json!("final-head");
+    let saved: Value = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+    writer.pushed.clear();
+    let refused = run_resume(&mut writer, saved.clone(), "same-session", "retry push");
+    assert_eq!(refused["exit_code"], 7, "{refused:#}");
+    assert!(writer.pushed.is_empty());
+
+    use pg_worker_core::batch_steps::{ReviewRouteCause, ReviewRouteKind, ReviewRouteStage};
+    let mut parked = saved;
+    super::review_record::record_deferral(
+        &mut parked,
+        "final-head",
+        &ReviewRouteCause::new(
+            ReviewRouteKind::Policy,
+            ReviewRouteStage::SplitDispatch,
+            "required_review_family_unavailable",
+        ),
+    );
+    assert_eq!(
+        parked["review_status"], "deferred_to_batch_seat",
+        "{parked:#}"
+    );
+    assert!(parked["push_pending"].is_null());
+    assert!(parked["review"].is_null());
+    assert!(parked["reviews"][0]["head_acceptance"].is_null());
+    assert!(writer.pushed.is_empty());
+
+    let reviewed = run_recheck(&mut writer, parked);
+    assert_eq!(reviewed["review"]["verdict"], "ACCEPT", "{reviewed:#}");
+    assert!(reviewed["review_deferred_head"].is_null());
+    assert_eq!(writer.pushed, ["final-head"]);
 }
 
 /// Acceptance releases the writer slot and keeps the exact session and checkout for a fix.
@@ -147,9 +153,10 @@ fn follow_up_push_retry_recovers_a_legacy_seated_head() {
     blocked["review_status"] = json!(REVIEW_DEFERRED);
     blocked["reviews"][0]["head_acceptance"]["fast_checks"] = blocked["fast_checks"].clone();
 
-    for changed in ["seat", "session", "deferred", "checks-only"] {
+    for changed in ["receipt", "seat", "session", "deferred", "checks-only"] {
         let mut unproven = blocked.clone();
         match changed {
+            "receipt" => unproven["reviews"][0]["head_acceptance"] = Value::Null,
             "seat" => unproven["reviews"][0]["head_acceptance"]["seat_runs"] = json!([""]),
             "session" => {
                 unproven["reviews"][0]["head_acceptance"]["writer"]["session_id"] =

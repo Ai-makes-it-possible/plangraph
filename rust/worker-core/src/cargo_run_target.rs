@@ -27,6 +27,12 @@ pub(crate) fn is_run_target_name(name: &OsStr) -> bool {
 }
 /// Stamp file, touched when a run takes its target; its age is the age of the target.
 const STAMP: &str = ".pg-run-used";
+
+/// Recognize a target marked by the per-run Cargo pool.
+pub fn is_managed_run_target(dir: &Path) -> bool {
+    dir.file_name().is_some_and(is_run_target_name) && dir.join(STAMP).is_file()
+}
+
 const SEED_PREFIX: &str = ".seed-";
 const SEED_SUFFIX: &str = ".tmp";
 /// A target whose run record is gone is swept after this idle time.

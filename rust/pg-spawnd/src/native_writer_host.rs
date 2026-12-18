@@ -102,6 +102,8 @@ struct Host {
     /// package. Never the writer's worktree: the change under review must not pick the
     /// families it is reviewed against.
     python_src: Option<PathBuf>,
+    #[cfg(not(test))]
+    admitted_review_python: Option<pg_worker_core::writer_families::ReviewPython>,
 }
 fn output(command: &mut Command) -> Result<String, String> {
     let result = command.output().map_err(|e| e.to_string())?;
@@ -152,6 +154,45 @@ impl Host {
             .and_then(|request| request.get("card").cloned())
             .unwrap_or_else(|| json!({"repo":self.repo}));
         crate::memory_legs::public_scope(&crate::memory_legs::card_project(&card))
+    }
+
+    /// Read the private interpreter binding from the writer's saved admission.
+    fn review_python(
+        &self,
+        record: &Value,
+    ) -> Result<Option<pg_worker_core::writer_families::ReviewPython>, String> {
+        match record.get("review_python") {
+            Some(value) => pg_worker_core::writer_families::ReviewPython::from_saved(value)
+                .map(Some)
+                .map_err(|reason| format!("review_interpreter_unavailable: {reason}")),
+            None if cfg!(test) => Ok(None),
+            None => Err("review_interpreter_unavailable: no saved interpreter pin".into()),
+        }
+    }
+
+    /// Select the admitted helper interpreter, supplying an unpinned command in unit fixtures.
+    fn helper_python(
+        &self,
+        pin: Option<&pg_worker_core::writer_families::ReviewPython>,
+    ) -> Command {
+        let mut command = pin.map_or_else(
+            || pg_worker_core::writer_families::python_command(self.python_src.as_deref()),
+            pg_worker_core::writer_families::ReviewPython::command,
+        );
+        command.env("PATH", &self.tool_path);
+        command
+    }
+
+    /// Query the test inventory from the owning checkout with the admitted import environment.
+    fn named_tests(
+        &self,
+        pin: Option<&pg_worker_core::writer_families::ReviewPython>,
+        checkout: &Path,
+        paths: &[&str],
+    ) -> Result<Vec<String>, String> {
+        let mut command = self.helper_python(pin);
+        command.current_dir(&self.repo);
+        pg_spawnd::batch_writer_brief::named_tests(command, &self.repo, checkout, paths)
     }
 
     fn cargo_build(&self) -> Result<Placement, String> {
@@ -386,7 +427,9 @@ impl Host {
     fn tests_for_head(&self, base: &str, head: &str) -> Result<Vec<String>, String> {
         let paths = self.committed_paths(base, head)?;
         let paths: Vec<_> = paths.iter().map(String::as_str).collect();
-        let mut tests = pg_spawnd::batch_writer_brief::named_tests(&self.repo, &self.cwd, &paths)?;
+        let record = crate::records::read_record_file(&self.record_path).unwrap_or(Value::Null);
+        let python = self.review_python(&record)?;
+        let mut tests = self.named_tests(python.as_ref(), &self.cwd, &paths)?;
         if crate::review_test_evidence::keeper_change(paths.iter().copied()) {
             tests.push(crate::review_test_evidence::KEEPER_CONTRACT.into());
         }
@@ -904,6 +947,10 @@ impl Host {
         observe: impl FnOnce(&Self, bool) -> Result<(), String>,
     ) -> Result<(), String> {
         let mut record = record.clone();
+        #[cfg(not(test))]
+        if let Some(pin) = &self.admitted_review_python {
+            record["review_python"] = json!(pin);
+        }
         record
             .as_object_mut()
             .ok_or("invalid writer record")?
@@ -991,7 +1038,7 @@ impl Host {
 }
 #[path = "native_writer_commands.rs"]
 mod commands;
-pub(crate) use commands::{execute, resume, resume_saved};
+pub(crate) use commands::{admit_review_python, execute, resume, resume_saved};
 #[cfg(target_os = "linux")]
 #[path = "native_batch_steps.rs"]
 mod batch_steps;

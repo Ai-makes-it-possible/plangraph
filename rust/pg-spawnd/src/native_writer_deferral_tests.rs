@@ -157,6 +157,7 @@ fn native_defers_when_the_host_offers_no_repository_review_seat() {
     assert_eq!(record["status"], "review_unseated");
     assert_eq!(record["review_status"], "review_unseated");
     assert_eq!(record["final_head"], "final-head");
+    assert_eq!(record["review_deferred_head"], record["final_head"]);
     assert_eq!(
         record["review_causes"][0]["reason"],
         "repository_review_tools_unavailable"

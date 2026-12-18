@@ -4,11 +4,138 @@
 use crate::git::git_bytes;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
-use std::io::Write;
-use std::path::Path;
+use std::ffi::OsStr;
+use std::io::{Seek, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 type GitLogReader<'a> = dyn Fn(&[&str]) -> Result<Vec<u8>, String> + 'a;
+
+/// Private interpreter admission saved by the native writer's owning supervisor.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewPython {
+    pub program: PathBuf,
+    pub checkout: PathBuf,
+    pub roots: Vec<PathBuf>,
+    pub supervisor_override: bool,
+    executable: PathBuf,
+    modified: std::time::SystemTime,
+    size: u64,
+}
+
+impl ReviewPython {
+    /// Read and revalidate an interpreter pin from private supervisor state.
+    pub fn from_saved(value: &Value) -> Result<Self, String> {
+        let pin: Self =
+            serde_json::from_value(value.clone()).map_err(|_| "malformed saved interpreter pin")?;
+        pin.revalidate()?;
+        Ok(pin)
+    }
+
+    /// Verify a venv entry without dereferencing its invocation path.
+    pub fn admit(
+        program: PathBuf,
+        checkout: PathBuf,
+        roots: Vec<PathBuf>,
+        supervisor_override: bool,
+    ) -> Result<Self, String> {
+        if !program.is_absolute()
+            || !program
+                .parent()
+                .and_then(Path::parent)
+                .is_some_and(|venv| venv.join("pyvenv.cfg").is_file())
+            || !checkout.is_absolute()
+            || !checkout.is_dir()
+            || roots
+                .iter()
+                .any(|root| !root.is_absolute() || !root.is_dir())
+            || std::env::join_paths(&roots).is_err()
+        {
+            return Err("expected an absolute managed virtual environment and import roots".into());
+        }
+        let executable = program.canonicalize().map_err(|error| error.to_string())?;
+        let metadata = executable.metadata().map_err(|error| error.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.permissions().mode() & 0o111 == 0 {
+                return Err("virtual environment interpreter is not executable".into());
+            }
+        }
+        if !metadata.is_file() {
+            return Err("virtual environment interpreter is not a file".into());
+        }
+        Ok(Self {
+            program,
+            checkout,
+            roots,
+            supervisor_override,
+            executable,
+            modified: metadata.modified().map_err(|error| error.to_string())?,
+            size: metadata.len(),
+        })
+    }
+
+    /// Refuse a saved interpreter whose executable has changed since admission.
+    pub fn revalidate(&self) -> Result<(), String> {
+        let current = Self::admit(
+            self.program.clone(),
+            self.checkout.clone(),
+            self.roots.clone(),
+            self.supervisor_override,
+        )?;
+        if current.executable != self.executable
+            || current.modified != self.modified
+            || current.size != self.size
+        {
+            return Err("saved virtual environment interpreter changed".into());
+        }
+        Ok(())
+    }
+
+    /// Build the one invocation used for route, spawn and review helpers.
+    pub fn command(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        self.apply(&mut command);
+        command.args(["-P", "-s"]).current_dir(&self.checkout);
+        command
+    }
+
+    /// Pass the admitted interpreter and roots to children without ambient Python settings.
+    pub fn apply(&self, command: &mut Command) {
+        let roots = std::env::join_paths(&self.roots).expect("validated import roots");
+        apply_python_env(command, self.program.as_os_str(), &roots);
+    }
+}
+
+/// Reapply the admitted environment only for a native worker's inherited interpreter.
+pub fn inherited_python_env(command: &mut Command, program: &OsStr) -> bool {
+    let Some(roots) = std::env::var_os("PG_SPAWND_PYTHON_ROOTS") else {
+        return false;
+    };
+    if !Path::new(program).is_absolute()
+        || std::env::var_os("PG_SPAWND_PYTHON").as_deref() != Some(program)
+    {
+        return false;
+    }
+    apply_python_env(command, program, &roots);
+    true
+}
+
+/// Prevent Python startup or import overrides from replacing the admitted environment.
+fn apply_python_env(command: &mut Command, program: &OsStr, roots: &OsStr) {
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("PYTHON") {
+            command.env_remove(key);
+        }
+    }
+    command
+        .env("PG_SPAWND_PYTHON", program)
+        .env("PG_SPAWND_PYTHON_ROOTS", roots)
+        .env("PYTHONPATH", roots);
+}
 
 /// Python interpreter command shared by every adapter to the Python helpers.
 /// `src_root` (a checkout holding `src/plangraph`) is put on `PYTHONPATH` when it exists.
@@ -41,29 +168,50 @@ fn run_python(
     payload: Vec<u8>,
     what: &str,
 ) -> Result<Vec<u8>, String> {
-    let mut child = python()
-        .args(["-c", code])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("refused: {what} unavailable: {e}"))?;
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| format!("refused: {what} has no stdin"))?;
-    let writer = std::thread::spawn(move || stdin.write_all(&payload));
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("refused: {what} failed: {e}"))?;
-    let _ = writer.join();
+    let mut stdin =
+        tempfile::tempfile().map_err(|error| format!("refused: {what} stdin: {error}"))?;
+    stdin
+        .write_all(&payload)
+        .and_then(|_| stdin.rewind())
+        .map_err(|error| format!("refused: {what} stdin: {error}"))?;
+    let mut command = python();
+    command.args(["-c", code]).stdin(Stdio::from(stdin));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let out = crate::host_command::capture_with_stdin(&mut command, deadline)
+        .map_err(|error| format!("refused: {what} failed: {error}"))?;
     if !out.status.success() {
+        let diagnostic = crate::redact::redact(String::from_utf8_lossy(&out.stderr).trim());
         return Err(format!(
-            "refused: {what} failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
+            "refused: {what} failed ({}): {diagnostic}",
+            out.status
         ));
     }
     Ok(out.stdout)
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_review_helper_retains_redacted_stderr() {
+    let helper = || {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "echo 'ImportError: missing fixture module' >&2; echo 'API_TOKEN=fixture_token_value' >&2; exit 2"]);
+        command
+    };
+    let error = run_python(&helper, "", Vec::new(), "family table").unwrap_err();
+    assert!(
+        error.contains("ImportError: missing fixture module"),
+        "{error}"
+    );
+    assert!(error.contains("API_TOKEN=[REDACTED]"), "{error}");
+    assert!(!error.contains("fixture_token_value"), "{error}");
+}
+
+/// Probe the same family and brief helpers used during live review on empty fixture data.
+pub fn probe_review_helpers(python: &dyn Fn() -> Command) -> Result<(), String> {
+    resolve_families(&BTreeSet::new(), python)?;
+    keeper_family_table(&[], python)?;
+    render_review_brief(&serde_json::json!({}), "", python)?;
+    Ok(())
 }
 
 /// The versioned review brief (`plangraph.review.prompt.render_brief("review", context,

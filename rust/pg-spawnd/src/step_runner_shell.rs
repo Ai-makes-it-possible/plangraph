@@ -3,7 +3,8 @@
 use crate::step_runner::{StageSink, StepActions};
 use pg_worker_core::batch_steps::BatchSteps;
 use pg_worker_core::batch_steps::{
-    CiClass, Claim, FastChecks, Fix, Push, Review, TrainJoin, Worktree, Write,
+    BatchSteps, CiClass, Claim, FastChecks, Fix, Push, Review, ReviewOutcome, ReviewRouteCause,
+    TrainJoin, Worktree, Write,
 };
 use std::path::{Path, PathBuf};
 
@@ -312,6 +313,28 @@ impl<R: CommandRunner, A: StepActions> StepActions for Composite<R, A> {
     }
     fn review(&mut self, head: &str, stamp: &str) -> Result<Review, String> {
         self.rest.review(head, stamp)
+    }
+    /// Forward deferred results with the original checkpoint attempt.
+    fn review_outcome(
+        &mut self,
+        head: &str,
+        stamp: &str,
+        index: usize,
+        attempt: u32,
+    ) -> Result<ReviewOutcome, String> {
+        self.rest.review_outcome(head, stamp, index, attempt)
+    }
+    /// Ask the review provider to recover its matching durable deferral.
+    fn recover_review_deferral(
+        &mut self,
+        steps: &BatchSteps,
+        head: &str,
+        stamp: &str,
+        index: usize,
+        attempt: u32,
+    ) -> Result<Option<ReviewRouteCause>, String> {
+        self.rest
+            .recover_review_deferral(steps, head, stamp, index, attempt)
     }
     fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String> {
         self.rest.fix(head, session, review)

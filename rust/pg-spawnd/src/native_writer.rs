@@ -1,6 +1,6 @@
 //! Native CLI writer lifecycle, independent of placement and transport.
 use crate::writer_control::STOPPED;
-use pg_worker_core::run::record::REVIEW_UNSEATED;
+use pg_worker_core::run::record::{REVIEW_UNSEATED, REVIEW_UNSEATED_EXIT};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 #[path = "native_writer_checks.rs"]
@@ -24,7 +24,7 @@ pub(crate) mod quota;
 #[path = "native_writer_report.rs"]
 mod report;
 #[path = "native_writer_review_record.rs"]
-mod review_record;
+pub(crate) mod review_record;
 #[path = "native_writer_round.rs"]
 pub(crate) mod rounds;
 pub(crate) use review_record::{
@@ -225,7 +225,6 @@ pub(crate) const NO_VERDICT_ATTEMPTS: usize = 2;
 /// Free disk a writer start needs, before and after its worktree is created.
 pub(crate) const DISK_FLOOR_GB: u64 = 5;
 pub(crate) const REVIEW_DEFERRED: &str = "deferred_to_batch_seat";
-const REVIEW_UNSEATED_EXIT: i32 = 12;
 /// Fast-check fix turns per head before the run fails.
 const FAST_CHECK_FIXES: usize = 2;
 /// A refused push can trigger two fix turns, subject to the overall review cap.
@@ -287,7 +286,7 @@ pub(super) fn manifest(record: &Value, brief: &str, try_count: u64) -> Value {
 
 /// Start the native writer lifecycle with the admitted brief.
 pub(crate) fn run(driver: &mut impl Driver, mut record: Value, brief: &str) -> Value {
-    if let Some(result) = push::retry(driver, &mut record) {
+    if let Some(result) = retry_publication(driver, &mut record) {
         return finish(driver, record, result);
     }
     record["manifest"] = manifest(&record, brief, 0);
@@ -304,11 +303,23 @@ pub(crate) fn run_resume<'a>(
     session: impl Into<Option<&'a str>>,
     prompt: &str,
 ) -> Value {
-    let result = push::retry(driver, &mut record).unwrap_or_else(|| {
+    let result = retry_publication(driver, &mut record).unwrap_or_else(|| {
         writer_attempt(driver, &mut record, prompt, session.into(), false)
             .or_else(|failure| quota_stop(driver, &mut record, failure))
     });
     finish(driver, record, result)
+}
+
+/// A saved review deferral invalidates pending push authority for its exact head.
+fn retry_publication(
+    driver: &mut impl Driver,
+    record: &mut Value,
+) -> Option<Result<i32, (i32, String)>> {
+    let head = record["push_pending"].as_str()?;
+    if !record["review_cause"].is_null() && review_record::deferred_head(record) == Some(head) {
+        return Some(Err((7, format!("push requires a reviewed head: {head}"))));
+    }
+    push::retry(driver, record)
 }
 
 /// Revalidate the saved head through review, checks and publication without executing Codex.
@@ -383,11 +394,11 @@ fn finish(
                         record["terminal_error"] = json!(previous);
                     }
                 }
-                if exit == 0 {
+                if matches!(exit, 0 | REVIEW_UNSEATED_EXIT) {
                     exit = 7;
                 }
             }
-            Err(failure) if exit == 0 => {
+            Err(failure) if matches!(exit, 0 | REVIEW_UNSEATED_EXIT) => {
                 exit = 7;
                 reason = Some(failure);
             }
@@ -399,14 +410,18 @@ fn finish(
         }
         record["final_head"] = json!(head);
         if exit == REVIEW_UNSEATED_EXIT {
-            record["review_status"] = json!(REVIEW_UNSEATED);
+            if record["review_cause"].is_null() {
+                record["review_status"] = json!(REVIEW_UNSEATED);
+            }
             record["review_alert"] = json!({"head":head,"reason":reason});
             eprintln!(
                 "{REVIEW_UNSEATED} {head}: {}",
                 reason.as_deref().unwrap_or_default()
             );
         }
-        if reason.as_deref() != Some("uncommitted_edits") {
+        if reason.as_deref() != Some("uncommitted_edits")
+            && !(exit == REVIEW_UNSEATED_EXIT && !record["review_cause"].is_null())
+        {
             collect_terminal_head(driver, &mut record, &head);
         }
     }
@@ -814,6 +829,10 @@ fn resume(
 enum ReviewRound {
     Report(Value),
     Exhausted(Vec<Value>),
+    Deferred {
+        cause: pg_worker_core::batch_steps::ReviewRouteCause,
+        prior_attempt: Option<String>,
+    },
 }
 
 /// Keep exact-head seat failures separate from failures to obtain a review record.
@@ -826,6 +845,7 @@ fn review_round(
 ) -> Result<ReviewRound, (i32, String)> {
     let mut last = String::from("no review run");
     let mut misses = Vec::new();
+    let mut weak = false;
     for _ in 0..REVIEW_TRIES {
         if pg_worker_core::run::finalize::now() >= deadline {
             return Err((REVIEW_UNSEATED_EXIT, format!("review_deadline: {last}")));
@@ -838,7 +858,15 @@ fn review_round(
         });
         match result {
             Ok(review) if review["head"] == head && review["status"] == REVIEW_DEFERRED => {
-                return Ok(ReviewRound::Report(review));
+                if review_record::checks_only_route(&review) {
+                    return Ok(ReviewRound::Report(review));
+                }
+                let cause = review_record::route_cause(&review).map_err(|reason| (4, reason))?;
+                return Ok(ReviewRound::Deferred {
+                    cause,
+                    prior_attempt: (last != "no review run")
+                        .then(|| pg_worker_core::redact::redact(&last)),
+                });
             }
             Ok(review)
                 if review["head"] == head
@@ -875,10 +903,13 @@ fn review_round(
                 {
                     return Err((REVIEW_UNSEATED_EXIT, reason.to_owned()));
                 }
+                weak = review["reason"] != "NOREVIEW"
+                    && (review["status"] == "no_verdict" || review["verdict"].is_string());
                 last = crate::native_review_verdict::weak_diagnostic(&review);
                 if review["head"] == head
                     && review["verdict"] == "no_verdict"
                     && review["reason"] != "weak_verdict"
+                    && review["finalized_weak"] != true
                 {
                     let parts = &review["exhausted_parts"];
                     let part_exhausted = parts.as_array().is_some_and(|parts| !parts.is_empty());
@@ -897,7 +928,10 @@ fn review_round(
             Err(error) if crate::native_review_verdict::seat_refusal(&error) => {
                 return Err((REVIEW_UNSEATED_EXIT, error))
             }
-            Err(error) => last = error,
+            Err(error) => {
+                weak = false;
+                last = error;
+            }
         }
         if pg_worker_core::run::finalize::now() >= deadline {
             return Err((REVIEW_UNSEATED_EXIT, format!("review_deadline: {last}")));
@@ -905,7 +939,15 @@ fn review_round(
     }
     Err((
         4,
-        format!("weak_verdict: no review run returned a verdict on {head}: {last}"),
+        format!(
+            "{}: no review run returned a verdict on {head}: {}",
+            if weak {
+                "weak_verdict"
+            } else {
+                "review_failed"
+            },
+            last,
+        ),
     ))
 }
 #[cfg(test)]
