@@ -1,0 +1,1 @@
+Preserve the admission supervisor’s timeout result after it stops a child while ignoring stale runner exits. Exercise watchdog restart and corrupt-record notification retry through the CLI with the checkout’s reconciliation helper.

@@ -238,6 +238,9 @@ implemented, and enabling by default and the Rust port remain later slices. A re
 Session `launch` uses the same fetched-base admission before preparing launch
 arguments, reserving its counter or writing its prompt. A stale checkout refuses
 with the spawn `base_stale` reason and leaves only the session refusal audit.
+When the detached spawner stops a child after its admission deadline, the run
+record keeps `base_admission_timeout` as its final failure reason. Later
+runner exit reports preserve that outcome.
 The Python session API and `plangraph_session_launch` accept `base_decision`;
 waivers use the same fetched operator row scoped to checkout and origin SHAs as
 spawns. Successful session records retain the admission SHAs and waiver decision.

@@ -220,7 +220,7 @@ pub fn publish_cancellation_projection(path: &Path, record: &Value) -> io::Resul
         read_optional(path)?.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
     if previous
         .as_ref()
-        .is_some_and(|previous| settled_cancellation_wins(previous, record))
+        .is_some_and(|previous| settled_stop_wins(previous, record))
     {
         return Ok(());
     }
@@ -231,14 +231,43 @@ pub fn publish_cancellation_projection(path: &Path, record: &Value) -> io::Resul
     durable_write(path, &serde_json::to_vec_pretty(record)?)
 }
 
-/// Bind a settled cancellation to its original outcome and exit status.
-fn settled_cancellation_wins(previous: &Value, record: &Value) -> bool {
-    previous["status"] == "cancelled"
-        && !previous["ended"].is_null()
-        && previous["run_kind"] != "native-codex"
-        && (record["status"] != previous["status"]
+/// Match the legacy admission supervisor's final failure after it stops a child.
+fn is_admission_timeout(record: &Value) -> bool {
+    record["status"] == "failed"
+        && record["reason"] == "base_admission_timeout"
+        && record["error"] == "base_admission_timeout"
+        && record["exit_code"] == 1
+        && record["ended"].is_number()
+}
+
+/// Preserve settled outcomes while allowing admission to record the cause of its own stop.
+fn settled_stop_wins(previous: &Value, record: &Value) -> bool {
+    if previous["run_kind"] == "native-codex" || previous["ended"].is_null() {
+        return false;
+    }
+    let cancelled = previous["status"] == "cancelled";
+    let admission_timed_out = is_admission_timeout(previous);
+    if cancelled
+        && previous["exit_code"] == 1
+        && previous["reason"] != "cancelled_while_queued"
+        && previous["run_id"].as_str().is_some_and(valid_run_id)
+        && previous["run_id"] == record["run_id"]
+        && previous["started"] == record["started"]
+        && previous["run_kind"] == record["run_kind"]
+        && is_admission_timeout(record)
+        && previous["ended"]
+            .as_f64()
+            .zip(record["ended"].as_f64())
+            .is_some_and(|(stopped, ended)| stopped <= ended)
+    {
+        return false;
+    }
+    (cancelled || admission_timed_out)
+        && (record["run_id"] != previous["run_id"]
+            || record["status"] != previous["status"]
             || record["exit_code"] != previous["exit_code"]
-            || record["ended"] != previous["ended"])
+            || record["ended"] != previous["ended"]
+            || (admission_timed_out && !is_admission_timeout(record)))
 }
 
 fn publish_snapshot(
@@ -264,7 +293,7 @@ fn publish_snapshot(
     // publishes an exit based on its older running snapshot.
     if previous
         .as_ref()
-        .is_some_and(|previous| settled_cancellation_wins(previous, record))
+        .is_some_and(|previous| settled_stop_wins(previous, record))
     {
         return Ok(());
     }
@@ -310,4 +339,44 @@ pub fn page(state: &Path, mut cursor: u64) -> io::Result<Value> {
         json!({"rows": rows, "next_cursor": cursor, "more": cursor < published,
         "review_projection": 1}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Admission timeout owns the final outcome after a successful stop in either publisher.
+    #[test]
+    fn admission_timeout_survives_a_late_runner_write() {
+        for journal in [false, true] {
+            let state = tempfile::tempdir().unwrap();
+            let path = state.path().join("runs/run-admission/record.json");
+            let publish = |record: &Value| {
+                if journal {
+                    super::publish(state.path(), &path, record).unwrap();
+                } else {
+                    publish_cancellation_projection(&path, record).unwrap();
+                }
+            };
+            let stored = || serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap();
+            let cancelled =
+                json!({"run_id":"run-admission", "status":"cancelled", "exit_code":1, "ended":2});
+            let mut timeout = cancelled.clone();
+            timeout["status"] = json!("failed");
+            timeout["reason"] = json!("base_admission_timeout");
+            timeout["error"] = json!("base_admission_timeout");
+            timeout["ended"] = json!(3);
+            publish(&cancelled);
+            let mut foreign = timeout.clone();
+            foreign["run_id"] = json!("run-foreign");
+            publish(&foreign);
+            assert_eq!(stored(), cancelled);
+            publish(&timeout);
+            assert_eq!(stored(), timeout);
+            publish(
+                &json!({"run_id":"run-admission", "status":"failed", "exit_code":137, "ended":4}),
+            );
+            assert_eq!(stored(), timeout);
+        }
+    }
 }
