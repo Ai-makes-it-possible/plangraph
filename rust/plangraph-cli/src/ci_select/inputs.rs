@@ -21,6 +21,8 @@ const RUST_INPUTS: &[&str] = &[
     ".plangraph/work-mode.json", // pg-spawnd placement_tools reads the work-mode setting.
     "deploy/feeder/**",
     "deploy/ci-watch/**", // rust/plangraph-cli embeds the job matrix (land::main_gh).
+    "deploy/bootstrap.ps1", // Scheduler parity checks read both bootstrap entry points.
+    "deploy/bootstrap.sh",
     "deploy/manifest.toml", // the plangraph-cli deploy_manifest tests read it.
     "deploy/systemd/README.md",
     "lessons/catalogue.jsonl", // plangraph-cli lessons_catalogue checks every line's fields.

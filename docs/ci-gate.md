@@ -210,6 +210,9 @@ allowlist entry backed by an operator decision from the base.
 
 ## Changed-test replay for the legacy Python batch builder
 
+The Windows replay planner invokes `plangraph windows-ci-commands` through the
+batch runner. An unavailable CLI is reported as a batch refusal.
+
 For new work, use the [pull request and merge queue rules](../AGENTS.md#branches-and-landing).
 The receipt commands here describe the legacy builder.
 

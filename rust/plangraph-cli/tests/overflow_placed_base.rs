@@ -84,7 +84,8 @@ for diff, placement, expected in [
         return subprocess.CompletedProcess(argv, 0, head)
 
     card = {'repo': '/fixture/source', **({'diff_ref': diff} if diff else {})}
-    with patch.object(overflow, 'native_placement', return_value=placement), \
+    with patch('plangraph.fleet_snapshot._projection_binary', side_effect=RuntimeError('helper absent')), \
+         patch.object(overflow, 'native_placement', return_value=placement), \
          patch.object(prompt_input, 'review_transfer_steps', return_value=([], [])), \
          patch.object(prompt_input, 'placement_transfer_steps', return_value=([], [])), \
          patch.object(subprocess, 'run', transport):
@@ -93,6 +94,7 @@ for diff, placement, expected in [
         assert result['status'] == 'running', result
 "#,
         ])
+        .env("PLANGRAPH_BIN", env!("CARGO_BIN_EXE_plangraph"))
         .output()
         .unwrap();
     assert!(

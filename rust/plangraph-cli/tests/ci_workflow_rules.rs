@@ -149,13 +149,7 @@ fn every_job_is_in_the_needs_of_ci_gate_except_the_optional_one() {
 fn ci_gate_needs_every_always_job_and_passes_the_ratchet_bases() {
     let wf = workflow();
     let gate = needs(&wf, "ci-gate");
-    for name in [
-        "scrub",
-        "file-size",
-        "new-code-lang",
-        "early-policy",
-        "changelog-docs",
-    ] {
+    for name in ["scrub", "file-size", "new-code-lang", "changelog-docs"] {
         assert!(gate.iter().any(|id| id == name), "{name}");
         let job = &jobs(&wf)[name];
         assert_eq!(job["needs"], "select");
@@ -163,6 +157,14 @@ fn ci_gate_needs_every_always_job_and_passes_the_ratchet_bases() {
             job["if"],
             "${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}"
         );
+    }
+    assert!(!jobs(&wf).contains_key("early-policy"));
+    let policy = &jobs(&wf)["new-code-lang"];
+    for step in [
+        "Commit trailers (base-pinned checker)",
+        "Require MIGRATION on a keeper schema rise",
+    ] {
+        assert!(step_named(policy, step).is_some(), "{step}");
     }
     for (job, var, base) in [
         ("file-size", "FILESIZE_REQUIRE_BASE", "github.event.before || github.event_name == 'pull_request' && 'origin/main' || 'HEAD~1'"),

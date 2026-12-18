@@ -15,6 +15,13 @@ Its budget is 540 seconds for local plans and 1,500 seconds otherwise.
 result. Spawner supervisor reconciliation settles a killed runner after
 verifying its original PID is gone, releasing protection for the run directory.
 
+The compatibility selector also uses the bounded checkout hash from
+`plangraph affected-tree-hash ROOT` before classifying a retry as flaky.
+The hash records symlink targets as text and skips classification when the
+checkout identity cannot be established. For PostgreSQL selection, it calls the
+native source classifier with a deadline. When that helper is unavailable, only
+the explicit Keeper fixture paths are classified as PostgreSQL tests.
+
 Affected PR CI runs the selector without the local flags. The local selection stops at 39 test files,
 except for a change under `src/plangraph/spawner/`, `planner/` or `routing_support/`, which selects every
 test that reaches it (the pre-push hook keeps the bound with `--keep-local-bound`).

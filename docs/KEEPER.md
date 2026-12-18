@@ -620,8 +620,10 @@ If a plangraph lane's How names external code, it must also name the
 plangraph implementation target.
 
 Use `plangraph keeper define --check --file FILE` to validate a create batch
-before submission. The native and role-scoped commands use the guarded Rust
-request. The standalone `pg define --check` uses its existing Keeper client.
+before submission. The native, role-scoped, and standalone `pg define --check`
+commands use the guarded Rust request. Standalone previews require an executable
+`plangraph`. Set `PLANGRAPH_KEEPER_PARSER` to select a specific build. Use
+`--file -` to read the definition from standard input.
 Keeper reports row errors and validates the candidate graph in preview mode.
 The Rust client interprets
 file-level parents, item attachments, and an

@@ -6,6 +6,11 @@ pub(super) fn dispatch(args: &[String]) -> Option<i32> {
     let command = args.first()?.as_str();
     let rest = &args[1..];
     let result = match (command, rest) {
+        ("affected-tree-hash", [root]) => {
+            return Some(plangraph_cli::affected_test_run::print_tree_hash(
+                root.as_ref(),
+            ));
+        }
         ("overflow-fallback-placement", [head, prefix]) => {
             return Some(overflow_fallback_placement(head, prefix));
         }

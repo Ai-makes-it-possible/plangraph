@@ -163,6 +163,48 @@ fn standalone_local_selector_can_skip_keeper_without_a_cli() {
     );
 }
 
+/// The standalone selector hashes the link itself and tolerates an absent optional classifier.
+#[test]
+fn standalone_helpers_handle_symlinks_and_missing_classifiers() {
+    let fixture = Fixture::new();
+    let root = &fixture.root;
+    git(root, &["init", "-q"]);
+    git(root, &["commit", "-qm", "fixture", "--allow-empty"]);
+    let target = fixture.home.path().join("external");
+    fs::write(&target, "first").unwrap();
+    std::os::unix::fs::symlink(&target, root.join("untracked")).unwrap();
+    let output = test_python::command()
+        .env("PLANGRAPH_BIN", env!("CARGO_BIN_EXE_plangraph"))
+        .arg("-c")
+        .arg(
+            r#"
+import os
+from pathlib import Path
+import sys
+sys.path.insert(0, sys.argv[1])
+from affected_tests import tree_hash
+from pgtest import postgres_test_source
+
+root, target = map(Path, sys.argv[2:])
+before = tree_hash(root)
+target.write_text("second")
+assert before is not None and tree_hash(root) == before
+assert postgres_test_source("tests/test_example.py", "import keeper_util")
+assert not postgres_test_source("tests/test_example.py", "import sqlite3\nimport keeper_util")
+os.environ["PLANGRAPH_BIN"] = str(target.with_name("missing"))
+os.environ["PLANGRAPH_TEST_FLEET_SPAWND"] = os.environ["PLANGRAPH_BIN"]
+assert not postgres_test_source("tests/test_example.py", "import keeper_util")
+assert postgres_test_source("tests/test_keeper_example.py")
+"#,
+        )
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools"))
+        .arg(root)
+        .arg(target)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
 #[test]
 fn python_compatibility_entry_runs_full_and_collection_only_plans() {
     let fixture = Fixture::new();

@@ -31,7 +31,11 @@ pub(super) fn gone(record: &Value) -> Option<u32> {
         }
     }
     let child = record["pid"].as_u64().and_then(valid_pid);
-    if child.is_some_and(|pid| !pid_gone(pid, record["pid_start"].as_u64())) {
+    let child_start = record["pid_start"].as_u64();
+    let legacy_sidecar = record["supervisor_pid"].is_null()
+        && record["supervisor_stderr_path"].is_string()
+        && record["pid_start"].is_null();
+    if !legacy_sidecar && child.is_some_and(|pid| !pid_gone(pid, child_start)) {
         return None;
     }
     let pid = if record["supervisor_pid"].is_null() {
@@ -274,6 +278,12 @@ mod tests {
         record["pid_start"] = json!(start);
         record["supervisor_pid"] = json!(expired_pid);
         assert_eq!(gone(&record), None);
+
+        // The legacy dispatcher did not persist child identity or own a detached child.
+        record["supervisor_pid"] = Value::Null;
+        record["supervisor_pid_start"] = Value::Null;
+        record["pid_start"] = Value::Null;
+        assert_eq!(gone(&record), Some(expired_pid));
     }
 
     /// Windows leaves a record with only POSIX supervisor evidence untouched.

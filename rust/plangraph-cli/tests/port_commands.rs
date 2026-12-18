@@ -5,6 +5,43 @@ use std::process::{Command, Stdio};
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+/// The Windows planner uses the landing CLI and wraps a missing executable in its refusal type.
+#[cfg(unix)]
+#[test]
+fn windows_replay_does_not_require_the_private_projection_resolver() {
+    let output = test_python::command()
+        .env("PLANGRAPH_BIN", env!("CARGO_BIN_EXE_plangraph"))
+        .env_remove("PLANGRAPH_TEST_FLEET_SPAWND")
+        .arg("-c")
+        .arg(
+            r#"
+import os
+import sys
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+from merge_batch_plan import windows_commands
+from merge_batch_util import MergeBatchError
+
+workflow = "jobs:\n  rust: {steps: []}\n"
+with patch("plangraph.fleet_snapshot._projection_binary", side_effect=RuntimeError("helper absent")):
+    for binary, reason in [(os.environ["PLANGRAPH_BIN"], "no Windows job"),
+                           ("./missing-fixture-binary", "cannot run")]:
+        os.environ["PLANGRAPH_BIN"] = binary
+        with patch("shutil.which", return_value=None):
+            try:
+                windows_commands(workflow)
+            except MergeBatchError as exc:
+                assert reason in str(exc), exc
+            else:
+                raise AssertionError("workflow was not refused")
+"#,
+        )
+        .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
 /// Keep the Linux scheduler contract and exercise the Windows bridge on the same host.
 #[cfg(unix)]
 #[test]

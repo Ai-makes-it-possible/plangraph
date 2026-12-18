@@ -11,12 +11,13 @@ use std::time::Duration;
 /// Model the Keeper release immediately before create previews were introduced.
 #[test]
 fn define_check_cannot_create_on_a_legacy_keeper() {
-    let (output, writes) = preview_against(native_cli(), false, "");
-    assert_eq!(writes, 0, "a legacy Keeper would have created the batch");
-    assert_eq!(output.status.code(), Some(2));
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("does not support definition previews")
-    );
+    for cli in [native_cli(), pg_cli()] {
+        let (output, writes) = preview_against(cli, false, "");
+        assert_eq!(writes, 0, "a legacy Keeper would have created the batch");
+        assert_eq!(output.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&output.stderr)
+            .contains("does not support definition previews"));
+    }
 }
 
 /// A malformed success reply must surface as a refusal before any output is emitted.
@@ -79,9 +80,9 @@ fn native_json_define_check_uses_the_guarded_preview() {
     assert_eq!(checked.stdout, b"{\"checked\":[\"demo:VALID\"]}\n");
 }
 
-/// The frozen pg compatibility caller can preview even without a native binary.
+/// Without the native preview binary, the compatibility command refuses before sending a write.
 #[test]
-fn pg_define_check_keeps_its_existing_client_without_a_native_parser() {
+fn pg_define_check_refuses_without_a_native_parser() {
     let fixture = tempfile::tempdir().unwrap();
     let definitions = fixture.path().join("items.json");
     std::fs::write(&definitions, r#"[{"project":"demo","id":"VALID"}]"#).unwrap();
@@ -97,16 +98,53 @@ from plangraph.keeper.cli_output_verbs import cmd_define
 
 args = SimpleNamespace(check=True, edit=False, file=sys.argv[1], tier=None)
 session = SimpleNamespace(_url='http://127.0.0.1:1', json_mode=True)
-with patch('plangraph.keeper.cli_verbs.write', return_value=0) as write:
-    assert cmd_define(args, session) == 0
-    assert write.call_args.args[:3] == (session, "create_items",
-        {"items": [{"project": "demo", "id": "VALID"}], "check": True})
+with patch('plangraph.keeper.cli_verbs.write') as write:
+    assert cmd_define(args, session) == 2
+    write.assert_not_called()
 "#,
         ])
         .arg(definitions)
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
+}
+
+/// The compatibility parser refuses invalid input locally, including malformed standard input.
+#[test]
+fn pg_define_check_refuses_bad_definitions_without_a_traceback() {
+    let fixture = tempfile::tempdir().unwrap();
+    let missing = fixture.path().join("missing.json");
+    let malformed = fixture.path().join("malformed.json");
+    std::fs::write(&malformed, "{").unwrap();
+    for (file, diagnostic) in [
+        (missing.as_path(), "read definitions"),
+        (malformed.as_path(), "parse definitions"),
+        (std::path::Path::new("-"), "parse definitions"),
+    ] {
+        let mut command = pg_cli();
+        let mut process = command
+            .args(["--check", "--file"])
+            .arg(file)
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        process.stdin.take().unwrap().write_all(b"{").unwrap();
+        let output = process.wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains(diagnostic), "{stderr}");
+        assert!(!stderr.contains("Traceback"), "{stderr}");
+    }
+}
+
+/// Invoke the Python console entry point with the checkout-built preview binary.
+fn pg_cli() -> Command {
+    let mut command = test_python::command();
+    command
+        .args(["-m", "plangraph.keeper.cli", "define"])
+        .env("PLANGRAPH_KEEPER_PARSER", env!("CARGO_BIN_EXE_plangraph"));
+    command
 }
 
 /// Invoke the compiled standalone definition check.

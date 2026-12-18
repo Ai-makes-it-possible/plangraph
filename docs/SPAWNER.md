@@ -289,6 +289,10 @@ returns a value error with exit 1. Native and checkout MCP spawns validate the
 adapter duration before admission and use the requested budget after admission.
 
 Native writer records also carry the owning Rust process as `pid` and `pid_start`. Reconciliation uses that pair when available so records written by earlier resume commands follow the current supervisor even if they still carry the launch supervisor's fields.
+
+Legacy dispatchers that recorded a supervisor stderr PID sidecar without a
+child start tick settle once that supervisor is gone. A verified live child
+continues to retain the running record.
 Writing run roles (implement/fix) guard shared .git/config against in-place mutations (e.g. core.autocrlf), restoring original bytes and failing the run if changed. The spawner kills only the process tree it started: the root is proven ours at spawn (direct child, own group; or Job Object member), a snapshot of its descendants is taken before any signal, and a kill is verified (up to 10 s). Survivors fail the run with reason `kill_incomplete` (event `kill_incomplete`, `survivors` pids): no fall-through leg, no second writer. Runs use argv exec only (no shell wrapper), enforced by a static guard test.
 
 Slice 1 cancellation with survivors ends the run as `failed` with reason `kill_incomplete` and never publishes `cancelled`; already-terminal cancellation results keep their status and exit code. Leg probes track spawned job IDs (not shared working directories), wait at most five seconds per launch/cancel/monitor cleanup operation, and attempt every owned job even after an error. Incomplete cleanup retains the temporary directory and reports the error. A canceled probe propagates cancellation after cleanup, with any cleanup error as the cause. `setsid` containment and periodic reaping are not implemented yet.

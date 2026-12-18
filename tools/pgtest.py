@@ -208,7 +208,6 @@ POSTGRES_TEST_NAMES = frozenset({
     "test_keeper_pg_unit.py", "test_keeper_pg_parity.py", "test_keeper_pg_copy.py",
     "test_projector_ddl.py", "test_worker_claim.py", "test_claim_parity_dispatch.py",
 })
-_KEEPER_TEST_IMPORT = re.compile(r"keeper_util|door_util|plangraph\.keeper|from plangraph import")
 KEEPER_TEST_RE = re.compile(r"^tests/test_keeper_[^/]+\.py$")
 POSTGRES_BIN_GLOBS = ("/usr/lib/postgresql/*/bin", "/usr/local/pgsql/bin", "/opt/homebrew/opt/postgresql@16/bin")
 POSTGRES_TEST_DSN = "PLANGRAPH_TEST_PG_DSN"
@@ -220,9 +219,10 @@ def postgres_test_source(path, source=""):
     path = Path(path)
     if path.parts[:2] == ("tests", "contract"):
         return True
+    with __import__("contextlib").suppress(OSError, ValueError, subprocess.SubprocessError): return json.loads(subprocess.run([os.environ.get("PLANGRAPH_BIN") or shutil.which("plangraph") or Path(__file__).resolve().parents[1] / "rust/target/debug" / ("plangraph.exe" if os.name == "nt" else "plangraph"), "postgres-test-source", path.as_posix()], input=source, encoding="utf-8", capture_output=True, check=True, timeout=10).stdout)
     return path.parent == Path("tests") and (
         path.name in POSTGRES_TEST_NAMES or KEEPER_TEST_RE.fullmatch(path.as_posix()) is not None
-        or (_KEEPER_TEST_IMPORT.search(source) is not None and json.loads(subprocess.check_output(([binary] if (binary := os.environ.get("PLANGRAPH_TEST_FLEET_SPAWND")) else ["cargo", "run", "--quiet", "--locked", "--manifest-path", str(Path(__file__).resolve().parents[1] / "rust/Cargo.toml"), "-p", "pg-spawnd", "--bin", "pg-spawnd", "--"]) + ["postgres-keeper-source"], input=source, encoding="utf-8"))))
+    )
 
 
 def keeper_postgres_files(root, changed):

@@ -62,6 +62,31 @@ impl Batches {
     }
 }
 
+/// Keep the first failed batch's exit even when subsequent batches succeed.
+#[test]
+fn affected_batches_preserve_the_first_failure() {
+    for (codes, expected) in [(vec![1, 0], 1), (vec![0, 0], 0), (vec![0, 5], 5)] {
+        assert_eq!(Batches { codes, early: 0 }.code(), expected);
+    }
+}
+
+/// Print the bounded checkout identity for the compatibility selector's retry decisions.
+pub fn print_tree_hash(root: &std::path::Path) -> i32 {
+    use std::time::{Duration, Instant};
+    if let Err(error) = process::install_signal_handlers() {
+        eprintln!("affected tree hash: {error}");
+        return 2;
+    }
+    let Some(hash) = outcome::tree_hash(root, Instant::now() + Duration::from_secs(10)) else {
+        return 2;
+    };
+    for byte in hash {
+        print!("{byte:02x}");
+    }
+    println!();
+    0
+}
+
 pub fn run() -> i32 {
     let mut bytes = Vec::new();
     let mut batches = Batches::default();

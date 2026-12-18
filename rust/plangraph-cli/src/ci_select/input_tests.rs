@@ -73,6 +73,8 @@ fn ci_select_selection_golden() {
         if matches!(
             path.as_str(),
             "deploy/omniroute/clients/models.md"
+                | "deploy/bootstrap.ps1"
+                | "deploy/bootstrap.sh"
                 | "AGENTS.md"
                 | "skills/fleet-handoff/SKILL.md"
                 | "skills/batch-writer/references/procedures.md"
