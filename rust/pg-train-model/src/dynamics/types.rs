@@ -3,7 +3,7 @@ use super::rules::Order;
 use serde::{Deserialize, Serialize};
 
 pub type PartId = u8;
-pub type TrainId = u8;
+pub type TrainId = u32;
 
 /// The merge policy version every build is bound to.
 pub const POLICY: u8 = 1;
@@ -76,7 +76,7 @@ pub enum Kind {
     Ordinary,
     /// A retry group of a red train; `round` counts the red rounds before it.
     Retry {
-        lineage: u8,
+        lineage: TrainId,
         round: u8,
     },
     /// The next candidate, built on the unlanded train `pred` and tested meanwhile.
@@ -97,19 +97,19 @@ pub(crate) struct Train {
     /// Parts whose merge conflicted at build.
     pub conflicted: Vec<PartId>,
     /// The main version this train was built on (for a speculative one, the one after `pred` lands).
-    pub base: u8,
+    pub base: u32,
     pub bound: bool,
     /// CI has started once: the parts are frozen for good.
     pub sealed: bool,
     pub frozen: Vec<PartId>,
     pub ci: Ci,
     /// The tree to land; changes when the builder pushes onto the train.
-    pub tree: u8,
+    pub tree: u32,
     /// The tree the latest CI run started on.
-    pub tested: Option<u8>,
+    pub tested: Option<u32>,
     pub red_rounds: u8,
     /// The CI run in flight or last started; a result names the run it belongs to.
-    pub run: u8,
+    pub run: u32,
     /// Times a stale train was rebuilt on a moved main.
     pub rebuilds: u8,
     /// Landed on a main that had moved since its tested base (D-6840).
@@ -164,7 +164,7 @@ impl Policy {
             cap: u8::MAX,
             bound,
             cut_after,
-            due_after: 2,
+            due_after: super::rules::DEFAULT_DUE_AFTER,
             order,
             landing: Landing::TestedFf,
             stale_k: 0,
@@ -185,7 +185,7 @@ impl Policy {
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct Group {
-    pub lineage: u8,
+    pub lineage: TrainId,
     pub round: u8,
     pub parts: Vec<PartId>,
 }
@@ -203,8 +203,8 @@ pub enum Event {
     },
     Bind {
         train: TrainId,
-        build: u8,
-        base: u8,
+        build: TrainId,
+        base: u32,
         policy: u8,
     },
     StartCi {
@@ -213,19 +213,19 @@ pub enum Event {
     /// A result of CI run `run`; a result of an older run is refused.
     CiResult {
         train: TrainId,
-        run: u8,
+        run: u32,
         green: bool,
     },
     /// The CI log names the failing part: it and its descendants drop, the rest are retried as one group.
     CiRed {
         train: TrainId,
-        run: u8,
+        run: u32,
         culprit: PartId,
     },
     /// A red round the builder will fix in place; refused from the second red round on.
     CiRedFix {
         train: TrainId,
-        run: u8,
+        run: u32,
     },
     /// The fix of a red train is pushed: a new tree that needs a fresh bind and a full CI run.
     FixInPlace {
@@ -349,7 +349,7 @@ pub enum Denied {
 
 impl Train {
     /// A train that is open: not bound, CI not started.
-    pub(crate) fn new(kind: Kind, parts: Vec<PartId>, base: u8) -> Train {
+    pub(crate) fn new(kind: Kind, parts: Vec<PartId>, base: u32) -> Train {
         Train {
             kind,
             included: Some(parts.clone()),

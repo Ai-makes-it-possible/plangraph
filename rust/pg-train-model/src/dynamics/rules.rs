@@ -22,6 +22,8 @@ pub trait Pool {
     fn verified(&self, part: usize) -> bool;
 }
 
+pub(super) const DEFAULT_DUE_AFTER: u8 = 2;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Rule {
     /// The size target of an ordinary train.
@@ -41,7 +43,7 @@ impl Rule {
             target,
             cap: usize::MAX,
             bound,
-            due_after: 2,
+            due_after: u32::from(DEFAULT_DUE_AFTER),
             order,
         }
     }

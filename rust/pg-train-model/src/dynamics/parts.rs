@@ -199,7 +199,7 @@ impl Model {
         if self.parts.get(part as usize).map(|p| p.status) != Some(Status::Landed) {
             return Err(Denied::Phase);
         }
-        let all: Vec<PartId> = (0..self.parts.len() as PartId).collect();
+        let all: Vec<PartId> = (0..self.parts.len()).map(|id| id as PartId).collect();
         let family = self.with_descendants(part, &all);
         let paths = self.paths_of(&family);
         // A child in a running train waits for that train; one in an open train leaves it.
@@ -242,6 +242,7 @@ impl Model {
         p.reverted = false;
         self.order.retain(|&q| q != part);
         self.order.push(part);
+        self.revalidate_open();
         Ok(Outcome::Applied)
     }
 }

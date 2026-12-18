@@ -85,7 +85,7 @@ impl Model {
     }
 
     /// Cut a train of `kind` from the ready parts; every ready part gets its place or its reason.
-    pub(crate) fn cut(&mut self, kind: Kind, base: u8) -> Result<TrainId, Denied> {
+    pub(crate) fn cut(&mut self, kind: Kind, base: u32) -> Result<TrainId, Denied> {
         let ready = self.ready();
         if !self.due(&ready) {
             return Err(Denied::NotDue);

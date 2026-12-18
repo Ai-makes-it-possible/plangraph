@@ -92,7 +92,7 @@ fn any_change_to_the_predecessor_discards_the_candidate() {
 }
 
 #[test]
-fn a_pull_request_merge_can_promote_when_it_preserves_the_predecessor_tree() {
+fn a_pull_request_merge_cannot_promote_even_when_it_preserves_the_predecessor_tree() {
     let mut p = tested_ff();
     p.landing = Landing::PrMerge;
     let mut m = pipeline(p);
@@ -100,8 +100,8 @@ fn a_pull_request_merge_can_promote_when_it_preserves_the_predecessor_tree() {
     ci(&mut m, 1, true);
     ci(&mut m, 0, true);
     ok(&mut m, Event::Settle { train: 0 });
-    ok(&mut m, Event::Promote { train: 1 });
-    assert_eq!((m.landed(), m.main()), (4, 2));
+    assert_eq!(denied(&mut m, Event::Promote { train: 1 }), Denied::Mode);
+    assert_eq!((m.landed(), m.main()), (2, 1));
 }
 
 /// Neither kind of red result queues retries for a speculative train.
@@ -184,4 +184,30 @@ fn a_candidate_cannot_start_on_a_predecessor_built_on_a_main_that_has_moved() {
     ok(&mut m, Event::Rebuild { train: 0 });
     start(&mut m, 0);
     assert_eq!(ok(&mut m, Event::Speculate { pred: 0 }), Outcome::Train(1));
+}
+
+/// A normally settled parent invalidates a sealed candidate's reason for excluding its child.
+#[test]
+fn verified_predecessor_invalidates_candidate_disposition() {
+    let specs = vec![spec(1, None), spec(2, Some(0)), spec(4, None)];
+    let mut m = Model::new(policy(1, 5, 0, Order::Oldest), specs);
+    register_all(&mut m, [0, 1, 2]);
+    ok(&mut m, Event::Select);
+    start(&mut m, 0);
+    ok(&mut m, Event::Speculate { pred: 0 });
+    assert_eq!(
+        m.left_out(1),
+        [(1, Disposition::ParentNotLanded { parent: 0 })]
+    );
+    ci(&mut m, 1, true);
+    ci(&mut m, 0, true);
+    ok(&mut m, Event::Settle { train: 0 });
+    assert_eq!(
+        denied(&mut m, Event::VerifyComplete { train: 1 }),
+        Denied::Disposition
+    );
+    assert_eq!(
+        denied(&mut m, Event::Promote { train: 1 }),
+        Denied::Unverified
+    );
 }

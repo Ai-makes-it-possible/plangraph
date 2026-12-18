@@ -381,3 +381,35 @@ fn verifying_a_legacy_parents_outcome_during_ci_blocks_settlement() {
         Denied::Unverified
     );
 }
+
+/// A readmission after sealing invalidates a recorded drop before settlement.
+#[test]
+fn readmission_invalidates_a_checked_drop_disposition() {
+    let mut m = open_train(disjoint(2), 2, &[0, 1]);
+    ok(&mut m, Event::Drop { part: 1 });
+    assert_eq!(m.left_out(0), [(1, Disposition::Dropped)]);
+    start(&mut m, 0);
+    ok(&mut m, Event::Readmit { part: 1 });
+    ci(&mut m, 0, true);
+    assert_eq!(
+        denied(&mut m, Event::Settle { train: 0 }),
+        Denied::Unverified
+    );
+}
+
+/// A part can become due while the included tree is under test.
+#[test]
+fn a_part_becoming_due_during_ci_invalidates_settlement() {
+    let mut m = open_train(vec![spec(1, None), spec(1, None)], 2, &[0, 1]);
+    assert_eq!(
+        m.left_out(0),
+        [(1, Disposition::Overlap { with: 0, waited: 1 })]
+    );
+    start(&mut m, 0);
+    ok(&mut m, Event::Tick);
+    ci(&mut m, 0, true);
+    assert_eq!(
+        denied(&mut m, Event::Settle { train: 0 }),
+        Denied::Unverified
+    );
+}

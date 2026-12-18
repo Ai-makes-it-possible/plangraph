@@ -211,3 +211,25 @@ fn a_part_deferred_for_overlap_joins_only_once_it_is_due_and_leaves_no_stale_rea
         Outcome::Accepted
     );
 }
+
+/// Invalid part IDs are refused without consulting their dependencies.
+#[test]
+fn join_rejects_an_unknown_part() {
+    let mut m = Model::new(policy(1, 2, 0, Order::Oldest), disjoint(1));
+    register_all(&mut m, [0]);
+    ok(&mut m, Event::Select);
+    assert_eq!(
+        denied(&mut m, Event::Join { part: 1, train: 0 }),
+        Denied::Phase
+    );
+}
+
+/// Main versions stay distinct across more than 255 moves.
+#[test]
+fn main_versions_do_not_wrap_at_one_byte() {
+    let mut m = Model::new(policy(1, 2, 0, Order::Oldest), disjoint(1));
+    for _ in 0..256 {
+        ok(&mut m, Event::MainMove { paths: 0 });
+    }
+    assert_eq!(m.main(), 256);
+}

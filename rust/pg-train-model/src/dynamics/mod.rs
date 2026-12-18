@@ -31,14 +31,14 @@ pub struct Model {
     pub(crate) parts: Vec<Part>,
     pub(crate) trains: Vec<Train>,
     pub(crate) groups: Vec<Group>,
-    pub(crate) main: u8,
+    pub(crate) main: u32,
     pub(crate) order: Vec<PartId>,
-    pub(crate) lineages: u8,
+    pub(crate) lineages: TrainId,
     /// The paths each move of main changed: entry `v` is the move from version `v` to `v + 1`.
     pub(crate) moves: Vec<u16>,
-    pub(crate) escalated: BTreeSet<u8>,
+    pub(crate) escalated: BTreeSet<TrainId>,
     /// Per lineage: retry runs started and the part count of its red train.
-    pub(crate) runs: Vec<(u8, u8, u8)>,
+    pub(crate) runs: Vec<(TrainId, u16, u8)>,
 }
 
 impl Model {
@@ -72,7 +72,7 @@ impl Model {
     pub fn status(&self, part: PartId) -> Status {
         self.parts[part as usize].status
     }
-    pub fn main(&self) -> u8 {
+    pub fn main(&self) -> u32 {
         self.main
     }
     pub fn train_parts(&self, train: TrainId) -> &[PartId] {
@@ -94,7 +94,7 @@ impl Model {
         self.escalated.len()
     }
     /// Retry runs started for `lineage` (not counting rebuilds).
-    pub fn retry_runs(&self, lineage: u8) -> u8 {
+    pub fn retry_runs(&self, lineage: TrainId) -> u16 {
         self.runs.iter().find(|r| r.0 == lineage).map_or(0, |r| r.1)
     }
     /// Red CI rounds this train has had.
@@ -102,7 +102,7 @@ impl Model {
         self.trains[train as usize].red_rounds
     }
     /// The CI run in flight or last started.
-    pub fn run(&self, train: TrainId) -> u8 {
+    pub fn run(&self, train: TrainId) -> u32 {
         self.trains[train as usize].run
     }
     /// Whether the train's binding of build, base and policy is in place.
