@@ -1,8 +1,11 @@
 //! Policy for verified evidence assembled by Keeper.
 
 mod deploy_snapshot;
+mod lane_ancestry;
 mod local;
 mod merge_refresh;
+#[cfg(unix)]
+mod refresh_preview;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -78,6 +81,10 @@ impl Deployment {
 
 /// Read internal Keeper facts on stdin and return the JSON policy result.
 pub fn run(args: &[String]) -> i32 {
+    #[cfg(unix)]
+    if args.first().is_some_and(|action| action == "merge-refresh") {
+        return refresh_preview::run(&args[1..]);
+    }
     let input = io::stdin().lock();
     let result = match args.first().map(String::as_str).filter(|_| args.len() == 1) {
         Some("required-deploy-hosts") => {
@@ -102,6 +109,8 @@ pub fn run(args: &[String]) -> i32 {
             serde_json::from_reader::<_, merge_refresh::CloseScan>(input)
                 .map(|scan| json!(scan.projects()))
         }
+        Some("batch-lane-ancestry") => serde_json::from_reader::<_, lane_ancestry::Request>(input)
+            .map(lane_ancestry::Request::read),
         Some("batch-deploy-snapshot") => {
             return match serde_json::from_reader::<_, deploy_snapshot::Request>(input) {
                 Ok(request) => match request.read() {
@@ -121,7 +130,7 @@ pub fn run(args: &[String]) -> i32 {
             };
         }
         _ => {
-            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot");
+            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|batch-lane-ancestry|merge-refresh");
             return 2;
         }
     };

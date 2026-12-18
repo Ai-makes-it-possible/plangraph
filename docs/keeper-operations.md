@@ -325,6 +325,10 @@ the matching committed trees directly. It reports per-item proof tokens and
 path statuses, along with the number of repository opens and comparisons.
 Keeper uses the established reader for explicit merge revisions and deliveries
 whose topology or cancellation requires separate verification.
+`open_lanes_attempts` also counts candidate visits. Candidates share the
+`batch-lane-ancestry` command's Git history walk at the refresh's pinned tip.
+Hosted lane checks and exceptional Git graphs still use Keeper's existing
+verification.
 Match unit waits to generation intervals using the terminal timestamp minus
 `elapsed_ms` for the start. Treat ambiguous or missing matches as
 unclassified. Compare terminal passes, pending streaks and service failures by
@@ -341,3 +345,33 @@ enter this calculation. Name a dominant stage only when one top-level stage
 accounts for at least half the comparison total across the slow group. With no slow samples,
 incomplete coverage, a tie or no dominant stage, report the readback as
 inconclusive.
+
+## Read-only Keeper merge refresh
+
+On the Keeper controller, run from the checkout whose Python package matches
+the policy binary. Load the daemon's PostgreSQL and forge environment when
+the Keeper config relies on those variables.
+
+```sh
+PYTHONPATH="$PWD/src" plangraph keeper-policy merge-refresh --dry-run --project plangraph --store "$HOME/.local/share/plangraph/keeper.json"
+```
+
+`--store` takes a local Keeper JSON config with mode 0600 and defaults to the
+path shown. The command uses the controller's `/usr/bin/python3` and its
+shared library. Set `PG_KEEPER_PYTHON` to the daemon's Python executable if
+it uses a different environment.
+
+The command runs a cold generation through the daemon's refresh builder.
+It fetches into disposable Git repositories that read the registered
+repositories' existing objects. It leaves source refs, the running Keeper's
+refresh state, and the PostgreSQL store untouched. Candidate reads and close
+previews use committed read-only transactions. Preview pages use the same
+close policy with applying disabled. The project selects the output items
+and the refresh still indexes the configured repositories, including repos
+where an item from that project may have landed.
+
+The report prints the refresh outcome, elapsed and budget seconds, then one
+line per journal stage. The stage seconds sum worker time and may overlap.
+Each `would_close` line names a PR, its merge commit, and the eligible item
+keys. A PR value of `none` identifies a verified direct landing. A failed
+or over-budget refresh exits 1 after printing its stage timings.

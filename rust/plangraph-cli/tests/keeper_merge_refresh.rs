@@ -283,3 +283,6 @@ fn merge_refresh_prioritizes_plangraph_without_reordering_peers() {
 
 #[path = "keeper_merge_refresh/deploy_snapshot.rs"]
 mod deploy_snapshot;
+
+#[path = "keeper_merge_refresh/read_only.rs"]
+mod read_only;

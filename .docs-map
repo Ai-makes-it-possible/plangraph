@@ -272,8 +272,11 @@ rust/plangraph-cli/tests/preflight_failures.rs -> docs/ci-gate.md
 rust/plangraph-cli/src/keeper_policy.rs -> docs/keeper-operations.md
 rust/plangraph-cli/src/keeper_policy/deploy_snapshot.rs -> docs/keeper-operations.md
 rust/plangraph-cli/src/keeper_policy/deploy_snapshot/** -> docs/keeper-operations.md
+rust/plangraph-cli/src/keeper_policy/lane_ancestry.rs -> docs/keeper-operations.md
 rust/plangraph-cli/src/keeper_policy/local.rs -> docs/keeper-operations.md
 rust/plangraph-cli/src/keeper_policy/merge_refresh.rs -> docs/keeper-operations.md
+rust/plangraph-cli/src/keeper_policy/refresh_preview.rs -> docs/keeper-operations.md
+rust/plangraph-cli/src/keeper_policy/refresh_preview/** -> docs/keeper-operations.md
 rust/plangraph-cli/tests/keeper_merge_refresh.rs -> docs/keeper-operations.md
 rust/plangraph-cli/tests/keeper_merge_refresh/** -> docs/keeper-operations.md
 rust/plangraph-cli/tests/keeper_host_sync_evidence.rs -> docs/keeper-operations.md
