@@ -20,7 +20,7 @@ struct Request {
     root: PathBuf,
     python: PathBuf,
     tests: Vec<String>,
-    postgres_tests: Vec<String>,
+    postgres_tests: Option<Vec<String>>,
     outcome_plugin: String,
     postgres_probe: String,
     local: bool,
@@ -165,8 +165,15 @@ fn execute(
         runner.scratch.path().join("affected_outcomes.py"),
         &request.outcome_plugin,
     )?;
+    let classified;
     let keeper = if request.local {
-        request.postgres_tests.as_slice()
+        if let Some(paths) = &request.postgres_tests {
+            paths.as_slice()
+        } else {
+            classified =
+                pg_worker_core::pytest_postgres::selected_files(&request.root, &request.tests)?;
+            classified.as_slice()
+        }
     } else {
         &[]
     };
