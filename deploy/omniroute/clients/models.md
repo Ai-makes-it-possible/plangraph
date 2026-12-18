@@ -88,7 +88,7 @@ _Generated from `catalog/ai-registry.json` — do not edit by hand. Run `python3
 | `or-north-mini-code-free` | free | 256k | openrouter `cohere/north-mini-code:free` |
 | `samba/MiniMax-M3` | cheap | 128k | ~~samba `MiniMax-M3`~~ (unavailable) |
 | `samba/gpt-oss-120b` | cheap | 128k | ~~samba `gpt-oss-120b`~~ (unavailable) |
-| `spark-1.3-contributor` | cheap | 1M | ~~meta_api `muse-spark-1.3-contributor`~~ (unavailable) → ~~opencode-zen `muse-spark-1.3-contributor-free`~~ (unavailable) |
+| `spark-1.3-contributor` | cheap | 1M | ~~opencode-zen `muse-spark-1.3-contributor-free`~~ (unavailable) |
 | `t4-rag` | cheap | 128k | cohere `command-r-plus-08-2024` → openrouter `nvidia/nemotron-3-super-120b-a12b:free` → cohere `command-a-03-2025` |
 <!-- AUTOOS-MANAGED-END models-doc -->
 
@@ -115,13 +115,9 @@ legs. For runtime availability, use the read-only probes in [Verify it](#verify-
 A tier combo is a *role*; sometimes a caller pins one model. Each pinned model
 degrades along its own chain, cheapest leg first, exactly:
 
-- `spark-1.3-contributor`: **meta_api direct paid → zen (client-bound)**,
-  cheapest-first. MUSEAPI 2026-09-27 put the direct Meta
-  Model API leg in front: it is the one leg the gateway can address, so the
-  combo is back in `combos.json` and the route is servable again. The Zen
-  contributor leg still answers only the opencode client (403 for the gateway).
-  When it last ran it was ack-proven
-  2026-09-22 incl. the `#low` / `#medium` / `#high` effort variants.
+- `spark-1.3-contributor`: the direct Meta API leg is disabled under G6a.
+  The retained Zen contributor leg is client-bound to OpenCode, so the
+  gateway inventory lists Spark under `omitted`.
 - `gemini-3.8-flash`: **gemini free (until throttled) → vertex free → openrouter
   paid twin**. The head rides the Google AI Studio free pool; VTXLEG 2026-09-30
   added `vertex/gemini-3.8-flash` as a second free leg (Vertex AI, separate quota
@@ -160,7 +156,7 @@ cheapest-first per the sync contract. Two are still gated (the generated table
 above shows them struck through): the first two by
 `unavailable_legs`/provider-off, and the direct door was gated by the
 2026-09-27T16:4xZ 402 until the DSBACK top-up of 2026-09-28T07:4xZ — so the
-direct leg answers again and the tier serves gemini → antigravity → **deepseek
+direct leg answered again and the tier then served gemini → antigravity → **deepseek
 direct** → meta_api contributor → free-ai:
 
 | Leg | Door | Billing |
@@ -349,15 +345,9 @@ leg of `l1-orchestrator-clean` trains by contract and is currently unavailable
 in the generated table. Keep sensitive prompts off that route even if a
 future configuration makes the contributor leg available.
 
-**Meta direct:** unregistered since 2026-09-23 (openrouter-first decision):
-`apply.*` no longer maps the Meta key to `muse-code` — the installed
-OmniRoute's `muse-code` catalog ships Llama models only with an empty outbound
-URL (`providers test-all`: `muse-code: Invalid outbound URL`, OmniRoute 3.8.50
-defect open upstream), and no combo leg references it. Spark routes via
-OpenRouter/Zen contributor legs only; the direct Meta API stays available via
-the opencode `meta` provider (own key, own billing). Re-check after an
-OmniRoute upgrade: if `providers test muse-code` passes, a `meta-direct` paid
-leg may rejoin (re-add the mapping + legs + tests together).
+**Meta direct is disabled under G6a.** Omit its credentials from site clients
+and gateway apply inputs. The separate OpenRouter policy still covers its
+vendor namespace. OpenCode can use the client-bound Zen contributor leg.
 Cloudflare Workers AI needs its Account ID in the dashboard before it can
 serve, so it is registered but unused.
 
@@ -427,12 +417,8 @@ The browser UI shows the same state without ever showing a key value:
   legs) or any other combo, and remember a direct non-combo model gets no
   fallback chain and no quota protection. Triage rule stays: read
   `comboName` first — `None` means a direct model, whatever the surface.
-- **Meta direct (`muse-code`) is unregistered** since 2026-09-23
-  (openrouter-first): it shipped an empty outbound URL in OmniRoute 3.8.50
-  (`Invalid outbound URL`, red on the dashboard topology), even for its own
-  Llama models, and no combo leg referenced it. Spark routes via
-  OpenRouter/Zen contributor legs. Re-check after an OmniRoute upgrade.
-  Use OpenRouter's contributor legs meanwhile.
+- **Meta direct (`muse-code`) is disabled.** The Spark combo stays omitted.
+  The Zen version is available through the OpenCode client under its own policy.
 - **Cloudflare Workers AI needs the Account ID** in the dashboard before it
   can serve, so it is registered but not routed.
 - `/v1/models` returns 401 for a normal client key in this build; `apply`
@@ -510,7 +496,7 @@ flag = free tier tracked in-catalog (verify current terms in-dashboard):
 | `deepseek` | `ds` | yes | Planner: 5M signup, 30-day expiry |
 | `moonshot` / `kimi` | `moonshot` | — | Kimi direct; coding keys via `kimi-coding-apikey` |
 | `openrouter` | `openrouter` | yes | Contributor $0.10 + `:free` pool ($10 → 1000 RPD) |
-| `meta-llama` | `meta` | — | Meta-direct contributor on own credits |
+| `meta-llama` | `meta` | — | Direct transport disabled under G6a |
 | `opencode-zen` | `opencode-zen` | — | Zen paid + rotating free (`oc/…`) |
 | `zenmux` | `zm` | yes | Free Zen multiplexer |
 | `cohere` | `cohere` | yes | RAG/rerank, 1k calls/mo eval terms |

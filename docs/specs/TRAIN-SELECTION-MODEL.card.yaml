@@ -1,0 +1,71 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "TRAIN-SELECTION-MODEL": {
+      "outcome": "Extend the existing train model to check repair, review coverage, candidate replacement and audit interleavings before product writers implement them.",
+      "read_set": [
+        "docs/landing-train.md",
+        "rust/pg-train-model/Cargo.toml",
+        "rust/pg-train-model/tests/support/protected_go.rs",
+        "rust/test_support/python.rs",
+        "rust/plangraph-cli/Cargo.toml",
+        "rust/plangraph-cli/src/land/alpha.rs",
+        "rust/plangraph-cli/src/land/split.rs",
+        "rust/plangraph-cli/src/review_gate.rs",
+        "rust/worker-core/src/review_part_acceptance.rs",
+        "rust/worker-core/src/review_part_plan.rs",
+        "rust/worker-core/src/review_part_integration.rs",
+        "rust/pg-spawnd/src/review_part_executor.rs",
+        "src/plangraph/planner/service.py",
+        "src/plangraph/planner/card.py",
+        "rust/worker/src/attempt.rs",
+        "rust/worker-core/src/confine.rs",
+        "tools/ci_commit_gate.py",
+        "tools/check_changelog_docs.py"
+      ],
+      "write_set": [
+        "rust/pg-train-model/src/lib.rs",
+        "rust/pg-train-model/src/types.rs",
+        "rust/pg-train-model/src/selection.rs",
+        "rust/pg-train-model/src/go.rs",
+        "rust/pg-train-model/src/repair.rs",
+        "rust/pg-train-model/src/retry.rs",
+        "rust/pg-train-model/src/coverage.rs",
+        "rust/pg-train-model/src/audit.rs",
+        "rust/pg-train-model/tests/model.rs",
+        "rust/pg-train-model/tests/protocol.rs",
+        "rust/pg-train-model/tests/protocol_retry.rs",
+        "rust/pg-train-model/tests/protocol_coverage.rs",
+        "rust/pg-train-model/tests/protocol_audit.rs",
+        "rust/pg-train-model/README.md",
+        "rust/pg-train-model/CHANGELOG.md",
+        ".docs-map",
+        "changelog.d/TRAIN-SELECTION-MODEL.md",
+        "docs/specs/TRAIN-SELECTION-MODEL.md",
+        "docs/specs/TRAIN-SELECTION-MODEL.card.yaml",
+        "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv"
+      ],
+      "exports": [
+        "rust/pg-train-model/src/lib.rs:new",
+        "rust/pg-train-model/src/lib.rs:new_campaign",
+        "rust/pg-train-model/src/selection.rs:freeze",
+        "rust/pg-train-model/src/selection.rs:push",
+        "rust/pg-train-model/src/go.rs:observe_attempt",
+        "rust/pg-train-model/src/selection.rs:abandon",
+        "rust/pg-train-model/src/go.rs:publish_go",
+        "rust/pg-train-model/src/go.rs:land"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo build --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph && cargo test --manifest-path rust/Cargo.toml -p pg-train-model",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 36000
+    }
+  }
+}

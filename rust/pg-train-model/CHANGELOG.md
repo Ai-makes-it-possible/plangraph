@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Model campaign repair, published pin admission, red recovery and held-batch
+  rebinds alongside the existing generic train actors.
+- Verify compatible review reuse, authoritative import, inherited audits and
+  versioned quota reseating with synthetic replays.
+
 - Publish synthetic GO rows through a protected snapshot fixture. Confirm the
   exact row and current evidence before recording the model GO.
 - Exercise protected GO read-back using offline decisions snapshots and the
