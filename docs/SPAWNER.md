@@ -361,7 +361,7 @@ waits for any still-running attempt within the review deadline.
 
 The native spawner offers `muse-ember-1.1` for review and implementation on
 hosts with Muse Code in the service PATH or the user's `~/.local/bin`.
-An unavailable CLI appears as `client_missing` in the worker's route.
+It prefers the service PATH, uses platform executable suffixes and reports `client_missing` otherwise.
 The Meta-family leg is configured in
 `rust/pg-spawnd/muse-leg.json` and precedes the OpenCode Muse Ember legs.
 `plangraph review --seats` and the native writer supervisor dispatch the Muse

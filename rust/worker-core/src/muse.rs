@@ -101,6 +101,7 @@ pub fn refusal(stdout: &str, stderr: &str) -> Option<&'static str> {
 mod tests {
     use super::*;
 
+    /// Exercise the actual platform's CLI lookup for both service and user paths.
     #[test]
     fn muse_finds_the_user_install_and_prefers_the_service_path() {
         let home = tempfile::tempdir().unwrap();
@@ -111,12 +112,18 @@ mod tests {
         let user_muse = user_bin.join(name);
         let service_muse = service_bin.path().join(name);
         let find = || find_executable(Some(service_bin.path().as_os_str()), Some(home.path()));
+        let publish = |path: &Path| {
+            #[cfg(unix)]
+            crate::executable_test_support::write_executable(path, "");
+            #[cfg(not(unix))]
+            std::fs::write(path, "").unwrap();
+        };
         assert!(find().is_none());
 
-        crate::executable_test_support::write_executable(&user_muse, "");
+        publish(&user_muse);
         assert_eq!(find(), Some(user_muse));
 
-        crate::executable_test_support::write_executable(&service_muse, "");
+        publish(&service_muse);
         assert_eq!(find(), Some(service_muse));
     }
 
