@@ -111,7 +111,7 @@ impl Runs {
             }
         }
         let review = crate::prompt::prepare_launch(args, &leg, &mut launch, dry)?;
-        let mut started = self.start_prepared(
+        let started = self.start_prepared(
             state,
             args,
             host,
@@ -134,8 +134,8 @@ impl Runs {
         if role == "review" || timeout.is_zero() {
             return wait(state, &run_id, timeout);
         }
-        crate::run_owner_client::wait_spawn(state, &mut started, timeout)?;
-        Ok(started)
+        // The supervisor saves a queued run before its worker takes a slot.
+        crate::run_owner_client::wait(state, &run_id, false, Some(timeout))
     }
 
     #[allow(clippy::too_many_arguments)]
