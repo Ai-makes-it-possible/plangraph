@@ -106,7 +106,9 @@ Pytest CI environment (read by `tests/conftest.py`, implemented in `tests/_split
   Full runs use four shards per backend. Affected runs keep their smaller matrices
   where the hosted or Postgres job already uses three shards.
   The shared release helper stages its binary from the runner's Cargo target,
-  using `rust/target` when the runner does not specify a target directory.
+  using `rust/target` when the runner does not specify a target directory. The
+  fleet helper exposes that checkout's CLI to the ready and train fixtures
+  through `PLANGRAPH_CI_BIN` and `PLANGRAPH_TEST_CLI`.
   The Postgres collection check and test run both omit unmatched keeper test globs.
   CI contract tests check each full-tier selector consumer and Python install by job and YAML
    field, including both Python matrices and their timing uploads. The README smoke job
@@ -188,6 +190,12 @@ Fast checks use Cargo metadata to resolve member globs and exclusions before
 reading the harness declarations in those manifests.
 
 ## Preflight Rust target and sccache
+
+A clean persistent fast-check slot advances with an ordinary detached
+checkout, preserving timestamps of unchanged files even when Git has stale
+index stat data. A slot with tracked edits uses a forced checkout to restore
+the requested tree. Fast-check Cargo output uses plain diagnostics for the
+check log and its parsers.
 
 Install the repository-pinned cargo-nextest release (see `.github/actions/setup-nextest/action.yml`)
 for Rust preflight. Ordinary preflight runs the selected Rust cases using

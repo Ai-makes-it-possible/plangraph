@@ -1,0 +1,9 @@
+[Unit]
+Description=Collect Plangraph worker compiler cache health
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

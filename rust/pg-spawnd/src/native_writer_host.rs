@@ -250,6 +250,7 @@ impl Host {
         let settings = pg_worker_core::rust_build::RustBuild::current();
         let running = pg_worker_core::cargo_pool::busy_slots(&pin.primary).unwrap_or(1);
         let jobs = settings.jobs(pg_worker_core::cargo_pool::host_cores(), running);
+        command.current_dir(&self.cwd);
         settings.apply(&mut command, jobs);
         command
             .env("PLANGRAPH_CARGO_TARGET_DIR", &pin.primary)
@@ -265,8 +266,7 @@ impl Host {
             } else {
                 "native.last"
             }))
-            .arg("-")
-            .current_dir(&self.cwd);
+            .arg("-");
         if self.lab.enabled {
             return self.lab_writer_command(command, roots, directory, cargo_target);
         }

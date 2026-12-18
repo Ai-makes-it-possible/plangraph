@@ -730,7 +730,7 @@ fn configure_cargo_check(
         .env("CARGO_TARGET_DIR", &target.path)
         .env("CARGO_BUILD_BUILD_DIR", &target.path)
         .env(PIN_ENV, encoded);
-    pg_worker_core::rust_build::RustBuild::current().force_incremental(command);
+    pg_worker_core::rust_build::RustBuild::configure_suite(command);
     if jail {
         command.env("PG_JAIL_BIN", jail_binary(&target.path));
     }

@@ -71,8 +71,15 @@ impl HostProfile {
                     None => format!("{}/{tail}", drive.path.trim_end_matches('/')),
                 })
         };
-        if let Some(path) = root(DriveRole::Build, "plangraph/cargo-target") {
-            env.insert("PLANGRAPH_CARGO_TARGET_DIR".into(), path);
+        if let Some(path) = root(DriveRole::Build, "plangraph") {
+            env.insert(
+                "PLANGRAPH_CARGO_TARGET_DIR".into(),
+                format!("{path}/cargo-target"),
+            );
+            env.insert(
+                crate::compiler_cache::DIRECTORY.into(),
+                format!("{path}/sccache"),
+            );
         }
         if let Some(path) = root(DriveRole::Tmp, "plangraph/tmp") {
             if native {

@@ -77,7 +77,8 @@ pub fn cargo_binary(name: &str) -> Option<std::path::PathBuf> {
 /// Put the CLI built for this test run ahead of installed copies in the Python subprocess.
 #[allow(dead_code)] // Only tests whose Python subprocess looks up a CLI on PATH need this.
 pub fn use_cargo_binary(command: &mut Command, name: &str) -> bool {
-    let Some(binary) = cargo_binary(name) else {
+    // Absolute, because the Python subprocess may run from another directory.
+    let Some(binary) = cargo_binary(name).and_then(|path| std::path::absolute(path).ok()) else {
         return false;
     };
     if name == "plangraph" {

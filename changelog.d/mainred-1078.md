@@ -1,0 +1,1 @@
+Expose the checkout-built CLI to Python ready and train fixtures, isolate the Rust ready fixture from pytest, and pin the historical Keeper review test to the checkout's GO parser. Register the deployment guide and train model write set as Rust CI inputs, cover Antigravity dispatch through its Rust command, and give scheduled review probes enough time for all fifteen legs.
