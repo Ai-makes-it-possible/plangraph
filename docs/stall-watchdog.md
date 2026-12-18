@@ -134,9 +134,15 @@ Completed runs without an item still deliver to the parent Inbox; their
 `keeper.delivered` marker records `not-applicable: no item` because the item-event
 API has no target. This holds whether keeper transport is configured or absent.
 
+### Windows watchdog scope
+
+The scheduled Windows watchdog runs the stall tick. The Windows work-copy
+reaper requires readable working directories for processes in its session.
+When that evidence is incomplete, it retains the checkout and records the reason.
+
 ### Orphaned shell keepalives on Windows
 
-The x64 Windows task runs `plangraph orphan-keepalives --apply` after its stall tick.
+The x64 Windows task also runs `plangraph orphan-keepalives --apply` after its stall tick.
 `plangraph windows-watchdog-install CHECKOUT PYTHON` reads the checkout template,
 registers the UTF-16 task, and pins the installer executable or the path in
 `PLANGRAPH_BIN`. Pass `DESTINATION disabled` to write the task XML in a specific directory

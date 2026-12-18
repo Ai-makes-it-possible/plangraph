@@ -21,3 +21,30 @@ documentation = "docs/stall-watchdog.md#orphaned-shell-keepalives-on-windows"
 
 ["plangraph keeper define --check"]
 documentation = "docs/KEEPER.md#cli-pg"
+
+["plangraph-spawn --version"]
+documentation = "docs/SPAWNER.md#installed-run-queries"
+
+["plangraph-spawn status"]
+documentation = "docs/SPAWNER.md#installed-run-queries"
+
+["plangraph-spawn wait"]
+documentation = "docs/SPAWNER.md#installed-run-queries"
+
+["plangraph-spawn result"]
+documentation = "docs/SPAWNER.md#installed-run-queries"
+
+["plangraph-spawn ps"]
+documentation = "docs/spawner-ps.md#owner-projection"
+
+["plangraph_agent_spawn wait_seconds"]
+documentation = "docs/spawner-ps.md#owner-projection"
+
+["plangraph_agent_status"]
+documentation = "docs/spawner-ps.md#owner-projection"
+
+["plangraph_agent_ps"]
+documentation = "docs/spawner-ps.md#owner-projection"
+
+["pg-spawnd replay-b16"]
+documentation = "docs/spawner-ps.md#b16-bundle-replay"

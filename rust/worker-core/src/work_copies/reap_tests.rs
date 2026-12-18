@@ -2,6 +2,39 @@ use super::super::checkout_path;
 use super::{verify_disposable, CopyState, WorkCopy};
 use crate::{git::git, testutil, work_disks::CheckoutKind, workspace_launch::git_worktree_path};
 
+/// Owner-ended partial clones can be recovered only if they contain no unique data.
+#[test]
+fn round2_reaps_only_empty_ended_unborn_clones() {
+    let (source, _) = testutil::repo();
+    let layout = tempfile::tempdir().unwrap();
+    let root = git_worktree_path(&layout.path().canonicalize().unwrap());
+    let tree = root.join("sample/review/partial");
+    std::fs::create_dir_all(&tree).unwrap();
+    git(&tree, &["init", "--quiet"]).unwrap();
+    let mut row = WorkCopy {
+        host: "fixture".into(),
+        project: "sample".into(),
+        path: checkout_path(&tree).unwrap(),
+        repository: Some(source.path().into()),
+        kind: CheckoutKind::Review,
+        run_id: None,
+        item_keys: vec![],
+        head: None,
+        creation_head: None,
+        state: CopyState::Orphan,
+        size_bytes: 0,
+        last_use: 0,
+        present: true,
+    };
+    assert!(verify_disposable(&row, std::slice::from_ref(&root)).is_err());
+    row.state = CopyState::Ended;
+    verify_disposable(&row, std::slice::from_ref(&root)).unwrap();
+    testutil::write(&tree, "local.txt", "keep this");
+    assert!(verify_disposable(&row, std::slice::from_ref(&root)).is_err());
+    git(&tree, &["add", "local.txt"]).unwrap();
+    assert!(verify_disposable(&row, &[root]).is_err());
+}
+
 /// A registered clone can be reaped only after it ends and has no unique commits.
 #[test]
 fn reap_checks_live_state_and_refuses_an_unpushed_commit() {
@@ -216,6 +249,27 @@ fn beta_regression_reaper_rechecks_after_process_inventory() {
         }));
         assert!(row.path.join("new-work.txt").exists());
     }
+}
+
+/// Failure to establish process ownership is evidence to keep the checkout.
+#[test]
+fn round3_reaper_retains_clone_after_inventory_error() {
+    use std::{
+        io,
+        time::{Duration, Instant},
+    };
+    let (source, base) = testutil::repo();
+    let (layout, root, row) = terminal_clone(source.path(), &base);
+    let error = super::remove_disposable(
+        &row,
+        &[root],
+        Some(layout.path()),
+        Instant::now() + Duration::from_secs(30),
+        |_| Err(io::Error::other("fixture process inventory incomplete")),
+    )
+    .unwrap_err();
+    assert_eq!(error.to_string(), "fixture process inventory incomplete");
+    assert!(row.path.join(".git").is_dir());
 }
 
 /// A clean clone with a stash or other custom ref still contains local commits.

@@ -70,6 +70,8 @@ for a matching push, and that the dispatch workflow blob reported by GitHub
 matches the blob at the comparison base.
 The workflow's `rust-packages` output contains workspace members. Part-entry
 checks address standalone crates through their own Cargo manifests.
+The native PostgreSQL entry runner also reads its test inventory from the
+pinned Git tree. An empty inventory fails selection for that class.
 
 The large-review prompt regression runs in the Linux Rust workspace job. It
 uses the checkout-built `plangraph` policy CLI and verifies that a real reviewer
@@ -206,7 +208,10 @@ a commit that removes more Python lines than it adds and adds only one literal
 extensions require net deletions or a matching
 allowlist entry backed by an operator decision from the base.
 
-## Changed-test replay for the Python batch builder
+## Changed-test replay for the legacy Python batch builder
+
+For new work, use the [pull request and merge queue rules](../AGENTS.md#branches-and-landing).
+The receipt commands here describe the legacy builder.
 
 `python3 tools/merge_batch.py build` requires five consistent observations of each applicable changed test in addition
 to the part's hosted Tests run and successful `ci-gate`. Use the declared parent head as a stacked part's comparison

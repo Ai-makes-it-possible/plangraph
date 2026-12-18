@@ -16,11 +16,7 @@ pub(crate) const SONNET_HIGH_MODEL: &str = "claude-sonnet-5-5-high";
 
 /// Join the review owner after its monitor stops. When cancellation races
 /// with exit or timeout, the dispatch marker must fence another leg.
-pub(crate) fn cleanup_owner_can_finish(role: &str, job_status: &str, cancelled: &Path) -> bool {
-    role == "review"
-        && (job_status == "cancelled"
-            || (matches!(job_status, "completed" | "timeout" | "timed_out") && cancelled.is_file()))
-}
+pub(crate) use pg_worker_core::review_completion::cleanup_owner_can_finish;
 
 pub(crate) fn kind(args: &Args) -> Option<&str> {
     args.get("leg")

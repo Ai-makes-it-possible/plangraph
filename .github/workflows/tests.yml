@@ -747,6 +747,7 @@ jobs:
             cd rust
             # These fixtures do not use the jail helper included in the workspace archive.
             cargo nextest archive --locked --config-file /dev/null -p plangraph-cli -p pg-spawnd -p pg-worker-core \
+              --lib \
               --test landing_stages --test landing_consumed --test landing_report --test landing_settlement \
               --test inbox_watermark \
               --test keeper_define_check --test keeper_priority_range --test host_link_bridge --test hand_run \
@@ -862,21 +863,15 @@ jobs:
           seconds: '585'
           command: |
             export PLANGRAPH_TEST_PG_DSN="$PG_DSN"
+            export PLANGRAPH_TEST_WORK_COPY_DSN="$PG_DSN"
             cd rust
             export PATH="$PWD/target/debug:$PATH"
             cargo nextest run --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst" \
-              --extract-to "$PWD" --workspace-remap "$PWD" --no-tests=fail -E 'package(pg-spawnd)'
-      - name: Work-copy registry on PostgreSQL
-        if: matrix.shard == 1
-        timeout-minutes: 12
-        uses: ./.github/actions/bounded-step
-        with:
-          seconds: '705'
-          command: |
-            cd rust
-            PLANGRAPH_TEST_WORK_COPY_DSN="$PG_DSN" cargo nextest run --locked \
-              -p pg-worker-core --lib --no-tests=fail \
-              -E 'test(=work_copies::store::alpha_regression_registry_waits_past_sql_timeouts_for_checkout_lock) | test(=work_copies::tests::postgres_tracks_creation_use_removal_and_vanishing_across_connections)'
+              --extract-to "$PWD" --workspace-remap "$PWD" --no-tests=fail \
+              -E 'package(pg-spawnd) | (package(pg-worker-core) & (
+                test(=work_copies::store::alpha_regression_registry_waits_past_sql_timeouts_for_checkout_lock) |
+                test(=work_copies::tests::postgres_tracks_creation_use_removal_and_vanishing_across_connections) |
+                test(=work_copies::tests::round2_postgres_ends_a_checkout_with_unborn_head)))'
       # The pg-telemetry keeper queries against this job's Postgres: schema or parity drift fails here.
       - name: pg-telemetry Postgres parity
         if: matrix.shard == 0

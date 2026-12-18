@@ -64,3 +64,6 @@ from `rust/` and put the binary on the pilot host's PATH. The
 
 Setup reports `REFUSE setup-repo publishing the allowlist requires hard links` when the filesystem cannot publish the allowlist.
 The destination parent must also support nonblocking directory locks.
+
+Preflight validates both `PG_DEPLOYMENT` and `PG_BUILD_ID` with the worker's
+Temporal identity rules.

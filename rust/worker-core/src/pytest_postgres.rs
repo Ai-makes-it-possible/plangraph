@@ -105,7 +105,7 @@ pub fn inventory(root: &Path, head: &str) -> Result<Vec<String>, GitError> {
     Ok(paths)
 }
 
-/// Emit the classification as a JSON Boolean.
+/// Classify the source supplied by the CLI against the test path.
 pub fn read_source(path: &str, mut input: impl Read) -> io::Result<bool> {
     let mut source = String::new();
     input.read_to_string(&mut source)?;
@@ -139,6 +139,38 @@ fn postgres_inventory_reads_only_the_requested_tree() {
     assert_eq!(
         inventory(repo.path(), with_contract.trim()).unwrap(),
         ["tests/contract"]
+    );
+}
+
+/// A pinned inventory includes explicit and import-derived matches and excludes SQLite-only files.
+#[test]
+fn postgres_inventory_classifies_committed_files() {
+    let (repo, _) = crate::testutil::repo();
+    fs::create_dir_all(repo.path().join("tests/contract")).unwrap();
+    let files = [
+        ("tests/test_keeper_example.py", ""),
+        ("tests/contract/test_fixture.py", ""),
+        (
+            "tests/test_inferred.py",
+            "from plangraph.keeper import stores",
+        ),
+        (
+            "tests/test_sqlite.py",
+            "import sqlite3\nfrom plangraph.keeper import stores",
+        ),
+    ];
+    for (path, source) in files {
+        fs::write(repo.path().join(path), source).unwrap();
+    }
+    let head = crate::testutil::commit_all(repo.path(), "Add backend fixture sources");
+    fs::write(repo.path().join("tests/test_keeper_untracked.py"), "").unwrap();
+    assert_eq!(
+        inventory(repo.path(), head.trim()).unwrap(),
+        [
+            "tests/contract",
+            "tests/test_inferred.py",
+            "tests/test_keeper_example.py",
+        ]
     );
 }
 

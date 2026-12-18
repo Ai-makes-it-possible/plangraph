@@ -2,7 +2,7 @@
 
 Role: the batch-mode orchestrator and its writers. One strong writer takes several related
 cards, starts an independent reviewer on its head and fixes findings in the same session.
-The orchestrator combines accepted heads into one batch PR.
+The orchestrator returns each batch head for its own pull request to main.
 
 R-batch-01: Give one strong writer a package of 5 to 20 related cards with disjoint write sets, in one worktree at the fetched origin default head; it owns code, tests, fixes and the PR end to end.
   Never split related ready items across writers, for any agent type; a batch of one is right only when no related item is ready.
@@ -31,24 +31,19 @@ R-batch-05: Reviews run first on Muse Ember, then SubQ Savant; OpenCode DeepSeek
   Scripts and rules name the role, never one agent (review.sh, writer.sh).
   (why: reviews must progress cheaply on limits the writers do not use; source: routing DECISIONS 3.58 (1) D-6366, 3.56 (4) D-6357)
 R-batch-06: Use `VERDICT: ACCEPT` or `VERDICT: REQUEST_CHANGES` for writer reviews, naming the full head sha in the review.
-  For the batch merge-delta approval, request `HEAD: <full sha>` then `VERDICT: PASS` as its last two non-empty lines, as required by merge_batch land.
   Never translate a reviewer's verdict yourself.
-  (why: the driver and merge gate require different verdict formats; source: plangraph:BATCH-PORT-WRITER-DRIVER, tools/merge_batch_land.py::check_approval)
+  (why: bind review evidence to the head it covers; source: plangraph:BATCH-PORT-WRITER-DRIVER)
 R-batch-07: Admit runs only with at least 5 GB free on `/` on every host; stop running writers at 2 GB free, with no percentage threshold.
   Share one Cargo dependency cache per host; each concurrent run gets its own target for its final binaries.
   The run removes its target at its end; the disk guard deletes idle ones.
   (why: full disks, and shared binaries failed parallel tests; source: D-5946, plangraph:LE-WORKTREE-CARGO-TARGET-FILLS-DISK)
 R-batch-08: Place writers through spawner host admission and overflow using free RAM and disk, trying dell first; never use a host-local launcher.
   (why: a local launch left a free host idle; source: routing DECISIONS 7.1, plangraph:LE-PLAN-ORDER-WRITERS-BYPASS-HOST-PLACEMENT)
-R-batch-09: Combine heads with accepted keeper-bound spawner reviews and green fast gates using `tools/merge_batch.py build` and `push`.
-  Record every part's run id with `review --run-id` before `go-req` and `land`.
-  Run one full CI at the batch head and one review of the merge delta (remerge-diff) before `land`.
-  Single-PR exceptions require the exact token in the GO row: `EXCEPTION:main-red-fix` (main red, merger's own fix),
-  `EXCEPTION:only-one-ready-pr` (one PR ready and no other), or `EXCEPTION:operator-order` (operator order for that PR).
-  (why: one CI and one GO replace per-PR gates; source: routing DECISIONS 3.39 D-5938, tools/merge_batch.py)
-R-batch-10: Send one GO request per batch naming its PR, full head sha, each part's keeper-bound review run and CI result. Include the rule 3.17 block.
+R-batch-09: Hand off each batch for its own PR to main with accepted keeper-bound reviews and green fast gates.
+  Record every part's review run ID. Follow AGENTS.md for merge queue admission and let required queue checks govern landing.
+  (why: independent pull requests keep moving when a batch fails; source: AGENTS.md, Branches and landing)
+R-batch-10: Bind keeper close evidence to the PR, full head sha, each part's keeper-bound review run and CI result. Keep the rule 3.17 block where a GO row requires it.
   Its exact format is `PLAN <keeper key> conforms=yes|no deviations=<text|none>`; `conforms=no` requires stated deviations.
-  Follow the plain branch and authorized hand-cut procedures in docs/landing-train.md when cutting sources.
   Gate/workflow edits (GATE_PATHS in tools/ci_commit_gate.py) require a router Gate-Edit D-id. (why: routing compares one patch per GO; source: plangraph:BATCH-PORT-GO-REQ, docs/ci-gate.md)
 R-batch-11: Record every incident or workaround in the same beat: every session, router included, sends plan-order one line `LESSON <what> <evidence>`.
   plan-order attaches it to an existing LE item or defines a new one, names its writer run and starts the fix.
@@ -59,19 +54,20 @@ R-batch-12: After merge, close merged items with GO and review evidence; sweep t
 
 R-batch-16: Facts first: the brief carries the measured cause, the done criteria and the files; an unknown cause gets a short research run before the writer, never inside it.
   (why: writers that researched causes themselves spent most of their tokens on it; source: 2026-12-05 Opus package runs, measured briefs)
-R-batch-17: One independent review per PR head; the owner fixes every finding in one round; the re-review reads only the fix commits; a rebase with an unchanged patch keeps its review.
+R-batch-17: Review each PR under the applicable seat policy. The owner handles all findings in the same round.
+  Re-review only the delta since the last reviewed head. Reuse a stored pass for unchanged reviewed blobs after a rebase, main-only merge or `.docs-map` union.
   (why: 509 of 1419 reviews were repeats of failed or stale ones; source: plangraph PR #1349, D-7171, plangraph:EVIDENCE-SURVIVES-CLEAN-REBASE)
 R-batch-18: The writer finishes the package, has its head reviewed through REVIEW_CMD, fixes the findings, then runs the affected tests and lints on a connected host and reports;
-  the report quotes the summary lines. The full suite runs once per train.
+  the report quotes the summary lines. Run required CI through the production pull request and the merge queue.
   (why: writers without tests and hand-started seats were the slowest steps; source: plangraph:WRITERS-COMPILE-AND-TEST-BEFORE-REPORT, plangraph PR #1356 host-run)
 R-batch-19: Route writers and seats by measured success (share of runs ending with a commit and passing tests, per leg), not price; no hand pins, and a pin keeps the route's fallthrough.
   (why: 70% of runs were pinned; pinned writers died silently on a 429; source: plangraph PR #1359, route-shadow report)
 R-batch-20: A broken tool is the first priority: it gets an owner in the same pass and the briefs carry the workaround; every run's end reaches the session that spawned it.
   (why: a broken wait and an unread inbox cost 9 hours; source: plangraph PRs #1355, spawner parent-inbox)
-R-batch-21: Land on a fixed rhythm: one train when 3 to 5 heads are accepted, or every hour with at least one; waiting trains merge into one.
-  The product builds it (`tools/merge_batch.py`, `plangraph wait ci`) and `plangraph land-train finish --apply` closes it in one step.
-  Claim a package once at its start; no keeper ceremony in between.
-  (why: trains assembled by hand waited hours on finished CI; source: plangraph PR #1355, LANDING-RHYTHM item)
+R-batch-21: Queue independent pull requests when ready and let GitHub merge them automatically when green.
+  Drop a red pull request from the queue and fix it on its own branch. Use `plangraph land-train finish --apply` for the keeper close after rollout.
+  Claim a package once at its start.
+  (why: ready pull requests proceed while other branches are fixed; source: AGENTS.md, Branches and landing)
 
 ## Port to code
 
@@ -86,7 +82,7 @@ already ship. When a port lands and enforces the rule, replace its procedure wit
 | R-batch-05 | REVIEW-CMD, ROUTE-ORDER-D6310, MIMO-BATCH-CAPACITY-D6357 |
 | R-batch-07 | LE-WORKTREE-CARGO-TARGET-FILLS-DISK, HOSTS-RUST-S5-DISK-HYGIENE |
 | R-batch-08 | LE-PLAN-ORDER-WRITERS-BYPASS-HOST-PLACEMENT |
-| R-batch-09 | `tools/merge_batch.py` (existing code), WORK-MODE-S4-CONSUME |
+| R-batch-09 | AGENTS.md, Branches and landing |
 | R-batch-10 | BATCH-PORT-GO-REQ |
 | R-batch-11 | LESSON-TO-GATE (cross-cutting) |
 | R-batch-12 | MERGED-WORKTREE-BRANCH-SWEEP, LE-CLOSE-MERGED-AFTER-BATCH-MERGE |
@@ -94,15 +90,15 @@ already ship. When a port lands and enforces the rule, replace its procedure wit
 | R-batch-18 | WRITERS-COMPILE-AND-TEST-BEFORE-REPORT, AUTO-REVIEW-ON-WRITER-COMMIT |
 | R-batch-19 | ROUTE-BY-MEASURED-SUCCESS, plangraph PR #1359 (pin fallthrough, route-shadow) |
 | R-batch-20 | spawner parent-inbox delivery, CI-WAIT-RETURNS-WHEN-CI-ENDS |
-| R-batch-21 | LANDING-RHYTHM-TIMER, plangraph PR #1355 (land-train finish) |
+| R-batch-21 | AGENTS.md, Branches and landing, plangraph PR #1355 (land-train finish) |
 
-R-batch-13: Freeze `land` and `merge-part` while main's latest tests run is not
-  completed green on main's tip. Only a GO row naming the exact head and token
-  `EXCEPTION:main-red-fix` waives the freeze (`merge_batch land --go-row PATH`);
-  the candidate still needs its own full green CI and reviews. Trial runner
+R-batch-13: Start batches from green main and hold ordinary queue admissions while
+  main's latest tests run is not completed green on its tip. Only a GO row naming
+  the exact head and `EXCEPTION:main-red-fix` waives the freeze for a repair pull
+  request. The repair still needs its own full green CI and reviews. Trial runner
   variables on a non-main branch with a full green workflow_dispatch run first,
   and record that run, head and labels in the D-row before switching runners.
-  See docs/ci-parallel.md for the procedure; router-owned merge-part is external.
+  See docs/ci-parallel.md for the runner trial procedure.
   (why: a red main tip hides each new batch's regressions; source: plangraph:LAND-FREEZE-ON-RED-MAIN, docs/ci-parallel.md)
 
 R-batch-14: Every writer commit fixing or implementing keeper items carries one

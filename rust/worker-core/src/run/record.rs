@@ -87,22 +87,20 @@ pub const REVIEW_UNSEATED: &str = "review_unseated";
 /// Exit status used when a native writer or batch parks before review.
 pub const REVIEW_UNSEATED_EXIT: i32 = 12;
 
-/// Whether a persisted run status releases its item and worktree ownership.
-pub fn releases_ownership(status: &str) -> bool {
+/// Whether the persisted status is terminal, including legacy runner spellings.
+pub fn is_terminal_status(status: &str) -> bool {
     match Status::parse(status) {
-        // These statuses can end a wait while the worktree stays protected.
-        Some(Status::Limited | Status::NeedsInput | Status::Orphaned) => false,
         Some(status) => status.is_terminal(),
         None => matches!(
             status,
-            "timed_out"
-                | "killed"
-                | "succeeded"
-                | "skipped"
-                | "terminated_after_answer"
-                | REVIEW_UNSEATED
+            "timed_out" | "killed" | "succeeded" | "skipped" | "terminated_after_answer"
         ),
     }
+}
+
+/// Whether a persisted run status releases its item and worktree ownership.
+pub fn releases_ownership(status: &str) -> bool {
+    !matches!(status, "limited" | "needs_input" | "orphaned") && is_terminal_status(status)
 }
 
 #[cfg(test)]
@@ -110,7 +108,7 @@ pub fn releases_ownership(status: &str) -> bool {
 fn unseated_review_is_terminal_and_releases_ownership() {
     let status = Status::parse(REVIEW_UNSEATED).expect("persisted native status");
     assert_eq!(status.as_str(), REVIEW_UNSEATED);
-    assert!(status.is_terminal());
+    assert!(is_terminal_status(REVIEW_UNSEATED));
     assert!(releases_ownership(REVIEW_UNSEATED));
 }
 

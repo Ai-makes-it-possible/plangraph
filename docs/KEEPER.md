@@ -400,6 +400,11 @@ The writer families a seat may not share (`close_merged`, the automatic merge cl
 
 The timer and land job use `plangraph merge-close`. The client starts a background scan with `{"refresh":"start"}`, checks `{"refresh":"status"}`, and sends subsequent close requests one project at a time. The scanner reuses parsed history from previous ref tips and cached deployment diffs for unchanged deliveries. A close checks the scanned tip against the locally observed default ref and reports unavailable repositories in `scan_errors`. HTTP close requests return `merge_index_running` while the scan builds and `merge_index_expired` five minutes after it started. Both codes use HTTP 409. The client refreshes an expired scan, reports remaining work if expiry interrupts an apply pass after a close, and exits nonzero if it cannot reach the keeper. Pages contain at most 25 candidates by default and return a `next_after` key when more work remains. Send that key as `after` on the next request. Preview requests use `apply: false`. A scan has a 180 s budget shared by the git, lane, PR and CI lookups; one that exceeds it ends `failed` (`scan` in the status reply), publishes nothing, and close requests return `merge_index_failed` (HTTP 409) until a new `start` or `resume`. `{"refresh":"resume"}` is `start` that keeps a fresh completed scan another caller already used. The timer runs `plangraph merge-close --scheduled --state PATH`: it waits 150 s (`PG_MERGE_CLOSE_REFRESH_WAIT_SECS`) for the scan, and a scan still running ends the pass as a `refresh_pending` line with exit 0. The state file counts consecutive pending passes. The third and subsequent pending passes warn in the journal and still exit 0. Any other outcome resets the streak. A failed scan still exits nonzero. `pg-merge-close-continue.timer` re-runs a pending pass within 240 s (`--continue`) so the finished scan is read inside its five minutes. Both services take one lock beside the state file; a run that finds it held prints `merge_close_busy` and exits 0. The land step runs plain `merge-close` and still fails on a running scan.
 
+When the close client cannot reach Keeper, the journal includes the curl exit
+code, such as `curl_exit=7` for a connection failure or `curl_exit=28` for a
+timeout. A structured Keeper refusal includes the HTTP status, error code and
+up to 200 characters of its scrubbed message.
+
 Keeper rejects malformed or redacted item IDs at define time. Merge close lists a malformed legacy key with `evidence_unverified: malformed_key` and continues scanning other items. Unexpected scan failures report the exception type, source filename and line in the reply and keeper journal.
 
 When Keeper has `PG_LANDING_HOSTS`, its background merge index refresh reads the active host-sync receipts with `plangraph host-sync --release-receipts REGISTRY`. The roster includes each host configured with a `plangraph` checkout. A receipt proves the installed build revision and binary digests. A missing or unreadable receipt stays unknown. `Deploy-Hosts:` selects exact registered host names. An item without a recognized host name requires every host in the roster. Every required release revision must include all the item's landings in the default-branch index.
@@ -928,4 +933,5 @@ principal. The median rounds down to a whole character and p90 uses the
 nearest rank. With no open items both sizes are zero.
 
 The Rust fixtures for define-check and the event contract hold a disposable
-PostgreSQL database for the duration of each fixture command.
+PostgreSQL database for the duration of each fixture command. They set
+`PG_KEEPER_POLICY_BIN` when selecting the checkout-built Keeper policy CLI.

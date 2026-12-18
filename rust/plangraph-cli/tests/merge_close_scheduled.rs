@@ -341,7 +341,7 @@ fn status_timeout_during_refresh_retries_until_ready() {
         (json!({"refresh":"start"}), json!({"scan":"running"})),
         (
             json!({"refresh":"status"}),
-            json!("keeper request timed out"),
+            json!("keeper request timed out (curl_exit=28)"),
         ),
         (json!({"refresh":"status"}), json!({"scan":"ready"})),
         (json!({"refresh":"projects"}), json!({"projects":[]})),

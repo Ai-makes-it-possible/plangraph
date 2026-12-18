@@ -76,6 +76,8 @@ Run `pg-pilot-preflight preflight` on the pilot host before starting the pilot.
 An unset or empty `PLANGRAPH_TEMPORAL_HTTP` is a refusal: the stub leg must not
 merge until the keeper has this setting. All required worker settings above,
 plus `PG_CARD_ALLOWLIST` (absolute existing UTF-8 file), must be present.
+The worker and preflight require `PG_DEPLOYMENT` and `PG_BUILD_ID` to start
+with an ASCII letter or digit. Each identity may contain up to 63 characters.
 Use `pg-pilot-preflight setup-repo /persistent/pilot-a` to create
 an isolated main-branch repository with only `check.sh`, no remote, and a sibling
 `pilot-a.cards.allow` containing exactly `pilot:PILOT-1` and `pilot:PILOT-2`.

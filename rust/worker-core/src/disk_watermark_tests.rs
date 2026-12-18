@@ -1,5 +1,36 @@
 use super::*;
 
+/// Incomplete refreshes leave the preceding directory sample and timestamp intact.
+#[test]
+fn round3_partial_watermark_preserves_last_complete_sample() {
+    let a = PathBuf::from("/fixture/a");
+    let b = PathBuf::from("/fixture/b");
+    let roots = BTreeMap::from([(a.clone(), 7), (b.clone(), 7)]);
+    let mut active = BTreeMap::new();
+    assert_eq!(
+        observe(&mut active, &roots, 100, |_| Ok((10, 100)), |_, _| Some(42)),
+        [7]
+    );
+    assert!(observe(
+        &mut active,
+        &roots,
+        101,
+        |_| Ok((8, 100)),
+        |path, _| { (path == a).then_some(99) }
+    )
+    .is_empty());
+    let sample = &active[&7];
+    assert_eq!(sample.free, 8);
+    assert_eq!(sample.measured_at, Some(100));
+    assert_eq!(sample.directories.len(), 2);
+    assert!(sample
+        .directories
+        .iter()
+        .all(|directory| directory.bytes == 42));
+    observe(&mut active, &roots, 102, |_| Ok((7, 100)), |_, _| Some(88));
+    assert_eq!(active[&7].measured_at, Some(102));
+}
+
 /// Maintenance on an untracked device still contributes to persisted reclaimed bytes.
 #[test]
 fn alpha_regression_hygiene_persists_reclaimed_copy_bytes() {

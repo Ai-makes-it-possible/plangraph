@@ -291,13 +291,23 @@ fn postgres_keeper_integration_builds_both_packages_in_one_cargo_invocation() {
             assert!(command.contains(argument), "{argument}: {command}");
         }
     }
+    assert!(command.contains("--lib"));
+    let spawner =
+        &fields["pytest-postgres/steps/Spawner integration fixture on PostgreSQL/with/command"];
+    for regression in [
+        "postgres_tracks_creation",
+        "registry_waits_past_sql_timeouts",
+        "postgres_ends_a_checkout",
+    ] {
+        assert!(spawner.contains(regression), "{regression}: {spawner}");
+    }
 }
 
-/// The Postgres service actually runs both work-copy fixtures with a nonempty selection.
+/// The spawner shard runs all archived work-copy fixtures against the Postgres service.
 #[test]
 fn work_copy_regressions_use_the_postgres_service() {
     let workflow = include_str!("../../../../.github/workflows/tests.yml");
-    let prefix = "pytest-postgres/steps/Work-copy registry on PostgreSQL";
+    let prefix = "pytest-postgres/steps/Spawner integration fixture on PostgreSQL";
     let mut fields = BTreeMap::new();
     visit_jobs(workflow, |path, text| {
         if path.starts_with(prefix) {
@@ -307,10 +317,12 @@ fn work_copy_regressions_use_the_postgres_service() {
     assert_eq!(fields[&format!("{prefix}/if")], "matrix.shard == 1");
     let command = &fields[&format!("{prefix}/with/command")];
     for argument in [
-        "PLANGRAPH_TEST_WORK_COPY_DSN=\"$PG_DSN\"",
-        "-p pg-worker-core --lib --no-tests=fail",
+        "export PLANGRAPH_TEST_WORK_COPY_DSN=\"$PG_DSN\"",
+        "--no-tests=fail",
+        "package(pg-worker-core)",
         "test(=work_copies::store::alpha_regression_registry_waits_past_sql_timeouts_for_checkout_lock)",
         "test(=work_copies::tests::postgres_tracks_creation_use_removal_and_vanishing_across_connections)",
+        "test(=work_copies::tests::round2_postgres_ends_a_checkout_with_unborn_head)",
     ] {
         assert!(command.contains(argument), "{argument}: {command}");
     }

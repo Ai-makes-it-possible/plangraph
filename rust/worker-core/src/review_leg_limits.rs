@@ -20,6 +20,20 @@ struct Catalog {
     legs: BTreeMap<String, ReviewLegLimits>,
 }
 
+impl Catalog {
+    /// Find the tightest changed-line limit before a route has chosen its legs.
+    fn preview_changed_lines(&self) -> usize {
+        self.legs
+            .values()
+            .map(|leg| leg.max_changed_lines)
+            .min()
+            .map_or(self.default.max_changed_lines, |lines| {
+                lines.min(self.default.max_changed_lines)
+            })
+            .get()
+    }
+}
+
 static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../catalog/review-leg-limits.json"))
         .expect("review leg catalog contains positive limits")
@@ -52,14 +66,43 @@ impl ReviewLegLimits {
 
     /// Return the smallest catalog scope limit when previewing before route selection.
     pub(crate) fn preview_changed_lines() -> usize {
-        CATALOG
-            .legs
-            .values()
-            .map(|leg| leg.max_changed_lines)
-            .min()
-            .map_or(CATALOG.default.max_changed_lines, |lines| {
-                lines.min(CATALOG.default.max_changed_lines)
-            })
-            .get()
+        CATALOG.preview_changed_lines()
     }
+}
+
+/// Keep the default, configured leg and routed caps in the established precedence order.
+#[test]
+fn round3_review_leg_limits_only_tighten_catalog_values() {
+    let read = |leg| {
+        let limits = ReviewLegLimits::for_leg(&leg);
+        (
+            limits.max_changed_lines.get(),
+            limits.wall_clock_seconds.get(),
+        )
+    };
+    let leg = "opencode-go-subq-savant";
+    assert_eq!(read(serde_json::json!({"id":"unknown"})), (400, 2700));
+    assert_eq!(read(serde_json::json!({"id":leg})), (400, 2400));
+    assert_eq!(
+        read(
+            serde_json::json!({"id":leg,"review_limits":{"max_changed_lines":100,"wall_clock_seconds":45}})
+        ),
+        (100, 45)
+    );
+    assert_eq!(
+        read(
+            serde_json::json!({"id":leg,"review_limits":{"max_changed_lines":800,"wall_clock_seconds":3600}})
+        ),
+        (400, 2400)
+    );
+    assert_eq!(ReviewLegLimits::preview_changed_lines(), 400);
+    let catalog: Catalog = serde_json::from_value(serde_json::json!({
+        "default": {"max_changed_lines": 400, "wall_clock_seconds": 2700},
+        "legs": {
+            "narrow": {"max_changed_lines": 80, "wall_clock_seconds": 800},
+            "wide": {"max_changed_lines": 600, "wall_clock_seconds": 3000},
+        },
+    }))
+    .unwrap();
+    assert_eq!(catalog.preview_changed_lines(), 80);
 }
