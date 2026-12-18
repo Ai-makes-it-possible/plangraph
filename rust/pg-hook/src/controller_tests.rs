@@ -383,3 +383,6 @@ fn beta_regression_controller_cargo_option_values() {
         assert!(whole_suite(command, 0).is_none(), "{command}");
     }
 }
+
+#[path = "controller_review_tests.rs"]
+mod review;

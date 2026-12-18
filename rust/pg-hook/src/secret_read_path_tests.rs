@@ -70,3 +70,49 @@ fn symlink_parent_components_resolve_before_credential_checks() {
     }
     assert!(bash(&f, "cd alias/..; cat notes.txt").is_none());
 }
+
+/// Directory-changing builtins and the timing keyword preserve their shell scope.
+#[test]
+fn fix4_timing_and_directory_builtins_resolve_read_operands() {
+    let f = fixture();
+    for command in [
+        "time -p cd ../.config/plangraph && cat client.key",
+        "builtin pushd ../.config/plangraph && cat client.key",
+        "eval 'cd ../.config/plangraph' && cat client.key",
+    ] {
+        assert!(bash(&f, command).is_some(), "{command}");
+    }
+    for command in [
+        "(time cd ../.config/plangraph); cat client.key",
+        "command time cd ../.config/plangraph; cat client.key",
+        "pushd ../.config/plangraph && popd && cat client.key",
+    ] {
+        assert_eq!(bash(&f, command), None, "{command}");
+    }
+}
+
+/// A search command receives exceptions only for its documented output modes.
+#[test]
+fn fix4_search_flags_use_the_executables_output_semantics() {
+    let f = fixture();
+    for command in [
+        "ag --silent fixture ~/.config/plangraph/client.key",
+        "ag -G -c fixture ~/.config/plangraph/client.key",
+        "ag --pager --count fixture ~/.config/plangraph/client.key",
+        "rg -L fixture ~/.config/plangraph/client.key",
+        "fixture-grep --silent fixture ~/.config/plangraph/client.key",
+    ] {
+        assert!(bash(&f, command).is_some(), "{command}");
+    }
+    for command in [
+        "grep --silent fixture ~/.config/plangraph/client.key",
+        "rg --quiet fixture ~/.config/plangraph/client.key",
+        "rg --files ~/.config/plangraph",
+        "ag -f -c fixture ~/.config/plangraph/client.key",
+        "ag --files-without-matches fixture ~/.config/plangraph",
+        "ag --stats-only fixture ~/.config/plangraph",
+        "ag --filename-pattern fixture ~/.config/plangraph",
+    ] {
+        assert_eq!(bash(&f, command), None, "{command}");
+    }
+}

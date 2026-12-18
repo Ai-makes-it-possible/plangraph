@@ -346,8 +346,10 @@ the remote test host. The Bash guard refuses whole-suite Cargo and pytest
 commands and prints the corresponding `plangraph host-run` invocation. It
 recognizes explicit pytest test paths and attached or separate `-k` and `-m`
 selectors, and resolves the suite root from the working directory at the test
-command. It follows literal shell-local directory changes and command-local
-wrapper overrides. It also recognizes `py.test`, Python module invocations,
+command. It follows literal shell-local directory changes, including Bash's
+`time` keyword and directory stack commands, and command-local wrapper
+overrides. Pytest and Playwright option values are consumed before path
+selection. It also recognizes `py.test`, Python module invocations,
 and `uv run` wrappers with package and dependency group options. Workspace-wide
 `cargo test` and `cargo nextest run` use the same rule, including the `t` and
 `r` aliases. The parser consumes Cargo

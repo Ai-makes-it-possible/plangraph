@@ -1,5 +1,5 @@
 //! Resolve file operands against the shared credential-path policy.
-use pg_hook::shell_argv::{cd_arguments, normalize_path};
+use pg_hook::shell_argv::{normalize_path, DirectoryBuiltin};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -57,6 +57,7 @@ pub struct Context {
     xdg: PathBuf,
     cwd: PathBuf,
     previous_cwd: Option<PathBuf>,
+    directory_stack: Vec<PathBuf>,
     pub(super) deny: Vec<PathBuf>,
     public: Vec<PathBuf>,
 }
@@ -77,6 +78,7 @@ impl Context {
                 .unwrap_or_else(|| home.join(".config")),
             cwd: cwd.to_path_buf(),
             previous_cwd: None,
+            directory_stack: Vec::new(),
             deny,
             public,
         }
@@ -97,14 +99,37 @@ impl Context {
         text
     }
 
-    /// Follow a successful literal directory change and retain its previous directory for `cd -`.
-    pub(super) fn chdir(&mut self, args: &[String]) {
-        let Some((word, physical)) = cd_arguments(args) else {
-            return;
-        };
+    /// Follow a literal cd or directory stack command in the current shell.
+    pub(super) fn change_directory(&mut self, action: DirectoryBuiltin<'_>) {
+        use DirectoryBuiltin::*;
+        match action {
+            Cd(word, physical) => {
+                self.chdir(word, physical);
+            }
+            Push(word) => {
+                let previous = self.cwd.clone();
+                if self.chdir(word, false) {
+                    self.directory_stack.push(previous);
+                }
+            }
+            Pop | Swap => {
+                if let Some(destination) = self.directory_stack.pop() {
+                    let previous = std::mem::replace(&mut self.cwd, destination);
+                    if matches!(action, Swap) {
+                        self.directory_stack.push(previous.clone());
+                    }
+                    self.previous_cwd = Some(previous);
+                }
+            }
+            StackOnly | Unknown => self.directory_stack.clear(),
+        }
+    }
+
+    /// Retain the previous directory for a later `cd -`.
+    fn chdir(&mut self, word: &str, physical: bool) -> bool {
         let path = if word == "-" {
             let Some(previous) = &self.previous_cwd else {
-                return;
+                return false;
             };
             previous.clone()
         } else {
@@ -117,7 +142,9 @@ impl Context {
         };
         if let Some(destination) = destination.filter(|dir| dir.is_dir()) {
             self.previous_cwd = Some(std::mem::replace(&mut self.cwd, destination));
+            return true;
         }
+        false
     }
 
     /// Resolve wrapper directories for the child while leaving the invoking shell in place.
@@ -321,7 +348,7 @@ mod tests {
                 .chain(["alias/.."])
                 .map(str::to_owned)
                 .collect::<Vec<_>>();
-            context.chdir(&args);
+            context.change_directory(pg_hook::shell_argv::directory_builtin("cd", &args).unwrap());
             assert_eq!(&context.cwd, expected, "{options:?}");
         }
     }

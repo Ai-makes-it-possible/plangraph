@@ -3,3 +3,4 @@
 - Add the Rust checker for open-PR merge ancestry, including the writer launch-base and alpha rules.
 - Resolve controller test commands through uv, Cargo aliases and grouped flags. Connect native writer turns to the language gate and check Python rename authority, package imports, and the tracked port inventory.
 - Resolve test and read paths after shell or wrapper directory changes, and distinguish wrapper, uv, pytest and grep option values from their command operands or flags.
+- Handle Playwright option values, shell-local timing and directory builtins, and executable-specific search output modes.

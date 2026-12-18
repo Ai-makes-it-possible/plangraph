@@ -12,12 +12,15 @@
 //! file itself.
 #[path = "secret_read_paths.rs"]
 mod paths;
+#[path = "secret_read_search.rs"]
+mod search;
 
 use paths::Context;
 use pg_hook::{
-    shell_argv::{invocation, shell_scripts},
-    shell_words::{base, simple_commands},
+    shell_argv::{directory_builtin, scoped_invocation, shell_scripts, shell_time_modes},
+    shell_words::{base, command_steps, CommandStep},
 };
+use search::grep_is_quiet;
 use serde_json::Value;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -48,123 +51,6 @@ const QUIET_VERBS: &[&str] = &[
     "chown",
 ];
 const MAX_DEPTH: usize = 3;
-/// An option taking a value consumes the rest of its cluster or the next word.
-fn short_takes_value(verb: &str, flag: char) -> bool {
-    let set = if verb.ends_with("grep") {
-        "efmABCdD"
-    } else {
-        "efmABCgtTjMErd"
-    };
-    set.contains(flag)
-}
-
-/// Short flags that make the executable print only names or counts. They differ: grep's `-L`
-/// lists files without a match, ripgrep's `-L` follows symlinks and still prints matches, and
-/// ripgrep has no quiet flag outside `-l`, `-c` and `-q`.
-fn quiet_short_flag(verb: &str, flag: char) -> bool {
-    if verb.ends_with("grep") {
-        matches!(flag, 'l' | 'L' | 'c' | 'q')
-    } else if verb == "ag" {
-        matches!(flag, 'l' | 'L' | 'c')
-    } else {
-        matches!(flag, 'l' | 'c' | 'q')
-    }
-}
-
-const LONG_WITH_VALUE: &[&str] = &[
-    "--regexp",
-    "--file",
-    "--max-count",
-    "--after-context",
-    "--before-context",
-    "--context",
-    "--binary-files",
-    "--devices",
-    "--directories",
-    "--include",
-    "--exclude",
-    "--exclude-dir",
-    "--exclude-from",
-    "--label",
-    "--group-separator",
-    "--glob",
-    "--type",
-    "--type-not",
-    "--replace",
-    "--threads",
-];
-
-const RG_LONG_WITH_VALUE: &[&str] = &[
-    "--pre",
-    "--pre-glob",
-    "--dfa-size-limit",
-    "--encoding",
-    "--engine",
-    "--regex-size-limit",
-    "--iglob",
-    "--ignore-file",
-    "--max-depth",
-    "--max-filesize",
-    "--type-add",
-    "--type-clear",
-    "--color",
-    "--colors",
-    "--context-separator",
-    "--field-context-separator",
-    "--field-match-separator",
-    "--hostname-bin",
-    "--hyperlink-format",
-    "--max-columns",
-    "--path-separator",
-    "--sort",
-    "--sortr",
-    "--generate",
-];
-
-/// A grep that prints no line: it lists names or counts. Option values (`-e PATTERN`, an attached
-/// `-ePATTERN`, `--regexp=PATTERN`) are skipped, so a pattern never counts as a flag.
-fn grep_is_quiet(verb: &str, args: &[String]) -> bool {
-    let (mut quiet, mut index) = (false, 0);
-    while index < args.len() {
-        let arg = &args[index];
-        index += 1;
-        if arg == "--" {
-            break;
-        }
-        if let Some(long) = arg.strip_prefix("--") {
-            let name = format!("--{}", long.split('=').next().unwrap_or_default());
-            if matches!(
-                name.as_str(),
-                "--files-with-matches"
-                    | "--files-without-match"
-                    | "--count"
-                    | "--count-matches"
-                    | "--quiet"
-                    | "--silent"
-            ) {
-                quiet = true;
-            } else if !arg.contains('=')
-                && (LONG_WITH_VALUE.contains(&name.as_str())
-                    || verb == "rg" && RG_LONG_WITH_VALUE.contains(&name.as_str()))
-            {
-                index += 1;
-            }
-        } else if arg.len() > 1 && arg.starts_with('-') {
-            let mut cluster = arg[1..].chars();
-            while let Some(flag) = cluster.next() {
-                if short_takes_value(verb, flag) {
-                    if cluster.as_str().is_empty() {
-                        index += 1;
-                    }
-                    break;
-                }
-                quiet |= quiet_short_flag(verb, flag);
-            }
-        }
-    }
-    quiet
-}
-
 fn refusal(verb: &str, file: &Path, ctx: &Context) -> String {
     let dir = ctx
         .deny
@@ -182,13 +68,31 @@ fn refusal(verb: &str, file: &Path, ctx: &Context) -> String {
 
 /// The refusal for `command`, or `None` to allow.
 pub fn check_command(command: &str, ctx: &Context) -> Option<String> {
-    check_depth(command, ctx, 0)
+    check_depth(command, &mut ctx.clone(), 0, true)
 }
 
-fn check_depth(command: &str, ctx: &Context, depth: usize) -> Option<String> {
-    let mut ctx = ctx.clone();
+fn check_depth(command: &str, ctx: &mut Context, depth: usize, shell_time: bool) -> Option<String> {
     let mut directories = Vec::new();
-    for words in simple_commands(command) {
+    let mut steps = command_steps(command).into_iter().peekable();
+    let (mut timed, mut piped) = (0, false);
+    while let Some(step) = steps.next() {
+        let words = match step {
+            CommandStep::Words(words) => words,
+            CommandStep::ShellTime(end) => {
+                if shell_time {
+                    timed = end;
+                }
+                continue;
+            }
+            CommandStep::Pipeline => {
+                piped = true;
+                continue;
+            }
+            _ => continue,
+        };
+        let timed = std::mem::take(&mut timed);
+        let in_pipeline =
+            std::mem::take(&mut piped) || matches!(steps.peek(), Some(CommandStep::Pipeline));
         match words.as_slice() {
             [marker] if marker == "(" => {
                 directories.push(ctx.clone());
@@ -196,7 +100,7 @@ fn check_depth(command: &str, ctx: &Context, depth: usize) -> Option<String> {
             }
             [marker] if marker == ")" => {
                 if let Some(previous) = directories.pop() {
-                    ctx = previous;
+                    *ctx = previous;
                 }
                 continue;
             }
@@ -212,12 +116,12 @@ fn check_depth(command: &str, ctx: &Context, depth: usize) -> Option<String> {
             }
         }
         let words = operands;
-        let (at, local_command, overrides) = invocation(&words);
+        let (at, local_command, overrides) = scoped_invocation(&words, timed);
         // `< file` before the verb, as in `< file cat`, or alone as in `$(< file)`.
         for (index, word) in words[..at].iter().enumerate() {
             if word == "<" {
                 if let Some(file) = words.get(index + 1).and_then(|t| ctx.secret_in(t)) {
-                    return Some(refusal("redirect", &file, &ctx));
+                    return Some(refusal("redirect", &file, ctx));
                 }
             }
         }
@@ -226,17 +130,14 @@ fn check_depth(command: &str, ctx: &Context, depth: usize) -> Option<String> {
         };
         let args = &words[at + 1..];
         let command_ctx = (!overrides.is_empty()).then(|| ctx.in_directories(&overrides));
-        let command_ctx = command_ctx.as_ref().unwrap_or(&ctx);
+        let command_ctx = command_ctx.as_ref().unwrap_or(ctx);
         if depth < MAX_DEPTH && matches!(verb, "bash" | "sh" | "zsh" | "dash" | "ksh") {
             for script in shell_scripts(args) {
-                if let Some(reason) = check_depth(script, command_ctx, depth + 1) {
+                if let Some(reason) = shell_time_modes(verb).iter().find_map(|&timing| {
+                    check_depth(script, &mut command_ctx.clone(), depth + 1, timing)
+                }) {
                     return Some(reason);
                 }
-            }
-        }
-        if depth < MAX_DEPTH && verb == "eval" {
-            if let Some(reason) = check_depth(&args.join(" "), command_ctx, depth + 1) {
-                return Some(reason);
             }
         }
         let grep_family = verb.ends_with("grep") || matches!(verb, "rg" | "ag");
@@ -263,14 +164,27 @@ fn check_depth(command: &str, ctx: &Context, depth: usize) -> Option<String> {
                 prints || find_exec
             };
             if reads {
-                let reader_ctx = if redirect { &ctx } else { command_ctx };
+                let reader_ctx = if redirect { &*ctx } else { command_ctx };
                 if let Some(file) = reader_ctx.secret_in(target) {
                     return Some(refusal(verb, &file, reader_ctx));
                 }
             }
         }
-        if verb == "cd" && local_command {
-            ctx.chdir(args);
+        if depth < MAX_DEPTH && verb == "eval" {
+            let script = args.strip_prefix(&["--".into()]).unwrap_or(args).join(" ");
+            let reason = if local_command && !in_pipeline {
+                check_depth(&script, ctx, depth + 1, shell_time)
+            } else {
+                check_depth(&script, &mut command_ctx.clone(), depth + 1, shell_time)
+            };
+            if reason.is_some() {
+                return reason;
+            }
+        }
+        if local_command && !in_pipeline {
+            if let Some(action) = directory_builtin(verb, args) {
+                ctx.change_directory(action);
+            }
         }
     }
     None

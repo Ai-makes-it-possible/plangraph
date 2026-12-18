@@ -27,7 +27,17 @@ fn wrapper_long_value(wrapper: &str, name: &str) -> bool {
         (wrapper, name),
         (
             "sudo",
-            "--user" | "--group" | "--host" | "--prompt" | "--chdir" | "--role" | "--type"
+            "--user"
+                | "--group"
+                | "--host"
+                | "--prompt"
+                | "--chdir"
+                | "--role"
+                | "--type"
+                | "--command-timeout"
+                | "--close-from"
+                | "--chroot"
+                | "--other-user"
         ) | ("env", "--unset" | "--chdir" | "--split-string")
             | (
                 "xargs",
@@ -116,6 +126,41 @@ fn skip_wrapper_options<'a>(
 /// Words that start a command without being it.
 pub(crate) const RESERVED: &[&str] = &["if", "then", "do", "elif", "else", "while", "until", "!"];
 
+/// Recognize unquoted timing keywords and their modifiers at a pipeline prefix.
+#[derive(Default)]
+pub(super) enum TimingPrefix {
+    #[default]
+    Before,
+    Options,
+    AfterPortable,
+    AfterOptions,
+    Closed,
+}
+
+impl TimingPrefix {
+    pub(super) fn word(&mut self, word: &str, plain: bool) -> bool {
+        use TimingPrefix::*;
+        if !plain || matches!(self, Closed) {
+            *self = Closed;
+            return false;
+        }
+        match word {
+            "time" => *self = Options,
+            "-p" if matches!(self, Options) => *self = AfterPortable,
+            "--" if matches!(self, Options | AfterPortable) => *self = AfterOptions,
+            word if RESERVED.contains(&word) => {
+                *self = Before;
+                return false;
+            }
+            _ => {
+                *self = Closed;
+                return false;
+            }
+        }
+        true
+    }
+}
+
 /// The index of the verb: past assignments, redirections with their targets, reserved words and
 /// wrappers with their options. A bare digits word is the descriptor of `2>&1`, whose operator
 /// the splitter drops.
@@ -126,11 +171,17 @@ pub fn verb_index(words: &[String]) -> (usize, bool) {
 
 /// Find the verb, whether it runs in the current shell, and command-local directory overrides.
 pub fn invocation(words: &[String]) -> (usize, bool, Vec<&str>) {
+    scoped_invocation(words, 0)
+}
+
+/// A lexical timing keyword is part of the current shell's pipeline.
+pub fn scoped_invocation(words: &[String], timing_end: usize) -> (usize, bool, Vec<&str>) {
     let mut at = 0;
     let mut local_command = true;
     let mut directories = Vec::new();
     while let Some(word) = words.get(at) {
-        if is_assignment(word)
+        if at < timing_end
+            || is_assignment(word)
             || RESERVED.contains(&word.as_str())
             || word.chars().all(|c| c.is_ascii_digit())
         {
@@ -138,6 +189,21 @@ pub fn invocation(words: &[String]) -> (usize, bool, Vec<&str>) {
         } else if word == ">" || word == "<" {
             at += 2;
         } else if let Some(wrapper) = Some(base(word)).filter(|w| WRAPPERS.contains(w)) {
+            if wrapper == "command"
+                && words[at + 1..]
+                    .iter()
+                    .take_while(|arg| arg.starts_with('-') && arg.as_str() != "--")
+                    .any(|arg| !arg[1..].bytes().all(|flag| flag == b'p'))
+            {
+                break;
+            }
+            if wrapper == "builtin"
+                && words
+                    .get(at + 1)
+                    .is_some_and(|arg| arg.starts_with('-') && arg != "--")
+            {
+                break;
+            }
             local_command &= matches!(wrapper, "command" | "builtin");
             let (next, directory) = skip_wrapper_options(words, at + 1, wrapper);
             at = next;
@@ -149,16 +215,58 @@ pub fn invocation(words: &[String]) -> (usize, bool, Vec<&str>) {
     (at.min(words.len()), local_command, directories)
 }
 
+/// Check both timing interpretations when the generic sh command can select either dialect.
+pub fn shell_time_modes(verb: &str) -> &'static [bool] {
+    match verb {
+        "bash" | "zsh" | "ksh" => &[true],
+        "sh" => &[false, true],
+        _ => &[false],
+    }
+}
+
+/// Directory builtins that can affect following commands in the same shell.
+pub enum DirectoryBuiltin<'a> {
+    Cd(&'a str, bool),
+    Push(&'a str),
+    Pop,
+    Swap,
+    StackOnly,
+    Unknown,
+}
+
+/// Read literal directory and stack operations, keeping unsupported operands indeterminate.
+pub fn directory_builtin<'a>(verb: &str, args: &'a [String]) -> Option<DirectoryBuiltin<'a>> {
+    use DirectoryBuiltin::*;
+    match verb {
+        "cd" | "chdir" => {
+            Some(cd_arguments(args).map_or(Unknown, |(path, physical)| Cd(path, physical)))
+        }
+        "pushd" | "popd" => {
+            let operands: Vec<_> = args.iter().map(String::as_str).collect();
+            Some(match (verb, operands.as_slice()) {
+                (_, ["-n", ..]) => StackOnly,
+                ("pushd", [] | ["--"]) => Swap,
+                ("popd", [] | ["--"] | ["+0"] | ["--", "+0"]) => Pop,
+                ("pushd", [path] | ["--", path]) if !path.starts_with(['+', '-']) => Push(path),
+                _ => Unknown,
+            })
+        }
+        _ => None,
+    }
+}
+
 /// Read cd's literal destination and whether the last directory mode is physical.
 pub fn cd_arguments(args: &[String]) -> Option<(&str, bool)> {
     let mut args = args.iter().peekable();
     let mut physical = false;
     while let Some(option) = args.next_if(|arg| {
         arg.strip_prefix('-').is_some_and(|flags| {
-            !flags.is_empty() && flags.bytes().all(|flag| matches!(flag, b'L' | b'P'))
+            !flags.is_empty() && flags.bytes().all(|flag| matches!(flag, b'L' | b'P' | b'e'))
         })
     }) {
-        physical = option.ends_with('P');
+        if let Some(mode) = option.bytes().rfind(|flag| matches!(flag, b'L' | b'P')) {
+            physical = mode == b'P';
+        }
     }
     let word = match args.next().map(String::as_str) {
         Some("--") => args.next().map_or("~", String::as_str),
@@ -195,7 +303,7 @@ pub fn shell_scripts(args: &[String]) -> Vec<&str> {
             break;
         }
         if arg.starts_with("--") {
-            at += if matches!(arg.as_str(), "--rcfile" | "--init-file") {
+            at += if matches!(arg.as_str(), "--rcfile" | "--init-file" | "--emulate") {
                 2
             } else {
                 1
