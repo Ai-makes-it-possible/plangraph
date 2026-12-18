@@ -5,6 +5,23 @@ use std::{fs::File, io::Read, path::Path};
 /// Never includes the credential or filesystem path in an error or Debug output.
 /// Non-Unix hosts fail closed until equivalent ACL validation is available.
 pub fn read_token(path: &Path) -> Result<String, Error> {
+    let mut token = String::new();
+    open_private_file(path)?
+        .take(16385)
+        .read_to_string(&mut token)
+        .map_err(|_| Error::Outage)?;
+    if token.len() > 16384 {
+        return Err(Error::Outage);
+    }
+    let token = token.trim();
+    if token.is_empty() || token.bytes().any(|b| b.is_ascii_control()) {
+        return Err(Error::Outage);
+    }
+    Ok(token.to_owned())
+}
+
+/// Open an owner-only regular file used for credentials or private identifiers.
+pub(super) fn open_private_file(path: &Path) -> Result<File, Error> {
     #[cfg(not(unix))]
     {
         let _ = path;
@@ -13,29 +30,23 @@ pub fn read_token(path: &Path) -> Result<String, Error> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        // Reject special files before opening them, since opening a FIFO can block.
+        if !path.is_file() {
+            return Err(Error::Outage);
+        }
         let file = File::open(path).map_err(|_| Error::Outage)?;
         let metadata = file.metadata().map_err(|_| Error::Outage)?;
         if !metadata.is_file() || metadata.permissions().mode() & 0o177 != 0 {
             return Err(Error::Outage);
         }
-        let mut token = String::new();
-        file.take(16385)
-            .read_to_string(&mut token)
-            .map_err(|_| Error::Outage)?;
-        if token.len() > 16384 {
-            return Err(Error::Outage);
-        }
-        let token = token.trim();
-        if token.is_empty() || token.bytes().any(|b| b.is_ascii_control()) {
-            return Err(Error::Outage);
-        }
-        Ok(token.to_owned())
+        Ok(file)
     }
 }
 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use pg_worker_core::executable_test_support::write_private_executable;
     use std::{
         io::Write,
         os::unix::fs::{OpenOptionsExt, PermissionsExt},
@@ -60,7 +71,7 @@ mod tests {
         let value = format!("local-{}", std::process::id());
         file.write_all(value.as_bytes()).unwrap();
         assert!(read_token(&path).is_ok_and(|s| s == value));
-        for mode in [0o640, 0o604, 0o700, 0o660] {
+        for mode in [0o640, 0o604, 0o660] {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
             assert!(matches!(read_token(&path), Err(Error::Outage)));
         }
@@ -71,5 +82,8 @@ mod tests {
             read_token(path.parent().unwrap()),
             Err(Error::Outage)
         ));
+        drop(file);
+        write_private_executable(&path, value);
+        assert!(matches!(read_token(&path), Err(Error::Outage)));
     }
 }
