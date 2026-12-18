@@ -756,3 +756,26 @@ mod push;
 #[cfg(test)]
 #[path = "native_writer_quota_tests.rs"]
 mod quota_tests;
+
+/// The hook's refusal restarts the same session with a port brief and a bounded retry count.
+#[test]
+fn fix2_native_writer_resumes_same_session_with_a_rust_port_brief() {
+    for (refusals, exit) in [(1, 0), (3, 7)] {
+        let mut driver = Fake {
+            python_refusals: refusals,
+            uncommitted_turns: refusals,
+            ..fake()
+        };
+        let record = run(&mut driver, json!({}), "brief");
+        assert_eq!(record["exit_code"], exit, "{record}");
+        assert_eq!(record["python_port_resumes"], refusals.min(2));
+        assert_eq!(driver.calls.len(), refusals.min(2) + 1);
+        for (session, prompt) in driver.calls[1..].iter().zip(&driver.prompts[1..]) {
+            assert_eq!(session.as_deref(), Some("same-session"));
+            assert!(
+                prompt.contains("existing.py") && prompt.contains("Python-Edit: port"),
+                "{prompt}"
+            );
+        }
+    }
+}

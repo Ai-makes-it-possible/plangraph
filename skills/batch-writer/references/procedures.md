@@ -10,6 +10,12 @@ For a fails-at-base note, quote the replay command, full base SHA, failing pytes
 and the scrubbed fast-check output. Use a `Fails-at-Base: <base-sha> <pytest-node-id>`
 trailer for each claimed failure unless the Run values say otherwise.
 
+The `pg-policy` repository configuration tests verify that this procedure
+defines the fails-at-base trailer once and permits Run values to override it.
+The tests also check that Claude's enabled MCP servers have definitions in
+`.mcp.json` and that each Python port inventory row points to an existing Rust
+implementation and Rust test.
+
 ## Pull request conflict resolution
 
 Resolve conflicts on the affected pull request branch. Take the union of both sides for

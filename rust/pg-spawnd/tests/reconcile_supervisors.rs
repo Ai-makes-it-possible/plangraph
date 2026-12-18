@@ -88,6 +88,28 @@ fn reconciliation_cli_returns_a_boolean_terminal_row_or_null() {
     assert_eq!(row["reason"], "orphaned");
 }
 
+/// A legacy PID sidecar identifies the supervisor even when its child PID is still present.
+#[test]
+fn legacy_sidecar_settles_with_an_unverified_live_child() {
+    let state = tempfile::tempdir().unwrap();
+    let dir = state.path().join("runs/run-legacy");
+    std::fs::create_dir_all(&dir).unwrap();
+    let log = dir.join("supervisor.log");
+    let mut supervisor = Command::new("true").spawn().unwrap();
+    let pid = supervisor.id();
+    assert!(supervisor.wait().unwrap().success());
+    std::fs::write(log.with_extension("log.pid"), pid.to_string()).unwrap();
+    let row = json!({
+        "run_id": "run-legacy", "status": "running", "started": 1,
+        "pid": std::process::id(), "supervisor_stderr_path": log,
+    });
+    std::fs::write(dir.join("record.json"), row.to_string()).unwrap();
+    let output = reconcile(Some(state.path()), &["run-legacy"], None);
+    let settled: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(settled["status"], "failed");
+    assert_eq!(settled["reason"], "orphaned");
+}
+
 /// Missing or invalid evidence is inconclusive in every compatibility mode.
 #[test]
 fn reconciliation_cli_returns_safe_answers_without_readable_evidence() {

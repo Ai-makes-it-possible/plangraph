@@ -5,9 +5,6 @@ mod test_python;
 
 #[path = "ci_merge_policy/full_tier.rs"]
 mod full_tier;
-#[path = "ci_merge_policy/python_inputs.rs"]
-mod python_inputs;
-
 use std::path::PathBuf;
 
 fn root() -> PathBuf {
