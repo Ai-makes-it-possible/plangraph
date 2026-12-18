@@ -126,3 +126,35 @@ fn repaired_python_history_passes_language_policy_and_native_fast_checks() {
     );
     assert!(!run(&[]).status.success());
 }
+
+/// The legacy effort bridge meets the range-level port rule and scopes failure handling.
+#[test]
+fn review_effort_port_accepts_only_the_optional_rust_handoff() {
+    let caller = include_str!("../../../../src/plangraph/spawner/item_key.py")
+        .lines()
+        .find(|line| line.contains("review-effort-annotation"))
+        .unwrap()
+        .trim();
+    for (line, capability, accepted) in [
+        (caller.to_owned(), "review-effort-annotation", true),
+        (
+            caller.replace("review-effort-annotation", "other-capability"),
+            "other-capability",
+            false,
+        ),
+        (
+            caller.replace("record[\"effort_decision\"] =", "record[\"role\"] ="),
+            "review-effort-annotation",
+            false,
+        ),
+        (
+            format!("{caller}; do_something_else()"),
+            "review-effort-annotation",
+            false,
+        ),
+    ] {
+        let trailer = format!("Python-Edit: port {capability}");
+        let result = line_edit("existing.py", &format!("{line}\n"), &trailer, "");
+        assert_eq!(result.status.success(), accepted, "{line}: {result:?}");
+    }
+}

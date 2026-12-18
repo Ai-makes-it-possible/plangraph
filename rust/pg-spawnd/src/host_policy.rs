@@ -138,12 +138,7 @@ pub fn named_spawn_refusal(host: &str) -> Option<String> {
     })
 }
 
-/// Recognize an operator decision ID.
-pub fn valid_decision(id: &str) -> bool {
-    id.strip_prefix("D-").is_some_and(|number| {
-        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-    })
-}
+pub use pg_worker_core::review_run::valid_decision;
 
 fn policy_date(text: &str) -> Option<NaiveDate> {
     let date = text.parse::<NaiveDate>().ok()?;

@@ -408,10 +408,6 @@ including runs from a split seat. Split receipts require joined evidence for
 approval. Muse review prompts request ACCEPT or REQUEST_CHANGES, and the
 native verdict reader also recognizes PASS and FAIL from Muse receipts.
 
-Legacy and native review records bind their effort decision from the launch
-card. The legacy launcher calls `pg-spawnd annotate-review-effort` before publishing
-its record so landing can verify the selected seat against the decision.
-
 A split review receipt counts when independent reviewers accept every manifest
 scope in both required slots. When SubQ is unavailable on the route, its
 designated DeepSeek leg can fill that slot. Landed approvals carry the joined
@@ -479,6 +475,15 @@ Only actual probe results write liveness state. Gateway adapters call
 Runtime path: `src/plangraph/planner/routing.py` is the only module allowed to
 import `plangraph.spawner` at runtime; the boundary is enforced by
 `tests/test_spawner_import_guard.py`. Selection runs without a feature flag.
+
+### Review effort evidence
+
+Native and legacy review records take their effort decision from the launch
+card. The legacy launcher calls `plangraph review-effort-annotation ROLE DECISION`
+before saving the record. The command prints a decision ID only for a review
+with a valid ID. An absent decision, failed call, or timeout leaves the optional
+field unset and the run can proceed. Landing uses the recorded ID when an
+effort-specific review route requires it.
 
 ### Package progress
 

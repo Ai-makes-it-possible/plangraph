@@ -330,8 +330,9 @@ including names, attribute reads, f-strings and unpacked argument lists. The
 handoff can pass input on stdin, decode JSON from stdout, or use the result
 in the supported placement and cleanup conditions. The language gate checks
 the command, the allowed value reads and transport options, and the enclosing
-statement. For two-parent merges, the port check measures the resolution
-against Git's automatic merge.
+statement. The review effort handoff may suppress transport and input errors
+while assigning its optional record field. For two-parent merges, the port
+check measures the resolution against Git's automatic merge.
 
 Other blocked source extensions require net deletions or a matching allowlist
 entry backed by an operator decision from the base.
@@ -429,6 +430,9 @@ indirectly with `Ported-Test`. Port their coverage to Rust before deleting them.
 If existing production callers still need the module, list each retained caller
 with `Port-Caller: path/to/caller.py`. The gate checks those paths against the
 imports at the batch tip. Only production callers qualify for this exception.
+The import scan includes literal calls through `importlib` or `builtins`,
+import aliases, adjacent or added string literals, and relative imports with
+an explicit package.
 The same check infers paths from Python edits in new commits marked
 `Python-Edit: port …` or `Python-Edit: D-7215 …` once their parent contains the
 cleanup policy. The gate rejects a net increase in committed `.py` lines once

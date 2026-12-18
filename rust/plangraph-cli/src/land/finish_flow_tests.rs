@@ -15,6 +15,7 @@ struct Fake {
     run: Run,
     check: Result<String, String>,
     data_checks: Outcome,
+    fail_worktree_add: bool,
     /// The branch whose open data PR (with its number) `gh api .../pulls?state=open` lists.
     open_pr: Option<(&'static str, u64)>,
     /// Keys the keeper shows done.
@@ -45,6 +46,7 @@ impl Fake {
             data_checks: Outcome::Green {
                 detail: "run=5 conclusion=success".into(),
             },
+            fail_worktree_add: false,
             open_pr: None,
             done: Vec::new(),
             close_fails: false,
@@ -75,6 +77,11 @@ impl Host for Fake {
         self.calls.push(call.clone());
         let has = |w: &str| call.iter().any(|a| a == w);
         match call[0].as_str() {
+            "git" if has("worktree") && has("add") && self.fail_worktree_add => {
+                self.fail_worktree_add = false;
+                RealHost.run(command)?;
+                Err("fixture checkout failed after creating Git state".into())
+            }
             "git" => RealHost.run(command),
             "gh" if call.iter().any(|a| a.contains("pulls?state=open&head=")) => {
                 Ok(match self.open_pr {
@@ -159,6 +166,36 @@ fn args(fx: &Fixture, apply: bool) -> Finish {
         data_deadline: Duration::from_secs(60),
         apply,
     }
+}
+
+/// A failed Git checkout leaves neither a worktree nor a branch to block the next attempt.
+#[test]
+fn a_failed_row_worktree_add_can_be_retried() {
+    let fx = fixture();
+    let f = args(&fx, true);
+    let mut host = Fake::new();
+    let branch = "land/fixture-row";
+    let table_row = row::table_row(7171, "plangraph", "fixture");
+    let row = data::DataRow {
+        slug: "fixture/decisions",
+        branch,
+        decision: 7171,
+        table_row: &table_row,
+        line: None,
+    };
+    let worktrees = sh_git(&fx.data, &["worktree", "list", "--porcelain"]);
+    host.fail_worktree_add = true;
+    let error = data::land_row(&f, &mut host, &row, &mut |_| Ok(())).unwrap_err();
+    assert!(error.contains("fixture checkout failed"), "{error}");
+    assert_eq!(
+        sh_git(&fx.data, &["worktree", "list", "--porcelain"]),
+        worktrees
+    );
+    assert!(sh_git(&fx.data, &["branch", "--list", branch]).is_empty());
+    assert_eq!(
+        data::land_row(&f, &mut host, &row, &mut |_| Ok(())).unwrap(),
+        894
+    );
 }
 
 fn origin_branches(fx: &Fixture) -> String {

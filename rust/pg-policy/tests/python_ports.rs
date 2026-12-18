@@ -80,6 +80,78 @@ fn removing_the_module_alone_still_refuses_its_tests_and_callers() {
     assert!(diagnostics.contains(CALLER), "{diagnostics}");
 }
 
+/// Detect literal dynamic imports even when the callee or module name uses alternate syntax.
+#[test]
+fn removing_the_module_still_refuses_literal_dynamic_callers() {
+    let (tmp, _) = fixture();
+    let root = tmp.path();
+    let callers = [
+        (
+            "from_alias",
+            "from importlib import import_module as load\nload('plangraph.fixture')\n",
+        ),
+        (
+            "from_import",
+            "from importlib import import_module\nimport_module('plangraph.fixture')\n",
+        ),
+        (
+            "module_alias",
+            "import importlib as il\nil.import_module('plangraph.fixture')\n",
+        ),
+        (
+            "builtin",
+            "import builtins\nbuiltins.__import__('plangraph.fixture')\n",
+        ),
+        (
+            "relative",
+            "import importlib\nimportlib.import_module('.fixture', package='plangraph')\n",
+        ),
+        (
+            "concatenated",
+            "importlib.import_module('plangraph.fix' '' 'ture')\n",
+        ),
+        (
+            "keywords",
+            "importlib.import_module(package='plangraph', name='.fix' 'ture')\n",
+        ),
+        (
+            "relative_package",
+            "importlib.import_module('.fix' + 'ture', __package__)\n",
+        ),
+        (
+            "relative_parent",
+            "importlib.import_module('..fixture', 'plangraph.child')\n",
+        ),
+    ];
+    for (name, source) in callers {
+        fs::write(root.join(format!("src/plangraph/{name}.py")), source).unwrap();
+    }
+    fs::write(
+        root.join("src/plangraph/unrelated.py"),
+        "from helpers import import_module as load\nload('plangraph.fixture')\n",
+    )
+    .unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "fixture with dynamic callers"]);
+    let base = git(root, &["rev-parse", "HEAD"]);
+    fs::remove_file(root.join(MODULE)).unwrap();
+    fs::remove_file(root.join(TEST)).unwrap();
+    let (success, diagnostics) = check(root, &base, PORT);
+    assert!(!success, "{diagnostics}");
+    for (name, _) in callers {
+        assert!(
+            diagnostics.contains(&format!(
+                "src/plangraph/{name}.py still imports ported module"
+            )),
+            "{diagnostics}"
+        );
+    }
+    assert!(
+        !diagnostics.contains("src/plangraph/unrelated.py"),
+        "{diagnostics}"
+    );
+}
+
 #[test]
 fn a_remaining_caller_must_still_reference_the_module() {
     let (tmp, base) = fixture();

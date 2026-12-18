@@ -8,6 +8,18 @@ use std::path::Path;
 
 const MAX_REVIEW_LOG_BYTES: u64 = 8 * 1024 * 1024;
 
+/// Recognize an operator decision ID in a launch card.
+pub fn valid_decision(id: &str) -> bool {
+    id.strip_prefix("D-").is_some_and(|number| {
+        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+    })
+}
+
+/// Return the exact decision evidence to record for a review.
+pub fn effort_decision<'a>(role: &str, decision: &'a str) -> Option<&'a str> {
+    (role == "review" && valid_decision(decision)).then_some(decision)
+}
+
 /// The served GPT model for attribution, with the Codex harness as the unknown-model label.
 pub fn gpt_reviewer<'a>(record: &'a Value, leg: &Value) -> Option<&'a str> {
     let served = record["served_model"].as_str().filter(|model| {

@@ -1,5 +1,6 @@
 //! Supersede open computed GO attempts once a fresh snapshot is pinned.
 use super::*;
+use std::collections::BTreeSet;
 
 /// Close old row PRs only when their committed decision names this train and repository.
 pub(super) fn close(
@@ -41,11 +42,9 @@ pub(super) fn close(
             continue;
         };
         git::out(git_repo, &["fetch", "--quiet", "origin", head])?;
-        let parent = git::out(git_repo, &["show", "-s", "--format=%P", head])?;
-        if !chain::full_sha(&parent) || parent == tip || !git::is_ancestor(git_repo, &parent, tip)?
-        {
+        let Some(parent) = row_fork(git_repo, tip, head)?.filter(|parent| parent != tip) else {
             continue;
-        }
+        };
         let before = git::out(git_repo, &["show", &format!("{parent}:{DECISIONS_LOG}")])?;
         let after = git::out(git_repo, &["show", &format!("{head}:{DECISIONS_LOG}")])?;
         if owns_row(&before, &after, id, evidence) {
@@ -53,6 +52,28 @@ pub(super) fn close(
         }
     }
     Ok(())
+}
+
+/// Find the base of a single row commit followed only by merges from protected decisions history.
+pub(super) fn row_fork(repo: &Path, tip: &str, head: &str) -> Result<Option<String>, String> {
+    let history = git::out(repo, &["rev-list", "--parents", &format!("{tip}..{head}")])?;
+    let outside: BTreeSet<_> = history
+        .lines()
+        .filter_map(|line| line.split_ascii_whitespace().next())
+        .collect();
+    let mut fork = None;
+    for line in history.lines() {
+        let mut parents = line.split_ascii_whitespace().skip(1);
+        match (parents.next(), parents.next(), parents.next()) {
+            (Some(base), None, None) if !outside.contains(base) && fork.is_none() => {
+                fork = Some(base);
+            }
+            (Some(left), Some(right), None)
+                if outside.contains(left) != outside.contains(right) => {}
+            _ => return Ok(None),
+        };
+    }
+    Ok(fork.map(str::to_owned))
 }
 
 /// Recognize a new decision from this repository and pull request on the stale branch.

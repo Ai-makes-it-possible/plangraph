@@ -58,6 +58,7 @@ struct Fake {
     /// Turns after which HEAD is still the base (no commit yet).
     uncommitted_turns: usize,
     python_refusals: usize,
+    language_refusal_error: Option<&'static str>,
     /// When false, green fast checks leave no stamp.
     stamps: bool,
     stamped: Vec<String>,
@@ -180,6 +181,9 @@ impl Driver for Fake {
         )
     }
     fn language_refusal(&self) -> Result<Option<String>, String> {
+        if let Some(error) = self.language_refusal_error {
+            return Err(error.into());
+        }
         Ok((self.calls.len() <= self.python_refusals).then(|| {
             "FAIL existing.py: Python lines are frozen (D-7207). Port to Rust and delete the Python implementation. A caller line needs Python-Edit: port example.".into()
         }))

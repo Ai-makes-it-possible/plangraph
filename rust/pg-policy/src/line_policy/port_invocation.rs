@@ -34,6 +34,12 @@ static ASYNC_ENVELOPE: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
+// Only this optional metadata field may drop a missing, failed or timed-out bridge.
+const OPTIONAL_EFFORT_ENVELOPE: &str = concat!(
+    "with __import__(\"contextlib\").suppress(KeyError, TypeError, ValueError, OSError, ",
+    "__import__(\"subprocess\").SubprocessError): record[\"effort_decision\"] = PORT.stdout.strip()"
+);
+
 /// Compile the fixed grammar for the small set of value reads and transport wrappers.
 fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("valid Python bridge grammar")
@@ -57,7 +63,11 @@ pub(super) fn validate(root: Node<'_>, source: &str, line: &str, capability: &st
                 line.get(node.end_byte()..)?
             );
             return match kind {
-                Bridge::Direct => ENVELOPE.is_match(&envelope),
+                Bridge::Direct => {
+                    ENVELOPE.is_match(&envelope)
+                        || (capability == "review-effort-annotation"
+                            && envelope == OPTIONAL_EFFORT_ENVELOPE)
+                }
                 Bridge::Checked => envelope == "return json.loads(PORT.stdout)",
                 Bridge::Async => ASYNC_ENVELOPE.is_match(&envelope),
             }

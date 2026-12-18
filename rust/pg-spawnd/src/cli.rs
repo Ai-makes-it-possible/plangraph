@@ -323,9 +323,6 @@ pub(crate) fn execute(
                 .map_err(|error| error.to_string())?;
         return writeln!(out, "{delay}").map_err(|error| error.to_string());
     }
-    if verb.as_deref() == Some("annotate-review-effort") && rest.is_empty() {
-        return crate::records::annotate_legacy_effort(std::io::stdin().lock(), out);
-    }
     if verb.as_deref() == Some("review-cleanup-owner") {
         let [role, status, cancelled] = rest.as_slice() else {
             return Err(
