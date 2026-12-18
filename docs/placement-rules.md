@@ -38,11 +38,12 @@ Existing profiles can spell it `max_writers`. When both keys are present,
 `writer_places` takes precedence. A registry
 entry can set `writer_places` for a host whose profile leaves the limit unset.
 A worker's default is the lower of one place per eight CPU cores and one place
-per 12 GiB of total memory. Orchestration-only hosts and hosts whose registered
-roles exclude implementation have zero native writer places, even with
-configured general or per-project limits. Under the admission lock,
-the target counts running and waiting native writers, excludes runs with proven
-dead owners through the local process check, and publishes the run record.
+per 12 GiB of total memory. An orchestration-only host defaults to zero native
+writer places. A positive host-wide limit makes it eligible after workers.
+Hosts with a registered role list require the `implement` role for native
+writer admission. Under the admission lock, the target counts running and
+waiting native writers, excludes runs with proven dead owners through the
+local process check, and publishes the run record.
 The occupancy scan reconciles local supervisor records before it counts them.
 Result requests for active remote runs follow the receipt to the owning host.
 Waiting native writers retain their own lane keys. Unrelated lanes can start

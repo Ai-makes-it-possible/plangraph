@@ -71,8 +71,8 @@ key and owning lane, including for queued writers. The batch scope check
 also covers stored push refs and item keys on live, queued and starting
 native records and reports `duplicate_batch: RUN_ID`. Rust
 submissions from the same state serialize overlapping scopes through the
-launch acknowledgement. An orchestration-only host has zero writer places,
-including when its profile sets a per-project limit.
+launch acknowledgement. An orchestration-only host defaults to zero writer
+places. It needs a positive host-wide limit to serve as a fallback after workers.
 
 The native supervisor holds a lock for the canonical checkout through the
 pipeline. A second run on the same checkout receives `writer_clone_busy`

@@ -50,9 +50,11 @@ fn scope<'a>(profile: &'a Value, keys: &Value) -> Option<&'a str> {
         .find_map(|key| limits.get_key_value(key).map(|(id, _)| id.as_str()))
 }
 
-/// Controller profiles disallow native writers regardless of configured capacity.
+/// Controllers need an explicit host-wide limit before native writers can use their places.
 fn limit(profile: &Value, project: Option<&str>, fleet: &Value) -> Value {
-    if profile["orchestration_only"] == true
+    let controller_without_places = profile["orchestration_only"] == true
+        && profile["writer_places"].as_u64().unwrap_or_default() == 0;
+    if controller_without_places
         || profile["roles"]
             .as_array()
             .is_some_and(|roles| !roles.iter().any(|role| role == "implement"))
@@ -270,9 +272,32 @@ mod tests {
         request["profile"]["roles"] = json!(["implement", "review"]);
         assert_eq!(decision(&request, "limit").unwrap(), 3);
     }
+
+    /// A controller's explicit places are used during placement and target admission.
+    #[test]
+    fn controller_writer_capacity_honors_explicit_places() {
+        let mut request = json!({
+            "profile":{"orchestration_only":true,"writer_places":2},
+            "places":2
+        });
+        assert_eq!(decision(&request, "limit").unwrap(), 2);
+        for occupied in [0, 1, 2] {
+            request["occupancy"] = json!(occupied);
+            assert_eq!(
+                decision(&request, "capacity").unwrap(),
+                json!([occupied, 2])
+            );
+        }
+        assert_eq!(decision(&request, "record").unwrap()["writer_places"], 2);
+
+        request["profile"]["writer_places"] = json!(0);
+        request["places"] = json!(0);
+        assert_eq!(decision(&request, "limit").unwrap(), 0);
+        assert_eq!(decision(&request, "capacity").unwrap(), json!([2, 0]));
+    }
 }
 
-/// Controller flags take priority over both general and repository-specific place limits.
+/// A controller without explicit host places cannot use hardware or project capacity.
 #[cfg(test)]
 #[test]
 fn orchestration_only_host_cannot_place_native_writers() {
