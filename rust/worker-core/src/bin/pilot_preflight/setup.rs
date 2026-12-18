@@ -198,7 +198,7 @@ fn publish(
     if stale {
         fs::remove_file(&allow).map_err(|_| FAILED)?;
     }
-    fs::hard_link(&staged_allow, &allow).map_err(|_| LINK_FAILED)?;
+    fs::hard_link(&staged_allow, &allow).map_err(link_refusal)?;
     if expose_repo(&staged_repo, &repo).is_err() {
         if let (Ok(staged), Ok(published)) = (staged_allow.metadata(), allow.symlink_metadata()) {
             if (staged.dev(), staged.ino()) == (published.dev(), published.ino()) {
@@ -208,6 +208,15 @@ fn publish(
         return Err(FAILED);
     }
     Ok((repo, allow))
+}
+
+/// Report unsupported hard links separately from publication collisions and other errors.
+fn link_refusal(error: io::Error) -> &'static str {
+    match error.kind() {
+        io::ErrorKind::Unsupported | io::ErrorKind::CrossesDevices => LINK_FAILED,
+        io::ErrorKind::AlreadyExists => "allowlist already exists",
+        _ => FAILED,
+    }
 }
 
 #[cfg(test)]

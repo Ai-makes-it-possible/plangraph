@@ -81,7 +81,7 @@ plus `PG_CARD_ALLOWLIST` (absolute existing UTF-8 file), must be present.
 Use `pg-pilot-preflight setup-repo /persistent/pilot-a` to create
 an isolated main-branch repository with only `check.sh`, no remote, and a sibling
 `pilot-a.cards.allow` containing exactly `pilot:PILOT-1` and `pilot:PILOT-2`.
-Setup requires hard links and nonblocking directory locks for allowlist publication.
+Setup requires hard links and nonblocking directory locks for allowlist publication. Verification accepts each required path flag once.
 A concurrent publisher gets a setup refusal. A retry can replace a generated
 allowlist left behind by an interrupted setup, after checking that the destination
 is still missing or empty.
