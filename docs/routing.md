@@ -317,6 +317,8 @@ returns zero selected seats and zero coverage. The other admitted legs stay in
 route order for seat allocation.
 Bare Antigravity quota models and their effort variants use the stored native quota
 state. Gateway discovery applies to gateway model identifiers.
+The standalone Antigravity argument policy preserves the requested model and
+uses stream JSON on stdin and stdout for sandboxed implementation runs.
 Both Sonnet seats bind their review to the checked head and require test evidence
 for a passing verdict. Antigravity Sonnet runs in plan mode in a disposable
 checkout and records the served model as Anthropic.

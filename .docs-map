@@ -48,6 +48,7 @@ src/plangraph/routing_support/review_mode.py -> docs/lean-review-harness.md
 src/plangraph/routing_support/risk.py -> docs/operations/spawner-risk-assessment.md
 src/plangraph/spawner/** -> docs/SPAWNER.md
 rust/pg-spawnd/src/reconcile_supervisors.rs -> docs/SPAWNER.md
+rust/pg-spawnd/tests/watchdog_delivery.rs -> docs/stall-watchdog.md
 rust/pg-spawnd/src/native_writer_resume_supervisor_tests.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/adapter_scope.rs -> docs/SPAWNER.md
 rust/pg-spawnd/tests/reconcile_supervisors.rs -> docs/SPAWNER.md
@@ -378,3 +379,7 @@ rust/worker-core/src/writer_prompt.rs -> docs/rust-hooks.md
 rust/worker-core/src/host_projection_cli.rs -> docs/fleet-sync.md
 rust/test_support/python.rs -> docs/TESTING.md
 rust/worker-core/tests/push_shared_target.rs -> docs/TESTING.md
+rust/worker-core/src/compiler_cache.rs -> docs/host-tools.md
+rust/plangraph-cli/src/setup_compiler_cache.rs -> docs/host-tools.md
+deploy/systemd/plangraph-sccache.service -> docs/host-tools.md
+deploy/systemd/plangraph-sccache-check.* -> docs/host-tools.md

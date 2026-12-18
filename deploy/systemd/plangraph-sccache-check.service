@@ -1,0 +1,7 @@
+[Unit]
+Description=Plangraph worker compiler cache oversight
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/plangraph oversight run --check cargo.cache
+TimeoutStartSec=45s

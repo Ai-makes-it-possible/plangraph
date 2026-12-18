@@ -844,6 +844,10 @@ is filed as a LESSON-TO-GATE failure.
 
 ## Fast local CI (D-6054)
 
+The Rust suite uses cacheable compiler outputs for both the warm-slot
+preparation and the test command. A numbered slot also keeps its checkout so
+Cargo can keep the fingerprints of unchanged crates across revisions.
+
 Push preflight reports the revision used for its credential scrub and includes
 the command and exception detail when a check family fails to start or prepare.
 The [CI gate guide](docs/ci-gate.md) describes which upstream revision a main refresh uses.

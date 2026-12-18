@@ -8,6 +8,7 @@ mod alpha;
 mod bus;
 #[cfg(test)]
 mod bus_tests;
+mod cargo_cache;
 mod cargo_queue;
 #[cfg(test)]
 mod cargo_queue_tests;
@@ -76,6 +77,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     friction::ID,
     ready::ID,
     cargo_queue::ID,
+    cargo_cache::ID,
     memory::ID,
     ci_variables::ID,
     alpha::ID,
@@ -116,6 +118,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         friction::ID => friction::evaluate(ctx),
         ready::ID => ready::evaluate(ctx),
         cargo_queue::ID => cargo_queue::evaluate(ctx),
+        cargo_cache::ID => cargo_cache::evaluate(ctx),
         memory::ID => memory::evaluate(ctx),
         ci_variables::ID => ci_variables::evaluate(ctx),
         alpha::ID => alpha::evaluate(ctx),
