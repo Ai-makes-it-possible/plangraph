@@ -12,20 +12,11 @@ use serde_json::json;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
 /// Run Git with fixture-only identity and settings.
 fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .current_dir(dir)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .args([
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-        ])
+    let output = pg_worker_core::git_test_support::command(dir)
         .args(args)
         .output()
         .unwrap();
@@ -282,7 +273,15 @@ fn pre_push_batch_folded_heads_are_exact() {
             Some(&fixture.part),
         ),
     ] {
-        let output = fixture.check(branch, &fixture.base, prs);
+        let no_remote = "0".repeat(40);
+        let output = full_hook::push_through_hook(
+            &fixture,
+            branch,
+            &no_remote,
+            &fixture.head,
+            Some(&prs),
+            &[],
+        );
         let accepted = output.status.success();
         let output = diagnostics(&output);
         assert_eq!(accepted, refused.is_none(), "{output}");
@@ -304,10 +303,15 @@ fn pre_push_batch_folded_heads_are_exact() {
         ],
     );
     let advanced = git(repo, &["rev-parse", "HEAD"]);
-    let output = fixture.check(
+    let no_remote = "0".repeat(40);
+    let rows = json!([pull(1, "part", &advanced, false, None)]);
+    let output = full_hook::push_through_hook(
+        &fixture,
         branch,
-        &fixture.base,
-        json!([pull(1, "part", &advanced, false, None),]),
+        &no_remote,
+        &fixture.head,
+        Some(&rows),
+        &[],
     );
     assert!(!output.status.success());
     assert!(diagnostics(&output).contains(&format!("open_pr_merged {}", fixture.part)));
@@ -318,10 +322,14 @@ fn pre_push_batch_folded_heads_are_exact() {
          | #1 | ITEM | {} | merge | title |",
         &fixture.part[..8]
     );
-    let output = fixture.check(
+    let rows = json!([older, pull(100, branch, &fixture.base, false, Some(&body))]);
+    let output = full_hook::push_through_hook(
+        &fixture,
         branch,
         &fixture.base,
-        json!([older, pull(100, branch, &fixture.base, false, Some(&body)),]),
+        &fixture.head,
+        Some(&rows),
+        &[],
     );
     assert!(
         output.status.success(),
@@ -332,8 +340,8 @@ fn pre_push_batch_folded_heads_are_exact() {
 
 /// Only the open-PR part is skipped offline or on an initial manifest train push.
 #[test]
-fn pre_push_distinguishes_unavailable_and_malformed_pr_data() {
-    let fixture = Fixture::new();
+fn prepush_only_skips_the_network_part_when_offline() {
+    let mut fixture = Fixture::new();
     let output = fixture.check_raw("feature", &fixture.base, "#!/bin/sh\nexit 1\n", "", true);
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr)
@@ -358,4 +366,18 @@ fn pre_push_distinguishes_unavailable_and_malformed_pr_data() {
     );
     assert!(output.status.success());
     assert!(!String::from_utf8_lossy(&output.stderr).contains("invalid open PR response"));
+
+    let repo = fixture.dir.path();
+    git(repo, &["commit", "--allow-empty", "-qm", "missing writer"]);
+    fixture.head = git(repo, &["rev-parse", "HEAD"]);
+    let output = fixture.check_raw(
+        "feature",
+        &fixture.base,
+        "#!/bin/sh\n[ \"$#\" -eq 0 ] || touch gh-called\nexit 1\n",
+        "",
+        true,
+    );
+    assert!(!output.status.success());
+    assert!(diagnostics(&output).contains("missing Writer"));
+    assert!(!repo.join("gh-called").exists());
 }

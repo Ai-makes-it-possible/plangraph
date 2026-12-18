@@ -54,11 +54,21 @@ impl Fx {
     }
     /// One commit on a new branch from `from`: replaces `file` with `content`; returns the new head.
     pub(super) fn commit(&self, from: &str, file: &str, content: &str) -> String {
+        self.commit_with_message(from, file, content, &format!("edit {file}"))
+    }
+    /// Create a fixture commit with the supplied message and trailers.
+    pub(super) fn commit_with_message(
+        &self,
+        from: &str,
+        file: &str,
+        content: &str,
+        message: &str,
+    ) -> String {
         let p = self.path();
         g(p, &["checkout", "-q", "--detach", from]);
         std::fs::write(p.join(file), content).unwrap();
         g(p, &["add", "-A"]);
-        g(p, &["commit", "-q", "-m", &format!("edit {file}")]);
+        g(p, &["commit", "-q", "-m", message]);
         let head = g(p, &["rev-parse", "HEAD"]);
         g(p, &["checkout", "-q", "main"]);
         head

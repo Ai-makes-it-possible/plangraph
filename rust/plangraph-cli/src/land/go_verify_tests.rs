@@ -419,22 +419,12 @@ fn verified_remerge_exports_go_evidence_for_its_exact_train() {
     assert!(codes(&e).is_empty());
 }
 
-/// Both policy jobs must pass in every full tier, even when the aggregate gate reports success.
+/// The policy job pinned by the protected base must pass in every full tier.
 #[test]
 fn a_failed_or_missing_job_that_hosts_the_early_policy_checks_is_refused_by_name() {
-    for (name, tier) in ["New code is Rust", "early-policy"]
-        .into_iter()
-        .flat_map(|name| ["self", "hosted"].map(|tier| (name, tier)))
-    {
-        let mut pins = pins();
-        // Exercise each required job across the workflow transition. The pinned
-        // production matrix owns which jobs are required on its exact revision.
-        pins.matrix
-            .tiers
-            .get_mut(tier)
-            .unwrap()
-            .entry(name.into())
-            .or_insert_with(|| "early-policy".into());
+    let pins = pins();
+    let name = "New code is Rust";
+    for tier in ["self", "hosted"] {
         let mut e = green();
         e.ci.tier = tier.into();
         e.ci.jobs = jobs(&pins, tier, 2);

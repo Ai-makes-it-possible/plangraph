@@ -55,7 +55,12 @@ impl Fixture {
     /// Build a candidate with counted part receipts and register its fixture CI state.
     pub(super) fn add(&mut self, name: &str, prs: &[u64], ci: Ci) -> Manifest {
         let parts: Vec<_> = prs.iter().map(|pr| {
-            let head = self.fx.commit(&self.main.tip, &format!("part-{pr}"), "part\n");
+            let head = self.fx.commit_with_message(
+                &self.main.tip,
+                &format!("part-{pr}"),
+                "part\n",
+                &format!("Add part {pr}\n\nPlan-Item: demo:PART-{pr}"),
+            );
             std::fs::write(
                 self.request.accept_dir.join(format!("answer-{pr}.txt")),
                 format!("[served by {} via spawner run run-{pr}, status completed]\nFILES READ: part-{pr}\nHEAD: {head}\nVERDICT: ACCEPT\n", accept::DEFAULT_SINGLE_SEAT),

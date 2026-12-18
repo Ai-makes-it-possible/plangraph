@@ -275,6 +275,16 @@ pub(super) fn check_push_chain(
     tip: &str,
     manifest: &Path,
 ) -> Result<Vec<String>, String> {
+    check_push_chain_with(repo, tip, manifest, super::new_ci_jobs::check)
+}
+
+/// Validate Git ancestry and use the original part heads as the workflow proof inputs.
+pub(super) fn check_push_chain_with(
+    repo: &Path,
+    tip: &str,
+    manifest: &Path,
+    check_jobs: impl FnOnce(&Path, &str, &str, &[&str]) -> Result<Vec<String>, String>,
+) -> Result<Vec<String>, String> {
     let manifest = std::fs::read_to_string(manifest)
         .map_err(|err| format!("train manifest unavailable: {err}"))?;
     let heads: Vec<&str> = manifest
@@ -286,14 +296,25 @@ pub(super) fn check_push_chain(
         return Err("train head must be a full lowercase SHA".into());
     }
     let base = train_base(repo, tip)?;
-    validate(repo, &base, tip, &heads, Some(MAIN_REF))?;
+    let steps = validate(repo, &base, tip, &heads, Some(MAIN_REF))?;
     let workflow_base = git::out(repo, &["merge-base", tip, MAIN_REF])?;
-    let original = super::delivery::source_heads(repo, tip)?;
+    let mut original = super::delivery::source_heads(repo, tip)?;
+    // Earlier remerges may lack a new receipt. Only a verified main remerge
+    // preserves every part of the predecessor train.
+    for step in steps.iter().rev() {
+        let Step::Remerge { parent, .. } = step else {
+            break;
+        };
+        if original.is_some() {
+            break;
+        }
+        original = super::delivery::source_heads(repo, parent)?;
+    }
     let sources = match &original {
         Some(heads) => heads.iter().map(String::as_str).collect(),
         None => heads,
     };
-    super::new_ci_jobs::check(repo, &workflow_base, tip, &sources)
+    check_jobs(repo, &workflow_base, tip, &sources)
 }
 
 #[cfg(test)]

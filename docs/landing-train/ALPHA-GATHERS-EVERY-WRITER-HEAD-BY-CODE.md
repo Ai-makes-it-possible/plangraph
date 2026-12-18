@@ -19,7 +19,7 @@ exact merged commit. The writer's outbox pin is released after the push.
 
 The affected verification runs after the merge, outside the intake lock. A green
 head that contains main can advance `alpha-good`. Writers with an implicit base
-start from the fetched `origin/alpha` tip. A card that pins outside the alpha line records
+start from `refs/heads/alpha-good`, the latest promoted green head. A card that pins outside the alpha line records
 `base_reason`. The `alpha.intake` oversight check reports conflicts,
 joined check failures, and writer heads that have waited 15 minutes. The
 `feeder.error` check reports unused writer places when work has been ready for

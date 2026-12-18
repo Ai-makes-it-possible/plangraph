@@ -45,7 +45,8 @@ fn named(log: &str) -> BTreeSet<Check> {
         LazyLock::new(|| regex::Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").unwrap());
     let plain = ANSI.replace_all(log, "");
     let mut checks = BTreeSet::new();
-    for name in logs::named_failures(&plain) {
+    let normalized = plain.lines().map(log_line).collect::<Vec<_>>().join("\n");
+    for name in logs::named_failures(&normalized) {
         if train_reds::valid_node(&name) {
             checks.insert(Check::Pytest(name));
         } else if train_reds::rust_case(&name).is_some() {
@@ -55,7 +56,7 @@ fn named(log: &str) -> BTreeSet<Check> {
     let mut failures = RustFailures::default();
     let mut cases = Vec::new();
     let mut failed_targets = BTreeSet::new();
-    for line in plain.lines().map(log_line) {
+    for line in normalized.lines() {
         failures.observe(line);
         if let Some(binary) = cargo_target(line).filter(|_| line.trim_start().starts_with('`')) {
             failed_targets.insert(binary);
@@ -275,12 +276,18 @@ fn execute(
             }
             Check::Rust(selector) if train_reds::rust_case(selector).is_some() => {
                 let (binary, test) = selector.split_once(' ').unwrap();
+                let package = binary.split("::").next().unwrap_or(binary);
+                let manifest = crate::fast_check_packages::packages(checkout, &[], true, false)?
+                    .into_iter()
+                    .find(|entry| entry.name == package)
+                    .ok_or_else(|| format!("prior CI: no Cargo manifest for {package}"))?
+                    .manifest;
                 let mut cmd = Command::new("cargo");
                 cmd.args([
                     "nextest",
                     "run",
                     "--manifest-path",
-                    "rust/Cargo.toml",
+                    &manifest,
                     "--no-tests=fail",
                     "--status-level=pass",
                     "--retries=0",
@@ -350,5 +357,15 @@ pub(super) fn assert_windows_step() {
                 .map(str::to_owned)
                 .to_vec()
         )])
+    );
+}
+
+/// Truncated nextest logs include the forge job and step prefix.
+#[test]
+fn nextest_replay_parses_failed_step_log_prefix() {
+    let log = "Rust worker\tNextest\t2026-12-15T11:08:00Z \x1b[31mFAIL\x1b[0m [  0.012s] pg-worker::lease worker::holds_lease\n";
+    assert_eq!(
+        named(log),
+        BTreeSet::from([Check::Rust("pg-worker::lease worker::holds_lease".into())])
     );
 }

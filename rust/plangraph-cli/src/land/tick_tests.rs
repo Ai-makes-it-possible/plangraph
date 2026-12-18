@@ -159,9 +159,9 @@ fn tick_does_not_treat_a_native_head_with_unusable_checks_as_a_legacy_part() {
     ] {
         record["reviews"] = json!([{
             "head": head, "verdict": verdict,
-            "head_acceptance": {"head": head, "seat_runs": ["run-1"],
-                "fast_checks": {"head": checked_head, "status": status}},
+            "head_acceptance": {"head": head, "seat_runs": ["run-1"]},
         }]);
+        record["fast_checks"] = json!({"head": checked_head, "status": status});
         assert_eq!(run(&record)["reason"], "closing_threshold");
     }
     record["reviews"][0]["verdict"] = json!("ACCEPT");
@@ -454,8 +454,8 @@ fn tick_cuts_the_counted_writer_ranges_and_reuses_the_published_candidate() {
                 "admitted_base_sha": a,
                 "reviews": [{"head": row.part.head, "verdict": "ACCEPT",
                     "head_acceptance": {"head": row.part.head,
-                        "seat_runs": [row.part.receipt.run_id],
-                        "fast_checks": {"head": row.part.head, "status": "passed"}}}],
+                        "seat_runs": [row.part.receipt.run_id]}}],
+                "fast_checks": {"head": row.part.head, "status": "passed"},
             });
             std::fs::write(writer.join("record.json"), record.to_string()).unwrap();
         }

@@ -78,7 +78,10 @@ pub(crate) fn validate(args: &Args) -> Result<(), ToolError> {
         "card.findings",
     ] {
         let unsupported = match option {
-            "seats" => args.get(option) == Some(&json!(true)),
+            "seats" => {
+                args.get(option) == Some(&json!(true))
+                    && (args.get("role") != Some(&json!("review")) || args.contains_key("leg"))
+            }
             "card.findings" => {
                 args.get("role").is_none_or(|role| role == "implement")
                     && args["card"].get("findings").is_some_and(truthy)
@@ -326,6 +329,26 @@ pub(crate) fn spawn(
     }
     if role == "review" && args["card"]["review_parts"] == true {
         return crate::review_part_families::dispatch(state, args, host, runs, &plan);
+    }
+    if args.get("seats") == Some(&json!(true)) {
+        return crate::seat_fallback::selected_pair(state, args, &plan, |seat, plan| {
+            if seat.get("dry_run") == Some(&json!(true)) {
+                return runs.spawn(state, seat, host, role.clone(), plan);
+            }
+            let (plan, slot) = crate::seat_admission::admit(
+                state,
+                plan.clone(),
+                &mut crate::seat_admission::Fixed(plan),
+            )?;
+            let mut seat = seat.clone();
+            if let Some(slot) = &slot {
+                seat.insert(
+                    crate::seat_admission::TOKEN_FIELD.into(),
+                    json!(slot.token()),
+                );
+            }
+            runs.spawn(state, &seat, host, role.clone(), plan)
+        });
     }
     use crate::seat_admission::ReviewRoute;
     let (plan, slot) = if role == "review" && args.get("dry_run") != Some(&json!(true)) {

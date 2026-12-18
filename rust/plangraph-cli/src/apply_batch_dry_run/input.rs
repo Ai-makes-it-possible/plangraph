@@ -29,6 +29,18 @@ fn flag_name(arg: &str) -> &str {
     }
 }
 
+/// A dash-prefixed value needs an inline assignment unless argparse treats it as numeric.
+fn positional_value(value: &str) -> bool {
+    let Some(tail) = value.strip_prefix('-') else {
+        return true;
+    };
+    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    digits(tail)
+        || tail.split_once('.').is_some_and(|(whole, fractional)| {
+            digits(whole) && !fractional.is_empty() && digits(fractional)
+        })
+}
+
 /// A caller consuming queue diagnostics expects an actionable line on stdout.
 pub(super) fn queue_attempt(args: &[String]) -> bool {
     args.iter().take_while(|arg| *arg != "--").any(|arg| {
@@ -81,7 +93,9 @@ impl Options {
             let (flag, inline) = arg.split_once('=').unwrap_or((arg, ""));
             let mut value = || {
                 if inline.is_empty() && flag == arg {
-                    args.next().ok_or(USAGE)
+                    args.next()
+                        .filter(|next| positional_value(next))
+                        .ok_or(USAGE)
                 } else {
                     Ok(inline)
                 }
@@ -136,7 +150,10 @@ impl Options {
     pub fn checkout(&self) -> Result<PathBuf, String> {
         let start = match &self.checkout {
             Some(root) => root.clone(),
-            None => std::env::current_dir().map_err(|err| err.to_string())?,
+            None => match std::env::var_os("PLANGRAPH_BATCH_DEFAULT_CHECKOUT") {
+                Some(root) => PathBuf::from(root),
+                None => std::env::current_dir().map_err(|err| err.to_string())?,
+            },
         };
         start
             .ancestors()
@@ -195,5 +212,31 @@ fn parse_compatibility_flags_and_separator() {
         ]
         .map(str::to_owned);
         assert!(Options::parse(&args).is_err(), "{flag}");
+    }
+}
+
+/// Options and the separator cannot supply another option's missing value.
+#[test]
+fn value_flags_refuse_following_options() {
+    for flag in [
+        "--token-file",
+        "--checkout",
+        "--from",
+        "--url",
+        "--timeout",
+        "--queue-line",
+        "--queue-file",
+    ] {
+        for next in ["--preview", "--unknown", "--", "-inf"] {
+            let args = [
+                "batch",
+                "--token-file=token",
+                "--url=https://keeper.invalid",
+                flag,
+                next,
+            ]
+            .map(str::to_owned);
+            assert!(Options::parse(&args).is_err(), "{flag} {next}");
+        }
     }
 }

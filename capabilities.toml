@@ -69,3 +69,9 @@ documentation = "docs/landing-train.md"
 
 ["plangraph land-train waiting --format count"]
 documentation = "docs/landing-train.md#accepted-heads-waiting-for-landing"
+
+["pg-spawnd review-route"]
+documentation = "docs/SPAWNER.md"
+
+["pg-spawnd review-effort-record"]
+documentation = "docs/spawner-reliability.md#train-part-single-seat-rules"

@@ -36,9 +36,7 @@ pub(super) fn step(
     at: i64,
     land: &mut impl FnMut(&Evidence) -> Result<(), String>,
 ) -> Result<Value, String> {
-    let mut computed = evidence.clone();
-    computed.approvals.retain(|row| row.computed.is_some());
-    let refusals = go_verify::verify(&computed, pins);
+    let refusals = go_verify::verify_computed(evidence, pins);
     if !refusals.is_empty() {
         let details = refusals
             .iter()
@@ -189,20 +187,10 @@ fn merge(repo: &Path, land: &Land, evidence: &Evidence) -> Result<(), String> {
         .join("merge-batch")
         .join(format!("{}.json", land.batch));
     let state: Value = super::cli::read(saved.to_str().ok_or("invalid landing state path")?)?;
-    if state["repo"] != evidence.repo
-        || state["head"] != evidence.head
-        || state["pr"] != evidence.pr
-        || state["base"] != "main"
-        || state["base_head"] != evidence.observed.main_tip
-    {
-        return Err(format!(
-            "landing batch does not bind computed GO for #{} at {}",
-            evidence.pr, evidence.head
-        ));
-    }
+    let (batch_pr, batch_head) = batch_candidate(repo, &state, evidence)?;
     let approval =
         std::fs::read_to_string(&land.approval).map_err(|e| format!("landing approval: {e}"))?;
-    let expected = format!("HEAD: {}", evidence.head);
+    let expected = format!("HEAD: {batch_head}");
     let approved = approval
         .lines()
         .rev()
@@ -210,8 +198,7 @@ fn merge(repo: &Path, land: &Land, evidence: &Evidence) -> Result<(), String> {
         .nth(1);
     if approved.map(str::trim_end) != Some(expected.as_str()) {
         return Err(format!(
-            "landing approval does not bind computed head {}",
-            evidence.head
+            "landing approval does not bind batch head {batch_head}"
         ));
     }
     let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
@@ -226,7 +213,7 @@ fn merge(repo: &Path, land: &Land, evidence: &Evidence) -> Result<(), String> {
             "--name",
             &land.batch,
             "--batch-pr",
-            &evidence.pr.to_string(),
+            &batch_pr.to_string(),
             "--approval",
         ])
         .arg(approval_file);
@@ -254,4 +241,42 @@ fn merge(repo: &Path, land: &Land, evidence: &Evidence) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Bind the computed train as a recorded part of the pushed batch with the tested tree.
+pub(super) fn batch_candidate<'a>(
+    repo: &Path,
+    state: &'a Value,
+    evidence: &Evidence,
+) -> Result<(u64, &'a str), String> {
+    let refusal = || {
+        format!(
+            "landing batch does not bind computed GO for #{} at {}",
+            evidence.pr, evidence.head
+        )
+    };
+    let pr = state["pr"]
+        .as_u64()
+        .filter(|pr| *pr > 0)
+        .ok_or_else(refusal)?;
+    let head = state["head"]
+        .as_str()
+        .filter(|head| super::chain::full_sha(head))
+        .ok_or_else(refusal)?;
+    let part_matches = state["merged"].as_array().is_some_and(|parts| {
+        parts
+            .iter()
+            .any(|part| part["pr"] == evidence.pr && part["head"] == evidence.head)
+    });
+    if state["repo"] != evidence.repo
+        || state["status"] != "pushed"
+        || state["base"] != "main"
+        || state["base_head"] != evidence.observed.main_tip
+        || !part_matches
+        || !super::git::is_ancestor(repo, &evidence.head, head)?
+        || super::git::out(repo, &["rev-parse", &format!("{head}^{{tree}}")])? != evidence.tree
+    {
+        return Err(refusal());
+    }
+    Ok((pr, head))
 }

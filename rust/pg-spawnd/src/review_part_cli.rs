@@ -2,32 +2,68 @@
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 
-/// Read a scoped dispatch request on stdin and print the durable seat envelope.
-pub(crate) fn run(out: &mut dyn Write) -> Result<(), String> {
+/// Preview a review route or dispatch a scoped request through the supervisor.
+pub(crate) fn run(out: &mut dyn Write, route_only: bool) -> Result<(), String> {
+    let args = read_request()?;
+    let response = if route_only {
+        request("plangraph_agent_route", args)?
+    } else {
+        review_parts(args)?
+    };
+    serde_json::to_writer(&mut *out, &response).map_err(|e| e.to_string())?;
+    writeln!(out).map_err(|e| e.to_string())
+}
+
+/// Extract just the metadata that an admitted review route may persist.
+pub(crate) fn effort_decision(card: &Value) -> Option<&str> {
+    card["effort"]
+        .as_str()
+        .filter(|effort| matches!(*effort, "high" | "xhigh" | "max"))?;
+    card["effort_decision"].as_str().filter(|decision| {
+        decision
+            .strip_prefix("D-")
+            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// Return the authorized request metadata for the compatibility record writer.
+pub(crate) fn effort_record(out: &mut dyn Write) -> Result<(), String> {
+    let request = read_request()?;
+    let card = Value::Object(request);
+    let mut record = json!({});
+    if let Some(decision) = effort_decision(&card) {
+        record["effort_decision"] = json!(decision);
+        record["review_requested_effort"] = card["effort"].clone();
+    }
+    writeln!(out, "{record}").map_err(|error| error.to_string())
+}
+
+/// Decode a bounded JSON request from the command's stdin.
+fn read_request() -> Result<serde_json::Map<String, Value>, String> {
     let mut input = Vec::new();
     std::io::stdin()
         .take(8 * 1024 * 1024)
         .read_to_end(&mut input)
         .map_err(|e| e.to_string())?;
-    let args: serde_json::Map<String, Value> =
-        serde_json::from_slice(&input).map_err(|e| e.to_string())?;
-    let response = review_parts(args)?;
-    serde_json::to_writer(&mut *out, &response).map_err(|e| e.to_string())?;
-    writeln!(out).map_err(|e| e.to_string())
+    serde_json::from_slice(&input).map_err(|e| e.to_string())
 }
 
 /// Preview objects locally or send a live request to the supervisor.
 fn review_parts(args: serde_json::Map<String, Value>) -> Result<Value, String> {
-    if args.get("dry_run") == Some(&json!(true)) {
+    if args.get("dry_run") == Some(&json!(true))
+        && args
+            .get("card")
+            .is_none_or(|card| card["review_parts"] != false)
+    {
         crate::review_part_scope::preview(&args)
             .map_err(|error| error.into_error_data().message.into_owned())
     } else {
-        dispatch(args)
+        request("plangraph_agent_spawn", args)
     }
 }
 
 #[cfg(unix)]
-fn dispatch(args: serde_json::Map<String, Value>) -> Result<Value, String> {
+fn request(tool: &str, args: serde_json::Map<String, Value>) -> Result<Value, String> {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_io()
@@ -56,7 +92,7 @@ fn dispatch(args: serde_json::Map<String, Value>) -> Result<Value, String> {
         }
         let notify = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
         let call = json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
-            "params":{"name":"plangraph_agent_spawn","arguments":args}});
+            "params":{"name":tool,"arguments":args}});
         stream
             .write_all(format!("{notify}\n{call}\n").as_bytes())
             .await
@@ -87,7 +123,7 @@ fn dispatch(args: serde_json::Map<String, Value>) -> Result<Value, String> {
 }
 
 #[cfg(not(unix))]
-fn dispatch(_args: serde_json::Map<String, Value>) -> Result<Value, String> {
+fn request(_tool: &str, _args: serde_json::Map<String, Value>) -> Result<Value, String> {
     Err("split review dispatch requires a Unix review supervisor".into())
 }
 

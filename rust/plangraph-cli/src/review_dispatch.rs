@@ -307,7 +307,7 @@ mod tests {
             let group = json!({"seat_group":"seats-fixture", "seats":[pass(0), second]});
             let evaluate = |raw, native, args, alternate| {
                 evaluate_seats(
-                    Path::new("."),
+                    &Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
                     raw,
                     native,
                     None,

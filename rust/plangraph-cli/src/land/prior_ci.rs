@@ -100,11 +100,12 @@ fn latest(
 ) -> Result<Option<(Receipt, Vec<Value>)>, String> {
     let runs = gh.pages(
         &format!(
-            "actions/workflows/tests.yml/runs?branch={}&status=completed&per_page=100",
+            "actions/workflows/tests.yml/runs?branch={}&per_page=100",
             query(branch)
         ),
         Some("workflow_runs"),
     )?;
+    let mut empty_failure = None;
     for run in runs {
         if run["head_branch"] != branch
             || !run["head_repository"]["full_name"]
@@ -140,42 +141,69 @@ fn latest(
         )? {
             continue;
         }
-        match run["conclusion"].as_str() {
-            Some("success") => return Ok(None),
-            Some("failure" | "timed_out" | "startup_failure" | "action_required") => {}
-            Some("cancelled" | "skipped" | "neutral" | "stale") => continue,
-            _ => return Err(format!("prior CI: unexpected conclusion for run {id}")),
+        for number in (1..=attempt).rev() {
+            let prior;
+            let row = if number == attempt {
+                &run
+            } else {
+                prior = gh.value(&format!("actions/runs/{id}/attempts/{number}"))?;
+                if prior["id"] != id
+                    || prior["run_attempt"] != number
+                    || prior["head_sha"] != failed_head
+                    || prior["head_branch"] != branch
+                {
+                    return Err(format!("prior CI: mismatched run {id} attempt {number}"));
+                }
+                &prior
+            };
+            match row["conclusion"].as_str() {
+                Some("success") => return Ok(empty_failure),
+                Some("failure" | "timed_out" | "startup_failure" | "action_required") => {}
+                Some("cancelled" | "skipped" | "neutral" | "stale") => continue,
+                None if number == attempt
+                    && matches!(
+                        row["status"].as_str(),
+                        Some("queued" | "in_progress" | "requested" | "waiting" | "pending")
+                    ) =>
+                {
+                    continue
+                }
+                _ => {
+                    return Err(format!(
+                        "prior CI: unexpected conclusion for run {id} attempt {number}"
+                    ))
+                }
+            }
+            let jobs = match jobs.take().filter(|_| number == attempt) {
+                Some(rows) => rows,
+                None => attempt_jobs(gh, id, number)?,
+            };
+            let mut red: Vec<_> = jobs
+                .into_iter()
+                .filter(|job| {
+                    !matches!(
+                        job["conclusion"].as_str(),
+                        Some("success" | "skipped" | "neutral")
+                    )
+                })
+                .collect();
+            red.sort_by_key(|job| job["id"].as_u64());
+            let receipt = Receipt {
+                branch: branch.into(),
+                head: head.into(),
+                failed_head: failed_head.into(),
+                run: id,
+                attempt: number,
+                jobs: red.iter().map(|job| job["id"].as_u64().unwrap()).collect(),
+            };
+            if red.is_empty() {
+                empty_failure.get_or_insert((receipt, red));
+                continue;
+            }
+            return Ok(Some((receipt, red)));
         }
-        let jobs = match jobs {
-            Some(rows) => rows,
-            None => attempt_jobs(gh, id, attempt)?,
-        };
-        let mut red: Vec<_> = jobs
-            .into_iter()
-            .filter(|job| {
-                !matches!(
-                    job["conclusion"].as_str(),
-                    Some("success" | "skipped" | "neutral")
-                )
-            })
-            .collect();
-        red.sort_by_key(|job| job["id"].as_u64());
-        if red.is_empty() {
-            return Err(format!(
-                "prior CI: failure in run {id} has no failed job rows"
-            ));
-        }
-        let receipt = Receipt {
-            branch: branch.into(),
-            head: head.into(),
-            failed_head: failed_head.into(),
-            run: id,
-            attempt,
-            jobs: red.iter().map(|job| job["id"].as_u64().unwrap()).collect(),
-        };
-        return Ok(Some((receipt, red)));
     }
-    Ok(None)
+    Ok(empty_failure)
 }
 
 /// Resolve the candidate and derive its private receipt path in the common Git directory.
@@ -241,15 +269,20 @@ pub(super) fn record(
             "prior CI: no outstanding Tests failure on {branch}"
         )]);
     };
-    let checkout = git::Checkout::new(repo, head)?;
-    replay::run(&mut gh, &receipt, &jobs, checkout.path(), python)?;
+    let detail = if jobs.is_empty() {
+        " (no failed jobs to replay)"
+    } else {
+        let checkout = git::Checkout::new(repo, head)?;
+        replay::run(&mut gh, &receipt, &jobs, checkout.path(), python)?;
+        ""
+    };
     atomic_write_private(
         &path,
         &serde_json::to_vec(&receipt).map_err(|error| error.to_string())?,
     )
     .map_err(|error| format!("write prior CI receipt: {error}"))?;
     Ok(vec![format!(
-        "prior CI receipt {} attempt {} for {head}",
+        "prior CI receipt {} attempt {} for {head}{detail}",
         receipt.run, receipt.attempt
     )])
 }

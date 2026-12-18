@@ -207,7 +207,7 @@ fn check_run(run: &Value, target: Target<'_>, head: &str, branch: &str) -> Resul
 }
 
 /// GitHub names repositories case-insensitively.
-fn repository_is(value: &Value, repo: &str) -> bool {
+pub(super) fn repository_is(value: &Value, repo: &str) -> bool {
     value["full_name"]
         .as_str()
         .is_some_and(|name| name.eq_ignore_ascii_case(repo))
