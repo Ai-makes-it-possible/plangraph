@@ -2,7 +2,6 @@
   "project": "plangraph",
   "line_caps": {
     "rust/og-memory/src/http_tests.rs": {
-      "max_changed_lines": 60,
       "max_final_lines": 385
     }
   },

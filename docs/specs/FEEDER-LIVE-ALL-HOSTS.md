@@ -3,7 +3,7 @@
 - plan_source. Keeper item `plangraph:FEEDER-LIVE-ALL-HOSTS`, retained snapshot sequence 34218 on 2026-12-02. Operator direction, 2026-12-03, and router rule 3.119(9), D-7097.
 - base commit. `12bc7636924f242813e333749cd0d40ed1668701`
 - card SHA-256. `14a7d1b2026c5672dc12436960f24b26938bb72ab8e9a0e162cf962c91368704`
-- tree SHA-256. `7902a1efb38cf0a16ea1a19baf308105c3a4f4216fbe9b18d6ebf728f0a75ac7`
+- tree SHA-256. `7c58038d96992789f01866693f996c38511580c8661887aa2d9e10a5de3c7851`
 - evidence_after_deploy. Pending a separate operator release for the two worker hosts, scoped rollout approval, and the original 24-hour observation.
 
 ## Objective

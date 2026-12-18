@@ -437,6 +437,8 @@ rust/pg-spawnd/src/review_part_cli.rs -> docs/SPAWNER.md, docs/spawner-reliabili
 rust/worker-core/src/review_part_client.rs -> docs/REVIEW-METHOD.md
 tools/hooks/pre-push -> docs/rust-hooks.md
 tools/ci_commit_gate.py -> docs/rust-hooks.md
+
+rust/og-memory/** -> docs/og-memory-contract.md
 rust/worker-core/src/compiler_cache.rs -> docs/host-tools.md
 rust/plangraph-cli/src/setup_compiler_cache.rs -> docs/host-tools.md
 deploy/systemd/plangraph-sccache.service -> docs/host-tools.md

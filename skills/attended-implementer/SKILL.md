@@ -54,6 +54,7 @@ resource-heavy work and at each oversight pass. Read the site settings from
 - Give each spawned run one bounded wait or the required persistent watcher. Read the wait and watcher
   procedure in `skills/plangraph-spawn/SKILL.md`. Register the persistent watcher when completion
   triggers a named later action. Investigate any wait that returns within one minute before proceeding.
+- Use [test-coverage](../test-coverage/SKILL.md) to select checks when a batch turns red.
 - Reconcile the current attempt when a wait, inbox or digest disagrees with the run.
   Resume a resumable session once and verify acknowledgement. Keep failed output
   marked partial. Replace only after the previous run can no longer write. Use the waiting
