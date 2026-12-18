@@ -1,0 +1,188 @@
+//! Observe rollout prerequisites and describe the effects that require a live cycle.
+use super::{atomic, cycle_lock, git, health_checks, redact, restore, BuildRelease, Cycle};
+use std::{fmt::Display, fs, fs::File, path::Path};
+
+impl Cycle<'_> {
+    /// In preview mode inspect lock availability without creating state or holding the lock.
+    pub(super) fn lock(&self, dir: &Path, name: &str) -> Result<(bool, Option<File>), String> {
+        let path = dir.join(name);
+        if self.dry_run {
+            if dir.try_exists().map_err(|error| error.to_string())? && !dir.is_dir() {
+                return Err(format!("{} is not a directory", dir.display()));
+            }
+            let available = atomic::lock_available(&path).map_err(|error| error.to_string())?;
+            self.trace(
+                "CHECK lock",
+                format!("{} available = {available}", path.display()),
+            );
+            if available {
+                self.trace(
+                    "PLAN lock",
+                    format!("ensure {} and acquire {name}", dir.display()),
+                );
+            }
+            return Ok((available, None));
+        }
+        fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+        let file = cycle_lock(&path)?;
+        Ok((file.is_some(), file))
+    }
+
+    /// Print the result of an observation or a deferred effect in a preview.
+    pub(super) fn trace(&self, step: &str, detail: impl Display) {
+        if self.dry_run {
+            println!("DRY-RUN {step} {detail}");
+        }
+    }
+
+    /// Verify the release source and show the activation steps with their concrete inputs.
+    pub(super) fn preview_install(
+        &self,
+        base: &str,
+        pending: &Path,
+        bin: &Path,
+        source: Option<&BuildRelease<'_>>,
+        receipt: &Path,
+        prior_good: bool,
+    ) -> Result<(), String> {
+        let config = self.config;
+        let install = if let Some(source) = source {
+            self.trace(
+                "OK build-host-release",
+                format!(
+                    "verified release {} from {} with checksums for {:?}",
+                    source.receipt.activated_head(),
+                    source.bin.display(),
+                    source.receipt.binaries.keys().collect::<Vec<_>>()
+                ),
+            );
+            format!("copy verified binaries to {}", bin.display())
+        } else {
+            self.trace(
+                "OK build-host-release",
+                "no matching release; select local Cargo fallback",
+            );
+            let cargo = super::super::cargo_path(self.home, std::env::var_os("PATH").as_deref());
+            if !super::super::is_executable(&cargo) {
+                return Err(format!(
+                    "local fallback Cargo is unavailable at {}",
+                    cargo.display()
+                ));
+            }
+            let (_, target) =
+                super::super::build_target(&config.repo).map_err(|error| error.to_string())?;
+            self.trace("OK cargo-target", target.display());
+            format!(
+                "use {} and target {}; resolve marked binaries from candidate Cargo metadata and install to {} (Keeper backup = {})",
+                cargo.display(), target.display(), bin.display(), config.with_keeper_backup
+            )
+        };
+        self.trace(
+            "PLAN snapshot",
+            format!(
+                "save {base}, release stamp, installed binaries and configured units to {}",
+                pending.display()
+            ),
+        );
+        self.trace(
+            "PLAN advance",
+            format!(
+                "git merge --ff-only {} in {}",
+                self.sha,
+                config.repo.display()
+            ),
+        );
+        self.trace("PLAN install", install);
+        self.trace(
+            "PLAN projections",
+            "refresh generated host registry projections if configured",
+        );
+        if !config.units.is_empty() {
+            self.trace(
+                "PLAN install-units",
+                format!(
+                    "copy {:?} from deploy/systemd to {} and run systemctl --user daemon-reload",
+                    config.units,
+                    restore::unit_dir(self.home).display()
+                ),
+            );
+        }
+        self.trace(
+            "PLAN readback",
+            format!(
+                "verify {} checkout, stamp and installed binary checksums",
+                self.sha
+            ),
+        );
+        self.trace(
+            "PLAN binary-health",
+            format!("probe candidate binaries in {}", bin.display()),
+        );
+        self.trace(
+            "PLAN keeper-whoami",
+            format!(
+                "{} in {}",
+                redact::redact(&format!("{:?}", config.whoami)),
+                config.repo.display()
+            ),
+        );
+        let route = health_checks::research_route(&config.spawn);
+        self.trace(
+            "PLAN dry-run-spawn",
+            format!(
+                "{} in {}",
+                redact::redact(&format!("{:?}", route.as_ref().unwrap_or(&config.spawn))),
+                config.repo.display()
+            ),
+        );
+        self.trace(
+            "PLAN failed-units-after",
+            "compare systemctl --user list-units --state=failed with baseline",
+        );
+        self.trace(
+            "PLAN publish-receipt",
+            format!("write {} to {}", self.sha, receipt.display()),
+        );
+        self.trace(
+            "PLAN finish",
+            format!("remove {} and the snapshot copies", pending.display()),
+        );
+        self.trace(
+            "PLAN freshness",
+            format!("verify HEAD and refreshed origin/main match {}", self.sha),
+        );
+        self.trace("PLAN clear-findings", &config.host);
+        self.trace(
+            "PLAN rollback on failure",
+            format!(
+                "restore from {} and record a finding for {}",
+                pending.display(),
+                config.host
+            ),
+        );
+        if prior_good {
+            self.trace(
+                "PLAN fence on health failure",
+                format!(
+                    "write {}.bad alongside the receipts and reconcile the revert request in {}",
+                    self.sha, config.github_repo
+                ),
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Read the remote tip without updating the checkout's tracking ref or object store.
+pub(super) fn remote_tip(repo: &Path) -> Result<String, String> {
+    let result = git(
+        repo,
+        &["ls-remote", "--exit-code", "origin", "refs/heads/main"],
+    )
+    .map_err(|error| error.to_string())?;
+    result
+        .strip_suffix("\trefs/heads/main")
+        .filter(|sha| super::super::object_id(sha))
+        .map(str::to_owned)
+        .ok_or_else(|| "origin/main has no full revision".into())
+}

@@ -172,7 +172,7 @@ git update-ref refs/remotes/origin/main "$(cat "$HOME/newer-ref")"
 
 #[test]
 fn revert_retries_a_command_that_could_not_start() {
-    let fixture = Fixture::new();
+    let fixture = super::first_cycle::known_good_fixture();
     fixture.checks(Some("success"));
     fs::write(fixture.home.join("broken"), "").unwrap();
     fs::write(fixture.home.join("remove-gh"), "").unwrap();

@@ -7,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
 };
+#[path = "host_sync_rollout/first_cycle.rs"]
+mod first_cycle;
 #[path = "../../test_support/keeper_schema.rs"]
 mod keeper_schema_fixture;
 #[path = "host_sync_rollout/review.rs"]
@@ -202,7 +204,7 @@ fi
 
 #[test]
 fn failed_health_restores_checkout_binary_and_unit_and_requests_one_revert() {
-    let fixture = Fixture::new();
+    let fixture = first_cycle::known_good_fixture();
     fixture.checks(Some("success"));
     let binary = fixture.home.join(".local/bin/fixture-bin");
     let unit = fixture.home.join(".config/systemd/user/fixture.service");
@@ -239,7 +241,7 @@ fn failed_health_restores_checkout_binary_and_unit_and_requests_one_revert() {
 #[test]
 fn pending_revert_is_reconciled_before_retry() {
     for existing in [true, false] {
-        let fixture = Fixture::new();
+        let fixture = first_cycle::known_good_fixture();
         fixture.checks(Some("success"));
         let unit = fixture.home.join(".config/systemd/user/fixture.service");
         fs::create_dir_all(unit.parent().unwrap()).unwrap();
