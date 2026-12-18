@@ -43,9 +43,7 @@ pub fn kind_of(claude_type: &str) -> Option<&'static str> {
     }
 }
 
-/// sha256 of the bytes, one letter `a`-`p` per nibble. Hex would not survive:
-/// worker-core redaction treats a run of 32+ hex digits (and a 40+ character
-/// run mixing letters and digits) as a secret, so validation would refuse it.
+/// SHA-256 of the bytes, one letter `a`-`p` per nibble to distinguish it from a hex credential.
 pub fn content_hash(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -92,7 +90,7 @@ fn valid_value(value: &str) -> bool {
 /// A duplicate key or a value the grammar cannot read is malformed, never the
 /// first value silently winning.
 fn frontmatter(text: &str) -> Result<Vec<(String, String)>, FileBlock> {
-    let mut lines = text.lines();
+    let mut lines = text.trim_start_matches('\u{feff}').lines();
     if lines.next().map(str::trim_end) != Some("---") {
         return Err(FileBlock::MissingFrontmatter);
     }

@@ -5,9 +5,11 @@
 - `gpt-high` uses `gpt` with a different writer family, effort `high`, decision `D-6804`.
 - `hydrogen` uses `agy-gemini-4-hydrogen-high`.
 
-The native spawner and the compatibility record writer preserve the launch card's
-effort decision for review receipts. The compatibility writer obtains the fields
-from `pg-spawnd review-effort-record --compat` while preparing the context pack in
+Native review run records carry the launch card's effort decision and the
+writer exclusions used by the launch adapter. The exclusions include the
+caller, the reviewed run, and the pinned head's Writer trailers. The compatibility
+writer obtains the effort fields from `pg-spawnd review-effort-record --compat`
+while preparing the context pack in
 the launch worker. It uses the same installed-binary resolver as fleet
 projection. The Rust helper gives the projection 30 seconds and reports a
 `review_effort_missing` event with the reason if it cannot produce evidence.
@@ -16,9 +18,10 @@ a valid reply. Landing checks that the completed seat used the
 requested effort and that the recorded writer families, including those of
 any reviewed run, are distinct from the served reviewer family.
 
-The landing gate reads these entries from `_train_part_single_seat` in the review
-route policy. A train manifest records the entry used for each part. An entry can
-expire at an RFC 3339 timestamp set in `expires_at`.
+The train review policy stores these entries under `_train_part_single_seat`.
+The landing gate checks this evidence against the rule for the exact reviewed
+head. A train manifest records the entry used for each part. An entry can
+expire at the RFC 3339 timestamp in `expires_at`.
 
 ## RL29: slice 1 — records, inventory and shadow (partial)
 

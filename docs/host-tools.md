@@ -84,7 +84,8 @@ cache key.
 `plangraph oversight run --check cargo.cache` reports hits, misses, hit rate
 and error counters for the local service since it started. A missing connection
 raises `oversight.blind`. An error count above zero opens a cache finding.
-Workers collect the same line through `plangraph-sccache-check.timer`.
+Workers collect the same line through `plangraph-sccache-check.timer` every five
+minutes. Oversight uses that interval to check whether the timer is late.
 
 For a cross-worktree trial, prepare two clean checkouts of the same head on the
 build drive. Set `PG_CACHE_CHECKOUT_FIRST` and `PG_CACHE_CHECKOUT_SECOND` to
@@ -261,6 +262,11 @@ the part merges main once, right before its full run. The
 notifier is one executable, without shell evaluation; delivery failure exits 1.
 Git writes retain normal hook/runtime behavior, without the inspection helper's
 hook suppression or its query timeout. No credentials or Git config are changed.
+
+The PR conflict probe uses the shared cleanup policy before creating a
+disposable checkout. On hosts with a configured work root, probe checkouts use
+the repository's managed `review` directory. The cleanup journal records
+removal, and a refused cleanup retains the registered checkout.
 
 Hook discovery follows each selected checkout's effective `core.hooksPath`
 (including inherited and relative paths) and symlinked hook files into their
@@ -439,12 +445,36 @@ coordinator timer for the fleet to avoid redundant SSH monitors.
 
 ### Oversight handoff
 
+The keeper host's oversight timer runs the regular checks every minute.
+See the [oversight inbox guide](operations/oversight-inbox.md) for the
+check schedule, fleet collection, acknowledgements and failed-unit baseline.
+
 On the keeper host, `plangraph oversight run --due` evaluates local spawner run
 records, native writer push refusals, failed jobs on open main-bound PR heads,
-and failed user units. Failures are grouped by normalized reason over the
-preceding 24 hours. A currently failed unit stays visible until it recovers.
-An unreadable source produces a blind finding. Malformed run rows leave the
-valid incidents visible and mark run coverage incomplete.
+missing or invalid [full host-suite receipts](spawner-seats.md#full-host-suite-evidence-for-integration), and failed user units.
+The check groups failures by normalized reason over 24 hours. Failed units stay visible until recovery.
+An unreadable source produces a blind finding.
+Unreadable native run records and quota windows report partial coverage while
+readable entries still contribute evidence. Missing session measurements also
+report partial coverage, so the inbox retains findings without a fresh reading.
+The Claude census reads job state and transcripts from `CLAUDE_CONFIG_DIR`
+when it is set, defaulting to `~/.claude`.
+Unresolved forge comparisons and individual unit errors also leave their
+observations partial. The runner still publishes findings it can establish from
+the remaining heads or units.
+Keeper health checks the endpoint's status and compares schema versions when
+the response supplies an applied version. The quota hold check reads
+`quota-pause` from the configured spawner state directory.
+The repository checks use `PG_REPO` or the checkout
+under `~/code/plangraph`, independent of the service's working directory.
+
+The keeper host's `ci.variables` check reads the GitHub Actions repository
+variable names for the checkout's `origin` every 30 minutes. The oversight
+inbox gets one finding for each missing variable among `LAND_CREATOR_ID`,
+`CI_SELF_HOSTED`, and `CI_SELF_HOSTED_WIN`. The check reports a blind finding
+if the probe cannot resolve `origin` or list its variables. Run
+`plangraph oversight run --check ci.variables` from the
+repository to refresh the check. Variable values are excluded from the observation.
 
 To link a fix, copy the finding's `evidence.signature` from the JSON inbox into
 the open keeper item's description or note on a line beginning

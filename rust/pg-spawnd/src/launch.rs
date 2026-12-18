@@ -8,16 +8,24 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 #[cfg(not(unix))]
-use std::io::{Read, Write};
+use std::{
+    io::{Read, Write},
+    time::Instant,
+};
 
 const MAX_ADAPTER_BYTES: usize = 16 * 1024 * 1024;
 #[cfg(unix)]
 #[path = "launch_io.rs"]
 mod io;
+#[path = "launch_writers.rs"]
+mod writers;
+use writers::prepare_writers;
+#[cfg(all(test, unix))]
+use writers::{with_head_writers, RepoMap};
 
 pub(crate) struct LaunchAdapter {
     program: Option<std::ffi::OsString>,
@@ -90,109 +98,69 @@ fn parse(bytes: &[u8]) -> Result<LaunchSpec, ToolError> {
     }
     Ok(spec)
 }
-pub(crate) type RepoMap = std::collections::BTreeMap<String, pg_worker_core::hosts::RepoEntry>;
 
-/// Supply the head writers for references the Python adapter cannot resolve.
-pub(crate) fn with_head_writers(request: &Value, repos: &RepoMap) -> Result<Value, ToolError> {
-    let mut request = request.clone();
-    let reference = &request["card"]["diff_ref"];
-    if request["role"] != "review" || reference.get("repo_id").is_none() {
-        return Ok(request);
-    }
-    // The Python adapter cannot resolve a registered ref, so an unresolved one must not launch
-    // without the head writer's exclusion. The malformed value is never echoed.
-    let diff = serde_json::from_value::<pg_worker_core::workspace::DiffRef>(reference.clone())
-        .map_err(|_| crate::placement::parameter("invalid registered-repository diff_ref"))?;
-    let repo = repos
-        .get(&diff.repo_id)
-        .ok_or_else(|| spawn_refused("unknown registered repository in diff_ref"))?;
-    let writers = crate::prompt_git::head_writers(repo, &diff)
-        .map_err(|_| spawn_refused("cannot read the Writer trailer of the registered head"))?;
-    add_writers(&mut request, writers);
-    Ok(request)
-}
-
-/// Collect the exclusions a review inherits from its caller, source run and registered head.
+/// Resolve exclusions for paired seat allocation through the launch writer preparation.
 pub(crate) fn review_writers(
     state: &Path,
     args: &crate::placement::Args,
 ) -> Result<Value, ToolError> {
-    let mut request = serde_json::json!({
-        "role":"review", "card":args["card"],
-        "writer_families":args.get("writer_families").cloned().unwrap_or_else(|| serde_json::json!([])),
+    let request = serde_json::json!({
+        "role": "review",
+        "card": args["card"],
+        "review_of": args.get("review_of"),
+        "writer_families": args.get("writer_families").cloned().unwrap_or_else(|| serde_json::json!([])),
     });
-    if let Some(review_of) = args.get("review_of").filter(|id| !id.is_null()) {
-        let source = crate::records::read_record(state, review_of)?;
-        if source["run_id"] != *review_of {
-            return Err(spawn_refused("review_of record identity mismatch"));
-        }
-        let families = &source["given_writer_families"];
-        let family_values = if families.as_array().is_some_and(|items| !items.is_empty()) {
-            families.clone()
-        } else {
-            serde_json::json!([source["writer_family"]])
-        };
-        let unavailable = || spawn_refused("writer family unavailable for review_of");
-        let writers: Vec<Option<String>> =
-            serde_json::from_value(family_values).map_err(|_| unavailable())?;
-        let writers: Vec<_> = writers
-            .into_iter()
-            .flatten()
-            .filter(|family| !family.trim().is_empty())
-            .collect();
-        if writers.is_empty() {
-            return Err(unavailable());
-        }
-        add_writers(&mut request, writers);
-    }
-    let mut request = with_head_writers(&request, &crate::prompt::repos())?;
-    let diff = &args["card"]["diff_ref"];
-    let legacy = diff["repo"].as_str().zip(diff["head"].as_str());
-    if let Some((repo, revision)) = legacy.filter(|_| diff.get("repo_id").is_none()) {
-        let writers = crate::prompt_git::legacy_head_writers(Path::new(repo), revision)
-            .map_err(|_| spawn_refused("cannot read the reviewed head's Writer trailer"))?;
-        add_writers(&mut request, writers);
-    }
-    Ok(request["writer_families"].clone())
+    prepare_writers(state, &request, &crate::prompt::repos())
+        .map(|prepared| prepared["writer_families"].clone())
 }
 
-/// Keep the caller's exclusions alongside the writers determined from the pinned head.
-fn add_writers(request: &mut Value, writers: Vec<String>) {
-    let mut families = request["writer_families"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    for writer in writers {
-        if !families.iter().any(|f| f == &Value::from(writer.as_str())) {
-            families.push(Value::from(writer));
-        }
-    }
-    request["writer_families"] = Value::Array(families);
-}
-
-/// Tell launch adapters that Rust owns inline rendering after resolving local head writers.
+/// Tell launch adapters that Rust owns inline rendering for pinned review parts.
 fn defer_inline_rendering(request: &mut Value) -> Result<(), ToolError> {
     let reference = &request["card"]["diff_ref"];
     if reference.get("repo_id").is_some() {
         return Ok(());
     }
-    let repo = reference["repo"]
+    reference["repo"]
         .as_str()
         .map(Path::new)
         .filter(|root| root.is_absolute())
         .ok_or_else(|| crate::placement::parameter("missing local review repository"))?;
-    let head = reference["head"]
+    reference["head"]
         .as_str()
         .filter(|head| pg_worker_core::lane_delete::valid_sha(head))
         .ok_or_else(|| crate::placement::parameter("missing pinned local review head"))?;
-    let writers =
-        crate::prompt_git::local_head_writers(repo, head, Instant::now() + Duration::from_secs(10))
-            .map_err(|_| spawn_refused("cannot read the Writer trailer of the local head"))?;
     // Registered-shaped cards tell the adapter to defer payload rendering. This
     // transport marker stays inside its request and never participates in Rust routing.
     request["card"]["diff_ref"] = serde_json::json!({"repo_id":"review-part"});
-    add_writers(request, writers);
     Ok(())
+}
+
+/// Require the prepared CLI checkout to match the commit used for writer exclusions.
+pub(crate) fn verify_review_head(
+    request: &Value,
+    review: Option<&crate::cli_review::Dispatch>,
+) -> Result<(), ToolError> {
+    if let (Some(head), Some(review)) = (resolved_review_head(request), review) {
+        if review.head != head {
+            return Err(spawn_refused(
+                "review head moved after writer families were resolved",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Read the commit that supplied the review's Writer trailers.
+pub(crate) fn resolved_review_head(request: &Value) -> Option<&str> {
+    let reference = &request["card"]["diff_ref"];
+    let head = if reference.get("repo_id").is_some() {
+        &reference["head_sha"]
+    } else {
+        &reference["head"]
+    };
+    head.as_str().filter(|head| {
+        matches!(head.len(), 40 | 64) && head.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
 }
 
 /// Admit the local Cargo mount before preparing a review on a mount-managed host.
@@ -250,15 +218,32 @@ impl LaunchAdapter {
             resolve_review_build: || cargo_build_target::resolve(None),
         }
     }
-    /// Ask the configured adapter to render one launch spec without starting its reviewer.
+    /// Exercise the adapter directly without retaining the resolved launch inputs.
+    #[cfg(all(test, unix))]
     pub(crate) fn request(
         &self,
         state: &Path,
         request: &Value,
         timeout: Duration,
     ) -> Result<LaunchSpec, ToolError> {
+        self.request_for_launch(state, &mut request.clone(), timeout)
+    }
+
+    /// Render one launch spec and retain the exact writer exclusions used for the request.
+    pub(crate) fn request_for_launch(
+        &self,
+        state: &Path,
+        original: &mut Value,
+        timeout: Duration,
+    ) -> Result<LaunchSpec, ToolError> {
         // Resolve the head writers and serialise before any child exists: an error here leaves nothing to reap.
-        let mut request = with_head_writers(request, &crate::prompt::repos())?;
+        let mut request = prepare_writers(state, original, &crate::prompt::repos())?;
+        if request["role"] == "review" {
+            original["writer_families"] = request["writer_families"].clone();
+            if let Some(head) = request["card"]["diff_ref"]["head"].as_str() {
+                original["card"]["diff_ref"]["head"] = head.into();
+            }
+        }
         let defer_inline = request
             .as_object_mut()
             .and_then(|object| object.remove("defer_inline_diff"));

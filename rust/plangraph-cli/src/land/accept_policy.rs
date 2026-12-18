@@ -301,17 +301,20 @@ mod tests {
         let before = gate("2026-12-14T23:59:59Z");
         assert_eq!(before.admitting(leg, run, &head), None);
         for (effort, decision, requested, accepted) in [
-            ("medium", "D-42", json!("medium"), false),
-            ("high", "D-41", json!("high"), false),
-            ("high", "D-42", json!("xhigh"), false),
-            ("high", "D-42", json!(123), false),
-            ("high", "D-42", json!("high"), true),
+            ("medium", "D-42", Some(json!("medium")), false),
+            ("high", "D-41", Some(json!("high")), false),
+            ("high", "D-42", Some(json!("xhigh")), false),
+            ("high", "D-42", Some(json!(123)), false),
+            ("high", "D-42", Some(json!("high")), true),
+            ("high", "D-42", None, true),
         ] {
-            let rec = json!({
+            let mut rec = json!({
                 "run_id": run, "role": "review", "status": "completed", "head_sha": head,
-                "chosen_leg": {"id": leg, "effort": effort}, "effort_decision": decision,
-                "review_requested_effort": requested
+                "chosen_leg": {"id": leg, "effort": effort}, "effort_decision": decision
             });
+            if let Some(requested) = requested {
+                rec["review_requested_effort"] = requested;
+            }
             std::fs::write(path.join("record.json"), rec.to_string()).unwrap();
             assert_eq!(
                 before.admitting(leg, run, &head),

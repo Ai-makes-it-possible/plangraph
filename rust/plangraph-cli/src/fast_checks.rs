@@ -18,7 +18,7 @@ const WALL_BUDGET: Duration = Duration::from_secs(300);
 #[path = "fast_check_compile_baseline.rs"]
 mod compile_baseline;
 #[path = "fast_check_fleet.rs"]
-mod fleet;
+pub(crate) mod fleet;
 #[path = "fast_check_full.rs"]
 mod full;
 #[path = "fast_check_gate.rs"]

@@ -37,11 +37,13 @@ pub(super) struct Reading<'a> {
 }
 
 impl Reading<'_> {
+    /// Expand the reading's deduplication template using the signal subject as its reason.
     fn key(&self, subject: &str) -> String {
         // A reasonless event keeps the existing key without a trailing separator.
         let template = if subject.is_empty() {
             self.dedup
                 .strip_suffix(":<normalized reason>")
+                .or_else(|| self.dedup.strip_suffix(":<reason>"))
                 .unwrap_or(self.dedup)
         } else {
             self.dedup
@@ -49,7 +51,9 @@ impl Reading<'_> {
         template
             .replace("<host>", self.host)
             .replace("<check>", self.probe.unwrap_or(self.check))
-            .replace("<normalized reason>", subject)
+            .replace("<reason>", "<subject>")
+            .replace("<normalized reason>", "<subject>")
+            .replace("<subject>", subject)
     }
 
     fn applies_to(&self, finding: &Finding) -> bool {
@@ -60,6 +64,11 @@ impl Reading<'_> {
 }
 
 impl Inbox {
+    /// Check whether this host owns the finding ID.
+    pub fn contains(&self, id: &str) -> bool {
+        self.findings.contains_key(id)
+    }
+
     pub fn observe(&mut self, reading: &Reading<'_>, signals: Vec<Signal>) -> Changes {
         self.observe_with_coverage(reading, signals, true)
     }
@@ -74,7 +83,10 @@ impl Inbox {
         let mut changes = Changes::default();
         let mut active = BTreeSet::new();
         for signal in signals {
-            let key = reading.key(&signal.subject);
+            let key = signal
+                .key
+                .clone()
+                .unwrap_or_else(|| reading.key(&signal.subject));
             if active.insert(key.clone()) {
                 self.fire(reading, key, signal, &mut changes);
             }

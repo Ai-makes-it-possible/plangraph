@@ -1,6 +1,8 @@
 //! Hourly throughput collection in the landing database, with UTC daily rollups.
 mod ancestry;
 mod database;
+mod items_landed;
+pub(crate) use items_landed::items_landed;
 mod readiness;
 mod report;
 mod runs;

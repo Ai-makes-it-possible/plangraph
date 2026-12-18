@@ -104,7 +104,7 @@ pub enum Candidate {
 }
 
 fn safe_name(name: &str) -> String {
-    if pg_worker_core::redact::redact(name) == name {
+    if !crate::secret::contains(name) {
         name.into()
     } else {
         "<redacted-name>".into()
@@ -133,8 +133,6 @@ pub fn prepare(caps: &Capabilities, plan: &Plan, files: &[(String, Vec<u8>)]) ->
             content: parsed.content,
             source: Source {
                 r#type: SOURCE_TYPE.into(),
-                // ':' ends the run of path characters that redaction would otherwise
-                // read as one long token together with the file name.
                 path: format!("{}:{name}", plan.source_prefix),
                 hash: parsed.hash,
             },

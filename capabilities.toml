@@ -1,3 +1,21 @@
+["og-memory brief"]
+documentation = "docs/og-memory-contract.md#writer-graph"
+
+["og-memory submit"]
+documentation = "docs/og-memory-contract.md#writer-graph"
+
+["og-memory recall --full true"]
+documentation = "docs/og-memory-contract.md#local-cli-configuration-and-recall"
+
+["og-memory snapshot-pull"]
+documentation = "docs/og-memory-contract.md#read-only-outage-copy"
+
+["og-memory doctor"]
+documentation = "docs/og-memory-contract.md#read-only-outage-copy"
+
+["pg-repo-sync refresh-prs"]
+documentation = "docs/host-tools.md"
+
 ["plangraph-spawn --version"]
 documentation = "docs/SPAWNER.md#installed-run-queries"
 
@@ -24,6 +42,9 @@ documentation = "docs/spawner-ps.md#owner-projection"
 
 ["pg-spawnd replay-b16"]
 documentation = "docs/spawner-ps.md#b16-bundle-replay"
+
+["plangraph ci executable --spawnd"]
+documentation = "docs/TESTING.md"
 
 ["pg-disk-hygiene affected-test scratch"]
 documentation = "docs/host-tools.md"
@@ -78,3 +99,21 @@ documentation = "docs/SPAWNER.md"
 
 ["pg-spawnd review-effort-record"]
 documentation = "docs/spawner-reliability.md#train-part-single-seat-rules"
+
+["plangraph feed --once --dry-run --record-shadow"]
+documentation = "docs/writer-feeder.md#scheduled-shadow-decisions"
+
+["plangraph feed windows-ram-sample"]
+documentation = "docs/writer-feeder.md#windows-task-samples"
+
+["plangraph oversight run --check feeder.shadow"]
+documentation = "docs/writer-feeder.md#scheduled-shadow-decisions"
+
+["plangraph oversight run --due"]
+documentation = "skills/plangraph-oversight/references/detection.md#landing-and-writer-health"
+
+["plangraph oversight collect"]
+documentation = "docs/operations/oversight-inbox.md"
+
+["plangraph oversight baseline --accept"]
+documentation = "docs/operations/oversight-inbox.md"

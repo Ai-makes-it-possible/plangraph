@@ -1,6 +1,22 @@
 //! Python inputs run by the spawnd Rust tests select Rust CI, and the scan stays inside the checkout.
-//! A submodule of `ci_merge_policy` so its tests run under that Cargo target.
-use super::python;
+#[path = "../../../test_support/python.rs"]
+mod test_python;
+
+/// Run the scanner against the policy binary Cargo or nextest built for this test.
+fn python(source: &str) {
+    let output = test_python::command()
+        .env("PLANGRAPH_CI_BIN", env!("CARGO_BIN_EXE_plangraph"))
+        .args(["-c", source])
+        .current_dir(super::root())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
 
 /// Collect a Python input only when it lies inside the checkout, by its name and by its
 /// resolved target. A path such as `../../../tools/x.py` (an include_str! of a sibling

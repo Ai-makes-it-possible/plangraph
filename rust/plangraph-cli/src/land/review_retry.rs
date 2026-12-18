@@ -142,20 +142,14 @@ pub(super) fn run(
             if ticket.head != head || !ticket.repository.eq_ignore_ascii_case(&repository) {
                 return Err("review queue ticket does not bind this repository and head".into());
             }
-            let rows = crate::oversight::landing_waiting(
+            let (rows, blind) = crate::oversight::landing_waiting(
                 home,
                 &repo,
                 chrono::Utc::now().timestamp(),
                 Some(accept_dir),
                 single,
             )?;
-            if !rows.iter().any(|row| {
-                row.head == head
-                    && matches!(row.status, Status::ReviewUncounted)
-                    && row.recheck.is_none()
-            }) {
-                return Err("review queue: the head no longer needs this review".into());
-            }
+            still_needs_review(&rows, &head, blind.as_deref())?;
             let base = git::out(&repo, &["merge-base", "refs/remotes/origin/main", &head])?;
             Ok(review_args(home, repo, &head, base, accept_dir))
         },
@@ -191,6 +185,21 @@ fn review_args(
         seats: true,
         writer_checkout: false,
     }
+}
+
+/// A missing row proves nothing when the forge could only classify part of the inventory.
+fn still_needs_review(rows: &[Waiting], head: &str, blind: Option<&str>) -> Result<(), String> {
+    if rows.iter().any(|row| {
+        row.head == head && matches!(row.status, Status::ReviewUncounted) && row.recheck.is_none()
+    }) {
+        return Ok(());
+    }
+    if let Some(reason) = blind.filter(|_| !rows.iter().any(|row| row.head == head)) {
+        return Err(format!(
+            "review queue: landing observation incomplete: {reason}"
+        ));
+    }
+    Err("review queue: the head no longer needs this review".into())
 }
 
 #[cfg(test)]
