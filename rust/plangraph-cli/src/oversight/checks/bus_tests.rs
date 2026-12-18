@@ -44,3 +44,27 @@ fn malformed_spool_entry_keeps_other_overdue_messages_visible() {
     let rows = spool(&fake, Path::new("/fixture/queue"), "fixture", 1301, 300).unwrap();
     assert_eq!(rows[0].evidence["overdue"], 1);
 }
+
+/// Plain text asks and replies advance the same cursor as structured messages.
+#[test]
+fn string_body_tracks_asks_and_replies() {
+    let mut cursor = Cursor::default();
+    let live = BTreeSet::from(["overseer".into()]);
+    read_page(&mut cursor, &json!([
+        {"seq":1,"ts":1000000,"msg_id":"ask-text","from":"coord","to":"overseer","body":"ASK: investigate"}
+    ])).unwrap();
+    assert_eq!(pending(&cursor, &live, 1600, 600)[0].subject, "ask-text");
+    read_page(
+        &mut cursor,
+        &json!([
+            {"seq":2,"ts":1601000,"from":"overseer","to":"coord","body":"ANSWER: ask-text done"}
+        ]),
+    )
+    .unwrap();
+    assert!(pending(&cursor, &live, 1602, 600).is_empty());
+    read_page(&mut cursor, &json!([
+        {"seq":3,"ts":1000000,"msg_id":"retired-ask","from":"coord","to":"overseer","body":"ASK again"}
+    ])).unwrap();
+    cursor.expire(1000 + 7 * 24 * 60 * 60 + 1);
+    assert!(pending(&cursor, &live, 700_000, 600).is_empty());
+}

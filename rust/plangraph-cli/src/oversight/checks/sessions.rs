@@ -26,14 +26,15 @@ pub(super) struct Usage {
 /// Evaluate one session activity or context check.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let id = ctx.check.id.as_str();
-    let sessions = read_sessions(ctx, id == "session.ctx")?;
-    evaluate_sessions(ctx, sessions)
+    let (sessions, missing) = read_sessions(ctx, id == "session.ctx")?;
+    evaluate_census(ctx, sessions, missing)
 }
 
 /// Evaluate the census and report unreadable sessions without clearing existing findings.
-pub(super) fn evaluate_sessions(
+pub(super) fn evaluate_census(
     ctx: &Context<'_>,
     sessions: Vec<Session>,
+    missing: usize,
 ) -> Result<Observation, String> {
     let (signals, data, unreadable) = match ctx.check.id.as_str() {
         "session.silent" => {
@@ -49,18 +50,28 @@ pub(super) fn evaluate_sessions(
             (signals, Value::Null, unreadable)
         }
         "session.expected" => (
-            expected(
-                &sessions,
-                &ctx.config.expected_roles,
-                ctx.now,
-                ctx.check.limit,
-            ),
+            if missing == 0 {
+                expected(
+                    &sessions,
+                    &ctx.config.expected_roles,
+                    ctx.now,
+                    ctx.check.limit,
+                )
+            } else {
+                Vec::new()
+            },
             Value::Null,
-            0,
+            sessions
+                .iter()
+                .filter(|session| {
+                    session.activity.is_none() && ctx.config.expected_roles.contains(&session.role)
+                })
+                .count(),
         ),
         "session.ctx" => context(ctx, sessions)?,
         _ => return Err("unknown session check".into()),
     };
+    let unreadable = unreadable + missing;
     Ok(Observation {
         blind: (unreadable > 0).then(|| format!("{unreadable} session readings are unavailable")),
         signals,
@@ -70,7 +81,10 @@ pub(super) fn evaluate_sessions(
 }
 
 /// Read the local session inventory with optional context usage.
-pub(super) fn read_sessions(ctx: &Context<'_>, usage: bool) -> Result<Vec<Session>, String> {
+pub(super) fn read_sessions(
+    ctx: &Context<'_>,
+    usage: bool,
+) -> Result<(Vec<Session>, usize), String> {
     #[cfg(target_os = "linux")]
     return local::read(ctx, usage);
     #[cfg(not(target_os = "linux"))]
@@ -126,7 +140,7 @@ pub(super) fn expected(
                 &session.role == *role
                     && session
                         .activity
-                        .is_some_and(|at| now.saturating_sub(at) <= limit)
+                        .is_none_or(|at| now.saturating_sub(at) <= limit)
             })
         })
         .map(|role| {
