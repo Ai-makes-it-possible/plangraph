@@ -34,7 +34,7 @@ pub(crate) fn configured_transport(writer: bool) -> Result<Http, &'static str> {
             .flatten()
     {
         match std::fs::read_to_string(path) {
-            Ok(config) => parse_env_file(&config)
+            Ok(config) => parse_env_file(config.trim_start_matches('\u{feff}'))
                 .map_err(|_| "HttpConfigurationUnavailable")?
                 .into_iter()
                 .collect::<std::collections::BTreeMap<_, _>>(),

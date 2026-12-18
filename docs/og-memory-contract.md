@@ -330,7 +330,7 @@ node MemorySavedState {
 The interactive CLI reads `og-memory.env` under `${XDG_CONFIG_HOME:-$HOME/.config}/plangraph`.
 Use `OG_MEMORY_BASE_URL` for the full graph route and `OG_MEMORY_TOKEN_FILE` for
 the path of the protected credential file. Process settings override file settings.
-The CLI reads the file as assignments.
+The CLI reads the file as UTF-8 assignments and accepts a leading byte-order mark.
 
 By default, `og-memory recall` limits each output section and reports how many
 records were omitted. Narrow the recall with `--query`, or pass `--full true` to
@@ -346,6 +346,8 @@ tokens. Credential assignments with literal values are refused even when the fie
 ends in a configuration-like suffix. Operational paths, keeper keys, slugs and configuration
 prose can be stored. The scanner rechecks old secret refusals under the current policy
 with a fresh retry budget. It continues to advance checkpoints only after verification.
+An imported memory file may start with a UTF-8 byte-order mark before its
+frontmatter. The scanner preserves the original content and hashes its bytes.
 
 ## Writer graph
 
@@ -354,11 +356,12 @@ Provision the MemoryRecord and MemorySavedState schema and a token whose server
 permissions are limited to that graph. Set `OG_MEMORY_WRITER_BASE_URL`,
 `OG_MEMORY_WRITER_TOKEN_FILE` and `OG_MEMORY_WRITER_PRIVATE_TERMS_FILE` in
 `og-memory-writer.env` in the per-user Plangraph config directory. The terms
-file lists private project slugs, paths, and host names (one literal per line,
-case-insensitive). Keep the private graph credential, outage copy, and unsynced inputs in the attended
-account. Keep the terms file accessible to the launcher or operator account only. Writer graph operations
-accept the `plangraph` and `global` projects and reject configured private terms
-in every envelope field.
+file lists private project slugs, paths, and host names, one case-insensitive
+literal per line. A leading UTF-8 byte-order mark is allowed. Use a regular
+file with mode `0600` or `0400` under the launcher or operator account. Keep the
+private graph credential, outage copy, and unsynced inputs in the attended
+account. Writer graph operations accept the `plangraph` and `global` projects
+and reject configured private terms in every envelope field.
 
 For promotion, the operator recalls the public fact using writer graph access
 for the read, reviews the whole envelope and records the source graph commit,

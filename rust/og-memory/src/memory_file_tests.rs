@@ -27,6 +27,16 @@ fn top_level_and_quoted_types_are_read() {
     let text = "---\nname: x\ntype: \"feedback\"\n---\nbody\n";
     assert_eq!(parse("x.md", text.as_bytes()).unwrap().kind, "Rule");
 }
+
+/// Parse the frontmatter after a UTF-8 BOM and retain the original bytes for replay.
+#[test]
+fn bom_prefixed_frontmatter_preserves_content_and_hash() {
+    let text = format!("\u{feff}{}", file("feedback"));
+    let parsed = parse("x.md", text.as_bytes()).unwrap();
+    assert_eq!(parsed.kind, "Rule");
+    assert_eq!(parsed.content, text);
+    assert_eq!(parsed.hash, content_hash(text.as_bytes()));
+}
 #[test]
 fn malformed_and_missing_frontmatter_are_blocked() {
     for (text, want) in [

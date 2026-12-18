@@ -32,6 +32,35 @@ fn commit(repo: &Path, message: &str) {
     git(repo, &["commit", "-qm", message]);
 }
 
+/// Run the refresh fixture with unusable site settings confined to a child process.
+#[test]
+fn refresh_fixture_ignores_inherited_worktree_settings() {
+    let site = tempfile::tempdir().unwrap();
+    let state = site.path().join("site-state");
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "probe_labels_a_real_conflict_and_never_remerges_a_behind_head",
+            "--nocapture",
+        ])
+        .env(
+            pg_worker_core::work_disks::WORKTREE_MOUNTS,
+            site.path().join("missing"),
+        )
+        .env(pg_worker_core::host_profile::WORKTREE_POLICY, "ordered:0")
+        .env("PLANGRAPH_DISK_MIN_FREE_PERCENT", "invalid")
+        .env("PLANGRAPH_SPAWN_STATE", &state)
+        .output()
+        .unwrap();
+    assert!(!state.exists(), "cleanup touched inherited site state");
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
 fn probe_labels_a_real_conflict_and_never_remerges_a_behind_head() {
     let tmp = tempfile::tempdir().unwrap();
@@ -102,7 +131,7 @@ esac"#,
         "echo merge >> \"$FIXTURE/merges\"",
     );
     let state = root.join("state");
-    let invoke = |mount: Option<&Path>| {
+    let isolated_command = |mount: Option<&Path>| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_pg-repo-sync"));
         command
             .env_remove(pg_worker_core::work_disks::WORKTREE_MOUNTS)
@@ -117,6 +146,19 @@ esac"#,
             .env("HOME", root)
             .env("PLANGRAPH_SPAWN_STATE", &state)
             .env("XDG_CONFIG_HOME", root.join(".config"))
+            .env(
+                "PATH",
+                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+            )
+            .env("FIXTURE", root)
+            .env("GIT_AUTHOR_NAME", "Fixture")
+            .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Fixture")
+            .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid");
+        command
+    };
+    let invoke = |mount: Option<&Path>| {
+        isolated_command(mount)
             .args([
                 "refresh-prs",
                 "--repo",
@@ -126,15 +168,6 @@ esac"#,
                 "--notify",
             ])
             .arg(bin.join("notify"))
-            .env(
-                "PATH",
-                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
-            )
-            .env("FIXTURE", root)
-            .env("GIT_AUTHOR_NAME", "Fixture")
-            .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
-            .env("GIT_COMMITTER_NAME", "Fixture")
-            .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
             .output()
             .unwrap()
     };
@@ -197,9 +230,9 @@ esac"#,
         "systemctl",
         "#!/bin/sh\nexit 0\n",
     );
-    let out = Command::new(env!("CARGO_BIN_EXE_pg-repo-sync"))
-        .env("HOME", root)
-        .env("XDG_CONFIG_HOME", root.join(".config"))
+    let journal_path = state.join("cleanup.ndjson");
+    let journal_size = fs::metadata(&journal_path).unwrap().len();
+    let out = isolated_command(None)
         .args([
             "--repo",
             repo.to_str().unwrap(),
@@ -208,18 +241,10 @@ esac"#,
             "--notify",
         ])
         .arg(bin.join("notify"))
-        .env(
-            "PATH",
-            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
-        )
-        .env("FIXTURE", root)
-        .env("GIT_AUTHOR_NAME", "Fixture")
-        .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
-        .env("GIT_COMMITTER_NAME", "Fixture")
-        .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
+    assert!(fs::metadata(journal_path).unwrap().len() > journal_size);
     assert_eq!(git(&repo, &["rev-parse", "HEAD"]), next_main);
     assert_eq!(git(&remote, &["rev-parse", "union"]), union);
     assert_eq!(

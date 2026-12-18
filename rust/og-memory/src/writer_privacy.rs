@@ -1,17 +1,19 @@
 //! Check graph records against the operator-provisioned list of private identifiers.
-use crate::{io::Error, text_fields, Envelope, Refusal};
-use std::{fs::File, io::Read, path::Path};
+use crate::{credentials::open_private_file, io::Error, text_fields, Envelope, Refusal};
+use std::{io::Read, path::Path};
 
 pub(super) struct WriterPrivacy(Vec<String>);
 
 impl WriterPrivacy {
-    /// Load a bounded list of case-insensitive private identifiers.
+    /// Load a bounded list of case-insensitive identifiers from a private regular file.
     pub(super) fn load(path: &Path) -> Result<Self, Error> {
         let mut text = String::new();
-        File::open(path)
-            .and_then(|file| file.take(65_537).read_to_string(&mut text))
+        open_private_file(path)?
+            .take(65_537)
+            .read_to_string(&mut text)
             .map_err(|_| Error::Outage)?;
         let terms: Vec<_> = text
+            .trim_start_matches('\u{feff}')
             .lines()
             .map(str::trim)
             .filter(|line| !line.is_empty() && !line.starts_with('#'))
@@ -35,5 +37,57 @@ impl WriterPrivacy {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    /// Refuse identifiers from shared files and accept owner-only regular files.
+    #[test]
+    fn writer_terms_require_private_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("terms");
+        fs::write(&path, "fictional-workspace\n").unwrap();
+        for mode in [0o640, 0o604, 0o660, 0o700] {
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(
+                WriterPrivacy::load(&path).err(),
+                Some(Error::Outage),
+                "mode {mode:o}"
+            );
+        }
+        for mode in [0o600, 0o400] {
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            assert!(WriterPrivacy::load(&path).is_ok(), "mode {mode:o}");
+        }
+        assert_eq!(WriterPrivacy::load(dir.path()).err(), Some(Error::Outage));
+    }
+
+    /// The first identifier is enforced even when the file starts with a UTF-8 BOM.
+    #[test]
+    fn writer_terms_match_bom_prefixed_first_line() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        fs::write(
+            file.path(),
+            "\u{feff}  Fictional-Workspace\r\n# comment\r\n",
+        )
+        .unwrap();
+        let privacy = WriterPrivacy::load(file.path()).unwrap();
+        let mut fact = crate::tests::fact();
+        fact.source.path = "docs/fictional-workspace/notes.md".into();
+        assert_eq!(privacy.guard(&fact), Err(Error::Refused(Refusal::Private)));
+    }
+
+    /// A BOM and comments alone do not establish a writer privacy policy.
+    #[test]
+    fn writer_terms_reject_bom_without_identifiers() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        for contents in ["\u{feff}", "\u{feff}# comment\r\n\r\n"] {
+            fs::write(file.path(), contents).unwrap();
+            assert_eq!(WriterPrivacy::load(file.path()).err(), Some(Error::Outage));
+        }
     }
 }

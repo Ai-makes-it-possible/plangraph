@@ -90,7 +90,7 @@ fn valid_value(value: &str) -> bool {
 /// A duplicate key or a value the grammar cannot read is malformed, never the
 /// first value silently winning.
 fn frontmatter(text: &str) -> Result<Vec<(String, String)>, FileBlock> {
-    let mut lines = text.lines();
+    let mut lines = text.trim_start_matches('\u{feff}').lines();
     if lines.next().map(str::trim_end) != Some("---") {
         return Err(FileBlock::MissingFrontmatter);
     }

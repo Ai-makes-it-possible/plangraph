@@ -42,8 +42,8 @@ fn writer_transport_rejects_private_graph_route_before_opening_token() {
 #[test]
 fn submit_refuses_private_metadata_before_contacting_graph() {
     use std::{io::Write, os::unix::fs::OpenOptionsExt};
-    let dir = std::env::temp_dir().join(format!("og-writer-private-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let fixture = tempfile::tempdir().unwrap();
+    let dir = fixture.path();
     let token_path = dir.join("token");
     let mut token = std::fs::OpenOptions::new()
         .write(true)
@@ -52,8 +52,8 @@ fn submit_refuses_private_metadata_before_contacting_graph() {
         .open(&token_path)
         .unwrap();
     writeln!(token, "fixture-{}", std::process::id()).unwrap();
-    let policy = dir.join("private-terms.txt");
-    std::fs::write(&policy, "fictional-workspace\n").unwrap();
+    let policy = tempfile::NamedTempFile::new_in(dir).unwrap();
+    std::fs::write(policy.path(), "fictional-workspace\n").unwrap();
     let submission = dir.join("submit.jsonl");
     std::fs::write(&submission, serde_json::json!({
         "version": 1, "project": "plangraph", "kind": "Convention",
@@ -68,25 +68,42 @@ fn submit_refuses_private_metadata_before_contacting_graph() {
             "http://127.0.0.1:1/graphs/plangraph-writers",
         )
         .env("OG_MEMORY_WRITER_TOKEN_FILE", &token_path)
-        .env("OG_MEMORY_WRITER_PRIVATE_TERMS_FILE", &policy)
+        .env("OG_MEMORY_WRITER_PRIVATE_TERMS_FILE", policy.path())
         .args(["submit", "--project", "plangraph", "--file"])
         .arg(&submission);
         cmd
     };
-    let config = dir.join("plangraph");
-    std::fs::create_dir(&config).unwrap();
-    std::fs::write(config.join("og-memory-writer.env"), "invalid config\n").unwrap();
-    let outputs = [
+    let config_dir = dir.join("plangraph");
+    std::fs::create_dir(&config_dir).unwrap();
+    let config = config_dir.join("og-memory-writer.env");
+    std::fs::write(&config, "invalid config\n").unwrap();
+    let process_settings = [
         submit()
             .env_remove("HOME")
             .env_remove("XDG_CONFIG_HOME")
             .output()
             .unwrap(),
-        submit().env("XDG_CONFIG_HOME", &dir).output().unwrap(),
+        submit().env("XDG_CONFIG_HOME", dir).output().unwrap(),
     ];
-    std::fs::remove_dir_all(dir).unwrap();
-    for output in outputs {
-        assert_eq!(output.status.code(), Some(2));
+    std::fs::write(
+        &config,
+        format!(
+            "\u{feff}OG_MEMORY_WRITER_BASE_URL=http://127.0.0.1:1/graphs/plangraph-writers\n\
+             OG_MEMORY_WRITER_TOKEN_FILE={}\nOG_MEMORY_WRITER_PRIVATE_TERMS_FILE={}\n",
+            token_path.display(),
+            policy.path().display()
+        ),
+    )
+    .unwrap();
+    let bom_config = submit()
+        .env("XDG_CONFIG_HOME", dir)
+        .env_remove("OG_MEMORY_WRITER_BASE_URL")
+        .env_remove("OG_MEMORY_WRITER_TOKEN_FILE")
+        .env_remove("OG_MEMORY_WRITER_PRIVATE_TERMS_FILE")
+        .output()
+        .unwrap();
+    for output in process_settings.into_iter().chain([bom_config]) {
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
         assert_eq!(
             output.stdout,
             b"{\"verified\":0,\"blocked\":[[1,\"Refused(Private)\"]]}\n"
@@ -104,8 +121,8 @@ fn writer_credential_reads_public_graph_and_is_refused_on_private_graph() {
         os::unix::fs::OpenOptionsExt,
         time::{Duration, Instant},
     };
-    let dir = std::env::temp_dir().join(format!("og-writer-acl-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let fixture = tempfile::tempdir().unwrap();
+    let dir = fixture.path();
     let token_path = dir.join("token");
     let credential = format!("fixture-{}", std::process::id());
     let mut token = std::fs::OpenOptions::new()
@@ -115,8 +132,8 @@ fn writer_credential_reads_public_graph_and_is_refused_on_private_graph() {
         .open(&token_path)
         .unwrap();
     writeln!(token, "{credential}").unwrap();
-    let terms_path = dir.join("private-terms.txt");
-    std::fs::write(&terms_path, "fictional-workspace\n").unwrap();
+    let terms = tempfile::NamedTempFile::new_in(dir).unwrap();
+    std::fs::write(terms.path(), "fictional-workspace\n").unwrap();
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -180,13 +197,13 @@ fn writer_credential_reads_public_graph_and_is_refused_on_private_graph() {
     });
     let shared = || {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_og-memory"));
-        cmd.env("XDG_CONFIG_HOME", &dir)
+        cmd.env("XDG_CONFIG_HOME", dir)
             .env(
                 "OG_MEMORY_WRITER_BASE_URL",
                 format!("{origin}/graphs/plangraph-writers"),
             )
             .env("OG_MEMORY_WRITER_TOKEN_FILE", &token_path)
-            .env("OG_MEMORY_WRITER_PRIVATE_TERMS_FILE", &terms_path)
+            .env("OG_MEMORY_WRITER_PRIVATE_TERMS_FILE", terms.path())
             .env("OG_MEMORY_BASE_URL", format!("{origin}/graphs/plangraph"))
             .env("OG_MEMORY_TOKEN_FILE", &token_path);
         cmd
@@ -197,7 +214,6 @@ fn writer_credential_reads_public_graph_and_is_refused_on_private_graph() {
         .unwrap();
     let private = shared().arg("probe-access").output().unwrap();
     server.join().unwrap();
-    std::fs::remove_dir_all(dir).unwrap();
     assert!(writer.status.success());
     assert!(String::from_utf8(writer.stdout)
         .unwrap()
