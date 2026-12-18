@@ -150,3 +150,20 @@ fn valid_version(version: &str) -> bool {
                 .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
     })
 }
+
+/// Every advertised reusable skill can generate a project fit.
+#[test]
+fn advertised_skills_support_project_fit() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for name in [
+        "coding-principles",
+        "plangraph-planning",
+        "test-coverage",
+        "review",
+        "parallel-work",
+        "research",
+    ] {
+        let project = tempfile::tempdir().unwrap();
+        assert_eq!(run_fit("fit", &root, project.path(), name), Ok(0), "{name}");
+    }
+}

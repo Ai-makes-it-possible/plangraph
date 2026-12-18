@@ -36,7 +36,7 @@ section's pre-work reading without fetching keeper data.
    them). Never write notes, logs or workarounds in place of the port.
 3. Stay inside the item's files. Extend the existing implementation of each capability.
    Add no second copy.
-   Failing tests first: when a check, CI job or finding names failing tests, run only
+   Apply [test coverage](../test-coverage/SKILL.md): when a check, CI job or finding names failing tests, run only
    those tests, fix them and rerun only them until green; then run the affected suite
    once. Never start a fix round with the full suite.
    For a failing test or review finding, commit a regression test for the whole class and record the search in the commit body as `Class-Search: <pattern> -> <n> hits, <m> changed`.
