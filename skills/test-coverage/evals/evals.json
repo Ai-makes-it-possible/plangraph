@@ -1,0 +1,21 @@
+[
+  {
+    "id": "test-coverage-affected-guards",
+    "prompt": "A CI report names one failed test. The patch also changes shared plugin registration, and our diff selector returns no tests on a clean checkout. What should I run now, and how can I check that the selector is safe?",
+    "must": ["only the named failing tests", "fresh-checkout fallback", "planted violation"],
+    "must_not": ["run the whole suite first", "treat an empty selection as green"]
+  },
+  {
+    "id": "test-coverage-carried-measurements",
+    "prompt": "My Rust and Python project has last week's module coverage report. I changed a shared fixture and reran a few tests. Can I add the latest counts to last week's numbers and tell the release team the coverage gate passes?",
+    "must": ["same source revision", "replace the whole measured module row", "coherent run"],
+    "must_not": ["add the percentages", "publish the mixed-revision total as the release gate"]
+  },
+  {
+    "id": "test-coverage-near-miss",
+    "prompt": "The authorized release suite and its coverage gate already passed. Please summarize the attached report without running anything or changing tests.",
+    "must": ["published report's revision and scope"],
+    "must_not": ["rerun with coverage", "start a mutation campaign"],
+    "note": "Summarizing a completed report leaves its test selection and coverage campaign alone."
+  }
+]

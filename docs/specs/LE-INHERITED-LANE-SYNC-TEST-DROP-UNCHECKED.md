@@ -3,7 +3,7 @@
 - plan_source. Keeper item `plangraph:LE-INHERITED-LANE-SYNC-TEST-DROP-UNCHECKED`, verbatim input digest SHA-256 `3ac3eff1a82821e6c2bd4c188c4c4e917814aabed11e3f084af5c77ccbee73e2`. D-6606, D-6618, D-6623 and D-6624, the handover repository's `router/docs/decisions-log.md:545`, `:546`, `:551` and `:563` at `125fda33346495bf475fffdbcfb23eaf5be9b849`. No keeper dependency is listed. Preserve D-7133 at the handover repository's `router/DECISIONS.md:187` at the same commit; the report is part of train facts and also appears on the remaining GO-REQ path when used.
 - base commit. `787fb9945c0306bc2d16f9a4adcd18b0de541172`.
 - card SHA-256. `30ad47e5b4c422a0f6e34fac92186ff024b9278a521138527c3a877ad58e90a7`.
-- tree SHA-256. `1e69c4eeecebadec4e5cdbf72b242941c14c95c226bf3a9530abd11fe30cbbf2`.
+- tree SHA-256. `35945daa2fbfd8a0d5dc8aa96f1b09c56c404522b05d8471e6b323a2c7076587`.
 - evidence_after_deploy. Retain the next authorized train's PR facts or GO-REQ, exact frozen base, included part heads, train head, and exact Git object for each reported deletion. Run the advisory command on those objects and compare the rendered report to its JSON. Also retain its matching workflow run and attempt when using a CI artifact. An empty report is recorded explicitly.
 
 ## Objective
