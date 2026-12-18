@@ -219,7 +219,7 @@ def postgres_test_source(path, source=""):
     path = Path(path)
     if path.parts[:2] == ("tests", "contract"):
         return True
-    with __import__("contextlib").suppress(OSError, ValueError, subprocess.SubprocessError): return json.loads(subprocess.run([os.environ.get("PLANGRAPH_BIN") or shutil.which("plangraph") or Path(__file__).resolve().parents[1] / "rust/target/debug" / ("plangraph.exe" if os.name == "nt" else "plangraph"), "postgres-test-source", path.as_posix()], input=source, encoding="utf-8", capture_output=True, check=True, timeout=10).stdout)
+    with __import__("contextlib").suppress(OSError, ValueError, subprocess.SubprocessError): result = run_test_process([os.environ.get("PLANGRAPH_BIN") or shutil.which("plangraph") or Path(__file__).resolve().parents[1] / "rust/target/debug" / ("plangraph.exe" if os.name == "nt" else "plangraph"), "postgres-test-source", path.as_posix()], input=source, encoding="utf-8", stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10, taskkill_timeout=5); result.check_returncode(); return json.loads(result.stdout)
     return path.parent == Path("tests") and (
         path.name in POSTGRES_TEST_NAMES or KEEPER_TEST_RE.fullmatch(path.as_posix()) is not None
     )
