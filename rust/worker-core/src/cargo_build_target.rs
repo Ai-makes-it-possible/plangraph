@@ -1,5 +1,5 @@
 //! Cargo placement for a build run.
-use crate::{cargo_cache, disk_runtime::DiskSpace, work_disks as disks};
+use crate::{disk_runtime::DiskSpace, work_disks as disks};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -14,6 +14,12 @@ pub const PIN_ENV: &str = "PLANGRAPH_ADMITTED_CARGO_TARGET";
 const FREE_PERCENT: &str = "PLANGRAPH_DISK_MIN_FREE_PERCENT";
 const PRIMARY: &str = "plangraph/cargo-target";
 pub(crate) const UNAVAILABLE: &str = "work mount unavailable";
+
+#[path = "cargo_build_mount_probe.rs"]
+mod probe;
+#[path = "cargo_build_profile.rs"]
+mod profile;
+use probe::BuildMountProbe;
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Placement {
@@ -52,10 +58,10 @@ pub struct BuildRoot {
 }
 
 pub fn inventory() -> (Vec<BuildRoot>, Vec<Sample>) {
-    disks::build_inventory_with(
-        env::var_os(BUILD_MOUNTS).as_deref(),
-        &crate::host_readiness::BuildMountProbe,
-    )
+    let mounts = profile::BuildConfig::local()
+        .ok()
+        .and_then(|config| config.mounts);
+    disks::build_inventory_with(mounts.as_deref(), &BuildMountProbe)
 }
 pub trait MountProbe {
     fn mount_points(&self) -> io::Result<Vec<PathBuf>>;
@@ -68,13 +74,36 @@ pub trait MountProbe {
 
 /// Resolve a new admission or revalidate the headroom on a saved run's mount.
 pub fn resolve(pin: Option<&Placement>) -> io::Result<Placement> {
-    resolve_with(
-        env::var_os(BUILD_MOUNTS).as_deref(),
-        env::var_os(FREE_PERCENT).as_deref(),
-        pin,
-        || Ok(cargo_cache::shared_cache_roots()?.remove(0)),
-        &crate::host_readiness::BuildMountProbe,
-    )
+    profile::BuildConfig::local()?.resolve(pin)
+}
+
+/// Admit a writer on the receiving host and replace old unmounted pins using its build drives.
+pub fn resolve_native(pin: Option<&Placement>, resume: bool, host: &str) -> io::Result<Placement> {
+    let config = profile::BuildConfig::local()?;
+    if let Some(pin) = pin.filter(|pin| pin.mount.is_none()) {
+        pin.revalidate()?;
+    }
+    let mounted = pin.and_then(|pin| Some((pin, pin.mount.as_ref()?)));
+    if let Some((pin, mount)) = mounted {
+        if !configured_mounts(config.mounts.as_deref()).is_some_and(|mounts| mounts.contains(mount))
+        {
+            return Err(io::Error::other(format!(
+                "disk_low: host {}: pinned Cargo mount is absent from {BUILD_MOUNTS}",
+                config.host.as_deref().unwrap_or(host)
+            )));
+        }
+        if !resume {
+            pin.revalidate()?;
+            return Ok(pin.clone());
+        }
+    }
+    if config.mounts.is_none() {
+        return Err(io::Error::other(format!(
+            "disk_low: host {}: missing build drives in host profile or {BUILD_MOUNTS}",
+            config.host.as_deref().unwrap_or(host)
+        )));
+    }
+    config.resolve(mounted.map(|(pin, _)| pin))
 }
 
 /// Resolve a trusted child invocation. An explicit pin is checked without sampling headroom.
@@ -114,7 +143,7 @@ impl Placement {
 
     /// Check a trusted pin at an operation boundary without changing the admission record.
     pub fn revalidate(&self) -> io::Result<()> {
-        self.validate_with(&crate::host_readiness::BuildMountProbe)
+        self.validate_with(&BuildMountProbe)
     }
 
     pub fn lost_mount(&self) -> io::Error {
@@ -164,11 +193,27 @@ pub fn resolve_with(
     legacy: impl FnOnce() -> io::Result<PathBuf>,
     probe: &impl MountProbe,
 ) -> io::Result<Placement> {
+    resolve_configured(list, percent, pin, legacy, probe, None)
+}
+
+/// Apply profile selection to the same filesystem samples used by admission.
+fn resolve_configured(
+    list: Option<&OsStr>,
+    percent: Option<&OsStr>,
+    pin: Option<&Placement>,
+    legacy: impl FnOnce() -> io::Result<PathBuf>,
+    probe: &impl MountProbe,
+    policy: Option<&profile::BuildPolicy>,
+) -> io::Result<Placement> {
     if let Some(pin) = pin {
         pin.validate_with(probe)?;
         if let Some(mount) = &pin.mount {
             disks::select_with(&[mount], disks::minimum_percent(percent)?, |path| {
-                probe.sample(path)
+                let space = probe.sample(path)?;
+                if policy.is_some_and(|policy| !policy.accepts(path, space.free)) {
+                    return Err(io::Error::other("below host profile build floor"));
+                }
+                Ok(space)
             })?;
         }
         return Ok(pin.clone());
@@ -190,6 +235,12 @@ pub fn resolve_with(
                     .sample(mount)
                     .map_err(|_| io::Error::other(UNAVAILABLE))?;
                 identities.insert(mount.to_path_buf(), identity);
+                Ok(space)
+            })
+            .and_then(|space| {
+                if policy.is_some_and(|policy| !policy.accepts(mount, space.free)) {
+                    return Err(io::Error::other("below host profile build floor"));
+                }
                 Ok(space)
             });
         let mut sample = Sample {
@@ -218,6 +269,10 @@ pub fn resolve_with(
         samples.push(sample);
         result
     })?;
+    let (mount, space) = match policy.filter(|policy| policy.selects_by_rule()) {
+        Some(policy) => policy.pick(&samples)?,
+        None => (mount, space),
+    };
     let (device, inode) = identities[mount];
     Ok(Placement {
         schema: 1,

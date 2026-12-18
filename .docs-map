@@ -292,3 +292,6 @@ rust/pg-train-model/tests/protocol*.rs -> rust/pg-train-model/README.md
 rust/plangraph-cli/src/evidence.rs -> docs/operations/windows-popup-diagnostics.md
 rust/plangraph-cli/src/evidence/popup.rs -> docs/operations/windows-popup-diagnostics.md
 rust/plangraph-cli/tests/popup_evidence.rs -> docs/operations/windows-popup-diagnostics.md
+rust/worker-core/src/cargo_build_profile.rs -> docs/operations/spawner-disk-admission.md
+rust/plangraph-cli/src/host_sync_release/process_reader.rs -> docs/host-tools.md
+rust/worker-core/src/cargo_build_mount_probe.rs -> docs/operations/spawner-disk-admission.md

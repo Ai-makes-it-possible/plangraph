@@ -170,7 +170,7 @@ pub fn home_form(value: &str) -> String {
 }
 
 /// `$HOME/` and `~/` replaced by `home` at the start of every `:`-separated entry.
-fn expand_home(value: &str, home: &str) -> String {
+pub(crate) fn expand_home(value: &str, home: &str) -> String {
     let home = home.trim_end_matches('/');
     value
         .split(':')
@@ -183,6 +183,29 @@ fn expand_home(value: &str, home: &str) -> String {
 }
 
 impl HostProfile {
+    /// Advance the persisted pick count for a round-robin role in the local state directory.
+    pub fn next_cursor(&self, state: &Path, role: DriveRole) -> std::io::Result<u64> {
+        use std::{fs, io, io::Write};
+        let dir = state.join("host-profile-cursor");
+        fs::create_dir_all(&dir)?;
+        let file = dir.join(format!("{}-{}", self.host, role.name()));
+        let _lock = crate::lockfile::lock_with_retry(
+            &file.with_extension("lock"),
+            std::time::Duration::from_secs(2),
+            &mut rand::rng(),
+        )
+        .map_err(io::Error::other)?;
+        let current = match fs::read_to_string(&file) {
+            Ok(text) => text.trim().parse::<u64>().map_err(io::Error::other)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
+            Err(error) => return Err(error),
+        };
+        let mut pending = tempfile::NamedTempFile::new_in(&dir)?;
+        writeln!(pending, "{}", current.wrapping_add(1))?;
+        pending.persist(file).map_err(|error| error.error)?;
+        Ok(current)
+    }
+
     /// Resolve the configured fleet limit while accepting profiles in migration.
     pub fn writer_limit(&self) -> Option<u32> {
         self.writer_places.or(self.max_writers)

@@ -262,3 +262,12 @@ A leased Cargo command samples the pool's busy slots at launch. Each gets the
 effective CPU count divided by the busy slots, with a floor of two for both
 `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS`. Explicit environment values win.
 On Linux the build runs at niceness 10 or lower scheduling priority.
+
+Native writer admission resolves on the receiving host. It looks up the local
+registry's `self` entry and reads that host's build drives from
+`configuration/hosts/<id>.toml` in its registered product checkout. The profile
+takes precedence over the registry's build mount environment and the invocation
+environment. A native writer requires a configured build mount, including when
+it resumes a run that previously used an unmounted Cargo target. A missing
+setting produces a `disk_low` refusal naming the host. The ordinary host probe
+also reads the profile so CLI, MCP and service launches see the same drives.

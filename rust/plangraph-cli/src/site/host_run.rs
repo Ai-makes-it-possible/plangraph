@@ -11,6 +11,7 @@ mod script;
 use pg_worker_core::host_profile::{
     home_form, Drive,
     DriveRole::{Build, Worktree},
+    Selection,
 };
 use pg_worker_core::hosts::{HostEntry, HostRegistry, Transport};
 use pg_worker_core::run::record::new_run_id;
@@ -218,21 +219,6 @@ fn remote_free_gb(prefix: &[String], path: &str) -> Option<u64> {
     Some(kib >> 20)
 }
 
-/// The running pick count of a host's role, kept in the state directory so round-robin rotates
-/// across runs; it is advanced by this call.
-fn next_cursor(home: &Path, host: &str, role: &str) -> u64 {
-    let dir = crate::paths::state(home).join("host-profile-cursor");
-    let file = dir.join(format!("{host}-{role}"));
-    let current = std::fs::read_to_string(&file)
-        .ok()
-        .and_then(|text| text.trim().parse().ok())
-        .unwrap_or(0);
-    if std::fs::create_dir_all(&dir).is_ok() {
-        let _ = std::fs::write(&file, (current + 1).to_string());
-    }
-    current
-}
-
 pub struct Outcome {
     pub host: String,
     pub head: String,
@@ -289,7 +275,13 @@ pub fn run(home: &Path, cfg: &SiteConfig, req: &Request) -> Result<Outcome, Stri
             if profile.drives_for(role).is_empty() {
                 continue;
             }
-            let cursor = next_cursor(home, &host.id, role.name());
+            let cursor = if profile.rule(role) == Selection::RoundRobin {
+                profile
+                    .next_cursor(&crate::paths::state(home), role)
+                    .map_err(|error| error.to_string())?
+            } else {
+                0
+            };
             let drive = profile.pick(role, cursor, &free).ok_or_else(|| {
                 format!(
                     "host profile: no {} drive with room on {}",

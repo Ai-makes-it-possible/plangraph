@@ -11,6 +11,8 @@ fn readiness_rejects_a_cargo_target_blocked_by_a_file() {
         let mut command = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"));
         command
             .current_dir(temp.path())
+            .env("HOME", temp.path())
+            .env("XDG_CONFIG_HOME", temp.path().join("config"))
             .args(["host", "startup-writability", "--state"])
             .arg(state)
             .env("PLANGRAPH_CARGO_TARGET_DIR", target)
@@ -62,6 +64,7 @@ fn python_build_target_agrees_with_rust() {
         let configure = |cmd: &mut Command| {
             cmd.current_dir(temp.path())
                 .env("HOME", temp.path())
+                .env("XDG_CONFIG_HOME", temp.path().join("config"))
                 .env("PLANGRAPH_BUILD_MOUNTS", mounts)
                 .env_remove("PLANGRAPH_DISK_MIN_FREE_PERCENT")
                 .env_remove("PLANGRAPH_ADMITTED_CARGO_TARGET")
@@ -117,7 +120,9 @@ fn work_disk_cli_and_native_writer_name_the_unavailable_mount() {
     let binary = env!("CARGO_BIN_EXE_pg-spawnd");
     let command = || {
         let mut cmd = Command::new(binary);
-        cmd.env("PLANGRAPH_WORKTREE_MOUNTS", &mount)
+        cmd.env("HOME", temp.path())
+            .env("XDG_CONFIG_HOME", temp.path().join("config"))
+            .env("PLANGRAPH_WORKTREE_MOUNTS", &mount)
             .env_remove("PLANGRAPH_DISK_MIN_FREE_PERCENT");
         cmd
     };
@@ -176,4 +181,84 @@ fn wsl_cache_guard_exposes_the_host_command_and_refuses_zero() {
         .unwrap();
     assert!(!invalid.status.success(), "{invalid:?}");
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("positive integer"));
+}
+
+/// A direct launch uses the receiving host profile even with a stale legacy pin.
+#[cfg(unix)]
+#[test]
+fn native_admission_consults_target_profile_without_service_environment() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let config = root.join("config/plangraph");
+    let profiles = root.join("configuration/hosts");
+    let run = root.join("state/runs/run-profile");
+    for directory in [&config, &profiles, &run] {
+        std::fs::create_dir_all(directory).unwrap();
+    }
+    std::fs::write(
+        config.join("hosts.json"),
+        serde_json::json!({"self":"target-worker", "hosts":[{
+            "id":"target-worker", "roles":["implement"], "repos":{"plangraph":{"root":root}}
+        }]})
+        .to_string(),
+    )
+    .unwrap();
+    let offline = root.join("offline-drive");
+    let profile = profiles.join("target-worker.toml");
+    std::fs::write(
+        &profile,
+        format!(
+            "host = 'target-worker'\n[[drives]]\npath = '{}'\nroles = ['build']\norder = 1\n",
+            offline.display()
+        ),
+    )
+    .unwrap();
+    let record = run.join("record.json");
+    let request = run.join("native-request.json");
+    std::fs::write(
+        &request,
+        serde_json::json!({
+            "record":{"host":"target-worker", "repo": root, "run_id":"run-profile"},
+            "record_path":record,
+            "cargo_build":pg_worker_core::cargo_build_target::Placement::legacy(root.join("legacy")),
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+            .args(args)
+            .env("HOME", root)
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env_remove("PLANGRAPH_BUILD_MOUNTS")
+            .env_remove("PLANGRAPH_WORKTREE_MOUNTS")
+            .env_remove("PLANGRAPH_HOST_NAME")
+            .env_remove("PLANGRAPH_CARGO_TARGET_DIR")
+            .env_remove("PLANGRAPH_DISK_MIN_FREE_PERCENT")
+            .output()
+            .unwrap()
+    };
+    let refused = || {
+        let output = invoke(&["native-writer", request.to_str().unwrap()]);
+        assert!(output.status.success(), "{output:?}");
+        let row: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+        assert_eq!(row["status"], "refused", "{row}");
+        assert_eq!(row["exit_code"], 8);
+        row["reason"].as_str().unwrap().to_owned()
+    };
+    let reason = refused();
+    assert!(reason.contains(offline.to_str().unwrap()), "{reason}");
+    let probe = invoke(&["host", "build-target"]);
+    assert_eq!(probe.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&probe.stderr).contains(offline.to_str().unwrap()));
+    std::fs::remove_file(profile).unwrap();
+    let reason = refused();
+    assert!(reason.contains("target-worker"), "{reason}");
+    assert!(reason.contains("PLANGRAPH_BUILD_MOUNTS"), "{reason}");
+    let probe = invoke(&["host", "build-target"]);
+    assert_eq!(probe.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&probe.stderr).contains("PLANGRAPH_BUILD_MOUNTS"));
+    assert!(!run.join("worktree").exists());
+    assert!(!root.join("legacy").exists());
 }
