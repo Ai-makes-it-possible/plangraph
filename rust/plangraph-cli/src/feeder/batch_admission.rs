@@ -2,11 +2,49 @@
 use super::{adapters::Keeper, selection, specs, Env, Task, Transport};
 use pg_worker_core::run::record::{normalize_item_key, valid_item_key};
 use serde_json::Value;
-use std::{collections::BTreeSet, io::Read, path::Path};
+use std::{
+    collections::BTreeSet,
+    io::{Read, Seek, Write},
+    path::Path,
+    process::Command,
+    time::{Duration, Instant},
+};
 
 pub(super) const MIN_ITEMS: usize = 5;
 pub(super) const MAX_ITEMS: usize = 20;
 const USAGE: &str = "usage: plangraph batch admit [--repo PATH] (spawn card on stdin)";
+
+/// Use the spawner's run-scope guard at the CLI batch boundary before choosing a worker.
+fn check_native_duplicate(env: &Env, repo: &Path, card: &Value) -> Result<(), String> {
+    let unreadable = |_| "native batch admission unavailable".to_owned();
+    let mut input = tempfile::tempfile().map_err(unreadable)?;
+    write!(input, "{}", serde_json::json!({"card":card})).map_err(unreadable)?;
+    input.rewind().map_err(unreadable)?;
+    let mut command = Command::new("pg-spawnd");
+    command
+        .current_dir(repo)
+        .envs(env)
+        .args(["native-writer-policy", "duplicate-batch"])
+        .stdin(input);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let output = pg_worker_core::host_command::capture_until(
+        &mut command,
+        Some((deadline, deadline)),
+        &mut false,
+        false,
+        Ok,
+    )
+    .map_err(unreadable)?;
+    let unavailable = "native batch admission unavailable";
+    if !output.status.success() {
+        return Err(unavailable.into());
+    }
+    let receipt: Value = serde_json::from_slice(&output.stdout).map_err(|_| unavailable)?;
+    if receipt["admitted"] != true {
+        return Err(receipt["error"].as_str().unwrap_or(unavailable).into());
+    }
+    Ok(())
+}
 
 /// Validate and count distinct items before consulting Keeper for a short-batch exception.
 fn check(
@@ -94,7 +132,7 @@ fn related_ready(
 
 /// Validate the spawn card from stdin and return a refusal before placement.
 pub fn run(env: &Env, args: &[String]) -> i32 {
-    let result = (|| {
+    let result: Result<(), String> = (|| {
         let repo = match args {
             [] => Path::new("."),
             [flag, path] if flag == "--repo" => Path::new(path),
@@ -113,7 +151,11 @@ pub fn run(env: &Env, args: &[String]) -> i32 {
         check(&card, |keys| {
             related_ready(&Keeper { env }, repo, keys)
                 .map_err(|error| format!("batch_size: cannot verify related ready items: {error}"))
-        })
+        })?;
+        if card["run_kind"] == "native-codex" {
+            check_native_duplicate(env, repo, &card)?;
+        }
+        Ok(())
     })();
     match result {
         Ok(()) => 0,
@@ -181,4 +223,32 @@ mod tests {
         let keys = BTreeSet::from(["demo:BATCH-0".to_owned()]);
         assert!(!related_ready(&keeper, repo.path(), &keys).unwrap());
     }
+}
+
+/// A configured state directory reaches the duplicate check subprocess.
+#[cfg(all(test, unix))]
+#[test]
+fn alpha_regression_batch_preflight_uses_effective_spawn_state() {
+    let fixture = tempfile::tempdir().unwrap();
+    let state = fixture.path().join("run-state");
+    let path = std::env::join_paths(std::iter::once(fixture.path().to_owned()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap()
+    .into_string()
+    .unwrap();
+    pg_worker_core::executable_test_support::write_private_executable(
+        fixture.path().join("pg-spawnd"),
+        "#!/bin/sh\n[ \"$PLANGRAPH_SPAWN_STATE\" = \"$FIXTURE_STATE\" ] || exit 1\nprintf '%s\\n' '{\"admitted\":false,\"error\":\"duplicate_batch: run-fixture\"}'\n",
+    );
+    let state = state.to_str().unwrap().to_owned();
+    let env = Env::from([
+        ("PATH".into(), path),
+        ("PLANGRAPH_SPAWN_STATE".into(), state.clone()),
+        ("FIXTURE_STATE".into(), state),
+    ]);
+    assert_eq!(
+        check_native_duplicate(&env, fixture.path(), &serde_json::json!({})).unwrap_err(),
+        "duplicate_batch: run-fixture"
+    );
 }

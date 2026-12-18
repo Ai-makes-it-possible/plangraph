@@ -94,7 +94,8 @@ pub fn prepare_ready(ready: &Value) -> Result<(Value, Vec<Value>), String> {
         });
     Ok((prepared, skipped))
 }
-fn family(key: &str) -> String {
+/// Resolve the same item family for batching and fleet attempt history.
+pub(super) fn family(key: &str) -> String {
     let (project, bare) = key.split_once(':').unwrap_or((key, ""));
     format!("{project}:{}", bare.split('-').next().unwrap_or(bare)).to_ascii_uppercase()
 }

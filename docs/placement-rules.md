@@ -5,10 +5,16 @@
 Default CLI/MCP admission and SSH target selection use the registry role RAM
 reservation above `caps.mem_floor_mb`. Native writer admission also checks the
 host's writer places.
+
+Feeder batch preflight checks the configured spawner state for an existing
+native writer holding any requested item key or the same push ref. A queued
+writer can hold its scope before it receives a writer place.
+
 The shared placement fixture uses the Cargo-built `pg-spawnd` and a temporary
 host profile. It fixes local hardware at one writer place and supplies a
 build-drive mount on debug Linux or a pinned legacy Cargo target on other
 builds, so disk refusal checks are independent of the runner's setup.
+
 Healthy, fresh targets are ranked by available RAM above their floor, then name.
 The overflow routing file supplies `hosts`, the `public_repos` allowlist and
 the orchestration thresholds below; legacy local limit overrides are ignored. A repository absent from the allowlist
@@ -42,10 +48,11 @@ entry can set `writer_places` for a host whose profile leaves the limit unset.
 A worker's default is the lower of one place per eight CPU cores and one place
 per 12 GiB of total memory. An orchestration-only host defaults to zero and is
 considered after workers when it has places. The target host counts its running
-and waiting native writers and publishes a run record under the admission lock.
-Waiting native writers retain their own lane keys. Unrelated lanes can start
-when the host has another place.
-Checks and fix rounds within that run keep its place.
+and waiting native writers that hold a writer place and publishes a run record
+under the admission lock. Waiting native writers retain their own lane keys.
+Unrelated lanes can start when the host has another place. Checks and fix
+rounds keep the place while active. A writer in build backoff releases it
+until the retry begins.
 Site profiles can put project IDs and independent limits in
 `[project_writer_places]`. The default table is empty. Runs are matched from
 their checkout name or item-key project, and a listed project's writers use

@@ -1,14 +1,14 @@
 //! Omnigraph 0.13 HTTP boundary; no retries or redirect following.
 //! Companion publication uses a conditional receipt-state follow-up.
-use crate::{credentials::read_token, io::Error};
+use crate::{credentials::read_token, io::Error, writer_privacy::WriterPrivacy};
 use serde::Serialize;
 use serde_json::Value;
-use std::{path::Path, time::Duration};
+use std::{cell::Cell, io::Read, path::Path, time::Duration};
 
 #[path = "http_publish.rs"]
 mod publish;
 #[path = "http_recall.rs"]
-mod recall;
+pub(crate) mod recall;
 
 /// Approved V1 capabilities shared by the binary and HTTP reconstruction.
 pub fn capabilities() -> crate::Capabilities {
@@ -19,6 +19,8 @@ pub struct Http {
     agent: ureq::Agent,
     base: String,
     token: String,
+    writer: Option<WriterPrivacy>,
+    contract_mismatch: Cell<bool>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -81,15 +83,66 @@ impl Http {
                 .into(),
             base: base.trim_end_matches('/').into(),
             token: read_token(token_file)?,
+            writer: None,
+            contract_mismatch: Cell::new(false),
         })
+    }
+
+    /// Check the canonical writer graph before a writer credential is opened.
+    pub fn is_writer_graph(base: &str) -> bool {
+        base.trim_end_matches('/')
+            .parse::<ureq::http::Uri>()
+            .is_ok_and(|uri| uri.path() == "/graphs/plangraph-writers")
+    }
+
+    /// Open a writer-scoped transport and apply privacy checks to reads and writes.
+    pub fn new_writer(
+        base: &str,
+        token_file: &Path,
+        private_terms: &Path,
+        timeout: Duration,
+    ) -> Result<Self, Error> {
+        if !Self::is_writer_graph(base) {
+            return Err(Error::InvalidScope);
+        }
+        let writer = WriterPrivacy::load(private_terms)?;
+        let mut http = Self::new(base, token_file, timeout)?;
+        http.writer = Some(writer);
+        Ok(http)
+    }
+
+    /// The host copy is scoped to the central plangraph graph.
+    pub fn is_plangraph(&self) -> bool {
+        self.base
+            .parse::<ureq::http::Uri>()
+            .is_ok_and(|uri| uri.path() == "/graphs/plangraph")
+    }
+
+    /// Open the read-only 0.13 baseline stream for the central graph.
+    pub fn graph_baseline(&self) -> Result<impl Read, Error> {
+        if !self.is_plangraph() {
+            return Err(Error::InvalidScope);
+        }
+        let response = self
+            .send("changes/baseline", b"{}", None)
+            .map_err(read_error)?;
+        if !response.status().is_success() {
+            return Err(Error::Unavailable);
+        }
+        Ok(response.into_body().into_reader())
     }
 
     pub fn query<P: Serialize>(&self, request: &Request<'_, P>) -> Result<Value, Error> {
         self.post("query", request, None)
     }
 
-    /// Check server liveness and prove an authenticated read of the plangraph hub.
-    pub fn probe_access(&self) -> Result<(), AccessError> {
+    /// Whether a graph response specifically reported a contract mismatch.
+    pub fn contract_mismatch(&self) -> bool {
+        self.contract_mismatch.get()
+    }
+
+    /// Run the unauthenticated service health check on the configured origin.
+    pub fn check_health(&self) -> Result<(), AccessError> {
         let uri: ureq::http::Uri = self
             .base
             .parse()
@@ -99,11 +152,28 @@ impl Http {
             uri.scheme_str().ok_or(AccessError::HealthUnavailable)?,
             uri.authority().ok_or(AccessError::HealthUnavailable)?
         );
-        match self.agent.get(health).call() {
-            Ok(response) if response.status() == 200 => {}
-            Err(ureq::Error::Timeout(_)) => return Err(AccessError::HealthTimeout),
-            _ => return Err(AccessError::HealthUnavailable),
+        match self
+            .agent
+            .get(health)
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .call()
+        {
+            Ok(response) if response.status() == 200 => Ok(()),
+            Ok(mut response) => {
+                self.observe_contract(&mut response);
+                Err(AccessError::HealthUnavailable)
+            }
+            Err(ureq::Error::Timeout(_)) => Err(AccessError::HealthTimeout),
+            Err(_) => Err(AccessError::HealthUnavailable),
         }
+    }
+
+    /// Check service health and prove an authenticated read of the Plangraph hub.
+    pub fn probe_access(&self) -> Result<(), AccessError> {
+        self.check_health()?;
+        let uri: ureq::http::Uri = self.base.parse().map_err(|_| AccessError::WrongGraph)?;
         if uri.path() != "/graphs/plangraph" {
             return Err(AccessError::WrongGraph);
         }
@@ -169,6 +239,7 @@ impl Http {
         self.post("mutate/if-graph-commit", request, Some(if_graph_commit))
     }
 
+    /// Submit a query or conditional write and classify failures for the caller.
     fn post<P: Serialize>(
         &self,
         route: &str,
@@ -186,12 +257,25 @@ impl Http {
         let body = serde_json::to_vec(body).map_err(|_| Error::Outage)?;
         let mut response = self.send(route, &body, expected).map_err(|e| match e {
             ureq::Error::StatusCode(412) => Error::Conflict,
-            _ => failure(),
+            _ if expected.is_some() => failure(),
+            error => read_error(error),
         })?;
         if !response.status().is_success() {
-            return Err(failure());
+            return Err(if expected.is_some() {
+                failure()
+            } else {
+                Error::Unavailable
+            });
         }
-        Self::response_json(&mut response).map_err(|_| failure())
+        Self::response_json(&mut response).map_err(|error| {
+            if expected.is_some() {
+                return failure();
+            }
+            match read_error(error) {
+                Error::Outage => Error::Outage,
+                _ => Error::Unverified,
+            }
+        })
     }
 
     fn send(
@@ -209,7 +293,27 @@ impl Http {
         if let Some(commit) = expected {
             request = request.header("Omnigraph-If-Graph-Commit", commit);
         }
-        request.send(body)
+        let mut response = request
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .send(body)?;
+        let status = response.status().as_u16();
+        self.observe_contract(&mut response);
+        if status >= 400 {
+            return Err(ureq::Error::StatusCode(status));
+        }
+        Ok(response)
+    }
+
+    /// Record only an explicit compatibility error, leaving successful bodies unread.
+    fn observe_contract(&self, response: &mut ureq::http::Response<ureq::Body>) {
+        if response.status() == 400
+            && Self::response_json(response)
+                .is_ok_and(|body| body["code"] == "api_contract_mismatch")
+        {
+            self.contract_mismatch.set(true);
+        }
     }
 
     fn response_json(
@@ -220,6 +324,18 @@ impl Http {
             .with_config()
             .limit(1024 * 1024)
             .read_json()
+    }
+}
+
+/// Reads fail closed on refusals while connectivity and service failures can fall back.
+fn read_error(error: ureq::Error) -> Error {
+    match error {
+        ureq::Error::StatusCode(500..=599)
+        | ureq::Error::ConnectionFailed
+        | ureq::Error::HostNotFound
+        | ureq::Error::Timeout(_) => Error::Outage,
+        ureq::Error::Io(error) if error.kind() != std::io::ErrorKind::InvalidData => Error::Outage,
+        _ => Error::Unavailable,
     }
 }
 

@@ -32,6 +32,35 @@ fn commit(repo: &Path, message: &str) {
     git(repo, &["commit", "-qm", message]);
 }
 
+/// Run the refresh fixture with unusable site settings confined to a child process.
+#[test]
+fn refresh_fixture_ignores_inherited_worktree_settings() {
+    let site = tempfile::tempdir().unwrap();
+    let state = site.path().join("site-state");
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "probe_labels_a_real_conflict_and_never_remerges_a_behind_head",
+            "--nocapture",
+        ])
+        .env(
+            pg_worker_core::work_disks::WORKTREE_MOUNTS,
+            site.path().join("missing"),
+        )
+        .env(pg_worker_core::host_profile::WORKTREE_POLICY, "ordered:0")
+        .env("PLANGRAPH_DISK_MIN_FREE_PERCENT", "invalid")
+        .env("PLANGRAPH_SPAWN_STATE", &state)
+        .output()
+        .unwrap();
+    assert!(!state.exists(), "cleanup touched inherited site state");
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
 fn probe_labels_a_real_conflict_and_never_remerges_a_behind_head() {
     let tmp = tempfile::tempdir().unwrap();
@@ -101,10 +130,35 @@ esac"#,
         &repo.join(".git/hooks/pre-merge-commit"),
         "echo merge >> \"$FIXTURE/merges\"",
     );
-    let invoke = || {
-        Command::new(env!("CARGO_BIN_EXE_pg-repo-sync"))
+    let state = root.join("state");
+    let isolated_command = |mount: Option<&Path>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pg-repo-sync"));
+        command
+            .env_remove(pg_worker_core::work_disks::WORKTREE_MOUNTS)
+            .env_remove(pg_worker_core::host_profile::WORKTREE_POLICY)
+            .env_remove("PLANGRAPH_DISK_MIN_FREE_PERCENT");
+        if let Some(mount) = mount {
+            command
+                .env(pg_worker_core::work_disks::WORKTREE_MOUNTS, mount)
+                .env(pg_worker_core::host_profile::WORKTREE_POLICY, "ordered:0");
+        }
+        command
             .env("HOME", root)
+            .env("PLANGRAPH_SPAWN_STATE", &state)
             .env("XDG_CONFIG_HOME", root.join(".config"))
+            .env(
+                "PATH",
+                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+            )
+            .env("FIXTURE", root)
+            .env("GIT_AUTHOR_NAME", "Fixture")
+            .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Fixture")
+            .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid");
+        command
+    };
+    let invoke = |mount: Option<&Path>| {
+        isolated_command(mount)
             .args([
                 "refresh-prs",
                 "--repo",
@@ -114,19 +168,10 @@ esac"#,
                 "--notify",
             ])
             .arg(bin.join("notify"))
-            .env(
-                "PATH",
-                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
-            )
-            .env("FIXTURE", root)
-            .env("GIT_AUTHOR_NAME", "Fixture")
-            .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
-            .env("GIT_COMMITTER_NAME", "Fixture")
-            .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
             .output()
             .unwrap()
     };
-    let out = invoke();
+    let out = invoke(None);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     // A behind part that merges cleanly is not re-merged with main: its head stays as the writer pushed it.
     assert_eq!(git(&remote, &["rev-parse", "union"]), union);
@@ -148,9 +193,32 @@ esac"#,
         1
     );
 
+    let journal = fs::read_to_string(state.join("cleanup.ndjson")).unwrap();
+    let completed: Vec<_> = journal
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|row| row["event"] == "removed")
+        .collect();
+    assert_eq!(completed.len(), 2);
+    assert!(completed
+        .iter()
+        .all(|row| row["rule"] == "pr-refresh-checkout" && row["repo"] == repo.to_str().unwrap()));
+
     // Without the conflicting PR a sweep succeeds.
     fs::write(&prs, format!(r#"[{{"number":1,"headRefName":"union","headRefOid":"{union}","isCrossRepository":false}}]"#)).unwrap();
-    assert!(invoke().status.success());
+    assert!(invoke(None).status.success());
+    #[cfg(target_os = "linux")]
+    {
+        let mount = root.join("work-mount");
+        let work_root = mount.join("plangraph/worktrees");
+        fs::create_dir_all(&work_root).unwrap();
+        script(&bin.join("mountpoint"), "exit 0");
+        let out = invoke(Some(&mount));
+        assert!(out.status.success(), "{out:?}");
+        let placement = work_root.join("remote/review");
+        assert!(placement.is_dir(), "{placement:?}");
+        assert_eq!(fs::read_dir(placement).unwrap().count(), 0);
+    }
     // The normal sync entry point probes PRs after fast-forwarding a new main and still pushes nothing.
     fs::write(repo.join("CHANGELOG.md"), "base\nmain append\nnext main\n").unwrap();
     commit(&repo, "next main");
@@ -162,9 +230,9 @@ esac"#,
         "systemctl",
         "#!/bin/sh\nexit 0\n",
     );
-    let out = Command::new(env!("CARGO_BIN_EXE_pg-repo-sync"))
-        .env("HOME", root)
-        .env("XDG_CONFIG_HOME", root.join(".config"))
+    let journal_path = state.join("cleanup.ndjson");
+    let journal_size = fs::metadata(&journal_path).unwrap().len();
+    let out = isolated_command(None)
         .args([
             "--repo",
             repo.to_str().unwrap(),
@@ -173,18 +241,10 @@ esac"#,
             "--notify",
         ])
         .arg(bin.join("notify"))
-        .env(
-            "PATH",
-            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
-        )
-        .env("FIXTURE", root)
-        .env("GIT_AUTHOR_NAME", "Fixture")
-        .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
-        .env("GIT_COMMITTER_NAME", "Fixture")
-        .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
+    assert!(fs::metadata(journal_path).unwrap().len() > journal_size);
     assert_eq!(git(&repo, &["rev-parse", "HEAD"]), next_main);
     assert_eq!(git(&remote, &["rev-parse", "union"]), union);
     assert_eq!(
@@ -205,4 +265,13 @@ esac"#,
             .count(),
         1
     );
+    let config = root.join(".config/plangraph");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("protected-projects.json"), r#"["repo"]"#).unwrap();
+    let before = fs::read(state.join("cleanup.ndjson")).unwrap();
+    assert_eq!(invoke(None).status.code(), Some(1));
+    assert_eq!(fs::read(state.join("cleanup.ndjson")).unwrap(), before);
+    assert!(fs::read_to_string(root.join("alerts"))
+        .unwrap()
+        .contains("protected project"));
 }
