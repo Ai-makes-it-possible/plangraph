@@ -62,6 +62,38 @@ fn dispatcher_cancellation_survives_stale_owner_and_outage() {
     assert!(resumed["ended"].is_null());
 }
 
+/// Owner activity cannot reopen a settled dispatcher receipt for the same generation.
+#[test]
+fn settled_dispatcher_receipt_survives_same_generation_activity() {
+    for (status, exit_code, generation, owner_started) in [
+        ("completed", 0, None, 1),
+        ("failed", 7, Some(2), 1),
+        ("orphaned", 1, Some(2), 4),
+        ("refused", 2, Some(2), 0),
+    ] {
+        let fleet = Fleet::new();
+        let receipt = json!({
+            "run_id":RUN,"role":"implement","host":"owner-fixture","overflow_remote":true,
+            "run_kind":"native-codex","status":status,"started":1,"ended":3,"exit_code":exit_code,
+            "reason":"fixture settled","generation":generation,
+        });
+        publish(&fleet.state, &receipt);
+        publish(
+            &fleet.owner,
+            &json!({"run_id":RUN,"role":"implement","status":"running",
+                "run_kind":"native-codex","started":owner_started,"generation":generation}),
+        );
+        fleet.page(0);
+        assert_eq!(fleet.query(&["status", RUN], exit_code), receipt);
+        fleet.page(1);
+        assert_eq!(
+            fleet.query(&["wait", RUN, "--timeout", "0.5"], exit_code),
+            receipt
+        );
+        assert_eq!(fleet.query(&["ps", "--active"], 0)["runs"], json!([]));
+    }
+}
+
 /// A fresh terminal result retains its matching dispatcher refusal detail.
 #[test]
 fn owner_refusal_preserves_dispatcher_error() {

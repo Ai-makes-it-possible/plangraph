@@ -298,26 +298,25 @@ impl View {
         }
         let row = read_owner(&record).filter(|row| {
             same_generation(row, &record)
-                && !older(row, &record)
                 && (record["role"].is_null() || row["role"] == record["role"])
                 && (row["run_kind"].is_null()
                     || record["run_kind"].is_null()
                     || row["run_kind"] == record["run_kind"])
         });
-        // The dispatcher records cancellation outside the owner journal. A later
-        // owner round can supersede it once that round has demonstrably started.
-        if let Some(ended) = record["ended"]
-            .as_f64()
-            .filter(|_| record["status"] == "cancelled")
-        {
-            if !row
+        // Legacy receipts can use a later start to prove a resumed round. A
+        // dispatcher cancellation is durable even without an owner observation.
+        let resumed = record["generation"].is_null()
+            && row
                 .and_then(|row| row["started"].as_f64())
-                .is_some_and(|started| started > ended)
-            {
-                return record;
-            }
+                .zip(record["ended"].as_f64())
+                .is_some_and(|(started, ended)| started > ended);
+        if settled(&record)
+            && !resumed
+            && (record["status"] == "cancelled" || row.is_some_and(|row| !settled(row)))
+        {
+            return record;
         }
-        let Some(row) = row else {
+        let Some(row) = row.filter(|row| !older(row, &record)) else {
             return quarantine(record);
         };
         let same_outcome = settled(&record)
