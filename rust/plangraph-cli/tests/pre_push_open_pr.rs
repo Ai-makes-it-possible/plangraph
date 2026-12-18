@@ -111,9 +111,9 @@ impl Fixture {
         let bin = repo.join("bin");
         fs::write(repo.join("prs.json"), response).unwrap();
         write_ready_script(&bin, "gh", gh);
-        let path = std::env::join_paths(
-            std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-        )
+        let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        )))
         .unwrap();
         test_python::command()
             .current_dir(repo)
@@ -145,7 +145,9 @@ fn pre_push_open_train_head_depends_on_destination() {
         let output = diagnostics(&output);
         let allowed = target == "alpha";
         assert_eq!(accepted, allowed, "{target}: {output}");
-        if !allowed {
+        if matches!(target, "beta" | "beta-2") {
+            assert!(output.contains("lacks frozen train admission"), "{output}");
+        } else if !allowed {
             assert!(
                 output.contains(&format!("open_pr_merged {}", fixture.part)),
                 "{output}"
