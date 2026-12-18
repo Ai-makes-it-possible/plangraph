@@ -5,7 +5,9 @@ mod test_python;
 #[test]
 fn cleanup_probe_failures_cannot_prevent_recorded_cancellation() {
     let mut python = test_python::command();
-    assert!(test_python::use_cargo_binary(&mut python, "plangraph"));
+    let spawner =
+        test_python::cargo_binary("pg-spawnd").expect("pg-spawnd built for its bridge test");
+    python.env("PLANGRAPH_LIFECYCLE_PUBLISHER", spawner);
     let fixture = tempfile::tempdir().unwrap();
     let output = python
         .current_dir(fixture.path())
