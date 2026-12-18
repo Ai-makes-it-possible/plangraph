@@ -4,9 +4,13 @@ use serde_json::{json, Value};
 use std::{
     fs,
     io::Write,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
+
+#[cfg(unix)]
+#[path = "../../test_support/python.rs"]
+mod test_python;
 
 /// Send the same JSON facts the Keeper passes to its policy binary.
 fn policy(action: &str, input: Value) -> Output {
@@ -28,12 +32,10 @@ fn git(repo: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-/// An unreadable remote has its own diagnostic, and a healthy one still advances.
-#[test]
-fn merge_refresh_records_the_failed_fetch_and_advances_a_healthy_ref() {
-    let root = tempfile::tempdir().unwrap();
-    let source = root.path().join("source");
-    let mirror = root.path().join("mirror");
+/// Create a local remote and an empty mirror so every successful fetch advances the ref.
+fn remote_and_mirror(root: &Path) -> (PathBuf, PathBuf) {
+    let source = root.join("source");
+    let mirror = root.join("mirror");
     fs::create_dir(&source).unwrap();
     fs::create_dir(&mirror).unwrap();
     git(&source, &["init", "-qb", "main"]);
@@ -43,7 +45,14 @@ fn merge_refresh_records_the_failed_fetch_and_advances_a_healthy_ref() {
         &mirror,
         &["remote", "add", "origin", source.to_str().unwrap()],
     );
+    (source, mirror)
+}
 
+/// An unreadable remote has its own diagnostic, and a healthy one still advances.
+#[test]
+fn merge_refresh_records_the_failed_fetch_and_advances_a_healthy_ref() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, mirror) = remote_and_mirror(root.path());
     let refresh = |projects: &[&str], reference: &str| {
         policy(
             "refresh-merged-default-ref",
@@ -125,5 +134,149 @@ fn merge_refresh_preserves_local_refs_and_rejects_invalid_remote_refs() {
         assert_eq!(result.status.code(), Some(1), "{result:?}");
         let diagnostic: Value = serde_json::from_slice(&result.stderr).unwrap();
         assert_eq!(diagnostic["stderr"], "invalid registered repository or ref");
+    }
+}
+
+/// An expired generation cannot fetch, and a later generation with time left advances the ref.
+#[test]
+fn merge_refresh_fetches_after_the_shared_scan_deadline() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, mirror) = remote_and_mirror(root.path());
+
+    let refresh = |timeout| {
+        policy(
+            "refresh-merged-default-ref",
+            json!({
+                "projects": ["demo"], "repo": mirror, "reference": "origin/main",
+                "git": "git", "timeout": timeout,
+            }),
+        )
+    };
+    let expired = refresh(0);
+    assert_eq!(expired.status.code(), Some(1), "{expired:?}");
+    assert!(!git_test_support::command(&mirror)
+        .args([
+            "show-ref",
+            "--verify",
+            "--quiet",
+            "refs/remotes/origin/main"
+        ])
+        .status()
+        .unwrap()
+        .success());
+    let diagnostic: Value = serde_json::from_slice(&expired.stderr).unwrap();
+    assert_eq!(diagnostic["event"], "merged_default_ref_refresh_failed");
+    assert_eq!(diagnostic["stderr"], "default-ref fetch deadline elapsed");
+    assert_eq!(diagnostic["scan_remaining_ms"], 0);
+    assert_eq!(diagnostic["fetch_budget_ms"], 0);
+    assert_eq!(diagnostic["git_ms"], 0);
+
+    let result = refresh(5);
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        git(&mirror, &["rev-parse", "origin/main"]),
+        git(&source, &["rev-parse", "main"])
+    );
+    let diagnostic: Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(diagnostic["event"], "merged_default_ref_refreshed");
+    assert_eq!(diagnostic["scan_remaining_ms"], 5_000);
+    assert_eq!(diagnostic["fetch_budget_ms"], 5_000);
+    assert!(diagnostic["git_ms"].is_u64());
+    assert!(diagnostic["setup_ms"].is_u64());
+}
+
+/// The Git process must stop at the caller's shorter positive deadline.
+#[cfg(unix)]
+#[test]
+fn merge_refresh_times_out_at_the_callers_remaining_budget() {
+    let root = tempfile::tempdir().unwrap();
+    let git = root.path().join("git");
+    pg_worker_core::executable_test_support::write_executable(
+        &git,
+        "#!/bin/sh\nexec /bin/sleep 1\n",
+    );
+    let result = policy(
+        "refresh-merged-default-ref",
+        json!({
+            "projects": ["demo"], "repo": root.path(), "reference": "origin/main",
+            "git": git, "timeout": 0.05,
+        }),
+    );
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    let diagnostic: Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(diagnostic["stderr"], "default-ref fetch timed out");
+    assert_eq!(diagnostic["fetch_budget_ms"], 50);
+}
+
+/// The scan must reach the repository refreshes when the optional ordering policy is unusable.
+#[cfg(unix)]
+#[test]
+fn merge_refresh_keeps_scanning_when_ordering_policy_is_unusable() {
+    let root = tempfile::tempdir().unwrap();
+    let cases = [
+        ("missing", None),
+        ("old", Some("exit 2")),
+        ("invalid", Some("printf 'not json'")),
+        ("slow", Some("exec /bin/sleep 30")),
+    ];
+    let mut failures = Vec::new();
+    for (case, stub) in cases {
+        let binary = root.path().join(case);
+        if let Some(stub) = stub {
+            pg_worker_core::executable_test_support::write_executable(
+                &binary,
+                format!("#!/bin/sh\n{stub}\n"),
+            );
+        }
+        let output = test_python::command()
+            .env("PG_KEEPER_POLICY_BIN", &binary)
+            .args(["-c", WARM_SCAN_FIXTURE])
+            .output()
+            .unwrap();
+        let expected = json!({"attempted": ["a-peer", "plangraph", "z-peer"],
+                              "indexed": ["plangraph", "z-peer"],
+                              "errors": {"a-peer": "merged_default_ref_refresh_failed"}});
+        if !output.status.success()
+            || serde_json::from_slice::<Value>(&output.stdout).ok() != Some(expected)
+        {
+            failures.push(format!("{case}: {output:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[cfg(unix)]
+const WARM_SCAN_FIXTURE: &str = r#"
+import json
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+from plangraph.keeper.store_runs import RunsMixin
+
+adapter = SimpleNamespace(scan_projects=lambda: ["a-peer", "plangraph", "z-peer"])
+store = SimpleNamespace(_adapter=lambda _: adapter, _snapshot_landing_decisions=Mock(),
+    _refresh_merged_default_ref=Mock(side_effect=[False, True, True]), _warm_merge_candidates=Mock())
+with patch("plangraph.keeper.store_runs.context_sources.work_index", return_value={"target": "fixture"}):
+    RunsMixin.warm_merge_scan(store)
+print(json.dumps(dict(attempted=[call.args[1] for call in store._refresh_merged_default_ref.call_args_list],
+    indexed=list(store._warmed), errors=store._merge_scan_errors)))
+"#;
+
+/// The main repository goes first without changing which projects are registered.
+#[test]
+fn merge_refresh_prioritizes_plangraph_without_reordering_peers() {
+    for (projects, expected) in [
+        (
+            json!(["aaa", "zzz", "plangraph", "bbb"]),
+            json!(["plangraph", "aaa", "zzz", "bbb"]),
+        ),
+        (json!(["zzz", "aaa"]), json!(["zzz", "aaa"])),
+        (json!([]), json!([])),
+    ] {
+        let result = policy("order-merge-refresh-projects", projects);
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&result.stdout).unwrap(),
+            expected
+        );
     }
 }
