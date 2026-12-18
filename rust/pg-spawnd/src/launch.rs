@@ -12,7 +12,10 @@ use std::{
 };
 
 #[cfg(not(unix))]
-use std::io::{Read, Write};
+use std::{
+    io::{Read, Write},
+    time::Instant,
+};
 
 const MAX_ADAPTER_BYTES: usize = 16 * 1024 * 1024;
 #[cfg(unix)]
