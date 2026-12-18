@@ -95,7 +95,7 @@ finally:
         admin.execute(sql.SQL('DROP SCHEMA IF EXISTS {} CASCADE').format(sql.Identifier(schema)))
 "#;
 
-fn run(mut command: Command) -> Option<Value> {
+fn run(command: &mut Command) -> Option<Value> {
     let output = command.output().unwrap();
     if output.status.code() == Some(77) {
         eprintln!("{}", String::from_utf8_lossy(&output.stderr));
@@ -123,17 +123,33 @@ fn fixture(operations: Value) -> Option<Value> {
         .to_ascii_lowercase();
     let binary = std::env::var_os("NEXTEST_BIN_EXE_pg-placement-rules")
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_pg-placement-rules").into());
-    let mut command = keeper_postgres::command();
+    let mut command = keeper_postgres::command()?;
     command
         .args([STORE, &schema, &operations.to_string()])
         .env("PG_PLACEMENT_RULES_BIN", binary)
         .env(CAP, "99")
         .env("PLACEMENT_REPORT_TEST_SECRET", "private-fixture-data");
-    run(command)
+    run(&mut command)
 }
 
 fn edit(revision: usize, key: &str, value: &str, scope: Value) -> Value {
     json!({"key":key, "value":value, "scope":scope, "expected_revision":revision, "rollback_of":null})
+}
+
+/// Exercise the authorization and exact serialized-size contracts without PostgreSQL.
+#[test]
+fn keeper_placement_report_offline_contract() {
+    placement_report_auth_door_is_registered();
+    non_ascii_host_fits_the_exact_projection_request_limit();
+}
+
+/// Exercise the projection across edits, observations, refusals and the audit log.
+#[test]
+fn keeper_placement_report_postgres_contract() {
+    keeper_placement_report_reads_seeded_and_overridden_values();
+    keeper_placement_reports_observe_auth_transactions_and_empty_host_env();
+    keeper_placement_report_refuses_malformed_stored_or_submitted_values();
+    keeper_placement_report_edit_boundaries_are_atomic();
 }
 
 /// Check every class cap independently of the order of the report's keys.
@@ -301,7 +317,7 @@ fn placement_report_auth_door_is_registered() {
     command.current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).args([
         "-c", "import json; from tools.ci_commit_gate import AUTH_DOOR_PATHS; print(json.dumps(AUTH_DOOR_PATHS))",
     ]);
-    let paths = run(command).unwrap();
+    let paths = run(&mut command).unwrap();
     assert!(paths.as_array().unwrap().iter().any(|path| path
         .as_str()
         .is_some_and(|pattern| pattern.trim_end_matches('*')

@@ -377,6 +377,23 @@ fn the_profile_rule_picks_the_build_drive_by_free_space_on_the_host() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("no build drive with room"));
 }
 
+/// Cursor write failures must stop round-robin placement visibly.
+#[test]
+fn round3_host_run_reports_round_robin_cursor_failure() {
+    let world = profile_world("round-robin");
+    let cursor_dir = world
+        .dir
+        .path()
+        .join("xdg-state/plangraph/host-profile-cursor");
+    fs::create_dir_all(cursor_dir.parent().unwrap()).unwrap();
+    fs::write(cursor_dir, "blocked").unwrap();
+    let local = world.local();
+    let out = world.run(&[local.to_str().unwrap(), "true"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(stderr.contains("drive cursor"), "{stderr}");
+}
+
 #[test]
 fn an_unknown_host_is_named_and_exits_2() {
     let w = World::new();

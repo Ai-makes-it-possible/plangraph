@@ -17,6 +17,8 @@ pub(super) fn validate_fields(value: &serde_json::Value) -> Result<(), HostsErro
                 "ssh_target",
                 "wsl_distro",
                 "placement_fallback",
+                "orchestration_only",
+                "writer_places",
                 "remote_placement",
                 "env",
                 "os",
@@ -153,7 +155,7 @@ fn rel_no_dotdot(os: Os, p: &str) -> bool {
         && p.split(['/', '\\']).all(|s| s != "..")
 }
 
-pub(super) fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     id.len() <= 32
         && id.starts_with(|c: char| c.is_ascii_lowercase())
         && id
@@ -161,7 +163,7 @@ pub(super) fn valid_id(id: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-fn valid_repo_id(id: &str) -> bool {
+pub(crate) fn valid_repo_id(id: &str) -> bool {
     let first = id.chars().next().unwrap_or(' ');
     (first.is_ascii_lowercase() || first.is_ascii_digit())
         && id.len() <= 64

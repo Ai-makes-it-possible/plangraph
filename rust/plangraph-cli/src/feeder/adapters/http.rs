@@ -90,10 +90,10 @@ fn http_error_body(
     let code = body["error"].as_str().unwrap_or("");
     if route == "land" && (300..500).contains(&status) && !code.is_empty() {
         if let Some(message) = body["msg"].as_str().filter(|msg| !msg.trim().is_empty()) {
-            let message = message.replace(char::is_control, " ");
+            let message = scrubbed_message(message);
             return Err(format!(
                 "item_refused:{} (HTTP {status}): {message}",
-                safe_diagnostic_field(code, 80)
+                safe_diagnostic_field(&pg_worker_core::redact::redact(code), 80)
             ));
         }
     }
@@ -136,10 +136,17 @@ fn http_error_body(
 /// Bound Keeper response text before including it in a one-line diagnostic.
 fn refusal_details(status: u16, code: &str, body: &Value) -> String {
     let code = safe_diagnostic_field(&pg_worker_core::redact::redact(code), 80);
-    let message = pg_worker_core::redact::redact(body["msg"].as_str().unwrap_or(""))
-        .replace(char::is_control, " ");
-    let message: String = message.chars().take(200).collect();
+    let message = scrubbed_message(body["msg"].as_str().unwrap_or(""));
     format!("http={status} error={code} msg={message}")
+}
+
+/// Keep shared journal diagnostics bounded, single-line, and scrubbed.
+fn scrubbed_message(message: &str) -> String {
+    pg_worker_core::redact::redact(message)
+        .replace(char::is_control, " ")
+        .chars()
+        .take(200)
+        .collect()
 }
 
 #[cfg(test)]
@@ -157,6 +164,22 @@ mod http_response_tests {
     );
     const EMPTY_204_RESPONSE: &[u8] =
         include_bytes!("../../../tests/fixtures/feeder-transport/empty-success-204.txt");
+
+    /// Keeper JSON diagnostics survive both client and server errors.
+    #[test]
+    fn round2_keeper_http_errors_keep_scrubbed_details() {
+        let fixture = format!("ghp_{}", "x".repeat(40));
+        for status in [422, 500] {
+            let raw = format!(
+                "{{\"error\":\"merge_index_failed\",\"msg\":\"scan unavailable\\nretry later {fixture}\"}}\n{status}"
+            );
+            let error = http_response(raw.as_bytes(), "land").unwrap_err();
+            assert!(!error.contains(&fixture), "diagnostic contains a token");
+            assert!(error.contains("merge_index_failed"));
+            assert!(error.contains("scan unavailable retry later"));
+            assert!(!error.contains('\n'));
+        }
+    }
 
     #[test]
     fn empty_http_error_is_classified_before_json_decode() {

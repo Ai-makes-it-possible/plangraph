@@ -26,3 +26,9 @@ pub fn start(args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> io::Result<()
     command.spawn()?;
     Ok(())
 }
+/// Determine whether the review owner may finish cleanup after its monitor stops.
+pub fn cleanup_owner_can_finish(role: &str, job_status: &str, cancelled: &std::path::Path) -> bool {
+    role == "review"
+        && (job_status == "cancelled"
+            || (matches!(job_status, "completed" | "timeout" | "timed_out") && cancelled.is_file()))
+}

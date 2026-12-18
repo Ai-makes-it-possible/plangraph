@@ -281,8 +281,10 @@ assert output.getvalue().splitlines() == [
 #[cfg(unix)]
 fn run_keeper_fixture(fixture: &str) {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let output = keeper_postgres::command()
-        .env("PYTHONPATH", repo.join("src"))
+    let Some(mut python) = keeper_postgres::command() else {
+        return;
+    };
+    let output = python
         .current_dir(repo.join("tools"))
         .args([fixture])
         .output()

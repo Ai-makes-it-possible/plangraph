@@ -11,3 +11,13 @@ The model-less check integration tests start with an isolated PATH and exercise 
 
 The check-role integration fixture keeps its PATH and shared Cargo target
 inside its disposable checkout.
+## Guest step plan diagnostics
+
+An unknown field in a `pg-spawnd steps` plan causes exit 2 before any step
+runs. The refusal on stderr identifies the unknown field and the runner's
+package version so the operator can match the guest binary to the sender.
+
+When a plan requests `host_env_defaults`, the guest fills missing settings
+from valid lines of its `plangraph.env`. It skips malformed lines and reports
+the source line number and reason on stderr without printing the assignment.
+A plan's explicit `env_file` still requires valid assignments throughout.
