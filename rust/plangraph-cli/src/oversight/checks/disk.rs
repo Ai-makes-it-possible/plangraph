@@ -131,15 +131,21 @@ fn linux(ctx: &Context<'_>) -> Result<Observation, String> {
                 "--",
                 root_name,
             ],
-        )?;
-        if out.code != Some(0) {
+        );
+        let Ok(out) = out.and_then(|out| {
+            if out.code == Some(0) {
+                Ok(out)
+            } else {
+                Err("du failed".into())
+            }
+        }) else {
             // A partial du total would distort the growth slope on later ticks.
             if let Some(series) = previous.get(&key) {
                 next.insert(key, series.clone());
             }
             blind = Some("cannot measure a configured disk root".into());
             continue;
-        }
+        };
         let bytes = out
             .stdout
             .split_whitespace()
