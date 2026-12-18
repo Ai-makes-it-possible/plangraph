@@ -74,8 +74,14 @@ def _gate_path(path):
         return True  # An invalid authority cannot establish any path as safe.
     if any(fnmatch.fnmatchcase(path, _path(p, pattern=True)) for table in tables for p in table):
         return True
+    # Additional categories in D-5252 not yet covered by the trailer door table.
+    name = path.rsplit("/", 1)[-1]
+    return (path == ".docs-map" or path.startswith(("deploy/", ".filesize-", ".gitleaks"))
+            or any(word in path for word in ("allow", "redact", "auth"))
+            or (path.startswith("tools/") and
+                (any(word in name for word in ("gate", "check", "scrub", "preflight", "ci_", "red_proof"))
+                 or "/split/" in path)))
 
-_gate_path = (lambda doors, supplemental: lambda path: bool(doors(path) or supplemental(path)))(_gate_path, re.compile(ci_data("merge-path-policy")).fullmatch)
 
 def required_policy(paths):
     """Read the local policy floor, withholding it if the Rust CLI is unavailable."""
@@ -101,7 +107,7 @@ def _required_policy(paths):
             or any(type(value) is not bool for value in selected.values())
             or (selected["full"] and not all(selected[s] for s in suites))):
         return None
-    return {"ci-gate", "select", *always, *(s for s in suites if selected[s])}
+    return set(ci_data("shadow-required-policy", {"paths": normalized, "always": always, "suites": suites, "selected": selected}))
 
 
 def _accepts(text):

@@ -1,2 +1,3 @@
 - Move documentation mappings to independent source-keyed fragments. The Rust policy checker keeps legacy range support, validates merge candidates, and reports changes in documentation coverage.
 - Audit the landed train for missing updates and newly stale references, and file one task for each missing mapped update.
+- Preserve attribution for every stale citation and deliver other documentation tasks when Keeper rejects one. Keep the shadow gate import offline and preflight's policy cache independent of a prebuilt CI CLI.

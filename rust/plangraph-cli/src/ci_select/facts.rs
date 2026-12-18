@@ -298,6 +298,7 @@ pub(super) fn data(args: &[String]) -> Result<(), String> {
             )
             .collect::<Vec<_>>()),
         "policy" => json!({"always": gate::ALWAYS, "suites": selection::SUITES}),
+        "shadow-required-policy" => json!(preflight::shadow_required_policy(&input)?),
         "full-required" => json!(gate::full_required(
             text("event"),
             text("base"),

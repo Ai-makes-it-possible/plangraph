@@ -11,6 +11,8 @@ use std::{
     path::Path,
 };
 
+const KEEPER_DESCRIPTION_CAP: usize = 2000;
+
 /// Apply the CI policy to the landed range, list stale citations, and file missing-doc gaps.
 pub(super) fn run(root: &Path, base: &str, head: &str) -> Result<Vec<String>, String> {
     if base == head {
@@ -47,14 +49,24 @@ pub(super) fn run(root: &Path, base: &str, head: &str) -> Result<Vec<String>, St
             .filter_map(|key| std::env::var(key).ok().map(|value| (key.to_owned(), value)))
             .collect();
         let definitions = definitions(root, base, head, &report.missing_docs)?;
-        match keeper::http(&settings).and_then(|mut keeper| file_gaps(&mut keeper, definitions)) {
-            Ok(keys) => lines.extend(keys.into_iter().map(|key| format!("docs gap filed: {key}"))),
-            Err(error) => {
-                // Settlement surfaces the diagnostic even though documentation follow-up delivery is advisory.
-                lines.push(format!(
-                    "docs gap delivery failed for {base}..{head}: {error}"
-                ));
+        match keeper::http(&settings) {
+            Ok(mut keeper) => {
+                let delivery = file_gaps(&mut keeper, definitions);
+                lines.extend(
+                    delivery
+                        .filed
+                        .into_iter()
+                        .map(|key| format!("docs gap filed: {key}")),
+                );
+                lines.extend(
+                    delivery.refused.into_iter().map(|error| {
+                        format!("docs gap delivery failed for {base}..{head}: {error}")
+                    }),
+                );
             }
+            Err(error) => lines.push(format!(
+                "docs gap delivery failed for {base}..{head}: {error}"
+            )),
         }
     }
     Ok(lines)
@@ -68,9 +80,10 @@ fn definitions(
     gaps: &[MissingDocs],
 ) -> Result<BTreeMap<String, Value>, String> {
     let range = format!("{base}..{head}");
+    let range_label = bounded(&range, 160);
     let mut definitions = BTreeMap::new();
     for gap in gaps {
-        let commits = read(
+        let history = read(
             root,
             &[
                 "--literal-pathspecs",
@@ -81,10 +94,7 @@ fn definitions(
                 "--",
                 &gap.path,
             ],
-        )?
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(", ");
+        )?;
         let digest = Sha256::digest(format!(
             "{range}\0{}\0{}\0{}",
             gap.path,
@@ -93,10 +103,18 @@ fn definitions(
         ));
         let hex = format!("{digest:x}");
         let id = format!("LAND-DOCS-{}", &hex[..24]);
-        let description = format!(
-            "Why: Documentation for {} was missing in landed range {range}. Touching commits: {commits}.\nHow: Update one of the docs mapped by '{}': {}.",
-            gap.path, gap.source, gap.docs.join(", "),
+        let prefix = format!(
+            "Why: Documentation for {} was missing in landed range {range_label}. Touching commits: ",
+            bounded(&gap.path, 320),
         );
+        let suffix = format!(
+            ".\nHow: Update one of the docs mapped by '{}': {}.",
+            bounded(&gap.source, 320),
+            bounded(&gap.docs.join(", "), 600),
+        );
+        let budget = KEEPER_DESCRIPTION_CAP - prefix.chars().count() - suffix.chars().count();
+        let commits = commit_summary(&history, budget);
+        let description = format!("{prefix}{commits}{suffix}");
         definitions.insert(
             format!("plangraph:{id}"),
             json!({
@@ -111,23 +129,83 @@ fn definitions(
     Ok(definitions)
 }
 
-/// Treat a previously created key as delivered so settlement retries do not duplicate tasks.
-fn file_gaps(
-    keeper: &mut impl SliceKeeper,
-    definitions: BTreeMap<String, Value>,
-) -> Result<Vec<String>, String> {
-    let mut delivered = Vec::new();
-    for (key, definition) in definitions {
-        if keeper.show(&key)?.is_none() {
-            if let Err(error) = keeper.create_items(vec![definition]) {
-                if keeper.show(&key)?.is_none() {
-                    return Err(format!("{key}: {error}"));
-                }
-            }
-        }
-        delivered.push(key);
+/// Clip free-form fields using Keeper's character limit.
+fn bounded(text: &str, cap: usize) -> String {
+    if text.chars().count() <= cap {
+        return text.to_owned();
     }
-    Ok(delivered)
+    text.chars()
+        .take(cap - 1)
+        .chain(std::iter::once('…'))
+        .collect()
+}
+
+/// Keep complete commit IDs and reserve room for the number of additional commits.
+fn commit_summary(history: &str, budget: usize) -> String {
+    let commits: Vec<_> = history.split_whitespace().collect();
+    let full_size = commits
+        .iter()
+        .map(|sha| sha.len() + 2)
+        .sum::<usize>()
+        .saturating_sub(2);
+    if full_size <= budget {
+        return commits.join(", ");
+    }
+    let reserve = format!(", plus {} additional commits", commits.len()).len();
+    let mut visible = Vec::new();
+    let mut used = 0;
+    for commit in &commits {
+        let bytes = if visible.is_empty() {
+            commit.len()
+        } else {
+            commit.len() + 2
+        };
+        if used + bytes + reserve > budget {
+            break;
+        }
+        visible.push(*commit);
+        used += bytes;
+    }
+    let additional = commits.len() - visible.len();
+    if visible.is_empty() {
+        format!("{additional} additional commits")
+    } else {
+        format!(
+            "{}, plus {additional} additional commits",
+            visible.join(", ")
+        )
+    }
+}
+
+#[derive(Default)]
+struct Delivery {
+    filed: Vec<String>,
+    refused: Vec<String>,
+}
+
+/// Attempt each definition even if Keeper rejects another one in the range.
+fn file_gaps(keeper: &mut impl SliceKeeper, definitions: BTreeMap<String, Value>) -> Delivery {
+    let mut delivery = Delivery::default();
+    for (key, definition) in definitions {
+        match file_gap(keeper, &key, definition) {
+            Ok(()) => delivery.filed.push(key),
+            Err(error) => delivery.refused.push(format!("{key}: {error}")),
+        }
+    }
+    delivery
+}
+
+/// Treat a previously created key as delivered so settlement retries do not duplicate tasks.
+fn file_gap(keeper: &mut impl SliceKeeper, key: &str, definition: Value) -> Result<(), String> {
+    if keeper.show(key)?.is_some() {
+        return Ok(());
+    }
+    if let Err(error) = keeper.create_items(vec![definition]) {
+        if keeper.show(key)?.is_none() {
+            return Err(error);
+        }
+    }
+    Ok(())
 }
 
 /// Identify raw declarations removed from files that still exist in the landed tree.
@@ -225,7 +303,16 @@ fn stale_citations(root: &Path, base: &str, head: &str) -> Result<Vec<String>, S
         writeln!(patterns, "{pattern}").map_err(|error| error.to_string())?;
     }
     let output = pg_worker_core::workspace_resolver::git_command(root)
-        .args(["--no-replace-objects", "grep", "-I", "-n", "-z", "-F", "-f"])
+        .args([
+            "--no-replace-objects",
+            "grep",
+            "--no-color",
+            "-I",
+            "-n",
+            "-z",
+            "-F",
+            "-f",
+        ])
         .arg(patterns.path())
         .args([head, "--", "*.md"])
         .output()
@@ -239,19 +326,33 @@ fn stale_citations(root: &Path, base: &str, head: &str) -> Result<Vec<String>, S
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
+    grep_citations(&String::from_utf8_lossy(&output.stdout), head, &removed)
+}
+
+/// Decode NUL-delimited headers before finding the text terminator.
+fn grep_citations(
+    mut output: &str,
+    head: &str,
+    removed: &BTreeSet<String>,
+) -> Result<Vec<String>, String> {
     let mut stale = Vec::new();
-    for record in String::from_utf8_lossy(&output.stdout).lines() {
-        let mut fields = record.splitn(3, '\0');
-        let (Some(document), Some(line), Some(text)) =
-            (fields.next(), fields.next(), fields.next())
-        else {
-            continue;
-        };
+    while !output.is_empty() {
+        let (document, fields) = output
+            .split_once('\0')
+            .ok_or("docs citation scan: missing document delimiter")?;
+        let (line, fields) = fields
+            .split_once('\0')
+            .ok_or("docs citation scan: missing line delimiter")?;
+        let (text, rest) = fields.split_once(['\0', '\n']).unwrap_or((fields, ""));
+        output = rest;
         let document = document
             .strip_prefix(head)
             .and_then(|path| path.strip_prefix(':'))
-            .unwrap_or(document);
-        for citation in &removed {
+            .ok_or("docs citation scan: unexpected revision")?;
+        let line = line
+            .parse::<usize>()
+            .map_err(|_| "docs citation scan: invalid line number")?;
+        for citation in removed {
             if text.match_indices(citation).any(|(offset, matched)| {
                 let embedded = |c: char| c.is_alphanumeric() || "/_-.%".contains(c);
                 !text[..offset].ends_with(embedded)
@@ -265,83 +366,5 @@ fn stale_citations(root: &Path, base: &str, head: &str) -> Result<Vec<String>, S
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::land::build_tests::g;
-
-    #[derive(Default)]
-    struct KeeperFixture(BTreeMap<String, Value>);
-
-    impl SliceKeeper for KeeperFixture {
-        fn show(&mut self, key: &str) -> Result<Option<Value>, String> {
-            Ok(self.0.get(key).cloned())
-        }
-
-        fn create_items(&mut self, items: Vec<Value>) -> Result<(), String> {
-            for item in items {
-                let key = format!("plangraph:{}", item["id"].as_str().unwrap());
-                assert!(self.0.insert(key, item).is_none());
-            }
-            Ok(())
-        }
-
-        fn edit_definition(&mut self, _: &str, _: Value) -> Result<(), String> {
-            panic!("docs audit must not edit a filed definition")
-        }
-    }
-
-    /// A landed range files one item for each missing doc and finds newly stale citations.
-    #[test]
-    fn docs_audit_names_commits_and_files_each_gap_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        g(root, &["init", "-qb", "main"]);
-        let write = |path: &str, text: &str| {
-            let path = root.join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
-        };
-        write(
-            ".docs-map",
-            "rust/a.rs -> docs/A.md\nrust/b.rs -> docs/B.md\n",
-        );
-        write("rust/a.rs", "pub fn removed() {}\n");
-        write("rust/b.rs", "pub fn kept() {}\n");
-        write("rust/deleted.rs", "pub fn gone() {}\n");
-        write(
-            "docs/A.md",
-            "See `rust/a.rs::removed` and `rust/deleted.rs`.\n",
-        );
-        write("docs/B.md", "Reference\n");
-        g(root, &["add", "-A"]);
-        g(root, &["commit", "-qm", "base"]);
-        let base = g(root, &["rev-parse", "HEAD"]);
-        write("rust/a.rs", "pub fn replacement() {}\n");
-        write("rust/b.rs", "pub fn kept() { let _x = 1; }\n");
-        g(root, &["rm", "rust/deleted.rs"]);
-        g(
-            root,
-            &["commit", "-qam", "feature\n\nChangelog: skip (fixture)"],
-        );
-        let head = g(root, &["rev-parse", "HEAD"]);
-
-        let report = changelog_docs::check(root, &base, &head, None).unwrap();
-        let definitions = definitions(root, &base, &head, &report.missing_docs).unwrap();
-        assert_eq!(definitions.len(), 2);
-        assert!(definitions
-            .values()
-            .all(|definition| definition["description"].as_str().unwrap().contains(&head)));
-        let mut keeper = KeeperFixture::default();
-        let delivered = file_gaps(&mut keeper, definitions.clone()).unwrap();
-        assert_eq!(file_gaps(&mut keeper, definitions).unwrap(), delivered);
-        assert_eq!(keeper.0.len(), 2);
-        let stale = stale_citations(root, &base, &head).unwrap();
-        assert_eq!(
-            stale,
-            [
-                "docs/A.md:1: stale reference to rust/a.rs::removed",
-                "docs/A.md:1: stale reference to rust/deleted.rs",
-            ]
-        );
-    }
-}
+#[path = "docs_audit_tests.rs"]
+mod tests;

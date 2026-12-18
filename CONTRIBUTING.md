@@ -592,8 +592,8 @@ The trusted future collector owns
 completeness, freshness and evidence provenance; this CLI grants no authority.
 First refusal wins: head, CI red/pending, seat absent/pinned/family/findings/
 acceptance, gate path, tier, PLAN key, preflight, stale green (rule 3.19).
-Python imports the existing strict seat parser/coverage and trailer door table;
-additional conservative path categories cover docs-map, deployment, allowlists,
+Python imports the existing strict seat parser/coverage and trailer door table. Required checks and fragment-path restrictions are collected through the Rust CLI before the shadow gate makes its decision.
+Additional conservative path categories cover docs-map, deployment, allowlists,
 redact/auth and gate/check/scrub tools without copying the door list.
 
 The facts object and every CI/seat record require exactly the keys above;

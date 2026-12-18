@@ -86,7 +86,7 @@ A `Commit trailers` step (`tools/ci_commit_gate.py`) checks each PR commit for a
 
 ## Changelog and documentation policy
 
-The `changelog-docs` job builds `pg-policy` from the checked-out revision and checks `merge-base(base, head)..head`. It validates committed `docs-map.d/` fragments at both ends, enforces the earlier date, and checks every matching rule independently. An undated legacy map enforces immediately. An updated shared Cargo manifest or lock uses the head rules. Added per-item area docs still satisfy their corresponding shared references. Merge queue checks validate the combined candidate.
+The `changelog-docs` job builds `pg-policy` from the checked-out revision and checks `merge-base(base, head)..head`. It validates committed `docs-map.d/` fragments at both ends, enforces the earlier date, and checks every matching rule independently. An undated legacy map enforces immediately. An updated shared Cargo manifest or lock uses the head rules. Added per-item area docs still satisfy their corresponding shared references. Merge queue checks validate the combined candidate. The shadow merge gate asks Rust for the required jobs during policy collection. A change to mapping fragments needs protected review, and an unavailable policy command withholds the decision inputs.
 
 The coverage inventory `docs-map.d/unmapped.json` lists existing unmapped source paths. New coverage gaps fail with the source path, and the summary shows the remaining inventory count. The Rust writer commit gate checks the proposed commit tree and the pre-push compatibility entry point forwards to the same checker.
 

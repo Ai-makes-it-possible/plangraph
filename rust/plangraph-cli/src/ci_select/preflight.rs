@@ -180,3 +180,34 @@ fn shadow_merge_path_policy_covers_both_docs_map_layouts_and_previous_categories
         assert!(!policy.is_match(path), "{path}");
     }
 }
+
+/// Resolve the shadow gate's required jobs before its effect-free decision.
+///
+/// Fragment policy paths need protected review. Legacy policy paths are still
+/// recognized by the original shadow decision.
+pub(super) fn shadow_required_policy(input: &Value) -> Result<Vec<&str>, String> {
+    let fields = |name: &str| {
+        input[name]
+            .as_array()
+            .ok_or_else(|| format!("shadow policy: missing {name}"))
+    };
+    for path in fields("paths")?.iter().filter_map(Value::as_str) {
+        if path != ".docs-map" && pg_worker_core::writer_docs_map::is_policy_path(path) {
+            return Err(format!("shadow policy: {path} requires protected review"));
+        }
+    }
+    let mut required = vec!["ci-gate", "select"];
+    for job in fields("always")? {
+        required.push(job.as_str().ok_or("shadow policy: invalid always job")?);
+    }
+    for suite in fields("suites")? {
+        let suite = suite.as_str().ok_or("shadow policy: invalid suite")?;
+        if input["selected"][suite]
+            .as_bool()
+            .ok_or("shadow policy: invalid suite selection")?
+        {
+            required.push(suite);
+        }
+    }
+    Ok(required)
+}
