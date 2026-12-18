@@ -22,7 +22,8 @@ pub(super) fn gone(record: &Value) -> Option<u32> {
         }
     }
     let child = record["pid"].as_u64().and_then(valid_pid);
-    if child.is_some_and(|pid| !pid_gone(pid, record["pid_start"].as_u64())) {
+    let child_start = record["pid_start"].as_u64();
+    if !unverified_legacy_child(record) && child.is_some_and(|pid| !pid_gone(pid, child_start)) {
         return None;
     }
     let pid = if record["supervisor_pid"].is_null() {
@@ -41,6 +42,13 @@ pub(super) fn gone(record: &Value) -> Option<u32> {
         valid_pid(record["supervisor_pid"].as_u64()?)?
     };
     pid_gone(pid, record["supervisor_pid_start"].as_u64()).then_some(pid)
+}
+
+/// Older sidecars identify the supervisor but cannot authenticate a bare child PID.
+fn unverified_legacy_child(record: &Value) -> bool {
+    record["supervisor_pid"].is_null()
+        && record["supervisor_stderr_path"].is_string()
+        && !record["pid_start"].is_u64()
 }
 
 /// Accept only positive PIDs representable by the platform's process probe.
@@ -84,6 +92,7 @@ pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
         #[cfg(target_os = "linux")]
         if !row["pid"].is_null()
             && row["exit_code"].is_null()
+            && !unverified_legacy_child(row)
             && !super::reap::local_owner_gone(row, dir)
         {
             return None;
@@ -107,6 +116,7 @@ pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
     let finished = if current["run_kind"] != "native-codex"
         && !current["pid"].is_null()
         && current["exit_code"].is_null()
+        && !unverified_legacy_child(&current)
         && cfg!(target_os = "linux")
     {
         super::reap::stalled(&current)

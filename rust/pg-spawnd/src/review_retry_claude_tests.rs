@@ -134,6 +134,7 @@ fn pinned_claude_retries_an_incomplete_stream_once_on_the_same_leg() {
                 split_inline_diff: false,
             },
             None,
+            None,
         ))
     }
 
