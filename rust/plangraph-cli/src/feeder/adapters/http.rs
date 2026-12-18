@@ -59,14 +59,11 @@ pub(super) fn http_response(raw: &[u8], route: &str) -> Result<Value, String> {
     let utc = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let diagnostic = format!("route={route} status={status} utc={utc} content_type={content_type} body_bytes={body_size}");
     if !(200..300).contains(&status) {
-        if status >= 500 {
-            return Err(format!("keeper HTTP error: {diagnostic}"));
-        }
-        // Valid 4xx JSON keeps the existing domain refusals; malformed bodies retain the HTTP status.
+        // Valid Keeper JSON keeps the domain refusals; other bodies retain the HTTP status.
         let Ok(body) = serde_json::from_slice::<Value>(body) else {
             return Err(format!("keeper HTTP error: {diagnostic}"));
         };
-        return http_error_body(route == "land", status, &body, diagnostic);
+        return http_error_body(&route, status, &body, diagnostic);
     }
     if body.is_empty() {
         return Err(format!(
@@ -83,15 +80,15 @@ pub(super) fn http_response(raw: &[u8], route: &str) -> Result<Value, String> {
     Ok(body)
 }
 
-/// Preserve keeper refusal details for landing while keeping feeder domain codes stable.
+/// Report Keeper refusal details while keeping feeder claim and release codes stable.
 fn http_error_body(
-    landing: bool,
+    route: &str,
     status: u16,
     body: &Value,
     diagnostic: String,
 ) -> Result<Value, String> {
     let code = body["error"].as_str().unwrap_or("");
-    if landing && !code.is_empty() {
+    if route == "land" && (300..500).contains(&status) && !code.is_empty() {
         if let Some(message) = body["msg"].as_str().filter(|msg| !msg.trim().is_empty()) {
             let message = message.replace(char::is_control, " ");
             return Err(format!(
@@ -101,7 +98,24 @@ fn http_error_body(
         }
     }
     if status == 409 && matches!(code, MERGE_INDEX_EXPIRED | MERGE_INDEX_RUNNING) {
-        return Err(code.to_owned());
+        return Err(if route == "close_merged_auto" {
+            format!("{code} {}", refusal_details(status, code, body))
+        } else {
+            code.to_owned()
+        });
+    }
+    let report = || {
+        if code.is_empty() {
+            format!("keeper HTTP error: {diagnostic}")
+        } else {
+            format!(
+                "keeper HTTP error: {} {diagnostic}",
+                refusal_details(status, code, body)
+            )
+        }
+    };
+    if route == "close_merged_auto" || !(400..500).contains(&status) {
+        return Err(report());
     }
     if body["msg"]
         .as_str()
@@ -109,16 +123,23 @@ fn http_error_body(
     {
         return Err("keeper decisions unavailable".into());
     }
-    if (400..500).contains(&status)
-        && matches!(
-            code,
-            "bad_state" | "conflict" | "epoch_stale" | "stale" | "not_ready" | "locked"
-        )
-    {
+    if matches!(
+        code,
+        "bad_state" | "conflict" | "epoch_stale" | "stale" | "not_ready" | "locked"
+    ) {
         Err(format!("item_refused:{code}"))
     } else {
-        Err(format!("keeper HTTP error: {diagnostic}"))
+        Err(report())
     }
+}
+
+/// Bound Keeper response text before including it in a one-line diagnostic.
+fn refusal_details(status: u16, code: &str, body: &Value) -> String {
+    let code = safe_diagnostic_field(&pg_worker_core::redact::redact(code), 80);
+    let message = pg_worker_core::redact::redact(body["msg"].as_str().unwrap_or(""))
+        .replace(char::is_control, " ");
+    let message: String = message.chars().take(200).collect();
+    format!("http={status} error={code} msg={message}")
 }
 
 #[cfg(test)]

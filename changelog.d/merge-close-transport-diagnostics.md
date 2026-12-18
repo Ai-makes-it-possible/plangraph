@@ -1,0 +1,1 @@
+- Merge-close reports curl exit codes and bounded Keeper HTTP refusal details while retaining refresh retry and expiry continuation.

@@ -1,4 +1,4 @@
-//! Scheduled entry points when the Keeper restarts during a refresh.
+//! Scheduled entry points during Keeper refreshes and transport failures.
 
 /// A replacement keeper starts idle while the timers are waiting on the old keeper's scan.
 #[cfg(unix)]
@@ -63,5 +63,54 @@ esac
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         assert!(resumed.is_file());
         assert!(!String::from_utf8_lossy(&output.stdout).contains("refresh_pending"));
+    }
+}
+
+#[cfg(unix)]
+/// Keeper transport and HTTP failures reach the journal with distinct causes.
+#[test]
+fn merge_close_reports_curl_exits_and_keeper_refusals() {
+    use std::{fs, process::Command};
+
+    let root = tempfile::tempdir().unwrap();
+    let token = root.path().join("token");
+    fs::write(&token, "fixture").unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        root.path().join("curl"),
+        r#"#!/bin/sh
+case "$FIXTURE_FAILURE" in
+    7|28) exit "$FIXTURE_FAILURE" ;;
+    409) printf '{"error":"evidence_unverified","msg":"merge evidence unavailable"}\n409\napplication/json\n75' ;;
+    running) printf '{"error":"merge_index_running","msg":"index scan in progress"}\n409' ;;
+esac
+"#,
+    );
+    for (failure, expected) in [
+        ("7", "curl_exit=7"),
+        ("28", "curl_exit=28"),
+        (
+            "409",
+            "http=409 error=evidence_unverified msg=merge evidence unavailable",
+        ),
+        (
+            "running",
+            "http=409 error=merge_index_running msg=index scan in progress",
+        ),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .args(["merge-close", "--scheduled", "--state"])
+            .arg(root.path().join("state"))
+            .env_clear()
+            .env("HOME", root.path())
+            .env("PATH", root.path())
+            .env("PG_URL", "http://127.0.0.1")
+            .env("PG_TOKEN_FILE", &token)
+            .env("PG_MERGE_CLOSE_REFRESH_WAIT_SECS", "0")
+            .env("FIXTURE_FAILURE", failure)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(expected), "{stderr}");
     }
 }
