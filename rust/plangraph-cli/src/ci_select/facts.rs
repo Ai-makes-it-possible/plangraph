@@ -298,7 +298,6 @@ pub(super) fn data(args: &[String]) -> Result<(), String> {
             )
             .collect::<Vec<_>>()),
         "policy" => json!({"always": gate::ALWAYS, "suites": selection::SUITES}),
-        "shadow-required-policy" => json!(preflight::shadow_required_policy(&input)?),
         "full-required" => json!(gate::full_required(
             text("event"),
             text("base"),
@@ -339,7 +338,10 @@ pub(super) fn data(args: &[String]) -> Result<(), String> {
         "running-test-binary" => json!(host_facts::running(&input)),
         "nextest-hangs" => json!(host_facts::hangs(&input)),
         "preflight-failure" => json!(preflight::failure(&input)),
-        "merge-path-policy" => json!(preflight::merge_path_policy()),
+        "merge-path-policy" => json!([
+            preflight::shadow_required_policy(&input)?,
+            preflight::merge_path_policy()
+        ]),
         "policy-target" => json!(super::policy_key::target(
             Path::new(text("root")),
             Path::new(text("target"))

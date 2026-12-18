@@ -501,6 +501,8 @@ Add one UTF-8 rule per source path or glob under `docs-map.d/`. Name the file wi
 
 Run `pg-policy --check-changelog-docs --base origin/main --head HEAD` to check the committed range. The pre-push hook runs the same checker with `--warn-only`. Source changes under `rust/`, `src/`, `tools/`, and `deploy/` need coverage. When you map or remove a previously uncovered source, update `docs-map.d/unmapped.json` to remove the entry. The inventory can only shrink. To compute it from a committed revision, use `pg-policy --render-docs-map-unmapped [REV]`.
 
+Mapping changes use protected review. Local preflight gets its `pg-policy` cache key from the checkout's Rust CI helper, which accounts for shared checker sources and Cargo configuration.
+
 `tests/fixtures/writer_docs_map.json` exercises the Rust parser and glob matcher. Writer finalization uses committed head rules. CI also retains merge-base rules.
 
 Shared `rust/Cargo.toml` and `rust/Cargo.lock` stay unmapped unless an existing workspace-wide doc applies; their mappings follow the head revision so retired crate-specific rules do not block other crates. Other paths retain merge-base and head enforcement.

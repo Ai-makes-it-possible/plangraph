@@ -66,7 +66,7 @@ def _door_table_valid(table):
             and all("/" in p or p in ("roles*", "scopes*", ".gitattributes") for p in table))
 
 
-def _gate_path(path):
+def _gate_path(path, protected=None):
     # Import the existing authority, never a snapshot of its path list.
     tables = (getattr(ci_commit_gate, "AUTH_DOOR_PATHS", None),
               getattr(ci_commit_gate, "GATE_PATHS", None))
@@ -74,13 +74,7 @@ def _gate_path(path):
         return True  # An invalid authority cannot establish any path as safe.
     if any(fnmatch.fnmatchcase(path, _path(p, pattern=True)) for table in tables for p in table):
         return True
-    # Additional categories in D-5252 not yet covered by the trailer door table.
-    name = path.rsplit("/", 1)[-1]
-    return (path == ".docs-map" or path.startswith(("deploy/", ".filesize-", ".gitleaks"))
-            or any(word in path for word in ("allow", "redact", "auth"))
-            or (path.startswith("tools/") and
-                (any(word in name for word in ("gate", "check", "scrub", "preflight", "ci_", "red_proof"))
-                 or "/split/" in path)))
+    return protected is None or protected.fullmatch(path) is not None
 
 
 def required_policy(paths):
@@ -107,7 +101,7 @@ def _required_policy(paths):
             or any(type(value) is not bool for value in selected.values())
             or (selected["full"] and not all(selected[s] for s in suites))):
         return None
-    return set(ci_data("shadow-required-policy", {"paths": normalized, "always": always, "suites": suites, "selected": selected}))
+    return (lambda jobs, protected: (set(jobs), re.compile(protected)))(*ci_data("merge-path-policy", {"always": always, "suites": suites, "selected": selected}))
 
 
 def _accepts(text):
@@ -141,6 +135,7 @@ def _decide(facts, policy):
             or facts.get("head_sha_at_check") != head):
         return _refuse("head_moved", "head changed or unverified")
     checks, required = facts.get("ci_checks"), facts.get("required_checks")
+    policy, protected = policy if isinstance(policy, tuple) else (policy, None)
     if (not isinstance(checks, list) or not checks
             or not all(_keys(c, CHECK_KEYS) for c in checks)
             or any(not isinstance(c[k], str) for c in checks for k in CHECK_KEYS)):
@@ -182,7 +177,7 @@ def _decide(facts, policy):
         return _refuse("seat_missing", "no independent accepting seat")
     paths = facts.get("changed_paths")
     if (not _strings(paths) or not paths
-            or any(_path(p) is None or _gate_path(_path(p)) for p in paths)
+            or any(_path(p) is None or _gate_path(_path(p), protected) for p in paths)
             or len({_path(p) for p in paths}) != len(paths)):
         return _refuse("gate_path", "protected or unverified changed path")
     if facts.get("tier") != "standard":

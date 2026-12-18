@@ -141,7 +141,7 @@ fn gap(path: &str) -> MissingDocs {
 }
 
 #[test]
-fn fix2_long_commit_history_keeps_descriptions_bounded_and_both_gaps_deliverable() {
+fn long_history_keeps_both_gaps_deliverable() {
     let dir = fixture();
     let root = dir.path();
     std::fs::write(root.join("busy.rs"), "original").unwrap();

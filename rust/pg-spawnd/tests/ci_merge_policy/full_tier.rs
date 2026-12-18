@@ -195,11 +195,18 @@ fn shared_python_helper_stages_the_configured_cargo_artifact() {
     let root = super::root();
     let workflow = std::fs::read_to_string(root.join(".github/workflows/tests.yml")).unwrap();
     let mut stage = None;
+    let mut build = None;
     visit_jobs(&workflow, |path, command| {
         if path == "helper/steps/Stage the helper with its tree id/run" {
             stage = Some(command.to_owned());
         }
+        if path == "helper/steps/Build Rust CLIs for Python integration tests/with/command" {
+            build = Some(command.to_owned());
+        }
     });
+    let build = build.expect("helper artifact build step");
+    assert!(build.contains("-p pg-policy"));
+    assert!(build.contains("--bin pg-policy"));
 
     let temp = tempfile::tempdir().unwrap();
     let target = temp.path().join("configured target");
@@ -209,6 +216,10 @@ fn shared_python_helper_stages_the_configured_cargo_artifact() {
     let artifacts = [
         ("pg-spawnd", b"spawner artifact".as_slice()),
         ("plangraph", b"keeper CLI artifact".as_slice()),
+        (
+            "pg-policy",
+            b"changelog and docs policy artifact".as_slice(),
+        ),
     ];
     for (binary, contents) in artifacts {
         std::fs::write(release.join(binary), contents).unwrap();

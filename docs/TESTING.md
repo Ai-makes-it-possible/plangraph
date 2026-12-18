@@ -16,6 +16,9 @@ It also checks that push, merge queue, and manual dispatch trigger the workflow,
 that `plangraph ci select` receives the triggering event name, and that the
 verdict runs the policy from the comparison base. These jobs install the pinned
 Rust toolchain without loading compiler-cache settings from the PR checkout.
+The shared-helper test stages `pg-spawnd`, `plangraph`, and `pg-policy` from the configured
+release target. The B15 priority replay checks stable batch selection and compile admission
+against saved records.
 The CI dependency test checks that both Linux Rust jobs use the shared hashed lockfile when
 running the fast-check integration tests.
 
