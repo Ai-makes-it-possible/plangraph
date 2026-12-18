@@ -204,6 +204,10 @@ The builder defaults to `land/train-NAME` and saves the ordered part heads in
 Git's common directory. Use `plangraph land-train push --repo DIR --branch
 land/train-NAME` to push to origin with the installed hook, the manifest and
 fast preflight. The hook uses the installed `plangraph land-train check-chain` command on `PATH`.
+The command holds a job lock per destination branch in Git's common directory, shared by linked
+worktrees. A concurrent push of that branch returns `REFUSED push_in_flight <unit> <started>`.
+The `.push-result` file beside the corresponding `.heads` manifest records the start time in Unix
+seconds and the systemd unit or process ID. Read its `END ok` or `END failed` line for completion.
 Push and replay use the same chain validator. It allows single-parent `Train N: resolve` and
 `Train N: drop` commits with `Writer` and `Harness` trailers. The ordered
 second parents must match the manifest, including merges later reverted by a drop. After the ordered
@@ -280,6 +284,8 @@ own head before `merge_batch.py build` admits them. The part table records the r
 If a runner-wide part causes a train CI failure, drop it for its next train after its own
 CI passes, unless a single commit fixes it. Track pre-existing races as fixes on main.
 
+See [recovering a train without a READY snapshot](landing-train/TRAIN-LEAVES-A-STUCK-BATCH-BEHIND.md#recovering-a-train-without-a-ready-snapshot).
+
 `land::split` (rust/plangraph-cli/src/land/split.rs) plans the retries of a red train; every retry is a new frozen
 candidate (rule 3.52 (8), D-6535).
 
@@ -347,10 +353,11 @@ in a private shared scratch checkout (`git::Checkout::new`, never adopted and re
 stay untouched). Picks whose patch makes no change against the train head (already applied upstream or initially empty)
 are dropped with `cherry-pick --skip`; a conflict aborts the pick and refuses naming the sorted unmerged files.
 
-When the replay succeeds, `tools/ci_select.py entry-set --base <train head> --head <joined head> --root <checkout> --run`
-runs from a separate scratch checkout of the train-head object (never from the batch) under isolated Python (`-I -B`)
-and `cut_gate::pin_env`. On success it prints `join ok` noting that the scratch head is not retained; on failure it
-refuses with the last 40 lines of combined output.
+When the replay succeeds, the entry selector runs from a separate scratch checkout of the train-head object
+with `cut_gate::pin_env`. It uses the train's Rust `plangraph ci entry-set` when present, or its historical
+`tools/ci_select.py entry-set` under isolated Python (`-I -B`). After either selector succeeds, the join command
+prints `join ok` and notes that the scratch head is discarded. When a selector fails, the join command reports
+the exact batch base, batch head and train head, followed by up to 40 lines from the end of combined output.
 
 ## Documentation writeback
 

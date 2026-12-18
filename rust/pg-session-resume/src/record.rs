@@ -142,25 +142,26 @@ impl Record {
     }
 }
 
-/// Replace `path` atomically with `bytes`, readable by the owner only from the first byte on:
-/// the temp file (`<path>.tmp`) is created 0600, whatever the umask. These files carry resume
-/// handles and worktree paths.
+/// Replace `path` atomically with `bytes`. On Unix the temporary file starts at mode 0600.
 pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
     // A stale temp file keeps the permissions it was created with: remove it, then create a
     // fresh one that must not exist (a directory in its place is an error, as before).
     let _ = std::fs::remove_file(&tmp);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&tmp)?;
     file.write_all(bytes)?;
     file.sync_all()?;
+    drop(file);
     std::fs::rename(tmp, path)
 }
 

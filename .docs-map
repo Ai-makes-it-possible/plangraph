@@ -13,6 +13,11 @@ rust/plangraph-cli/tests/omniroute_leaf_permissions.rs -> deploy/omniroute/clien
 rust/plangraph-cli/tests/omniroute_go_gate.rs -> deploy/omniroute/README.md
 rust/plangraph-cli/src/probe_ledger.rs -> skills/routing-registry/references/live-state.md
 rust/plangraph-cli/tests/probe_ledger.rs -> skills/routing-registry/references/live-state.md
+rust/plangraph-cli/src/fast_check_worktree.rs -> docs/TESTING.md
+rust/plangraph-cli/tests/fast_checks/paths.rs -> docs/TESTING.md
+rust/plangraph-cli/tests/support/fast_check_paths.rs -> docs/TESTING.md
+rust/plangraph-cli/tests/support/fast_check_remap.rs -> docs/TESTING.md
+rust/test_support/cargo_manifest.rs -> docs/TESTING.md
 rust/plangraph-cli/src/fast_check_compile_baseline.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/fast_check_python.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/fast_check_lane_gate.rs -> CONTRIBUTING.md
@@ -126,6 +131,7 @@ rust/plangraph-cli/tests/lessons/keeper_fixture.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/host_sync_release/fleet.rs -> docs/KEEPER.md
 rust/plangraph-cli/tests/merge_close_restart.rs -> docs/KEEPER.md
 rust/plangraph-cli/src/land/parallel.rs -> docs/landing-train.md
+rust/plangraph-cli/src/land/push.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/remerge.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/tick.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/tick_forge.rs -> docs/landing-train.md
@@ -184,6 +190,7 @@ rust/plangraph-cli/tests/throughput_train* -> docs/throughput-telemetry.md
 rust/plangraph-cli/src/ci_watch/timing/** -> docs/ci-watch.md
 rust/plangraph-cli/tests/ci_timing.rs -> docs/ci-watch.md
 rust/plangraph-cli/src/land/join_regressions.rs -> docs/landing-train.md
+rust/plangraph-cli/src/land/join_check/entry_set.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/join-regressions.toml -> docs/landing-train.md
 rust/pg-spawnd/src/windows_ci_commands.rs -> docs/landing-train.md
 rust/pg-spawnd/tests/ci_merge_policy/full_tier.rs -> docs/TESTING.md
@@ -230,7 +237,10 @@ rust/pg-ctx/src/nav/connected.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/review_pack.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/test_vacuity.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/tests/connected_review.rs -> docs/REVIEW-METHOD.md
+rust/plangraph-cli/src/review_approval.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/review_fallback.rs -> docs/REVIEW-METHOD.md
+rust/plangraph-cli/src/review_handoff.rs -> docs/REVIEW-METHOD.md
+rust/plangraph-cli/tests/review_handoff.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/tests/central_gateway_cutover.rs -> deploy/omniroute/README.md, docs/opencode-gateway.md, docs/routing.md
 rust/plangraph-cli/tests/central_gateway_cutover/drift_cli.rs -> deploy/omniroute/README.md
 rust/plangraph-cli/tests/central_gateway_cutover/rollout_policy.rs -> docs/specs/OR-REGISTRY-RECONCILE.md

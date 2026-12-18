@@ -1,5 +1,8 @@
 //! Execute entry policy from the verified train checkout.
-use super::{pin_env, Checks, TAIL_LINES};
+use super::super::cut_gate::pin_env;
+use super::Checks;
+
+const TAIL_LINES: usize = 40;
 use std::{path::Path, process::Command};
 
 /// Execute a Rust entry selector from the pinned train checkout.
@@ -60,4 +63,13 @@ pub(super) fn entry_output(out: std::process::Output) -> Result<(), String> {
     }
     let start = lines.len().saturating_sub(TAIL_LINES);
     Err(lines[start..].join("\n"))
+}
+
+/// Keep one failure-output policy for the Python and Rust entry selectors.
+#[test]
+fn both_entry_selectors_use_the_shared_output_policy() {
+    let python_entry = include_str!("join_check/entry_set.rs");
+    let identifiers = || python_entry.split(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+    assert!(identifiers().any(|token| token == "entry_output"));
+    assert!(!identifiers().any(|token| token == "TAIL_LINES"));
 }

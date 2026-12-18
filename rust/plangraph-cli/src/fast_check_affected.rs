@@ -206,9 +206,9 @@ mod tests {
             let steps = super::super::affected_cargo_steps(
                 root.path(),
                 &[changed.into()],
+                &BTreeSet::new(),
                 std::slice::from_ref(&package),
-            )
-            .unwrap();
+            );
             let selected = steps.iter().any(|step| {
                 step.args.starts_with(&["cargo".into(), "test".into()])
                     && step.args.windows(2).any(|args| args == ["-p", "pg-spawnd"])

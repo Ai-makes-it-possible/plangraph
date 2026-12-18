@@ -14,6 +14,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "review_approval.rs"]
+mod approval;
 #[path = "review_seat_completion.rs"]
 mod completion;
 #[path = "review_fallback.rs"]
@@ -24,6 +26,7 @@ mod gate;
 mod outcome;
 #[path = "review_part_report.rs"]
 mod part_report;
+pub use approval::format_approval;
 use outcome::{evaluate_seat_record, print_seat};
 
 #[derive(Debug, Clone)]
@@ -68,8 +71,9 @@ pub struct SeatOutcome {
     transport_retries: usize,
 }
 
+/// Show review routing and attended handoff options.
 pub fn usage() -> &'static str {
-    "usage: plangraph review --repo <path> --head <sha> [--base origin/main] [--item <key>]... [--exclude-family FAMILY]... [--focus <file>] [--approval <path>] [--state <path>] [--wait <secs>] [--no-fetch] [--dry-run] [--seats]\n       plangraph review --report [--state <path>] [--head <sha>]"
+    "usage: plangraph review --repo <path> --head <sha> [--base origin/main] [--item <key>]... [--exclude-family FAMILY]... [--focus <file>] [--approval <path>] [--state <path>] [--wait <secs>] [--no-fetch] [--dry-run] [--seats]\n       plangraph review --report [--state <path>] [--head <sha>]\n       plangraph review publish-seat --state <path> --run-id <id> --head <sha> --out <path>\n       plangraph review collect-fix --manifest <path> --out <path>"
 }
 
 /// Parse review options. Item-bound reviews must produce the required GO seats.
@@ -500,42 +504,6 @@ mod seat_family_tests {
     }
 }
 
-pub fn format_approval(
-    base_sha: &str,
-    head_sha: &str,
-    item: Option<&str>,
-    families: &[String],
-    outcomes: &[SeatOutcome],
-) -> String {
-    let mut lines = vec![
-        format!("ITEM: {}", item.unwrap_or("none")),
-        format!("BASE: {base_sha}"),
-        format!("WRITER_FAMILIES: {}", families.join(",")),
-    ];
-    for s in outcomes {
-        let v_str = s.verdict.map(SeatVerdict::as_str).unwrap_or("MISSING");
-        lines.push(format!(
-            "SEAT {}/{} run={} status={} exit={} leg={} family={} verdict={} test_gaming={} harness={} files_read={:?} paths={}",
-            s.index,
-            s.total,
-            s.run_id,
-            s.status,
-            s.exit_code,
-            s.leg,
-            s.family,
-            v_str,
-            s.test_gaming.as_str(),
-            s.harness,
-            s.files_read.as_deref().unwrap_or("none"),
-            s.paths_summary
-        ));
-    }
-    lines.push(format!("HEAD: {head_sha}"));
-    lines.push("VERDICT: PASS".to_owned());
-    lines.push(String::new());
-    lines.join("\n")
-}
-
 /// Extend the inferred writer-family exclusions without changing approval attribution.
 fn family_exclusions(writers: &[String], additional: &[String]) -> Vec<String> {
     let mut exclusions = writers.to_vec();
@@ -868,10 +836,14 @@ pub(crate) fn execute_with_reservation(
     }
 }
 
+/// Route review execution, reporting, and attended artifact handoff.
 pub fn run(args: &[String]) -> i32 {
     if let Some((flag, rest)) = args.split_first() {
         if flag == "--gate" {
             return gate::run(rest);
+        }
+        if matches!(flag.as_str(), "publish-seat" | "collect-fix") {
+            return crate::review_handoff::run(flag, rest);
         }
         if flag == "--report" {
             return match part_report::run(rest) {
