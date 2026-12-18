@@ -1,6 +1,9 @@
 use super::*;
 use std::collections::BTreeMap;
 
+#[path = "../../../test_support/python.rs"]
+mod test_python;
+
 /// Model a prior healthy rollout for the local host.
 pub(super) fn known_good_fixture() -> Fixture {
     let fixture = Fixture::new();
@@ -109,6 +112,36 @@ fn dry_run_previews_the_exact_release_without_writing_files() {
     assert_unchanged(&fixture, &before);
 }
 
+/// Match the full main ref even when the real Git advertisement contains a suffix match.
+#[test]
+fn review_fix_preview_selects_only_the_exact_main_ref() {
+    let fixture = Fixture::new();
+    fixture.checks(Some("success"));
+    let origin = fixture.temp.path().join("origin");
+    let suffix_match = "refs/heads/other/refs/heads/main";
+    Fixture::git_at(&origin, &["update-ref", suffix_match, &fixture.base]);
+    let args = [
+        "host-sync",
+        "run",
+        "--dry-run",
+        fixture.config.to_str().unwrap(),
+    ];
+    let before = contents(fixture.temp.path());
+    let preview = fixture.command(&args);
+    assert!(preview.status.success(), "{preview:?}");
+    let stdout = String::from_utf8(preview.stdout).unwrap();
+    assert!(
+        stdout.contains(&format!("OK fetch precheck origin main = {}", fixture.tip)),
+        "{stdout}"
+    );
+    assert_unchanged(&fixture, &before);
+
+    Fixture::git_at(&origin, &["update-ref", "-d", "refs/heads/main"]);
+    let no_main = fixture.command(&args);
+    assert_eq!(no_main.status.code(), Some(1), "{no_main:?}");
+    assert!(String::from_utf8_lossy(&no_main.stderr).contains("origin/main has no full revision"));
+}
+
 #[test]
 fn first_health_failure_restores_without_fencing_even_with_another_hosts_receipt() {
     let fixture = Fixture::new();
@@ -152,7 +185,7 @@ fn first_health_failure_restores_without_fencing_even_with_another_hosts_receipt
 }
 
 #[test]
-fn spawn_health_routes_without_cargo_and_fails_without_an_eligible_leg() {
+fn spawn_health_fails_without_an_eligible_leg() {
     let fixture = Fixture::new();
     fixture.checks(Some("success"));
     let mut config: Value = serde_json::from_slice(&fs::read(&fixture.config).unwrap()).unwrap();
@@ -163,26 +196,66 @@ fn spawn_health_routes_without_cargo_and_fails_without_an_eligible_leg() {
         r#"#!/bin/sh
 case "$*" in
   spawn*) echo 'disk_low: no admitted cargo target in this launch' >&2; exit 1 ;;
-  'route --role research --json --card '*) cat "$HOME/route-result" ;;
+  'route --role research --json --card '*) printf '{"first_leg":null,"legs":[]}\n' ;;
   *) exit 44 ;;
 esac
 "#,
     );
-    fs::write(
-        fixture.home.join("route-result"),
-        r#"{"first_leg":null,"legs":[]}"#,
-    )
-    .unwrap();
     let failed = fixture.run();
     assert_eq!(failed.status.code(), Some(1), "{failed:?}");
     assert!(
         String::from_utf8_lossy(&failed.stderr).contains("no eligible research leg"),
         "{failed:?}"
     );
+}
 
-    fs::write(fixture.home.join("route-result"), r#"{"first_leg":{"id":"fixture","harness":"fixture-harness"},"legs":[{"id":"fixture","harness":"fixture-harness"}]}"#).unwrap();
-    let healthy = fixture.run();
-    assert!(healthy.status.success(), "{healthy:?}");
+/// Run the actual spawner CLI and card validation with an isolated harness and no Cargo target.
+#[test]
+fn review_fix_spawn_health_submits_a_valid_card_to_the_real_spawner() {
+    let fixture = Fixture::new();
+    fixture.checks(Some("success"));
+    let opencode = fixture.tools.join("opencode");
+    std::os::unix::fs::symlink("/usr/bin/true", &opencode).unwrap();
+    std::os::unix::fs::symlink("/usr/bin/env", fixture.tools.join("env")).unwrap();
+    std::os::unix::fs::symlink(
+        env!("CARGO_BIN_EXE_plangraph"),
+        fixture.tools.join("plangraph"),
+    )
+    .unwrap();
+
+    let python = test_python::command();
+    let python_path = python
+        .get_envs()
+        .find_map(|(key, value)| (key == "PYTHONPATH").then_some(value).flatten())
+        .unwrap()
+        .to_str()
+        .unwrap();
+    let mut config: Value = serde_json::from_slice(&fs::read(&fixture.config).unwrap()).unwrap();
+    config["spawn"] = json!([
+        "env",
+        "-u",
+        "CARGO_TARGET_DIR",
+        "-u",
+        "PLANGRAPH_CARGO_TARGET_DIR",
+        "PLANGRAPH_OMNIROUTE_LEG_STATE=0",
+        format!("PLANGRAPH_OPENCODE_BIN={}", opencode.display()),
+        format!("PYTHONPATH={python_path}"),
+        python.get_program().to_str().unwrap(),
+        "-B",
+        "-m",
+        "plangraph.spawner.cli",
+        "spawn",
+        "--dry-run"
+    ]);
+    fs::write(&fixture.config, config.to_string()).unwrap();
+
+    let result = fixture.run();
+    assert!(result.status.success(), "{result:?}");
+    let receipt = fixture
+        .shared
+        .join("example~fixture")
+        .join(format!("{}.first.good", fixture.tip));
+    assert_eq!(fs::read_to_string(receipt).unwrap(), fixture.tip);
 }
 
 #[test]

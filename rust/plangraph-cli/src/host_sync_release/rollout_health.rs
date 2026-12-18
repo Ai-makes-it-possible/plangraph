@@ -83,7 +83,11 @@ pub(super) fn research_route(argv: &[String]) -> Option<Vec<String>> {
     let verb = argv.iter().skip(1).position(|arg| arg == "spawn")? + 1;
     let mut route = argv[..verb].to_vec();
     route.extend(["route", "--role", "research", "--json", "--card"].map(str::to_owned));
-    route.push(serde_json::json!({"task": "Verify host rollout research routing"}).to_string());
+    // The spawner requires a positive estimate. A route check sends no model request.
+    route.push(
+        serde_json::json!({"task": "Verify host rollout research routing", "estimate_tokens": 1})
+            .to_string(),
+    );
     Some(route)
 }
 

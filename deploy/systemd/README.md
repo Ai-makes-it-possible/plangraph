@@ -186,8 +186,10 @@ host. Set `whoami` and `spawn` to argv arrays for the Keeper identity check
 and the spawner health check. For a spawner CLI invocation containing
 `spawn --dry-run`, host-sync uses the configured CLI and its global
 arguments to route a research card. The route must return an eligible local
-leg and runs before Cargo admission. A site-specific probe wrapper without
-the `spawn` subcommand still receives its configured `--dry-run` arguments.
+leg and runs before Cargo admission. The card supplies the spawner's minimum
+positive token estimate because the probe makes no model request. A site-specific
+probe wrapper without the `spawn` subcommand still receives its configured `--dry-run`
+arguments.
 The optional `units` array names tracked
 user service or timer files to publish. The optional `with_keeper_backup`
 flag includes the Keeper backup binary. Set PATH and the pinned Cargo target
@@ -224,10 +226,10 @@ the hand-placed service and timer together so all scheduled cycles take the CI
 and canary gates. Pending checks, a missing canary receipt, and an occupied
 rollout lock defer the cycle. A successful activation clears prior findings.
 Before the first controller cycle, run `plangraph host-sync run --dry-run [CONFIG]`.
-It reads the remote main tip and checks prerequisites without updating the
-checkout, taking a rollout lock, executing candidate probes, or writing
-rollout state. Fetch the candidate commit separately if the preview reports
-that the object is missing.
+It reads the exact remote `refs/heads/main` tip and checks prerequisites without
+updating the checkout, taking a rollout lock, executing candidate probes, or
+writing rollout state. Fetch the candidate commit separately if the preview
+reports that the object is missing.
 The timer reports a verified cycle as `at <main> installed <release>`. If main
 advances during activation, the cycle exits nonzero and reports the newer tip.
 The host keeps the healthy activation and its receipt for the revision it installed.

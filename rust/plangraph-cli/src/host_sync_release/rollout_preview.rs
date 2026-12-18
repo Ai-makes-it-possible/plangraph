@@ -175,14 +175,16 @@ impl Cycle<'_> {
 
 /// Read the remote tip without updating the checkout's tracking ref or object store.
 pub(super) fn remote_tip(repo: &Path) -> Result<String, String> {
-    let result = git(
-        repo,
-        &["ls-remote", "--exit-code", "origin", "refs/heads/main"],
-    )
-    .map_err(|error| error.to_string())?;
-    result
-        .strip_suffix("\trefs/heads/main")
-        .filter(|sha| super::super::object_id(sha))
-        .map(str::to_owned)
-        .ok_or_else(|| "origin/main has no full revision".into())
+    let reference = "refs/heads/main";
+    let result = git(repo, &["ls-remote", "--exit-code", "origin", reference])
+        .map_err(|error| error.to_string())?;
+    // Git also advertises refs whose names end in the requested pattern.
+    let mut exact = result
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .filter_map(|(sha, name)| (name == reference).then_some(sha));
+    match (exact.next(), exact.next()) {
+        (Some(sha), None) if super::super::object_id(sha) => Ok(sha.to_owned()),
+        _ => Err("origin/main has no full revision".into()),
+    }
 }
