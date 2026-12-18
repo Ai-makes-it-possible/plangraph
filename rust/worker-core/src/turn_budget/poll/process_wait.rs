@@ -28,10 +28,11 @@ fn full_process_wait(command: &str, depth: usize, inside_loop: bool) -> bool {
         })
 }
 
-/// Recognize long and clustered short flags before the end-of-options marker.
+/// Recognize procps long-option abbreviations and clustered short flags.
 fn full_flag(args: &[String]) -> bool {
     args.iter().take_while(|arg| *arg != "--").any(|arg| {
-        arg == "--full"
+        arg.strip_prefix("--")
+            .is_some_and(|option| !option.is_empty() && "full".starts_with(option))
             || arg.strip_prefix('-').is_some_and(|flags| {
                 flags.bytes().all(|flag| flag.is_ascii_alphabetic()) && flags.contains('f')
             })

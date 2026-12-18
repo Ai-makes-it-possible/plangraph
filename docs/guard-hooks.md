@@ -8,7 +8,7 @@ the incident to `$FLEET_STATE_DIR/guard-outages/GUARD.alert`. A subsequent
 healthy policy result clears that marker. The collector of host logs can also
 read the first notice from the hook's stderr.
 
-The Bash runner refuses a `pgrep -f` or `pgrep --full` command inside a
+The Bash runner refuses a `pgrep -f` or `pgrep --full` (including long-option abbreviations) command inside a
 shell wait loop, including common wrappers and substitutions. These searches
 can match other writers on the same host. Have the producer write a file
 marker, then run `plangraph wait files --result done.json --deadline 3600`.
