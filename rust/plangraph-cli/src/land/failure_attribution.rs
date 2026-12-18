@@ -26,9 +26,8 @@ pub(super) fn attribute(
             let ("--test", target) = case.target? else {
                 return None;
             };
-            let packages = packages.get_or_init(|| {
-                crate::fast_check_packages::packages(repo, &[], true, false).unwrap_or_default()
-            });
+            let packages = packages.get_or_init(|| train_packages(repo, &manifest.train_sha));
+            let packages = packages.as_ref().ok()?;
             let mut matching = packages
                 .iter()
                 .filter(|package| package.name == case.package);
@@ -71,6 +70,31 @@ pub(super) fn attribute(
         .filter(|part| !dropped.contains(&part.pr))
         .collect();
     Ok(Some((dropped, remaining)))
+}
+
+/// Use the same Cargo package inventory as fast checks, pinned to the failed train.
+fn train_packages(
+    repo: &Path,
+    head: &str,
+) -> Result<Vec<crate::fast_check_packages::Package>, String> {
+    let paths = git::bytes(
+        repo,
+        &["ls-tree", "-rz", "--name-only", head, "--", "rust/"],
+    )?;
+    let paths = paths
+        .split(|byte| *byte == 0)
+        .filter(|path| {
+            path.ends_with(b"/Cargo.toml")
+                && !path
+                    .split(|byte| *byte == b'/')
+                    .any(|part| part == b"target")
+        })
+        .map(|path| String::from_utf8(path.to_vec()).map_err(|error| error.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    crate::fast_check_packages::packages_from(paths, &[], true, false, |path| {
+        let blob = git::bytes(repo, &["show", &format!("{head}:{path}")])?;
+        String::from_utf8(blob).map_err(|error| error.to_string())
+    })
 }
 
 /// Project the frozen READY bindings of the included parts.

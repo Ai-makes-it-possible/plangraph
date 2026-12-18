@@ -137,6 +137,20 @@ fn red_train_can_isolate_two_independent_bad_batches() {
         .unwrap()
         .manifest
         .unwrap();
+    std::fs::write(
+        fx.path().join("rust/worker-core/Cargo.toml"),
+        "[package]\nname = 'renamed-after-build'\n",
+    )
+    .unwrap();
+    g(fx.path(), &["add", "rust"]);
+    g(
+        fx.path(),
+        &[
+            "commit",
+            "-qm",
+            "advance the checkout after freezing the train",
+        ],
+    );
     let tests = BTreeSet::from([
         "test_left.py::test_a".into(),
         "pg-worker-core::right test_b".into(),

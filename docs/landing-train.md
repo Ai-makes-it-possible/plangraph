@@ -630,7 +630,9 @@ build's `--base`, `--name`, unused `--parts` output path, `--accept-dir`,
 
 The command checks the train replay and reads the failed jobs of that exact
 attempt. It checks the CI Watch ledger for the same named test on each part's
-frozen PR head and checks which part exclusively changed the pytest file.
+frozen PR head and checks which part exclusively changed the pytest or Rust
+integration test file. It reads Cargo package names from the failed train's
+committed manifests.
 When the evidence identifies the same single part for every failure, the
 command prints that part number and writes the remaining parts and their
 original replay bases to `--parts`. The printed build command uses the new
