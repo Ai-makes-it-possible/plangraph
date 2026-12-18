@@ -94,7 +94,6 @@ const RUST_INPUTS: &[&str] = &[
     "docs/schemas/**",
     "docs/flow-watchdog.md",
     "docs/site-config.md", // rust/plangraph-cli/tests/site_config.rs parses its example.
-    "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv",
     "docs/placement-rules.md",
     "docs/rust-hooks.md",
     "docs/spawner-reliability.md",

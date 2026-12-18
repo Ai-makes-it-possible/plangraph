@@ -10,6 +10,7 @@ fn profile_rollout_reads_the_restarted_process_environment() {
     // The process filesystem is mounted on any host that can check this fixture's PIDs.
     let mount = Path::new("/proc");
     let cargo_target = mount.join("plangraph/cargo-target");
+    let sccache_dir = mount.join("plangraph/sccache");
     let spec = |mount: &Path| {
         format!(
             "host = \"fixture\"\nwriter_places = 4\n[[drives]]\npath = {:?}\nroles = [\"build\", \"worktree\"]\nmin_free_gb = 0\norder = 1\n",
@@ -38,6 +39,7 @@ fn profile_rollout_reads_the_restarted_process_environment() {
         .env("PLANGRAPH_BUILD_DRIVE_POLICY", "most-free:0")
         .env("PLANGRAPH_WORKTREE_DRIVE_POLICY", "most-free:0")
         .env("PLANGRAPH_CARGO_TARGET_DIR", &cargo_target)
+        .env("SCCACHE_DIR", &sccache_dir)
         .env("PLANGRAPH_WRITER_PLACES", "4")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
@@ -88,6 +90,9 @@ esac
     let env = fs::read_to_string(config.join("plangraph.env")).unwrap();
     let staged = fs::read_to_string(config.join("host-profile.env")).unwrap();
     assert!(staged.contains("PLANGRAPH_WRITER_PLACES=\"4\""));
+    let cache_entry = format!("SCCACHE_DIR=\"{}\"\n", sccache_dir.display());
+    assert!(staged.contains(&cache_entry));
+    assert!(env.contains(&cache_entry));
     assert!(env.contains("UNRELATED=keep\n"));
     for key in ["PLANGRAPH_BUILD_MOUNTS", "PLANGRAPH_WORKTREE_MOUNTS"] {
         assert!(env.contains(&format!("{key}=\"{}\"\n", mount.display())));
@@ -129,6 +134,7 @@ esac
     assert!(env.contains(&format!("PLANGRAPH_BUILD_MOUNTS={}\n", mount.display())));
     let staged = fs::read_to_string(config.join("host-profile.env")).unwrap();
     assert!(!staged.contains("PLANGRAPH_BUILD_MOUNTS"));
+    assert!(!staged.contains("SCCACHE_DIR"));
     let restarts = fs::read_to_string(home.join("restart-log")).unwrap();
     assert_eq!(restarts.lines().count(), 2, "{restarts}");
 }

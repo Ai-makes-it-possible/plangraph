@@ -18,13 +18,15 @@ fn agy_dispatch_preserves_the_model_and_stream_json_carrier() {
         .args(["routing-policy", "agy-argv"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     serde_json::to_writer(
         child.stdin.take().unwrap(),
         &serde_json::json!({
             "role": "implement", "tool_mode": "tools", "model": "gemini-4-neon-medium",
-            "plan": false, "review_settings": "{}"
+            "plan": false,
+            "review_settings": r#"{"permissions":{"allow":["command(*)","read_file(*)","list_dir(*)","grep_search(*)","find_by_name(*)"]}}"#
         }),
     )
     .unwrap();
@@ -39,7 +41,7 @@ fn agy_dispatch_preserves_the_model_and_stream_json_carrier() {
             "accept-edits",
             "--sandbox",
             "--settings",
-            "{\"toolPermission\":\"proceed-in-sandbox\"}",
+            SANDBOXED_WRITER_SETTINGS,
             "--model",
             "gemini-4-neon-medium",
             "-p",
