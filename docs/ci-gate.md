@@ -65,6 +65,8 @@ Changes to the remote prompt test, its shared CLI fixture, or the pytest deadlin
 select Rust CI for the entry test that checks build sharing during pytest setup.
 A change to `catalog/review-leg-limits.json` selects Rust checks because
 `pg-worker-core` embeds that catalog.
+Changes to `tests/fixtures/go_row_prefixes.json` select Rust checks for the
+GO verifier's parser parity test.
 Changes to `deploy/omniroute/README.md` and
 `docs/specs/TRAIN-SELECTION-MODEL.tree.tsv` also select Rust checks because the
 gateway cutover and train model tests embed those files.

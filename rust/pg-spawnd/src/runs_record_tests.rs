@@ -146,9 +146,13 @@ fn missing_seat_events(role: &str, dry: bool, capture_refused: bool) {
         "fixture",
         json!(role),
         json!({"first_leg":{"family":"f"}}),
-        |_, request| {
+        |state, request| {
             assert_eq!(request["writer_families"], json!(["openai"]));
             assert_eq!(request["review_of"], writer);
+            if role == "review" {
+                request["writer_families"] =
+                    crate::launch::review_writers(state, request.as_object().unwrap())?;
+            }
             Ok(crate::launch::LaunchSpec {
                 max_request_tokens: None,
                 split_inline_diff: false,

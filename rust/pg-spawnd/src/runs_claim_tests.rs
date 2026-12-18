@@ -198,10 +198,12 @@ fn prepared_review_preserves_review_of_writer_families() {
             1.0,
         )
         .unwrap();
-        let args = json!({
+        let mut args = json!({
             "role":"review","card":{"title":"Fixture","diff_ref":{"repo": state, "head":"HEAD"}},
             "review_of":source_id,"writer_families":["subq"]
         });
+        args["writer_families"] = crate::launch::review_writers(state, args.as_object().unwrap())
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
         let leg = json!({"id":"fixture","family":"gpt","harness":"fixture"});
         let run = new_run_id();
         runs.start_prepared(

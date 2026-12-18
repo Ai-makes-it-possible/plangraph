@@ -172,9 +172,6 @@ impl Runs {
                 .and_then(|card| crate::lab::repo(card, &repos));
             crate::lab::guard_leg(&lab, repo, leg)?;
         }
-        let given_writers = (role == "review")
-            .then(|| crate::launch::review_writers(state, args))
-            .transpose()?;
         // The id is claimed before the prompt, the captured config or any record is written
         // into its directory: a refused id leaves every existing run of that id untouched.
         if !dry {
@@ -236,8 +233,7 @@ impl Runs {
         {
             base["route_reason"] = json!("codex_limited");
         }
-        if let Some(writers) = given_writers {
-            base["given_writer_families"] = writers;
+        if role == "review" {
             if let Some(decision) = crate::review_part_cli::effort_decision(&args["card"])
                 .filter(|_| args["card"]["effort"] == leg["effort"])
             {

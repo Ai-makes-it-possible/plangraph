@@ -134,6 +134,7 @@ const RUST_INPUTS: &[&str] = &[
     "src/plangraph/fleet_bus/contract.py", // round_replan_wire_tests sign bus posts.
     "tests/fixtures/doctor_sources.json",
     "tests/fixtures/files_read.json",
+    "tests/fixtures/go_row_prefixes.json", // The GO verifier embeds the parser parity fixture.
     "src/plangraph/config/role_headers.json",
     "tests/fixtures/keeper_mcp_replies.json",
     "tests/fixtures/keeper_mcp_tools.json",
