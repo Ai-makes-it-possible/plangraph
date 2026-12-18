@@ -337,6 +337,31 @@ fn shell_read_guard_follows_literal_directory_changes() {
 }
 
 #[test]
+fn fix3_read_guard_uses_command_local_directory_overrides() {
+    let f = fixture();
+    for command in [
+        "env -C ../.config/plangraph cat client.key",
+        "env --chdir=../.config/plangraph sh -c 'cat client.key'",
+    ] {
+        assert!(
+            bash(&f, command).is_some_and(|reason| reason.contains("client.key")),
+            "{command}"
+        );
+    }
+    assert_eq!(
+        bash(&f, "env -C ../.config/plangraph true; cat client.key"),
+        None
+    );
+}
+
+#[test]
+fn fix3_grep_value_is_kept_separate_from_quiet_flags() {
+    let f = fixture();
+    let command = "grep --group-separator --count fixture ~/.config/plangraph/client.key";
+    assert!(bash(&f, command).is_some_and(|reason| reason.contains("client.key")));
+}
+
+#[test]
 fn shell_read_guard_checks_operands_across_descriptor_redirects() {
     let f = fixture();
     for cmd in [
