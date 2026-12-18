@@ -1,5 +1,5 @@
 //! Batch deployment tree reads against the Keeper's pinned default-branch index.
-mod objects;
+pub(super) mod objects;
 mod topology;
 
 use objects::{Change, Objects, Read};

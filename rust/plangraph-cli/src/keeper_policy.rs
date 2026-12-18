@@ -4,6 +4,7 @@ mod deploy_snapshot;
 mod lane_ancestry;
 mod local;
 mod merge_refresh;
+mod merge_scope;
 mod merged_pr_batch;
 mod refresh_observations;
 #[cfg(unix)]
@@ -107,6 +108,22 @@ pub fn run(args: &[String]) -> i32 {
         }
         Some("order-merge-refresh-projects") => serde_json::from_reader(input)
             .map(|projects| json!(merge_refresh::order_projects(projects))),
+        Some("merge-scope") => {
+            return match serde_json::from_reader::<_, merge_scope::Request>(input)
+                .map_err(|error| format!("invalid merge scope request: {error}"))
+                .and_then(|request| {
+                    request.plan(std::time::Instant::now() + std::time::Duration::from_secs(30))
+                }) {
+                Ok(scope) => {
+                    println!("{}", json!(scope));
+                    0
+                }
+                Err(error) => {
+                    eprintln!("keeper-policy merge-scope: {error}");
+                    1
+                }
+            };
+        }
         Some("close-scan-projects") => {
             serde_json::from_reader::<_, merge_refresh::CloseScan>(input)
                 .map(|scan| json!(scan.projects()))
@@ -138,7 +155,7 @@ pub fn run(args: &[String]) -> i32 {
             };
         }
         _ => {
-            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|batch-lane-ancestry|batch-refresh-observations|batch-merged-prs|merge-refresh");
+            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|batch-lane-ancestry|batch-refresh-observations|batch-merged-prs|merge-refresh|merge-scope");
             return 2;
         }
     };

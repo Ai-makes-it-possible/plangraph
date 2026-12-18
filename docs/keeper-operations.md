@@ -362,7 +362,7 @@ inconclusive.
 On the Keeper controller, run from the checkout whose Python package matches
 the policy binary. Load the daemon's PostgreSQL and forge environment when
 the Keeper config relies on those variables. Include `PG_DSN`, `PG_SCHEMA`,
-and `PG_KEEPER_BACKEND` when the unit sets them.
+`PG_KEEPER_BACKEND`, and `PG_LANDING_HOSTS` when the unit sets them.
 
 ```sh
 KEEPER_PYTHON=$(tr '\0' '\n' < "/proc/$(systemctl --user show plangraph-keeper.service --property=MainPID --value)/cmdline" | head -n 1)
@@ -381,13 +381,30 @@ repositories' existing objects. It leaves source refs, the running Keeper's
 refresh state, and the PostgreSQL store untouched. Candidate reads and close
 previews use committed read-only transactions. Preview pages use the same
 close policy with applying disabled. The project selects the output items
-and the refresh still indexes the configured repositories, including repos
+and the refresh indexes the configured repositories, including repositories
 where an item from that project may have landed.
+
+Add `--since "$CURSOR"` to warm and preview only active keys named by
+`Plan-Item` trailers introduced after that first-parent cursor on the
+project's default ref. Pass a full commit ID. Repeat
+`--since "repository=$OTHER_CURSOR"` to include deliveries from another
+registered repository. Supply known unresolved keys with repeated
+`--retry-key KEY` flags. The preview reports each selected interval and
+rejects a cursor outside the retained first-parent history or a selected tip
+that differs from the completed index. Existing peer indexes still
+participate in historical proof and repository ambiguity checks. Use
+`--full` for a separate full diagnostic run outside the usual 180-second
+generation budget. All of these options are read-only.
 
 The report prints the refresh outcome, elapsed and budget seconds, then one
 line per journal stage. The stage seconds sum worker time and may overlap.
 Each `would_close` line names a PR, its merge commit, and the eligible item
-keys. A PR value of `none` identifies a verified direct landing. A failed
-or over-budget refresh exits 1 and reports `within_budget=false`. Python
+keys. A PR value of `none` identifies a verified direct landing. Each
+`disposition` line is JSON and gives the key, disposition and gate, with
+Keeper's reason where available. A refusal's `pinned_index` association
+identifies candidate landings and can name multiple repositories. A null PR
+on a refusal means its PR could not be determined. A failed or over-budget
+generation exits 1 and reports `within_budget=false`. A completed `--full`
+diagnostic reports whether the same run would have fit 180 seconds. Python
 import and scan failures include the reason and traceback on stderr, with
 credential-shaped text redacted.

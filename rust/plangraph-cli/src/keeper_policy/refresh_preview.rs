@@ -1,26 +1,23 @@
 //! Run the existing Keeper refresh and close preview in a private, read-only view.
+mod options;
 mod python;
 mod report;
 mod repos;
+mod scope;
 
+use options::{Options, USAGE};
 use pg_worker_core::host_command::capture_with_environment_until;
 use python::{Object, Python, Result};
-use report::{Proposals, Timing};
+use report::{IndexedLanding, Proposals, Timing};
 use serde_json::Value;
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
-
-const USAGE: &str = "usage: plangraph keeper-policy merge-refresh --dry-run --project PROJECT [--store KEEPER_CONFIG] [--python KEEPER_PYTHON]";
-struct Options {
-    project: String,
-    store: PathBuf,
-    python: Option<PathBuf>,
-}
 
 /// Run the Keeper preview with local access to its configured PostgreSQL store.
 pub(super) fn run(args: &[String]) -> i32 {
@@ -34,38 +31,6 @@ pub(super) fn run(args: &[String]) -> i32 {
             eprintln!("keeper-policy merge-refresh: {error}");
             1
         }
-    }
-}
-
-impl Options {
-    /// Accept only the dry mode and a local Keeper config descriptor.
-    fn parse(args: &[String]) -> Option<Self> {
-        let mut dry = false;
-        let mut project = None;
-        let mut store = None;
-        let mut python = None;
-        let mut args = args.iter();
-        while let Some(arg) = args.next() {
-            match arg.as_str() {
-                "--dry-run" if !dry => dry = true,
-                "--project" if project.is_none() => {
-                    project = Some(args.next()?.clone());
-                }
-                "--store" if store.is_none() => store = Some(PathBuf::from(args.next()?)),
-                "--python" if python.is_none() => python = Some(PathBuf::from(args.next()?)),
-                _ => return None,
-            }
-        }
-        let project = project.filter(|name| !name.is_empty() && !name.starts_with('-'))?;
-        let store = store.or_else(|| {
-            std::env::var_os("HOME")
-                .map(|home| PathBuf::from(home).join(".local/share/plangraph/keeper.json"))
-        })?;
-        dry.then_some(Self {
-            project,
-            store,
-            python,
-        })
     }
 }
 
@@ -112,9 +77,12 @@ fn preview(options: &Options) -> Result<bool> {
     let result = (|| {
         validate_prefix(&py, &sys, &interpreter)?;
         let session = Session::new(&py, &options.store, &config)?;
-        session.refresh()?;
+        let scope = session.refresh(options)?;
         let counters = py.decode(&capture.method("getvalue", &[])?)?;
-        let timing = Timing::parse(&counters)?;
+        let mut timing = Timing::parse(&counters)?;
+        if let Some(scope) = &scope {
+            timing.account_for_scope(scope.candidate_ms, scope.fetch_ms);
+        }
         timing.print();
         if timing.outcome != "ready" {
             eprintln!(
@@ -123,7 +91,11 @@ fn preview(options: &Options) -> Result<bool> {
             );
             return Ok(false);
         }
-        session.proposals(&options.project)?.print();
+        if let Some(scope) = &scope {
+            scope.verify(&session)?;
+        }
+        let proposals = session.proposals(&options.project, scope.as_ref())?;
+        proposals.print(&session.indexed_landings(&proposals)?);
         Ok(true)
     })();
     sys.set("stderr", &previous)?;
@@ -277,18 +249,27 @@ impl<'py> Session<'py> {
     }
 
     /// Run the daemon's builder synchronously while collecting otherwise handled failures.
-    fn refresh(&self) -> Result<()> {
+    fn refresh(&self, options: &Options) -> Result<Option<scope::Selection>> {
+        if options.full {
+            self.refresh
+                .set("SCAN_BUDGET_SECONDS", &self.py.module("math")?.attr("inf")?)?;
+        }
         let started = self.py.module("time")?.method("monotonic", &[])?;
+        let scope = if options.cursors.is_empty() {
+            None
+        } else {
+            Some(scope::Selection::prepare(self, options)?)
+        };
         let build = self.refresh.attr("_build")?;
         let scan = self.server.attr("store")?.attr("warm_merge_scan")?;
         self.py.trace_refresh(&build, &scan, || {
             build.call(&[&self.py.int(0)?, &started], &[])?;
-            Ok(())
+            Ok(scope)
         })
     }
 
     /// Evaluate the normal close policy with apply disabled, using a read transaction per page.
-    fn proposals(&self, project: &str) -> Result<Proposals> {
+    fn proposals(&self, project: &str, scope: Option<&scope::Selection>) -> Result<Proposals> {
         let py = self.py;
         let principal = py.module("plangraph.keeper.auth")?.method(
             "Principal",
@@ -304,17 +285,17 @@ impl<'py> Session<'py> {
         let bundle = self.refresh.attr("_bundle")?;
         let budget = py.module("plangraph.keeper.timing")?.attr("io_budget")?;
         let page_seconds = py.int(90)?;
-        let page_size = py.int(25)?;
+        let page_size = py.int(scope::PAGE_SIZE as _)?;
         let mut proposals = Proposals::default();
         let mut after = self.py.module("builtins")?.attr("None")?;
         loop {
             let page_budget = budget.call(&[&page_seconds], &[])?;
             page_budget.method("__enter__", &[])?;
-            let page = self.preview_page(&principal, &project, &bundle, &page_size, &after, &yes);
+            let page = self.preview_page(
+                &principal, &project, &bundle, &page_size, &after, &yes, scope,
+            );
             page_budget.method("__exit__", &[&self.none, &self.none, &self.none])?;
-            let report = py.module("json")?.method("dumps", &[&page?])?;
-            let report: Value = serde_json::from_str(&py.decode(&report)?)
-                .map_err(|_| "Keeper returned an invalid preview page")?;
+            let report: Value = page?.decode_json()?;
             let Some(next) = proposals.add(&report)? else {
                 return Ok(proposals);
             };
@@ -322,7 +303,64 @@ impl<'py> Session<'py> {
         }
     }
 
+    /// Recover candidate PR associations for refusals whose Keeper rows contain only a key.
+    fn indexed_landings(
+        &self,
+        proposals: &Proposals,
+    ) -> Result<BTreeMap<String, BTreeSet<IndexedLanding>>> {
+        let keys = proposals.refusal_keys();
+        let mut landings: BTreeMap<String, BTreeSet<IndexedLanding>> = BTreeMap::new();
+        if keys.is_empty() {
+            return Ok(landings);
+        }
+        let py = self.py;
+        let bundle = self.refresh.attr("_bundle")?;
+        let warmed = bundle.method("get", &[&py.text("_warmed")?])?;
+        let verified = bundle.method("get", &[&py.text("_landings")?])?;
+        let projects = py
+            .module("builtins")?
+            .method("list", &[&warmed.method("keys", &[])?])?;
+        let projects: Vec<String> = projects.decode_json()?;
+        let empty = py.module("builtins")?.method("list", &[])?;
+        for project in projects {
+            let project_name = py.text(&project)?;
+            let index = warmed.method("get", &[&project_name])?;
+            let commits = index.method("get", &[&py.text("commits")?])?;
+            for key in &keys {
+                let bare = key.split_once(':').map_or(*key, |(_, bare)| bare);
+                for name in BTreeSet::from([*key, bare]) {
+                    let records = commits.method("get", &[&py.text(name)?, &empty])?;
+                    let records: Vec<Value> = records.decode_json()?;
+                    for record in records {
+                        if let Some(sha) =
+                            record["merge"]["sha"].as_str().or(record["sha"].as_str())
+                        {
+                            let identity = py.arguments(&[&project_name, &py.text(sha)?])?;
+                            let observation = verified.method("get", &[&identity])?;
+                            let pr = if observation.truth()? {
+                                let observation: Value = observation.tuple_at(0)?.decode_json()?;
+                                observation["pr"].as_u64()
+                            } else {
+                                None
+                            };
+                            landings
+                                .entry((*key).to_owned())
+                                .or_default()
+                                .insert(IndexedLanding {
+                                    project: project.clone(),
+                                    pr: pr.or(record["merge"]["pr"].as_u64()),
+                                    sha: sha.to_owned(),
+                                });
+                        }
+                    }
+                }
+            }
+        }
+        Ok(landings)
+    }
+
     /// Open and close a committed view for the existing non-applying close evaluation.
+    #[allow(clippy::too_many_arguments)]
     fn preview_page(
         &self,
         principal: &Object<'py>,
@@ -331,6 +369,7 @@ impl<'py> Session<'py> {
         page_size: &Object<'py>,
         after: &Object<'py>,
         yes: &Object<'py>,
+        scope: Option<&scope::Selection>,
     ) -> Result<Object<'py>> {
         let manager = self
             .server
@@ -339,6 +378,9 @@ impl<'py> Session<'py> {
         let view = manager.method("__enter__", &[])?;
         let result = (|| {
             view.attr("__dict__")?.method("update", &[bundle])?;
+            if let Some(scope) = scope {
+                scope.bind_page(self, &view, project, after)?;
+            }
             let now = view.method("now", &[])?;
             view.method(
                 "_close_merged_auto",

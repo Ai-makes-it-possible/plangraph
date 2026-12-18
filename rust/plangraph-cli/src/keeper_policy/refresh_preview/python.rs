@@ -3,14 +3,45 @@
 mod trace;
 
 use libc::{c_char, c_int, c_long, c_void, wchar_t};
-use std::{ffi::CString, marker::PhantomData, os::unix::ffi::OsStrExt, path::Path, ptr, rc::Rc};
+use std::{
+    ffi::CString, marker::PhantomData, os::unix::ffi::OsStrExt, path::Path, ptr, rc::Rc,
+    sync::OnceLock,
+};
 
 pub(super) type Result<T> = std::result::Result<T, String>;
 type Raw = *mut c_void;
 type TraceFn = unsafe extern "C" fn(Raw, Raw, c_int, Raw) -> c_int;
+type CFunction = unsafe extern "C" fn(Raw, Raw) -> Raw;
+
+#[repr(C)]
+struct MethodDef {
+    name: *const c_char,
+    call: CFunction,
+    flags: c_int,
+    doc: *const c_char,
+}
+
+// These definitions only contain immutable string and function addresses. CPython
+// retains the definition for as long as any callable created from it exists.
+unsafe impl Sync for MethodDef {}
+
+static CONSTANT: MethodDef = MethodDef {
+    name: c"scoped_snapshot".as_ptr(),
+    call: constant,
+    flags: 0x0001, // METH_VARARGS
+    doc: ptr::null(),
+};
+static FETCH: MethodDef = MethodDef {
+    name: c"scoped_fetch".as_ptr(),
+    call: cached_fetch,
+    flags: 0x0001,
+    doc: ptr::null(),
+};
+static CALLBACK_API: OnceLock<Api> = OnceLock::new();
 
 macro_rules! python_api {
     ($($field:ident : $symbol:literal => $function:ty),+ $(,)?) => {
+        #[derive(Clone, Copy)]
         struct Api { $( $field: $function, )+ }
         impl Api {
             /// Resolve the public CPython C API on the interpreter selected for this process.
@@ -52,6 +83,10 @@ python_api! {
     set_trace: "PyEval_SetTrace" => unsafe extern "C" fn(Option<TraceFn>, Raw),
     frame_code: "PyFrame_GetCode" => unsafe extern "C" fn(Raw) -> Raw,
     tuple_item: "PyTuple_GetItem" => unsafe extern "C" fn(Raw, isize) -> Raw,
+    dict_item: "PyDict_GetItemWithError" => unsafe extern "C" fn(Raw, Raw) -> Raw,
+    error_set: "PyErr_Occurred" => unsafe extern "C" fn() -> Raw,
+    new_function: "PyCFunction_NewEx" => unsafe extern "C" fn(*const MethodDef, Raw, Raw) -> Raw,
+    truth: "PyObject_IsTrue" => unsafe extern "C" fn(Raw) -> c_int,
 }
 
 pub(super) struct Python(Api, PhantomData<Rc<()>>);
@@ -101,6 +136,53 @@ impl Python {
         self.object(unsafe { (self.0.integer)(value) }, "integer")
     }
 
+    pub(super) fn dict(&self) -> Result<Object<'_>> {
+        self.object(unsafe { (self.0.dict)() }, "dictionary")
+    }
+
+    pub(super) fn arguments(&self, args: &[&Object<'_>]) -> Result<Object<'_>> {
+        let positional =
+            self.object(unsafe { (self.0.tuple)(args.len() as isize) }, "arguments")?;
+        for (index, arg) in args.iter().enumerate() {
+            // PyTuple_SetItem consumes one reference.
+            unsafe { (self.0.incref)(arg.value) };
+            if unsafe { (self.0.tuple_set)(positional.value, index as isize, arg.value) } != 0 {
+                return Err(self.error("set argument"));
+            }
+        }
+        Ok(positional)
+    }
+
+    pub(super) fn snapshot(&self, values: &[&Object<'_>]) -> Result<Object<'_>> {
+        let payload = self.arguments(values)?;
+        self.scoped_callable(&CONSTANT, &payload)
+    }
+
+    pub(super) fn select_page(&self, rows: &Object<'_>) -> Result<Object<'_>> {
+        self.scoped_callable(&CONSTANT, rows)
+    }
+
+    pub(super) fn cached_fetch(
+        &self,
+        original: &Object<'_>,
+        results: &Object<'_>,
+    ) -> Result<Object<'_>> {
+        let payload = self.arguments(&[original, results])?;
+        self.scoped_callable(&FETCH, &payload)
+    }
+
+    fn scoped_callable(
+        &self,
+        method: &'static MethodDef,
+        payload: &Object<'_>,
+    ) -> Result<Object<'_>> {
+        CALLBACK_API.get_or_init(|| self.0);
+        self.object(
+            unsafe { (self.0.new_function)(method, payload.value, ptr::null_mut()) },
+            "private scoped read callback",
+        )
+    }
+
     /// Decode Python's JSON text with normal Rust ownership.
     pub(super) fn decode(&self, value: &Object<'_>) -> Result<String> {
         let mut length = 0;
@@ -148,6 +230,28 @@ impl Python {
 }
 
 impl<'py> Object<'py> {
+    pub(super) fn decode_json<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
+        let encoded = self.python.module("json")?.method("dumps", &[self])?;
+        serde_json::from_str(&self.python.decode(&encoded)?)
+            .map_err(|error| format!("invalid Keeper preview JSON: {error}"))
+    }
+
+    pub(super) fn tuple_at(&self, index: isize) -> Result<Self> {
+        let value = unsafe { (self.python.0.tuple_item)(self.value, index) };
+        if !value.is_null() {
+            unsafe { (self.python.0.incref)(value) };
+        }
+        self.python.object(value, "snapshot tuple entry")
+    }
+
+    pub(super) fn truth(&self) -> Result<bool> {
+        match unsafe { (self.python.0.truth)(self.value) } {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(self.python.error("boolean result")),
+        }
+    }
+
     /// Look up an existing attribute.
     pub(super) fn attr(&self, name: &str) -> Result<Self> {
         self.python.object(
@@ -168,15 +272,8 @@ impl<'py> Object<'py> {
     /// Call an existing function with positional and keyword arguments.
     pub(super) fn call(&self, args: &[&Self], kwargs: &[(&str, &Self)]) -> Result<Self> {
         let py = self.python;
-        let positional = py.object(unsafe { (py.0.tuple)(args.len() as isize) }, "arguments")?;
+        let positional = py.arguments(args)?;
         let keywords = py.object(unsafe { (py.0.dict)() }, "keywords")?;
-        for (index, arg) in args.iter().enumerate() {
-            // PyTuple_SetItem consumes one reference, so leave the caller's handle intact.
-            unsafe { (py.0.incref)(arg.value) };
-            if unsafe { (py.0.tuple_set)(positional.value, index as isize, arg.value) } != 0 {
-                return Err(py.error("set argument"));
-            }
-        }
         for (key, arg) in kwargs {
             if unsafe { (py.0.dict_set)(keywords.value, cstr(key)?.as_ptr(), arg.value) } != 0 {
                 return Err(py.error("set keyword"));
@@ -194,6 +291,38 @@ impl<'py> Object<'py> {
             .call(args, &[])
             .map_err(|error| format!("{name}: {error}"))
     }
+}
+
+unsafe extern "C" fn constant(payload: Raw, _: Raw) -> Raw {
+    // The factory installs the API before this callback can be constructed.
+    let Some(api) = CALLBACK_API.get() else {
+        return ptr::null_mut();
+    };
+    unsafe { (api.incref)(payload) };
+    payload
+}
+
+unsafe extern "C" fn cached_fetch(payload: Raw, arguments: Raw) -> Raw {
+    let Some(api) = CALLBACK_API.get() else {
+        return ptr::null_mut();
+    };
+    // The payload holds (original callable, results by project). The existing
+    // warm scan passes (Git adapter, project) to the callback.
+    let project = unsafe { (api.tuple_item)(arguments, 1) };
+    if project.is_null() {
+        return ptr::null_mut();
+    }
+    let results = unsafe { (api.tuple_item)(payload, 1) };
+    let result = unsafe { (api.dict_item)(results, project) };
+    if !result.is_null() {
+        unsafe { (api.incref)(result) };
+        return result;
+    }
+    if !unsafe { (api.error_set)() }.is_null() {
+        return ptr::null_mut();
+    }
+    let original = unsafe { (api.tuple_item)(payload, 0) };
+    unsafe { (api.call)(original, arguments, ptr::null_mut()) }
 }
 
 impl Drop for Object<'_> {
