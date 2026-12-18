@@ -20,8 +20,8 @@ struct UnicodeString {
     buffer: usize,
 }
 
-/// Read cwd and the exact command shape. Unknown process parameter layouts are ineligible.
-pub(super) fn parameters(handle: &Handle) -> Option<(PathBuf, Shape)> {
+/// Find the address of process parameters for the supported process layout.
+fn address(handle: &Handle) -> Option<usize> {
     let (mut guest, mut native) = (0, 0);
     // SAFETY: both architecture selectors are writable.
     if unsafe { IsWow64Process2(handle.0, &mut guest, &mut native) } == 0
@@ -30,18 +30,29 @@ pub(super) fn parameters(handle: &Handle) -> Option<(PathBuf, Shape)> {
     {
         return None;
     }
-    let peb = basic(handle)?.peb;
-    // Native x64 PEB.ProcessParameters and process parameter fields. The image
-    // and argv must agree with the snapshot before the cwd can authorize a stop.
-    let params = read_value::<usize>(handle, peb.checked_add(0x20)?)?;
+    read_value::<usize>(handle, basic(handle)?.peb.checked_add(0x20)?)
+}
+
+/// Read cwd and the exact command shape before a keepalive can be stopped.
+pub(super) fn parameters(handle: &Handle) -> Option<(PathBuf, Shape)> {
+    let params = address(handle)?;
     let image = PathBuf::from(read_string(handle, params.checked_add(0x60)?)?);
     let shape = Shape::image(image.file_name()?.to_str()?)?;
     let argv = read_string(handle, params.checked_add(0x70)?)?;
     if !expected_arguments(&argv, shape) {
         return None;
     }
-    let cwd = PathBuf::from(read_string(handle, params.checked_add(0x38)?)?);
-    Some((cwd, shape))
+    Some((cwd_at(handle, params)?, shape))
+}
+
+/// Read the checkout protection path without inspecting command-line arguments.
+pub(super) fn cwd(handle: &Handle) -> Option<PathBuf> {
+    cwd_at(handle, address(handle)?)
+}
+
+/// Read the current directory from the already identified process parameters.
+fn cwd_at(handle: &Handle, params: usize) -> Option<PathBuf> {
+    read_string(handle, params.checked_add(0x38)?).map(PathBuf::from)
 }
 
 /// Parse the Windows argv and require the exact keepalive argument list.

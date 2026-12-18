@@ -13,7 +13,7 @@ use std::{
     io,
     mem::{size_of, zeroed},
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::{
@@ -26,11 +26,12 @@ use windows_sys::Win32::{
             TH32CS_SNAPPROCESS,
         },
         ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+        RemoteDesktop::ProcessIdToSessionId,
         SystemInformation::GetSystemTimeAsFileTime,
         Threading::{
-            GetProcessTimes, OpenProcess, TerminateProcess, WaitForSingleObject,
-            PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-            PROCESS_TERMINATE, PROCESS_VM_READ,
+            GetCurrentProcessId, GetProcessTimes, OpenProcess, TerminateProcess,
+            WaitForSingleObject, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
+            PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, PROCESS_VM_READ,
         },
     },
 };
@@ -157,8 +158,21 @@ pub(super) fn run(apply: bool) -> io::Result<Report> {
     Ok(report)
 }
 
-/// Enumerate only keepalive image names. End of list and snapshot failure differ.
+/// Map the shared process snapshot to the recognized keepalive images.
 fn keepalives() -> io::Result<Vec<(u32, Shape)>> {
+    processes(|entry| {
+        let len = entry
+            .szExeFile
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(entry.szExeFile.len());
+        Shape::image(&String::from_utf16_lossy(&entry.szExeFile[..len]))
+            .map(|shape| (entry.th32ProcessID, shape))
+    })
+}
+
+/// Collect matching process rows, distinguishing the end of the snapshot from failure.
+fn processes<T>(mut row: impl FnMut(&PROCESSENTRY32W) -> Option<T>) -> io::Result<Vec<T>> {
     // SAFETY: Toolhelp initializes the supplied process structure when its size is set.
     unsafe {
         let snapshot = Handle::new(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0))?;
@@ -167,14 +181,7 @@ fn keepalives() -> io::Result<Vec<(u32, Shape)>> {
         let mut present = Process32FirstW(snapshot.0, &mut entry);
         let mut rows = Vec::new();
         while present != 0 {
-            let len = entry
-                .szExeFile
-                .iter()
-                .position(|&unit| unit == 0)
-                .unwrap_or(entry.szExeFile.len());
-            if let Some(shape) = Shape::image(&String::from_utf16_lossy(&entry.szExeFile[..len])) {
-                rows.push((entry.th32ProcessID, shape));
-            }
+            rows.extend(row(&entry));
             present = Process32NextW(snapshot.0, &mut entry);
         }
         let error = io::Error::last_os_error();
@@ -184,6 +191,66 @@ fn keepalives() -> io::Result<Vec<(u32, Shape)>> {
             Err(error)
         }
     }
+}
+
+/// Refresh working-directory evidence before reclaiming a Windows checkout.
+pub fn checkout_in_use(path: &Path, end: Instant) -> io::Result<bool> {
+    let path = path.canonicalize()?;
+    // SAFETY: reading this process's ID has no side effects.
+    let own_session = session(unsafe { GetCurrentProcessId() })
+        .ok_or_else(|| io::Error::other("Windows process session unavailable"))?;
+    let mut incomplete = false;
+    for pid in processes(|entry| (entry.th32ProcessID != 0).then_some(entry.th32ProcessID))? {
+        if Instant::now() >= end {
+            return Err(io::Error::other(
+                "Windows process inventory exceeded its deadline",
+            ));
+        }
+        // SAFETY: the handle is used only for observation and closed by Handle.
+        let handle = Handle::new(unsafe {
+            OpenProcess(
+                PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_SYNCHRONIZE,
+                0,
+                pid,
+            )
+        });
+        let cwd = match handle {
+            Ok(handle) => {
+                // SAFETY: zero timeout checks whether the held process has exited.
+                if unsafe { WaitForSingleObject(handle.0, 0) } == WAIT_OBJECT_0 {
+                    continue;
+                }
+                parameters::cwd(&handle)
+            }
+            Err(error) if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) => continue,
+            Err(_) => None,
+        };
+        match cwd {
+            Some(cwd)
+                if cwd.starts_with(&path)
+                    || cwd.canonicalize().is_ok_and(|cwd| cwd.starts_with(&path)) =>
+            {
+                return Ok(true)
+            }
+            Some(_) => {}
+            None if session(pid) == Some(own_session) => incomplete = true,
+            None => {}
+        }
+    }
+    if incomplete {
+        Err(io::Error::other(
+            "Windows process working directory unavailable",
+        ))
+    } else {
+        Ok(false)
+    }
+}
+
+/// Identify the Windows session of a live process when available.
+fn session(pid: u32) -> Option<u32> {
+    let mut id = 0;
+    // SAFETY: id is a writable DWORD for the duration of the call.
+    (unsafe { ProcessIdToSessionId(pid, &mut id) } != 0).then_some(id)
 }
 
 /// Inspect one candidate, failing closed when its age, executable or cwd cannot be verified.

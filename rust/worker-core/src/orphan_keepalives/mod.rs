@@ -5,6 +5,8 @@ use std::{io, path::Path};
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod windows;
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub use windows::checkout_in_use;
 
 const MIN_AGE_SECONDS: u64 = 12 * 60 * 60;
 const JOURNAL_NAME: &str = "orphan-keepalives.ndjson";
