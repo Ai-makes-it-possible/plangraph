@@ -65,7 +65,9 @@ Pytest CI environment (read by `tests/conftest.py`, implemented in `tests/_split
   Full runs use four shards per backend. Affected runs keep their smaller matrices
   where the hosted or Postgres job already uses three shards.
   The shared release helper stages its binary from the runner's Cargo target,
-  using `rust/target` when the runner does not specify a target directory.
+  using `rust/target` when the runner does not specify a target directory. The
+  fleet helper exposes that checkout's CLI to the ready and train fixtures
+  through `PLANGRAPH_CI_BIN` and `PLANGRAPH_TEST_CLI`.
   The Postgres collection check and test run both omit unmatched keeper test globs.
   CI contract tests check each full-tier selector consumer and Python install by job and YAML
    field, including both Python matrices and their timing uploads. The README smoke job
