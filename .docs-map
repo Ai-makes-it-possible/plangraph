@@ -17,6 +17,7 @@ rust/plangraph-cli/src/probe_ledger.rs -> skills/routing-registry/references/liv
 rust/plangraph-cli/tests/probe_ledger.rs -> skills/routing-registry/references/live-state.md
 rust/plangraph-cli/src/fast_check_worktree.rs -> docs/TESTING.md
 rust/plangraph-cli/src/fast_check_target.rs -> docs/TESTING.md
+rust/plangraph-cli/src/fast_check_snapshot.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/fast_checks_foreign_repo.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/fast_checks/paths.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/support/fast_check_paths.rs -> docs/TESTING.md

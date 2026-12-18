@@ -33,6 +33,8 @@ mod python;
 mod readiness;
 #[path = "fast_check_selector.rs"]
 mod selector;
+#[path = "fast_check_snapshot.rs"]
+mod snapshot;
 #[path = "fast_check_target.rs"]
 mod target;
 use target::{

@@ -287,6 +287,25 @@ fn an_owned_run_refuses_a_mutated_checkout_before_publishing() {
     );
 }
 
+/// Index flags cannot hide a changed tracked input from a snapshot check.
+#[test]
+fn an_owned_run_refuses_source_hidden_by_the_assume_unchanged_flag() {
+    let repo = Repo::new();
+    write_executable(
+        repo.root.join(DECLARATION),
+        "#!/bin/sh\ngit update-index --assume-unchanged a.txt && printf 'mutated\\n' > a.txt\n",
+    );
+    let head = repo.commit("mask an input edit");
+    let output = repo.owned(Some(&head));
+    assert_exit(&output, 1);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("FC-REFUSED") && stderr.contains("a.txt"),
+        "{output:?}"
+    );
+    assert!(!fast_check_stamp(&repo.root, &head).unwrap().exists());
+}
+
 /// A non-login PATH still uses the primary checkout's pytest-capable virtualenv.
 #[test]
 fn an_owned_run_finds_the_main_checkout_pytest() {

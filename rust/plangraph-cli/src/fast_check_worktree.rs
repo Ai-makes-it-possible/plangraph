@@ -1,3 +1,4 @@
+pub(super) use super::snapshot::verify_checkout;
 use super::{output, Result, POOL_BUSY};
 use pg_worker_core::{cargo_pool, fast_check_stamp as receipt, git::git, worktree};
 use receipt::landing_gate::candidate::Candidate;
@@ -78,29 +79,6 @@ impl Checkout {
             Self::Persistent(path) => path,
         }
     }
-}
-
-/// Bind the checkout to its Git registration and committed tree at both evidence boundaries.
-pub(super) fn verify_checkout(path: &Path, identity: &Path, head: &str, tree: &str) -> Result<()> {
-    let read = |args: &[&str]| git(path, args).map_err(|error| format!("FC-REFUSED: {error}"));
-    if worktree::detached::git_dir(path).map_err(|error| format!("FC-REFUSED: {error}"))?
-        != identity
-        || read(&["rev-parse", "HEAD"])? != head
-        || read(&["rev-parse", "HEAD^{tree}"])? != tree
-        || !read(&["branch", "--show-current"])?.is_empty()
-    {
-        return Err("FC-REFUSED: checkout identity, HEAD or tree changed".into());
-    }
-    let status = read(&[
-        "status",
-        "--porcelain=v1",
-        "--untracked-files=all",
-        "--ignore-submodules=none",
-    ])?;
-    if !status.is_empty() {
-        return Err(format!("FC-REFUSED: checkout changed\n{status}"));
-    }
-    Ok(())
 }
 
 /// Lease a pool slot before any checkout exists, for a head that builds with cargo.
@@ -249,6 +227,7 @@ pub(super) fn run_at(
     for variable in local_vars.lines() {
         check.env_remove(variable);
     }
+    check.env("GIT_NO_REPLACE_OBJECTS", "1");
     let checked = (|| {
         let identity = worktree::detached::git_dir(&checkout).map_err(|error| error.to_string())?;
         if identity == source {
