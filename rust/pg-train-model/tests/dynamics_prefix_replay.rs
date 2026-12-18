@@ -159,9 +159,12 @@ fn compare_selected_trains_using_git_prefixes() {
             .output()
             .unwrap(),
     );
-    for cost in [0, 900, 3600] {
-        for (target, bound_hours) in [(2, 1), (4, 2), (8, 4)] {
-            for order in [Order::Count, Order::Oldest] {
+    // Clean-prefix refusals for targets 2, 4 and 8 in dynamics.md's replay.
+    for (cost, count_refusals) in [(0, [40, 40, 40]), (900, [40, 39, 39]), (3600, [40, 40, 39])] {
+        for ((target, bound_hours), expected_count) in
+            [(2, 1), (4, 2), (8, 4)].into_iter().zip(count_refusals)
+        {
+            for (order, expected) in [(Order::Count, expected_count), (Order::Oldest, 40)] {
                 let config = Config {
                     rule: Rule::new(target, bound_hours * 3600, order),
                     cut_after_secs: 3600,
@@ -181,6 +184,10 @@ fn compare_selected_trains_using_git_prefixes() {
                         .map(|train| train.parts.len())
                         .sum::<usize>(),
                     patches.len()
+                );
+                assert_eq!(
+                    conflicts, expected,
+                    "{order:?} target={target} bound_hours={bound_hours} cost={cost}"
                 );
                 println!("{order:?} target={target} bound_hours={bound_hours} cost={cost} prefix_conflicts={conflicts} wait_seconds={}", report.longest_wait_secs);
             }

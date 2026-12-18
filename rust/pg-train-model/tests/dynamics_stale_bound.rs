@@ -129,9 +129,10 @@ fn in_pr_merge_mode_the_ordinary_train_and_the_queued_groups_go_on_after_the_ret
     ok(&mut m, Event::Select);
     start(&mut m, 0);
     ci(&mut m, 0, false);
-    // Two groups: [0, 1] runs, [2] is queued.
-    assert_eq!(m.pending_groups(), [vec![0, 1], vec![2]]);
+    // The first balanced boundary leaves [0] to run and [1, 2] queued.
+    assert_eq!(m.pending_groups(), [vec![0], vec![1, 2]]);
     assert_eq!(ok(&mut m, Event::StartRetry), Outcome::Train(1));
+    assert_eq!(m.train_parts(1), [0]);
     register_all(&mut m, [3]);
     stale_once(&mut m);
     stale_once(&mut m);
@@ -139,7 +140,7 @@ fn in_pr_merge_mode_the_ordinary_train_and_the_queued_groups_go_on_after_the_ret
     // The retry train closes while the ordinary train is open and a group is queued.
     ci(&mut m, 1, true);
     ok(&mut m, Event::Settle { train: 1 });
-    assert_eq!(m.pending_groups(), [vec![2]]);
+    assert_eq!(m.pending_groups(), [vec![1, 2]]);
     // The queued group waits for the ordinary train; it lands or goes red first.
     assert_eq!(denied(&mut m, Event::StartRetry), Denied::Phase);
     assert_eq!(denied(&mut m, Event::Select), Denied::RetryFirst);
@@ -148,7 +149,7 @@ fn in_pr_merge_mode_the_ordinary_train_and_the_queued_groups_go_on_after_the_ret
     ci(&mut m, 2, true);
     ok(&mut m, Event::Settle { train: 2 });
     assert_eq!(ok(&mut m, Event::StartRetry), Outcome::Train(3));
-    assert_eq!(m.train_parts(3), [2]);
+    assert_eq!(m.train_parts(3), [1, 2]);
 }
 
 #[test]

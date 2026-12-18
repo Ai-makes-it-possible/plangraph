@@ -22,7 +22,7 @@ impl Pool for ModelPool<'_> {
         self.0.parts[p].spec.parent.map(|q| q as usize)
     }
     fn verified(&self, p: usize) -> bool {
-        self.0.parts[p].verified
+        self.0.parts.get(p).is_some_and(|part| part.verified)
     }
 }
 
@@ -53,7 +53,7 @@ impl Model {
     /// The parent has a verified landing, or rides earlier in this train.
     pub(crate) fn parent_ok(&self, part: PartId, riding: &[PartId]) -> Result<(), PartId> {
         match self.parts[part as usize].spec.parent {
-            Some(p) if !riding.contains(&p) && !self.parts[p as usize].verified => Err(p),
+            Some(p) if !riding.contains(&p) && !ModelPool(self).verified(p as usize) => Err(p),
             _ => Ok(()),
         }
     }
@@ -130,6 +130,8 @@ impl Model {
         }
         self.release(&riding, Status::InTrain(id));
         self.trains.push(train);
+        // The new deferrals can invalidate a disposition on a train already under test.
+        self.revalidate_open();
         Ok(id)
     }
 

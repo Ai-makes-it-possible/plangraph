@@ -6,9 +6,12 @@ is checked after every event, and a denied event changes nothing.
 
 Objective (rule 3.74 (1), D-6744): batches merged per hour. By default every ready part rides
 (`Policy::every_ready_rides`); only a part whose parent has no verified landing is left out
-(`ParentNotLanded`). A red train drops the failing part (`CiRed`, with its descendants) and the rest are
-retried as one group, so they land; with no named culprit the train is halved at stack boundaries
-(D-6102). A size target, a cap and a bounded deferral on overlap are policy parameters, not the default.
+(`ParentNotLanded`). A red train evicts the failing part (`CiRed`), holds its descendants until their own
+parents have verified landings, and retries the unaffected parts as one group. Without a named culprit,
+it splits at the most balanced stack boundary, taking the first on a tie. For a single stack it retries a
+dependency-closed prefix of half its parts rounded down first. A red singleton is evicted. These retry
+rules follow `docs/specs/TRAIN-SELECTION-MODEL.md`. A size target, a cap and a bounded deferral on overlap
+are policy parameters, not the default.
 "Trains are never merged into bigger ones" (D-6742 clause 3) is void and not modelled; "no part joins a
 train whose CI has started" is (`Denied::CiStarted`).
 
@@ -28,7 +31,8 @@ Dispositions of a ready part that does not ride: `Overlap` (names the part; defe
 under the bound), `ParentNotLanded`, `Target`, `Cap`, `Conflict`, `Dropped`, `Descendant`, and retry (a held part).
 Each has a verifier rule that accepts it only when its facts hold; `VerifyComplete` runs every rule and
 refuses a ready part with neither a place nor a reason, and CI and settlement need its result for the
-train as it stands (any later change to members, reasons or tree unverifies it). `Join` applies the
+train as it stands. Changes to members, the tree, or facts supporting a reason such as the count of
+deferrals revoke that verification. `Join` applies the
 selection rule, so a part deferred for overlap joins only once it is due, and a held child starts only on
 a parent whose outcome is verified. A legacy outcome is valid only while all its parts are still landed
 from that train. A legacy settled train (no included list) verifies nothing on settlement: its child
@@ -75,7 +79,8 @@ the first parent of train 9. It carries successful patches forward and counts
 a patch whose three-way apply fails. It leaves refused patches out of the
 prefix, so subsequent refusals can include missing dependencies. Across the
 nine configurations, count-based deferral had 39 refusals in three and 40
-in six. Oldest-first had 40 in all nine. At a target of four parts and an
+in six. Oldest-first had 40 in all nine. The history-dependent test checks the
+exact refusal count for each configuration. At a target of four parts and an
 assumed 60-minute resolution cost, each had 40 refusals. The selection
 simulation estimated a longest wait of 12.3 hours for count-based deferral
 and 2.8 hours for oldest-first. Oldest-first is the choice for that
@@ -138,9 +143,10 @@ TRAIN-PARTS-DISJOINT-WITH-BOUNDED-DEFERRAL: nine parts on one path as 1, 1, 7 un
 fails verification: `tests/dynamics_selection.rs`, `tests/dynamics_dispositions.rs`; a restart keeps the deferral age:
 `tests/dynamics_selection.rs`; the child of a reverted part refused at registration and at build: `tests/dynamics_selection.rs`;
 every disposition with an accepting and a refusing case: `tests/dynamics_dispositions.rs`.
-TRAIN-RED-ESCALATION-AFTER-TWO-ROUNDS: after two red rounds no fix in place, drop or split; blocked descendants
-leave with the part; a restart keeps the round count; a fresh CI run on the exact tree; a landing whose tree
-differs from the tested tree is refused: `tests/dynamics_builder.rs`.
+TRAIN-RED-ESCALATION-AFTER-TWO-ROUNDS: after two red rounds no fix in place, evict or split; a restart keeps the
+round count; a fresh CI run on the exact tree; a landing whose tree differs from the tested tree is refused
+(`tests/dynamics_builder.rs`). Descendants of a CI culprit remain held for verified parents
+(`tests/dynamics_red_trains.rs`).
 TRAIN-SPECULATIVE-NEXT: a candidate built and tested on the unlanded train; promoted only in tested
 fast-forward on its exact predecessor; discarded when the predecessor or main changes; refused in pull request
 merge mode; a replay over trains 9 to 16 keeps main advancing one train at a time: `tests/dynamics_speculative.rs`,

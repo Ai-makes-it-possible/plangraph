@@ -65,9 +65,8 @@ impl Model {
         if self.policy.landing != Landing::TestedFf {
             return Err(Denied::Mode);
         }
-        // Main's next version represents the predecessor's verified merge. Settlement
-        // advances it only after proving the landed tree is the tested predecessor tree.
-        if !self.trains[pred as usize].landed {
+        let predecessor = &self.trains[pred as usize];
+        if !predecessor.landed {
             return Err(Denied::Phase);
         }
         if t.base != self.main {
@@ -80,8 +79,12 @@ impl Model {
         if t.tested != Some(t.tree) {
             return Err(Denied::TreeChanged);
         }
-        // Promotion needs the same current verification as a settlement.
-        if !t.checked {
+        // Legacy settlement advances main before the predecessor's outcome is verified.
+        let predecessor_verified = predecessor.parts.iter().all(|&p| {
+            let part = &self.parts[p as usize];
+            part.landed_by == Some(pred) && part.verified
+        });
+        if !predecessor_verified || !t.checked {
             return Err(Denied::Unverified);
         }
         self.land(train, true);

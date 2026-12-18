@@ -56,9 +56,7 @@ impl Model {
                         && self.matches_capture(t, part, waited)
                 }
                 Disposition::ParentNotLanded { parent } => {
-                    p.spec.parent == Some(parent)
-                        && !t.parts.contains(&parent)
-                        && !self.parts[parent as usize].verified
+                    p.spec.parent == Some(parent) && self.parent_ok(part, &t.parts).is_err()
                 }
                 Disposition::Target => t.parts.len() >= self.policy.target as usize,
                 Disposition::Cap => t.parts.len() >= self.policy.cap as usize,

@@ -115,8 +115,8 @@ fn an_ordinary_part_waits_behind_a_red_train_for_at_most_two_n_minus_two_retry_r
 
 /// A running train rejects an out-of-train culprit and retries after a valid red result.
 #[test]
-fn a_red_train_drops_the_failing_part_and_lands_the_rest() {
-    // Part 1 fails; its child 2 drops with it; 0 and 3 land after one retry run, in a train of their own.
+fn a_red_train_drops_the_failing_part_holds_its_child_and_lands_the_rest() {
+    // Part 1 fails; its child 2 waits; 0 and 3 land after one retry run, in a train of their own.
     let specs = vec![
         spec(1, None),
         spec(2, None),
@@ -134,10 +134,7 @@ fn a_red_train_drops_the_failing_part_and_lands_the_rest() {
             escalated: false
         }
     );
-    assert_eq!(
-        (m.status(1), m.status(2)),
-        (Status::Dropped, Status::Dropped)
-    );
+    assert_eq!((m.status(1), m.status(2)), (Status::Dropped, Status::Held));
     assert_eq!(m.pending_groups(), [vec![0, 3]]);
     assert_eq!(ok(&mut m, Event::StartRetry), Outcome::Train(1));
     ci(&mut m, 1, true);
@@ -174,6 +171,49 @@ fn a_red_train_drops_the_failing_part_and_lands_the_rest() {
     );
 }
 
+/// Hold the culprit's descendants across restart and release them in verified parent order.
+#[test]
+fn descendants_wait_for_verified_repaired_parents_after_named_red() {
+    let specs = [
+        spec(1, None),
+        spec(2, Some(0)),
+        spec(4, None),
+        spec(8, Some(1)),
+    ];
+    let mut p = Policy::every_ready_rides(Order::Oldest);
+    p.cap = 3;
+    let mut m = Model::new(p, specs);
+    register_all(&mut m, 0..4);
+    ok(&mut m, Event::Select);
+    assert_eq!(m.train_parts(0), [0, 1, 2]);
+    assert_eq!(m.status(3), Status::Ready);
+    start(&mut m, 0);
+    red(&mut m, 0, 0);
+    ok(&mut m, Event::Restart);
+    assert_eq!(m.status(0), Status::Dropped);
+    assert_eq!((m.status(1), m.status(3)), (Status::Held, Status::Held));
+    assert_eq!(m.pending_groups(), [vec![2]]);
+    ok(&mut m, Event::StartRetry);
+    ci(&mut m, 1, true);
+    ok(&mut m, Event::Settle { train: 1 });
+    assert_eq!(denied(&mut m, Event::Select), Denied::NotDue);
+    ok(&mut m, Event::Readmit { part: 0 });
+    ok(&mut m, Event::Select);
+    assert_eq!(m.train_parts(2), [0]);
+    start(&mut m, 2);
+    ci(&mut m, 2, true);
+    ok(&mut m, Event::SettleLegacy { train: 2 });
+    assert_eq!((m.status(1), m.status(3)), (Status::Held, Status::Held));
+    ok(&mut m, Event::VerifyOutcome { train: 2 });
+    assert_eq!((m.status(1), m.status(3)), (Status::Ready, Status::Held));
+    ok(&mut m, Event::Select);
+    assert_eq!(m.train_parts(3), [1]);
+    land(&mut m, 3);
+    assert_eq!(m.status(3), Status::Ready);
+    ok(&mut m, Event::Select);
+    assert_eq!(m.train_parts(4), [3]);
+}
+
 #[test]
 fn a_culprit_that_is_the_only_part_leaves_no_retry_group() {
     let mut m = Model::new(Policy::every_ready_rides(Order::Oldest), disjoint(2));
@@ -191,16 +231,33 @@ fn a_culprit_that_is_the_only_part_leaves_no_retry_group() {
     assert!(m.pending_groups().is_empty());
 }
 
+/// A red singleton retry evicts its only part and holds descendants from the queued half.
+#[test]
+fn a_red_singleton_retry_holds_the_descendants_in_the_queued_half() {
+    let specs = [spec(1, None), spec(2, Some(0)), spec(4, Some(1))];
+    let mut m = Model::new(Policy::every_ready_rides(Order::Oldest), specs);
+    register_all(&mut m, 0..3);
+    ok(&mut m, Event::Select);
+    start(&mut m, 0);
+    ci(&mut m, 0, false);
+    assert_eq!(m.pending_groups(), [vec![0], vec![1, 2]]);
+    ok(&mut m, Event::StartRetry);
+    ci(&mut m, 1, false);
+    assert_eq!(m.status(0), Status::Dropped);
+    assert_eq!((m.status(1), m.status(2)), (Status::Held, Status::Held));
+    assert!(m.pending_groups().is_empty());
+}
+
 #[test]
 fn after_a_legacy_settlement_a_held_child_waits_for_the_verified_outcome_of_its_parent() {
-    // The stack 0 <- 1 <- 2 goes red with no culprit and is cut into [0, 1] and [2].
+    // The stack 0 <- 1 <- 2 goes red with no culprit and is cut into [0] and [1, 2].
     let specs = vec![spec(1, None), spec(2, Some(0)), spec(4, Some(1))];
     let mut m = Model::new(Policy::every_ready_rides(Order::Oldest), specs);
     register_all(&mut m, 0..3);
     ok(&mut m, Event::Select);
     start(&mut m, 0);
     ci(&mut m, 0, false);
-    assert_eq!(m.pending_groups(), [vec![0, 1], vec![2]]);
+    assert_eq!(m.pending_groups(), [vec![0], vec![1, 2]]);
     ok(&mut m, Event::StartRetry);
     ci(&mut m, 1, true);
     ok(&mut m, Event::SettleLegacy { train: 1 });

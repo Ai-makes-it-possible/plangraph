@@ -52,6 +52,9 @@ impl Model {
             part.landed_by = Some(train);
             part.verified = verified;
         }
+        if verified {
+            self.release_verified_children(&parts);
+        }
         let paths = self.paths_of(&parts);
         self.moves.push(paths);
         self.main += 1;
@@ -275,6 +278,7 @@ impl Model {
                 parts
                     .iter()
                     .for_each(|&p| self.parts[p as usize].verified = true);
+                self.release_verified_children(&parts);
                 self.revalidate_open();
                 Ok(Outcome::Applied)
             }

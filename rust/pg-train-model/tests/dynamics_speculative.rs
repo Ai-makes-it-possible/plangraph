@@ -49,6 +49,50 @@ fn a_candidate_requires_its_exact_predecessor_on_main() {
     assert_eq!((m.landed(), m.main()), (4, 2));
 }
 
+/// A green speculative train waits for explicit verification after legacy settlement.
+#[test]
+fn a_candidate_cannot_promote_until_a_legacy_predecessor_is_verified() {
+    let mut m = pipeline(tested_ff());
+    ok(&mut m, Event::Speculate { pred: 0 });
+    ci(&mut m, 1, true);
+    ci(&mut m, 0, true);
+    ok(&mut m, Event::SettleLegacy { train: 0 });
+    assert_eq!(
+        denied(&mut m, Event::Promote { train: 1 }),
+        Denied::Unverified
+    );
+    assert_eq!((m.landed(), m.main()), (2, 1));
+    ok(&mut m, Event::VerifyOutcome { train: 0 });
+    ok(&mut m, Event::Promote { train: 1 });
+    assert_eq!((m.landed(), m.main()), (4, 2));
+}
+
+/// Successive speculative cuts can invalidate an earlier count-based overlap reason.
+#[test]
+fn speculative_cuts_revoke_a_predecessors_stale_overlap_verification() {
+    let specs = [spec(1, None); 5];
+    let mut m = Model::new(policy(2, 10, 0, Order::Count), specs);
+    register_all(&mut m, 0..5);
+    ok(&mut m, Event::Select);
+    start(&mut m, 0);
+    assert_eq!(m.train_parts(0), [0]);
+    ok(&mut m, Event::Speculate { pred: 0 });
+    ci(&mut m, 1, false);
+    ok(&mut m, Event::Speculate { pred: 0 });
+    assert_eq!(m.train_parts(2), [2, 3]);
+    assert!(m.left_out(2).contains(&(4, Disposition::Target)));
+    assert_eq!(
+        denied(&mut m, Event::VerifyLeftOut { train: 0, part: 4 }),
+        Denied::Disposition
+    );
+    ci(&mut m, 0, true);
+    assert_eq!(
+        denied(&mut m, Event::Settle { train: 0 }),
+        Denied::Unverified
+    );
+    assert_eq!((m.landed(), m.main()), (0, 0));
+}
+
 #[test]
 fn a_candidate_whose_predecessor_is_no_longer_mains_tip_is_discarded() {
     for landed_first in [false, true] {

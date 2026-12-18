@@ -45,17 +45,53 @@ fn a_revert_takes_the_landed_children_with_it_and_moves_main() {
 
 #[test]
 fn dropping_the_root_of_a_three_part_stack_frees_every_part_above_it_from_the_retry_groups() {
-    // The red single stack 0 <- 1 <- 2 is cut at a closed prefix: [0, 1] and [2].
+    // The red single stack 0 <- 1 <- 2 is cut at its floor-half prefix.
     let specs = vec![spec(1, None), spec(2, Some(0)), spec(4, Some(1))];
     let mut m = Model::new(Policy::every_ready_rides(Order::Oldest), specs);
     register_all(&mut m, 0..3);
     ok(&mut m, Event::Select);
     start(&mut m, 0);
     ci(&mut m, 0, false);
-    assert_eq!(m.pending_groups(), [vec![0, 1], vec![2]]);
+    assert_eq!(m.pending_groups(), [vec![0], vec![1, 2]]);
     ok(&mut m, Event::Drop { part: 0 });
     assert_eq!((m.status(1), m.status(2)), (Status::Ready, Status::Ready));
     assert!(m.pending_groups().is_empty());
+}
+
+/// Compare every whole-stack boundary and use the first one when two are equally balanced.
+#[test]
+fn a_red_train_splits_at_the_first_most_balanced_stack_boundary() {
+    // Stack sizes 2/2/1 have one best boundary, and 2/1/2 have two.
+    for (fourth_parent, fifth_parent) in [(Some(2), None), (None, Some(3))] {
+        let specs = [
+            spec(1, None),
+            spec(2, Some(0)),
+            spec(4, None),
+            spec(8, fourth_parent),
+            spec(16, fifth_parent),
+        ];
+        let mut m = Model::new(Policy::every_ready_rides(Order::Oldest), specs);
+        register_all(&mut m, 0..5);
+        ok(&mut m, Event::Select);
+        start(&mut m, 0);
+        ci(&mut m, 0, false);
+        assert_eq!(m.pending_groups(), [vec![0, 1], vec![2, 3, 4]]);
+    }
+}
+
+/// An unregistered part with a missing parent cannot join an otherwise open train.
+#[test]
+fn a_join_with_an_out_of_range_parent_is_refused() {
+    let specs = [spec(1, None), spec(2, Some(9))];
+    let mut m = Model::new(Policy::every_ready_rides(Order::Oldest), specs);
+    register_all(&mut m, [0]);
+    ok(&mut m, Event::Select);
+    assert_eq!(
+        denied(&mut m, Event::Join { part: 1, train: 0 }),
+        Denied::Dependency
+    );
+    assert_eq!(m.status(1), Status::Unregistered);
+    assert_eq!(m.train_parts(0), [0]);
 }
 
 /// Reverting a landed ancestor removes all its descendants from queued retries.

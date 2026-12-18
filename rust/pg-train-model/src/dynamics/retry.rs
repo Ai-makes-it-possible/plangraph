@@ -25,28 +25,51 @@ fn stacks(m: &Model, parts: &[PartId]) -> Vec<Vec<PartId>> {
     out.into_iter().map(|s| s.1).collect()
 }
 
-/// Two non-empty halves; the first holds at least half of the parts and ends on a stack boundary.
+/// Cut at the first most balanced stack boundary, or at the floor-half prefix of one stack.
 pub(crate) fn halve(m: &Model, parts: &[PartId]) -> Vec<Vec<PartId>> {
     if parts.len() < 2 {
         return Vec::new();
     }
-    let half = parts.len().div_ceil(2);
     let stacks = stacks(m, parts);
     if stacks.len() < 2 {
+        let half = parts.len() / 2;
         return vec![parts[..half].to_vec(), parts[half..].to_vec()];
     }
-    let (mut first, mut count) = (0, 0);
-    while first < stacks.len() - 1 && count < half {
-        count += stacks[first].len();
-        first += 1;
-    }
-    vec![stacks[..first].concat(), stacks[first..].concat()]
+    let (cut, _) = stacks[..stacks.len() - 1]
+        .iter()
+        .enumerate()
+        .scan(0, |prefix, (i, stack)| {
+            *prefix += stack.len();
+            Some((i + 1, prefix.abs_diff(parts.len() - *prefix)))
+        })
+        .min_by_key(|&(_, imbalance)| imbalance)
+        .expect("multiple stacks have a boundary");
+    vec![stacks[..cut].concat(), stacks[cut..].concat()]
 }
 
 impl Model {
-    /// A train's CI went red. A named culprit drops with its descendants and the rest retry as one group
-    /// (the failing part drops, the rest land); with no culprit the train is halved. A single part that
-    /// is red drops. Two red rounds, of the train or of its lineage, escalate it, once.
+    /// Evict the culprit and keep descendants out of selection and retry until their parents land.
+    fn hold_after_eviction(&mut self, culprit: PartId) -> Vec<PartId> {
+        let family = self.with_descendants(culprit, &self.order);
+        self.release(&[culprit], Status::Dropped);
+        for &p in &family[1..] {
+            let part = &mut self.parts[p as usize];
+            if matches!(
+                part.status,
+                Status::Ready | Status::Held | Status::InTrain(_)
+            ) {
+                part.status = Status::Held;
+            }
+        }
+        for group in &mut self.groups {
+            group.parts.retain(|p| !family.contains(p));
+        }
+        self.groups.retain(|group| !group.parts.is_empty());
+        family
+    }
+
+    /// A red train evicts a named culprit, holds its descendants, and retries the rest as one group.
+    /// Without a culprit, split the train or evict its only part. Two red rounds in a lineage escalate once.
     pub(crate) fn red(&mut self, train: TrainId, culprit: Option<PartId>) -> Outcome {
         let t = &mut self.trains[train as usize];
         if t.ci == Ci::Running {
@@ -64,10 +87,13 @@ impl Model {
             }
         };
         self.discard_specs(Some(train));
+        let culprit = culprit.or(match parts.as_slice() {
+            [only] => Some(*only),
+            _ => None,
+        });
         let groups = match culprit {
             Some(c) => {
-                let out = self.with_descendants(c, &parts);
-                self.release(&out, Status::Dropped);
+                let out = self.hold_after_eviction(c);
                 let rest: Vec<PartId> =
                     parts.iter().copied().filter(|p| !out.contains(p)).collect();
                 if rest.is_empty() {
@@ -75,10 +101,6 @@ impl Model {
                 } else {
                     vec![rest]
                 }
-            }
-            None if parts.len() < 2 => {
-                self.release(&parts, Status::Dropped);
-                vec![]
             }
             None => halve(self, &parts),
         };
@@ -105,11 +127,8 @@ impl Model {
             return Err(Denied::Phase);
         }
         // A held child waits for its parent's verified outcome: a legacy settlement verifies nothing.
-        let waiting = self.groups[0].parts.iter().any(|&p| {
-            self.parts[p as usize].spec.parent.is_some_and(|q| {
-                !self.groups[0].parts.contains(&q) && !self.parts[q as usize].verified
-            })
-        });
+        let parts = &self.groups[0].parts;
+        let waiting = parts.iter().any(|&p| self.parent_ok(p, parts).is_err());
         if waiting {
             return Err(Denied::Dependency);
         }

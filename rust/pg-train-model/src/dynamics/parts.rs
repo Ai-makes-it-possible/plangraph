@@ -8,6 +8,19 @@ impl Model {
             .for_each(|&p| self.parts[p as usize].status = status);
     }
 
+    /// Return children held outside retry groups to selection when their own parents are verified.
+    pub(crate) fn release_verified_children(&mut self, parents: &[PartId]) {
+        for &id in &self.order {
+            let part = &mut self.parts[id as usize];
+            if part.status == Status::Held
+                && part.spec.parent.is_some_and(|p| parents.contains(&p))
+                && !self.groups.iter().any(|group| group.parts.contains(&id))
+            {
+                part.status = Status::Ready;
+            }
+        }
+    }
+
     /// `part` and every part above it in `set`, at any depth.
     pub(crate) fn with_descendants(&self, part: PartId, set: &[PartId]) -> Vec<PartId> {
         let mut out = vec![part];

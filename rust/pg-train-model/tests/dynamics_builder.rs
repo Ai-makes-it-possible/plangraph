@@ -108,7 +108,7 @@ fn a_fix_in_place_needs_a_fresh_bind_and_a_full_run_on_its_exact_tree() {
 }
 
 #[test]
-fn the_blocked_descendants_of_a_dropped_part_leave_with_it_and_return_only_under_the_parent_rule() {
+fn held_descendants_return_to_selection_only_after_the_repaired_parent_lands() {
     let specs = vec![
         spec(1, None),
         spec(2, Some(0)),
@@ -120,27 +120,27 @@ fn the_blocked_descendants_of_a_dropped_part_leave_with_it_and_return_only_under
     ok(&mut m, Event::Select);
     start(&mut m, 0);
     red(&mut m, 0, 0);
-    assert_eq!(
-        (m.status(0), m.status(1)),
-        (Status::Dropped, Status::Dropped)
-    );
+    assert_eq!((m.status(0), m.status(1)), (Status::Dropped, Status::Held));
     ok(&mut m, Event::StartRetry);
     ci(&mut m, 1, true);
     ok(&mut m, Event::Settle { train: 1 });
-    // The child is readmitted but waits: its parent has no verified landing.
-    ok(&mut m, Event::Readmit { part: 1 });
+    // The held child stays outside ordinary selection while unrelated work lands.
+    assert_eq!(denied(&mut m, Event::Readmit { part: 1 }), Denied::Phase);
     register_all(&mut m, [3]);
     assert_eq!(ok(&mut m, Event::Select), Outcome::Train(2));
     assert_eq!(m.train_parts(2), [3]);
-    assert_eq!(
-        m.left_out(2),
-        [(1, Disposition::ParentNotLanded { parent: 0 })]
-    );
+    assert!(m.left_out(2).is_empty());
+    assert_eq!(m.status(1), Status::Held);
     land(&mut m, 2);
-    // Readmitted, the parent rides first and the child with it, in one train: its parent is in the list.
+    // The repaired parent lands on its own. A later train can then carry the child.
     ok(&mut m, Event::Readmit { part: 0 });
     assert_eq!(ok(&mut m, Event::Select), Outcome::Train(3));
-    assert_eq!(m.train_parts(3), [0, 1]);
+    assert_eq!(m.train_parts(3), [0]);
+    land(&mut m, 3);
+    assert_eq!(ok(&mut m, Event::Select), Outcome::Train(4));
+    assert_eq!(m.train_parts(4), [1]);
+    land(&mut m, 4);
+    assert_eq!(m.landed(), 4);
 }
 
 #[test]

@@ -14,7 +14,7 @@ pub enum Status {
     Unregistered,
     Ready,
     InTrain(TrainId),
-    /// In a red train, waiting for its retry group.
+    /// Waiting for a retry group or for a verified replacement parent after eviction.
     Held,
     Dropped,
     Landed,
