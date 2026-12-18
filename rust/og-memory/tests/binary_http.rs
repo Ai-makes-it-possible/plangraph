@@ -11,6 +11,7 @@ use std::{
 fn binary(args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_og-memory"));
     command
+        .env("XDG_CONFIG_HOME", "/nonexistent/og-memory-fixture")
         .env_remove("OG_MEMORY_BASE_URL")
         .env_remove("OG_MEMORY_TOKEN_FILE");
     command.args(args);
@@ -215,6 +216,8 @@ fn access_probe_binary_pins_its_output_contract() {
     }
     std::fs::remove_file(path).unwrap();
 }
+
+include!("binary_http/writer_integration.rs");
 
 #[test]
 fn recall_uses_the_copy_only_during_an_outage() {

@@ -49,12 +49,16 @@ pub struct Snapshot {
 /// scoped by (project, kind, slug). A 412 is Conflict and has no effect.
 /// Unknown means the request may have committed; never automatically replay it.
 pub trait Transport {
-    fn read(&mut self, project: &str) -> Result<Snapshot, Error>;
-    fn commit(&mut self, fact: &Validated, if_graph_commit: &str) -> Result<Receipt, Error>;
+    /// Check transport-specific publication restrictions before reads or mutations.
+    fn preflight_write(&self, _fact: &Envelope) -> Result<(), Error> {
+        Ok(())
+    }
     /// Whether this reader uses the central graph stored by the CLI baseline pull.
     fn supports_local_copy(&self) -> bool {
         false
     }
+    fn read(&mut self, project: &str) -> Result<Snapshot, Error>;
+    fn commit(&mut self, fact: &Validated, if_graph_commit: &str) -> Result<Receipt, Error>;
     /// Flag one saved fact superseded, keeping its record and receipt. Same
     /// precondition and Unknown rules as `commit`; a transport without it refuses.
     fn mark_superseded(&mut self, fact: &Saved, if_graph_commit: &str) -> Result<(), Error> {
@@ -94,7 +98,7 @@ impl<T: Transport> Memory<T> {
         self.local_copy = Some((directory, now));
     }
 
-    /// Read verified facts and use the CLI copy only when the transport reports an outage.
+    /// Read verified facts and use the central copy only on a central transport outage.
     pub fn recall(&mut self, project: &str) -> Result<Recall<'_>, Error> {
         if !crate::slug_ok(project) || project.starts_with("routing-") {
             return Err(Error::InvalidScope);
@@ -159,6 +163,7 @@ impl<T: Transport> Memory<T> {
             return Err(Error::WritesDisabled);
         }
         let validated = validate(e, caps).map_err(Error::Refused)?;
+        self.transport.preflight_write(e)?;
         self.publish(e, &validated, caps, true)
     }
 

@@ -1,0 +1,1 @@
+- Route launcher memory through a dedicated writer graph with explicit credentials, public project scopes, and an owner-only list of private identifiers checked in both directions. The list accepts a leading UTF-8 byte-order mark.

@@ -80,11 +80,19 @@ fn central_copy_is_unavailable_to_other_graphs() {
     .unwrap();
     let token = temp.path().join("token");
     atomic_write_private(&token, b"fixture-token").unwrap();
+    let terms = temp.path().join("terms");
+    atomic_write_private(&terms, b"fixture-private-term\n").unwrap();
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
     let base = format!("http://{}/graphs", listener.local_addr().unwrap());
     let timeout = Duration::from_millis(100);
     let central = Http::new(&format!("{base}/plangraph"), &token, timeout).unwrap();
-    let writer = Http::new(&format!("{base}/plangraph-writers"), &token, timeout).unwrap();
+    let writer = Http::new_writer(
+        &format!("{base}/plangraph-writers"),
+        &token,
+        &terms,
+        timeout,
+    )
+    .unwrap();
     let other = Http::new(&format!("{base}/fixture"), &token, timeout).unwrap();
     for transport in [writer, other] {
         let mut reader = Memory::new(transport);
