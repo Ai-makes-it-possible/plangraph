@@ -95,12 +95,14 @@ pub fn run(args: &[String]) -> i32 {
                 }
             };
         }
+        Some("order-merge-refresh-projects") => serde_json::from_reader(input)
+            .map(|projects| json!(merge_refresh::order_projects(projects))),
         Some("close-scan-projects") => {
             serde_json::from_reader::<_, merge_refresh::CloseScan>(input)
                 .map(|scan| json!(scan.projects()))
         }
         _ => {
-            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|close-scan-projects");
+            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects");
             return 2;
         }
     };
