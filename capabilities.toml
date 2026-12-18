@@ -27,3 +27,6 @@ documentation = "docs/spawner-ps.md#b16-bundle-replay"
 
 ["plangraph ci executable --spawnd"]
 documentation = "docs/TESTING.md"
+
+["pg-disk-hygiene affected-test scratch"]
+documentation = "docs/host-tools.md"
