@@ -10,6 +10,7 @@ fields, and exit facts. [B16 bundle layout](../spawner-ps.md#b16-bundle-replay).
 
 ```sh
 cd rust
-PLANGRAPH_B16_BUNDLE=/path/to/bundle cargo test -p pg-spawnd \
+export PLANGRAPH_B16_BUNDLE=<extracted bundle directory>
+cargo test -p pg-spawnd \
   --test runstate_generation -- --ignored --exact replay::owner_state_replay
 ```

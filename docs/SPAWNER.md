@@ -299,8 +299,7 @@ Mixed seat/non-seat coverage never resolves a seat to an unrelated chosen leg. O
 
 At serve startup, on `ps` and before local admission counts, Rust checks local process identities using recorded PIDs and Linux start ticks. A live child, recorded survivor or scope retains the running record. When the available identities prove the run has exited, the owner publishes the saved child exit and output if available, or publishes `failed` with reason `orphaned`. Older local records can supply the supervisor PID through their stderr `.pid` file. `pg-spawnd reconcile-supervisors` refreshes the local inventory under `PLANGRAPH_SPAWN_STATE` when state is available. With a run ID it prints the terminal snapshot or `null` when it has no readable terminal record. The private `--probe` form reads a queued record as JSON on stdin and returns `true` only when the local identity evidence proves exit. If the helper cannot respond, compatibility inventory reads use the saved records, wait retries within its deadline, and supervised queues retain their records.
 
-Installed `spawn --wait` refreshes admitted writers together within one deadline.
-Queued receipts return immediately. Review admission retains the wait budget for
+Installed `spawn --wait` refreshes admitted writers together within one deadline. Queued receipts return immediately. Review admission retains the wait budget for
 seat replacement, and a group consisting only of queued seats exits with failure.
 Negative spawn waits submit immediately. A negative explicit `wait --timeout`
 returns a value error with exit 1. Native and checkout MCP spawns validate the
