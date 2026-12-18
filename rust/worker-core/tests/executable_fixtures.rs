@@ -293,9 +293,10 @@ fn computed_mode_is_not_a_fixture(path: &str, line: &str) -> bool {
             line.contains("set_permissions(tmp.path(), std::fs::Permissions::from_mode(mode))")
         }
         // Python inside a Rust string: it takes a directory away from its owner and gives it back.
-        "pg-spawnd/tests/ci_merge_policy/python_inputs.rs" => {
-            line.contains("os.chmod(base / 'locked',")
-        }
+        "plangraph-cli/tests/ci_workflow_rules/python_inputs.rs" => matches!(
+            line.trim(),
+            "os.chmod(base / 'locked', 0)" | "os.chmod(base / 'locked', 0o700)"
+        ),
         _ => false,
     }
 }
@@ -367,4 +368,22 @@ fn a_literal_inside_an_expression_is_a_computed_mode() {
 fn rejects_an_unapproved_computed_fixture_mode() {
     let line = "file.set_permissions(Permissions::from_mode(executable_mode))";
     assert!(sets_computed_mode(line) && !computed_mode_is_not_a_fixture("demo/tests/cli.rs", line));
+}
+
+/// Only the scanner's directory lock and restore belong to its mode exemption.
+#[test]
+fn moved_python_input_scanner_exempts_only_its_directory_modes() {
+    let scanner = "plangraph-cli/tests/ci_workflow_rules/python_inputs.rs";
+    for line in [
+        "os.chmod(base / 'locked', 0)",
+        "os.chmod(base / 'locked', 0o700)",
+    ] {
+        assert!(sets_computed_mode(line), "{line}");
+        assert!(computed_mode_is_not_a_fixture(scanner, line), "{line}");
+        assert!(!computed_mode_is_not_a_fixture("demo/tests/cli.rs", line));
+    }
+    assert!(!computed_mode_is_not_a_fixture(
+        scanner,
+        "os.chmod(base / 'locked', supplied_mode)"
+    ));
 }

@@ -20,6 +20,8 @@ The CI dependency test checks that both Linux Rust jobs use the shared hashed lo
 running the fast-check integration tests.
 The hermetic landing fixture uses `plangraph ci executable --spawnd` to find the
 dispatcher staged beside its fixture CLI, so the test can keep its stub-only `PATH`.
+The remote prompt fixture uses the selected test CLI or builds it from the checkout
+before passing its path to the isolated worker.
 
 The selector's optional PostgreSQL pass needs both the server binaries and
 `psycopg` in the test interpreter to start a throwaway cluster. It reports a
@@ -230,6 +232,8 @@ answer one real failure.
    for writing makes the exec fail with "Text file busy" (ETXTBSY). Examples:
    plangraph-cli/src/fast_check_target.rs:252 and pg-repo-sync/tests/sync.rs:295.
    `executable_fixtures_use_the_shared_writer` fails the head that forgets it.
+   Keep directory-mode exceptions tied to the fixture's current source path and
+   the exact mode operations that the fixture needs.
 5. Compare paths in canonical form on Windows. `canonicalize` returns `\\?\C:\...`
    there; compare canonicalized to canonicalized or strip the prefix. One
    head failed only on the Windows job (run 46090538048).

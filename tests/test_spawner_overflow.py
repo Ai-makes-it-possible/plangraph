@@ -677,7 +677,7 @@ def test_remote_prompt_bytes(tmp_path, monkeypatch, prompt):
     env = dict(PATH=str(binary_dir), HOME=str(tmp_path), AUTOOS_ROOT=str(tmp_path),
                XDG_STATE_HOME=str(tmp_path / 'state'), PLANGRAPH_OMNIROUTE_LEG_STATE='0',
                PLANGRAPH_ROUTE_POLICY=str(policy))
-    env['PLANGRAPH_BIN'] = subprocess.check_output([shutil.which('plangraph') or 'plangraph', 'ci', 'executable'], text=True, timeout=5).strip()
+    env['PLANGRAPH_BIN'] = subprocess.check_output([__import__('os').environ.get('PLANGRAPH_TEST_CLI') or __import__('merge_batch_env').build_train_cli(tmp_path.parent), 'ci', 'executable'], text=True, timeout=5).strip()
     from plangraph.spawner.prompt_input import compose
     sent = compose(prompt, 'review', 'agy', str(repo), 'agy-gemini-4-argon')  # before subprocess.run is faked
     real_run = subprocess.run
