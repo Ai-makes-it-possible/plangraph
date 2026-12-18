@@ -81,3 +81,6 @@ documentation = "deploy/systemd/README.md"
 
 ["plangraph review --previous-head"]
 documentation = "docs/native-codex-writer.md"
+
+["pg-disk-hygiene affected-test scratch"]
+documentation = "docs/host-tools.md"
