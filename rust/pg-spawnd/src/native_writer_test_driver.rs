@@ -188,8 +188,11 @@ impl Driver for Fake {
         Ok(base != head)
     }
     fn tracked_changes(&mut self) -> Result<bool, String> {
-        Ok((self.dirty_after_turn && !self.calls.is_empty())
-            || (self.dirty_after_review && !self.reviews.is_empty()))
+        Ok(
+            (self.python_refusals > 0 && self.calls.len() <= self.python_refusals)
+                || (self.dirty_after_turn && !self.calls.is_empty())
+                || (self.dirty_after_review && !self.reviews.is_empty()),
+        )
     }
     fn collect_alpha(&mut self, head: &str) -> Result<Option<Value>, String> {
         self.alpha_heads.push(head.into());
@@ -301,6 +304,9 @@ impl Driver for Fake {
                 .into());
         }
         Ok(Some("refs/heads/lane/fixture".into()))
+    }
+    fn push_for_review(&mut self, head: &str) -> Result<Option<String>, String> {
+        self.push(head)
     }
     fn record_quota(&mut self, limit: &crate::native_writer::quota::Limit) -> Result<(), String> {
         self.quota_booked.push(limit.clone());

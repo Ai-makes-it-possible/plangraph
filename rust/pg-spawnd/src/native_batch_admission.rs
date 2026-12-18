@@ -18,12 +18,13 @@ pub(crate) fn reserve(
     state: &Path,
     card: &Value,
     keys: &[String],
+    timeout: Duration,
 ) -> Result<Vec<LockGuard>, ToolError> {
     let scopes: BTreeSet<_> = keys
         .iter()
         .map(String::as_str)
         .chain(card["push_ref"].as_str())
-        .map(|scope| Sha256::digest(scope)[0])
+        .map(|scope| format!("{:x}", Sha256::digest(scope)))
         .collect();
     if scopes.is_empty() {
         return Ok(Vec::new());
@@ -31,12 +32,14 @@ pub(crate) fn reserve(
     let directory = state.join("native-batch-locks");
     let error = |reason| ToolError::Internal(format!("native batch admission lock: {reason}"));
     ensure_private_dir(&directory).map_err(|err| error(err.to_string()))?;
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now()
+        .checked_add(timeout)
+        .ok_or_else(|| error("unsupported admission timeout".into()))?;
     scopes
         .into_iter()
         .map(|scope| {
             lock_with_retry(
-                &directory.join(format!("{scope:02x}.lock")),
+                &directory.join(format!("{scope}.lock")),
                 deadline.saturating_duration_since(Instant::now()),
                 &mut rand::rng(),
             )
@@ -111,4 +114,29 @@ pub(crate) fn check_card(state: &Path, card: &Value) -> Result<(), ToolError> {
     let extra = crate::lane_admit::card_keys(card, std::env::var("PLANGRAPH_SPAWN_ITEM").ok());
     let keys = lane_guard::launch_keys("", &extra).map_err(crate::placement::parameter)?;
     check(state, card, &keys)
+}
+
+/// A contender can wait through the configured acknowledgement window.
+#[test]
+fn alpha_regression_batch_lock_serializes_overlapping_scope() {
+    let state = tempfile::tempdir().unwrap();
+    let card = serde_json::json!({});
+    let keys = vec!["demo:ONE".to_owned()];
+    let held = reserve(state.path(), &card, &keys, Duration::from_secs(1))
+        .map_err(|error| error.into_error_data().message)
+        .unwrap();
+    assert!(reserve(state.path(), &card, &keys, Duration::ZERO).is_err());
+    let colliding_scope = (0..4096)
+        .map(|i| format!("demo:OTHER{i}"))
+        .find(|scope| Sha256::digest(scope)[0] == Sha256::digest(&keys[0])[0])
+        .unwrap();
+    let other = reserve(state.path(), &card, &[colliding_scope], Duration::ZERO)
+        .map_err(|error| error.into_error_data().message)
+        .unwrap();
+    assert_eq!(other.len(), 1);
+    drop(held);
+    let next = reserve(state.path(), &card, &keys, Duration::ZERO)
+        .map_err(|error| error.into_error_data().message)
+        .unwrap();
+    assert_eq!(next.len(), 1);
 }

@@ -220,6 +220,18 @@ fn agent_writer_route_registration_checks_the_attached_route_run() {
 
     let prompt = "Role: implementer\n\nImplement this fixture.";
     let refused = run(prompt);
+    let headers: Value = serde_json::from_str(pg_worker_core::writer_prompt::ROLE_HEADERS).unwrap();
+    let implementer = headers["roles"]["implement"]
+        .as_str()
+        .unwrap()
+        .replace("{agent}", "the fixture agent");
+    for prefaced in [
+        format!("# Work brief\n\n{prompt}"),
+        "# Work brief\n\n---\nname: batch-writer\n---\n".into(),
+        format!("# Work brief\n\n{implementer}"),
+    ] {
+        assert_eq!(run(&prefaced).status.code(), Some(2), "{prefaced}");
+    }
     assert_eq!(refused.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&refused.stderr).contains("Route-Run"));
     assert!(run("Role: reviewer\n\nReview this fixture.")

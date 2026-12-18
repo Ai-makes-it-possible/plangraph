@@ -18,9 +18,11 @@ fn declarations(brief: &str) -> impl Iterator<Item = (&str, &str)> {
             return None;
         }
         let value = value.trim();
-        let path = match value.chars().next()? {
-            delimiter @ ('"' | '`') => value[1..].split_once(delimiter)?.0,
-            _ => value.split_whitespace().next()?,
+        let path = match value.chars().next() {
+            Some(delimiter @ ('"' | '`')) => value[1..]
+                .split_once(delimiter)
+                .map_or("", |(path, _)| path),
+            _ => value.split_whitespace().next().unwrap_or_default(),
         };
         Some((key, path))
     })
@@ -28,19 +30,20 @@ fn declarations(brief: &str) -> impl Iterator<Item = (&str, &str)> {
 
 /// Resolve an existing path or the nearest existing ancestor of a future output.
 fn physical(path: &Path) -> io::Result<PathBuf> {
-    match path.canonicalize() {
-        Ok(resolved) => Ok(resolved),
-        Err(error)
-            if error.kind() == io::ErrorKind::NotFound
-                && matches!(path.symlink_metadata(), Err(missing) if missing.kind() == io::ErrorKind::NotFound) =>
-        {
-            let parent = path.parent().ok_or(error)?;
-            Ok(physical(parent)?.join(
-                path.file_name()
-                    .ok_or_else(|| io::Error::other("missing output filename"))?,
-            ))
+    let mut prefix = path;
+    loop {
+        match prefix.canonicalize() {
+            Ok(resolved) => {
+                return Ok(resolved.join(path.strip_prefix(prefix).expect("ancestor prefix")))
+            }
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    && matches!(prefix.symlink_metadata(), Err(missing) if missing.kind() == io::ErrorKind::NotFound) =>
+            {
+                prefix = prefix.parent().ok_or(error)?;
+            }
+            Err(error) => return Err(error),
         }
-        Err(error) => Err(error),
     }
 }
 
@@ -78,8 +81,17 @@ fn validate_output_path(
     path: &str,
     roots: &[PathBuf],
 ) -> Result<(), String> {
-    let refusal = || format!("output_outside_run: {key} {path}");
-    if path.starts_with(['~', '$', '%']) || (!cfg!(windows) && path.contains('\\')) {
+    let refusal = || {
+        format!(
+            "output_outside_run: {key} {}",
+            &path[..path.floor_char_boundary(256)]
+        )
+    };
+    if path.is_empty()
+        || path.len() > 4096
+        || path.starts_with(['~', '$', '%'])
+        || (!cfg!(windows) && path.contains('\\'))
+    {
         return Err(refusal());
     }
     let path = Path::new(path);
@@ -135,7 +147,7 @@ pub(crate) fn finish_planner_output(record: &mut pg_worker_core::run::record::Ru
         }
         let root = physical(cwd).map_err(|error| error.to_string())?;
         validate_output_path(cwd, "OUTPUT_DIR", &output.to_string_lossy(), &[root])?;
-        export(output, run).map_err(|error| error.to_string())
+        export(output, run, 0).map_err(|error| error.to_string())
     })();
     match result {
         Ok(Some(path)) => record.set("output_export", serde_json::json!(path)),
@@ -145,7 +157,7 @@ pub(crate) fn finish_planner_output(record: &mut pg_worker_core::run::record::Ru
 }
 
 /// Copy files from a finished writer's output directory into its retained run record directory.
-pub(super) fn export(source: &Path, run: &Path) -> io::Result<Option<PathBuf>> {
+pub(super) fn export(source: &Path, run: &Path, resume: u64) -> io::Result<Option<PathBuf>> {
     let meta = match source.symlink_metadata() {
         Ok(meta) => meta,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -158,6 +170,18 @@ pub(super) fn export(source: &Path, run: &Path) -> io::Result<Option<PathBuf>> {
     let run = run.canonicalize()?;
     if run.starts_with(&source) {
         return Err(io::Error::other("output source includes the run directory"));
+    }
+    let destination = if resume == 0 {
+        run.join("output-export")
+    } else {
+        run.join(format!("output-export-{resume}"))
+    };
+    if let Ok(meta) = destination.symlink_metadata() {
+        return if meta.is_dir() {
+            Ok(Some(destination))
+        } else {
+            Err(io::Error::other("output destination is not a directory"))
+        };
     }
     let staging = tempfile::Builder::new()
         .prefix(".output-export-")
@@ -188,10 +212,25 @@ pub(super) fn export(source: &Path, run: &Path) -> io::Result<Option<PathBuf>> {
     if files == 0 {
         return Ok(None);
     }
-    let destination = run.join("output-export");
-    if destination.symlink_metadata().is_ok() {
-        return Ok(Some(staging.keep()));
+    match fs::rename(staging.path(), &destination) {
+        Ok(()) => {}
+        Err(_)
+            if destination
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.is_dir()) => {}
+        Err(error) => return Err(error),
     }
-    fs::rename(staging.path(), &destination)?;
     Ok(Some(destination))
+}
+
+/// Reject empty, malformed, and oversized directives through planner admission.
+#[test]
+fn alpha_regression_invalid_output_directives_are_refused() {
+    let cwd = tempfile::tempdir().unwrap();
+    let long = "future/".repeat(20_000);
+    for path in ["", "`unterminated", long.as_str()] {
+        let error = planner_output(&format!("OUTPUT_DIR: {path}"), cwd.path()).unwrap_err();
+        assert!(error.starts_with("output_outside_run: OUTPUT_DIR"));
+        assert!(error.len() < 300);
+    }
 }

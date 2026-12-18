@@ -377,3 +377,34 @@ printf '%s\n' '{"payload_type":"run.terminal.completed","payload":{"terminal":"c
         Some(pg_worker_core::review_split::SeatVerdict::Pass)
     );
 }
+
+/// Silencing either primary still gives its required slot a routed substitute.
+#[test]
+fn alpha_regression_silent_muse_pair_primary_can_be_replaced() {
+    let state = tempfile::tempdir().unwrap();
+    let subq = seat(SUBQ, "subq");
+    let fallback = seat(pg_worker_core::review_split::REQUIRED_LEGS[0].0[0], "muse");
+    let mut plan = json!({"review_seats":[leg(),subq],
+        "first_leg":leg(),"legs":[leg(),subq,fallback]});
+    let records: Vec<_> = (0..3)
+        .map(|index| {
+            json!({
+                "run_id":format!("run-{index}"),"role":"review","status":"failed",
+                "reason":"muse_no_terminal_answer","chosen_leg":leg(),"ended":98.0+f64::from(index)
+            })
+        })
+        .collect();
+    crate::review_health::suppress_silent(&mut plan, &records, 100.0);
+    assert_eq!(plan["review_seats"].as_array().unwrap().len(), 1);
+    let args = json!({"dry_run":true});
+    let group = route::dispatch_seats_with(
+        state.path(),
+        args.as_object().unwrap(),
+        &plan,
+        |_, route| Ok(json!({"run_id":route["first_leg"]["id"],"status":"dry_run"})),
+    )
+    .map_err(|error| error.into_error_data().message)
+    .unwrap();
+    assert_eq!(group["seats"][0]["run_id"], fallback["id"]);
+    assert_eq!(group["seats"][1]["run_id"], subq["id"]);
+}

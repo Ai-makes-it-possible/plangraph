@@ -352,10 +352,20 @@ The native supervisor stops a review process group after its first-output
 deadline if both output streams stay empty. The deadline defaults to three
 minutes and can be set with the admitted leg's `first_output_seconds` setting.
 The run records the leg, deadline, prompt size and patch size where available.
+The [review leg catalog](../catalog/review-leg-limits.json) supplies each leg's
+changed-line ceiling and wall-clock budget. Route output carries both limits and
+the planner uses the tightest changed-line ceiling when seats share a manifest.
+At the wall-clock deadline the supervisor ends the process group and records
+`status: timeout` and a `review_timeout` outcome with the leg, part index, elapsed
+milliseconds and last activity timestamp. A timed-out attempt supplies no vote.
 Within its retry budget, a split scope sends the same prompt and patch to the
 next eligible leg in its required review slot.
 When attempts overlap, a change request takes precedence over a pass. A pass
 waits for any still-running attempt within the review deadline.
+
+Native writer turns, supervised seats, probes and hand launches receive EOF on
+stdin. A prompt or request carried over stdin has a finite file or a pipe that
+closes when its payload is written.
 
 ### Muse Code CLI
 
@@ -390,6 +400,10 @@ including runs from a split seat. Split receipts require joined evidence for
 approval. Muse review prompts request ACCEPT or REQUEST_CHANGES, and the
 native verdict reader also recognizes PASS and FAIL from Muse receipts.
 
+Legacy and native review records bind their effort decision from the launch
+card. The legacy launcher calls `pg-spawnd annotate-review-effort` before publishing
+its record so landing can verify the selected seat against the decision.
+
 A split review receipt counts when independent reviewers accept every manifest
 scope in both required slots. When SubQ is unavailable on the route, its
 designated DeepSeek leg can fill that slot. Landed approvals carry the joined
@@ -404,6 +418,10 @@ coverage and writer exclusions before counting serving families.
 Split reviews requested by a native writer inherit its review deadline. A
 deadline limits the writer's wait for the receipt while the supervisor keeps
 its review work separate from the writer place.
+
+In-worker review limits each part and family slot to two attempts. The split
+dispatcher reports exhausted part indices so a native writer can hand off the
+exact head for a batch review.
 
 Small integration plans list up to 150 cross-scope and unchanged reader edges
 per scope. The reviewer verifies references found through text search when the

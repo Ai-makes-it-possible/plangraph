@@ -62,7 +62,15 @@ fn hook_with_preparer(
             .unwrap_or("");
         let muse_refusal =
             (muse && status != Status::Cancelled && record.get("survivors").is_none())
-                .then(|| muse_refusal(status, stdout, stderr))
+                .then(|| {
+                    let complete = || {
+                        crate::cli_review::read_log(record)
+                            .ok()
+                            .and_then(|log| pg_worker_core::muse::answer(&log))
+                            .is_some()
+                    };
+                    muse_refusal(status, stdout, stderr, complete)
+                })
                 .flatten();
         let status = if let Some(reason) = muse_refusal {
             record.set("reason", json!(reason));
@@ -213,13 +221,17 @@ fn hook_with_preparer(
             && !record.path().with_file_name("cancelled").exists()
             && record.get("survivors").is_none()
             && status != Status::DryRun;
-        if can_start && transport && !muse {
+        // A native split part delegates retries to its persisted per-part attempt budget.
+        let native_part =
+            args["card"]["native_writer_run"].is_string() && record.get("review_group").is_some();
+        if can_start && transport && !native_part && !muse {
             if let Some(spec) = retry_transport(record, &args, &leg, attempt, &group, &mut followup)
             {
                 return Some(spec);
             }
         }
         let may_retry = can_start
+            && !native_part
             && args.get("no_fallthrough") != Some(&json!(true))
             && (muse_refusal.is_some()
                 || quota.is_some()
@@ -257,13 +269,18 @@ fn hook_with_preparer(
 }
 
 /// Normalize Muse's refused, incomplete and timed-out attempts for route fallthrough.
-fn muse_refusal(status: Status, stdout: &str, stderr: &str) -> Option<&'static str> {
+fn muse_refusal(
+    status: Status,
+    stdout: &str,
+    stderr: &str,
+    full_answer: impl FnOnce() -> bool,
+) -> Option<&'static str> {
     match status {
         Status::Timeout | Status::Stalled => Some("muse_timeout"),
         Status::Failed => {
             Some(pg_worker_core::muse::refusal(stdout, stderr).unwrap_or("muse_exit"))
         }
-        Status::Completed if pg_worker_core::muse::answer(stdout).is_none() => {
+        Status::Completed if pg_worker_core::muse::answer(stdout).is_none() && !full_answer() => {
             Some(pg_worker_core::muse::refusal(stdout, stderr).unwrap_or("muse_no_terminal_answer"))
         }
         _ => None,
@@ -307,6 +324,9 @@ fn bounded_review_stop(record: &RunRecord, status: Status) -> bool {
         )
     ) {
         return false;
+    }
+    if status == Status::Timeout && value["review_timeout"]["kind"] == "wall_clock" {
+        return true;
     }
     let exhausted = matches!(status, Status::Timeout | Status::Stalled)
         || matches!(reason, Some("stalled" | "stuck"))

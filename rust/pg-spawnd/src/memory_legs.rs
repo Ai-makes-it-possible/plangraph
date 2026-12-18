@@ -53,7 +53,11 @@ fn slug(text: &str) -> String {
 /// Memory scope of a run: the project prefix of the card key, else the folder
 /// name of the card's repository, else global only.
 pub(crate) fn project(args: &Args) -> String {
-    let card = &args["card"];
+    card_project(&args["card"])
+}
+
+/// Derive a project slug from the same card data for every launch path.
+pub(crate) fn card_project(card: &Value) -> String {
     let from_key = card["key"]
         .as_str()
         .and_then(|k| k.split_once(':'))
@@ -93,7 +97,7 @@ pub(crate) fn applies_configured(args: &Args, leg: &Value) -> Option<String> {
 }
 
 /// Use the public project scope for Plangraph and generic facts elsewhere.
-pub(crate) fn public_scope(project: &str) -> &str {
+pub(crate) fn public_scope(project: &str) -> &'static str {
     if project == "plangraph" {
         "plangraph"
     } else {

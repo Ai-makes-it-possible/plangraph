@@ -55,6 +55,14 @@ pub(super) fn record_deferred_route(record: &mut Value, review: &Value) {
     record["review_status"] = json!(super::REVIEW_DEFERRED);
     record["review_deferred_head"] = review["head"].clone();
     record["review_causes"] = review["causes"].clone();
+    if let Some(reason) = review.get("deferred_reason") {
+        record["review_deferred_reason"] = reason.clone();
+    } else {
+        record
+            .as_object_mut()
+            .unwrap()
+            .remove("review_deferred_reason");
+    }
 }
 
 /// A checks-only publication remains unseated after the push succeeds.
@@ -72,15 +80,29 @@ pub(super) fn unseated_exit(record: &Value) -> (i32, String) {
 pub(super) fn deferred_head(record: &Value) -> Option<&str> {
     record["review_deferred_head"]
         .as_str()
+        .or_else(|| record["review_deferred"]["head"].as_str())
         .or_else(|| record["writer_checks_only"]["head"].as_str())
+}
+
+/// Identify a deferred head that exhausted the in-worker verdict budget.
+pub(super) fn exhausted_verdicts(record: &Value) -> bool {
+    record["review_deferred_reason"] == "no_verdict"
+        || record["review_deferred"]["reason"] == "no_verdict"
 }
 
 /// Remove deferred route evidence once a seat returns a verdict.
 pub(super) fn clear_deferred_route(record: &mut Value) {
-    if record["review_status"] == super::REVIEW_DEFERRED || deferred_head(record).is_some() {
+    if matches!(
+        record["review_status"].as_str(),
+        Some(super::REVIEW_DEFERRED | super::REVIEW_UNSEATED)
+    ) || deferred_head(record).is_some()
+    {
         for field in [
             "review_status",
+            "review_alert",
             "review_deferred_head",
+            "review_deferred_reason",
+            "review_deferred",
             "review_causes",
             "writer_checks_only",
         ] {

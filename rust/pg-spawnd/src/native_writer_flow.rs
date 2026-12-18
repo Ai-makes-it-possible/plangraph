@@ -2,7 +2,7 @@
 use super::{
     checks::run_checked_head, pre_review::final_gates, prompt_text, push, push_failure,
     record_head_acceptance, record_review, report, resume, resume_review_fix, review_round,
-    round_cap, rounds, stage, timing, verify_round_head, Driver, FAST_CHECK_FIXES,
+    round_cap, rounds, stage, timing, verify_round_head, Driver, ReviewRound, FAST_CHECK_FIXES,
     NO_COMMIT_RESUMES, PUSH_FIXES, REVIEW_DEFERRED, REVIEW_TRIES, STOPPED,
 };
 use serde_json::{json, Value};
@@ -257,7 +257,12 @@ pub(super) fn writer_attempt(
             let review = review_round(driver, record, &head, previous.as_ref(), deadline);
             stage::review_finished(record);
             stage::record(record, "review", &head, started);
-            let review = review?;
+            let review = match review? {
+                ReviewRound::Report(review) => review,
+                ReviewRound::Exhausted(causes) => json!({
+                    "head":head,"status":REVIEW_DEFERRED,"causes":causes,"deferred_reason":"no_verdict",
+                }),
+            };
             if review["status"] == "base_stale" {
                 base_retries += 1;
                 record["review_base_retry"] = review;
@@ -296,6 +301,7 @@ pub(super) fn writer_attempt(
             continue;
         }
         if checks_only || record["review"]["verdict"] == "ACCEPT" {
+            let awaiting_review = checks_only && super::review_record::exhausted_verdicts(record);
             if !driver.pending_steer(record).map_err(|e| (7, e))?.is_empty() {
                 if round_cap(record) || session.is_empty() {
                     return Err((7, "steer pending after the final review round".into()));
@@ -309,7 +315,7 @@ pub(super) fn writer_attempt(
             }
             if let Err(failure) = run_checked_head(driver, record, &head)? {
                 fixes += 1;
-                if session.is_empty() {
+                if awaiting_review || session.is_empty() {
                     return Err((7, format!("fast checks failed on {head}: {failure}")));
                 }
                 let failed = driver.failed_check_count(&head);
@@ -341,7 +347,9 @@ pub(super) fn writer_attempt(
             }
             driver.save(record).map_err(|error| (7, error))?;
             match push::accepted(driver, record, &head) {
-                Ok(()) if checks_only => return Err(super::review_record::unseated_exit(record)),
+                Ok(()) if checks_only && !awaiting_review => {
+                    return Err(super::review_record::unseated_exit(record))
+                }
                 Ok(()) => return Ok(0),
                 Err(failure) => {
                     let failures = push_failure(record, &head, &failure);
@@ -349,7 +357,11 @@ pub(super) fn writer_attempt(
                         record["push_pending"] = json!(head);
                         return Err((7, format!("push deferred on {head}: {failure}")));
                     }
-                    if failures > PUSH_FIXES || round_cap(record) || session.is_empty() {
+                    if awaiting_review
+                        || failures > PUSH_FIXES
+                        || round_cap(record)
+                        || session.is_empty()
+                    {
                         return Err((7, format!("push failed on {head}: {failure}")));
                     }
                     if rounds::observe(driver, record, &head, "push_gate", 1, &failure)
@@ -372,4 +384,26 @@ pub(super) fn writer_attempt(
             }
         }
     }
+}
+
+/// Reuse the phase budget for retries on the same head, including after replay.
+pub(crate) fn phase_review_deadline(record: &mut Value, head: &str) -> f64 {
+    if record["review_deadline_head"] == head {
+        if let Some(deadline) = record["review_deadline_unix"].as_f64() {
+            return deadline;
+        }
+    }
+    let deadline = pg_worker_core::run::finalize::now() + f64::from(review_budget_seconds());
+    record["review_deadline_head"] = json!(head);
+    record["review_deadline_unix"] = json!(deadline);
+    deadline
+}
+
+/// Capacity and base retries for one head keep the saved phase deadline.
+#[test]
+fn alpha_regression_review_phase_reuses_saved_deadline() {
+    let mut record = json!({"review_deadline_head":"a","review_deadline_unix":42.0});
+    assert_eq!(phase_review_deadline(&mut record, "a"), 42.0);
+    assert!(phase_review_deadline(&mut record, "b") > 42.0);
+    assert_eq!(record["review_deadline_head"], "b");
 }

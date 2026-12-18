@@ -151,3 +151,9 @@ documentation = "docs/placement-rules.md#native-writer-places"
 
 ["pg-spawnd review quota fallback"]
 documentation = "docs/routing.md#review-quota-fallback"
+
+["pg-spawnd annotate-review-effort"]
+documentation = "docs/SPAWNER.md"
+
+["pg-spawnd OpenCode review MCP isolation"]
+documentation = "docs/lean-review-harness.md"

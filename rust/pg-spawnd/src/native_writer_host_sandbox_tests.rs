@@ -435,3 +435,50 @@ fn lab_writer_wraps_the_native_command_in_the_worker_jail() {
     #[cfg(not(target_os = "linux"))]
     assert_eq!(command.unwrap_err(), "lab writer requires Linux Landlock");
 }
+
+/// A legacy writer record without a resolved-tools field still checks approval.
+#[cfg(unix)]
+#[test]
+fn alpha_regression_legacy_turn_still_requires_unattended_approval() {
+    const CHILD: &str = "PG_TEST_LEGACY_WRITER_APPROVAL";
+    if std::env::var_os(CHILD).is_none() {
+        let codex_home = tempfile::tempdir().unwrap();
+        fs::write(
+            codex_home.path().join("config.toml"),
+            "approval_policy = \"on-request\"",
+        )
+        .unwrap();
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact","native_writer_host::sandbox_tests::alpha_regression_legacy_turn_still_requires_unattended_approval"])
+            .env(CHILD, "1")
+            .env("CODEX_HOME", codex_home.path())
+            .output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert!(String::from_utf8_lossy(&result.stdout).contains("test result: ok. 1 passed"));
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (mut host, _, _) = fixture_host(&dir);
+    let run = host.record_path.parent().unwrap();
+    fs::create_dir(run).unwrap();
+    let target = dir.path().join("cargo");
+    fs::create_dir(&target).unwrap();
+    let placement = pg_worker_core::cargo_build_target::Placement::legacy(target);
+    fs::write(
+        &host.record_path,
+        json!({"cargo_build":placement}).to_string(),
+    )
+    .unwrap();
+    let bin = dir.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    pg_worker_core::executable_test_support::write_private_executable(
+        bin.join("codex"),
+        "#!/bin/sh\ntouch turn-started\nexit 1\n",
+    );
+    host.tool_path = format!("{}:{}", bin.display(), host.tool_path);
+    for session in [None, Some("legacy-session")] {
+        let error = super::session::execute(&host, session, "fixture brief").unwrap_err();
+        assert!(error.starts_with("preflight_approval:"), "{error}");
+        assert!(!host.cwd.join("turn-started").exists());
+    }
+}

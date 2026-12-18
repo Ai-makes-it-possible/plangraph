@@ -68,6 +68,7 @@ fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
         cargo_build_target::Placement, executable_test_support::write_private_executable,
         git_test_support,
     };
+    use sha2::{Digest, Sha256};
     use std::os::unix::process::ExitStatusExt;
     let fixture = Fixture::new();
     let root = fixture.root();
@@ -93,6 +94,7 @@ fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
         tools.join("pg"),
         r#"#!/bin/sh
 test "$1" = claim-batch || exit 99
+if flock -n "$B27_CHECKOUT_LOCK" true; then exit 97; fi
 first=
 test -e "$(pwd)/fixture-keeper-calls" || first=1
 printf '%s\n' "$PG_IDEMPOTENCY_KEY" >> "$(pwd)/fixture-keeper-calls"
@@ -141,6 +143,11 @@ exit 2
     let daemon = Path::new(env!("CARGO_BIN_EXE_pg-spawnd"))
         .canonicalize()
         .unwrap();
+    let checkout = record_path.with_file_name("worktree");
+    let lock_path = checkout.with_file_name(format!(
+        ".plangraph-writer-clone-{:x}.lock",
+        Sha256::digest(checkout.as_os_str().as_encoded_bytes())
+    ));
     let command = || {
         Command::new(&daemon)
             .env_clear()
@@ -148,12 +155,28 @@ exit 2
             .env("PLANGRAPH_SPAWN_STATE", root)
             .env("PLANGRAPH_HOST_NAME", "fixture")
             .env("B27_FIXTURE_DAEMON", &daemon)
+            .env("B27_CHECKOUT_LOCK", &lock_path)
             .env("PATH", &path)
             .arg("batch-steps")
             .args(&args)
             .output()
             .unwrap()
     };
+    let mut recovering = record.clone();
+    recovering["recovery"] = json!({"patch":"fixture.patch"});
+    recovering["reason"] = json!("uncommitted_edits");
+    fs::write(&record_path, recovering.to_string()).unwrap();
+    let recovery = command();
+    assert_eq!(recovery.status.code(), Some(2), "{recovery:?}");
+    assert!(String::from_utf8_lossy(&recovery.stderr).contains("pending uncommitted edits"));
+    fs::write(&record_path, record.to_string()).unwrap();
+    let checkout_guard = pg_worker_core::lockfile::try_lock(&lock_path)
+        .unwrap()
+        .unwrap();
+    let busy = command();
+    assert_eq!(busy.status.code(), Some(2), "{busy:?}");
+    assert!(String::from_utf8_lossy(&busy.stderr).contains("writer_clone_busy"));
+    drop(checkout_guard);
     let interrupted = command();
     assert_eq!(
         interrupted.status.signal(),
@@ -162,6 +185,10 @@ exit 2
     );
     assert!(fixture.steps().is_file());
     assert!(fixture.rows().is_empty());
+    let admitted: serde_json::Value =
+        serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
+    assert_eq!(admitted["round_cause"], "initial");
+    assert_eq!(admitted["round_item_key"], ITEMS[0]);
     let result = command();
     assert_eq!(result.status.code(), Some(4), "{result:?}");
     let receipt: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();

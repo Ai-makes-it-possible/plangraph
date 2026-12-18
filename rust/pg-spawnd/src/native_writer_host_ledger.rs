@@ -27,12 +27,12 @@ impl Host {
         let item = record["item_key"].as_str();
         let mut lines = Value::Null;
         let mut done = item.map(|_| 0);
-        if let (Some(base), Some(head)) = (
-            record["resume_from"]["head"]
-                .as_str()
-                .or_else(|| record["base_sha"].as_str()),
-            record["final_head"].as_str(),
-        ) {
+        if let Some((base, head)) = record["resume_from"]["head"]
+            .as_str()
+            .or_else(|| record["base_sha"].as_str())
+            .zip(record["final_head"].as_str())
+            .filter(|_| record["gitconfig_gate_failure"].is_null())
+        {
             let numstat = |from| self.git(&["diff", "--numstat", from, head, "--"]);
             let stat = match self.clean_ledger_main(record, base, head) {
                 Some(main) => numstat(main).or_else(|_| numstat(base)),

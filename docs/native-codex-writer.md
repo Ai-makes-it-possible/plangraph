@@ -228,7 +228,7 @@ ledger and caps it at
 `MAX_ROUNDS` (exit 3 with `round_stop` `round_cap`, `no_progress` or
 `slow_progress`; `no_session` when Codex
 reported no session ID to resume). Before review, each planned Clippy command
-has nine minutes to lint its targets in the writer's reserved Cargo slot. A
+has fifteen minutes to lint its targets in the writer's reserved Cargo slot. A
 timeout names the Cargo command and its limit. ACCEPT starts the affected
 tests and lints.
 The exact-head receipt at `<git-dir>/fast-checks/<head>` keeps check timings and
@@ -269,6 +269,11 @@ evidence and passing checks on the exact head, the worker records a
 seat is admitted, normal verdict retries apply. On push retry, a legacy marker
 without a deferred head can be cleared when the saved review and acceptance
 receipt both bind the seat's ACCEPT to the exact checked head.
+
+Native split reviews allow two attempts per part and family slot. Exhausted
+parts or two exact-head no-verdict results from unsplit reviews bind the same
+deferred head with the seat details in `review_causes`. Exact-head checks
+and final gates precede publication to a managed lane and `status_line: DEFERRED`.
 
 A writer turn that leaves staged or unstaged tracked edits fails with
 `uncommitted_edits` before review or slice registration. The failed run
@@ -516,13 +521,13 @@ Make the first native-codex run after a move a small canary; check its run recor
 ## Native writer effort
 
 The orchestrator sets the card's `effort` to `medium`, `high`, `xhigh`, or `max`
-for gpt-6.2-sol. Omit the field to use `medium`. The spawner reads each native
+for gpt-6.2-sol. Omit the field to use `high`. The spawner reads each native
 writer model's `supported` list from `models` in
 `configuration/native_writer_efforts.json`, embedded when the spawner is built.
 
 To limit a model, add an `allowed_efforts` list drawn from its supported efforts.
 An omitted list allows every supported effort. An empty list refuses every effort. To keep
-admitting cards that omit `effort`, include `medium` in the list. The spawner
+admitting cards that omit `effort`, include `high` in the list. The spawner
 reports the allowed values when it refuses an effort outside a configured list.
 The run record and throughput ledger carry the selected `effort` and the
 orchestrator's `parent_session` when supplied.

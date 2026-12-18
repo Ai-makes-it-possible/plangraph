@@ -15,6 +15,15 @@ argv or an `env` command. A portable Python launcher sets `OPENCODE_CONFIG`,
 removes inherited `OPENCODE_CONFIG_CONTENT`, forwards prompt stdin and exit status,
 and deletes the file after exit; unlaunched commands are cleaned at parent exit.
 Config size does not grow the command line, including on Windows.
+
+OpenCode reviews prepared by `pg-spawnd` require an absolute private seat
+config directory. The launcher inventories MCP server names from user,
+configured and platform-managed OpenCode JSON and JSONC files at each launch.
+It writes disabled server entries into the seat's `opencode.json` and records
+the count. Permissions and provider settings come from the existing overlay.
+The seat refuses an active managed MCP definition because managed configuration
+takes precedence over the seat file.
+
 Every native or legacy harness command uses stdin for task content, and child
 environments discard known inherited or overlaid legacy task-prompt carriers before
 launch-spec serialization, while retaining unrelated prompt-template/theme settings; they also drop the parent-only gateway management token variables.

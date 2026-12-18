@@ -75,6 +75,9 @@ pub struct ReviewLimits {
 impl ReviewLimits {
     /// Read the policy and the selected leg's overrides.
     pub fn from_policy(policy: &Value, leg: &Value) -> Self {
+        let changed_lines = crate::review_leg_limits::ReviewLegLimits::for_leg(leg)
+            .max_changed_lines
+            .get();
         let overrides = leg["id"]
             .as_str()
             .map_or(&Value::Null, |id| &policy["legs"][id]);
@@ -85,7 +88,7 @@ impl ReviewLimits {
                 .unwrap_or(default)
         };
         Self {
-            max_changed_lines: limit("max_changed_lines", 400),
+            max_changed_lines: limit("max_changed_lines", changed_lines).min(changed_lines),
             max_files: limit("max_files", 12),
             max_patch_bytes: limit("max_patch_bytes", diff_cap(leg)).min(diff_cap(leg)),
             max_attempts_per_part: limit("max_attempts_per_part", 3),

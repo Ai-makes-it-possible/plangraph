@@ -1,3 +1,4 @@
+use super::catalog::catalog_bucket;
 use super::*;
 
 const AGY: &str = "agy-gemini-4-hydrogen-high";
@@ -216,4 +217,34 @@ fn a_queued_review_can_take_another_provider_on_the_same_harness() {
     assert_eq!(admitted["first_leg"], alternative);
     assert!(slot.is_some());
     assert_eq!(ports.now(), 1001.0);
+}
+
+/// A locked alternative bucket leaves the weak pair available for smart routing.
+#[test]
+fn alpha_regression_smart_alternative_lock_timeout_uses_weak_pair() {
+    let state = tempfile::tempdir().unwrap();
+    let primary =
+        json!({"id":MUSE,"model":"opencode-go/muse","harness":"opencode","tier":"subscription"});
+    let alternative =
+        json!({"id":AGY,"model":"gemini-4-hydrogen-high","harness":"agy","tier":"subscription"});
+    let held = reserve_now(state.path(), &primary, &json!({"legs":{(MUSE):1}}))
+        .ok()
+        .flatten()
+        .unwrap();
+    let bucket = catalog_bucket(&alternative).unwrap();
+    let directory = slots::slot_dir(state.path(), &bucket.key);
+    std::fs::create_dir_all(&directory).unwrap();
+    let _lock = pg_worker_core::lockfile::try_lock(&directory.join(LOCK_NAME))
+        .unwrap()
+        .unwrap();
+    let plan = json!({
+        "first_leg":primary, "legs":[primary,alternative],
+        "reasons":["smart_review_muse_seat"], "smart_review_candidates":[AGY],
+        "seat_admission":{"legs":{(MUSE):1},"queue_wait_seconds":0.05}
+    });
+    assert!(matches!(
+        admit_review_route(state.path(), &crate::placement::Args::default(), plan),
+        Ok(ReviewRoute::WeakPair)
+    ));
+    drop(held);
 }

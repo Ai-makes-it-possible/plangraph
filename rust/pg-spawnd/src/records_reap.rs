@@ -33,8 +33,9 @@ pub(crate) fn reap(state: &Path) -> Result<(), ToolError> {
             continue;
         }
         let terminal = stalled(&record);
-        lifecycle::publish_recovered(state, &path, &record, &terminal)
-            .map_err(|err| ToolError::Internal(format!("could not reap run record: {err}")))?;
+        if let Err(error) = lifecycle::publish_recovered(state, &path, &record, &terminal) {
+            eprintln!("could not reap run record: {error}");
+        }
     }
     Ok(())
 }
@@ -108,4 +109,33 @@ fn gone(pid: &Value, started: &Value) -> bool {
 #[cfg(not(target_os = "linux"))]
 pub(super) fn dead(_: &Value, _: &Path) -> bool {
     false
+}
+
+/// One unpublishable record cannot prevent later dead runs from being reconciled.
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn alpha_regression_reap_skips_a_poisoned_record() {
+    let state = tempfile::tempdir().unwrap();
+    let pid = std::process::id();
+    let start = pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid).unwrap();
+    for id in ["run-0_invalid", "run-valid"] {
+        let dir = state.path().join("runs").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("record.json"),
+            json!({
+                "run_id":id,"status":"running","run_kind":"native-codex",
+                "started":1,"pid":pid,"pid_start":start + 1
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+    reap(state.path())
+        .map_err(|error| error.into_error_data().message)
+        .unwrap();
+    let valid = super::read_record_file(&state.path().join("runs/run-valid/record.json"))
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert_eq!(valid["status"], "failed");
+    assert_eq!(valid["reason"], "orphaned");
 }

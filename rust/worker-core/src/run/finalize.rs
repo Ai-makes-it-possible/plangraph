@@ -5,7 +5,7 @@ use super::{
     record::{RunRecord, Status},
     supervise::{FinishHook, RunSpec},
 };
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
     thread,
@@ -62,7 +62,9 @@ pub fn finish(
         output(record, c, true);
     }
     let mut code = code;
+    let wall_timeout = record.get("review_timeout").is_some_and(Value::is_object);
     if !cancelled
+        && !wall_timeout
         && matches!(stop, StopOutcome::Empty)
         && record.get("role").and_then(|v| v.as_str()) == Some("review")
     {
@@ -96,6 +98,7 @@ pub fn finish(
             record.set("reason", json!("cancelled"));
             Status::Cancelled
         }
+        StopOutcome::Empty if wall_timeout => Status::Timeout,
         StopOutcome::Empty if code == 0 => Status::Completed,
         StopOutcome::Empty
             if record.get("reason").and_then(serde_json::Value::as_str)

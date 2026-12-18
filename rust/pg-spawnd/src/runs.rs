@@ -237,12 +237,6 @@ impl Runs {
         if role == "review" {
             base["given_writer_families"] =
                 args.get("writer_families").cloned().unwrap_or(json!([]));
-            if let Some(decision) = args["card"]["effort_decision"]
-                .as_str()
-                .filter(|id| pg_spawnd::host_policy::valid_decision(id))
-            {
-                base["effort_decision"] = json!(decision);
-            }
             base["review_base"] = args["card"]["diff_ref"]
                 .get("base_sha")
                 .or_else(|| args["card"]["diff_ref"].get("base"))
@@ -721,6 +715,12 @@ pub(crate) fn finish_with_allowlist(
         "skip_reason":if status == Status::Completed || dry { None } else { record.get("reason") },
         "provider_response":null,"stdout_tail":record.get("stdout_tail"),"stderr_tail":record.get("stderr_tail")});
     let mut completion = completion;
+    if let Some(timeout) = record
+        .get("review_timeout")
+        .filter(|outcome| outcome.is_object())
+    {
+        completion["review_timeout"] = timeout.clone();
+    }
     if record.get("witness_kind").and_then(Value::as_str) == Some("cli_reported") {
         for key in [
             "served_model",

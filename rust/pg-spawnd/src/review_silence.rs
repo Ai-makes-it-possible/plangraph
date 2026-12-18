@@ -25,7 +25,15 @@ fn outcome(record: &Value) -> Option<bool> {
         record["status"].as_str(),
         Some("completed" | "succeeded" | "terminated_after_answer")
     );
-    if reason == "no_verdict"
+    let muse_silent = matches!(
+        record["status"].as_str(),
+        Some("failed" | "timeout" | "stalled")
+    ) && matches!(
+        reason,
+        "muse_timeout" | "muse_no_terminal_answer" | "muse_exit"
+    );
+    if muse_silent
+        || reason == "no_verdict"
         || reason.starts_with("no_verdict:")
         || (completed && matches!(result, Some("empty_reply" | "missing_verdict")))
     {
@@ -116,6 +124,12 @@ pub(crate) fn suppress(plan: &mut Value, records: &[Value], now: f64) {
         plan["skipped"] = json!([]);
     }
     plan["skipped"].as_array_mut().unwrap().extend(skipped);
+    if plan["review_seats"]
+        .as_array()
+        .is_some_and(|seats| seats.len() >= 2 && seats.iter().any(crate::muse::is_muse))
+    {
+        plan["muse_pair_slots"] = plan["review_seats"].clone();
+    }
     for (field, key) in [("review_seats", "id"), ("seat_coverage", "leg")] {
         if let Some(rows) = plan.get_mut(field).and_then(Value::as_array_mut) {
             rows.retain(|row| {

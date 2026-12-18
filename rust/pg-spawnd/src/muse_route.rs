@@ -208,7 +208,9 @@ pub(super) fn dispatch_seats_with(
     route: &Value,
     spawn: impl Fn(&Args, Value) -> Result<Value, ToolError> + Sync,
 ) -> Result<Value, ToolError> {
-    let seats = route["review_seats"]
+    let seats = route
+        .get("muse_pair_slots")
+        .unwrap_or(&route["review_seats"])
         .as_array()
         .ok_or_else(|| parameter("review route has no seats"))?;
     if !seats.iter().any(is_muse) || seats.len() < 2 || !route["error"].is_null() {
@@ -262,7 +264,11 @@ fn admit_slot(
     routed: &[Value],
     dry: bool,
 ) -> Result<(Value, Option<crate::seat_admission::Reservation>), ToolError> {
-    let mut candidates = vec![seat];
+    let mut candidates: Vec<_> = routed
+        .iter()
+        .filter(|leg| leg["id"] == seat["id"])
+        .take(1)
+        .collect();
     if args.get("no_fallthrough") != Some(&json!(true)) {
         let substitutes = if is_muse(seat) {
             REQUIRED_LEGS[0].0

@@ -14,7 +14,7 @@ use std::{
     borrow::Cow,
     io::{self, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::Command,
 };
 
 /// Admit and launch a Claude session on this host.
@@ -59,9 +59,20 @@ pub(super) fn local(
         eprintln!("fleet-launch: cwd {} is not a directory", args.cwd);
         return Ok(2);
     }
-    let spawner_state = external_run::spawner_state()?;
+    let spawner_state = match external_run::spawner_state() {
+        Ok(state) => Some(state),
+        Err(_) if args.dry && !args.respawn => None,
+        Err(error) => {
+            log("refused", None);
+            eprintln!("fleet-launch: {error}");
+            return Ok(2);
+        }
+    };
     let mut admitted = if args.respawn {
-        match external_run::restart_admitted(&spawner_state, &request.spec) {
+        match external_run::restart_admitted(
+            spawner_state.as_ref().expect("respawn state"),
+            &request.spec,
+        ) {
             Ok(admitted) => admitted,
             Err(error) => {
                 log("refused", None);
@@ -224,7 +235,11 @@ pub(super) fn local(
         }
     }
     if args.dry {
-        if let Err(error) = external_run::reserve(&spawner_state, &admitted, args) {
+        if let Err(error) = spawner_state
+            .as_ref()
+            .map(|state| external_run::reserve(state, &admitted, args))
+            .transpose()
+        {
             eprintln!("fleet-launch: {error}");
             return Ok(2);
         }
@@ -270,6 +285,7 @@ pub(super) fn local(
         }
     }
     let _lease = cargo_env::lease(pin.as_ref())?;
+    let spawner_state = spawner_state.expect("live launch state");
     let reservation = match external_run::reserve(&spawner_state, &admitted, args) {
         Ok(reservation) => reservation,
         Err(error) => {
@@ -317,8 +333,7 @@ pub(super) fn local(
         command.args(&argv[1..]);
         command
     };
-    let output = command
-        .stdin(Stdio::inherit())
+    let output = pg_worker_core::host_command::child_stdin(&mut command, None)
         .current_dir(&args.cwd)
         .envs(target_env)
         .env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", compact)

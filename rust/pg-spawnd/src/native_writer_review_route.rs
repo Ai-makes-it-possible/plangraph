@@ -79,7 +79,9 @@ pub(super) fn detach_alpha(host: &Host, head: &str) -> Result<Value, String> {
 pub(super) fn selects_muse(preview: Option<&Value>, override_leg: Option<&str>) -> bool {
     preview.is_some_and(|route| match override_leg {
         Some(leg) => crate::muse::leg()["id"] == leg,
-        None => route["review_seats"]
+        None => route
+            .get("muse_pair_slots")
+            .unwrap_or(&route["review_seats"])
             .as_array()
             .into_iter()
             .flatten()

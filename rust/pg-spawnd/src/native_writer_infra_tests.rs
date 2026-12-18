@@ -393,3 +393,16 @@ fn host_busy_retries_the_same_head_on_one_other_eligible_host() {
 }
 
 include!("native_writer_capacity_tests.rs");
+
+/// A replacement host without a check slot must fall back to the writer's host.
+#[test]
+fn alpha_regression_host_replacement_without_check_slot_uses_writer() {
+    let mut driver = fake(vec![
+        "host_busy: affected-tests exceeded its bound",
+        "fast_checks_busy: none is reserved for checks; nothing to wait for",
+    ]);
+    let result = run(&mut driver, json!({"host":"writer"}), "brief");
+    assert_eq!(result["exit_code"], 0, "{result}");
+    assert_eq!(driver.selected_hosts, ["idle", "alternate", "writer"]);
+    assert!(driver.waits.is_empty());
+}

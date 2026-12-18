@@ -9,7 +9,7 @@ mod catalog;
 mod occupancy;
 #[path = "seat_slots.rs"]
 mod slots;
-use catalog::{catalog_bucket, provider, Bucket, Policy};
+use catalog::{provider, Bucket, Policy};
 
 /// A reservation covers the gap between admission and the run record; past this it is stale.
 const LOCK_NAME: &str = "admission.lock";
@@ -179,11 +179,13 @@ pub(crate) fn admit_review_route(
                     let mut ports = Live { state, args };
                     let policy = Policy::from_plan(&plan);
                     let began = ports.monotonic();
-                    if let Some(bucket) = catalog_bucket(&plan["first_leg"]) {
-                        if let Some(slot) = available_alternative(
+                    if let Some(bucket) = policy.bucket(&plan["first_leg"]) {
+                        match available_alternative(
                             state, &mut plan, &mut ports, &policy, &bucket, began, None,
-                        )? {
-                            return Ok(ReviewRoute::Single(plan, slot));
+                        ) {
+                            Ok(Some(slot)) => return Ok(ReviewRoute::Single(plan, slot)),
+                            Err(error) if !is_queue_refusal(&error) => return Err(error),
+                            _ => {}
                         }
                     }
                     Ok(ReviewRoute::WeakPair)

@@ -118,7 +118,12 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     let mut owner = crate::writer_control::supervisor_guard(&path)?;
     let request = commands::read_record(&args.request)?;
     let mut record = commands::read_record(&path)?;
-    crate::writer_control::require_clear_recovery(&record)?;
+    if let Some(reason) = record["gitconfig_gate_failure"].as_str() {
+        return Err(reason.to_owned());
+    }
+    if record["batch_steps_file"].is_null() {
+        crate::writer_control::require_clear_recovery(&record)?;
+    }
     validate_identity(&request, &record, id, args, &path)?;
 
     let card = &request["card"];

@@ -157,7 +157,12 @@ fn failed_batch_finish_then_restart_appends_the_next_resume_number() {
         "base_ref":"refs/heads/main"
     });
     let mut first = Actions::new(
-        ledger_host(root.path(), &run),
+        host(
+            root.path(),
+            &run,
+            &root.path().join("repo"),
+            &root.path().join("tools"),
+        ),
         record,
         services(root.path(), &run, &root.path().join("tools"), &base),
         &args,
@@ -169,7 +174,12 @@ fn failed_batch_finish_then_restart_appends_the_next_resume_number() {
         serde_json::from_slice(&fs::read(run.join("record.json")).unwrap()).unwrap();
     saved["batch_steps_file"] = json!(args.steps.clone());
     let mut second = Actions::new(
-        ledger_host(root.path(), &run),
+        host(
+            root.path(),
+            &run,
+            &root.path().join("repo"),
+            &root.path().join("tools"),
+        ),
         saved,
         services(root.path(), &run, &root.path().join("tools"), &base),
         &args,
@@ -234,7 +244,9 @@ fn failed_terminal_status_probe_saves_the_record_and_reclaims_the_target() {
             serde_json::from_str(&fs::read_to_string(run.join("ledger.jsonl")).unwrap()).unwrap();
         assert_eq!(row["exit_code"], expected);
         assert_eq!(row["changed_lines"], 0);
-        assert_eq!(result, if incoming == 0 { Err(reason) } else { Ok(()) });
+        assert_eq!(result, Ok(expected));
+        actions.terminal_replay = true;
+        assert_eq!(actions.finish(incoming), Ok(expected));
         assert!(!target.exists());
     }
 }

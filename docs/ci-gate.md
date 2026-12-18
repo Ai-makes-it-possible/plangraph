@@ -35,6 +35,9 @@ Python policy. The Python jobs use `tools/affected_tests.py --base` with the sel
 base. Rust lints and affected replays use the selected Cargo packages and test targets.
 Full runs build and replay the nextest archive.
 
+The Rust suite runs when `catalog/review-leg-limits.json` changes because the
+spawner embeds that catalog in its scope planner and review supervisor.
+
 The Rust entry planner and the `postgres-tests HEAD` compatibility command
 share the Postgres inventory. Top-level tests are classified at the requested
 revision. Rust CI also covers the batch writer procedures, planning task

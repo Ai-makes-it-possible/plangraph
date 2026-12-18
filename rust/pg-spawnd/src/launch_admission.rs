@@ -14,23 +14,30 @@ pub(crate) fn check_items(prompt: &str, assigned: &[String]) -> Result<(), Refus
     let mut missing = BTreeSet::new();
     if pg_spawnd::batch_writer_brief::typed_keys(prompt).is_none() {
         for line in prompt.lines() {
-            let line = line.trim_start();
+            let line = line.trim_start_matches(|ch: char| ch.is_whitespace() || ch == '#');
+            let line = line.trim_start_matches(|ch: char| ch.is_ascii_digit());
             let line = line
                 .strip_prefix("- ")
                 .or_else(|| line.strip_prefix("* "))
+                .or_else(|| line.strip_prefix(". "))
                 .unwrap_or(line);
             let Some((label, rest)) = line.split_once(':') else {
                 continue;
             };
             if !matches!(
-                label.trim().to_ascii_lowercase().as_str(),
+                label
+                    .trim_matches(|ch: char| ch.is_whitespace() || ch == '*')
+                    .to_ascii_lowercase()
+                    .as_str(),
                 "item" | "items" | "item keys" | "plan items" | "plan-item" | "key" | "keys"
             ) {
                 continue;
             }
             for token in rest.split(|c: char| c.is_whitespace() || [',', ';', '|'].contains(&c)) {
                 let token = token.strip_suffix('.').unwrap_or(token);
-                let key = token.trim_matches(['\'', '"', '`']).trim_end_matches('.');
+                let key = token
+                    .trim_matches(['\'', '"', '`', '*', '(', ')'])
+                    .trim_end_matches('.');
                 if lane_guard::valid_key(key) {
                     let key = normalize_item_key(key);
                     if !assigned.contains(&key) {
@@ -147,9 +154,17 @@ mod tests {
     /// A plain Plan item declaration cannot hide another unadmitted item label.
     #[test]
     fn alpha_regression_mixed_item_labels_are_checked() {
-        let prompt = "Plan item: demo:ADMITTED\nItem: demo:UNASSIGNED\n";
-        let refusal = check_items(prompt, &["demo:ADMITTED".into()]).unwrap_err();
-        assert!(refusal.message.contains("demo:UNASSIGNED"));
+        for line in [
+            "Item: demo:UNASSIGNED",
+            "## Items: demo:UNASSIGNED",
+            "1. Item: demo:UNASSIGNED",
+            "**Item:** demo:UNASSIGNED",
+            "Item: (demo:UNASSIGNED)",
+        ] {
+            let prompt = format!("Plan item: demo:ADMITTED\n{line}");
+            let refusal = check_items(&prompt, &["demo:ADMITTED".into()]).unwrap_err();
+            assert!(refusal.message.contains("demo:UNASSIGNED"), "{line}");
+        }
     }
 
     /// Directory ownership releases on exit and excludes another supervisor in the same state.

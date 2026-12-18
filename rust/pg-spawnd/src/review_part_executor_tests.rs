@@ -260,7 +260,7 @@ fn split_executor_stops_after_repeated_launch_failures() {
 }
 
 #[cfg(unix)]
-fn fixture_runs(state: &Path) -> crate::runs::Runs {
+pub(super) fn fixture_runs(state: &Path) -> crate::runs::Runs {
     use pg_worker_core::run::{group::Confinement, supervise::Config, supervisor::SupervisorCfg};
     let supervisor = pg_worker_core::run::supervisor::Supervisor::new(SupervisorCfg::new(Config {
         state_dir: state.to_owned(),
@@ -269,4 +269,68 @@ fn fixture_runs(state: &Path) -> crate::runs::Runs {
     }))
     .unwrap();
     crate::runs::Runs::new(std::sync::Arc::new(supervisor))
+}
+
+/// Native dispatch records exhausted parts even when a third leg is available.
+#[cfg(unix)]
+#[test]
+fn native_split_dispatch_stops_after_two_missing_verdicts_per_part() {
+    let work = tempfile::tempdir().unwrap();
+    let state = work.path().join("state");
+    let runs = fixture_runs(&state);
+    let scopes = fixture_scopes();
+    let legs = [
+        "opencode-go-muse-ember",
+        "opencode-meta-muse-ember",
+        "unused",
+    ]
+    .map(|id| json!({"id":id,"harness":"opencode","model":"m","family":"f"}));
+    let route = json!({"first_leg":legs[0],"legs":legs});
+    let mut args = json!({"role":"review","prompt":"review","wait_seconds":10,
+        "card":{"native_writer_run":"run-fixture"}})
+    .as_object()
+    .unwrap()
+    .clone();
+    args.insert(crate::seat_fallback::FLAG.into(), json!(true));
+    let mut launches = Vec::new();
+    for start_leg in &legs[..2] {
+        let mut route = route.clone();
+        route["first_leg"] = start_leg.clone();
+        let result = crate::review_part_executor::run(
+            &runs,
+            &state,
+            &args,
+            "local",
+            &json!("review"),
+            &route,
+            start_leg,
+            work.path(),
+            false,
+            &scopes,
+            &mut |_, request| {
+                launches.push(request["leg"]["id"].clone());
+                Ok(LaunchSpec {
+                    max_request_tokens: None,
+                    split_inline_diff: false,
+                    argv: vec!["/bin/false".into()],
+                    cwd: work.path().into(),
+                    env: Default::default(),
+                    stdin: Some("review".into()),
+                    prompt: Some("review".into()),
+                    warnings: None,
+                    events: None,
+                })
+            },
+        )
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        assert_eq!(result["exhausted_parts"], json!([1, 2]), "{result}");
+        assert_eq!(result["part_attempts"][0].as_array().unwrap().len(), 2);
+        assert_eq!(result["part_attempts"][1].as_array().unwrap().len(), 2);
+    }
+    assert_eq!(launches.len(), 4);
+    assert!(launches.iter().all(|leg| leg != "unused"));
+    assert_eq!(
+        launches.iter().filter(|leg| **leg == legs[1]["id"]).count(),
+        2
+    );
 }

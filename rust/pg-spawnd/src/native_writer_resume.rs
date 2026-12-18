@@ -97,6 +97,9 @@ fn reopen(
         )
     })?;
     let mut record = read_record(&path)?;
+    if let Some(reason) = record["gitconfig_gate_failure"].as_str() {
+        return Err(reason.to_owned());
+    }
     #[cfg(target_os = "linux")]
     super::super::batch_steps::check_legacy(&record)?;
     if record["run_id"] != id
@@ -198,7 +201,9 @@ fn reopen(
     record["started"] = json!(chrono::Utc::now().timestamp_millis() as f64 / 1000.0);
     record["review_rounds"] = json!(0);
     native_writer::clear_ended(&mut record, native_writer::RESUME_REOPEN_FIELDS);
-    record.as_object_mut().unwrap().remove("final_head");
+    if !recheck {
+        record.as_object_mut().unwrap().remove("final_head");
+    }
     record
         .as_object_mut()
         .unwrap()
@@ -269,7 +274,7 @@ pub(crate) fn resume(args: Vec<String>, output: &mut dyn Write) -> Result<(), St
     let record = {
         let prior = read_record(&path)?;
         if let Some(prompt) = prompt.filter(|_| {
-            prior["reason"] != "disk_low"
+            !disk_stop(&prior)
                 && prior["session_id"]
                     .as_str()
                     .is_some_and(|session| !session.is_empty())
@@ -294,4 +299,21 @@ pub(crate) fn resume(args: Vec<String>, output: &mut dyn Write) -> Result<(), St
             .into());
     }
     Ok(())
+}
+
+/// Recognize both the old bare disk refusal and the current diagnostic.
+#[cfg(unix)]
+fn disk_stop(record: &Value) -> bool {
+    record["reason"]
+        .as_str()
+        .is_some_and(|reason| reason == "disk_low" || reason.starts_with("disk_low:"))
+}
+
+/// A disk refusal with details uses the same fresh path as a bare refusal.
+#[cfg(all(test, unix))]
+#[test]
+fn alpha_regression_detailed_disk_stop_routes_fresh() {
+    assert!(disk_stop(&json!({"reason":"disk_low: need more room"})));
+    assert!(disk_stop(&json!({"reason":"disk_low"})));
+    assert!(!disk_stop(&json!({"reason":"another disk_low error"})));
 }

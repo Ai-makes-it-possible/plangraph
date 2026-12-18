@@ -73,6 +73,7 @@ impl Actions {
         if self.terminal_replay {
             return Ok(());
         }
+        crate::writer_control::require_clear_recovery(&self.record)?;
         if let Some(review) = latest_review {
             self.record["review"] = review;
         }

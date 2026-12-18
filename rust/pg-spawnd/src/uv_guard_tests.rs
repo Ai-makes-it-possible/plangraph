@@ -43,6 +43,7 @@ fn follow_up_uv_refuses_unresolved_parent_targets() {
 fn follow_up_uv_consumes_options_before_the_command() {
     for prefix in [
         &["--log-level", "debug", "pip"][..],
+        &["--python-preference", "only-system", "pip"],
         &["--refresh-package", "fixture", "pip"],
         &["pip", "--cert", "fixture.pem"],
         &["pip", "--cert=fixture.pem"],
@@ -141,6 +142,7 @@ fn alpha_regression_uv_guards_explicit_windows_targets() {
         &["-C", "/mnt/d/demo", "sync"][..],
         &["-C/mnt/d/demo", "sync"],
         &["venv", "/mnt/d/demo/.venv"],
+        &["venv", "--activators", "bash", "/mnt/d/demo/.venv"],
         &["venv", "--", "/mnt/d/demo/.venv"],
         &["pip", "install", "example", "--target=/mnt/d/demo/.venv"],
         &[

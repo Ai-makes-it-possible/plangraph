@@ -128,12 +128,18 @@ fn check_busy_error(code: Option<i32>, output: &str) -> Option<String> {
 impl Host {
     /// Select the same public project scope as non-native writer launches.
     fn memory_scope(&self) -> &str {
-        crate::memory_legs::public_scope(
-            self.repo
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default(),
-        )
+        let card = commands::read_record(&self.record_path)
+            .ok()
+            .and_then(|record| {
+                crate::native_writer_scope::read_verified_request(
+                    &record,
+                    &self.record_path.with_file_name("native-request.json"),
+                )
+                .ok()
+            })
+            .and_then(|request| request.get("card").cloned())
+            .unwrap_or_else(|| json!({"repo":self.repo}));
+        crate::memory_legs::public_scope(&crate::memory_legs::card_project(&card))
     }
 
     fn cargo_build(&self) -> Result<Placement, String> {
@@ -798,6 +804,19 @@ impl Driver for Host {
         }
         Ok(Some(target))
     }
+    /// Only managed lanes can receive a head awaiting review.
+    fn push_for_review(&mut self, head: &str) -> Result<Option<String>, String> {
+        if !self.lab.enabled
+            && self
+                .push_ref
+                .as_deref()
+                .is_some_and(pg_worker_core::fast_check_stamp::is_lane_target)
+        {
+            self.push(head)
+        } else {
+            Ok(None)
+        }
+    }
     fn record_quota(&mut self, limit: &crate::native_writer::quota::Limit) -> Result<(), String> {
         let mut argv = vec![
             "quota-result".into(),
@@ -861,7 +880,12 @@ impl Host {
             record["output_dir"] = json!(output);
             if record["ended"].is_number() {
                 let exported = self.validate_outputs(&json!({})).and_then(|()| {
-                    outputs::export(&output, directory).map_err(|error| error.to_string())
+                    outputs::export(
+                        &output,
+                        directory,
+                        record["resume_number"].as_u64().unwrap_or(0),
+                    )
+                    .map_err(|error| error.to_string())
                 });
                 match exported {
                     Ok(Some(destination)) => record["output_export"] = json!(destination),
@@ -881,7 +905,11 @@ impl Host {
             record["attempt_capture"] = json!(1);
         }
         lifecycle::publish(&self.state, &self.record_path, &record).map_err(|e| e.to_string())?;
-        let work_copy = observe(self, record["ended"].is_number());
+        let work_copy = if record["gitconfig_gate_failure"].is_null() {
+            observe(self, record["ended"].is_number())
+        } else {
+            Ok(())
+        };
         let ledger = if record["ended"].is_number() {
             self.ledger_row(&record).and_then(|row| {
                 crate::writer_ledger::append(

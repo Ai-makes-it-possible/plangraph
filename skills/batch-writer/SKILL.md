@@ -31,9 +31,10 @@ section's pre-work reading without fetching keeper data.
    change that passes. New code is Rust with Rust tests; no new Python, shell or Node
    source file and no new line in `tools/new_code_allowlist.txt` without an operator
    D-id. Python is frozen (owner D-7207): when an item or a failing test needs a Python
-   change, port that capability and its tests to Rust in this batch (Rust code and Rust
+   change, port the capability and its tests to Rust in this batch (Rust code and Rust
    tests, callers switched, the Python module and its tests deleted once nothing imports
    them). Never write notes, logs or workarounds in place of the port.
+   For this repair, you may rewrite your own unpushed batch commits.
 3. Stay inside the item's files. Extend the existing implementation of each capability.
    Add no second copy.
    Failing tests first: when a check, CI job or finding names failing tests, run only
