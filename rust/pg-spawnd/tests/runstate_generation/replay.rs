@@ -1,105 +1,170 @@
-//! Replay the paired B16 captures through installed CLI and MCP entry points.
+//! Replay paired dispatcher and owner records through the installed CLI and MCP.
 use super::{install_owner_ssh, install_release, publish, test_python};
 use crate::installed_mcp::Shim;
-use pg_worker_core::executable_test_support::write_executable;
-use serde_json::{json, Value};
-use std::{
-    collections::HashSet,
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
+use pg_worker_core::{
+    executable_test_support::write_executable,
+    run::{record::valid_run_id, review_signal::is_origin_copy},
 };
+use serde_json::{json, Value};
+use std::{collections::BTreeSet, fs, path::Path, process::Command};
 
-/// Use the extracted bundle supplied by the operator, preserving only replay metadata.
-#[test]
-#[ignore = "requires the 12 paired B16 captures in PLANGRAPH_B16_BUNDLE"]
-fn owner_state_replay() {
-    let bundle =
-        PathBuf::from(std::env::var_os("PLANGRAPH_B16_BUNDLE").expect("set PLANGRAPH_B16_BUNDLE"));
-    let inventory = fs::read_to_string(bundle.join("runs.tsv")).unwrap();
-    let dispatcher_captures = bundle.join("dispatcher");
-    let owner_captures = bundle.join("owner/runs");
-    let entries: Vec<_> = inventory
+struct Pair {
+    dispatcher: Value,
+    owner: Value,
+}
+
+/// Load the repository's sanitized regression inputs as complete record objects.
+fn fixture_pairs() -> Vec<Pair> {
+    let mut rows = include_str!("../fixtures/runstate/b16.tsv")
+        .lines()
+        .filter(|line| !line.starts_with('#'));
+    assert_eq!(rows.next(), Some("dispatcher_json\towner_json"));
+    rows.map(|line| {
+        let (dispatcher, owner) = line.split_once('\t').expect("paired fixture records");
+        Pair {
+            dispatcher: serde_json::from_str(dispatcher).unwrap(),
+            owner: serde_json::from_str(owner).unwrap(),
+        }
+    })
+    .collect()
+}
+
+/// Join an operator-supplied inventory to both captured records without rewriting them.
+fn bundle_pairs(bundle: &Path) -> Vec<Pair> {
+    let inventory = fs::read_to_string(bundle.join("runs.tsv")).expect("B16 run inventory");
+    inventory
         .lines()
         .skip(1)
-        .filter_map(|line| {
-            line.split('\t')
-                .find(|value| pg_worker_core::run::record::valid_run_id(value))
+        .filter_map(|line| line.split('\t').find(|value| valid_run_id(value)))
+        .filter_map(|id| {
+            let dispatcher = bundle.join("dispatcher").join(id).join("record.json");
+            let owner = bundle.join("owner/runs").join(id).join("record.json");
+            (dispatcher.is_file() || owner.is_file()).then(|| {
+                let read = |path| serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+                let dispatcher: Value = read(dispatcher);
+                let owner: Value = read(owner);
+                assert_eq!(
+                    dispatcher["run_id"], id,
+                    "B16 dispatcher inventory identity"
+                );
+                assert_eq!(owner["run_id"], id, "B16 owner inventory identity");
+                Pair { dispatcher, owner }
+            })
         })
-        .filter(|id| {
-            dispatcher_captures.join(id).join("record.json").is_file()
-                || owner_captures.join(id).join("record.json").is_file()
-        })
-        .collect();
-    assert_eq!(entries.len(), 12, "B16 paired inventory size");
+        .collect()
+}
+
+/// Install the release and run all 12 pairs through the same public entry points.
+#[test]
+fn owner_state_replay() {
+    let pairs = match std::env::var_os("PLANGRAPH_B16_BUNDLE").filter(|path| !path.is_empty()) {
+        Some(bundle) => bundle_pairs(Path::new(&bundle)),
+        None => fixture_pairs(),
+    };
+    assert_eq!(pairs.len(), 12, "B16 paired inventory size");
+
     let root = crate::common::TempDir::new();
     let bin = install_release(root.path());
     let owner = root.path().join("owner");
     let state = root.path().join("dispatcher");
-    let mut expected = Vec::new();
-    let mut captured_ids = HashSet::new();
+    let mcp_owner = root.path().join("mcp-owner");
+    let mcp_state = root.path().join("mcp-dispatcher");
+    let mut ids = BTreeSet::new();
+    let mut hosts = BTreeSet::new();
     let mut failures = 0;
-    for (index, captured) in entries.into_iter().enumerate() {
+    for pair in &pairs {
+        let id = pair.dispatcher["run_id"]
+            .as_str()
+            .filter(|id| valid_run_id(id))
+            .unwrap();
+        assert!(ids.insert(id), "duplicate B16 run ID");
+        assert_eq!(pair.owner["run_id"], id, "B16 pair identity");
+        assert_eq!(pair.owner["card_hash"], pair.dispatcher["card_hash"]);
         assert!(
-            captured_ids.insert(captured),
-            "duplicate B16 inventory entry"
-        );
-        let read = |path: PathBuf| -> Value {
-            serde_json::from_slice(&fs::read(path).expect("B16 pair record")).unwrap()
-        };
-        let dispatch = read(dispatcher_captures.join(captured).join("record.json"));
-        let origin = read(owner_captures.join(captured).join("record.json"));
-        assert!(
-            dispatch["run_id"] == captured && origin["run_id"] == captured,
-            "B16 pair identity"
-        );
-        assert!(
-            dispatch["card_hash"].is_string() && dispatch["card_hash"] == origin["card_hash"],
+            pair.dispatcher["card_hash"].is_string(),
             "B16 card identity"
         );
-        assert_eq!(dispatch["status"], "running");
-        let status = origin["status"].as_str().expect("B16 owner status");
+        assert_eq!(pair.dispatcher["status"], "running");
+        assert!(is_origin_copy(&pair.dispatcher), "B16 dispatcher receipt");
+        assert!(pair.dispatcher["ended"].is_null());
+        assert!(pair.dispatcher["started"].is_number());
+        hosts.insert(
+            pair.dispatcher["host"]
+                .as_str()
+                .expect("B16 owner routing label"),
+        );
+        let status = pair.owner["status"].as_str().expect("B16 owner status");
         assert!(matches!(status, "completed" | "failed"));
         failures += usize::from(status == "failed");
-        let code = origin["exit_code"].as_i64().expect("B16 owner exit code");
-        let start = origin["started"].as_f64().expect("B16 owner start");
-        let ended = origin["ended"].as_f64().expect("B16 owner end") - start + 1.0;
-        assert!(ended > 1.0, "B16 owner duration");
-        let id = format!("run-b16{:02}", index + 1);
-        let card = format!("card-b16-{:02}", index + 1);
-        publish(
-            &state,
-            &json!({
-                "run_id":id,"card_hash":card,"status":"running","host":"owner-fixture",
-                "overflow_remote":true,"role":dispatch["role"],"started":1.0,
-            }),
-        );
-        publish(
-            &owner,
-            &json!({
-                "run_id":id,"card_hash":card,"status":status,"role":origin["role"],
-                "started":1.0,"ended":ended,"exit_code":code,
-            }),
-        );
-        expected.push((id, card, status.to_owned(), code, ended));
+        let start = pair.owner["started"].as_f64().expect("B16 owner start");
+        let end = pair.owner["ended"].as_f64().expect("B16 owner end");
+        assert!(end > start, "B16 owner duration");
+        publish(&state, &pair.dispatcher);
+        publish(&mcp_state, &pair.dispatcher);
     }
     assert_eq!(failures, 3);
+    fs::create_dir(&owner).unwrap();
+    fs::create_dir(&mcp_owner).unwrap();
+    install_owner_ssh(root.path(), &bin, hosts);
     let command = setup_transport(root.path(), &bin, &owner, &state);
     let program = bin.join("plangraph-spawn");
+    let cli_ps = || {
+        let output = command(&program).args(["ps", "--active"]).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    assert_active_pairs(&cli_ps(), &ids);
+
+    for pair in &pairs {
+        let id = pair.owner["run_id"].as_str().unwrap();
+        let code = i32::try_from(
+            pair.owner["exit_code"]
+                .as_i64()
+                .expect("B16 owner exit code"),
+        )
+        .unwrap();
+        let wait_code = match (pair.owner["status"].as_str().unwrap(), code) {
+            ("completed", _) => 0,
+            ("failed", 0) => 1,
+            (_, code) => code,
+        };
+        publish(&owner, &pair.owner);
+        for (args, expected) in [
+            (&["wait", id, "--timeout", "2"][..], wait_code),
+            (&["status", id][..], code),
+        ] {
+            let output = command(&program).args(args).output().unwrap();
+            assert_eq!(
+                output.status.code(),
+                Some(i32::from(expected as u8)),
+                "{output:?}"
+            );
+            assert_projected(
+                &serde_json::from_slice(&output.stdout).unwrap(),
+                &pair.owner,
+            );
+        }
+    }
+    assert_eq!(cli_ps()["runs"], json!([]));
+
+    // A fresh journal and dispatcher exercise MCP wait from the original receipts.
+    let mcp_command = |path: &Path| {
+        let mut child = command(path);
+        child
+            .env("PLANGRAPH_SPAWN_STATE", &mcp_state)
+            .env("FIXTURE_OWNER_STATE", &mcp_owner);
+        child
+    };
     let (_daemon, mut shim) = Shim::start(
-        command(&bin.join("pg-spawnd")),
-        command(&program),
+        mcp_command(&bin.join("pg-spawnd")),
+        mcp_command(&program),
         &root.path().join("spawnd.sock"),
     );
-    // Start through MCP so it has to refresh the original running receipts.
-    for (id, card, status, code, ended) in expected {
-        let check = |row: &Value| {
-            assert_eq!(row["run_id"], id);
-            assert_eq!(row["card_hash"], card);
-            assert_eq!(row["status"], status);
-            assert_eq!(row["exit_code"], code);
-            assert_eq!(row["ended"], ended);
-        };
+    let mcp_ps = |shim: &mut Shim| shim.run_tool("plangraph_agent_ps", json!({}));
+    assert_active_pairs(&mcp_ps(&mut shim), &ids);
+    for pair in &pairs {
+        let id = pair.owner["run_id"].as_str().unwrap();
+        publish(&mcp_owner, &pair.owner);
         let spawned = shim.run_tool(
             "plangraph_agent_spawn",
             json!({
@@ -107,32 +172,45 @@ fn owner_state_replay() {
                 "wait_seconds":2,"verbose":true,
             }),
         );
-        check(&spawned);
+        assert_projected(&spawned, &pair.owner);
         let observed = shim.run_tool(
             "plangraph_agent_status",
             json!({"run_id":id,"verbose":true}),
         );
-        check(&observed);
-        for args in [vec!["wait", &id, "--timeout", "2"], vec!["status", &id]] {
-            let output = command(&program).args(args).output().unwrap();
-            assert_eq!(
-                output.status.code().map(i64::from),
-                Some(code),
-                "{output:?}"
-            );
-            check(&serde_json::from_slice(&output.stdout).unwrap());
-        }
+        assert_projected(&observed, &pair.owner);
     }
+    assert_eq!(mcp_ps(&mut shim)["runs"], json!([]));
+}
+
+/// Ensure the active listing contains each original receipt before owner completion.
+fn assert_active_pairs(listing: &Value, ids: &BTreeSet<&str>) {
+    let runs = listing["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), ids.len());
     assert_eq!(
-        shim.run_tool("plangraph_agent_ps", json!({}))["runs"],
-        json!([])
+        runs.iter()
+            .map(|run| {
+                assert_eq!(run["status"], "unknown");
+                run["run_id"].as_str().unwrap()
+            })
+            .collect::<BTreeSet<_>>(),
+        *ids
     );
-    let output = command(&program).args(["ps", "--active"]).output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(
-        serde_json::from_slice::<Value>(&output.stdout).unwrap()["runs"],
-        json!([])
-    );
+}
+
+/// Check the installed view against the owner record while retaining the paired card identity.
+fn assert_projected(row: &Value, owner: &Value) {
+    for key in [
+        "run_id",
+        "card_hash",
+        "status",
+        "exit_code",
+        "started",
+        "ended",
+        "reason",
+    ] {
+        assert_eq!(row[key], owner[key], "{} {key}", owner["run_id"]);
+    }
+    assert_eq!(row["owner_freshness"], "current");
 }
 
 /// Stub launch acknowledgements and SSH, leaving the installed lifecycle transport in use.
@@ -142,15 +220,19 @@ fn setup_transport<'a>(
     owner: &'a Path,
     state: &'a Path,
 ) -> impl Fn(&Path) -> Command + 'a {
-    install_owner_ssh(home, bin);
     let adapter = home.join("adapter");
     write_executable(
         &adapter,
         r#"#!/bin/sh
 set -eu
+test "$1" = --state
 if test "$3" = spawn; then
     for id do :; done
-    case "$id" in run-b16[0-9][0-9]) ;; *) exit 2 ;; esac
+    case "$id" in
+        run-|*[!a-zA-Z0-9-]*) exit 2 ;;
+        run-*) ;;
+        *) exit 2 ;;
+    esac
     cat "$2/runs/$id/record.json"
 else
     exec "$PG_SPAWND_PYTHON" -m plangraph.spawner.cli "$@"
@@ -173,7 +255,8 @@ fi
             .env("PG_SPAWND_ADAPTER", &adapter)
             .env("PG_SPAWND_PYTHON", python.get_program())
             .env("FIXTURE_OWNER_STATE", owner)
-            .env("PLANGRAPH_SPAWN_STATE", state);
+            .env("PLANGRAPH_SPAWN_STATE", state)
+            .current_dir(home);
         command
     }
 }

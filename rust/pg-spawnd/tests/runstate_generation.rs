@@ -63,7 +63,7 @@ fn publish(state: &Path, record: &Value) {
 
 /// Replay synthetic delivered, live and generation-mismatched records through the installed daemon.
 #[test]
-fn owner_b16_bundle_replay() {
+fn owner_offline_replay_generation_controls() {
     let home = tempfile::tempdir().unwrap();
     let mut command = Command::new(install_release(home.path()).join("pg-spawnd"));
     let bundle = home.path().join("bundle");
@@ -120,12 +120,16 @@ fn owner_b16_bundle_replay() {
 }
 
 /// Bind a fixture owner at the SSH boundary of the real journal transport.
-fn install_owner_ssh(home: &Path, bin: &Path) {
+fn install_owner_ssh<'a>(home: &Path, bin: &Path, hosts: impl IntoIterator<Item = &'a str>) {
     let config = home.join(".config/plangraph");
     fs::create_dir_all(&config).unwrap();
+    let hosts: Vec<_> = hosts
+        .into_iter()
+        .map(|name| json!({"name":name,"target":"fixture"}))
+        .collect();
     fs::write(
         config.join("ps-hosts.json"),
-        r#"{"hosts":[{"name":"owner-fixture","target":"fixture"}]}"#,
+        json!({"hosts":hosts}).to_string(),
     )
     .unwrap();
     write_executable(
@@ -148,7 +152,7 @@ esac
 fn owner_cardless_projection() {
     let root = tempfile::tempdir().unwrap();
     let bin = install_release(root.path());
-    install_owner_ssh(root.path(), &bin);
+    install_owner_ssh(root.path(), &bin, ["owner-fixture"]);
     let state = root.path().join("state");
     let publisher = root.path().join("owner");
     let run = json!({"run_id":"run-cardless","host":"owner-fixture","role":"research",
