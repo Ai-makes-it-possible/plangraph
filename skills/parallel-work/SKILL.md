@@ -41,4 +41,4 @@ Use [batch writer](../batch-writer/SKILL.md) for a writer batch,
 [phase batch orchestration](../phase-batch-orchestration/SKILL.md) for phase
 checkpoints, and the attended implementer's [integration and landing
 rules](../attended-implementer/references/operating-model.md#integration-and-landing)
-when cutting or landing a train.
+when preparing a pull request or admitting it to the merge queue.

@@ -533,6 +533,8 @@ entry point also runs all these rules. Hook, CI and fast checks share
 `scrub_check.scan_content`; committed checks exclude inherited line occurrences.
 The SSH tests' loopback and documentation-range IPv6 values are scoped by file,
 rule, and SHA-256 in `scrub_ci.toml`.
+The worker-core Cargo manifest has a value-scoped high-entropy exception for
+the public Windows SDK process feature.
 
 Install the pre-push scrub gate (scans the files changed in the pushed commits with
 `tools/split/scrub_check.py`, refuses on any hit, prints only `file:line: rule`):

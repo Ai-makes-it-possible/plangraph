@@ -3,7 +3,7 @@
 - plan_source. Controller item `plangraph:CUTOVER-MODEL-S2-RECYCLE-ADOPT-SLOTS`, the historical review findings at revision `9670e8f8`, and the completed urgent-timing slice.
 - base commit. 9125e76afd02a35deeec06bfceb1990139022e57
 - card SHA-256. 9423950dcda59b7b14d5b4b08ce074d2ae121c9f73639f32a6516155c537ae46
-- tree SHA-256. 9dab315470e50612af1bc3dc5bb269e7bd1bbe8dcc56112af6c039cf10a49868
+- tree SHA-256. 447a4244f98e8d694990325be4de9e46dfb2d506ded7d7ed2dcef08e0c5c78ea
 - evidence_after_deploy. Model only. Attach the historical red scenario results, green S1 and S2 results on the implementation head, and the review verdict for that head.
 
 ## Objective

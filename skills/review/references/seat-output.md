@@ -24,7 +24,10 @@ Only a legacy merge-delta approval ends with consecutive `HEAD: <full sha>` and
 `VERDICT: PASS` lines. For a blocking legacy merge-delta finding end with
 `HEAD: <full sha>` then `VERDICT: REQUEST_CHANGES`. Withhold approval.
 
-## Native review grammar
+## Seat result and corrections
+
+Use the exact full head, without shortening or redaction. Report incompatible
+instructions to the launcher. Preserve the verdict, severity and evidence as emitted by the seat.
 
 In force when item G3 lands. Emit the single Rust grammar supplied with the seat.
 The driver consumes its typed result after the old parsers and their callers are retired.

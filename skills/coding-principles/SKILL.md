@@ -22,6 +22,9 @@ Write the failing test first, watch it fail, write the minimal code to pass, the
 - Red → Green → Refactor, one behavior at a time; a bug fix starts with a test that reproduces it.
   Never write implementation before a test demands it.
 
+Use [test-coverage](../test-coverage/SKILL.md) when choosing which tests to run or
+using coverage evidence to find the next behavior to exercise.
+
 ## Principle 3 — Single Responsibility
 
 Each module, file, function, and skill does one thing and has one reason to change.
@@ -108,7 +111,7 @@ documentation and changelog requirements, scratch locations, and telemetry conve
 - Every new or changed function gets a doc comment (Rust `///`, Python docstring).
   Every new command, subcommand or behaviour gets its docs page section and a
   `capabilities.toml` row with that page. Map new source files in `.docs-map`
-  for `tools/check_changelog_docs.py`. A missing doc is a MED review finding.
+  for `tools/check_changelog_docs.py` so later changes update docs. Missing docs are a MED finding.
 - Use LSP or `pg-ctx nav <symbol|path|key>` in Codex and agy. Use Serena or
   Graphify when provided. See the `mcp-servers-setup` skill when tooling fails.
   Find rules via AGENTS.md and use [structured memory](../structured-memory/SKILL.md)

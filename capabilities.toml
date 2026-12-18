@@ -25,6 +25,9 @@ documentation = "docs/spawner-ps.md#owner-projection"
 ["pg-spawnd replay-b16"]
 documentation = "docs/spawner-ps.md#b16-bundle-replay"
 
+["pg-disk-hygiene affected-test scratch"]
+documentation = "docs/host-tools.md"
+
 ["plangraph spec start"]
 documentation = "docs/spec-tools.md#start-from-a-plan"
 

@@ -4,8 +4,8 @@ Outcome. The shared Cargo cache cap test accepts the filesystem's allocation sla
 
 - plan_source. Keeper item plangraph:LE-WORKTREE-DISK-TEST-ASSERTS-AN-EXACT-BYTE-SIZE, 2026-11-27 14:05Z, priority 10.
 - base commit. 443bf493af86a2ccd1d2859fb4e1d52eceea522d
-- card SHA-256. f924fd45392a73db2a79f464dabaf211062dd827e12fdde095e8b143d6394941
-- tree SHA-256. aebcfb75eff9fbacb4890087add06707bbc86b11d381a75006d9e1592e77cd30
+- card SHA-256. 79395b1244742783d3b36756fa29ad88b4393aa90c9c0ee0e70c2f3435e46c88
+- tree SHA-256. 0b1b171169a7e6870a9603da80091e44162ec9f9ac606daf0fd38ace1f17a650
 - evidence_after_deploy. No deployment (test-only). Over 7 days, record that fast-check logs on every build host show no `pg-worker-core/test` failure of `worktree::disk::tests::parallel_writers_are_stopped_at_shared_cap_and_idle_cache_is_reclaimed`.
 
 ## Checked against base
@@ -44,7 +44,7 @@ Write X1 first. On the base it does not compile (the helper is missing). Then ch
 
 ## Scope and reuse
 
-- R1. One file changes: `rust/worker-core/src/worktree_disk_tests.rs` (398 lines; at most 30 lines added).
+- R1. One file changes: `rust/worker-core/src/worktree_disk_tests.rs` (398 lines).
 - N1. No production change, no change to `host_ready.py`. Test-only: commit with `Changelog: skip (test-only fix)`, no fragment.
 
 ### Implementation

@@ -3,7 +3,7 @@
 - plan_source. Keeper item `plangraph:LFRM-S1-RUST-READER`, supplied read-only digest SHA-256 `00e6b3bc57f273b02cbc902d5323f9673b0fc0aed38ad6204963f7a2c4b4a050`.
 - base commit. `9125e76afd02a35deeec06bfceb1990139022e57`.
 - card SHA-256. `bc5e8115c8589e507d01ea223b32a5c5fc093699b44d4108b56df3c726ace7d0`.
-- tree SHA-256. `da2f765ac48f1a8a10b7f098f1027d7a8aa0af38cc1430d54cebc5dcad3bd9aa`.
+- tree SHA-256. `5997a135f47455451a7261fe19a00177146438610fdae8981eab385eab88a48a`.
 - evidence_after_deploy. After attended design acceptance and separate rollout authorization, retain the JSON output of `plangraph main-state --repo OWNER/REPO --branch main` for the deployed binary revision, including the observed tip and run attempts (`rust/plangraph-cli/src/land/main_gh.rs:364–405`). Bind any later same-tip recovery evidence to that tip and rerun. Record missing live transitions as pending evidence.
 
 ## Objective
