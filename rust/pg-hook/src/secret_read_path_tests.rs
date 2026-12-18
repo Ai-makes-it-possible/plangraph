@@ -116,3 +116,62 @@ fn fix4_search_flags_use_the_executables_output_semantics() {
         assert_eq!(bash(&f, command), None, "{command}");
     }
 }
+
+/// A failed logical directory change leaves relative reads in the original directory.
+#[test]
+fn review_failed_logical_change_retains_directory() {
+    let f = fixture();
+    let command = "cd ../.config/plangraph; cd missing/../../../work; cat client.key";
+    assert!(bash(&f, command).is_some());
+}
+
+/// Stack edits and rotations can change where the shell resolves a relative read.
+#[test]
+fn review_directory_stack_affects_relative_reads() {
+    let f = fixture();
+    for command in [
+        "pushd -n ../.config/plangraph && popd && cat client.key",
+        "pushd ../.config/plangraph; pushd ~/work; pushd +1; cat client.key",
+    ] {
+        assert!(bash(&f, command).is_some(), "{command}");
+    }
+    assert!(bash(&f, "pushd -n ../.config/plangraph; cat notes.txt").is_none());
+}
+
+/// Abbreviated value options cannot confer an output-mode exception through their value.
+#[test]
+fn review_search_value_abbreviations() {
+    let f = fixture();
+    for options in ["--lab --quiet", "--lab -l", "--exclude-d -l", "--lab=-l"] {
+        let command = format!("grep {options} fixture ~/.config/plangraph/client.key");
+        assert!(bash(&f, &command).is_some(), "{command}");
+    }
+    let command = "grep --lab fixture -l pattern ~/.config/plangraph/client.key";
+    assert!(bash(&f, command).is_none());
+    let command = "ag --pag -c fixture ~/.config/plangraph/client.key";
+    assert!(bash(&f, command).is_some());
+}
+
+/// Ripgrep's output mode follows overrides even if JSON is later disabled.
+#[test]
+fn review_ripgrep_json_overrides_output_mode() {
+    let f = fixture();
+    for options in [
+        "--count --json",
+        "-l --json",
+        "--files --json",
+        "--type-list --json",
+        "--count --json --no-json",
+    ] {
+        let command = format!("rg {options} fixture ~/.config/plangraph/client.key");
+        assert!(bash(&f, &command).is_some(), "{command}");
+    }
+    for options in [
+        "--json --no-json -c",
+        "-q --json",
+        "--quiet --json --no-json",
+    ] {
+        let command = format!("rg {options} fixture ~/.config/plangraph/client.key");
+        assert!(bash(&f, &command).is_none(), "{command}");
+    }
+}

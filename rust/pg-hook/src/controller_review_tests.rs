@@ -118,7 +118,7 @@ fn fix4_command_lookup_and_sh_timing_keep_scope() {
 
 /// Multiple timing prefixes stay local, while quoted option words end the prefix.
 #[test]
-fn fix4_timing_keyword_boundaries_respect_shell_quoting() {
+fn timing_prefix_respects_shell_quoting() {
     let checkout = tempfile::tempdir().unwrap();
     let suite = checkout.path().join("tests");
     let unit = suite.join("unit");
@@ -127,4 +127,66 @@ fn fix4_timing_keyword_boundaries_respect_shell_quoting() {
     assert!(at_directory(&unit, "time -p time -- cd .. && pytest ."));
     assert!(at_directory(&suite, "time \"-p\" cd unit; pytest ."));
     assert!(at_directory(&suite, "time -p -p cd unit; pytest ."));
+}
+
+/// Optional pytest values must leave following options and the separator intact.
+#[test]
+fn review_optional_pytest_values() {
+    for flag in ["--debug", "--cache-show", "--cov"] {
+        for suffix in [
+            " --ignore tests/example.py",
+            " tests/example.py",
+            "=tests/example.py",
+        ] {
+            let command = format!("pytest {flag}{suffix}");
+            assert!(whole_suite(&command, 0).is_some(), "{command}");
+        }
+        let command = format!("pytest {flag} -- tests/example.py");
+        assert!(whole_suite(&command, 0).is_none(), "{command}");
+    }
+}
+
+/// Failed changes must not establish a targeted working directory.
+#[test]
+fn review_unavailable_directory_changes() {
+    let checkout = tempfile::tempdir().unwrap();
+    let suite = checkout.path().join("tests");
+    std::fs::create_dir_all(suite.join("unit")).unwrap();
+    std::fs::write(suite.join("regular-file"), "").unwrap();
+    std::fs::write(checkout.path().join(".git"), "").unwrap();
+    for command in [
+        "cd missing/../unit; pytest .",
+        "cd regular-file/../unit; pytest .",
+    ] {
+        assert!(at_directory(&suite, command), "{command}");
+    }
+    assert!(!at_directory(&suite, "cd unit/../unit && pytest ."));
+
+    let mut shell = ShellDirectory::new(Some(suite.clone()));
+    let gone = suite.join("gone");
+    std::fs::create_dir(&gone).unwrap();
+    shell.apply(DirectoryBuiltin::Push("gone"));
+    shell.apply(DirectoryBuiltin::Push(".."));
+    std::fs::remove_dir(&gone).unwrap();
+    for action in [
+        DirectoryBuiltin::Cd("-", false),
+        DirectoryBuiltin::Pop,
+        DirectoryBuiltin::Swap,
+    ] {
+        let mut next = shell.clone();
+        next.apply(action);
+        assert_ne!(next.paths.cwd(), Some(gone.as_path()));
+    }
+}
+
+/// Zsh's timing keyword has no Bash timing modifiers.
+#[test]
+fn review_zsh_timing_options() {
+    let checkout = tempfile::tempdir().unwrap();
+    let suite = checkout.path().join("tests");
+    std::fs::create_dir_all(suite.join("unit")).unwrap();
+    std::fs::write(checkout.path().join(".git"), "").unwrap();
+    assert!(at_directory(&suite, "zsh -c 'time -p cd unit; pytest .'"));
+    assert!(at_directory(&suite, "zsh -c 'time -- cd unit; pytest .'"));
+    assert!(!at_directory(&suite, "zsh -c 'time cd unit; pytest .'"));
 }

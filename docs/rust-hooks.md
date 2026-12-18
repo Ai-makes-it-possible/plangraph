@@ -313,8 +313,12 @@ The project Claude settings register `pg-hook secret-read` as a blocking
 The guard checks direct reads and shell file operands against
 `secret_paths.json`. A Grep call without a path uses the session working directory.
 Recursive Grep searches are checked for credential directories below the search root.
-The guard follows literal directory changes, including `cd -` after a tracked change. In clustered
-`cd` options, the last `L` or `P` selects logical or physical paths. The guard checks
+The guard follows literal directory changes, including `cd -` after a tracked change and
+Bash directory stack operations. It validates directories before applying logical parent
+components and again before entering a saved directory. The guard refuses printing commands
+with unresolved relative operands. In clustered `cd` options, the last `L` or `P` selects logical or physical
+paths. Search exceptions follow option arity and output mode, including abbreviated GNU
+grep and ag values and ripgrep's JSON mode. The guard checks
 brace alternatives and ranges before tilde expansion. It resolves symlinks before checking parent
 components and preserves the closing quote when an ANSI-C control escape has no operand. It checks operands
 around descriptor redirects, inspects shell commands after attached options, and checks
@@ -346,11 +350,11 @@ the remote test host. The Bash guard refuses whole-suite Cargo and pytest
 commands and prints the corresponding `plangraph host-run` invocation. It
 recognizes explicit pytest test paths and attached or separate `-k` and `-m`
 selectors, and resolves the suite root from the working directory at the test
-command. It follows literal shell-local directory changes, including Bash's
-`time` keyword and directory stack commands, and command-local wrapper
-overrides. Pytest and Playwright option values are consumed before path
-selection. It also recognizes `py.test`, Python module invocations,
-and `uv run` wrappers with package and dependency group options. Workspace-wide
+command. It follows literal shell-local directory changes, the shell's timing keyword,
+directory stack commands, and command-local wrapper overrides. Pytest and Playwright
+option values are consumed before path selection. Optional pytest values leave
+following flags and the option separator intact. It also recognizes `py.test`, Python
+module invocations, and `uv run` wrappers with package and dependency group options. Workspace-wide
 `cargo test` and `cargo nextest run` use the same rule, including the `t` and
 `r` aliases. The parser consumes Cargo
 build options and their values before recognizing test filters. A standalone nextest name expression

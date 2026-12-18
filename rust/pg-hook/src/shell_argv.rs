@@ -126,6 +126,14 @@ fn skip_wrapper_options<'a>(
 /// Words that start a command without being it.
 pub(crate) const RESERVED: &[&str] = &["if", "then", "do", "elif", "else", "while", "until", "!"];
 
+/// How a shell recognizes the timing keyword and any modifiers that follow it.
+#[derive(Clone, Copy)]
+pub enum ShellTiming {
+    External,
+    Keyword,
+    Bash,
+}
+
 /// Recognize unquoted timing keywords and their modifiers at a pipeline prefix.
 #[derive(Default)]
 pub(super) enum TimingPrefix {
@@ -138,16 +146,23 @@ pub(super) enum TimingPrefix {
 }
 
 impl TimingPrefix {
-    pub(super) fn word(&mut self, word: &str, plain: bool) -> bool {
+    /// Return whether this word belongs to a lexical timing prefix.
+    pub(super) fn word(&mut self, word: &str, plain: bool, timing: ShellTiming) -> bool {
         use TimingPrefix::*;
-        if !plain || matches!(self, Closed) {
+        if !plain || matches!(self, Closed) || matches!(timing, ShellTiming::External) {
             *self = Closed;
             return false;
         }
         match word {
             "time" => *self = Options,
-            "-p" if matches!(self, Options) => *self = AfterPortable,
-            "--" if matches!(self, Options | AfterPortable) => *self = AfterOptions,
+            "-p" if matches!(timing, ShellTiming::Bash) && matches!(self, Options) => {
+                *self = AfterPortable
+            }
+            "--" if matches!(timing, ShellTiming::Bash)
+                && matches!(self, Options | AfterPortable) =>
+            {
+                *self = AfterOptions
+            }
             word if RESERVED.contains(&word) => {
                 *self = Before;
                 return false;
@@ -216,11 +231,13 @@ pub fn scoped_invocation(words: &[String], timing_end: usize) -> (usize, bool, V
 }
 
 /// Check both timing interpretations when the generic sh command can select either dialect.
-pub fn shell_time_modes(verb: &str) -> &'static [bool] {
+pub fn shell_time_modes(verb: &str) -> &'static [ShellTiming] {
+    use ShellTiming::*;
     match verb {
-        "bash" | "zsh" | "ksh" => &[true],
-        "sh" => &[false, true],
-        _ => &[false],
+        "bash" | "ksh" => &[Bash],
+        "zsh" => &[Keyword],
+        "sh" => &[External, Bash],
+        _ => &[External],
     }
 }
 
@@ -228,8 +245,11 @@ pub fn shell_time_modes(verb: &str) -> &'static [bool] {
 pub enum DirectoryBuiltin<'a> {
     Cd(&'a str, bool),
     Push(&'a str),
+    StackPush(&'a str),
     Pop,
     Swap,
+    Rotate { index: usize, from_end: bool },
+    Remove { index: usize, from_end: bool },
     StackOnly,
     Unknown,
 }
@@ -243,16 +263,40 @@ pub fn directory_builtin<'a>(verb: &str, args: &'a [String]) -> Option<Directory
         }
         "pushd" | "popd" => {
             let operands: Vec<_> = args.iter().map(String::as_str).collect();
-            Some(match (verb, operands.as_slice()) {
-                (_, ["-n", ..]) => StackOnly,
-                ("pushd", [] | ["--"]) => Swap,
-                ("popd", [] | ["--"] | ["+0"] | ["--", "+0"]) => Pop,
-                ("pushd", [path] | ["--", path]) if !path.starts_with(['+', '-']) => Push(path),
+            let (no_cd, operands) = match operands.as_slice() {
+                ["-n", rest @ ..] => (true, rest),
+                rest => (false, rest),
+            };
+            let operands = operands.strip_prefix(&["--"]).unwrap_or(operands);
+            Some(match (verb, operands, no_cd) {
+                ("pushd", [path], true) if !path.starts_with(['+', '-']) => StackPush(path),
+                (_, _, true) => StackOnly,
+                ("pushd", [], false) => Swap,
+                ("popd", [] | ["+0"], false) => Pop,
+                ("pushd", [path], false) if !path.starts_with(['+', '-']) => Push(path),
+                ("pushd" | "popd", [position], false) => {
+                    stack_index(position).map_or(Unknown, |(index, from_end)| {
+                        if verb == "pushd" {
+                            Rotate { index, from_end }
+                        } else {
+                            Remove { index, from_end }
+                        }
+                    })
+                }
                 _ => Unknown,
             })
         }
         _ => None,
     }
+}
+
+/// Parse a stack index counted from either end of the directory stack.
+fn stack_index(position: &str) -> Option<(usize, bool)> {
+    let (sign, digits) = position.split_at_checked(1)?;
+    if !matches!(sign, "+" | "-") || !digits.bytes().all(|digit| digit.is_ascii_digit()) {
+        return None;
+    }
+    Some((digits.parse().ok()?, sign == "-"))
 }
 
 /// Read cd's literal destination and whether the last directory mode is physical.

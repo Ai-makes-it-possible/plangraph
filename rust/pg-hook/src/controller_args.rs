@@ -18,13 +18,25 @@ impl<'a> Options<'a> {
 
     /// Return one flag and its value, or one positional operand.
     pub(super) fn next(&mut self, takes_value: fn(&str) -> bool) -> Option<Word<'a>> {
+        self.next_with_optional(takes_value, |_| false)
+    }
+
+    /// An optional long value can use the next word only if that word is not another option.
+    pub(super) fn next_with_optional(
+        &mut self,
+        takes_value: fn(&str) -> bool,
+        optional: fn(&str) -> bool,
+    ) -> Option<Word<'a>> {
         if self.cluster.is_empty() {
             let word = self.pop()?;
             if let Some(long) = word.strip_prefix("--").filter(|long| !long.is_empty()) {
                 if let Some((flag, value)) = long.split_once('=') {
                     return Some(Word::Flag(&word[..flag.len() + 2], Some(value)));
                 }
-                let value = takes_value(word).then(|| self.pop()).flatten();
+                let consume_next = takes_value(word)
+                    || optional(word)
+                        && self.rest.first().is_some_and(|next| !next.starts_with('-'));
+                let value = consume_next.then(|| self.pop()).flatten();
                 return Some(Word::Flag(word, value));
             }
             let Some(cluster) = word

@@ -17,7 +17,9 @@ mod search;
 
 use paths::Context;
 use pg_hook::{
-    shell_argv::{directory_builtin, scoped_invocation, shell_scripts, shell_time_modes},
+    shell_argv::{
+        directory_builtin, scoped_invocation, shell_scripts, shell_time_modes, ShellTiming,
+    },
     shell_words::{base, command_steps, CommandStep},
 };
 use search::grep_is_quiet;
@@ -52,6 +54,12 @@ const QUIET_VERBS: &[&str] = &[
 ];
 const MAX_DEPTH: usize = 3;
 fn refusal(verb: &str, file: &Path, ctx: &Context) -> String {
+    if !file.is_absolute() && ctx.cwd().is_none() {
+        return format!(
+            "secret-read: refused: {verb} could read {} after an unresolved directory change.",
+            file.display()
+        );
+    }
     let dir = ctx
         .deny
         .iter()
@@ -68,20 +76,24 @@ fn refusal(verb: &str, file: &Path, ctx: &Context) -> String {
 
 /// The refusal for `command`, or `None` to allow.
 pub fn check_command(command: &str, ctx: &Context) -> Option<String> {
-    check_depth(command, &mut ctx.clone(), 0, true)
+    check_depth(command, &mut ctx.clone(), 0, ShellTiming::Bash)
 }
 
-fn check_depth(command: &str, ctx: &mut Context, depth: usize, shell_time: bool) -> Option<String> {
+/// Inspect a shell command in its current working directory and timing dialect.
+fn check_depth(
+    command: &str,
+    ctx: &mut Context,
+    depth: usize,
+    shell_time: ShellTiming,
+) -> Option<String> {
     let mut directories = Vec::new();
-    let mut steps = command_steps(command).into_iter().peekable();
+    let mut steps = command_steps(command, shell_time).into_iter().peekable();
     let (mut timed, mut piped) = (0, false);
     while let Some(step) = steps.next() {
         let words = match step {
             CommandStep::Words(words) => words,
             CommandStep::ShellTime(end) => {
-                if shell_time {
-                    timed = end;
-                }
+                timed = end;
                 continue;
             }
             CommandStep::Pipeline => {

@@ -1,5 +1,8 @@
 //! Resolve file operands against the shared credential-path policy.
-use pg_hook::shell_argv::{normalize_path, DirectoryBuiltin};
+use pg_hook::{
+    shell_argv::{normalize_path, DirectoryBuiltin},
+    shell_directory::ShellDirectories,
+};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -55,9 +58,7 @@ const MAX_WALK: usize = 4096;
 pub struct Context {
     home: PathBuf,
     xdg: PathBuf,
-    cwd: PathBuf,
-    previous_cwd: Option<PathBuf>,
-    directory_stack: Vec<PathBuf>,
+    directory: ShellDirectories,
     pub(super) deny: Vec<PathBuf>,
     public: Vec<PathBuf>,
 }
@@ -76,83 +77,34 @@ impl Context {
             xdg: xdg_config_home
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| home.join(".config")),
-            cwd: cwd.to_path_buf(),
-            previous_cwd: None,
-            directory_stack: Vec::new(),
+            directory: ShellDirectories::new(Some(cwd.to_owned())),
             deny,
             public,
         }
     }
 
-    fn expand(&self, word: &str) -> String {
-        let home = self.home.to_string_lossy();
-        let xdg = self.xdg.to_string_lossy();
-        let mut text = word.to_owned();
-        if text == "~" || text.starts_with("~/") {
-            text = format!("{home}{}", &text[1..]);
-        }
-        for (name, value) in [("HOME", &home), ("XDG_CONFIG_HOME", &xdg)] {
-            text = text
-                .replace(&format!("${{{name}}}"), value)
-                .replace(&format!("${name}"), value);
-        }
-        text
-    }
-
     /// Follow a literal cd or directory stack command in the current shell.
     pub(super) fn change_directory(&mut self, action: DirectoryBuiltin<'_>) {
-        use DirectoryBuiltin::*;
-        match action {
-            Cd(word, physical) => {
-                self.chdir(word, physical);
-            }
-            Push(word) => {
-                let previous = self.cwd.clone();
-                if self.chdir(word, false) {
-                    self.directory_stack.push(previous);
-                }
-            }
-            Pop | Swap => {
-                if let Some(destination) = self.directory_stack.pop() {
-                    let previous = std::mem::replace(&mut self.cwd, destination);
-                    if matches!(action, Swap) {
-                        self.directory_stack.push(previous.clone());
-                    }
-                    self.previous_cwd = Some(previous);
-                }
-            }
-            StackOnly | Unknown => self.directory_stack.clear(),
-        }
+        let (home, xdg) = (&self.home, &self.xdg);
+        self.directory.apply(action, |word| {
+            let path = expand(word, home, xdg);
+            (!path.contains(['$', '*', '?', '[', '{'])).then(|| PathBuf::from(path))
+        });
     }
 
-    /// Retain the previous directory for a later `cd -`.
-    fn chdir(&mut self, word: &str, physical: bool) -> bool {
-        let path = if word == "-" {
-            let Some(previous) = &self.previous_cwd else {
-                return false;
-            };
-            previous.clone()
-        } else {
-            self.cwd.join(self.expand(word))
-        };
-        let destination = if physical {
-            std::fs::canonicalize(&path).ok()
-        } else {
-            Some(normalize_path(&path))
-        };
-        if let Some(destination) = destination.filter(|dir| dir.is_dir()) {
-            self.previous_cwd = Some(std::mem::replace(&mut self.cwd, destination));
-            return true;
-        }
-        false
+    /// Return the working directory when relative paths can be resolved.
+    pub(super) fn cwd(&self) -> Option<&Path> {
+        self.directory.cwd()
     }
 
     /// Resolve wrapper directories for the child while leaving the invoking shell in place.
     pub(super) fn in_directories(&self, directories: &[&str]) -> Self {
         let mut child = self.clone();
         for directory in directories {
-            let path = child.cwd.join(child.expand(directory));
-            child.cwd = path.canonicalize().unwrap_or(path);
+            let directory = expand(directory, &child.home, &child.xdg);
+            let cwd = child.directory.resolve(Path::new(&directory));
+            child.directory =
+                ShellDirectories::new(cwd.map(|path| path.canonicalize().unwrap_or(path)));
         }
         child
     }
@@ -178,7 +130,9 @@ impl Context {
     /// A recursive search includes a credential directory even when its root is higher up.
     pub(super) fn secret_in_search(&self, word: &str) -> Option<PathBuf> {
         self.secret_in(word).or_else(|| {
-            let root = self.cwd.join(self.expand(word));
+            let root = self
+                .directory
+                .resolve(Path::new(&expand(word, &self.home, &self.xdg)))?;
             let root = std::fs::canonicalize(root).ok()?;
             self.deny.iter().find(|dir| dir.starts_with(&root)).cloned()
         })
@@ -198,24 +152,35 @@ impl Context {
             let pattern = pending.pop()?;
             if let Some((before, alternatives, after)) = brace_alternatives(&pattern) {
                 if pending.len() + alternatives.len() > MAX_WALK {
-                    return Some(self.cwd.join(&pattern));
+                    return Some(
+                        self.directory
+                            .resolve(Path::new(&pattern))
+                            .unwrap_or_else(|| pattern.into()),
+                    );
                 }
                 pending.extend(
                     alternatives
                         .into_iter()
                         .map(|part| format!("{before}{part}{after}")),
                 );
-            } else if let Some(path) = self.secret_pattern(&self.expand(&pattern)) {
+            } else if let Some(path) = self.secret_pattern(&expand(&pattern, &self.home, &self.xdg))
+            {
                 return Some(path);
             }
         }
         // Excessive expansion cannot be checked within the guard's budget.
-        pending.last().map(|pattern| self.cwd.join(pattern))
+        pending.pop().map(|pattern| {
+            self.directory
+                .resolve(Path::new(&pattern))
+                .unwrap_or_else(|| pattern.into())
+        })
     }
 
     /// Check a single pathname or glob after expanding shell alternatives.
     fn secret_pattern(&self, pattern: &str) -> Option<PathBuf> {
-        let path = self.cwd.join(pattern);
+        let Some(path) = self.directory.resolve(Path::new(pattern)) else {
+            return Some(pattern.into());
+        };
         if has_glob(pattern) {
             let hits = expand_glob(&path);
             if let Some(hit) = hits.iter().find(|hit| self.denied(hit)) {
@@ -230,6 +195,22 @@ impl Context {
         }
         self.denied(&path).then_some(path)
     }
+}
+
+/// Expand the home and config-home spellings supported by the guard.
+fn expand(word: &str, home: &Path, xdg: &Path) -> String {
+    let home = home.to_string_lossy();
+    let xdg = xdg.to_string_lossy();
+    let mut text = word.to_owned();
+    if text == "~" || text.starts_with("~/") {
+        text = format!("{home}{}", &text[1..]);
+    }
+    for (name, value) in [("HOME", &home), ("XDG_CONFIG_HOME", &xdg)] {
+        text = text
+            .replace(&format!("${{{name}}}"), value)
+            .replace(&format!("${name}"), value);
+    }
+    text
 }
 
 /// Split the first expandable brace group, preserving its surrounding and nested content.
@@ -349,7 +330,7 @@ mod tests {
                 .map(str::to_owned)
                 .collect::<Vec<_>>();
             context.change_directory(pg_hook::shell_argv::directory_builtin("cd", &args).unwrap());
-            assert_eq!(&context.cwd, expected, "{options:?}");
+            assert_eq!(context.cwd(), Some(expected.as_path()), "{options:?}");
         }
     }
 }

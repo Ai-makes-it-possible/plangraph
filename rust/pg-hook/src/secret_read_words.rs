@@ -1,6 +1,6 @@
 //! Find simple shell command words and input redirects without executing the shell.
 
-use crate::shell_argv::TimingPrefix;
+use crate::shell_argv::{ShellTiming, TimingPrefix};
 use std::collections::VecDeque;
 
 #[path = "secret_read_ansi_quote.rs"]
@@ -15,15 +15,15 @@ use heredocs::{heredoc, skip_heredocs};
 /// Split a command into simple commands of words. Operators and substitutions start a new
 /// command; a bare `<` is kept as its own word so the redirect target can be checked.
 pub fn simple_commands(text: &str) -> Vec<Vec<String>> {
-    let mut commands = split_commands(text, None);
+    let mut commands = split_commands(text, None, ShellTiming::External);
     commands.retain(|command| !command.is_empty());
     commands
 }
 
 /// Keep shell list boundaries for consumers that track effects between commands.
-pub fn command_steps(text: &str) -> Vec<CommandStep> {
+pub fn command_steps(text: &str, timing: ShellTiming) -> Vec<CommandStep> {
     let mut separators = Vec::new();
-    let commands = split_commands(text, Some(&mut separators));
+    let commands = split_commands(text, Some(&mut separators), timing);
     let mut steps = Vec::with_capacity(commands.len() + separators.len());
     let mut separators = separators.into_iter().peekable();
     for (index, words) in commands.into_iter().enumerate() {
@@ -50,6 +50,7 @@ pub enum CommandStep {
 fn split_commands(
     text: &str,
     mut separators: Option<&mut Vec<(usize, CommandStep)>>,
+    shell_timing: ShellTiming,
 ) -> Vec<Vec<String>> {
     struct Substitution {
         end: char,
@@ -68,7 +69,7 @@ fn split_commands(
     let mut timing = TimingPrefix::default();
     macro_rules! flush {
         ($boundary:expr) => {
-            if in_word && timing.word(&word, plain_word) {
+            if in_word && timing.word(&word, plain_word, shell_timing) {
                 if let Some(separators) = separators.as_deref_mut() {
                     let end = commands.last().unwrap().len() + 1;
                     separators.push((commands.len() - 1, CommandStep::ShellTime(end)));

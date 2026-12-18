@@ -1,9 +1,10 @@
 //! Route whole-suite Bash test commands away from a configured controller.
 use crate::{
     shell_argv::{
-        directory_builtin, normalize_path, scoped_invocation, shell_scripts, shell_time_modes,
-        DirectoryBuiltin, RESERVED,
+        directory_builtin, scoped_invocation, shell_scripts, shell_time_modes, DirectoryBuiltin,
+        ShellTiming, RESERVED,
     },
+    shell_directory::ShellDirectories,
     shell_words::{base, command_steps, CommandStep},
 };
 use std::path::{Path, PathBuf};
@@ -32,7 +33,7 @@ pub fn refusal(payload: &[u8], host: &str) -> Option<String> {
         .map(PathBuf::from)
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| ".".into());
-    inspect_shell(command, Some(&cwd), 0, true).map(|remote| {
+    inspect_shell(command, Some(&cwd), 0, ShellTiming::Bash).map(|remote| {
         format!("guard-hook: whole-suite tests use the configured remote host. Run plangraph host-run --host {host} . {remote}")
     })
 }
@@ -51,7 +52,7 @@ fn whole_suite(command: &str, depth: u8) -> Option<&'static str> {
         command,
         std::env::current_dir().ok().as_deref(),
         depth,
-        true,
+        ShellTiming::Bash,
     )
 }
 
@@ -60,9 +61,9 @@ fn inspect_shell(
     command: &str,
     cwd: Option<&Path>,
     depth: u8,
-    shell_time: bool,
+    shell_time: ShellTiming,
 ) -> Option<&'static str> {
-    let steps = command_steps(command);
+    let steps = command_steps(command, shell_time);
     let branches = steps.iter().any(|step| match step {
         CommandStep::Branch => true,
         CommandStep::Words(words) => words.first().is_some_and(|word| {
@@ -70,10 +71,7 @@ fn inspect_shell(
         }),
         _ => false,
     });
-    let mut directory = ShellDirectory {
-        cwd: cwd.map(Path::to_owned),
-        ..Default::default()
-    };
+    let mut directory = ShellDirectory::new(cwd.map(Path::to_owned));
     let mut scopes = Vec::new();
     let mut steps = steps.into_iter().peekable();
     let (mut piped, mut continuation, mut timed) = (false, false, 0);
@@ -81,9 +79,7 @@ fn inspect_shell(
         let words = match step {
             CommandStep::Words(words) => words,
             CommandStep::ShellTime(end) => {
-                if shell_time {
-                    timed = end;
-                }
+                timed = end;
                 continue;
             }
             CommandStep::OnSuccess => {
@@ -142,14 +138,14 @@ fn inspect_shell(
                 } else {
                     directory.apply(action);
                 }
-                directory.may_skip |= directory.cwd.is_none();
+                directory.may_skip |= directory.paths.cwd().is_none();
                 continue;
             }
         }
         directory.may_skip = true;
         let command_cwd = overrides
             .into_iter()
-            .fold(directory.cwd.clone(), |cwd, path| {
+            .fold(directory.paths.cwd().map(Path::to_owned), |cwd, path| {
                 relative_directory(cwd.as_deref(), path)
             });
         if let Some(remote) =
@@ -165,16 +161,23 @@ fn inspect_shell(
 }
 
 /// Keep the directory on the successful path of an `&&` list.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct ShellDirectory {
-    cwd: Option<PathBuf>,
-    previous: Option<PathBuf>,
-    stack: Vec<PathBuf>,
+    paths: ShellDirectories,
     may_skip: bool,
     conditional: bool,
 }
 
 impl ShellDirectory {
+    /// Begin tracking the successful path of the shell with the caller's working directory.
+    fn new(cwd: Option<PathBuf>) -> Self {
+        Self {
+            paths: ShellDirectories::new(cwd),
+            may_skip: false,
+            conditional: false,
+        }
+    }
+
     /// The next list can run even if an earlier command prevented a directory change.
     fn end_list(&mut self) {
         if self.conditional {
@@ -186,48 +189,17 @@ impl ShellDirectory {
 
     /// Unsupported state-changing commands leave subsequent relative locations uncertain.
     fn invalidate(&mut self) {
-        self.cwd = None;
-        self.previous = None;
-        self.stack.clear();
+        self.paths.invalidate();
     }
 
     /// Track literal stack operations while the shell directory remains known.
     fn apply(&mut self, action: DirectoryBuiltin<'_>) {
-        use DirectoryBuiltin::*;
-        let destination = match action {
-            Cd("-", _) => self.previous.take(),
-            Cd(path, physical) => cd_destination(self.cwd.as_deref(), path, physical),
-            Push(path) => cd_destination(self.cwd.as_deref(), path, false),
-            Pop | Swap => self.stack.pop(),
-            StackOnly => {
-                self.stack.clear();
-                return;
-            }
-            Unknown => None,
-        };
-        if let Some(destination) = destination {
-            self.previous = self.cwd.replace(destination);
-            if matches!(action, Push(_) | Swap) {
-                self.stack.extend(self.previous.clone());
-            }
-        } else {
+        if !self.paths.apply(action, |word| {
+            (!word.contains(['~', '$', '*', '?', '[', '{'])).then(|| PathBuf::from(word))
+        }) {
             self.invalidate();
         }
     }
-}
-
-/// Resolve a literal local cd, applying its last logical or physical directory option.
-fn cd_destination(cwd: Option<&Path>, word: &str, physical: bool) -> Option<PathBuf> {
-    if word.contains(['~', '$', '*', '?', '[', '{']) {
-        return None;
-    }
-    let path = relative_directory(cwd, word)?;
-    let path = if physical {
-        path.canonicalize().ok()?
-    } else {
-        normalize_path(&path)
-    };
-    path.is_dir().then_some(path)
 }
 
 /// A command-local directory override can also establish an absolute directory.
@@ -246,7 +218,7 @@ fn inspect_command(
     args: &[String],
     cwd: Option<&Path>,
     depth: u8,
-    shell_time: bool,
+    shell_time: ShellTiming,
 ) -> Option<&'static str> {
     let verb = base(verb).trim_end_matches(".exe");
     match verb {
@@ -287,7 +259,7 @@ fn uv_run(
     args: &[String],
     cwd: Option<&Path>,
     depth: u8,
-    shell_time: bool,
+    shell_time: ShellTiming,
 ) -> Option<&'static str> {
     let mut options = Options::new(args);
     let mut cwd = cwd.map(Path::to_owned);

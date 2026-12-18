@@ -18,7 +18,7 @@ pub(super) fn pytest_filter(args: &[String], cwd: Option<&Path>) -> bool {
     while let Some(word) = if positional {
         options.pop().map(Word::Operand)
     } else {
-        options.next(pytest_value)
+        options.next_with_optional(pytest_value, pytest_optional_value)
     } {
         match word {
             Word::Operand("--") if !positional => {
@@ -30,7 +30,10 @@ pub(super) fn pytest_filter(args: &[String], cwd: Option<&Path>) -> bool {
             {
                 return true
             }
-            Word::Flag(flag, _) => ambiguous = !pytest_value(flag) && !pytest_switch(flag),
+            Word::Flag(flag, _) => {
+                ambiguous =
+                    !pytest_value(flag) && !pytest_optional_value(flag) && !pytest_switch(flag)
+            }
             Word::Operand(arg) if !ambiguous => {
                 let (Some(cwd), Some(root), Some(suite)) = (&cwd, root, &suite) else {
                     continue;
@@ -79,7 +82,6 @@ pub(super) fn pytest_value(flag: &str) -> bool {
             | "--capture"
             | "--maxfail"
             | "--pdbcls"
-            | "--cache-show"
             | "--lfnf"
             | "--last-failed-no-failures"
             | "--durations"
@@ -95,7 +97,6 @@ pub(super) fn pytest_value(flag: &str) -> bool {
             | "--import-mode"
             | "--doctest-report"
             | "--doctest-glob"
-            | "--debug"
             | "--assert"
             | "--log-level"
             | "--log-format"
@@ -117,7 +118,6 @@ pub(super) fn pytest_value(flag: &str) -> bool {
             | "--randomly-seed"
             | "--anyio-mode"
             | "--logfire-service-name"
-            | "--cov"
             | "--cov-config"
             | "--cov-report"
             | "--cov-fail-under"
@@ -144,6 +144,11 @@ pub(super) fn pytest_value(flag: &str) -> bool {
             | "--tracing"
             | "--video"
     )
+}
+
+/// Core and repository plugin options that accept an optional value.
+fn pytest_optional_value(flag: &str) -> bool {
+    matches!(flag, "--cache-show" | "--debug" | "--cov")
 }
 
 /// Known switches let the following positional word serve as a selector.
