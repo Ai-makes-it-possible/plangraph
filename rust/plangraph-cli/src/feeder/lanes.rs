@@ -28,9 +28,7 @@ pub(super) fn sessions_dir(home: &Path, env: &Env) -> PathBuf {
 
 /// The Claude job directories, under `$CLAUDE_CONFIG_DIR` when set.
 pub(super) fn jobs_dir(home: &Path, env: &Env) -> PathBuf {
-    env.get("CLAUDE_CONFIG_DIR")
-        .filter(|d| !d.is_empty())
-        .map_or_else(|| home.join(".claude"), PathBuf::from)
+    pg_session_resume::system::claude_config_dir(home, env.get("CLAUDE_CONFIG_DIR").map(Path::new))
         .join("jobs")
 }
 

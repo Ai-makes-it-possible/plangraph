@@ -1,5 +1,10 @@
 # Throughput telemetry
 
+The `landing.ci-per-item` oversight check reads the latest complete 24-hour
+window from the landed-item ledger. It compares the distinct Keeper item keys
+with main push test runs over those same hours. Missing coverage or a sample
+that ended more than two hours ago produces a blind observation.
+
 `plangraph throughput` extends the LAND-MODE-MEASURE SQLite database. Set
 `PLANGRAPH_LANDING_DB` to the file used by the lander or use its default
 `${XDG_DATA_HOME:-$HOME/.local/share}/plangraph/landing-telemetry.sqlite3`.

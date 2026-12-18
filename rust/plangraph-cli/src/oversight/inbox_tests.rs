@@ -133,3 +133,41 @@ fn interrupted_candidate_is_ignored_and_existing_inbox_remains_whole() {
     assert_eq!(inbox.list("overseer", 1).len(), 1);
     assert!(inbox.list("overseer", 1)[0].is_open());
 }
+
+/// A reason-based feeder observation can raise multiple independent findings.
+#[test]
+fn beta_regression_feeder_reason_keys() {
+    let mut inbox = Inbox::default();
+    let recipients = ["overseer".into()];
+    let reading = Reading {
+        dedup: "feeder.refusal:<host>:<reason>",
+        ..reading("feeder.refusal", 5, &recipients)
+    };
+    inbox.observe(
+        &reading,
+        ["keeper unavailable", "quota unavailable"]
+            .map(|reason| Signal::new(reason, Severity::Warn, reason))
+            .into(),
+    );
+    let rows = inbox.list("overseer", 5);
+    assert_eq!(rows.len(), 2);
+    for reason in ["keeper unavailable", "quota unavailable"] {
+        assert!(rows.iter().any(|row| row.key.ends_with(reason)));
+    }
+}
+/// Every distinct profile drift survives inbox deduplication across observations.
+#[test]
+fn profile_drift_keeps_distinct_messages() {
+    let home = tempfile::tempdir().unwrap();
+    let rows = vec![
+        "profile drift in writer limit".into(),
+        "profile drift in runner limit".into(),
+    ];
+    super::host_profile_observation(home.path(), "fixture", rows.clone()).unwrap();
+    super::host_profile_observation(home.path(), "fixture", rows).unwrap();
+    let store = super::inbox::Store::new(&home.path().join(".local/state/plangraph/oversight"));
+    let inbox = store.read().unwrap();
+    let findings = inbox.list("attended-impl", chrono::Utc::now().timestamp());
+    assert_eq!(findings.len(), 2);
+    assert_ne!(findings[0].id, findings[1].id);
+}

@@ -1,0 +1,1 @@
+- Enforce the configured host writer cap and landing backlog bound, and skip barren item families across hosts. Record the admission limits in each feeder decision. Deploy the updated feeder binary and policy together.
