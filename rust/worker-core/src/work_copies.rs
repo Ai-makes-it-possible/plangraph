@@ -165,7 +165,17 @@ pub fn remove<T>(path: &Path, operation: impl FnOnce() -> io::Result<T>) -> io::
     let Some(mut registry) = Registry::configured()? else {
         return operation();
     };
-    registry.removed(&local_host()?, &checkout_path(path)?, operation)
+    remove_registered(&mut registry, &local_host()?, path, operation)
+}
+
+/// Remove with the same registry connection used to select a candidate.
+pub(crate) fn remove_registered<T>(
+    registry: &mut Registry,
+    host: &str,
+    path: &Path,
+    operation: impl FnOnce() -> io::Result<T>,
+) -> io::Result<T> {
+    registry.removed(host, &checkout_path(path)?, operation)
 }
 
 /// Inspect the managed layout without following symlinks into other trees.
