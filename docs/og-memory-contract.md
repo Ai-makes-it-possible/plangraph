@@ -324,3 +324,77 @@ node MemorySavedState {
   @key(project, kind, slug)
 }
 ```
+
+## Local CLI configuration and recall
+
+The interactive CLI reads `og-memory.env` under `${XDG_CONFIG_HOME:-$HOME/.config}/plangraph`.
+Use `OG_MEMORY_BASE_URL` for the full graph route and `OG_MEMORY_TOKEN_FILE` for
+the path of the protected credential file. Process settings override file settings.
+The CLI reads the file as UTF-8 assignments and accepts a leading byte-order mark.
+
+By default, `og-memory recall` limits each output section and reports how many
+records were omitted. Narrow the recall with `--query`, or pass `--full true` to
+print all records returned by the transport. `--history true` includes superseded
+versions.
+
+The CLI uses its offline copy only for central graph recalls. A writer or
+alternate graph outage is reported to the caller. A contract mismatch
+reported during `snapshot-pull` also queues a routing alert.
+
+Memory validation refuses recognizable credentials and high-entropy unlabeled
+tokens. Credential assignments with literal values are refused even when the field name
+ends in a configuration-like suffix. Operational paths, keeper keys, slugs and configuration
+prose can be stored. The scanner rechecks old secret refusals under the current policy
+with a fresh retry budget. It continues to advance checkpoints only after verification.
+An imported memory file may start with a UTF-8 byte-order mark before its
+frontmatter. The scanner preserves the original content and hashes its bytes.
+
+## Writer graph
+
+The launcher uses `brief` and `submit` against the `plangraph-writers` graph.
+Provision the MemoryRecord and MemorySavedState schema and a token whose server
+permissions are limited to that graph. Set `OG_MEMORY_WRITER_BASE_URL`,
+`OG_MEMORY_WRITER_TOKEN_FILE` and `OG_MEMORY_WRITER_PRIVATE_TERMS_FILE` in
+`og-memory-writer.env` in the per-user Plangraph config directory. The terms
+file lists private project slugs, paths, and host names, one case-insensitive
+literal per line. A leading UTF-8 byte-order mark is allowed. On Unix, bearer
+tokens and writer terms share a regular-file check that refuses any group or
+other permission bits and owner execute permission. Use mode `0600` or `0400`
+under the launcher or operator account. Keep the private graph credential,
+outage copy, and unsynced inputs in the attended account. Writer graph operations
+accept the `plangraph` and `global` projects and reject configured private terms
+in every envelope field.
+
+The Unix token and writer terms tests use the shared
+`executable_test_support::write_private_executable` writer to publish `0700`
+rejection fixtures atomically. They also check owner-only and shared data modes.
+
+For promotion, the operator recalls the public fact using writer graph access
+for the read, reviews the whole envelope and records the source graph commit,
+then submits the reviewed envelope with private graph access through
+`og-memory remember --scope project --project plangraph`. The same verified
+writer provides read-back in both graphs. Use global scope for a global fact.
+
+The startup brief checks Omnigraph health before recall. An explicit
+compatibility error goes to the [routing alert outbox](omnigraph/operations.md).
+
+## Read-only outage copy
+
+Run `og-memory snapshot-pull` on a host with `OG_MEMORY_BASE_URL` and
+`OG_MEMORY_TOKEN_FILE` configured. The pull sends `POST changes/baseline`
+relative to the `plangraph` graph URL using Omnigraph HTTP 0.13. The configured
+bearer needs the graph's export grant.
+The response streams records at a single commit and ends with its commit ID.
+The client requires the terminal record and a complete response before
+atomically replacing the 0600 copy under `$XDG_STATE_HOME/og-memory` (default
+`~/.local/state/og-memory`). A failed pull keeps the previous copy. The pull
+respects the host disk alarm floor and caps the copy at 64 MiB. Run
+`og-memory snapshot-pull --dry-run` for a plan without network or file writes.
+
+`og-memory recall` tries central access first. During an outage, the CLI can
+give results from the copy, with a `stale` line stating its commit and age in
+seconds. An authorization refusal stays an error. The MCP keeps using the
+central graph. `og-memory doctor` reports the local copy's commit and age.
+A CLI `remember` that encounters an outage fails and retains the validated input
+in the private `unsynced` directory, where it stays until an operator chooses
+whether to submit it after recovery.

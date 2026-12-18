@@ -4,6 +4,7 @@ use std::process::Command;
 
 fn og(args: &[&str], state: &std::path::Path) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_og-memory"))
+        .env("XDG_CONFIG_HOME", state)
         .env_remove("OG_MEMORY_BASE_URL")
         .env_remove("OG_MEMORY_TOKEN_FILE")
         .arg(args[0])

@@ -27,6 +27,8 @@ pub const PROJECT_MAP: &str = "project-map.json";
 /// Content refusals are retried this many times per unchanged file, then only
 /// reported; transport failures are retried on every run.
 pub const MAX_ATTEMPTS: u32 = 3;
+const SECRET_REFUSAL: &str = "RefusedSecret";
+const SECRET_POLICY: u8 = 1;
 
 pub struct Config {
     pub root: PathBuf,
@@ -40,7 +42,16 @@ pub struct BlockedInput {
     pub hash: String,
     pub reason: String,
     pub attempts: u32,
+    #[serde(default)]
+    pub secret_policy: u8,
     pub project: Option<String>,
+}
+
+impl BlockedInput {
+    /// Retry refusals from a previous secret policy with a fresh attempt budget.
+    fn current_policy(&self) -> bool {
+        self.reason != SECRET_REFUSAL || self.secret_policy == SECRET_POLICY
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,7 +115,7 @@ impl State {
             return;
         }
         let attempts = match self.blocked.get(&key) {
-            Some(b) if b.hash == hash => b.attempts + 1,
+            Some(b) if b.hash == hash && b.current_policy() => b.attempts.saturating_add(1),
             _ => 1,
         };
         self.blocked.insert(
@@ -113,6 +124,7 @@ impl State {
                 hash,
                 reason: entry.reason.clone().unwrap_or_default(),
                 attempts,
+                secret_policy: SECRET_POLICY,
                 project: project.map(str::to_owned),
             },
         );
@@ -123,6 +135,7 @@ impl State {
     fn exhausted(&self, key: &str, hash: &str) -> bool {
         self.blocked.get(key).is_some_and(|b| {
             b.hash == hash
+                && b.current_policy()
                 && b.attempts >= MAX_ATTEMPTS
                 && b.reason != crate::import::UNRESOLVED
                 && !Entry::blocked("", b.reason.clone()).transport_failure()
