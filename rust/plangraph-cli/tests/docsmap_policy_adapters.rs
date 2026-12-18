@@ -2,9 +2,13 @@
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
-use std::path::Path;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
-fn python(script: &str, args: &[&Path]) {
+/// Run a compatibility adapter against the Python sources from this checkout.
+fn python(script: &str, args: &[&Path]) -> Vec<u8> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = test_python::command()
         .arg("-c")
@@ -19,6 +23,7 @@ fn python(script: &str, args: &[&Path]) {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    output.stdout
 }
 
 #[test]
@@ -41,10 +46,10 @@ with patch.object(preflight, "ci_data", side_effect=FileNotFoundError("no CLI"))
     );
 }
 
-#[test]
-fn preflight_policy_target_uses_staged_cli_and_keys_all_build_inputs() {
-    let root = tempfile::tempdir().unwrap();
-    python(
+/// Inspect a cache lookup and assert the adapter calls the staged Rust CLI exactly once.
+fn preflight_policy_lookup(root: &Path) -> (PathBuf, Option<PathBuf>) {
+    let native = Path::new(env!("CARGO_BIN_EXE_plangraph"));
+    let output = python(
         r#"
 from pathlib import Path
 from unittest.mock import patch
@@ -59,28 +64,59 @@ native = sys.argv[3]
 cache = root / "cache"
 with patch.dict(os.environ, {"PLANGRAPH_CI_BIN": native}), \
      patch.object(preflight.subprocess, "run", wraps=preflight.subprocess.run) as run:
-    for name in ("rust/pg-policy/src/main.rs", "rust/worker-core/src/writer_docs_map.rs",
-                 "rust/pg-reap/src/lib.rs", "rust/test_support/python.rs",
-                 ".cargo/config.toml", "rust/.cargo/config.toml"):
-        source = root / name
-        source.parent.mkdir(parents=True, exist_ok=True)
-        source.write_text("first")
-        first = preflight.policy_target(root, cache)
-        stale = first / "debug" / ("pg-policy.exe" if os.name == "nt" else "pg-policy")
-        stale.parent.mkdir(parents=True)
-        stale.write_text("old executable")
-        stale.chmod(0o755)
-        source.write_text("second")
-        second = preflight.policy_target(root, cache)
-        assert first != second, name
-        assert first.parent == second.parent == cache / "policy-bin", name
-        assert preflight.policy_cached_executable(first) == stale
-        assert preflight.policy_cached_executable(second) is None, name
-    assert run.call_count == 12
-    assert all(call.args[0] == [native, "ci", "data", "policy-target"] for call in run.call_args_list)
+    first = preflight.policy_target(root, cache)
+    print(__import__("json").dumps([first, preflight.policy_cached_executable(first), [call.args[0] for call in run.call_args_list]], default=str))
 "#,
-        &[root.path(), Path::new(env!("CARGO_BIN_EXE_plangraph"))],
+        &[root, native],
     );
+    let (key, executable, calls): (PathBuf, Option<PathBuf>, Vec<Vec<PathBuf>>) =
+        serde_json::from_slice(&output).unwrap();
+    assert_eq!(
+        calls,
+        [vec![
+            native.to_path_buf(),
+            "ci".into(),
+            "data".into(),
+            "policy-target".into(),
+        ]]
+    );
+    (key, executable)
+}
+
+/// Each build input must invalidate the cache key and keep the old executable out of the lookup.
+#[test]
+fn preflight_policy_target_uses_staged_cli_and_keys_all_build_inputs() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let cache = root.join("cache");
+    let policy_bin = cache.join("policy-bin");
+    for name in [
+        "rust/pg-policy/src/main.rs",
+        "rust/worker-core/src/writer_docs_map.rs",
+        "rust/pg-reap/src/lib.rs",
+        "rust/test_support/python.rs",
+        ".cargo/config.toml",
+        "rust/.cargo/config.toml",
+    ] {
+        let source = root.join(name);
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, "first").unwrap();
+        let (first, _) = preflight_policy_lookup(root);
+        assert_eq!(first.parent(), Some(policy_bin.as_path()), "{name}");
+        let debug = first.join("debug");
+        fs::create_dir_all(&debug).unwrap();
+        let stale = debug.join(format!("pg-policy{}", std::env::consts::EXE_SUFFIX));
+        #[cfg(unix)]
+        pg_worker_core::executable_test_support::write_executable(&stale, "old executable");
+        #[cfg(not(unix))]
+        fs::write(&stale, "old executable").unwrap();
+        assert_eq!(preflight_policy_lookup(root), (first.clone(), Some(stale)));
+        fs::write(&source, "second").unwrap();
+        let (second, executable) = preflight_policy_lookup(root);
+        assert_ne!(first, second, "{name}");
+        assert_eq!(second.parent(), Some(policy_bin.as_path()), "{name}");
+        assert!(executable.is_none(), "{name}");
+    }
 }
 
 #[test]
