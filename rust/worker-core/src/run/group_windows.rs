@@ -80,17 +80,13 @@ pub fn spawn_grouped(
     }
     // Open: deduplicate suspended-spawn/assign/resume shared with stall.
     let mut cmd = Command::new(spec.program);
-    cmd.args(spec.args)
+    crate::host_command::child_stdin(&mut cmd, spec.stdin_piped.then(Stdio::piped))
+        .args(spec.args)
         .env_clear()
         .envs(spec.env.iter().cloned())
         .current_dir(spec.cwd)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .stdin(if spec.stdin_piped {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
         .creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
     let mut child = cmd.spawn()?;
     let pid = child.id();

@@ -202,3 +202,8 @@ requiring `pgrep`. Positive keeper detection takes precedence over a prior unit
 error in the HELD diagnostic. Headless user-bus failures and unavailable process
 tools remain inconclusive and HELD; no-process alone does not prove an unreadable
 user unit absent. See the state contract for the verified launch inventory.
+
+The Rust registry projection validates field types before generating the
+overflow and process-list views. A rejected field is identified by its
+registry path. The bridge can accept a registry on stdin when the caller
+already holds a snapshot.

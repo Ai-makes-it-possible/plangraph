@@ -84,6 +84,7 @@ const RUST_INPUTS: &[&str] = &[
     // Rust routing fixtures compare these checked-in policy and registry inputs.
     "catalog/ai-registry.json",
     "catalog/ai-registry.schema.json",
+    "catalog/review-leg-limits.json", // worker-core embeds review scope and runtime limits.
     "deploy/omniroute/clients/litellm/config.yaml",
     "deploy/omniroute/combos.json",
     "src/plangraph/config/improve_protected_paths.json",

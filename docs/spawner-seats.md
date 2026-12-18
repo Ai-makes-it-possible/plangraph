@@ -79,6 +79,8 @@ fails verification before any checkout operation.
 Run `plangraph review inspect-run STATE RUN_ID` with the spawner state directory
 and a completed review run ID. It reads `runs/RUN_ID/record.json` and its saved
 `live.log`, then prints the chosen leg, harness, verdict, and finding lines as JSON.
+GPT reviews carry a `reviewer` field with the observed model ID or `codex` when
+the serving model is unknown. The route leg ID remains available for replay.
 Run the reader against an archived state directory to inspect a historical seat
 without contacting its provider.
 
@@ -171,6 +173,11 @@ The landing check is `plangraph land-train require-full-stamp --repo DIR --repo-
 --host HOST --run-id RUN --job-id JOB --sha256 DIGEST`; it refuses a head without a verified stamp.
 The stamp proves that a trusted runner claimed a registered host name for this head and the policy
 suites, not more.
+It saves the admitted host, run, job, repository and delivered digest beside
+the site registry in `full-host-suite-deliveries/`. Keep that registry and its
+delivery directory outside the candidate checkout and its Git directory.
+The automated landing and oversight checks revalidate the report against
+this delivery and the current registry.
 Each required suite has exactly one `{id, cases, exit}` row. Verification requires
 positive case counts, zero exits for the suites and the overall run, and a
 registered non-inventory host carrying the admitted repository.

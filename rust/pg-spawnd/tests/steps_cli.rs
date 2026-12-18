@@ -75,6 +75,41 @@ fn readiness_followup_steps_supply_guest_defaults_without_replacing_process_valu
     assert_eq!(out, format!("https://override.example.invalid\n{0}/keys/keeper.token\nwsl-worker\n/bin/bash\nunset\n{0}/pg-spawnd\n", home.display()));
 }
 
+/// Malformed guest lines report their positions while valid defaults reach the step.
+#[test]
+fn round3_guest_defaults_skip_malformed_relative_and_nul_lines() {
+    let guest = tempfile::tempdir().unwrap();
+    let config = guest.path().join("guest.env");
+    std::fs::write(
+        &config,
+        b"broken\nPG_TOKEN_FILE=relative\nCLAUDE_CODE_SHELL=/bin/sh\0bad\nPG_URL=https://fixture.invalid\nPLANGRAPH_HOST_NAME=fixture-guest\n",
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        .arg("steps")
+        .env_clear()
+        .env("PLANGRAPH_ENV_FILE", config)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(
+        br#"{"host_env_defaults":true,"steps":[{"argv":["/bin/sh","-c","printf '%s|%s|%s|%s' \"$PG_URL\" \"$PLANGRAPH_HOST_NAME\" \"$PG_TOKEN_FILE\" \"$CLAUDE_CODE_SHELL\""]}]}"#,
+    ).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"https://fixture.invalid|fixture-guest||");
+    let errors = String::from_utf8(output.stderr).unwrap();
+    for line in [1, 2, 3] {
+        assert!(
+            errors.contains(&format!("guest plangraph.env line {line}:")),
+            "{errors}"
+        );
+    }
+    assert!(!errors.contains("relative") && !errors.contains("bad"));
+}
+
 fn git(dir: &std::path::Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .arg("-C")

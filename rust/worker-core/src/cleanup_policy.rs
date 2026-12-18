@@ -10,6 +10,12 @@ use std::{
 
 const DEFAULT_PROJECTS: &[&str] = &["basic-analysis", "basic_analysis"];
 
+/// The default project name for protection regression fixtures.
+#[cfg(test)]
+pub(crate) fn fixture_protected_project() -> &'static str {
+    DEFAULT_PROJECTS[0]
+}
+
 pub struct Policy {
     names: BTreeSet<String>,
     globs: Vec<ProtectedGlob>,
@@ -111,7 +117,7 @@ impl Policy {
     }
 
     /// Check a repository name from a path, including bare repositories ending in .git.
-    fn named(&self, name: &str) -> bool {
+    pub(crate) fn protects_project_name(&self, name: &str) -> bool {
         let lower = name.to_ascii_lowercase();
         self.names
             .contains(lower.strip_suffix(".git").unwrap_or(&lower))
@@ -126,7 +132,7 @@ impl Policy {
             .path
             .rsplit(['/', '\\'])
             .next()
-            .is_some_and(|name| self.named(name))
+            .is_some_and(|name| self.protects_project_name(name))
     }
 
     /// Check a path and its ancestors as written and after symlink resolution.
@@ -136,7 +142,7 @@ impl Policy {
                 ancestor
                     .file_name()
                     .and_then(|name| name.to_str())
-                    .is_some_and(|name| self.named(name))
+                    .is_some_and(|name| self.protects_project_name(name))
                     || self.globs.iter().any(|glob| glob.matches(ancestor))
             })
         };
@@ -183,20 +189,21 @@ impl Policy {
             .rsplit(['/', '\\', ':'])
             .next()
             .unwrap_or_default();
-        Ok(self.named(name))
+        Ok(self.protects_project_name(name))
     }
 
     /// Refuse a protected path, owner, or a configured path-glob match within a removal tree.
     pub fn check(&self, path: &Path, repo: Option<&Path>) -> io::Result<()> {
-        if self.protects_path(path)
-            || repo
-                .map(|repo| self.protects_repo(repo))
-                .transpose()?
-                .unwrap_or(false)
-        {
+        if self.protects_path(path) {
             return Err(protected());
         }
         let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let owners = [repo, enclosing_repo(path)?, enclosing_repo(&resolved)?];
+        for owner in owners.into_iter().flatten().collect::<BTreeSet<_>>() {
+            if self.protects_repo(owner)? {
+                return Err(protected());
+            }
+        }
         let resolved = git_worktree_path(&resolved);
         if self.globs.iter().any(|glob| glob.intersects(&resolved)) {
             self.check_subtree(&resolved)?;
@@ -240,14 +247,27 @@ fn checkout_marker(path: &Path) -> io::Result<bool> {
         Ok(meta) if meta.is_file() => Ok(true),
         Ok(meta) if meta.is_dir() => marker.join("HEAD").try_exists(),
         Ok(_) => Ok(false),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(false)
+        }
         Err(error) => Err(error),
     }
 }
 
-/// Return the nearest checkout enclosing a candidate, including linked worktrees.
+/// Return the nearest checkout enclosing a candidate, using `.` for the current directory.
 pub(crate) fn enclosing_repo(path: &Path) -> io::Result<Option<&Path>> {
     for parent in path.ancestors() {
+        // The last ancestor of a relative path represents the current directory.
+        let parent = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
         if checkout_marker(parent)? {
             return Ok(Some(parent));
         }
@@ -256,7 +276,7 @@ pub(crate) fn enclosing_repo(path: &Path) -> io::Result<Option<&Path>> {
 }
 
 /// Resolve the host state directory when a command does not accept an explicit state.
-pub(crate) fn site_state() -> io::Result<PathBuf> {
+pub fn site_state() -> io::Result<PathBuf> {
     env::var_os("PLANGRAPH_SPAWN_STATE")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -376,3 +396,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "keep");
     }
 }
+
+#[cfg(test)]
+#[path = "cleanup_policy_owner_tests.rs"]
+mod inferred_owner_tests;

@@ -189,7 +189,7 @@ fn inspect(
     )
     .map_err(|_| io::Error::other("run commit is not verified on origin/main"))?;
     reap_journal::check_mounts(path)?;
-    reject_nested_checkouts(path, meta.dev())?;
+    reject_nested_checkouts(path, meta.dev(), &policy)?;
     if SystemTime::now()
         .duration_since(disk_hygiene::scan(path)?.1)
         .unwrap_or_default()
@@ -234,7 +234,11 @@ fn checkout_paths(options: &Options<'_>, quarantine: &Path) -> io::Result<Vec<Pa
     Ok(paths)
 }
 
-fn reject_nested_checkouts(path: &Path, device: u64) -> io::Result<()> {
+fn reject_nested_checkouts(
+    path: &Path,
+    device: u64,
+    policy: &crate::cleanup_policy::Policy,
+) -> io::Result<()> {
     if path.join("HEAD").is_file() && path.join("objects").is_dir() && path.join("refs").is_dir() {
         return Err(io::Error::other("nested bare Git repository"));
     }
@@ -245,7 +249,14 @@ fn reject_nested_checkouts(path: &Path, device: u64) -> io::Result<()> {
             return Err(io::Error::other("nested checkout, mount or symlink"));
         }
         if meta.is_dir() {
-            reject_nested_checkouts(&entry.path(), device)?;
+            if entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| policy.protects_project_name(name))
+            {
+                return Err(crate::cleanup_policy::protected());
+            }
+            reject_nested_checkouts(&entry.path(), device, policy)?;
         }
     }
     Ok(())
@@ -300,4 +311,20 @@ pub(crate) fn lock_writer(path: &Path) -> io::Result<Vec<crate::lockfile::LockGu
         }
     })
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_nested_protected_project_directory_keeps_the_run_tree() {
+        let run = tempfile::tempdir().unwrap();
+        let project = crate::cleanup_policy::fixture_protected_project();
+        fs::create_dir_all(run.path().join("output").join(project)).unwrap();
+        let device = run.path().metadata().unwrap().dev();
+        let policy = crate::cleanup_policy::Policy::load().unwrap();
+        let error = reject_nested_checkouts(run.path(), device, &policy).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
 }

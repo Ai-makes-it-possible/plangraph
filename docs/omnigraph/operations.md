@@ -300,3 +300,9 @@ Server: `omnigraph-server` v0.13.0 (migrated from v0.8.1, D-1038) · MCP bridge
 | Bulk clean dups | 0.8.x only: `scripts/dedup-graph.py --image modernrelay/omnigraph-server:v0.8.<patch>` on the server host; on 0.13 use the export/import migration (Server repo `scripts/omnigraph-migrate-013.py`) |
 
 See also: [schema.md](schema.md), `infra/mcp-servers/omnigraph-setup/README.md`.
+
+A writer startup brief checks service health before its authenticated recall.
+An explicit `api_contract_mismatch` from either request queues a watchdog outbox
+alert for routing under `plangraph:LE-OMNIGRAPH-CONTRACT-ALERT`. The alert names
+the Omnigraph maintainers. Hosts use a shared daily message ID so routing
+receives one alert per UTC day across hosts and after crash recovery.

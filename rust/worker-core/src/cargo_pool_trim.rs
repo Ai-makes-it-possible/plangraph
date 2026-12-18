@@ -284,19 +284,22 @@ fn retained(slot: &Path, report: &mut Report) -> Option<u64> {
 /// Inspect every existing slot name and its associated lock or lease record.
 pub(crate) fn validate_mounted_slots(
     pool: &Path,
-    check: impl Fn(&Path, bool) -> Result<(), &'static str>,
-) -> Result<(), &'static str> {
+    check: impl Fn(&Path, bool) -> Result<(), String>,
+) -> Result<(), String> {
     use crate::cargo_build_target::UNAVAILABLE;
     let entries = match fs::read_dir(pool) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(_) => return Err(UNAVAILABLE),
+        Err(_) => return Err(UNAVAILABLE.into()),
     };
     for entry in entries {
         let entry = entry.map_err(|_| UNAVAILABLE)?;
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with("slot-") {
+        let base = name.split('.').next().unwrap_or_default();
+        if base.starts_with("slot-")
+            || crate::cargo_run_target::is_run_target_name(std::ffi::OsStr::new(base))
+        {
             if !name.contains('.') {
                 check(&entry.path(), true)?;
             } else if name.ends_with(".plangraph-lock") || name.ends_with(".lease.json") {

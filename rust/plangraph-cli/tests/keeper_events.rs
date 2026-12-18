@@ -229,7 +229,8 @@ with closing(open_db(sys.argv[1], create=True)) as conn:
 #[cfg(unix)]
 fn postgres_verification(fixture: &str, mutations: Value) -> Option<Vec<Vec<Value>>> {
     let temp = tempfile::tempdir().unwrap();
-    let output = keeper_postgres::command()
+    let mut python = keeper_postgres::command()?;
+    let output = python
         .arg(fixture)
         .arg(temp.path().join("keeper.db"))
         .arg(mutations.to_string())
