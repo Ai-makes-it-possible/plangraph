@@ -316,3 +316,36 @@ The ready test fixture generates its handoff with the checkout-built Rust CLI. P
 Writer prompt parsing looks for skill frontmatter in the first 12 lines of
 the opening brief and allows a title before it. The Bash wait parser also
 recognizes flags for matching the full process command line.
+
+## Pre-push open PR check
+
+The Git hook checks whitespace and trailers for each pushed branch tip.
+`plangraph pre-push-open-pr` then checks incoming merge parents in Rust.
+The exact destination `refs/heads/alpha` skips this check without invoking
+GitHub. Writer refs may merge only history reachable from their recorded launch
+base or published `origin/main`. The native writer passes the immutable launch
+SHA in `PLANGRAPH_WRITER_LAUNCH_BASE`. The same rule applies on the first push,
+including before any PR exists or when GitHub is unavailable.
+
+Other branches use the live open-PR snapshot and the exact folds from their
+recognized PR plan or local batch record. An advanced foreign PR still counts
+when it contains the merged parent. A malformed snapshot refuses the push.
+`--snapshot BASE HEAD OPEN_HEADS FOLDED_HEADS CWD` exercises the same Rust
+ancestry policy with files instead of querying GitHub. An empty folded-heads
+or working-directory argument uses no folded parts or the current directory.
+The commit gate includes snapshot refusals in the same report as trailer violations.
+
+The exact targets `refs/heads/beta` and `refs/heads/beta-2` require the
+[land driver's candidate admission](landing-train.md#beta-push-admission).
+A first push of a manifest-backed `land/train-*` candidate uses the existing
+manifest check to stage the candidate for CI. The hook passes the destination
+branch and pushed SHA independently of the heads file. Direct callers can
+pass `--branch` with any heads file or use the generated shared Git manifest.
+
+Open PR and beta updates with a failed Tests attempt require the same head's
+[replay receipt](landing-train.md#replay-earlier-ci-failures). The refusal names
+the attempt and failed jobs.
+
+The pushed-tree tests link the Rust checker into their fixture process. The
+full-hook CLI fixture invokes the Cargo-built executable and uses a local
+forge response, so the tests do not depend on the installed CLI or GitHub.

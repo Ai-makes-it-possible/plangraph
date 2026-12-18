@@ -1,4 +1,5 @@
 mod bash_input;
+pub mod pre_push;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

@@ -1,5 +1,5 @@
 //! Durable requests for an exact accepted head that stopped counting under a seat policy.
-use super::accept::{AcceptGate, DEFAULT_SINGLE_SEAT};
+use super::accept::AcceptGate;
 use super::waiting::{Status, Waiting};
 use super::{chain, git};
 use crate::atomic;
@@ -107,8 +107,10 @@ fn dispatch<T>(
     match result {
         Ok(exit) => ticket.status = QueueState::Submitted { exit },
         Err(error) => {
-            if error.starts_with("refused: base_stale: ") {
-                // The standard review entry point performs this guard before any seat launch.
+            if error.starts_with("refused: base_stale: ")
+                || pg_worker_core::review_split::dispatch_prelaunch(&error)
+            {
+                // Both refusals prove that the request did not launch a seat.
                 ticket.status = QueueState::Queued;
                 write(path, &ticket)?;
             }
@@ -132,7 +134,7 @@ pub(super) fn run(
     }
     let origin = git::out(&repo, &["remote", "get-url", "origin"])?;
     let repository = crate::ci_watch::github::repository(&origin)?;
-    let gate = AcceptGate::new(accept_dir.to_owned(), single.unwrap_or(DEFAULT_SINGLE_SEAT));
+    let gate = AcceptGate::configured(accept_dir.to_owned(), single)?;
     let path = ticket_path(home, &repository, &head, &gate);
     let state = dispatch(
         &path,
@@ -155,27 +157,40 @@ pub(super) fn run(
                 return Err("review queue: the head no longer needs this review".into());
             }
             let base = git::out(&repo, &["merge-base", "refs/remotes/origin/main", &head])?;
-            Ok(ReviewArgs {
-                repo,
-                head: head.clone(),
-                base,
-                item: None,
-                items: Vec::new(),
-                excluded_families: Vec::new(),
-                focus: None,
-                approval: None,
-                state: Some(home.join(".local/state/plangraph")),
-                wait_s: 0,
-                no_fetch: false,
-                dry_run: false,
-                seats: true,
-            })
+            Ok(review_args(home, repo, &head, base, accept_dir))
         },
-        |args, reserve| review::execute_with_reservation(&args, reserve),
+        |args, reserve| review::execute_counted(&args, reserve),
     )?;
     Ok(vec![
         serde_json::json!({"head":head, "review_queue":state}).to_string()
     ])
+}
+
+/// Count the fresh review in the same answer directory that observed the missing review.
+fn review_args(
+    home: &Path,
+    repo: PathBuf,
+    head: &str,
+    base: String,
+    accept_dir: &Path,
+) -> ReviewArgs {
+    ReviewArgs {
+        repo,
+        head: head.to_owned(),
+        base,
+        previous_head: None,
+        item: None,
+        items: Vec::new(),
+        excluded_families: Vec::new(),
+        focus: None,
+        approval: Some(accept_dir.join(format!("approval-{head}.txt"))),
+        state: Some(home.join(".local/state/plangraph")),
+        wait_s: review::DEFAULT_WAIT_SECONDS,
+        no_fetch: false,
+        dry_run: false,
+        seats: true,
+        writer_checkout: false,
+    }
 }
 
 #[cfg(test)]
