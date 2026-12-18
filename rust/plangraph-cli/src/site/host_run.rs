@@ -112,6 +112,7 @@ pub(super) fn build_step(limit: &str, script: &str) -> Result<i32, String> {
         &primary,
         cargo_pool::host_cores(),
         Some(limit),
+        pg_worker_core::rust_build::BuildMode::Suite,
     )
     .map_err(|error| error.to_string())?;
     #[cfg(unix)]

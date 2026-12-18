@@ -211,3 +211,79 @@ fn a_busy_pool_exits_75_and_prints_the_holders() {
     let stderr = String::from_utf8_lossy(&unrecorded.stderr);
     assert!(stderr.contains("fixture-cargo-ran"), "{stderr}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_warm_checkout_rechecks_only_the_changed_crate_and_its_dependents() {
+    use pg_worker_core::{rust_build::RustBuild, worktree::refresh_persistent};
+    use std::{path::Path, process::Command};
+
+    let fixture = tempfile::tempdir().unwrap();
+    let repo = fixture.path().join("repo");
+    let slot = fixture.path().join("slot.src");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    fs::write(
+        repo.join("Cargo.toml"),
+        "[workspace]\nresolver = '2'\nmembers = ['changed', 'consumer', 'independent']\n",
+    )
+    .unwrap();
+    for (name, dependencies) in [
+        ("changed", ""),
+        (
+            "consumer",
+            "[dependencies]\nchanged = { path = '../changed' }\n",
+        ),
+        ("independent", ""),
+    ] {
+        let path = repo.join(name);
+        fs::create_dir_all(path.join("src")).unwrap();
+        fs::write(
+            path.join("Cargo.toml"),
+            format!(
+                "[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2021'\n{dependencies}"
+            ),
+        )
+        .unwrap();
+        fs::write(path.join("src/lib.rs"), "pub const VALUE: usize = 1;\n").unwrap();
+    }
+    fs::write(repo.join(".gitignore"), "target/\nCargo.lock\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "base"]);
+    let base = git(&repo, &["rev-parse", "HEAD"]);
+    refresh_persistent(&repo, &slot, &base).unwrap();
+    let check = |cwd: &Path| {
+        let mut command = Command::new(env!("CARGO"));
+        RustBuild::resolve(None, &|_| None).apply_suite(&mut command, 1);
+        let output = command
+            .args(["check", "--offline", "--verbose", "--workspace"])
+            .current_dir(cwd)
+            .env("CARGO_TARGET_DIR", cwd.join("target"))
+            .env("CARGO_BUILD_BUILD_DIR", cwd.join("target"))
+            .env("RUSTC_WRAPPER", "")
+            .env("RUSTC_WORKSPACE_WRAPPER", "")
+            .env("CARGO_LOG", "cargo::core::compiler::fingerprint=info")
+            .output()
+            .unwrap();
+        let trace = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{trace}");
+        trace
+    };
+    let cold = check(&slot);
+    assert!(cold.contains("Checking independent"), "{cold}");
+    fs::write(
+        repo.join("changed/src/lib.rs"),
+        "pub const VALUE: usize = 20;\n",
+    )
+    .unwrap();
+    git(&repo, &["commit", "-qam", "change one crate"]);
+    let head = git(&repo, &["rev-parse", "HEAD"]);
+    let registration = fs::read(slot.join(".git")).unwrap();
+    refresh_persistent(&repo, &slot, &head).unwrap();
+    assert_eq!(fs::read(slot.join(".git")).unwrap(), registration);
+    let warm = check(&slot);
+    assert!(warm.contains("Checking changed"), "{warm}");
+    assert!(warm.contains("Checking consumer"), "{warm}");
+    assert!(warm.contains("Fresh independent"), "{warm}");
+    assert!(!warm.contains("Checking independent"), "{warm}");
+}
