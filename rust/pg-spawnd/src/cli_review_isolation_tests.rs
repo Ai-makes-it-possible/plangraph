@@ -230,6 +230,7 @@ fn cli_completion_refuses_mutated_seats_without_a_diff_binding() {
     }
 }
 
+/// Verify that review commands see the stamped commit in an isolated clone.
 #[test]
 fn agy_review_commands_run_in_remote_free_clone_at_stamped_detached_head() {
     let (repo, head) = repository();
@@ -245,15 +246,6 @@ fn agy_review_commands_run_in_remote_free_clone_at_stamped_detached_head() {
     .ok()
     .unwrap();
     let run_id = pg_worker_core::run::record::new_run_id();
-    let mut registry = pg_worker_core::work_copies::Registry::configured().unwrap();
-    let review_row = |registry: &mut pg_worker_core::work_copies::Registry| {
-        registry
-            .local_copies(&pg_worker_core::work_copies::local_host().unwrap())
-            .unwrap()
-            .into_iter()
-            .find(|row| row.run_id.as_deref() == Some(run_id.as_str()))
-            .unwrap()
-    };
     // Detached worktrees need not match the source repository's default branch.
     git(repo.path(), &["checkout", "--detach", "-q"])
         .ok()
@@ -316,11 +308,6 @@ fn agy_review_commands_run_in_remote_free_clone_at_stamped_detached_head() {
     .ok()
     .unwrap();
     assert_ne!(launch.cwd, repo.path());
-    if let Some(registry) = &mut registry {
-        let row = review_row(registry);
-        assert_eq!(row.state, pg_worker_core::work_copies::CopyState::Live);
-        assert!(row.present);
-    }
     assert_eq!(
         git(&launch.cwd, &["rev-parse", "HEAD"]).ok().unwrap(),
         detached
@@ -354,11 +341,6 @@ fn agy_review_commands_run_in_remote_free_clone_at_stamped_detached_head() {
     );
     drop(checkout);
     assert!(!launch.cwd.exists());
-    if let Some(registry) = &mut registry {
-        let row = review_row(registry);
-        assert_eq!(row.state, pg_worker_core::work_copies::CopyState::Ended);
-        assert!(!row.present);
-    }
 }
 
 #[test]

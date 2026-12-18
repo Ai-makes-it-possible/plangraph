@@ -1,7 +1,7 @@
 # Python to Rust migration plan (D-5912)
 
 New code is Rust with Rust tests; no new Python or shell file; an allowlist line
-needs an operator D-id. Existing Python fixes remain allowed until each port.
+needs an operator D-id. D-7207 freezes existing Python while its callers migrate.
 
 The language gate now runs in `rust/pg-policy`; `tools/check_new_code_lang.py`
 is its compatibility launcher. Both policy and allowlist come from the selected

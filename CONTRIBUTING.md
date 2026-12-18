@@ -533,6 +533,8 @@ entry point also runs all these rules. Hook, CI and fast checks share
 `scrub_check.scan_content`; committed checks exclude inherited line occurrences.
 The SSH tests' loopback and documentation-range IPv6 values are scoped by file,
 rule, and SHA-256 in `scrub_ci.toml`.
+The worker-core Cargo manifest has a value-scoped high-entropy exception for
+the public Windows SDK process feature.
 
 Install the pre-push scrub gate (scans the files changed in the pushed commits with
 `tools/split/scrub_check.py`, refuses on any hit, prints only `file:line: rule`):
@@ -843,6 +845,10 @@ setting `PG_LESSON_FIX_COMMIT`. A missing or unverified Class-Search record
 is filed as a LESSON-TO-GATE failure.
 
 ## Fast local CI (D-6054)
+
+The Rust suite uses cacheable compiler outputs for both the warm-slot
+preparation and the test command. A numbered slot also keeps its checkout so
+Cargo can keep the fingerprints of unchanged crates across revisions.
 
 Push preflight reports the revision used for its credential scrub and includes
 the command and exception detail when a check family fails to start or prepare.

@@ -166,8 +166,13 @@ fn commands(
         ])]);
     }
     if class == "pytest-postgres" {
-        let within = pg_worker_core::pytest_postgres::inventory(&checkout.root, head)
+        let mut within = pg_worker_core::pytest_postgres::inventory(&checkout.root, head)
             .map_err(|error| error.to_string())?;
+        // Pytest takes the contract directory as a suite, even when Git has no entries under it.
+        let contract = "tests/contract";
+        if checkout.root.join(contract).is_dir() && !within.iter().any(|path| path == contract) {
+            within.insert(0, contract.to_owned());
+        }
         if within.is_empty() {
             return Err("the pinned tree has no PostgreSQL tests".into());
         }

@@ -1,0 +1,1 @@
+Add a read-only Omnigraph outage copy refreshed by `og-memory snapshot-pull`. CLI recall reports the copy's commit and age when central reads fail. CLI remember retains validated unsynced input for explicit replay.

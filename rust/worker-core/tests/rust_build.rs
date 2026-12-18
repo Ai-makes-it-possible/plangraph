@@ -212,3 +212,29 @@ fn no_build_path_hard_codes_cargo_settings() {
     }
     assert!(found.is_empty(), "hard-coded cargo settings: {found:?}");
 }
+
+#[test]
+fn suite_builds_use_the_cacheable_profile_and_writer_builds_keep_incremental() {
+    let settings = RustBuild::resolve(None, &none);
+    let mut suite = Command::new("cargo");
+    settings.apply_suite(&mut suite, 2);
+    assert!(suite.get_envs().any(|(key, value)| {
+        key == "CARGO_INCREMENTAL" && value.is_some_and(|value| value == "0")
+    }));
+
+    let mut writer = Command::new("cargo");
+    settings.apply(&mut writer, 2);
+    assert!(writer.get_envs().any(|(key, value)| {
+        key == "CARGO_INCREMENTAL" && value.is_some_and(|value| value == "1")
+    }));
+}
+
+#[test]
+fn host_build_drive_owns_the_sccache_directory() {
+    let profile = HostProfile::parse(
+        "host = 'fixture'\n[[drives]]\npath = '/fixture/build'\nroles = ['build']\norder = 1\n",
+    )
+    .unwrap();
+    let env = profile.env("/fixture/home", 0, &|_| Some(100));
+    assert_eq!(env["SCCACHE_DIR"], "/fixture/build/plangraph/sccache");
+}

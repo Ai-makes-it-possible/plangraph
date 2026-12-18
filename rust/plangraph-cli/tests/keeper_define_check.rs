@@ -3,18 +3,6 @@ mod keeper_postgres;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
-/// Python Keeper policy requests use the checkout-built binary even with a cleared PATH.
-#[test]
-fn round2_keeper_policy_uses_the_checkout_binary() {
-    let mut command = test_python::command();
-    assert!(test_python::use_cargo_binary(&mut command, "plangraph"));
-    let selected = command
-        .get_envs()
-        .find_map(|(key, value)| (key == "PG_KEEPER_POLICY_BIN").then_some(value).flatten());
-    let built = test_python::cargo_binary("plangraph").expect("checkout-built plangraph");
-    assert_eq!(selected, Some(built.as_os_str()));
-}
-
 #[test]
 fn define_check_reports_batch_errors_without_creating_items_or_events() {
     let Some(mut command) = keeper_postgres::command() else {

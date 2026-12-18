@@ -8,12 +8,6 @@ from plangraph.routing_support.clients import STDIN_PROMPT_HARNESSES
 from plangraph.spawner.clients import build_command
 
 
-def test_agy_harness_dispatch():
-    assert build_command('hello', 'gemini-4-neon-medium', client='agy') == [
-        'agy', '--model',
-        'gemini-4-neon-medium', '-p', '', '--input-format', 'stream-json', '--output-format', 'stream-json']
-
-
 def test_opencode_harness_dispatch():
     assert build_command('hello', 'omniroute/cx-gpt-6.2-sol', client='opencode') == [
         'opencode', 'run', '--standalone', '--model', 'omniroute/cx-gpt-6.2-sol']

@@ -1,6 +1,8 @@
 # enforce-after: 2026-11-08
 # Docs mapping for plangraph (rule D-653)
 # New docs/<area>/<ITEM>.md fragments can satisfy the corresponding shared reference.
+rust/og-memory/** -> docs/og-memory-contract.md
+rust/og-memory/src/local_copy*.rs -> docs/og-memory-contract.md
 skills/profiling/** -> docs/TESTING.md
 rust/pg-ctx/** -> docs/repo-mirror.md
 rust/pg-hook/** -> docs/rust-hooks.md
@@ -41,6 +43,7 @@ src/plangraph/routing_support/review_mode.py -> docs/lean-review-harness.md
 src/plangraph/routing_support/risk.py -> docs/operations/spawner-risk-assessment.md
 src/plangraph/spawner/** -> docs/SPAWNER.md
 rust/pg-spawnd/src/reconcile_supervisors.rs -> docs/SPAWNER.md
+rust/pg-spawnd/tests/watchdog_delivery.rs -> docs/stall-watchdog.md
 rust/pg-spawnd/src/native_writer_resume_supervisor_tests.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/adapter_scope.rs -> docs/SPAWNER.md
 rust/pg-spawnd/tests/reconcile_supervisors.rs -> docs/SPAWNER.md
@@ -91,6 +94,7 @@ rust/pg-spawnd/tests/mcp_run_receipts.rs -> docs/SPAWNER.md
 rust/worker-core/src/bin/pg_disk_hygiene/transient_units.rs -> docs/host-tools.md
 rust/worker-core/src/cargo_lock_holders.rs -> docs/operations/spawner-disk-admission.md
 rust/pg-repo-sync/src/preserve.rs -> docs/host-tools.md
+rust/pg-repo-sync/src/refresh.rs -> docs/host-tools.md
 rust/worker-core/src/cargo_pool_command.rs -> docs/operations/spawner-disk-admission.md
 rust/worker-core/src/cargo_cache_windows.rs -> docs/operations/spawner-disk-admission.md
 rust/plangraph-cli/src/host_sync_release/refresh_main.rs -> deploy/systemd/README.md
@@ -129,6 +133,7 @@ rust/plangraph-cli/tests/keeper_define_check.rs -> docs/KEEPER.md
 rust/plangraph-cli/src/brief_tests.rs -> CONTRIBUTING.md
 rust/pg-spawnd/src/batch_writer_brief_tests.rs -> docs/SPAWNER.md
 rust/pg-repo-sync/tests/preserve.rs -> docs/host-tools.md
+rust/pg-repo-sync/tests/refresh.rs -> docs/host-tools.md
 rust/pg-repo-sync/tests/support/sync.rs -> docs/host-tools.md
 rust/pg-spawnd/src/native_writer_check_host.rs -> docs/SPAWNER.md
 rust/plangraph-cli/src/fast_check_affected.rs -> docs/native-codex-writer.md
@@ -370,3 +375,9 @@ rust/worker-core/src/writer_prompt.rs -> docs/rust-hooks.md
 rust/worker-core/src/host_projection_cli.rs -> docs/fleet-sync.md
 rust/test_support/python.rs -> docs/TESTING.md
 rust/worker-core/tests/push_shared_target.rs -> docs/TESTING.md
+
+rust/og-memory/** -> docs/og-memory-contract.md
+rust/worker-core/src/compiler_cache.rs -> docs/host-tools.md
+rust/plangraph-cli/src/setup_compiler_cache.rs -> docs/host-tools.md
+deploy/systemd/plangraph-sccache.service -> docs/host-tools.md
+deploy/systemd/plangraph-sccache-check.* -> docs/host-tools.md

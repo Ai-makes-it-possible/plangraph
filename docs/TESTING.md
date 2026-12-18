@@ -65,7 +65,9 @@ Pytest CI environment (read by `tests/conftest.py`, implemented in `tests/_split
   Full runs use four shards per backend. Affected runs keep their smaller matrices
   where the hosted or Postgres job already uses three shards.
   The shared release helper stages its binary from the runner's Cargo target,
-  using `rust/target` when the runner does not specify a target directory.
+  using `rust/target` when the runner does not specify a target directory. The
+  fleet helper exposes that checkout's CLI to the ready and train fixtures
+  through `PLANGRAPH_CI_BIN` and `PLANGRAPH_TEST_CLI`.
   The Postgres collection check and test run both omit unmatched keeper test globs.
   CI contract tests check each full-tier selector consumer and Python install by job and YAML
    field, including both Python matrices and their timing uploads. The README smoke job
@@ -139,6 +141,12 @@ Targets: typical affected run under 3 minutes; full parallel run under 8 minutes
 These are performance goals, not assertions to weaken when a host is overloaded.
 
 ## Preflight Rust target and sccache
+
+A clean persistent fast-check slot advances with an ordinary detached
+checkout, preserving timestamps of unchanged files even when Git has stale
+index stat data. A slot with tracked edits uses a forced checkout to restore
+the requested tree. Fast-check Cargo output uses plain diagnostics for the
+check log and its parsers.
 
 Install the repository-pinned cargo-nextest release (see `.github/actions/setup-nextest/action.yml`)
 for Rust preflight. Ordinary preflight runs the selected Rust cases using
@@ -356,8 +364,10 @@ Rust integration tests hold the disposable cluster open until the fixture
 command exits. When `PLANGRAPH_TEST_PG_DSN` names an authorized database,
 missing Python dependencies are errors. Without that setting, tests can skip
 when the local PostgreSQL tools or `psycopg` are unavailable.
-The PostgreSQL spawner shard also runs the work-copy lock and lifecycle
-regressions with that test DSN. The shared Python fixture uses
+The PostgreSQL shards select Keeper and Spawner integration tests from the
+archive. The Spawner shard also selects the worker-core work-copy lock and
+lifecycle regressions and the spawner review-checkout lifecycle case by name.
+These cases use the shard's test DSN. The shared Python fixture uses
 `PG_KEEPER_POLICY_BIN` to pin Keeper policy calls to the checkout-built CLI.
 
 The native PostgreSQL entry runner reads its test inventory from the pinned

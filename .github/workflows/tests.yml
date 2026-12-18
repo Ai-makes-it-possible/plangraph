@@ -747,7 +747,7 @@ jobs:
             cd rust
             # These fixtures do not use the jail helper included in the workspace archive.
             cargo nextest archive --locked --config-file /dev/null -p plangraph-cli -p pg-spawnd -p pg-worker-core \
-              --lib \
+              --lib --bin pg-spawnd \
               --test landing_stages --test landing_consumed --test landing_report --test landing_settlement \
               --test inbox_watermark \
               --test keeper_define_check --test keeper_priority_range --test host_link_bridge --test hand_run \
@@ -850,11 +850,12 @@ jobs:
         with:
           seconds: '705'
           command: |
-            export PLANGRAPH_TEST_PG_DSN="$PG_DSN"
+            export PLANGRAPH_TEST_PG_DSN="${PG_DSN:?PostgreSQL fixture DSN is required}"
             cd rust
             export PATH="$PWD/target/debug:$PATH"
             cargo nextest run --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst" \
-              --extract-to "$PWD" --workspace-remap "$PWD" --no-tests=fail -E 'package(plangraph-cli) | binary(keeper_placement_report)'
+              --extract-to "$PWD" --workspace-remap "$PWD" --no-tests=fail \
+              -E 'kind(test) & (package(plangraph-cli) | binary(=keeper_placement_report))'
       - name: Spawner integration fixture on PostgreSQL
         if: matrix.shard == 1
         timeout-minutes: 10
@@ -862,12 +863,14 @@ jobs:
         with:
           seconds: '585'
           command: |
-            export PLANGRAPH_TEST_PG_DSN="$PG_DSN"
+            export PLANGRAPH_TEST_PG_DSN="${PG_DSN:?PostgreSQL fixture DSN is required}"
             cd rust
             export PATH="$PWD/target/debug:$PATH"
             cargo nextest run --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst" \
               --extract-to "$PWD" --workspace-remap "$PWD" --no-tests=fail \
-              -E 'package(pg-spawnd) | (package(pg-worker-core) & test(/postgres_tracks_creation|registry_waits_past_sql_timeouts|postgres_ends_a_checkout/))'
+              -E '(package(pg-spawnd) & kind(test))
+                  | (package(pg-spawnd) & kind(bin) & test(=review_retry::cargo_tests::postgres_review_checkout_lifecycle))
+                  | (package(pg-worker-core) & kind(lib) & test(/postgres_tracks_creation|registry_waits_past_sql_timeouts|postgres_ends_a_checkout/))'
       # The pg-telemetry keeper queries against this job's Postgres: schema or parity drift fails here.
       - name: pg-telemetry Postgres parity
         if: matrix.shard == 0
