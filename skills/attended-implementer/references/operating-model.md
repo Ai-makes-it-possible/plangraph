@@ -229,6 +229,8 @@ queue checks are green. A ready pull request needs no separate owner approval.
 
 ## Quality
 
+Use [test coverage](../../test-coverage/SKILL.md) to select and verify affected landing checks.
+
 - Every issue becomes a lesson row and a keeper item whose done criterion is a gate, check or test that stops
   the issue from recurring; a note to be careful is no fix. This is the last step of every pass: each error,
   refusal, wait or repeated hand step since the previous pass gets such an item (or `plangraph lessons seen`

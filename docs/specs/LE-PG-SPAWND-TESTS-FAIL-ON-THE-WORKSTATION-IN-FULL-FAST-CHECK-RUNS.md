@@ -5,7 +5,7 @@ Outcome. A native writer on a loaded work host earns its exact-head green fast-c
 - plan_source. Keeper item plangraph:LE-PG-SPAWND-TESTS-FAIL-ON-THE-WORKSTATION-IN-FULL-FAST-CHECK-RUNS, priority 10, routing D-7028 and D-7038, specification round 1 and supplied measurements.
 - base commit. 506c0cf41b72cb3e5aab7a08a11dec45b8b6ed64
 - card SHA-256. 031f5448552b3137f4360bde59cd1d3ce4ceb919fb434735f1f09868a8dfd43d
-- tree SHA-256. 0f34dd6584124f9f749a84c84a6f5cc60ba89297b524d63529424ff1eb5599ce
+- tree SHA-256. 670f283f57aef4d172155744f20ae3a4f97c475e3117f38eded7f0e9774f5468
 - evidence_after_deploy. Live, owned by the operator. On the work host, record three full `plangraph fast-checks --owned-worktree` invocations of one committed head that selects pg-spawnd, from inside a native writer run. Retain the run ID, full head, each command exit, each exact-head `result green` receipt with `check pg-spawnd/test rc=0`, the native skip count and the start of review for that head. Keep all three receipts or copies before reruns replace them. X12 defines the readback.
 
 ## Decisions
@@ -90,9 +90,9 @@ Every node below is a test name in the stated file. Names introduced by this ite
 - R10. Use the tree as the closed write/read set. Add the named changelog fragment and update the native writer doc in the same change. Preserve the recorded decision IDs. The live canary and deployment are operator work. The writer reports test node results, verbatim full-suite summaries and any named live skips.
 - N1. No test deletion, weak assertions, gate bypass, fixed test thread cap, retry of a whole failed suite as a success condition, routing change, or policy/config change. Production host probes and launch permissions retain their current coverage and behavior. docs/SPAWNER.md is at 668 lines and receives zero changes.
 
-## Line budgets
+## Final file sizes
 
-The tree label gives the base line count, maximum total changed lines (additions plus deletions) and maximum final line count for every write path. The maximum final count is base plus the budget, capped at 780 and at any smaller `tools/check_file_size.py --doc-headroom` cap. The scrub-isolation edit in rust/pg-spawnd/src/native_writer_host_tests.rs has an explicit exception to the 780-line cap, with 781 base lines, at most 19 changed lines and at most 800 final lines. Count new files from zero. Use tracked line counts at the stated base. The gate has an 800-line general limit and applies a 668-line cap to docs/SPAWNER.md with headroom (tools/check_file_size.py:47–51,238–260,322–325). Use no baseline or allowlist changes.
+The tree records base and final file sizes. The final ceiling is 780 lines unless the tree gives a smaller ceiling or a named exception. Apply the file-size checker's lane headroom too. The scrub-isolation edit in rust/pg-spawnd/src/native_writer_host_tests.rs has an explicit exception to the 780-line cap, with 781 base lines and at most 800 final lines. Count new files from zero. Use tracked line counts at the stated base. The gate has an 800-line general limit and applies a 668-line cap to docs/SPAWNER.md with headroom (tools/check_file_size.py:47–51,238–260,322–325). Use no baseline or allowlist changes.
 
 ## Open points for design approval
 

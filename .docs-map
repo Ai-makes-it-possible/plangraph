@@ -373,6 +373,8 @@ rust/worker-core/src/writer_prompt.rs -> docs/rust-hooks.md
 rust/worker-core/src/host_projection_cli.rs -> docs/fleet-sync.md
 rust/test_support/python.rs -> docs/TESTING.md
 rust/worker-core/tests/push_shared_target.rs -> docs/TESTING.md
+
+rust/og-memory/** -> docs/og-memory-contract.md
 rust/worker-core/src/compiler_cache.rs -> docs/host-tools.md
 rust/plangraph-cli/src/setup_compiler_cache.rs -> docs/host-tools.md
 deploy/systemd/plangraph-sccache.service -> docs/host-tools.md

@@ -4,8 +4,8 @@ Outcome. Admit each build to the eligible work disk with the most free bytes and
 
 - plan_source. Keeper brief for plangraph:WS-WORK-DRIVES-BUILD-POOL, priority 10, routing D-6987, with the supplied 2026-11-26 measurements.
 - base commit. 506c0cf41b72cb3e5aab7a08a11dec45b8b6ed64
-- card SHA-256. e88d3495abeafc2bc27e4676fdedef1707c9feab0a354d4a0ad88fc0273af0df
-- tree SHA-256. 6de59a69a2fa25af3dcc4e2efb9a7428bd1c46167e7a7dbc1ad4b8c4d11d9f63
+- card SHA-256. 6a397c461af12af50398c8763fc0e3a1d5a1c35d9ef57612445e4e15b743e168
+- tree SHA-256. e0731f0064dba025edf6e496bebe3ab67079ab18e6b68fd0c9dc32da025800b1
 - evidence_after_deploy. On the work host, retain one accepted native run record, its admission samples and a dry-run hygiene report. Verify S1 with the extra filesystem available and again after an operator-observed restart with it unavailable.
 
 ## Decisions
@@ -59,57 +59,57 @@ Outcome. Admit each build to the eligible work disk with the most free bytes and
 
 ### File budgets
 
-Measure current lines at the base commit above using `splitlines()`, with zero for a new path. The tree and card cap added plus deleted lines independently of final file size. Every final ceiling is the minimum of current lines plus the changed-lines cap and the applicable final limit. The final limit is 780, except `docs/SPAWNER.md` uses the 668-line lane cap. A current count above the final ceiling requires a net reduction. Keep `cargo_pool.rs` and the disk hygiene changes small as directed under R1. [tools/check_file_size.py:36–51,238–260; tools/preflight.py:635–638]
+Measure current lines at the base commit above using `splitlines()`, with zero for a new path. The tree and card record the ceiling for each final file. The final limit is 780, except `docs/SPAWNER.md` uses the 668-line lane cap. A current count above the final ceiling requires a net reduction. Keep `cargo_pool.rs` and the disk hygiene changes small as directed under R1. [tools/check_file_size.py:36–51,238–260; tools/preflight.py:635–638]
 
-| Write path | Current lines | Max changed lines | Max final lines |
-| --- | ---: | ---: | ---: |
-| `changelog.d/WS-WORK-DRIVES-BUILD-POOL.md` | 0 | 12 | 12 |
-| `deploy/manifest.toml` | 497 | 4 | 501 |
-| `deploy/systemd/README.md` | 238 | 45 | 283 |
-| `deploy/systemd/disk-hygiene.env.example` | 18 | 12 | 30 |
-| `deploy/systemd/pg-disk-hygiene.service` | 10 | 4 | 14 |
-| `docs/SPAWNER.md` | 668 | 2 | 668 |
-| `docs/contributing/WS-WORK-DRIVES-BUILD-POOL.md` | 0 | 12 | 12 |
-| `docs/operations/spawner-disk-admission.md` | 111 | 110 | 221 |
-| `rust/pg-spawnd/src/hand_run.rs` | 249 | 70 | 319 |
-| `rust/pg-spawnd/src/host_tools.rs` | 146 | 90 | 236 |
-| `rust/pg-spawnd/src/native_writer_commands.rs` | 398 | 80 | 478 |
-| `rust/pg-spawnd/src/native_writer_host.rs` | 550 | 90 | 640 |
-| `rust/pg-spawnd/src/native_writer_host_sandbox_tests.rs` | 304 | 65 | 369 |
-| `rust/pg-spawnd/src/native_writer_review.rs` | 626 | 18 | 644 |
-| `rust/pg-spawnd/src/native_writer_session.rs` | 168 | 35 | 203 |
-| `rust/pg-spawnd/src/session/cargo_env.rs` | 100 | 60 | 160 |
-| `rust/pg-spawnd/src/session/mod.rs` | 394 | 12 | 406 |
-| `rust/pg-spawnd/tests/host_tools.rs` | 70 | 95 | 165 |
-| `rust/pg-spawnd/tests/native_writer.rs` | 544 | 75 | 619 |
-| `rust/plangraph-cli/src/fast_check_target.rs` | 336 | 75 | 411 |
-| `rust/plangraph-cli/src/fast_check_worktree.rs` | 135 | 35 | 170 |
-| `rust/plangraph-cli/src/fast_checks.rs` | 500 | 35 | 535 |
-| `rust/plangraph-cli/src/host_sync_release.rs` | 376 | 45 | 421 |
-| `rust/plangraph-cli/tests/host_sync_env/disk.rs` | 119 | 1 | 120 |
-| `rust/worker-core/src/bin/pg-disk-hygiene.rs` | 556 | 45 | 601 |
-| `rust/worker-core/src/bin/pg-host-readiness.rs` | 117 | 16 | 133 |
-| `rust/worker-core/src/bin/pg_disk_hygiene/tests.rs` | 422 | 110 | 532 |
-| `rust/worker-core/src/cargo_build_target.rs` | 0 | 325 | 325 |
-| `rust/worker-core/src/cargo_cache.rs` | 313 | 100 | 413 |
-| `rust/worker-core/src/cargo_pool.rs` | 426 | 30 | 456 |
-| `rust/worker-core/src/cargo_pool_trim.rs` | 434 | 30 | 464 |
-| `rust/worker-core/src/disk_hygiene_plan_discovery.rs` | 474 | 60 | 534 |
-| `rust/worker-core/src/disk_runtime.rs` | 594 | 45 | 639 |
-| `rust/worker-core/src/host_readiness.rs` | 393 | 45 | 438 |
-| `rust/worker-core/src/lib.rs` | 149 | 4 | 153 |
-| `rust/worker-core/src/reaper.rs` | 388 | 14 | 402 |
-| `rust/worker-core/src/work_disks.rs` | 129 | 55 | 184 |
-| `rust/worker-core/tests/work_disks.rs` | 58 | 170 | 228 |
-| `src/plangraph/spawner/host_ready.py` | 739 | 185 | 780 |
-| `src/plangraph/spawner/host_ready_source.py` | 491 | 230 | 721 |
-| `src/plangraph/spawner/overflow.py` | 798 | 95 | 780 |
-| `src/plangraph/spawner/seat_spawn.py` | 791 | 85 | 780 |
-| `src/plangraph/spawner/service.py` | 634 | 20 | 654 |
-| `tests/test_cargo_data_drive_target.py` | 35 | 110 | 145 |
-| `tests/test_host_ready.py` | 743 | 45 | 780 |
-| `tests/test_preflight.py` | 730 | 65 | 780 |
-| `tools/preflight.py` | 783 | 150 | 780 |
+| Write path | Current lines | Max final lines |
+| --- | ---: | ---: |
+| `changelog.d/WS-WORK-DRIVES-BUILD-POOL.md` | 0 | 12 |
+| `deploy/manifest.toml` | 497 | 501 |
+| `deploy/systemd/README.md` | 238 | 283 |
+| `deploy/systemd/disk-hygiene.env.example` | 18 | 30 |
+| `deploy/systemd/pg-disk-hygiene.service` | 10 | 14 |
+| `docs/SPAWNER.md` | 668 | 668 |
+| `docs/contributing/WS-WORK-DRIVES-BUILD-POOL.md` | 0 | 12 |
+| `docs/operations/spawner-disk-admission.md` | 111 | 221 |
+| `rust/pg-spawnd/src/hand_run.rs` | 249 | 319 |
+| `rust/pg-spawnd/src/host_tools.rs` | 146 | 236 |
+| `rust/pg-spawnd/src/native_writer_commands.rs` | 398 | 478 |
+| `rust/pg-spawnd/src/native_writer_host.rs` | 550 | 640 |
+| `rust/pg-spawnd/src/native_writer_host_sandbox_tests.rs` | 304 | 369 |
+| `rust/pg-spawnd/src/native_writer_review.rs` | 626 | 644 |
+| `rust/pg-spawnd/src/native_writer_session.rs` | 168 | 203 |
+| `rust/pg-spawnd/src/session/cargo_env.rs` | 100 | 160 |
+| `rust/pg-spawnd/src/session/mod.rs` | 394 | 406 |
+| `rust/pg-spawnd/tests/host_tools.rs` | 70 | 165 |
+| `rust/pg-spawnd/tests/native_writer.rs` | 544 | 619 |
+| `rust/plangraph-cli/src/fast_check_target.rs` | 336 | 411 |
+| `rust/plangraph-cli/src/fast_check_worktree.rs` | 135 | 170 |
+| `rust/plangraph-cli/src/fast_checks.rs` | 500 | 535 |
+| `rust/plangraph-cli/src/host_sync_release.rs` | 376 | 421 |
+| `rust/plangraph-cli/tests/host_sync_env/disk.rs` | 119 | 120 |
+| `rust/worker-core/src/bin/pg-disk-hygiene.rs` | 556 | 601 |
+| `rust/worker-core/src/bin/pg-host-readiness.rs` | 117 | 133 |
+| `rust/worker-core/src/bin/pg_disk_hygiene/tests.rs` | 422 | 532 |
+| `rust/worker-core/src/cargo_build_target.rs` | 0 | 325 |
+| `rust/worker-core/src/cargo_cache.rs` | 313 | 413 |
+| `rust/worker-core/src/cargo_pool.rs` | 426 | 456 |
+| `rust/worker-core/src/cargo_pool_trim.rs` | 434 | 464 |
+| `rust/worker-core/src/disk_hygiene_plan_discovery.rs` | 474 | 534 |
+| `rust/worker-core/src/disk_runtime.rs` | 594 | 639 |
+| `rust/worker-core/src/host_readiness.rs` | 393 | 438 |
+| `rust/worker-core/src/lib.rs` | 149 | 153 |
+| `rust/worker-core/src/reaper.rs` | 388 | 402 |
+| `rust/worker-core/src/work_disks.rs` | 129 | 184 |
+| `rust/worker-core/tests/work_disks.rs` | 58 | 228 |
+| `src/plangraph/spawner/host_ready.py` | 739 | 780 |
+| `src/plangraph/spawner/host_ready_source.py` | 491 | 721 |
+| `src/plangraph/spawner/overflow.py` | 798 | 780 |
+| `src/plangraph/spawner/seat_spawn.py` | 791 | 780 |
+| `src/plangraph/spawner/service.py` | 634 | 654 |
+| `tests/test_cargo_data_drive_target.py` | 35 | 145 |
+| `tests/test_host_ready.py` | 743 | 780 |
+| `tests/test_preflight.py` | 730 | 780 |
+| `tools/preflight.py` | 783 | 780 |
 
 ### Implementation
 

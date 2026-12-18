@@ -2,7 +2,6 @@
   "project": "plangraph",
   "line_caps": {
     "rust/worker-core/src/worktree_disk_tests.rs": {
-      "max_changed_lines": 34,
       "max_final_lines": 430
     }
   },

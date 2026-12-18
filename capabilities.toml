@@ -48,3 +48,6 @@ documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 
 ["plangraph merge-close --keeper-scope"]
 documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
+
+["pg-disk-hygiene affected-test scratch"]
+documentation = "docs/host-tools.md"
