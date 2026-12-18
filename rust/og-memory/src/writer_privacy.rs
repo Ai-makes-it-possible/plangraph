@@ -43,24 +43,39 @@ impl WriterPrivacy {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::PermissionsExt};
+    use pg_worker_core::executable_test_support::write_private_executable;
+    use std::{
+        fs::{self, Permissions},
+        os::unix::fs::PermissionsExt,
+    };
 
     /// Refuse identifiers from shared files and accept owner-only regular files.
     #[test]
     fn writer_terms_require_private_regular_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("terms");
-        fs::write(&path, "fictional-workspace\n").unwrap();
-        for mode in [0o640, 0o604, 0o660, 0o700] {
-            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        write_private_executable(&path, "fictional-workspace\n");
+        assert_eq!(
+            WriterPrivacy::load(&path).err(),
+            Some(Error::Outage),
+            "mode 700"
+        );
+        for permissions in [
+            Permissions::from_mode(0o640),
+            Permissions::from_mode(0o604),
+            Permissions::from_mode(0o660),
+        ] {
+            let mode = permissions.mode();
+            fs::set_permissions(&path, permissions).unwrap();
             assert_eq!(
                 WriterPrivacy::load(&path).err(),
                 Some(Error::Outage),
                 "mode {mode:o}"
             );
         }
-        for mode in [0o600, 0o400] {
-            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        for permissions in [Permissions::from_mode(0o600), Permissions::from_mode(0o400)] {
+            let mode = permissions.mode();
+            fs::set_permissions(&path, permissions).unwrap();
             assert!(WriterPrivacy::load(&path).is_ok(), "mode {mode:o}");
         }
         assert_eq!(WriterPrivacy::load(dir.path()).err(), Some(Error::Outage));

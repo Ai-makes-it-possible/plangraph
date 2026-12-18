@@ -46,6 +46,7 @@ pub(super) fn open_private_file(path: &Path) -> Result<File, Error> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use pg_worker_core::executable_test_support::write_private_executable;
     use std::{
         io::Write,
         os::unix::fs::{OpenOptionsExt, PermissionsExt},
@@ -70,7 +71,7 @@ mod tests {
         let value = format!("local-{}", std::process::id());
         file.write_all(value.as_bytes()).unwrap();
         assert!(read_token(&path).is_ok_and(|s| s == value));
-        for mode in [0o640, 0o604, 0o700, 0o660] {
+        for mode in [0o640, 0o604, 0o660] {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
             assert!(matches!(read_token(&path), Err(Error::Outage)));
         }
@@ -81,5 +82,8 @@ mod tests {
             read_token(path.parent().unwrap()),
             Err(Error::Outage)
         ));
+        drop(file);
+        write_private_executable(&path, value);
+        assert!(matches!(read_token(&path), Err(Error::Outage)));
     }
 }
