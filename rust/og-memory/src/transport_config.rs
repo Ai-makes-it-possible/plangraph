@@ -28,8 +28,12 @@ pub(crate) fn configured_transport(writer: bool) -> Result<Http, &'static str> {
     let base = std::env::var(base_key).ok();
     let token = std::env::var_os(token_key);
     let terms = std::env::var_os(WRITER_TERMS_KEY);
-    let config = if base.is_none() || token.is_none() || (writer && terms.is_none()) {
-        match std::fs::read_to_string(config_path(file)?) {
+    let config = if let Some(path) =
+        (base.is_none() || token.is_none() || (writer && terms.is_none()))
+            .then(|| config_path(file))
+            .flatten()
+    {
+        match std::fs::read_to_string(path) {
             Ok(config) => parse_env_file(&config)
                 .map_err(|_| "HttpConfigurationUnavailable")?
                 .into_iter()
@@ -69,7 +73,7 @@ pub(crate) fn configured_transport(writer: bool) -> Result<Http, &'static str> {
 }
 
 /// Use the same per-user config directory as the launcher.
-fn config_path(file: &str) -> Result<PathBuf, &'static str> {
+fn config_path(file: &str) -> Option<PathBuf> {
     std::env::var_os("XDG_CONFIG_HOME")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
@@ -79,5 +83,4 @@ fn config_path(file: &str) -> Result<PathBuf, &'static str> {
                 .map(|home| PathBuf::from(home).join(".config"))
         })
         .map(|dir| dir.join("plangraph").join(file))
-        .ok_or("HttpUnconfigured")
 }
