@@ -63,17 +63,22 @@ pub fn wsl_exec(distro: &str, path: Option<&str>) -> io::Result<Vec<String>> {
     let mut args = Vec::from(["wsl.exe", "--distribution", distro, "--exec"].map(str::to_owned));
     if let Some(path) = path {
         // SSH joins the arguments for the Windows shell. Accept only plain absolute guest paths.
-        if !path.split(':').all(|dir| {
-            dir.starts_with('/')
-                && dir
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"_./+-".contains(&byte))
-        }) {
+        if !valid_wsl_path(path) {
             return Err(io::Error::other("invalid WSL PATH"));
         }
         args.extend(["/usr/bin/env".into(), format!("PATH={path}")]);
     }
     Ok(args)
+}
+
+/// Check the absolute guest paths accepted by the WSL shell transport.
+pub(crate) fn valid_wsl_path(path: &str) -> bool {
+    path.split(':').all(|dir| {
+        dir.starts_with('/')
+            && dir
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"_./+-".contains(&byte))
+    })
 }
 
 pub fn isolate_git(command: &mut Command) {

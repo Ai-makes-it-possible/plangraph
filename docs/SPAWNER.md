@@ -177,23 +177,8 @@ An implement run can place an explicit cwd on a ready registry worker when the c
 
 ### Installed run queries
 
-Host sync installs `plangraph-spawn` beside `pg-spawnd` in the user bin directory. The launcher uses that sibling even when PATH contains another executable. `plangraph-spawn --version` prints the sibling's package version without opening run state.
+See [installed spawner run queries](operations/spawner-run-queries.md) for the launcher, owner receipts, and bounded waits.
 
-Use `plangraph-spawn --state PATH status RUN_ID`, `wait RUN_ID`, `ps`, or `result RUN_ID` to read run metadata. For remote origin receipts these commands use the executing host's lifecycle journal, including for research runs without an item or a placed checkout. Wait follows a completed run's continuation within the original timeout. The checkout entry `tools/plangraph-spawn` and the Python module remain available for explicit compatibility use. Installed `spawn --wait SECONDS` uses the legacy adapter to admit work, then follows the admitted receipt with the Rust wait. See [Cross-host ps](spawner-ps.md#owner-projection) for the owner cursor and outage behavior.
-Never use `pgrep -f` wait loops, including in writer/seat briefs: they can match
-the waiting shell itself. Wait reads atomic run records, not process names;
-its timeout stops waiting, not the writer. Process waits use `plangraph wait-pid`
-(exact `--pid` or `--pid-file`, never a process-table cmdline scan), and
-`host_ready` probes non-unit sessions with `plangraph wait-pid --check --pid-file`
-for `.pid` targets or exact `pgrep -x --` otherwise.
-Set `env.PG_SESSION_UNIT` to a systemd unit, `.pid` file path, or exact process
-name (`comm`) to include a session probe. See the
-[WSL readiness and rollout notes](host-tools.md#three-host-writer-and-review-rollout).
-Migration note: a legacy `overflow-hosts.json` `session_unit` is no longer read; readiness
-takes the session from `env.PG_SESSION_UNIT` in the host's registry entry, and without it the
-session probe is skipped. Move the old value there, and replace a `pgrep -f` command-line
-substring (no longer matched under `pgrep -x --`) with a systemd unit name
-(`.service`/`.scope`/etc.), a `.pid` file path, or the exact process name (`comm`).
 A queued admission is rechecked for cancellation before placement, removed when a host accepts it, and finalized as failed if admission raises an exception. A native writer waiting for a build host records each worker refusal in its queue entry.
 An acceptance needs a `FILES READ:` line naming an opened repository file. Missing file evidence advances to the next leg in the same run, as do quota refusals, including zero-exit CLI refusals. `--no-fallthrough` stops after the failed leg and retains its reason. See [review quota fallthrough](review-quota-fallthrough.md).
 Review/seat routes record each failed, limited or not-served attempt with its reason
@@ -331,7 +316,7 @@ Split review requests use the running spawner's seat admission. Reviewers read
 their assigned patch from an ignored file in the review checkout. The spawner
 saves attempt identities before launch and keeps a usable verdict for each part.
 The shared split-review client sends its pinned request to `pg-spawnd review-parts`
-on standard input. Typed policy refusals retain their cause in the client.
+on standard input and passes the supervisor diagnostic to the caller.
 It reads patch entries in one Git diff and keeps each rename with both paths.
 Dry runs plan the manifest locally from the requested commits and configured
 limits, without requiring a checkout of the reviewed head or preparing seats.
@@ -373,8 +358,6 @@ minutes and can be set with the admitted leg's `first_output_seconds` setting.
 The run records the leg, deadline, prompt size and patch size where available.
 The [review leg catalog](../catalog/review-leg-limits.json) supplies the default
 changed-line and wall-clock ceilings. A route can tighten either ceiling.
-The split client keeps its string diagnostic for existing callers and can
-return a typed policy refusal to callers that need to distinguish it.
 Within its retry budget, a split scope sends the same prompt and patch to the
 next eligible leg in its required review slot.
 When attempts overlap, a change request takes precedence over a pass. A pass

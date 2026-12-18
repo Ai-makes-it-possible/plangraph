@@ -1,10 +1,5 @@
 use crate::git::{check_rev, git_bytes, GitError};
 use std::path::{Component, Path};
-use std::{
-    collections::BTreeSet,
-    fs,
-    io::{self, Read},
-};
 
 /// Classify a repository-relative test path and optional source for the keeper job.
 fn selects(path: &Path, source: &str) -> bool {
@@ -50,28 +45,6 @@ pub fn supports_postgres(source: &str) -> bool {
     !source.contains("sqlite3")
 }
 
-/// Partition the local selector's explicit files without spawning a second CLI.
-pub fn selected_files(root: &Path, selected: &[String]) -> io::Result<Vec<String>> {
-    let mut keeper = BTreeSet::new();
-    for relative in selected {
-        let path = Path::new(relative);
-        let file = root.join(path);
-        if !path.starts_with("tests")
-            || path.extension().is_none_or(|ext| ext != "py")
-            || path
-                .components()
-                .any(|component| component == Component::ParentDir)
-            || !file.is_file()
-        {
-            continue;
-        }
-        if selects(path, "") || selects(path, &fs::read_to_string(file)?) {
-            keeper.insert(relative.clone());
-        }
-    }
-    Ok(keeper.into_iter().collect())
-}
-
 /// Select the Postgres suite from the requested Git tree.
 pub fn inventory(root: &Path, head: &str) -> Result<Vec<String>, GitError> {
     check_rev(head)?;
@@ -105,16 +78,10 @@ pub fn inventory(root: &Path, head: &str) -> Result<Vec<String>, GitError> {
     Ok(paths)
 }
 
-/// Emit the classification as a JSON Boolean.
-pub fn read_source(path: &str, mut input: impl Read) -> io::Result<bool> {
-    let mut source = String::new();
-    input.read_to_string(&mut source)?;
-    Ok(selects(Path::new(path), &source))
-}
-
 /// A dirty checkout may contain a contract directory that the pinned head lacks.
 #[test]
 fn postgres_inventory_reads_only_the_requested_tree() {
+    use std::fs;
     let (repo, head) = crate::testutil::repo();
     let contract = repo.path().join("tests/contract");
     fs::create_dir_all(&contract).unwrap();
@@ -142,10 +109,11 @@ fn postgres_inventory_reads_only_the_requested_tree() {
     );
 }
 
-/// Explicit and import-derived matches go to Postgres once and SQLite-only imports stay local.
+/// A pinned inventory includes explicit and import-derived matches and excludes SQLite-only files.
 #[test]
-fn local_postgres_partition_classifies_the_selected_files() {
-    let repo = tempfile::tempdir().unwrap();
+fn postgres_inventory_classifies_committed_files() {
+    use std::fs;
+    let (repo, _) = crate::testutil::repo();
     fs::create_dir_all(repo.path().join("tests/contract")).unwrap();
     let files = [
         ("tests/test_keeper_example.py", ""),
@@ -162,18 +130,12 @@ fn local_postgres_partition_classifies_the_selected_files() {
     for (path, source) in files {
         fs::write(repo.path().join(path), source).unwrap();
     }
-    let tests = files
-        .into_iter()
-        .map(|(path, _)| path.to_owned())
-        .chain([
-            "tests/test_keeper_example.py".into(),
-            "tests/test_keeper_missing.py".into(),
-        ])
-        .collect::<Vec<_>>();
+    let head = crate::testutil::commit_all(repo.path(), "Add backend fixture sources");
+    fs::write(repo.path().join("tests/test_keeper_untracked.py"), "").unwrap();
     assert_eq!(
-        selected_files(repo.path(), &tests).unwrap(),
+        inventory(repo.path(), head.trim()).unwrap(),
         [
-            "tests/contract/test_fixture.py",
+            "tests/contract",
             "tests/test_inferred.py",
             "tests/test_keeper_example.py",
         ]

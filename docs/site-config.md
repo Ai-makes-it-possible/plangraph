@@ -104,6 +104,8 @@ environment file with `$HOME` substituted, and `drift` lists drives that are mis
 `min_free_gb` (exit 1).
 On Linux, `env` and `drift` verify that build, worktree, and WSL drives are mounted before
 using their free-space readings. An unmounted drive appears as missing.
+Host-run reserves a round-robin cursor under the shared drive cursor lock and reports
+a read or write failure before launching work.
 
 `keeper --as` runs the keeper client of `paths.checkout` in that checkout with `PG_URL`,
 `PG_TOKEN_FILE` and `PYTHONPATH` from the profile; a relative `--file` argument is made

@@ -155,10 +155,7 @@ fn hop(host: &Value, windows: bool, path: &str) -> Result<Map<String, Value>, Pr
         if let Some(raw) = host["env"].get("PATH") {
             let key = format!("{path}.env.PATH");
             let value = string_field(raw, &key)?;
-            if value
-                .bytes()
-                .any(|byte| !byte.is_ascii_alphanumeric() && !b" _./:+-".contains(&byte))
-            {
+            if !crate::host_command::valid_wsl_path(value) {
                 return Err(rejected(key, raw));
             }
             hop.insert("env".into(), json!({"PATH": value}));

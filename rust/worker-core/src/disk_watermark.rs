@@ -56,25 +56,31 @@ fn observe(
             active.remove(&device);
             continue;
         }
-        let mut directories: Vec<_> = paths
+        let directories: Option<Vec<_>> = paths
             .into_iter()
-            .filter_map(|path| {
+            .map(|path| {
                 measure(path, device).map(|bytes| Directory {
                     path: path.clone(),
                     bytes,
                 })
             })
             .collect();
-        directories.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
-        directories.truncate(TOP_CONSUMERS);
-        let alert = Alert {
-            free,
-            total,
-            directories,
-            measured_at: Some(now),
-        };
-        if active.insert(device, alert).is_none() {
+        let alert = active.entry(device).or_insert_with(|| {
             crossed.push(device);
+            Alert {
+                free,
+                total,
+                directories: Vec::new(),
+                measured_at: None,
+            }
+        });
+        alert.free = free;
+        alert.total = total;
+        if let Some(mut directories) = directories {
+            directories.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
+            directories.truncate(TOP_CONSUMERS);
+            alert.directories = directories;
+            alert.measured_at = Some(now);
         }
     }
     crossed
@@ -207,7 +213,11 @@ pub(crate) fn record_sampled<'a>(
         Ok(measurement)
     };
     let crossed = observe(&mut active, &roots, now, capacity, |path, _| {
-        measured.get(path).map(|row| row.1)
+        if complete {
+            measured.get(path).map(|row| row.1)
+        } else {
+            None
+        }
     });
     let updated = serde_json::to_vec(&active)?;
     if stored

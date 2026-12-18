@@ -87,6 +87,7 @@ pub fn reap_disposable(
                 report.freed_bytes = report.freed_bytes.saturating_add(bytes);
                 return Ok(bytes);
             }
+            check_removal_evidence(&row.path, end, &can_remove)?;
             Ok(row.size_bytes)
         });
         match result {
@@ -258,11 +259,7 @@ fn remove_disposable(
     can_remove: impl FnOnce(&Path) -> io::Result<bool>,
 ) -> io::Result<()> {
     verify_disposable(row, roots)?;
-    if Instant::now() >= end || !can_remove(&row.path)? {
-        return Err(io::Error::other(
-            "cleanup budget or process inventory protects checkout",
-        ));
-    }
+    check_removal_evidence(&row.path, end, can_remove)?;
     cleanup_policy::remove(
         &row.path,
         row.repository.as_deref(),
@@ -276,6 +273,20 @@ fn remove_disposable(
             delete_clone(&row.path)
         },
     )
+}
+
+/// Apply the same protection checks to a planned removal and an actual unlink.
+fn check_removal_evidence(
+    path: &Path,
+    end: Instant,
+    can_remove: impl FnOnce(&Path) -> io::Result<bool>,
+) -> io::Result<()> {
+    if Instant::now() >= end || !can_remove(path)? || Instant::now() >= end {
+        return Err(io::Error::other(
+            "cleanup budget or process inventory protects checkout",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

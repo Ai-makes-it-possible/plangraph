@@ -1,6 +1,28 @@
 use super::*;
 use serde_json::json;
 
+/// Project only WSL path values the launch and listing consumers can use.
+#[test]
+fn round3_projection_refuses_unusable_wsl_path_segments() {
+    for invalid in [
+        "",
+        "relative:/absolute",
+        "/path with space",
+        "/one::/two",
+        "/one:",
+    ] {
+        let mut input = registry();
+        input["hosts"][1]["env"]["PATH"] = json!(invalid);
+        assert!(generate(&input)
+            .unwrap_err()
+            .to_string()
+            .contains("hosts[1].env.PATH"));
+    }
+    let mut input = registry();
+    input["hosts"][1]["env"]["PATH"] = json!("/opt/guest-bin:/usr/bin");
+    assert!(generate(&input).is_ok());
+}
+
 /// Duplicate identifiers are rejected before filtering or publishing rows.
 #[test]
 fn round2_projection_refuses_duplicate_host_ids() {

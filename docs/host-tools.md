@@ -497,7 +497,16 @@ terminal run with a stale live registry row still needs the normal idle,
 ownership, publication and process checks. A clone with incomplete process
 evidence stays in place.
 
+Disposable removals refresh checkout pins, active run ownership and process
+references before unlinking. An unavailable registry leaves the rest of the
+maintenance pass and its disk diagnostics available.
+
 Disk hygiene records complete directory measurements in `disk-growth.json`.
 It raises a growth alarm when a device gains more than 10 GiB per hour across
 the measured directories. The alarm includes the five largest increases.
 A malformed sample is replaced by the next complete measurement.
+When a watermark scan cannot measure every root on a device, it updates the
+capacity counters and keeps the last complete directory sample and its time.
+
+Host comparison uses the larger of one-minute CPU load per core and CPU pressure
+expressed as a fraction. Equal scores are ordered by load, then pressure.

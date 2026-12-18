@@ -1,5 +1,12 @@
 use super::*;
 
+/// Drive filesystems mounted outside /mnt still cannot supply the native writer executable.
+#[test]
+fn round3_writer_refuses_a_windows_drive_mounted_outside_mnt() {
+    let mounts = "9 1 0:0 / /fixture/windows rw - drvfs C: rw";
+    assert!(require_native(Path::new("/fixture/windows/codex"), true, mounts).is_err());
+}
+
 const MOUNTS: &str = r"1 0 8:1 / / rw - ext4 /dev/root rw
 2 1 8:2 / /mnt/data rw - ext4 /dev/data rw
 3 1 0:3 / /mnt/c rw - 9p C:\ rw

@@ -1,6 +1,6 @@
 //! Successful transitions shared by live execution and replay.
 
-use pg_worker_core::batch_steps::{Classification, ResultOf, ReviewOutcome, Step, Verdict};
+use pg_worker_core::batch_steps::{Classification, ResultOf, Step, Verdict};
 
 #[derive(Debug)]
 pub(super) enum State {
@@ -99,10 +99,7 @@ impl State {
                 Step::Review {
                     head,
                     stamp,
-                    result:
-                        Completed {
-                            output: ReviewOutcome::Verdict(output),
-                        },
+                    result: Completed { output },
                 },
             ) => match output.verdict {
                 Verdict::Accept => State::Push {

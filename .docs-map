@@ -290,12 +290,12 @@ rust/plangraph-cli/tests/keeper_events/close_local.rs -> docs/KEEPER.md
 rust/plangraph-cli/tests/handoff_ready_fixture.rs -> docs/rust-hooks.md
 rust/plangraph-cli/tests/keeper_events/postgres_regressions.rs -> docs/keeper-postgres.md
 rust/plangraph-cli/src/keeper_events/brief_stats.rs -> docs/KEEPER.md
-rust/pg-spawnd/src/bin/plangraph-spawn.rs -> docs/SPAWNER.md
+rust/pg-spawnd/src/bin/plangraph-spawn.rs -> docs/operations/spawner-run-queries.md
 rust/pg-spawnd/src/records_ps.rs -> docs/spawner-ps.md
 rust/pg-spawnd/src/records_reap.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/run_owner_client.rs -> docs/spawner-ps.md
 rust/pg-spawnd/src/run_owner_wait.rs -> docs/spawner-ps.md
-rust/pg-spawnd/src/run_query_cli.rs -> docs/SPAWNER.md
+rust/pg-spawnd/src/run_query_cli.rs -> docs/operations/spawner-run-queries.md
 rust/pg-spawnd/tests/fleet_ps.rs -> docs/spawner-ps.md
 rust/pg-spawnd/tests/fleet_ps/waits.rs -> docs/spawner-ps.md
 rust/pg-spawnd/tests/runstate_generation.rs -> docs/SPAWNER.md
@@ -329,6 +329,7 @@ rust/worker-core/src/pytest_postgres.rs -> docs/TESTING.md
 rust/worker-core/src/host_profile/drive_policy.rs -> docs/host-tools.md
 rust/worker-core/src/disk_growth.rs -> docs/host-tools.md
 rust/worker-core/src/disk_watermark_tests.rs -> docs/host-tools.md
+rust/worker-core/tests/cpu_headroom.rs -> docs/host-tools.md
 rust/worker-core/src/cleanup_policy_owner_tests.rs -> docs/host-tools.md
 rust/worker-core/src/disk_runtime_windows.rs -> docs/host-tools.md
 rust/worker-core/src/work_disks/windows.rs -> docs/host-tools.md

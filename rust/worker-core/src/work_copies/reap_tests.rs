@@ -251,6 +251,27 @@ fn beta_regression_reaper_rechecks_after_process_inventory() {
     }
 }
 
+/// Failure to establish process ownership is evidence to keep the checkout.
+#[test]
+fn round3_reaper_retains_clone_after_inventory_error() {
+    use std::{
+        io,
+        time::{Duration, Instant},
+    };
+    let (source, base) = testutil::repo();
+    let (layout, root, row) = terminal_clone(source.path(), &base);
+    let error = super::remove_disposable(
+        &row,
+        &[root],
+        Some(layout.path()),
+        Instant::now() + Duration::from_secs(30),
+        |_| Err(io::Error::other("fixture process inventory incomplete")),
+    )
+    .unwrap_err();
+    assert_eq!(error.to_string(), "fixture process inventory incomplete");
+    assert!(row.path.join(".git").is_dir());
+}
+
 /// A clean clone with a stash or other custom ref still contains local commits.
 #[test]
 fn round_two_ref_only_work_prevents_reaping() {
