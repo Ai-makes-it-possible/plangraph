@@ -1,0 +1,1 @@
+- OpenCode reviews launched by `pg-spawnd` explicitly disable each globally configured MCP server in the private seat's `opencode.json`, including servers added since the previous launch.
