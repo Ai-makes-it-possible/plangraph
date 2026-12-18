@@ -33,3 +33,6 @@ documentation = "CONTRIBUTING.md#changelog-and-documentation"
 
 ["pg-policy --render-docs-map-unmapped"]
 documentation = "CONTRIBUTING.md#changelog-and-documentation"
+
+["pg-disk-hygiene affected-test scratch"]
+documentation = "docs/host-tools.md"
