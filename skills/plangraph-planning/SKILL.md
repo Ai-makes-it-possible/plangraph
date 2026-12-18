@@ -266,8 +266,20 @@ the route table, or from the operator's order; this section says how the work ru
    launcher beside it. The planner takes a summary of a few lines from each run and opens a
    report only for the part it needs. Nothing lives only in a session.
 5. Measure before proposing. Baselines come from telemetry, the keeper and git, with the method
-   written so it can be rerun; no number comes from memory. Search the keeper snapshot by topic
-   before proposing an item: most ideas already have one.
+   written so it can be rerun; no number comes from memory. Before an item, a spec or a writer
+   is proposed, at plan time and for everything added after acceptance, record on its row what
+   exists (`existing:` keys with state and code path, or `none` with the search terms):
+   - the keeper, open and done items, searched by topic in one snapshot: most ideas already
+     have an item, and a done item may hold the criteria about to be written again;
+   - the code on `main` and on the branches not yet on main (`alpha`, `beta`): a behaviour
+     that exists there is landed or reused, and work on files such a branch changed is
+     merged into that branch's train (writers still start from green `main`, or from an
+     accepted, green and frozen train head as AGENTS.md allows);
+   - the timers and services that already run the mechanism, with their last result. One that
+     exists but is off or failing is repaired under its item, not planned as a feature.
+
+   A row without this record is not ready. The keeper refuses a near copy at define once
+   `ITEM-SUPERSEDE-GATE` is live; until then the check is the planner's.
 6. Merge by comparison. A claim two families report with sources stands. Where they differ,
    read the primary source or mark the claim open. A number that only one run reports, or that
    came through a page summary, is not used until the primary source confirms it.

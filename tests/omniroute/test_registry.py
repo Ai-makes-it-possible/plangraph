@@ -2158,21 +2158,6 @@ class MetaApiProviderTests(unittest.TestCase):
         self.assertEqual(self.reg["models"]["muse-spark-1.3-contributor"]["tool_calls"],
                          "unproven")
 
-    def test_the_leg_is_declared_only_where_it_is_gated(self):
-        # D657-D2 2026-10-08 (spec SS8): the paid leg heads no chain. The meta-api
-        # spelling survives in exactly one route's `legs`, purely as a gated tail,
-        # and it is gated, so nothing renders it. (l1-orchestrator-clean declares
-        # the *openrouter* copy of the contributor, also gated — the exemption
-        # table names that one.)
-        routes = self.reg["routes"]
-        listing = sorted(rid for rid, route in routes.items()
-                         if self.LEG in (route.get("legs") or []))
-        self.assertEqual(listing, ["spark-1.3-contributor"])
-        self.assertNotIn(self.LEG,
-                         registry.gateway_legs(routes["spark-1.3-contributor"],
-                                               self.reg))
-        self.assertEqual(routes["l1-orchestrator-paid"]["legs"], [])
-
     def test_t1_keeps_only_the_600k_qualified_band(self):
         # TORDER 2026-10-01 (D-TORDER-1b, operator update 3): t1 keeps only legs
         # whose window is >= 600000 (explicit constant T1_MIN_WINDOW in

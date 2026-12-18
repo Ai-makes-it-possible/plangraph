@@ -345,6 +345,10 @@ rust/plangraph-cli/tests/review_support/mod.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/review_handoff.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/tests/review_handoff.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/review_fallback.rs -> docs/REVIEW-METHOD.md
+rust/plangraph-cli/tests/central_gateway_cutover.rs -> deploy/omniroute/README.md, docs/opencode-gateway.md, docs/routing.md
+rust/plangraph-cli/tests/central_gateway_cutover/drift_cli.rs -> deploy/omniroute/README.md
+rust/plangraph-cli/tests/central_gateway_cutover/rollout_policy.rs -> docs/specs/OR-REGISTRY-RECONCILE.md
+rust/plangraph-cli/tests/omniroute_registry_cutover.rs -> deploy/omniroute/clients/models.md
 rust/pg-spawnd/src/native_review_verdict.rs -> docs/REVIEW-METHOD.md
 rust/pg-spawnd/src/native_writer_review_entry_point_tests.rs -> docs/REVIEW-METHOD.md
 rust/worker-core/src/cleanup_policy.rs -> docs/host-tools.md
@@ -519,3 +523,5 @@ rust/plangraph-cli/tests/keeper_events/postgres_regressions.rs -> docs/keeper-po
 rust/plangraph-cli/src/keeper_events/brief_stats.rs -> docs/KEEPER.md
 rust/worker-core/src/host_projection_cli.rs -> docs/fleet-sync.md
 rust/worker-core/tests/python_port_failures.rs -> docs/TESTING.md
+rust/pg-train-model/src/** -> rust/pg-train-model/README.md
+rust/pg-train-model/tests/protocol*.rs -> rust/pg-train-model/README.md

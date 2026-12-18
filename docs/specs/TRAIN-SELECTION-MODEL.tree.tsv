@@ -1,0 +1,21 @@
+path	disposition	budget	entry points	new or changed
+rust/pg-train-model/src/lib.rs	write	241	Model modes, journal ownership and transition wiring	changed
+rust/pg-train-model/src/types.rs	write	294	typed events, pin and gate identities, refusals	changed
+rust/pg-train-model/src/selection.rs	write	303	freeze with campaign hold projection, push and abandon	changed
+rust/pg-train-model/src/go.rs	write	245	observe_attempt, publish_go, land and landed SHA history	changed
+rust/pg-train-model/src/repair.rs	write	345	activation, repair merge, pin catch-up and publication	new
+rust/pg-train-model/src/retry.rs	write	396	red CI bisection, journaled drop and holds, readmission, explicit rebind and restart	new
+rust/pg-train-model/src/coverage.rs	write	384	manifest, dependency evidence, reuse and import	new
+rust/pg-train-model/src/audit.rs	write	393	assignment lineage, idempotent audit receipts, negative disposition, expiry and reseat	new
+rust/pg-train-model/tests/model.rs	write	6	generic freeze and push compatibility fixtures	changed
+rust/pg-train-model/tests/protocol.rs	write	399	R1 guards including reviewed card scope, unpublished pin and campaign tranche replays	new
+rust/pg-train-model/tests/protocol_retry.rs	write	400	alpha catch-up replay and held_descendant_rebinds_after_parent_lands	new
+rust/pg-train-model/tests/protocol_coverage.rs	write	410	L1/L4 manifest, large-range reuse and import replays	new
+rust/pg-train-model/tests/protocol_audit.rs	write	451	T2/G5 coverage, inherited audits and late_audit_pass_is_clean_once	new
+rust/pg-train-model/README.md	write	90	shared model contract, retry provenance and protected GO check prerequisite	changed
+rust/pg-train-model/CHANGELOG.md	write	14	model extension	changed
+.docs-map	write	18	new source mappings	changed
+changelog.d/TRAIN-SELECTION-MODEL.md	write	4	repository changelog entry	new
+docs/specs/TRAIN-SELECTION-MODEL.md	write	105	reviewed LP contract	new
+docs/specs/TRAIN-SELECTION-MODEL.card.yaml	write	90	authoritative LP repair write set and CLI build prerequisite	new
+docs/specs/TRAIN-SELECTION-MODEL.tree.tsv	write	24	LP repair line budgets	new

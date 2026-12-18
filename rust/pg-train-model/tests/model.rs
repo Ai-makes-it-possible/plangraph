@@ -33,6 +33,7 @@ fn attempt(run: u64, number: u32) -> Attempt {
 fn pushed() -> (Model, Evidence) {
     let mut model = Model::new(main_run(1, 10, true));
     ready(&mut model, part(1, 11), None, 1);
+    // Generic mode freezes and pushes on exact reviewed parts and a green main.
     assert_eq!(model.freeze(1, 4).unwrap(), vec![part(1, 11)]);
     let train = binding(1, 10, 20);
     model.push(train).unwrap();
@@ -101,6 +102,7 @@ fn a_run_cannot_be_reassigned_to_a_different_part_or_delta() {
 }
 
 #[test]
+// Generic mode can bypass an ineligible child and keep reviewing its moved parent.
 fn closure_requires_exact_reviewed_heads_and_preserves_stack_order() {
     let mut model = Model::new(main_run(1, 10, true));
     let parent = part(1, 11);
@@ -188,6 +190,7 @@ fn a_new_attempt_invalidates_old_suite_evidence_and_the_published_row() {
 }
 
 #[test]
+// Generic mode selects eligible parents independently of arrival order.
 fn cap_takes_a_parent_prefix_even_if_the_child_arrived_first() {
     let mut model = Model::new(main_run(1, 10, true));
     let parent = part(1, 11);
