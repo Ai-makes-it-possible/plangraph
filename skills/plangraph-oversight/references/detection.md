@@ -86,7 +86,7 @@ Work that exists is merged or fixed, not redone.
 
 ## 9. Stale waits
 
-A run, unit, pull request, train or GO request with no state change for two beats is a
+A run, unit, pull request, merge queue entry or GO request with no state change for two beats is a
 finding. Find what it waits on and unblock it or report who must.
 
 ## 10. Changes on the same path

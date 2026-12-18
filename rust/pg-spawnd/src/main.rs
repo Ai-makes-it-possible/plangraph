@@ -80,6 +80,7 @@ mod reconcile_time;
 #[allow(dead_code)]
 mod reconcile_watch;
 mod records;
+mod records_ps;
 mod review_artifacts;
 mod review_cargo;
 mod review_check_receipt;
@@ -99,6 +100,8 @@ mod review_test_evidence;
 mod round_progress;
 mod round_replan;
 mod round_replan_ports;
+mod run_owner_client;
+mod run_query_cli;
 mod runs;
 mod seat_admission;
 mod seat_fallback;
@@ -126,6 +129,24 @@ mod writer_ledger;
 use pg_worker_core::host_probe::probe;
 
 fn main() {
+    if std::env::var_os("PG_SPAWND_INSTALLED_LAUNCHER").is_some() {
+        // The launcher selects compatibility routing once. Its Python adapter invokes
+        // pg-spawnd in daemon mode for owner journals and record publication.
+        std::env::remove_var("PG_SPAWND_INSTALLED_LAUNCHER");
+        if let Ok(path) = std::env::current_exe() {
+            std::env::set_var("PLANGRAPH_LIFECYCLE_PUBLISHER", path);
+        }
+        let args: Vec<_> = std::env::args_os().skip(1).collect();
+        if let Some(result) = run_query_cli::installed(&args, &mut std::io::stdout()) {
+            std::process::exit(match result {
+                Ok(code) => code,
+                Err(error) => {
+                    eprintln!("{error}");
+                    2
+                }
+            });
+        }
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("launch-landing-journal"))
     {
         std::process::exit(landing_journal_cli::run(
@@ -184,5 +205,15 @@ fn main() {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("__job-holder")) {
         std::process::exit(pg_worker_core::run::job_holder_windows::helper());
     }
-    std::process::exit(cli::run(std::env::args_os().skip(1), probe));
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if matches!(
+        run_query_cli::command(&args),
+        Some("serve" | "wait" | "status" | "result" | "ps")
+    ) && std::env::var_os("PLANGRAPH_LIFECYCLE_PUBLISHER").is_none()
+    {
+        if let Ok(path) = std::env::current_exe() {
+            std::env::set_var("PLANGRAPH_LIFECYCLE_PUBLISHER", path);
+        }
+    }
+    std::process::exit(cli::run(args, probe));
 }

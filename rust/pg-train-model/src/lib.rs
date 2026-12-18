@@ -2,6 +2,7 @@
 //! Each call represents one atomic actor step. All identities are local to one model repository.
 mod audit;
 mod coverage;
+pub mod dynamics;
 mod go;
 mod repair;
 mod retry;

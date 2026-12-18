@@ -249,10 +249,9 @@ the route table, or from the operator's order; this section says how the work ru
    exists (`existing:` keys with state and code path, or `none` with the search terms):
    - the keeper, open and done items, searched by topic in one snapshot: most ideas already
      have an item, and a done item may hold the criteria about to be written again;
-   - the code on `main` and on the branches not yet on main (`alpha`, `beta`): a behaviour
-     that exists there is landed or reused, and work on files such a branch changed is
-     merged into that branch's train (writers still start from green `main`, or from an
-     accepted, green and frozen train head as AGENTS.md allows);
+   - the code on `main` and in open pull requests to it, including the ledger of keys and
+     paths for the legacy tranches: reuse existing work and order overlapping work behind
+     its dependency. Writers start from green `main` after the dependency lands;
    - the timers and services that already run the mechanism, with their last result. One that
      exists but is off or failing is repaired under its item, not planned as a feature.
 

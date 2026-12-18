@@ -115,23 +115,33 @@ pub fn output_before(
 /// Run one command within the supplied deadline and preserve its exit status.
 pub fn capture(command: &mut Command, timeout: Duration) -> io::Result<Output> {
     isolate_git(command);
-    capture_with_environment(command, timeout)
+    capture_with_environment_until(command, Instant::now() + timeout)
 }
 
-/// Capture an adapter command within its deadline, preserving caller environment and stdin.
-pub fn capture_with_environment(command: &mut Command, timeout: Duration) -> io::Result<Output> {
+/// Preserve caller environment and stdin, with one deadline for process start and exit.
+pub fn capture_with_environment_until(
+    command: &mut Command,
+    deadline: Instant,
+) -> io::Result<Output> {
     let stdout = tempfile::tempfile()?;
     let stderr = tempfile::tempfile()?;
     command
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?);
-    run_bounded(command, Some(timeout), None, &mut false, false, |status| {
-        Ok(Output {
-            status,
-            stdout: read_bounded(stdout)?,
-            stderr: read_bounded(stderr)?,
-        })
-    })
+    run_bounded(
+        command,
+        None,
+        Some((deadline, deadline)),
+        &mut false,
+        false,
+        |status| {
+            Ok(Output {
+                status,
+                stdout: read_bounded(stdout)?,
+                stderr: read_bounded(stderr)?,
+            })
+        },
+    )
 }
 
 /// Keep caller stdin. The window gives the latest spawn and completion instants.

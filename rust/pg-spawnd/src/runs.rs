@@ -130,7 +130,12 @@ impl Runs {
         if started["status"] == "refused" {
             return Ok(started);
         }
-        wait(state, &run_id, wait_duration(args.get("wait_seconds")))
+        let timeout = wait_duration(args.get("wait_seconds"));
+        if role == "review" || timeout.is_zero() {
+            return wait(state, &run_id, timeout);
+        }
+        // The supervisor saves a queued run before its worker takes a slot.
+        crate::run_owner_client::wait(state, &run_id, false, Some(timeout))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -499,6 +504,7 @@ pub(crate) fn terminal(record: &Value) -> bool {
         .and_then(Status::parse)
         .is_some_and(Status::is_terminal)
 }
+
 pub(crate) fn wait(state: &Path, id: &str, timeout: Duration) -> Result<Value, ToolError> {
     let began = Instant::now();
     loop {
