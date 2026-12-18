@@ -374,6 +374,8 @@ rust/plangraph-cli/tests/affected_test_run/** -> docs/TESTING.md
 rust/plangraph-cli/tests/overflow_placed_base.rs -> docs/spawner-sessions.md
 deploy/bootstrap.ps1 -> deploy/README.md
 deploy/watchdog/watchdog.xml -> docs/stall-watchdog.md
+
+rust/og-memory/** -> docs/og-memory-contract.md
 rust/worker-core/src/compiler_cache.rs -> docs/host-tools.md
 rust/plangraph-cli/src/setup_compiler_cache.rs -> docs/host-tools.md
 deploy/systemd/plangraph-sccache.service -> docs/host-tools.md
