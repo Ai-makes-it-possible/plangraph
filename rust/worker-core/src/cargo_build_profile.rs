@@ -1,13 +1,13 @@
 //! Build drives from the receiving host's product profile and fleet registry.
 use super::{
-    configured_mounts, resolve_with_policy, BuildMountProbe, Placement, BUILD_MOUNTS,
+    configured_mounts, resolve_with_policy, BuildMountProbe, MountProbe, Placement, BUILD_MOUNTS,
     BUILD_SELECTION, FREE_PERCENT,
 };
 use crate::host_profile::{drive_policy::DrivePolicy, expand_home, HostProfile, BUILD_POLICY};
 use serde_json::Value;
 use std::{
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -32,11 +32,30 @@ pub fn preview() -> io::Result<Placement> {
 /// Admit on the receiving host, moving legacy pins onto configured build drives.
 pub fn resolve_native(pin: Option<&Placement>, resume: bool, host: &str) -> io::Result<Placement> {
     let config = BuildConfig::local()?;
+    resolve_native_with(
+        &config,
+        pin,
+        resume,
+        host,
+        env::var_os(FREE_PERCENT).as_deref(),
+        &BuildMountProbe,
+    )
+}
+
+/// Apply native admission to the receiving host's mount readings.
+fn resolve_native_with(
+    config: &BuildConfig,
+    pin: Option<&Placement>,
+    resume: bool,
+    host: &str,
+    percent: Option<&OsStr>,
+    probe: &impl MountProbe,
+) -> io::Result<Placement> {
     if let Some(pin) = pin.filter(|pin| pin.mount.is_none()) {
-        pin.revalidate()?;
+        pin.validate_with(probe)?;
     }
-    let mounted = pin.and_then(|pin| Some((pin, pin.mount.as_ref()?)));
-    if let Some((pin, mount)) = mounted {
+    let retained = if let Some((pin, mount)) = pin.and_then(|pin| Some((pin, pin.mount.as_ref()?)))
+    {
         if !configured_mounts(config.mounts.as_deref()).is_some_and(|mounts| mounts.contains(mount))
         {
             return Err(io::Error::other(format!(
@@ -44,20 +63,24 @@ pub fn resolve_native(pin: Option<&Placement>, resume: bool, host: &str) -> io::
                 config.host.as_deref().unwrap_or(host)
             )));
         }
-        if !resume {
-            pin.revalidate()?;
-            if !config
+        if !resume
+            && config
                 .policy(false)?
                 .is_some_and(|policy| policy.round_robin())
-            {
-                return Ok(pin.clone());
-            }
+        {
+            // A round-robin preview only suggests a mount. Admit from current readings.
+            pin.validate_with(probe)?;
+            None
+        } else {
+            Some(pin)
         }
-    }
+    } else {
+        None
+    };
     if config.mounts.is_none() {
         return Err(config.missing_mounts(host));
     }
-    config.resolve(mounted.map(|(pin, _)| pin).filter(|_| resume), false)
+    config.resolve_with(retained, false, percent, probe)
 }
 
 /// Read one local JSON configuration file, distinguishing a missing file from a bad one.
@@ -169,9 +192,25 @@ impl BuildConfig {
 
     /// Use the shared policy for profile and legacy mounts, with preview limited to reads.
     fn resolve(&self, pin: Option<&Placement>, preview: bool) -> io::Result<Placement> {
+        self.resolve_with(
+            pin,
+            preview,
+            env::var_os(FREE_PERCENT).as_deref(),
+            &BuildMountProbe,
+        )
+    }
+
+    /// Resolve placement using the supplied free-space floor and mount probe.
+    fn resolve_with(
+        &self,
+        pin: Option<&Placement>,
+        preview: bool,
+        percent: Option<&OsStr>,
+        probe: &impl MountProbe,
+    ) -> io::Result<Placement> {
         resolve_with_policy(
             self.mounts.as_deref(),
-            env::var_os(FREE_PERCENT).as_deref(),
+            percent,
             self.policy(preview)?,
             pin,
             crate::work_disks::ordered_rule(BUILD_SELECTION),
@@ -181,7 +220,7 @@ impl BuildConfig {
                 }
                 Ok(crate::cargo_cache::shared_cache_roots()?.remove(0))
             },
-            &BuildMountProbe,
+            probe,
         )
     }
 
@@ -210,8 +249,8 @@ impl BuildConfig {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::{cargo_build_target::MountProbe, disk_runtime::DiskSpace, host_profile::Selection};
-    use std::{cell::Cell, ffi::OsStr};
+    use crate::disk_runtime::DiskSpace;
+    use std::cell::Cell;
 
     const GIB: u64 = 1 << 30;
 
@@ -268,16 +307,42 @@ mod tests {
         drives: &Drives,
         advance: bool,
     ) -> io::Result<PathBuf> {
-        let chosen = resolve_with_policy(
-            config.mounts.as_deref(),
-            Some(OsStr::new("10")),
-            config.policy(!advance)?,
-            None,
-            Selection::MostFree,
-            || panic!("profile cannot fall back"),
-            drives,
-        )?;
+        let chosen = config.resolve_with(None, !advance, Some(OsStr::new("10")), drives)?;
         Ok(chosen.mount.unwrap())
+    }
+
+    #[test]
+    fn fresh_native_pin_rechecks_current_headroom() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap().join("home");
+        fs::create_dir(&home).unwrap();
+        let (config, drives) = fixture(&home, home.to_str().unwrap(), "ordered");
+        let percent = Some(OsStr::new("18"));
+        let pin = config.resolve_with(None, true, percent, &drives).unwrap();
+        let admit = |resume, floor| {
+            resolve_native_with(
+                &config,
+                Some(&pin),
+                resume,
+                "fixture",
+                Some(OsStr::new(floor)),
+                &drives,
+            )
+        };
+        for (free, floor) in [(14, "10"), (17, "18")] {
+            drives.free.set([free, 30]);
+            for resume in [false, true] {
+                let error = admit(resume, floor).unwrap_err();
+                assert!(
+                    error
+                        .to_string()
+                        .contains("pinned build mount below configured floor"),
+                    "{error}"
+                );
+            }
+        }
+        drives.free.set([19, 30]);
+        assert_eq!(admit(false, "18").unwrap(), pin);
     }
 
     #[test]

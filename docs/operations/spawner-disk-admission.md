@@ -33,7 +33,8 @@ by leases. At 32 GiB per slot, two full three-slot ordinary pools can retain
 about 192 GiB, plus private outputs, review caches and transient overshoot.
 
 Writers record `cargo_build` with the chosen mount, primary and admission
-samples. A resume retains its placement and rechecks the filesystem identity
+samples. Fresh admission rechecks current headroom when it keeps a previewed
+mount. A resume retains its placement and rechecks the filesystem identity
 and admission floor. A running build rechecks identity at managed operations.
 If that identity is lost, it reports `disk_low: pinned work mount unavailable:`
 with the mount path. Keep retired mounts configured until their caches are
