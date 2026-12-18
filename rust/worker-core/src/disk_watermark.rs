@@ -37,7 +37,7 @@ fn observe(
     roots: &BTreeMap<PathBuf, u64>,
     now: u64,
     sample: impl Fn(&Path) -> io::Result<(u64, u64)>,
-    measure: impl Fn(&Path, u64) -> u64,
+    measure: impl Fn(&Path, u64) -> Option<u64>,
 ) -> Vec<u64> {
     let mut devices = BTreeMap::<_, Vec<_>>::new();
     for (path, device) in roots {
@@ -52,15 +52,17 @@ fn observe(
             continue;
         }
         // Used strictly above 85% crosses; exactly 85% is recovery, as in the watchdog.
-        if u128::from(free) * 100 >= u128::from(total) * 15 {
+        if crate::work_disks::below_high_water(crate::disk_runtime::DiskSpace { free, total }) {
             active.remove(&device);
             continue;
         }
         let mut directories: Vec<_> = paths
             .into_iter()
-            .map(|path| Directory {
-                path: path.clone(),
-                bytes: measure(path, device),
+            .filter_map(|path| {
+                measure(path, device).map(|bytes| Directory {
+                    path: path.clone(),
+                    bytes,
+                })
             })
             .collect();
         directories.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
@@ -83,13 +85,21 @@ fn allocated(
     device: u64,
     roots: &BTreeMap<PathBuf, u64>,
     room: &impl Fn() -> bool,
-) -> u64 {
+) -> io::Result<u64> {
     let mut seen = HashSet::new();
     let mut pending = vec![path.to_path_buf()];
     let mut bytes = 0u64;
-    while let Some(candidate) = pending.pop().filter(|_| room()) {
-        let Ok(meta) = fs::symlink_metadata(&candidate) else {
-            continue;
+    while let Some(candidate) = pending.pop() {
+        if !room() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "disk measurement budget exhausted",
+            ));
+        }
+        let meta = match fs::symlink_metadata(&candidate) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
         };
         if meta.dev() != device
             || (candidate != path && roots.contains_key(&candidate))
@@ -99,17 +109,18 @@ fn allocated(
         }
         bytes = bytes.saturating_add(meta.blocks().saturating_mul(512));
         if meta.is_dir() {
-            pending.extend(
-                fs::read_dir(candidate)
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .take_while(|_| room())
-                    .map(|entry| entry.path()),
-            );
+            for entry in fs::read_dir(candidate)? {
+                if !room() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "disk measurement budget exhausted",
+                    ));
+                }
+                pending.push(entry?.path());
+            }
         }
     }
-    bytes
+    Ok(bytes)
 }
 
 /// Save active watermark events and return only the newly crossed devices.
@@ -137,12 +148,19 @@ pub(crate) fn record_sampled<'a>(
 ) -> io::Result<Vec<String>> {
     let mut roots = BTreeMap::new();
     let mut seen = HashSet::new();
-    for path in paths.into_iter().take_while(|_| room()) {
+    let mut complete = true;
+    for path in paths {
         let Ok(path) = path.canonicalize() else {
+            complete = false;
             continue;
         };
-        let Ok(meta) = path.metadata() else { continue };
-        if meta.is_dir() && seen.insert((meta.dev(), meta.ino())) {
+        let Ok(meta) = path.metadata() else {
+            complete = false;
+            continue;
+        };
+        if !meta.is_dir() {
+            complete = false;
+        } else if seen.insert((meta.dev(), meta.ino())) {
             roots.insert(path, meta.dev());
         }
     }
@@ -160,21 +178,37 @@ pub(crate) fn record_sampled<'a>(
         Some(bytes) => serde_json::from_slice(bytes)?,
         None => BTreeMap::new(),
     };
-    let crossed = observe(&mut active, &roots, now, sample, |path, device| {
+    let mut measured = BTreeMap::new();
+    for (path, &device) in roots.iter().take_while(|_| room()) {
         let overlaps = roots
             .keys()
             .any(|other| other != path && other.starts_with(path));
         let cached = kept.iter().find(|row| {
-            row.path == path && row.device == Some(device) && !row.bytes_is_lower_bound
+            row.path == *path && row.device == Some(device) && !row.bytes_is_lower_bound
         });
-        cached
+        if let Some(bytes) = cached
             .filter(|_| !overlaps)
             .and_then(|row| row.bytes)
-            .unwrap_or_else(|| allocated(path, device, &roots, room))
-    });
-    if !room() {
-        return Ok(vec![]);
+            .or_else(|| allocated(path, device, &roots, room).ok())
+        {
+            measured.insert(path.clone(), (device, bytes));
+        }
     }
+    // The cheap capacity probe is independent of the optional directory scan.
+    let capacity = |path: &Path| {
+        let within_budget = room();
+        let measurement = sample(path)?;
+        if within_budget && !room() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "capacity sample exceeded the disk measurement budget",
+            ));
+        }
+        Ok(measurement)
+    };
+    let crossed = observe(&mut active, &roots, now, capacity, |path, _| {
+        measured.get(path).map(|row| row.1)
+    });
     let updated = serde_json::to_vec(&active)?;
     if stored
         .as_deref()
@@ -182,15 +216,20 @@ pub(crate) fn record_sampled<'a>(
     {
         crate::run::record_io::atomic_write_private(&file, &updated)?;
     }
-    crossed
-        .into_iter()
-        .map(|device| {
-            Ok(format!(
-                "disk watermark 85% device={device} {}",
-                serde_json::to_string(&active[&device])?
-            ))
-        })
-        .collect()
+    let mut events = Vec::new();
+    for device in crossed {
+        events.push(format!(
+            "disk watermark 85% device={device} {}",
+            serde_json::to_string(&active[&device])?
+        ));
+    }
+    if complete && !measured.is_empty() && measured.len() == roots.len() {
+        match crate::disk_growth::record(&state.join("disk-growth.json"), now, measured) {
+            Ok(mut growth) => events.append(&mut growth),
+            Err(error) => events.push(format!("disk growth unavailable: {error}")),
+        }
+    }
+    Ok(events)
 }
 
 /// Sample configured hygiene roots and add new crossings to the report.
@@ -202,14 +241,7 @@ pub fn record_configured(
     report: &mut HygieneReport,
     room: impl Fn() -> bool,
 ) {
-    let builds = shared
-        .iter()
-        .flat_map(|root| crate::cargo_pool::existing_pool_slots(root));
-    let roots: Vec<_> = worktrees
-        .into_iter()
-        .chain(builds)
-        .chain(scratch.iter().cloned())
-        .collect();
+    let roots = configured_paths(worktrees, shared, scratch);
     let paths = roots.iter().map(PathBuf::as_path);
     match record_crossings(state, paths, &room, &report.kept) {
         Ok(events) => {
@@ -226,6 +258,23 @@ pub fn record_configured(
     }
 }
 
+/// Select the directories sampled by disk hygiene and oversight.
+pub fn configured_paths(
+    worktrees: impl IntoIterator<Item = PathBuf>,
+    shared: &[PathBuf],
+    scratch: &[PathBuf],
+) -> Vec<PathBuf> {
+    worktrees
+        .into_iter()
+        .chain(
+            shared
+                .iter()
+                .flat_map(|root| crate::cargo_pool::existing_pool_slots(root)),
+        )
+        .chain(scratch.iter().cloned())
+        .collect()
+}
+
 impl HygieneReport {
     /// Finalize the report once. Report writes and alert enqueues have independent results.
     pub fn persist(
@@ -239,7 +288,7 @@ impl HygieneReport {
             .devices
             .values()
             .map(|row| row.freed_bytes)
-            .fold(0, u64::saturating_add);
+            .fold(self.summary.freed_bytes, u64::saturating_add);
         self.summary.skipped.extend(
             self.kept
                 .iter()
@@ -267,146 +316,5 @@ impl HygieneReport {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::cell::Cell;
-
-    fn roots() -> BTreeMap<PathBuf, u64> {
-        BTreeMap::from([
-            (PathBuf::from("/fixture/worktrees"), 1),
-            (PathBuf::from("/fixture/build"), 1),
-            (PathBuf::from("/fixture/scratch"), 1),
-            (PathBuf::from("/fixture/pool"), 1),
-            (PathBuf::from("/fixture/tmp"), 1),
-            (PathBuf::from("/fixture/cache"), 1),
-            (PathBuf::from("/offline/build"), 2),
-        ])
-    }
-
-    fn pulse(
-        active: &mut BTreeMap<u64, Alert>,
-        free: &Cell<u64>,
-        now: u64,
-        measure: impl Fn(&Path, u64) -> u64,
-    ) -> Vec<u64> {
-        observe(
-            active,
-            &roots(),
-            now,
-            |path| {
-                Ok((
-                    if path.starts_with("/fixture") {
-                        free.get()
-                    } else {
-                        20
-                    },
-                    100,
-                ))
-            },
-            measure,
-        )
-    }
-
-    fn sizes(path: &Path, device: u64) -> u64 {
-        assert_eq!(device, 1);
-        match path.file_name().unwrap().to_str().unwrap() {
-            "tmp" => 50,
-            "build" => 40,
-            "scratch" => 30,
-            "worktrees" => 20,
-            "pool" => 10,
-            "cache" => 5,
-            _ => panic!("root on a separate filesystem"),
-        }
-    }
-
-    #[test]
-    fn watermark_ranks_five_same_filesystem_roots_at_86_percent() {
-        let free = Cell::new(16);
-        let mut active = BTreeMap::new();
-        assert!(pulse(&mut active, &free, 1, sizes).is_empty());
-        free.set(14);
-        assert_eq!(pulse(&mut active, &free, 2, sizes), [1]);
-        let alert = &active[&1];
-        assert_eq!(
-            (alert.free, alert.total, alert.measured_at),
-            (14, 100, Some(2))
-        );
-        assert_eq!(
-            alert
-                .directories
-                .iter()
-                .map(|row| (row.path.as_path(), row.bytes))
-                .collect::<Vec<_>>(),
-            [
-                (Path::new("/fixture/tmp"), 50),
-                (Path::new("/fixture/build"), 40),
-                (Path::new("/fixture/scratch"), 30),
-                (Path::new("/fixture/worktrees"), 20),
-                (Path::new("/fixture/pool"), 10),
-            ]
-        );
-    }
-
-    #[test]
-    fn watermark_rearms_at_exactly_85_percent() {
-        let free = Cell::new(14);
-        let mut active = BTreeMap::new();
-        assert_eq!(pulse(&mut active, &free, 1, sizes), [1]);
-        free.set(15);
-        assert!(pulse(&mut active, &free, 2, sizes).is_empty());
-        assert!(active.is_empty(), "85% used is recovery");
-        free.set(14);
-        assert_eq!(pulse(&mut active, &free, 3, sizes), [1]);
-    }
-
-    #[test]
-    fn a_hot_filesystem_is_measured_again_on_every_pass() {
-        let free = Cell::new(10);
-        let mut active = BTreeMap::new();
-        assert_eq!(pulse(&mut active, &free, 1, sizes), [1]);
-        assert!(pulse(&mut active, &free, 2, |_, _| 7).is_empty());
-        let alert = &active[&1];
-        assert_eq!(alert.measured_at, Some(2));
-        assert!(alert.directories.iter().all(|row| row.bytes == 7));
-    }
-
-    #[test]
-    fn rows_without_a_timestamp_still_load_and_the_next_hot_pass_replaces_them() {
-        let mut active: BTreeMap<u64, Alert> = serde_json::from_str(
-            r#"{"1":{"free":10,"total":100,"directories":[{"path":"/old","bytes":1}]}}"#,
-        )
-        .unwrap();
-        assert_eq!(active[&1].measured_at, None);
-        let free = Cell::new(10);
-        assert!(pulse(&mut active, &free, 9, sizes).is_empty());
-        assert_eq!(active[&1].measured_at, Some(9));
-        assert_ne!(active[&1].directories[0].path, Path::new("/old"));
-    }
-
-    #[test]
-    fn record_crossings_refreshes_the_file_while_the_device_key_stays_the_same() {
-        let state = tempfile::tempdir().unwrap();
-        let root = tempfile::tempdir().unwrap();
-        let device = root.path().metadata().unwrap().dev().to_string();
-        let hot = |_: &Path| Ok((10, 100));
-        let paths = [root.path()];
-        let events = record_sampled(state.path(), paths, 100, hot, &|| true, &[]).unwrap();
-        assert_eq!(events.len(), 1);
-        let file = state.path().join("disk-watermarks.json");
-        let read =
-            || -> serde_json::Value { serde_json::from_slice(&fs::read(&file).unwrap()).unwrap() };
-        assert_eq!(read()[&device]["measured_at"], 100);
-        assert!(record_sampled(state.path(), paths, 200, hot, &|| true, &[])
-            .unwrap()
-            .is_empty());
-        assert_eq!(read()[&device]["measured_at"], 200);
-        let cool = |_: &Path| Ok((15, 100));
-        assert!(
-            record_sampled(state.path(), paths, 300, cool, &|| true, &[])
-                .unwrap()
-                .is_empty()
-        );
-        assert!(read().as_object().unwrap().is_empty());
-    }
-}
+#[path = "disk_watermark_tests.rs"]
+mod tests;

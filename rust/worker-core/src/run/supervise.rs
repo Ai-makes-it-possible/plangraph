@@ -206,6 +206,7 @@ const RESERVED: &[&str] = &[
     "job_object",
     "job_id",
     "proc",
+    "first_heartbeat_at",
     "last_activity_ts",
     "stdout_tail",
     "stderr_tail",

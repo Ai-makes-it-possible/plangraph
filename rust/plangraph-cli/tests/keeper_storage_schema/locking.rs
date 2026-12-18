@@ -3,7 +3,7 @@ use super::keeper_postgres;
 /// Run a keeper storage observation in the same disposable backend as the schema test.
 fn observe(fixture: &str, args: &[&str]) -> Option<serde_json::Value> {
     let dir = tempfile::tempdir().unwrap();
-    let output = keeper_postgres::command()
+    let output = keeper_postgres::command()?
         .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .arg(fixture)
         .arg(dir.path().join("keeper.db"))

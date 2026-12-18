@@ -315,11 +315,12 @@ fn assert_keeper_accepts_cli_review(dir: &Path, record: &Path, head: &str, id: &
     }
     std::fs::copy(record, mirror.join("record.json")).unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut python = keeper_postgres::command();
+    let Some(mut python) = keeper_postgres::command() else {
+        return;
+    };
     let has_go_parser = test_python::use_cargo_binary(&mut python, "plangraph");
     let output = python
         .current_dir(&root)
-        .env("PYTHONPATH", root.join("src"))
         .arg(
             r#"
 import json, sys

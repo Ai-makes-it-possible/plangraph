@@ -3,6 +3,8 @@ mod poll;
 mod storage;
 mod transcript;
 
+pub use poll::process_wait_refusal;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -175,7 +177,7 @@ pub fn handle_with_diagnostics(
                 run_update(id);
             }
         }
-        return Some(poll::refusal());
+        return Some(poll_refusal());
     }
     let id = payload["session_id"].as_str().filter(|s| safe_name(s))?;
     if config.state_dir.as_os_str().is_empty() {
@@ -319,9 +321,14 @@ fn update(
     }
     Ok(denied.then(|| {
         if local_read {
-            poll::read_refusal()
+            format!("TURN-BUDGET unchanged local read refused; run a successful non-read command (for example, the build or edit that can change the result), then retry once; for remote completion, {}", poll_refusal())
         } else {
-            poll::refusal()
+            poll_refusal()
         }
     }))
+}
+
+/// Direct general snapshot polling to the exiting spawner wait command.
+fn poll_refusal() -> String {
+    "TURN-BUDGET polling refused; use `python -m plangraph.spawner.cli wait <run_id> --timeout 3600` with Bash run_in_background=true (one command that exits), then wait for its completion notification.".into()
 }

@@ -30,10 +30,26 @@ pub fn finished(row: &Value) -> io::Result<bool> {
         Some(Value::Array(pids)) => !pids.is_empty(),
         Some(_) => return Err(io::Error::other("invalid survivor records")),
     };
-    Ok(terminal(status) && !survivors)
+    Ok(terminal(status) && !survivors && !pending_recovery(row))
+}
+
+/// Retain the run until Git recovery or explicit discard acknowledgment is recorded.
+pub fn pending_recovery(row: &Value) -> bool {
+    row["reason"] == "uncommitted_edits"
+        && row["recovered_head"].is_null()
+        && row["recovery_discarded"] != true
 }
 fn read(path: &Path) -> io::Result<Value> {
     serde_json::from_slice(&fs::read(path)?).map_err(io::Error::other)
+}
+
+/// A saved cancellation with no surviving processes can release its warm-cache grace.
+pub(crate) fn cancelled_target(state: &Path, name: &str) -> bool {
+    read(&state.join("runs").join(name).join("record.json")).is_ok_and(|row| {
+        row["status"] == "cancelled"
+            && row["ended"].as_f64().is_some_and(|ended| ended > 0.0)
+            && finished(&row).is_ok_and(|finished| finished)
+    })
 }
 fn root(state: &Path, name: &str) -> io::Result<PathBuf> {
     let path = state.join(name);

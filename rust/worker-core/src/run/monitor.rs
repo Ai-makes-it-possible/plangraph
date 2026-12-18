@@ -4,7 +4,7 @@ use super::{
     group::*,
     record::{RunRecord, Status},
     resource::{self, Measurements, ResourceSample},
-    review_silence::{ReviewInput, FIRST_OUTPUT_TIMEOUT},
+    review_silence::{ReviewInput, FIRST_OUTPUT_TIMEOUT, WALL_CLOCK_TIMEOUT},
     scrub::Scrubber,
     supervise::*,
 };
@@ -42,6 +42,7 @@ pub(super) fn monitor(
         spec = next;
     }
 }
+/// Launch and monitor one attempt, returning any replacement selected at exit.
 fn attempt(
     rt: Arc<Runtime>,
     mut spec: RunSpec,
@@ -50,6 +51,9 @@ fn attempt(
     permit: &mut Option<Permit>,
     usage: &mut Measurements,
 ) -> Option<RunSpec> {
+    if record.get("review_timeout").is_some() {
+        record.set("review_timeout", Value::Null);
+    }
     let mut grouped: Option<Grouped> = None;
     let mut capture = None;
     let mut attempt_usage = None;
@@ -92,6 +96,16 @@ fn attempt(
         }
         if cancelled() {
             return (1, true, StopOutcome::Empty);
+        }
+        spec.env.retain(|(key, _)| {
+            !key.to_string_lossy()
+                .eq_ignore_ascii_case(super::record::HELPER_OWNER_ENV)
+        });
+        if record.status().is_some_and(|status| !status.is_terminal()) {
+            spec.env.push((
+                super::record::HELPER_OWNER_ENV.into(),
+                record.path().as_os_str().to_owned(),
+            ));
         }
         let launch = LaunchSpec {
             program: &spec.program,
@@ -162,6 +176,8 @@ fn attempt(
         let log = record.path().with_file_name("live.log");
         record.set("live_log", json!(log));
         record.set("last_activity_ts", Value::Null);
+        // Publish the start and process identity before the child can finish on the first poll.
+        let mut heartbeat_saved = record.get("first_heartbeat_at").is_some();
         let _ = record.transition(Status::Running, finalize::now());
         finalize::save(record);
         let review = ReviewInput::from_record(record, spec.stdin.as_ref().map_or(0, Vec::len));
@@ -195,7 +211,7 @@ fn attempt(
         metrics.observe(probe());
         let mut last = Instant::now();
         let mut seq = 0;
-        let mut silent = false;
+        let mut deadline_reached = false;
         let (exit, was_cancelled) = loop {
             if cancelled() {
                 break (None, true);
@@ -211,13 +227,31 @@ fn attempt(
                 Err(_) => break (None, false),
                 _ => {}
             }
+            if !heartbeat_saved {
+                if record.get("first_heartbeat_at").is_none() {
+                    record.set("first_heartbeat_at", json!(finalize::now()));
+                }
+                heartbeat_saved = finalize::save(record);
+            }
+            if let Some(timeout) = review.as_ref().and_then(|review| {
+                review.wall_timeout(launched.elapsed(), || c.snapshot().last_activity_ts)
+            }) {
+                record.set("review_timeout", json!(timeout));
+                record.set("reason", json!(WALL_CLOCK_TIMEOUT));
+                let _ = record.push_event(json!({
+                    "event":WALL_CLOCK_TIMEOUT,"ts":finalize::now(),"outcome":timeout
+                }));
+                finalize::save(record);
+                deadline_reached = true;
+                break (None, false);
+            }
             if let Some(review) = review
                 .as_ref()
                 .filter(|review| review.expired(launched.elapsed()) && !c.received_output())
             {
                 let _ = record.push_event(review.event());
                 record.set("reason", json!(FIRST_OUTPUT_TIMEOUT));
-                silent = true;
+                deadline_reached = true;
                 break (None, false);
             }
             if last.elapsed() >= rt.cfg.save_every {
@@ -256,7 +290,7 @@ fn attempt(
         }
         c.flush_live();
         (
-            if silent {
+            if deadline_reached {
                 1
             } else if record
                 .get("reason")

@@ -59,7 +59,10 @@ with closing(open_db(sys.argv[1], create=True)) as conn:
         with psycopg.connect(os.environ['PG_DSN'], autocommit=True) as admin:
             admin.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(schema))
 "#;
-    let output = keeper_postgres::command()
+    let Some(mut python) = keeper_postgres::command() else {
+        return;
+    };
+    let output = python
         .arg(fixture)
         .arg(temp.path().join("keeper.db"))
         .output()

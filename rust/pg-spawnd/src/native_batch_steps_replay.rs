@@ -1,7 +1,7 @@
 //! Restore exact native evidence from successfully saved batch rows.
 use super::{native_writer, Actions};
 use pg_worker_core::batch_steps::{
-    BatchSteps, CiClass, Claim, Classification, ResultOf, Step, Verdict,
+    BatchSteps, CiClass, Claim, Classification, ResultOf, ReviewOutcome, Step, Verdict,
 };
 use serde_json::json;
 
@@ -32,7 +32,10 @@ impl Actions {
                 }
                 Step::Review {
                     head,
-                    result: ResultOf::Completed { output },
+                    result:
+                        ResultOf::Completed {
+                            output: ReviewOutcome::Verdict(output),
+                        },
                     ..
                 } => {
                     let receipt = self.load_review(head, &output.review, output.verdict)?;

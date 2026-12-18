@@ -351,3 +351,16 @@ checkout-built train CLI to both the test harness and that check.
 The Rust PostgreSQL archive exercises
 cache integrity, anchoring, CLI administration, and the other migrated keeper
 contracts against disposable schemas. The outbox tests run on PostgreSQL.
+
+Rust integration tests hold the disposable cluster open until the fixture
+command exits. When `PLANGRAPH_TEST_PG_DSN` names an authorized database,
+missing Python dependencies are errors. Without that setting, tests can skip
+when the local PostgreSQL tools or `psycopg` are unavailable.
+
+The shared PostgreSQL classifier can partition local selections or read a
+committed test inventory at a pinned Git revision. SQLite-only files are
+excluded from the import-based match. Explicit Keeper tests still qualify.
+
+Rust fixtures in relocated test archives resolve checkout files using the
+runner's `CARGO_MANIFEST_DIR`. When Nextest supplies a binary path, the
+fixture uses it before searching the Cargo build directory.

@@ -74,7 +74,8 @@ fn blocked_peer_alert_reaches_keeper_through_the_watchdog_bridge() {
 }
 
 fn deliver_with_watchdog(state: &std::path::Path) -> Option<Vec<Value>> {
-    let result = keeper_postgres::command()
+    let mut python = keeper_postgres::command()?;
+    let result = python
         .arg(
             r#"
 import json, os, sys, threading
@@ -213,7 +214,10 @@ fn unrelated_watchdog_event_is_forwarded_unchanged_and_propagates_failure() {
 #[test]
 fn worker_outage_and_clear_reach_keeper_alerts_with_run_ids() {
     let state = tempfile::tempdir().unwrap();
-    let result = keeper_postgres::command()
+    let Some(mut python) = keeper_postgres::command() else {
+        return;
+    };
+    let result = python
         .arg(
             r#"
 import json, os, subprocess, sys, threading

@@ -6,7 +6,7 @@
 //! before it is recorded, so a stage row exists per step and the list can be resumed.
 //! What a step does is behind `StepActions`; deterministic and agent steps use one seam.
 
-use pg_worker_core::batch_steps::{BatchSteps, ResultOf, Stage, Step, StepAttempt};
+use pg_worker_core::batch_steps::{BatchSteps, ResultOf, ReviewOutcome, Stage, Step, StepAttempt};
 
 #[path = "step_runner_state.rs"]
 mod state;
@@ -265,7 +265,10 @@ impl Runner {
             State::Review { head, stamp, .. } => Step::Review {
                 head: head.clone(),
                 stamp: stamp.clone(),
-                result: attempt!("review", actions.review(head, stamp)),
+                result: attempt!(
+                    "review",
+                    actions.review(head, stamp).map(ReviewOutcome::Verdict)
+                ),
             },
             State::Fix {
                 head,

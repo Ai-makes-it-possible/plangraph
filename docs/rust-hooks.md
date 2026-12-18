@@ -312,3 +312,7 @@ main advances, with and without a changelog fragment in its first commit.
 The same test target checks the required jobs and the file-size ratchet.
 
 The ready test fixture generates its handoff with the checkout-built Rust CLI. Pytest can pass that executable as `PLANGRAPH_CI_BIN` or build it from the checkout with Cargo.
+
+Writer prompt parsing looks for skill frontmatter in the first 12 lines of
+the opening brief and allows a title before it. The Bash wait parser also
+recognizes flags for matching the full process command line.

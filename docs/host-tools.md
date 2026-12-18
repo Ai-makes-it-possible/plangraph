@@ -30,6 +30,10 @@ The main checkout, locked trees, pinned paths, `plangraph-md-sync`, keeper
 The mandatory pins file is a JSON array of absolute paths exported by md-sync;
 missing or malformed protection data fails closed. Unknown run state fails closed.
 
+On Windows the command processes registered disposable clones and accepts
+`--state PATH`, `--apply`, and `--dry-run`. It writes the same hygiene
+report and journal to the specified state directory. Device pressure
+samples are unavailable in that report.
 An apply pass also resets failed transient user units with generated run-scope or
 watcher-service names after they have stayed failed for over a day. It verifies
 the unit identity and transient property before resetting it. The report lists
@@ -100,7 +104,8 @@ serves as the fallback after denied direct access and is authoritative in
 reader mode. If direct access and the reader fail, hygiene can still use readable
 process evidence for owner-private paths when all unreadable processes lack
 the ability to bypass that privacy. The fallback counts unreadable processes
-owned by the hygiene user in `skipped`. Cleanup still checks readable
+owned by the hygiene user in `skipped`. The inventory ignores exited
+processes whose parent has yet to reap their PID. Cleanup still checks readable
 references, leases, run ownership, and age. An incomplete inventory that cannot prove
 a path idle keeps the path. Apply reports a reader fault as a failed invocation
 and includes the named cause in the report and any associated pressure alert.
@@ -123,6 +128,10 @@ target. The pool's warm slots keep their existing capacity policy.
 Add exact repository names and absolute path globs to the JSON array at
 `$XDG_CONFIG_HOME/plangraph/protected-projects.json` (default
 `~/.config/plangraph/protected-projects.json`). This list adds to the built-in
+Seeding a run from the primary Cargo target uses a shared lease, so concurrent
+launches can acquire their leases. Cargo's own locks still exclude a running
+build from the copy. A seed may copy at most 4 GiB of logical file contents and
+must also fit the available space above the writer's start floor.
 project protections. An absolute glob covers its resolved directory prefix as
 well as the configured spelling. A protected Git owner keeps linked worktrees
 at other locations. A protected repository in a run record keeps its per-run
@@ -136,12 +145,16 @@ for unassigned shared caches), `rule`, `time`, and `event`. A
 interrupted or unconfirmed removal.
 
 The disk hygiene timer checks terminal native worktrees under the run-state
-directory. A checkout must be clean, idle for three days, registered to its
-recorded repository, and contained in that repository's local
-`refs/remotes/origin/main`. Mounts, pins, process references and writer
-locks keep their existing protection. Run records and refs stay available
-for the separate approved reaper. When rolling out this version, retire the
-old site-local scheduled run-worktree reaper after verifying the Rust dry run.
+directory. A checkout must be clean, idle for three days, and registered to
+its recorded repository. Its HEAD must be reachable from a locally recorded
+`refs/remotes/origin/` branch, including `origin/main` and pushed lanes.
+The timer uses local Git evidence. After scanning files and processes, it
+checks publication and HEAD again before removing the checkout. Mounts, pins,
+process references and writer locks protect it. Run records and refs stay
+available for the separate approved reaper. During a work-copy registry outage it reports the
+error and continues to check idle legacy run directories using local Git, ownership and process evidence. When rolling out this version,
+retire the old site-local scheduled run-worktree reaper after verifying the
+Rust dry run.
 
 Install the service and 30-minute timer under `~/.config/systemd/user/` and the
 binary under `~/.local/bin`. Set `PG_REPO`, `PG_WORKTREES`, `PG_PINS` in
@@ -274,10 +287,19 @@ Run `pg-host-readiness --project PATH --registry FILE --state DIR` on each
 candidate. The registry's `self` entry sets the recorded host. The default
 sandbox is `workspace-write`, matching the native Codex writer. The tool
 checks configuration trust, login, CLI version, and sandbox startup in a
-temporary directory. After startup succeeds, it checks commit access in a
-temporary linked Git worktree with both Git directories named as writable
-roots. The probes make no model call. Use `--scratch-root` for a
-filesystem matching the intended worktree. Readiness accepts configured hooks
+temporary directory. After startup succeeds, it commits in both a linked Git
+worktree and a packed local clone. For pinned Rust checkouts it also checks
+[Cargo toolchain readiness](TESTING.md#fast-writer-l2-and-pr-checks). The probe gives the sandbox writable access
+to the Git directories for each checkout and fails admission if either commit
+fails. For writers launched in a standalone local clone, prepare the checkout
+with `pg-host-readiness --clone-writer SOURCE DESTINATION` before running
+readiness. This transfers objects into the destination without hard links or
+alternates, including when the source itself is a local clone. The probes make
+no model call. Use `--scratch-root` for a
+filesystem matching the intended worktree. The default is the process's
+temporary directory. A scratch filesystem with less than 10 GiB available
+reports `tmp_low` before running the sandbox probes.
+Readiness accepts configured hooks
 with an entry in the user's Codex `[hooks.state]` for the existing source file
 and handler. The configured and canonical project paths identify the same
 source file. Path comparisons use platform separators. On Windows, native and
@@ -364,7 +386,7 @@ worker and workstation SSH entries in the fleet registry. Set
 differs from the SSH hostname. The SSH result governs placement because
 launch uses SSH. The recorded Tailscale result helps diagnose a link failure.
 
-After two misses the worker is refused and `pg alerts` lists an open
+The first missed SSH probe outside maintenance blocks placement and `pg alerts` lists an open
 finding with the affected run IDs. The probe combines the coordinator's
 placed run records with the last available remote inventory. Recovery clears
 the finding and records which runs to check. Placement continues to apply its
@@ -456,3 +478,20 @@ a `By` column, and the same `PG_URL` and `PG_TOKEN_FILE` used for keeper reads.
 and source are inspected. The check reports remaining matches after seven UTC
 days and items with a verified operator decision and no recorded start after
 48 hours. If either source fails, the other source still contributes its findings.
+
+### Managed worker checkouts
+
+Host profiles can order build, worktree and temporary drives separately. Drive
+admission checks the configured byte floors. On Linux it checks that configured
+mounts are present. On Windows it checks writable fixed volumes. Readiness
+reports drive drift separately from failures that prevent a worker from running.
+
+Configure the work-copy library with `PLANGRAPH_WORK_COPY_DSN` and the
+registered host ID in `PLANGRAPH_WORK_COPY_HOST` or `HOST_LINK_ID`. Use a
+local PostgreSQL socket or protected tunnel. Disk hygiene uses registry entries,
+Git publication and process inventory to decide which terminal copies it can
+reap. A clone with incomplete process evidence stays in place.
+
+Disk hygiene records complete directory measurements in `disk-growth.json`.
+It raises a growth alarm when a device gains more than 10 GiB per hour across
+the measured directories. The alarm includes the five largest increases.

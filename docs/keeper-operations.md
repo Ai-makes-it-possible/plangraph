@@ -311,3 +311,7 @@ only when one top-level stage accounts for at least half the comparison total
 across the slow group. With no slow samples,
 incomplete coverage, a tie or no dominant stage, report the readback as
 inconclusive.
+
+The local review-evidence fixture uses the shared Rust PostgreSQL test setup.
+The temporary database stays available while the fixture verifies Keeper's
+review gate.

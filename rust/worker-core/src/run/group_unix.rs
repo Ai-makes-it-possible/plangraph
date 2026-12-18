@@ -25,16 +25,12 @@ impl Default for Roots {
     }
 }
 fn configure(c: &mut Command, s: &LaunchSpec<'_>) {
-    c.env_clear()
+    crate::host_command::child_stdin(c, s.stdin_piped.then(Stdio::piped))
+        .env_clear()
         .envs(s.env.iter().cloned())
         .current_dir(s.cwd)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .stdin(if s.stdin_piped {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
         .process_group(0);
 }
 pub fn scope_command(
@@ -88,8 +84,7 @@ fn probe(slice: &str) -> Result<(), String> {
 }
 pub(super) fn probe_command(command: &mut Command, timeout: Duration) -> Result<(), String> {
     // Read concurrently so even a noisy failure cannot fill the stderr pipe.
-    let mut child = command
-        .stdin(Stdio::null())
+    let mut child = crate::host_command::child_stdin(command, None)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .process_group(0)
@@ -150,6 +145,14 @@ fn stat(root: &Path, pid: u32) -> Option<(char, u32, u64)> {
 }
 pub fn proc_start_time(root: &Path, pid: u32) -> Option<u64> {
     stat(root, pid).map(|s| s.2)
+}
+
+/// Observe a direct child's exit before reaping it, so its process group ID stays reserved.
+pub fn leader_exited(child: &Child) -> io::Result<bool> {
+    let text = fs::read_to_string(format!("/proc/{}/stat", child.id()))?;
+    parse_stat(&text)
+        .map(|(state, _, _)| matches!(state, 'Z' | 'X'))
+        .ok_or_else(|| io::Error::other("invalid child process state"))
 }
 pub fn launch(
     unit: &str,

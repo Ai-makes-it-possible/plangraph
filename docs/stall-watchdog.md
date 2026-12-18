@@ -133,3 +133,16 @@ Repeated ticks preserve the same alert until a new episode or cancellation escal
 Completed runs without an item still deliver to the parent Inbox; their
 `keeper.delivered` marker records `not-applicable: no item` because the item-event
 API has no target. This holds whether keeper transport is configured or absent.
+
+### Orphaned shell keepalives on Windows
+
+The x64 keepalive scanner samples exact `tail -f /dev/null` and
+`sleep infinity` invocations that are at least 12 hours old and whose parent
+is gone. It requires flat CPU time and keeps processes with unavailable
+ownership evidence or a protected checkout. The apply mode uses the sampled
+process handle to stop an eligible keepalive.
+
+Under the state directory, `watchdog/orphan-keepalives.json` reports each
+scan. Apply mode journals observations and stop outcomes in
+`watchdog/orphan-keepalives.ndjson`, including completed scans with zero
+stale processes.

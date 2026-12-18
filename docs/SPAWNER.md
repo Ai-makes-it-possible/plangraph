@@ -358,6 +358,10 @@ The native supervisor stops a review process group after its first-output
 deadline if both output streams stay empty. The deadline defaults to three
 minutes and can be set with the admitted leg's `first_output_seconds` setting.
 The run records the leg, deadline, prompt size and patch size where available.
+The [review leg catalog](../catalog/review-leg-limits.json) supplies the default
+changed-line and wall-clock ceilings. A route can tighten either ceiling.
+The split client keeps its string diagnostic for existing callers and can
+return a typed policy refusal to callers that need to distinguish it.
 Within its retry budget, a split scope sends the same prompt and patch to the
 next eligible leg in its required review slot.
 When attempts overlap, a change request takes precedence over a pass. A pass

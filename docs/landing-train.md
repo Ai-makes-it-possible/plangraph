@@ -536,3 +536,7 @@ The build-host check runs recorded failures before the fixed regression inventor
 See [joined preflight](landing-train/CI-TRAIN-REDS-FOUND-BEFORE-CI.md) for replay selection and host requirements.
 The inventory includes the Rust and Temporal setup fixtures and a Windows cross-check.
 The CI selector's Rust input scan runs as part of the Rust tests.
+
+The Windows replay parser reads the candidate workflow's Windows Rust jobs in
+workflow order. It accepts literal Cargo test commands and rejects malformed
+arguments before the caller constructs a PowerShell invocation.

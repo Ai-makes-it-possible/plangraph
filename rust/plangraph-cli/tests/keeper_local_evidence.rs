@@ -147,7 +147,10 @@ fn local_check_proof_satisfies_the_keeper_review_gate() {
     let tmp = tempfile::tempdir().unwrap();
     let case = tmp.path().join("case.json");
     fs::write(&case, fixture(tmp.path()).to_string()).unwrap();
-    let output = keeper_postgres::command()
+    let Some(mut command) = keeper_postgres::command() else {
+        return;
+    };
+    let output = command
         .arg(STORE)
         .arg(&case)
         .env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
