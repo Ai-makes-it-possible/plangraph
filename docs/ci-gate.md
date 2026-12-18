@@ -61,6 +61,9 @@ selector. Its Rust tests check the input registry against the live tree and comp
 the selector against a saved Python decision for each path in the pre-port tree.
 A change to `catalog/review-leg-limits.json` selects Rust checks because
 `pg-worker-core` embeds that catalog.
+Changes to `deploy/omniroute/README.md` and
+`docs/specs/TRAIN-SELECTION-MODEL.tree.tsv` also select Rust checks because the
+gateway cutover and train model tests embed those files.
 The Rust gate command accepts a GitHub Actions needs object through
 `plangraph ci gate --needs JSON`. The Rust workflow commands also support
 `run-affected-rust --family FAMILY`, which reads Cargo argv arrays on stdin,
@@ -70,8 +73,9 @@ for a matching push, and that the dispatch workflow blob reported by GitHub
 matches the blob at the comparison base.
 The workflow's `rust-packages` output contains workspace members. Part-entry
 checks address standalone crates through their own Cargo manifests.
-The native PostgreSQL entry runner also reads its test inventory from the
-pinned Git tree. An empty inventory fails selection for that class.
+The native PostgreSQL entry runner reads its test inventory from the pinned Git
+tree and includes the checkout's `tests/contract` directory when present. An empty
+inventory fails selection for that class.
 
 The large-review prompt regression runs in the Linux Rust workspace job. It
 uses the checkout-built `plangraph` policy CLI and verifies that a real reviewer
@@ -123,6 +127,9 @@ Duplicate and wasted work:
 - Failed runs: 118 of 402 pull request runs (29 percent); `ci-gate` is the failing job in 130 job rows, behind it the Postgres shards (55), Rust Linux (48), Windows (41) and the SQLite shards (97).
 
 Selection check (`python3 tools/ci_select.py select --files ...`): `docs/` and `*.md` select nothing, except the Rust inputs in `RUST_INPUTS` (`docs/flow-watchdog.md` selects `rust`); `skills/*/SKILL.md` selects `pytest`, plus `rust` for a skill that Rust embeds (`skills/batch-writer/SKILL.md`); `skills/*/evals/evals.json` alone selects `pytest`, and every suite with `full=true` beside a non-text path (D-7122); `tools/ci_select.py` selects every suite; `rust/plangraph-cli/**` selects `pytest`, `pytest-postgres` and `rust` (and Windows); `src/plangraph/**` or `tests/**` selects `pytest` and `pytest-postgres`.
+
+The OmniRoute deployment guide and train selection model write set also
+select Rust checks because Rust fixtures embed both files.
 
 The fleet snapshot test also selects Rust because the fast-checks fixture uses
 its path to exercise the spawner prebuild selection.
