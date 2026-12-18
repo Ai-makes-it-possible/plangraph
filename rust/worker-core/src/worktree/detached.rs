@@ -133,7 +133,13 @@ pub fn refresh_persistent(repo: &Path, src: &Path, head: &str) -> Result<(), Git
     let target = src.to_string_lossy().into_owned();
     if src.symlink_metadata().is_ok() {
         require_slot_owner(repo, src)?;
-        git(src, &["checkout", "-q", "--detach", "-f", head])?;
+        git(src, &["clean", "-fdq"])?;
+        // Force can rewrite unchanged files when their stat data differs from the index.
+        if git(src, &["status", "--porcelain=v1", "--untracked-files=no"])?.is_empty() {
+            git(src, &["checkout", "-q", "--detach", head])?;
+        } else {
+            git(src, &["checkout", "-q", "--detach", "-f", head])?;
+        }
         git(src, &["clean", "-fdq"])?;
         return Ok(());
     }
@@ -199,10 +205,15 @@ mod tests {
         );
         assert_eq!(stamp("keep.rs"), kept, "an unchanged file kept its mtime");
         write(&src, "stray.txt", "left by a run\n");
+        write(&src, "keep.rs", "tracked edit left by a run\n");
         refresh_persistent(dir.path(), &src, &first).unwrap();
         assert!(
             !src.join("stray.txt").exists(),
             "untracked leftovers are cleaned"
+        );
+        assert_eq!(
+            std::fs::read_to_string(src.join("keep.rs")).unwrap(),
+            "unchanged\n"
         );
         std::fs::remove_dir_all(&src).unwrap();
         refresh_persistent(dir.path(), &src, &second).unwrap();

@@ -402,6 +402,7 @@ fn a_saturated_check_pool_leaves_the_primary_unopened() {
 #[test]
 fn leased_cargo_budget_follows_busy_slots_and_preserves_caller_jobs() {
     use pg_worker_core::cargo_pool::configure_build_command;
+    use pg_worker_core::rust_build::BuildMode;
 
     let tmp = tempfile::tempdir().unwrap();
     let primary = tmp.path().join("cargo-target");
@@ -417,7 +418,7 @@ fn leased_cargo_budget_follows_busy_slots_and_preserves_caller_jobs() {
             Some(value) => cargo.env("CARGO_BUILD_JOBS", value),
             None => cargo.env_remove("CARGO_BUILD_JOBS"),
         };
-        configure_build_command(&mut cargo, &primary, cores, None).unwrap();
+        configure_build_command(&mut cargo, &primary, cores, None, BuildMode::Suite).unwrap();
         let output = cargo.output().unwrap();
         assert!(output.status.success());
         let stdout = String::from_utf8(output.stdout).unwrap();

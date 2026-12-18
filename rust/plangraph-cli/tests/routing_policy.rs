@@ -3,6 +3,49 @@ mod test_python;
 
 use serde_json::Value;
 
+/// Preserve the selected Antigravity harness, Gemini model and stdin carrier.
+#[test]
+fn agy_dispatch_preserves_the_model_and_stream_json_carrier() {
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .args(["routing-policy", "agy-argv"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    serde_json::to_writer(
+        child.stdin.take().unwrap(),
+        &serde_json::json!({
+            "role": "implement", "tool_mode": "tools", "model": "gemini-4-neon-medium",
+            "plan": false, "review_settings": "{}"
+        }),
+    )
+    .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let argv: Vec<String> = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        argv,
+        [
+            "agy",
+            "--mode",
+            "accept-edits",
+            "--sandbox",
+            "--settings",
+            "{\"toolPermission\":\"proceed-in-sandbox\"}",
+            "--model",
+            "gemini-4-neon-medium",
+            "-p",
+            "",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+        ]
+    );
+}
+
 /// Exercise the legacy routing caller with the Rust policy built by this test.
 fn caller(source: &str) -> Value {
     let output = test_python::command()
