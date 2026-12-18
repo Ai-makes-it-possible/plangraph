@@ -551,8 +551,7 @@ class CloseMixin:
                     and previous["text"] == text and previous["commits"] == commits):
                 token, changes = (head, *previous["token"][1:]), previous["changes"]
             elif revision is None and submit is not None:
-                pending = submit(unnamed_deploy, self._adapter("git"), self._merge_project(tagged),
-                                 dict(tagged, _close_head=head))
+                pending = submit(lambda: (lambda proof: ((proof[0][0], frozenset(proof[0][1]), {unit: set(hosts) for unit, hosts in proof[0][2].items()}), set(map(tuple, proof[1]))) if proof is not None else unnamed_deploy(git, project, dict(tagged, _close_head=head)))(timing.merge_lookup(("batch_deploy_snapshot", repo, head), lambda: __import__("json").loads(__import__("subprocess").run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "batch-deploy-snapshot"], input=__import__("json").dumps(dict(repo=repo, head=head, history=index["merged_history"], trailed=index["trailed"], items={name: bool(deploy_hosts(row)) for name, row in self._deploy_inputs.items()}), default=list), encoding="utf-8", capture_output=True, check=True, timeout=timing.io_timeout(180), env={}).stdout)["proofs"]).get(key)) if getattr(getattr((git := self._adapter("git")), "deploy_changes", None), "__func__", None) is __import__("plangraph.keeper.evidence_git", fromlist=["GitAdapter"]).GitAdapter.deploy_changes and (repo := git.repo_path(project)) and "merged_history" in index and "trailed" in index else unnamed_deploy(git, project, dict(tagged, _close_head=head)))
                 return partial(self._finish_unnamed_deploy, key, head, record, pending)
             else:
                 token, changes = self._deploy_changes(dict(tagged, _close_head=head))

@@ -317,6 +317,14 @@ journalctl --user --utc -o json --since "$FROM_UTC" --until "$UNTIL_UTC" \
 
 Keep timestamps, output receipts, sample counts, workload, concurrent
 rollouts and omissions. Deduplicate by Keeper invocation ID and generation.
+`deploy_snapshot_attempts` counts candidate visits. A visit can reuse a
+previous unchanged deployment proof or share the repository's batch with
+other candidates. The internal `plangraph keeper-policy batch-deploy-snapshot`
+command receives Keeper's pinned work-index facts on standard input and reads
+the matching committed trees directly. It reports per-item proof tokens and
+path statuses, along with the number of repository opens and comparisons.
+Keeper uses the established reader for explicit merge revisions and deliveries
+whose topology or cancellation requires separate verification.
 Match unit waits to generation intervals using the terminal timestamp minus
 `elapsed_ms` for the start. Treat ambiguous or missing matches as
 unclassified. Compare terminal passes, pending streaks and service failures by

@@ -24,3 +24,6 @@ documentation = "docs/spawner-ps.md#owner-projection"
 
 ["pg-spawnd replay-b16"]
 documentation = "docs/spawner-ps.md#b16-bundle-replay"
+
+["plangraph keeper-policy batch-deploy-snapshot"]
+documentation = "docs/keeper-operations.md#merge-refresh-readback"

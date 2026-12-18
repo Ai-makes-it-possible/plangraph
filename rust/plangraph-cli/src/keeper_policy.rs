@@ -1,5 +1,6 @@
 //! Policy for verified evidence assembled by Keeper.
 
+mod deploy_snapshot;
 mod local;
 mod merge_refresh;
 
@@ -101,8 +102,26 @@ pub fn run(args: &[String]) -> i32 {
             serde_json::from_reader::<_, merge_refresh::CloseScan>(input)
                 .map(|scan| json!(scan.projects()))
         }
+        Some("batch-deploy-snapshot") => {
+            return match serde_json::from_reader::<_, deploy_snapshot::Request>(input) {
+                Ok(request) => match request.read() {
+                    Ok(report) => {
+                        println!("{report}");
+                        0
+                    }
+                    Err(reason) => {
+                        eprintln!("keeper-policy: {reason}");
+                        1
+                    }
+                },
+                Err(error) => {
+                    eprintln!("keeper-policy: invalid deploy snapshot facts ({error})");
+                    2
+                }
+            };
+        }
         _ => {
-            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects");
+            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot");
             return 2;
         }
     };
