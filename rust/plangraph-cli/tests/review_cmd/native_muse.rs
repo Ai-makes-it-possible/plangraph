@@ -51,6 +51,11 @@ if [ "$1" = -P ] && [ "$2" = -m ] && [ "$3" = plangraph.spawner.cli ]; then
       *) exit 2;;
     esac
 else
+    if [ "$1" = -P ] && [ "$2" = -c ]; then
+      case "$3" in
+        *'from plangraph.planner.seats import seat_family'*) printf 'keeper:seat-family\n' >> "$MUSE_FIXTURE_LOG";;
+      esac
+    fi
     exec "$MUSE_FIXTURE_PYTHON" "$@"
 fi
 "#,
@@ -124,7 +129,7 @@ fn passing_seat(id: &str, leg: &Value, head: &str) -> Value {
         "stdout_tail":format!("HEAD: {head}\nFILES READ: caller.rs\nTEST_GAMING: no\nVERDICT: PASS\n")})
 }
 
-/// Exercise the native transport and the legacy route when its supervisor is absent.
+/// Exercise both transports and validate the returned pair against the Keeper family table.
 #[test]
 fn review_uses_muse_seats_or_falls_back_when_the_supervisor_is_unavailable() {
     let mut fixture = review_fixture(true);
@@ -171,7 +176,7 @@ fn review_uses_muse_seats_or_falls_back_when_the_supervisor_is_unavailable() {
         );
         assert_eq!(
             fs::read_to_string(&fixture.log).unwrap(),
-            format!("{ROUTE_PREVIEW}{dispatch}supervisor:render-review-order\n")
+            format!("{ROUTE_PREVIEW}{dispatch}keeper:seat-family\n")
         );
     }
 }
