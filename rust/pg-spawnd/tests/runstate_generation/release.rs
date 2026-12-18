@@ -21,7 +21,11 @@ pub(super) fn install_release(home: &Path) -> PathBuf {
     };
     let source = Path::new(env!("CARGO_MANIFEST_DIR"));
     let manifest = source.join("../../deploy/manifest.toml");
-    fs::copy(&manifest, repo.join("deploy/manifest.toml")).unwrap();
+    fs::write(
+        repo.join("deploy/manifest.toml"),
+        fs::read(&manifest).unwrap(),
+    )
+    .unwrap();
     let deployment = plangraph_cli::deploy_manifest::Manifest::load(&manifest).unwrap();
     for role in ["keeper", "worker", "wsl"] {
         let roles = [role.to_owned()].into_iter().collect();
@@ -38,7 +42,11 @@ pub(super) fn install_release(home: &Path) -> PathBuf {
         assert!(spawnd.contains(&"~/.local/bin/pg-spawnd"));
         assert_eq!(spawnd.contains(&"/usr/local/bin/pg-spawnd"), role == "wsl");
     }
-    fs::copy(source.join("Cargo.toml"), repo.join("rust/Cargo.toml")).unwrap();
+    fs::write(
+        repo.join("rust/Cargo.toml"),
+        fs::read(source.join("Cargo.toml")).unwrap(),
+    )
+    .unwrap();
     git(&["init", "-q"]);
     git(&["add", "."]);
     git(&["commit", "-qm", "fixture"]);
