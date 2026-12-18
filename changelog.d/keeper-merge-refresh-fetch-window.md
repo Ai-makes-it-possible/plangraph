@@ -1,1 +1,1 @@
-- Keeper prioritizes its own repository in the merge scan and gives each default-ref fetch a fresh 20-second Git window. Fetch receipts show setup and Git time alongside the generation's remaining budget.
+- Keeper scans its configured repositories directly and caps each default-ref Git fetch at the caller's remaining budget or 20 seconds, whichever is shorter. Fetch receipts show setup and Git time alongside the sampled allowance.

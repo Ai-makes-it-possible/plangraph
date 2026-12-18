@@ -268,16 +268,16 @@ the last 7 days.
 ## Merge refresh readback
 
 Keeper uses `plangraph keeper-policy refresh-merged-default-ref` to fetch
-the configured remote branch before indexing a repository. If the scan includes
-`plangraph`, `keeper-policy order-merge-refresh-projects` puts that project first
-and keeps the peer order. Each fetch starts its own 20-second Git window.
-The generation still has its own deadline for publishing merge evidence.
+the configured remote branch before indexing a repository. Keeper visits
+repositories in the adapter's scan order. Each fetch uses the caller's
+remaining I/O allowance, up to 20 seconds. An exhausted allowance records
+a per-repository failure before Git starts.
 
 The Keeper journal records `merged_default_ref_refreshed` or
 `merged_default_ref_refresh_failed` with the project, Git exit code and
-bounded, scrubbed failure stderr. `scan_remaining_ms` is the generation's
-sampled allowance at dispatch, capped at 20 seconds. `fetch_budget_ms` is
-the new Git window.
+bounded, scrubbed failure stderr. `scan_remaining_ms` is the caller's
+sampled allowance at dispatch. `fetch_budget_ms` is the effective allowance
+after applying the fetch ceiling.
 `setup_ms`, `git_ms` and `elapsed_ms` time request setup, the bounded
 subprocess call and the total within the Rust policy. Rows with the same
 `fetch_pid` in one invocation can represent aliases of the same fetch.

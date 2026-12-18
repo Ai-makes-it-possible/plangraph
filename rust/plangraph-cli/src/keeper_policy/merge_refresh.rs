@@ -11,7 +11,7 @@ use std::{
 };
 
 const FAILED: &str = "merged_default_ref_refresh_failed";
-const FETCH_BUDGET: Duration = Duration::from_secs(20);
+const MAX_FETCH_BUDGET: Duration = Duration::from_secs(20);
 
 #[derive(Deserialize)]
 pub(super) struct Refresh {
@@ -19,13 +19,13 @@ pub(super) struct Refresh {
     repo: Option<PathBuf>,
     reference: String,
     git: String,
-    // The adapter samples its scan deadline contextually. The Git process has its own budget.
+    // The adapter samples the caller's scan or request deadline at dispatch.
     #[serde(rename = "timeout")]
     scan_remaining: f64,
 }
 
 impl Refresh {
-    /// Fetch a remote-tracking branch within a fresh per-repository deadline.
+    /// Fetch a remote-tracking branch within the caller's remaining I/O budget.
     pub(super) fn run(self) -> i32 {
         let started = Instant::now();
         let Some(repo) = self
@@ -44,6 +44,10 @@ impl Refresh {
         if !valid_ref(remote) || !valid_ref(branch) {
             return self.report(None, "invalid registered repository or ref", started, None);
         }
+        let deadline = started + self.fetch_budget();
+        if Instant::now() >= deadline {
+            return self.report(None, "default-ref fetch deadline elapsed", started, None);
+        }
 
         let mut git = Command::new(&self.git);
         git.current_dir(repo)
@@ -54,7 +58,7 @@ impl Refresh {
                 self.reference
             ));
         let git_started = Instant::now();
-        let (rc, stderr) = match host_command::capture_with_environment(&mut git, FETCH_BUDGET) {
+        let (rc, stderr) = match host_command::capture_with_environment_until(&mut git, deadline) {
             Ok(output) => (
                 output.status.code(),
                 String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -65,6 +69,14 @@ impl Refresh {
             Err(error) => (None, error.to_string()),
         };
         self.report(rc, &stderr, started, Some(git_started))
+    }
+
+    /// Clamp the sampled allowance to the default-ref operation's own ceiling.
+    fn fetch_budget(&self) -> Duration {
+        Duration::from_secs_f64(
+            self.scan_remaining
+                .clamp(0.0, MAX_FETCH_BUDGET.as_secs_f64()),
+        )
     }
 
     /// Record setup and Git wall time separately alongside the remaining scan budget.
@@ -98,7 +110,7 @@ impl Refresh {
                     "stderr": stderr,
                     "fetch_pid": std::process::id(),
                     "scan_remaining_ms": (self.scan_remaining * 1_000.0) as u64,
-                    "fetch_budget_ms": FETCH_BUDGET.as_millis(),
+                    "fetch_budget_ms": self.fetch_budget().as_millis(),
                     "setup_ms": git_started.unwrap_or(ended).duration_since(started).as_millis(),
                     "git_ms": git_started.map_or(0, |start| ended.duration_since(start).as_millis()),
                     "elapsed_ms": ended.duration_since(started).as_millis(),
