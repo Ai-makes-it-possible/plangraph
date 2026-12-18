@@ -78,9 +78,32 @@ pub fn check(
         .map_err(|e| e.to_string())?
         .trim();
     python(root, gate, ["check", "--base", &base, "--head", head])?;
-    let docs = root.join("tools/check_changelog_docs.py");
-    if docs.is_file() || root.join(".docs-map").exists() {
-        python(root, &docs, ["--base", &base, "--head", head])?;
+    let docs_inputs = |revision| {
+        git(&[
+            "ls-tree",
+            "-z",
+            "--name-only",
+            revision,
+            "--",
+            "tools/check_changelog_docs.py",
+            ".docs-map",
+            "docs-map.d",
+        ])
+    };
+    if !docs_inputs(head)?.is_empty() || !docs_inputs(&base)?.is_empty() {
+        let report = pg_worker_core::changelog_docs::check(root, &base, head, None)?;
+        for warning in &report.docs_warnings {
+            eprintln!("warning: {warning}");
+        }
+        let problems = report
+            .problems
+            .iter()
+            .chain(&report.docs_errors)
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        if !problems.is_empty() {
+            return Err(format!("check-changelog-docs: {}", problems.join("; ")));
+        }
     }
     if let Some(words) = std::env::var_os("PLANGRAPH_SCRUB_WORDS") {
         let path = root.join("tools/preflight_private_scrub.py");

@@ -338,6 +338,11 @@ pub(super) fn data(args: &[String]) -> Result<(), String> {
         "running-test-binary" => json!(host_facts::running(&input)),
         "nextest-hangs" => json!(host_facts::hangs(&input)),
         "preflight-failure" => json!(preflight::failure(&input)),
+        "merge-path-policy" => json!(preflight::merge_path_policy()),
+        "policy-target" => json!(super::policy_key::target(
+            Path::new(text("root")),
+            Path::new(text("target"))
+        )?),
         "preflight-scrub-base" => {
             let base = preflight::scrub_base(Path::new(text("root")), text("base"), text("head"))?;
             eprintln!("preflight scrub base {base}");

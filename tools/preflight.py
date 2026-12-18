@@ -555,18 +555,7 @@ def policy_target(root, target=None):
     target/debug/pg-policy of the shared target is one file that any checkout's build may replace, so a
     checkout's own artifact cannot be told from another's there. Equal sources share one directory
     (a warm build for every later clone); different sources never do."""
-    import hashlib
-    rust, digest = Path(root) / 'rust', hashlib.sha256()
-    crate = rust / 'pg-policy'
-    # Build output under the crate is not source; the exclusion is relative to the crate, so a
-    # checkout that lives under a directory named target still hashes its sources.
-    names = sorted(p for p in crate.rglob('*')
-                   if p.is_file() and 'target' not in p.relative_to(crate).parts)
-    names += [p for p in (rust / 'Cargo.toml', rust / 'Cargo.lock', Path(root) / 'rust-toolchain.toml',
-                          rust / 'rust-toolchain.toml') if p.is_file()]
-    for path in names:
-        digest.update(path.relative_to(root).as_posix().encode() + b'\0' + path.read_bytes() + b'\0')
-    return (target or shared_cargo_target()) / 'policy-bin' / digest.hexdigest()[:16]
+    return Path(ci_data("policy-target", {"root": str(root), "target": str(target or shared_cargo_target())}))
 
 
 def policy_cached_executable(keydir):

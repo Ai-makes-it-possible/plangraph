@@ -1,4 +1,5 @@
 //! New-code language policy. All authority is read from committed revisions.
+mod changelog_docs;
 mod keeper_collection;
 mod line_policy;
 mod part_entry;
@@ -400,6 +401,14 @@ fn fast_check(args: &[String]) -> Result<Vec<String>, String> {
 
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("--check-changelog-docs") => std::process::exit(changelog_docs::run(&args[1..])),
+        Some("--render-docs-map") => std::process::exit(changelog_docs::render(&args[1..], false)),
+        Some("--render-docs-map-unmapped") => {
+            std::process::exit(changelog_docs::render(&args[1..], true))
+        }
+        _ => {}
+    }
     let result = if args
         .first()
         .is_some_and(|arg| arg == "--plan-item-trailers")

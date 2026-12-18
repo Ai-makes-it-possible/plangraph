@@ -80,7 +80,7 @@ repository. The hook accepts a 1,000-line source file and refuses a 1,001-line
 source file at that cap, even when the pushing checkout exempts the larger file.
 
 Only `rust/pg-hook/**` maps to this doc; the shared workspace manifest and lock
-file remain unmapped, as required by `.docs-map`'s shared-file policy.
+file remain unmapped under the docs map's shared-file policy. The writer commit hook checks documentation against its proposed commit tree through the shared Rust checker.
 Merge policy tests retain the unique crate-local mapping and its existing doc,
 and preserve all workspace members in main's path order, including `pg-reap`.
 Hook ports, property tests, 14-day zero-diff observation, rollback canary and settings

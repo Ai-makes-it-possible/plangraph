@@ -24,3 +24,12 @@ documentation = "docs/spawner-ps.md#owner-projection"
 
 ["pg-spawnd replay-b16"]
 documentation = "docs/spawner-ps.md#b16-bundle-replay"
+
+["pg-policy --check-changelog-docs"]
+documentation = "docs/ci-gate.md#changelog-and-documentation-policy"
+
+["pg-policy --render-docs-map"]
+documentation = "CONTRIBUTING.md#changelog-and-documentation"
+
+["pg-policy --render-docs-map-unmapped"]
+documentation = "CONTRIBUTING.md#changelog-and-documentation"

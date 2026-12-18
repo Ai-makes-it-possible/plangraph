@@ -11,6 +11,7 @@ mod facts;
 mod gate;
 mod host_facts;
 mod inputs;
+mod policy_key;
 mod preflight;
 mod selection;
 

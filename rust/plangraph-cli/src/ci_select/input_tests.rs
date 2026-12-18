@@ -182,6 +182,8 @@ fn ci_select_selection_golden() {
         if matches!(
             path.as_str(),
             "deploy/omniroute/clients/models.md"
+                | "deploy/omniroute/README.md"
+                | "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv"
                 | "AGENTS.md"
                 | "skills/fleet-handoff/SKILL.md"
                 | "tools/affected_tests.py"
@@ -301,6 +303,8 @@ fn ci_select_registered_input_cases() {
         ("docs/placement-rules.md", &["rust"][..]),
         ("docs/rust-hooks.md", &["rust"][..]),
         (".docs-map", &["rust"][..]),
+        ("docs-map.d/policy", &["rust"][..]),
+        ("docs-map.d/sample.map", &["rust"][..]),
         (
             "tests/fixtures/redact_parity.json",
             &["pytest", "pytest-postgres", "rust"][..],
@@ -346,8 +350,13 @@ fn ci_select_registered_input_cases() {
     }
 
     let checkout = root();
+    let docs_policy = if checkout.join("docs-map.d").is_dir() {
+        "docs-map.d/policy"
+    } else {
+        ".docs-map"
+    };
     for path in [
-        ".docs-map",
+        docs_policy,
         "docs/rust-hooks.md",
         "tests/hooks/parity_payloads.json",
         "tools/new_code_allowlist.txt",
