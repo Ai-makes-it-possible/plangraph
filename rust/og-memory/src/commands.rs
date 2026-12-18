@@ -38,7 +38,8 @@ impl Env {
             },
         }
     }
-    fn default_state(&self) -> PathBuf {
+    /// Host state used by memory scans, retained inputs and the outage copy.
+    pub fn default_state(&self) -> PathBuf {
         let base = self
             .state_home
             .clone()

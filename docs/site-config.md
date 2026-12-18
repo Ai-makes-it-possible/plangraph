@@ -112,12 +112,16 @@ a read or write failure before launching work.
 `keeper --as` runs the keeper client of `paths.checkout` in that checkout with `PG_URL`,
 `PG_TOKEN_FILE` and `PYTHONPATH` from the profile; a relative `--file` argument is made
 absolute from the caller's directory first. Exit 124 on timeout.
+A `define --check` request uses the running Plangraph binary with the role's
+Keeper URL, token-file path and timeout.
 
 `resume-digest --role` prints the snapshot age (`STALE` past `stale_minutes`), items the
 role holds with lease state (`EXPIRED`), `LAPSED` claims the card lists that the keeper
 does not, the project's ready list, open operator tasks for `routing`, and per tree the
 branch, ahead/behind `--base`, dirty count and commits since `--since`. `--job` adds the
 watcher outcomes of `plangraph resume-digest JOB`.
+Each Git tree shows the tracked Python line counts for the committed tip and
+the previous UTC day's closing revision when available.
 
 `doctor site` walks every `site_check.dirs` entry to its depth, skips directories that hold
 a `.git` entry (checkout copies), and reports each executable or script that is not
@@ -175,3 +179,9 @@ same profile on the dispatch and target hosts. The target refuses a lab request
 when its local profile is disabled.
 Lab turns receive the writer's Cargo settings, admitted item keys and scrub-word
 path through the jail's environment.
+
+When the destination host profile has worktree drives, `host-run` uses
+`plangraph work-root` to select the project's `runs` directory. It uses the
+shared linked checkout lifecycle, reports cleanup failures with the command
+result, and updates the checkout row when the work-copy registry is configured.
+`work_dir` supplies the checkout location for hosts without worktree drives.

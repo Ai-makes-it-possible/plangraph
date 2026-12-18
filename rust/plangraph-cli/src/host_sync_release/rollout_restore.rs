@@ -16,13 +16,15 @@ struct FileBackup {
 }
 
 #[derive(Deserialize, Serialize)]
-pub(super) struct Snapshot {
+pub(in crate::host_sync::release) struct Snapshot {
     path: PathBuf,
     repo: PathBuf,
     base: String,
     sha: String,
     files: Vec<FileBackup>,
     reload: bool,
+    #[serde(default)]
+    restore_profile: bool,
 }
 
 impl Snapshot {
@@ -34,13 +36,35 @@ impl Snapshot {
         base: &str,
         sha: &str,
     ) -> Result<Self, String> {
+        Self::start_release(
+            path,
+            &config.repo,
+            home,
+            config.with_keeper_backup,
+            base,
+            sha,
+            &config.units,
+        )
+    }
+
+    /// Capture the release stamp and any units the activation will change.
+    pub(in crate::host_sync::release) fn start_release(
+        path: &Path,
+        repo: &Path,
+        home: &Path,
+        keeper: bool,
+        base: &str,
+        sha: &str,
+        units: &[String],
+    ) -> Result<Self, String> {
         let mut snapshot = Self {
             path: path.into(),
-            repo: config.repo.canonicalize().map_err(|e| e.to_string())?,
+            repo: repo.canonicalize().map_err(|e| e.to_string())?,
             base: base.into(),
             sha: sha.into(),
             files: Vec::new(),
-            reload: !config.units.is_empty(),
+            reload: !units.is_empty(),
+            restore_profile: false,
         };
         let dir = snapshot.directory();
         if dir.exists() {
@@ -48,11 +72,11 @@ impl Snapshot {
         }
         fs::create_dir(&dir).map_err(|e| e.to_string())?;
         let state = state_path(home);
-        let stamp = stamp_path(&state, config.with_keeper_backup);
-        let units = unit_dir(home);
+        let stamp = stamp_path(&state, keeper);
+        let installed_units = unit_dir(home);
         let paths = [stamp.clone(), stamp.with_extension("json")]
             .into_iter()
-            .chain(config.units.iter().map(|name| units.join(name)));
+            .chain(units.iter().map(|name| installed_units.join(name)));
         for path in paths {
             snapshot.capture(path)?;
         }
@@ -61,7 +85,7 @@ impl Snapshot {
     }
 
     /// Read the interrupted transaction, binding it to this private journal path.
-    pub(super) fn load(path: &Path) -> Result<Option<Self>, String> {
+    pub(in crate::host_sync::release) fn load(path: &Path) -> Result<Option<Self>, String> {
         atomic::regular(path).map_err(|e| e.to_string())?;
         let file = match File::open(path) {
             Ok(file) => file,
@@ -84,14 +108,41 @@ impl Snapshot {
     }
 
     /// Capture every binary the candidate installer can create or replace.
-    pub(super) fn capture_binaries(&mut self, bin: &Path, names: &[String]) -> Result<(), String> {
+    pub(in crate::host_sync::release) fn capture_binaries(
+        &mut self,
+        bin: &Path,
+        names: &[String],
+    ) -> Result<(), String> {
+        let mut paths = Vec::new();
         for name in names {
             if Path::new(name).file_name() != Some(OsStr::new(name)) {
                 return Err("invalid candidate binary name".into());
             }
-            self.capture(bin.join(name))?;
+            paths.push(bin.join(name));
+        }
+        self.capture_paths(&paths)
+    }
+
+    /// Save the original files before publishing any candidate executable.
+    pub(in crate::host_sync::release) fn capture_paths(
+        &mut self,
+        paths: &[PathBuf],
+    ) -> Result<(), String> {
+        for path in paths {
+            if !self.files.iter().any(|backup| backup.target == *path) {
+                self.capture(path.clone())?;
+            }
         }
         self.save()
+    }
+
+    /// Mark a profile projection before writing files or restarting workers.
+    pub(in crate::host_sync::release) fn capture_profile(
+        &mut self,
+        paths: &[PathBuf],
+    ) -> Result<(), String> {
+        self.restore_profile = true;
+        self.capture_paths(paths)
     }
 
     /// Publish tracked unit files through same-directory replacement.
@@ -114,7 +165,30 @@ impl Snapshot {
 
     /// Roll the pinned checkout and each captured file back, keeping the journal on any failure.
     pub(super) fn restore(&self, config: &Config, home: &Path) -> Result<(), String> {
-        if config.repo.canonicalize().map_err(|e| e.to_string())? != self.repo {
+        self.restore_release(&config.repo, home)
+    }
+
+    /// Roll back the checkout, published files and projections from one activation attempt.
+    pub(in crate::host_sync::release) fn restore_release(
+        &self,
+        repo: &Path,
+        home: &Path,
+    ) -> Result<(), String> {
+        self.restore_with(
+            repo,
+            home,
+            crate::host_sync::host_profile::restore_projection,
+        )
+    }
+
+    /// Restore the captured files before refreshing any active unit environment.
+    fn restore_with(
+        &self,
+        repo: &Path,
+        home: &Path,
+        restore_profile: impl FnOnce() -> io::Result<()>,
+    ) -> Result<(), String> {
+        if repo.canonicalize().map_err(|e| e.to_string())? != self.repo {
             return Err("restore journal belongs to a different checkout".into());
         }
         let current = git(&self.repo, &["rev-parse", "HEAD"]).map_err(|e| e.to_string())?;
@@ -130,15 +204,17 @@ impl Snapshot {
                 remove(&backup.target)?;
             }
         }
-        if self.reload {
+        if self.restore_profile {
+            restore_profile().map_err(|error| error.to_string())?;
+        } else if self.reload {
             reload(&self.repo)?;
         }
-        super::super::projections::refresh(&self.repo, home).map_err(|e| e.to_string())?;
+        super::super::projections::refresh(home).map_err(|e| e.to_string())?;
         Ok(())
     }
 
     /// Remove the journal before removing the copies it references.
-    pub(super) fn finish(&self) -> Result<(), String> {
+    pub(in crate::host_sync::release) fn finish(&self) -> Result<(), String> {
         remove(&self.path)?;
         match fs::remove_dir_all(self.directory()) {
             Ok(()) => Ok(()),
@@ -197,4 +273,49 @@ fn remove(path: &Path) -> Result<(), String> {
 /// Reload unit definitions without restarting a user service.
 fn reload(repo: &Path) -> Result<(), String> {
     command(repo, OsStr::new("systemctl"), &["--user", "daemon-reload"]).map(|_| ())
+}
+
+/// An interrupted activation restores the old environment before reloading active units.
+#[test]
+fn profile_rollback_restores_generated_files_before_restarting_units() {
+    use crate::host_sync::host_profile::projection_paths;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let run = |args: &[&str]| {
+        let out = pg_worker_core::git_test_support::command(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    run(&["init", "-q"]);
+    run(&["commit", "--allow-empty", "-qm", "before"]);
+    let before = git(root, &["rev-parse", "HEAD"]).unwrap();
+    run(&["commit", "--allow-empty", "-qm", "after"]);
+    let after = git(root, &["rev-parse", "HEAD"]).unwrap();
+    let journal = root.join("journal.json");
+    let paths = projection_paths(root);
+    let previous = &paths[0];
+    fs::create_dir_all(previous.parent().unwrap()).unwrap();
+    fs::write(previous, "old").unwrap();
+    let mut snapshot =
+        Snapshot::start_release(&journal, root, root, false, &before, &after, &[]).unwrap();
+    snapshot.capture_profile(&paths).unwrap();
+    for path in &paths {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "new").unwrap();
+    }
+    let restored = Snapshot::load(&journal).unwrap().unwrap();
+    let checked = std::cell::Cell::new(false);
+    restored
+        .restore_with(root, root, || {
+            checked.set(true);
+            assert_eq!(fs::read_to_string(previous).unwrap(), "old");
+            assert!(paths.iter().skip(1).all(|path| !path.exists()));
+            assert_eq!(git(root, &["rev-parse", "HEAD"]).unwrap(), before);
+            Ok(())
+        })
+        .unwrap();
+    assert!(checked.get());
 }

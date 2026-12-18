@@ -3,12 +3,254 @@ mod keeper_postgres;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::process::{Command, Output};
+use std::time::Duration;
+
+/// Model the Keeper release immediately before create previews were introduced.
+#[test]
+fn define_check_cannot_create_on_a_legacy_keeper() {
+    let (output, writes) = preview_against(native_cli(), false, "");
+    assert_eq!(writes, 0, "a legacy Keeper would have created the batch");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("does not support definition previews")
+    );
+}
+
+/// A malformed success reply must surface as a refusal before any output is emitted.
+#[test]
+fn define_check_refuses_a_success_reply_without_checked_items() {
+    let (output, writes) = preview_against(native_cli(), true, r#"{"created":["demo:VALID"]}"#);
+    assert_eq!(writes, 0);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("response missing checked items"));
+}
+
+/// The preview's request guard must still allow validation on a current Keeper.
+#[test]
+fn define_check_accepts_a_successful_preview() {
+    let (output, writes) = preview_against(native_cli(), true, r#"{"checked":["demo:VALID"]}"#);
+    assert_eq!(writes, 0);
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(output.stdout, b"checked 1 item(s)\n");
+}
+
+/// Both check entry points preview the same parent and tier from a definition file.
+#[test]
+fn define_check_normalizes_the_definition_envelope_in_rust() {
+    let expected = serde_json::json!([{"project":"demo","id":"VALID",
+                                     "under":"demo:GOAL","review_tier":"high"}]);
+    let file = serde_json::json!({"parent":"demo:GOAL",
+                                 "items":[{"project":"demo","id":"VALID"}]});
+    for mut cli in [native_cli(), pg_json_cli()] {
+        cli.args(["--tier", "high"]);
+        let (output, writes) = preview_batch(
+            cli,
+            true,
+            r#"{"checked":["demo:VALID"]}"#,
+            &file,
+            expected.clone(),
+        );
+        assert_eq!(writes, 0);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+/// The pg entry point uses the same request guard and supports JSON output.
+#[test]
+fn pg_define_check_uses_the_guarded_preview() {
+    let (refused, writes) = preview_against(pg_json_cli(), false, "");
+    assert_eq!(writes, 0);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("does not support definition previews")
+    );
+    let (checked, writes) = preview_against(pg_json_cli(), true, r#"{"checked":["demo:VALID"]}"#);
+    assert_eq!(writes, 0);
+    assert!(checked.status.success(), "{:?}", checked.stderr);
+    assert_eq!(checked.stdout, b"{\"checked\":[\"demo:VALID\"]}\n");
+}
+
+/// The compatibility entry forwards its options through the installed native supervisor.
+#[test]
+fn pg_define_check_bypasses_path_wrappers() {
+    let output = test_python::command()
+        .env("PLANGRAPH_BIN", env!("CARGO_BIN_EXE_plangraph"))
+        .args([
+            "-c",
+            r#"
+from types import SimpleNamespace
+from unittest.mock import patch
+import os
+import subprocess
+from plangraph.keeper.cli_output_verbs import cmd_define
+
+args = SimpleNamespace(check=True, edit=False, file='fixture.json', tier='high')
+session = SimpleNamespace(_url='http://127.0.0.1:1', json_mode=True)
+with patch.object(subprocess, 'run', return_value=SimpleNamespace(returncode=2)) as run:
+    assert cmd_define(args, session) == 2
+argv, = run.call_args.args
+assert argv == [os.environ['PLANGRAPH_BIN'], 'keeper', 'define', '--compat-preview',
+                '--file=fixture.json', '--tier=high', '--url=' + session._url, '--json']
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// A missing or relative parser is a usage refusal at the Python compatibility entry point.
+#[test]
+fn pg_define_check_refuses_unavailable_parser() {
+    let home = tempfile::tempdir().unwrap();
+    let missing = home.path().join("missing-parser");
+    for parser in [
+        None,
+        Some(missing.as_path()),
+        Some(std::path::Path::new("relative-parser")),
+    ] {
+        let mut cli = pg_json_cli();
+        cli.env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .args(["--check", "--file", "unused.json"]);
+        match parser {
+            Some(path) => cli.env("PLANGRAPH_KEEPER_PARSER", path),
+            None => cli
+                .env_remove("PLANGRAPH_KEEPER_PARSER")
+                .env_remove("PLANGRAPH_BIN"),
+        };
+        let output = cli.output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+        assert!(stderr.contains("keeper preview"), "{stderr}");
+        assert!(output.stdout.is_empty());
+    }
+}
+
+/// Invoke the compiled standalone definition check.
+fn native_cli() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+    command.args(["keeper", "define"]);
+    command
+}
+
+/// Invoke pg through its normal Python entry point with the compiled Rust CLI.
+fn pg_json_cli() -> Command {
+    let mut command = test_python::command();
+    assert!(test_python::use_cargo_binary(&mut command, "plangraph"));
+    command.env("PLANGRAPH_BIN", env!("CARGO_BIN_EXE_plangraph"));
+    command.env("PLANGRAPH_KEEPER_PARSER", env!("CARGO_BIN_EXE_plangraph"));
+    command.args(["-m", "plangraph.keeper.cli", "define", "--json"]);
+    command
+}
+
+/// Serve one request and count creates according to the deployment's dispatch rules.
+fn preview_against(
+    command: Command,
+    previews: bool,
+    success_reply: &'static str,
+) -> (Output, usize) {
+    let items = serde_json::json!([{"project":"demo","id":"VALID"}]);
+    preview_batch(command, previews, success_reply, &items, items.clone())
+}
+
+/// Serve a preview and assert the normalized contents of the request.
+fn preview_batch(
+    mut command: Command,
+    previews: bool,
+    success_reply: &'static str,
+    payload: &serde_json::Value,
+    items: serde_json::Value,
+) -> (Output, usize) {
+    let home = tempfile::tempdir().unwrap();
+    let token = home.path().join("token");
+    let file = home.path().join("definitions.json");
+    std::fs::write(&token, "fixture-token").unwrap();
+    std::fs::write(&file, payload.to_string()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let url = format!("http://{address}");
+    let server = std::thread::spawn(move || {
+        let (mut connection, _) = listener.accept().unwrap();
+        connection
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        let mut reader = BufReader::new(&mut connection);
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap() == 0 {
+            return 0;
+        }
+        assert_eq!(line.trim_end(), "POST /v1/create_items?fmt=json HTTP/1.1");
+        let mut idempotency = false;
+        let mut length = 0;
+        loop {
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+            let Some((field, value)) = line.trim_end().split_once(':') else {
+                break;
+            };
+            if field.eq_ignore_ascii_case("idempotency-key") {
+                idempotency = true;
+            }
+            if field.eq_ignore_ascii_case("content-length") {
+                length = value.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body, serde_json::json!({"items": items, "check": true}));
+        let (writes, status, reply) = match (previews, idempotency) {
+            (true, _) => (0, "200 OK", success_reply),
+            (false, true) => (
+                0,
+                "400 Bad Request",
+                r#"{"error":"validation","msg":"idempotency key is unsupported for this write verb"}"#,
+            ),
+            (false, false) => (1, "200 OK", r#"{"created":["demo:VALID"]}"#),
+        };
+        write!(
+            connection,
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+            reply.len()
+        )
+        .unwrap();
+        writes
+    });
+    let output = command
+        .args(["--check", "--file"])
+        .arg(file)
+        .env("PG_URL", url)
+        .env("PG_TOKEN_FILE", token)
+        .env("PLANGRAPH_ENV_FILE", home.path().join("empty.env"))
+        .output()
+        .unwrap();
+    // Release accept if the child failed before connecting.
+    drop(TcpStream::connect(address));
+    (output, server.join().unwrap())
+}
+
+/// Exercise both clients against the Keeper's real validators and disposable storage.
 #[test]
 fn define_check_reports_batch_errors_without_creating_items_or_events() {
     let Some(mut command) = keeper_postgres::command() else {
         return;
     };
     assert!(test_python::use_cargo_binary(&mut command, "plangraph"));
+    command.env("PLANGRAPH_BIN", env!("CARGO_BIN_EXE_plangraph"));
+    command.env("PLANGRAPH_KEEPER_PARSER", env!("CARGO_BIN_EXE_plangraph"));
     let output = command
         .args([CASE, env!("CARGO_BIN_EXE_plangraph")])
         .output()

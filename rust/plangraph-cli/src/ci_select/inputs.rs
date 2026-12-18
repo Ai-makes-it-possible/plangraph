@@ -20,6 +20,8 @@ const RUST_INPUTS: &[&str] = &[
     ".claude/settings.json", // pg-hook runs the SendMessage hook commands it registers.
     ".plangraph/work-mode.json", // pg-spawnd placement_tools reads the work-mode setting.
     "deploy/feeder/**",
+    "deploy/bootstrap.ps1", // The Omnigraph bootstrap fixture embeds both entry points.
+    "deploy/bootstrap.sh",
     "deploy/ci-watch/**", // rust/plangraph-cli embeds the job matrix (land::main_gh).
     "deploy/manifest.toml", // the plangraph-cli deploy_manifest tests read it.
     "deploy/systemd/README.md",
@@ -87,10 +89,12 @@ const RUST_INPUTS: &[&str] = &[
     "catalog/review-leg-limits.json", // worker-core embeds review scope and runtime limits.
     "deploy/omniroute/clients/litellm/config.yaml",
     "deploy/omniroute/combos.json",
+    "deploy/watchdog/watchdog.xml",
     "src/plangraph/config/improve_protected_paths.json",
     "docs/schemas/**",
     "docs/flow-watchdog.md",
     "docs/site-config.md", // rust/plangraph-cli/tests/site_config.rs parses its example.
+    "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv",
     "docs/placement-rules.md",
     "docs/rust-hooks.md",
     "docs/spawner-reliability.md",

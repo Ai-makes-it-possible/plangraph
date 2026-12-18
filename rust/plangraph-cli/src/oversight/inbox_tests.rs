@@ -133,3 +133,19 @@ fn interrupted_candidate_is_ignored_and_existing_inbox_remains_whole() {
     assert_eq!(inbox.list("overseer", 1).len(), 1);
     assert!(inbox.list("overseer", 1)[0].is_open());
 }
+/// Every distinct profile drift survives inbox deduplication across observations.
+#[test]
+fn profile_drift_keeps_distinct_messages() {
+    let home = tempfile::tempdir().unwrap();
+    let rows = vec![
+        "profile drift in writer limit".into(),
+        "profile drift in runner limit".into(),
+    ];
+    super::host_profile_observation(home.path(), "fixture", rows.clone()).unwrap();
+    super::host_profile_observation(home.path(), "fixture", rows).unwrap();
+    let store = super::inbox::Store::new(&home.path().join(".local/state/plangraph/oversight"));
+    let inbox = store.read().unwrap();
+    let findings = inbox.list("attended-impl", chrono::Utc::now().timestamp());
+    assert_eq!(findings.len(), 2);
+    assert_ne!(findings[0].id, findings[1].id);
+}

@@ -3,12 +3,12 @@
 use crate::{credentials::read_token, io::Error};
 use serde::Serialize;
 use serde_json::Value;
-use std::{path::Path, time::Duration};
+use std::{io::Read, path::Path, time::Duration};
 
 #[path = "http_publish.rs"]
 mod publish;
 #[path = "http_recall.rs"]
-mod recall;
+pub(crate) mod recall;
 
 /// Approved V1 capabilities shared by the binary and HTTP reconstruction.
 pub fn capabilities() -> crate::Capabilities {
@@ -82,6 +82,27 @@ impl Http {
             base: base.trim_end_matches('/').into(),
             token: read_token(token_file)?,
         })
+    }
+
+    /// The host copy is scoped to the central plangraph graph.
+    pub fn is_plangraph(&self) -> bool {
+        self.base
+            .parse::<ureq::http::Uri>()
+            .is_ok_and(|uri| uri.path() == "/graphs/plangraph")
+    }
+
+    /// Open the read-only 0.13 baseline stream for the central graph.
+    pub fn graph_baseline(&self) -> Result<impl Read, Error> {
+        if !self.is_plangraph() {
+            return Err(Error::InvalidScope);
+        }
+        let response = self
+            .send("changes/baseline", b"{}", None)
+            .map_err(read_error)?;
+        if !response.status().is_success() {
+            return Err(Error::Unavailable);
+        }
+        Ok(response.into_body().into_reader())
     }
 
     pub fn query<P: Serialize>(&self, request: &Request<'_, P>) -> Result<Value, Error> {
@@ -169,6 +190,7 @@ impl Http {
         self.post("mutate/if-graph-commit", request, Some(if_graph_commit))
     }
 
+    /// Submit a query or conditional write and classify failures for the caller.
     fn post<P: Serialize>(
         &self,
         route: &str,
@@ -186,12 +208,25 @@ impl Http {
         let body = serde_json::to_vec(body).map_err(|_| Error::Outage)?;
         let mut response = self.send(route, &body, expected).map_err(|e| match e {
             ureq::Error::StatusCode(412) => Error::Conflict,
-            _ => failure(),
+            _ if expected.is_some() => failure(),
+            error => read_error(error),
         })?;
         if !response.status().is_success() {
-            return Err(failure());
+            return Err(if expected.is_some() {
+                failure()
+            } else {
+                Error::Unavailable
+            });
         }
-        Self::response_json(&mut response).map_err(|_| failure())
+        Self::response_json(&mut response).map_err(|error| {
+            if expected.is_some() {
+                return failure();
+            }
+            match read_error(error) {
+                Error::Outage => Error::Outage,
+                _ => Error::Unverified,
+            }
+        })
     }
 
     fn send(
@@ -220,6 +255,18 @@ impl Http {
             .with_config()
             .limit(1024 * 1024)
             .read_json()
+    }
+}
+
+/// Reads fail closed on refusals while connectivity and service failures can fall back.
+fn read_error(error: ureq::Error) -> Error {
+    match error {
+        ureq::Error::StatusCode(500..=599)
+        | ureq::Error::ConnectionFailed
+        | ureq::Error::HostNotFound
+        | ureq::Error::Timeout(_) => Error::Outage,
+        ureq::Error::Io(error) if error.kind() != std::io::ErrorKind::InvalidData => Error::Outage,
+        _ => Error::Unavailable,
     }
 }
 
