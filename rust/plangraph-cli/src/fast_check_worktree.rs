@@ -167,7 +167,7 @@ pub(super) fn run_at(
     let selector = lane || candidate.is_some() || super::gate::selector_at(root, head)?;
     let lease_started = Instant::now();
     let wait = if selector {
-        super::target::configured_slot_wait()?
+        super::target::configured_slot_wait(true)?
     } else {
         None
     };

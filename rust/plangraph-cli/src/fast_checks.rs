@@ -422,7 +422,7 @@ fn execute(args: &[String]) -> Result<()> {
         let mount = None;
         let head = pg_worker_core::git::git(&root, &["rev-parse", "HEAD"])
             .map_err(|error| error.to_string())?;
-        let wait = target::configured_slot_wait()?;
+        let wait = target::configured_slot_wait(results.is_some())?;
         let inherited = std::env::var(owned::PREPARE_MILLIS)
             .ok()
             .and_then(|value| value.parse().ok())

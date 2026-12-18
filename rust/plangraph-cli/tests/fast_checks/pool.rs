@@ -130,7 +130,7 @@ fn a_busy_pool_exits_75_and_prints_the_holders() {
         let isolated = run_in(
             &fixture.path().join("state"),
             "",
-            &["--owned-worktree"],
+            &[],
             Some(&writer.path),
             one_slot,
         );

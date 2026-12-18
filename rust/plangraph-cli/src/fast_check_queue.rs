@@ -10,6 +10,7 @@ use std::{
 const SLOT_RETRY_INTERVAL: Duration = Duration::from_millis(200);
 const SLOT_WAIT_ERROR: &str = "PG_FAST_CHECK_SLOT_WAIT_S must be whole seconds from 0 to 7200";
 
+/// Validate a caller-supplied queue wait or use the standard receipt wait.
 pub(in crate::fast_checks) fn slot_wait(value: Option<&str>) -> Result<Duration> {
     let Some(value) = value else {
         return Ok(Duration::from_secs(900));
@@ -22,11 +23,32 @@ pub(in crate::fast_checks) fn slot_wait(value: Option<&str>) -> Result<Duration>
         .ok_or_else(|| SLOT_WAIT_ERROR.into())
 }
 
-/// By default the check uses an isolated target when no warm slot is ready.
-pub(in crate::fast_checks) fn configured_slot_wait() -> Result<Option<Duration>> {
-    std::env::var_os("PG_FAST_CHECK_SLOT_WAIT_S")
-        .map(|value| slot_wait(Some(value.to_str().unwrap_or(""))))
-        .transpose()
+/// Receipt runs queue by default. Interactive checks can still use an isolated target.
+pub(in crate::fast_checks) fn configured_slot_wait(owned: bool) -> Result<Option<Duration>> {
+    match std::env::var_os("PG_FAST_CHECK_SLOT_WAIT_S") {
+        Some(value) => slot_wait(Some(value.to_str().unwrap_or(""))).map(Some),
+        None if owned => slot_wait(None).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Further bound automatic check slots by the host's currently available memory.
+fn check_slot_count(primary: &Path) -> usize {
+    let count = cargo_pool::configured_slot_count(primary);
+    if std::env::var(cargo_pool::POOL_SLOTS_ENV)
+        .ok()
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .is_some_and(|slots| (1..=cargo_pool::MAX_POOL_SLOTS).contains(&slots))
+    {
+        return count;
+    }
+    let memory = std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|text| pg_worker_core::host_probe::parse_meminfo(&text).ok())
+        .map(|info| info.mem_available_mb.saturating_mul(1024 * 1024));
+    memory.map_or(count, |bytes| {
+        count.min(cargo_pool::resource_slot_limit(None, Some(bytes)))
+    })
 }
 
 pub(in crate::fast_checks) fn resolve_cargo_target(
@@ -55,7 +77,7 @@ pub(in crate::fast_checks) fn resolve_with_cap(
     #[allow(unused_variables)] guard: &MountGuard,
 ) -> Result<cargo_pool::SlotLease> {
     let worktree = root.canonicalize().map_err(|e| e.to_string())?;
-    let count = cargo_pool::configured_slot_count(primary);
+    let count = check_slot_count(primary);
     let slots = cargo_pool::pool_slots(primary, count).map_err(|e| e.to_string())?;
     // Only the paths the pool creates must be plain directories; an ancestor such as
     // `~/.cache` may legitimately be a symlink onto a work drive.
