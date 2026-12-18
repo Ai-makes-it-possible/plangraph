@@ -12,6 +12,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from merge_batch_env import train_cli
 from registry_route_util import use_projected_overflow_config
 
 from plangraph.spawner import overflow as o, seat_spawn
@@ -644,7 +645,7 @@ def test_local_limits_coerce_or_default(inputs, monkeypatch, key, value):
 
 @pytest.mark.parametrize('prompt', ['trailing\n', 'trailing\n\n', 'literal $(false) .\n', 'x' * (300 * 1024)],
                          ids=['newline', 'blank-line', 'shell-literal', '300KiB'])
-def test_remote_prompt_bytes(tmp_path, monkeypatch, prompt):
+def test_remote_prompt_bytes(tmp_path, monkeypatch, prompt, train_cli):
     stage = tmp_path / 'stage with spaces'
     stage.mkdir()
     binary_dir = tmp_path / 'bin'
@@ -677,7 +678,7 @@ def test_remote_prompt_bytes(tmp_path, monkeypatch, prompt):
     env = dict(PATH=str(binary_dir), HOME=str(tmp_path), AUTOOS_ROOT=str(tmp_path),
                XDG_STATE_HOME=str(tmp_path / 'state'), PLANGRAPH_OMNIROUTE_LEG_STATE='0',
                PLANGRAPH_ROUTE_POLICY=str(policy))
-    env['PLANGRAPH_BIN'] = subprocess.check_output([__import__('os').environ.get('PLANGRAPH_TEST_CLI') or __import__('merge_batch_env').build_train_cli(tmp_path.parent), 'ci', 'executable'], text=True, timeout=5).strip()
+    env['PLANGRAPH_BIN'] = subprocess.check_output([str(train_cli), 'ci', 'executable'], text=True, timeout=5).strip()
     from plangraph.spawner.prompt_input import compose
     sent = compose(prompt, 'review', 'agy', str(repo), 'agy-gemini-4-argon')  # before subprocess.run is faked
     real_run = subprocess.run
