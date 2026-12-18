@@ -37,6 +37,9 @@ fn review_regression_alpha_keeps_observations_from_valid_records() {
         std::fs::create_dir_all(&path).unwrap();
         std::fs::write(path.join("record.json"), record).unwrap();
     }
+    let registry = repo.join(".config/plangraph/hosts.json");
+    std::fs::create_dir_all(registry.parent().unwrap()).unwrap();
+    std::fs::write(&registry, "{").unwrap();
     let observation = evaluate(&Context {
         check: &Check::test(ID, 60),
         probe: &FakeProbe::default(),
