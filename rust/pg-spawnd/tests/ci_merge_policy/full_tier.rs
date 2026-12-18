@@ -299,9 +299,9 @@ fn shared_python_helper_stages_the_configured_cargo_artifact() {
     assert_eq!(std::fs::read(staged.join("tree")).unwrap(), tree.stdout);
 }
 
-/// Build the Postgres fixture targets together so Cargo can unify their dependency features.
+/// Build the Postgres fixtures together and execute only their selected test targets.
 #[test]
-fn postgres_keeper_integration_builds_both_packages_in_one_cargo_invocation() {
+fn postgres_archive_limits_shards_to_integration_and_lifecycle_tests() {
     let workflow =
         std::fs::read_to_string(super::root().join(".github/workflows/tests.yml")).unwrap();
     let mut fields = BTreeMap::new();
@@ -342,13 +342,35 @@ fn postgres_keeper_integration_builds_both_packages_in_one_cargo_invocation() {
         assert_eq!(fields[&format!("{path}/with/seconds")], seconds);
         let command = &fields[&format!("{path}/with/command")];
         for argument in [
-            "export PLANGRAPH_TEST_PG_DSN=\"$PG_DSN\"",
+            "export PLANGRAPH_TEST_PG_DSN=\"${PG_DSN:?PostgreSQL fixture DSN is required}\"",
             "export PATH=\"$PWD/target/debug:$PATH\"",
             "cargo nextest run",
             "--archive-file",
             &format!("package({package})"),
+            "kind(test)",
         ] {
             assert!(command.contains(argument), "{argument}: {command}");
         }
+    }
+    assert!(command.contains("--lib"));
+    let spawner =
+        &fields["pytest-postgres/steps/Spawner integration fixture on PostgreSQL/with/command"];
+    let keeper =
+        &fields["pytest-postgres/steps/Keeper integration fixture on PostgreSQL/with/command"];
+    assert!(
+        keeper.contains("kind(test) & (package(plangraph-cli) | binary(=keeper_placement_report))")
+    );
+    assert!(spawner.contains("(package(pg-spawnd) & kind(test))"));
+    assert!(command.contains("--bin pg-spawnd"));
+    assert!(spawner.contains(
+        "(package(pg-spawnd) & kind(bin) & test(=review_retry::cargo_tests::postgres_review_checkout_lifecycle))"
+    ));
+    assert!(spawner.contains("(package(pg-worker-core) & kind(lib) & test("));
+    for regression in [
+        "postgres_tracks_creation",
+        "registry_waits_past_sql_timeouts",
+        "postgres_ends_a_checkout",
+    ] {
+        assert!(spawner.contains(regression), "{regression}: {spawner}");
     }
 }

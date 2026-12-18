@@ -41,6 +41,10 @@ local-only. Fan-out uses at most 16 workers; stdout is capped at 1 MiB and stder
 is discarded. MCP performs the fan-out off the event loop. Only unknown rows
 expose reasons.
 
+The shared roster merger gives the owning host's observation priority when
+several rows carry the same run ID. The mirror can supply missing batch
+metadata. Process and host measurements come from the owning observation.
+
 ## Owner projection
 
 The dispatcher stores the latest owner metadata and the last contiguous cursor

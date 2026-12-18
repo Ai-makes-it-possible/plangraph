@@ -954,3 +954,7 @@ isolated missing-file, crash, and timeout fixture. [Guard hooks](docs/guard-hook
 
 The SQLite brief-stats script was retired with the PostgreSQL test port.
 Use the Keeper's authenticated `plangraph keeper brief-stats` read command.
+
+Run `cargo test -p pg-worker-core --test pilot_preflight` from `rust/` to
+verify the Temporal pilot preparation command. See the installation and setup
+requirements in [Setup](docs/setup.md#temporal-pilot-preparation).

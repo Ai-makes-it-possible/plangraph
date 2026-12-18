@@ -50,7 +50,7 @@ finally:
 
 fn collect() -> Option<Value> {
     let dir = tempfile::tempdir().unwrap();
-    let output = keeper_postgres::command()
+    let output = keeper_postgres::command()?
         .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .arg(FIXTURE)
         .arg(dir.path())

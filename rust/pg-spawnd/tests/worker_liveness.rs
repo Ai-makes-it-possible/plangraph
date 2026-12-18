@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::{fs, process::Command};
 
 #[test]
-fn two_misses_emit_one_alert_and_recovery_keeps_the_affected_runs() {
+fn the_first_miss_emits_one_alert_and_recovery_keeps_the_affected_runs() {
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path();
     let config = root.join("plangraph");
@@ -65,7 +65,10 @@ fn two_misses_emit_one_alert_and_recovery_keeps_the_affected_runs() {
             .collect::<Vec<_>>()
     };
     tick();
-    assert!(events().is_empty());
+    assert_eq!(store.phase().unwrap(), Phase::Unreachable);
+    assert_eq!(events().len(), 1);
+    assert_eq!(events()[0]["rule"], "worker-host-unreachable");
+    assert_eq!(events()[0]["host"], "worker");
     tick();
     assert_eq!(store.phase().unwrap(), Phase::Unreachable);
     tick();

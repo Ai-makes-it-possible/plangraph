@@ -13,7 +13,10 @@ pub fn check(state: &Path, expected: &[(&str, &str, &str, &str)]) {
 }
 
 pub fn check_rows(state: &Path, expected: &[Value]) {
-    let output = crate::keeper_postgres::command()
+    let Some(mut python) = crate::keeper_postgres::command() else {
+        return;
+    };
+    let output = python
         .arg(
             r#"
 import json

@@ -1,0 +1,3 @@
+Keep disk cleanup protections and the last complete disk sample. Share native drive, prompt, Windows mount and PostgreSQL selection rules with their callers, and stage supervisor-dependent review capabilities with their consumers.
+Release review clones and their registry rows when surviving processes exit. Limit PostgreSQL shards to their integration fixtures and named lifecycle cases, and exercise the reaper and Keeper policy checks through their consuming paths.
+Include the checkout's contract tests in PostgreSQL entry runs and select Rust CI when embedded gateway or train model test inputs change.

@@ -5,7 +5,7 @@ use std::path::Path;
 
 fn observe(script: &str) -> Option<Value> {
     let dir = tempfile::tempdir().unwrap();
-    let output = keeper_postgres::command()
+    let output = keeper_postgres::command()?
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .arg(
             r#"

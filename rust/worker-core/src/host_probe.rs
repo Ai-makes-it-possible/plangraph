@@ -1,7 +1,50 @@
 //! Host capacity only; attempt outcomes live in `probe`.
 
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Default one-minute load per CPU above which a host yields new build jobs.
+pub const DEFAULT_CPU_LOAD_THRESHOLD: f64 = 0.8;
+
+/// CPU indicators from one host sample, normalized for comparisons across machines.
+#[derive(Clone, Copy, Debug)]
+pub struct CpuHeadroom {
+    pub load_per_core: f64,
+    pub psi_avg10: Option<f64>,
+}
+
+impl CpuHeadroom {
+    /// Normalize load by available processors and keep a valid CPU pressure reading.
+    pub fn new(load1: Option<f64>, cpus: u64, psi_avg10: Option<f64>) -> Option<Self> {
+        let load = load1.filter(|load| load.is_finite() && *load >= 0.0)?;
+        (cpus > 0).then(|| Self {
+            load_per_core: load / cpus as f64,
+            psi_avg10: psi_avg10.filter(|value| (0.0..=100.0).contains(value)),
+        })
+    }
+
+    /// Prefer hosts with less load or fewer stalled tasks. Equal readings retain input order.
+    pub fn compare(self, other: Self) -> Ordering {
+        let pressure = |reading: Self| reading.psi_avg10.unwrap_or(0.0) / 100.0;
+        self.load_per_core
+            .max(pressure(self))
+            .total_cmp(&other.load_per_core.max(pressure(other)))
+            .then_with(|| self.load_per_core.total_cmp(&other.load_per_core))
+            .then_with(|| pressure(self).total_cmp(&pressure(other)))
+    }
+
+    /// Explain the placement using the actual sampled CPU indicators and free RAM.
+    pub fn reason(self, free_mb: u64) -> String {
+        let psi = self
+            .psi_avg10
+            .map_or_else(|| "unknown".into(), |value| format!("{value:.2}"));
+        format!(
+            "cpu_headroom load_per_core={:.2} psi_avg10={psi} free_mb={free_mb}",
+            self.load_per_core
+        )
+    }
+}
 
 /// Host capacity snapshot. On Windows, swap is an estimate: total is commit
 /// limit minus physical RAM (ullTotalPageFile - ullTotalPhys), not actual

@@ -299,7 +299,9 @@ policy binary through `PG_KEEPER_POLICY_BIN`.
 Attach a completed spawner check with `pg evidence KEY --kind local --commit SHA
 --host HOST --run RUN_ID`. Keeper reads the run from its trusted spawner record
 directory and verifies the item, commit, host, successful check steps and spawner
-output fingerprint. The evidence records the run coordinates.
+output fingerprint. The evidence records the run coordinates. The local evidence
+integration test clears the executable search path and uses `PG_KEEPER_POLICY_BIN`
+to exercise the Python entry point with the checkout-built policy binary.
 
 For a production readback, save the queries and their exact UTC bounds.
 Collect the preceding six hours of unit receipts before the approved restart.
@@ -333,3 +335,7 @@ enter this calculation. Name a dominant stage only when one top-level stage
 accounts for at least half the comparison total across the slow group. With no slow samples,
 incomplete coverage, a tie or no dominant stage, report the readback as
 inconclusive.
+
+The local review-evidence fixture uses the shared Rust PostgreSQL test setup.
+The temporary database stays available while the fixture verifies Keeper's
+review gate.
