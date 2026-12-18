@@ -489,11 +489,15 @@ PRs. An accepted and green main-bound PR receives a merge question after
 both conditions have held for more than an hour. The period begins at the
 later of exact-head acceptance and the latest required check completion.
 The same observation feeds the `pr.ready` oversight check.
+Use `--format count` to get a single JSON number for the feeder's landing
+backlog. The count excludes heads whose review evidence no longer qualifies.
 
 Provide `--accept-dir DIR` and optionally `--single-seat LEGS` to compare the
 historical receipt with the current train seat policy. The oversight runner
 takes the corresponding settings from `PG_LAND_ACCEPT_DIR` and
-`PG_LAND_SINGLE_SEAT`. When a historical ACCEPT no longer counts under the
+`PG_LAND_SINGLE_SEAT`. The oversight check and `review-queued` read the shipped
+seat policy by default. `PLANGRAPH_ROUTE_POLICY` selects a local policy file.
+When a historical ACCEPT no longer counts under the
 current policy, `pr.ready` signals immediately and queues a fresh seat if the
 owning writer run is available. Otherwise it stores one review request for
 the repository, head and counting policy. Dispatch it with

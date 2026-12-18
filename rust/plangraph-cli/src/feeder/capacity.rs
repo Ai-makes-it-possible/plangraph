@@ -1,7 +1,7 @@
 use super::deadline::check_work;
 use super::runtime::Options;
-use super::{windows_ram, writer_limit, Env, HostFacts, Policy};
-use pg_worker_core::host_probe;
+use super::{canonical_host, same_host, windows_ram, writer_limit, Env, HostFacts, Policy, Run};
+use pg_worker_core::{cargo_pool, fleet_series::valid_host, host_probe, host_profile::HostProfile};
 use std::io::Read;
 use std::path::Path;
 
@@ -78,18 +78,26 @@ pub(super) fn sample(
     let mut windows_error = None;
     let windows = if windows_ram::is_wsl(&version, env.get("WSL_INTEROP").map(String::as_str)) {
         check_work()?;
-        let live =
-            windows_ram::read_powershell(env).inspect_err(|why| windows_error = Some(why.clone()));
-        check_work()?;
-        let cached = windows_ram::read_with_cache(
-            || live,
-            state,
-            observed_at,
-            policy.facts_max_age_seconds,
-            options.dry,
-        );
-        if options.readback {
-            cached.ok()
+        let cached = if let Some(path) = env.get("PLANGRAPH_WINDOWS_RAM_SAMPLE").map(Path::new) {
+            windows_ram::read_task_sample(path, observed_at, policy.facts_max_age_seconds)
+        } else {
+            let live = windows_ram::read_powershell(env)
+                .inspect_err(|why| windows_error = Some(why.clone()));
+            check_work()?;
+            windows_ram::read_with_cache(
+                || live,
+                state,
+                observed_at,
+                policy.facts_max_age_seconds,
+                options.dry,
+            )
+        };
+        if options.dry {
+            cached
+                .inspect_err(|why| {
+                    windows_error.get_or_insert_with(|| why.clone());
+                })
+                .ok()
         } else {
             Some(cached?)
         }
@@ -148,16 +156,81 @@ pub(super) struct Budget {
     pub new_writers_allowed: usize,
     pub load_paced: bool,
     pub limit: Option<usize>,
+    pub refusal: Option<&'static str>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Limits {
+    pub writer_ceiling: Option<usize>,
+    pub build_queue_depth: usize,
+    pub build_queue_limit: Option<usize>,
+}
+
+/// Read this host's trusted profile and count current waiters on its build pool.
+pub(super) fn live_limits(
+    repo: &Path,
+    host: &str,
+    policy: &Policy,
+    runs: &[Run],
+) -> Result<Limits, String> {
+    let id = canonical_host(host, policy);
+    if !valid_host(&id) {
+        return Err("invalid capacity profile host".into());
+    }
+    let path = repo.join("configuration/hosts").join(format!("{id}.toml"));
+    let profile = match std::fs::read_to_string(path) {
+        Ok(data) => {
+            let profile = HostProfile::parse(&data)?;
+            if profile.host != id {
+                return Err("capacity profile host mismatch".into());
+            }
+            Some(profile)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("capacity profile unreadable: {}", error.kind())),
+    };
+    let build_queue_depth = runs
+        .iter()
+        .filter(|run| same_host(&run.host, host, policy) && waiting_for_build(run))
+        .count();
+    Ok(Limits {
+        writer_ceiling: profile
+            .as_ref()
+            .and_then(HostProfile::writer_limit)
+            .map(|n| n as usize),
+        build_queue_depth,
+        build_queue_limit: Some(
+            profile
+                .and_then(|p| p.pool_slots)
+                .map_or_else(cargo_pool::slot_limit, |n| n as usize),
+        ),
+    })
+}
+
+/// Count live demand for a build lease, excluding review, disk, and CI waits.
+fn waiting_for_build(run: &Run) -> bool {
+    run.writer()
+        && run.writer_place_released
+        && matches!(
+            run.capacity_wait["phase"].as_str(),
+            Some("cargo" | "fast-checks" | "pre-review-checks")
+        )
+        && run.capacity_wait["reason"].as_str().is_some_and(|reason| {
+            reason.starts_with("fast_checks_busy")
+                || reason.contains("cargo_lease_timeout")
+                || reason.contains("the run's cargo target is held by another process")
+        })
 }
 
 /// Hosts admit by free RAM (D-5122): new writer slots = (free RAM - floor) / RAM per writer.
 /// Load never refuses; a host without a PSI file whose load1 is at or above its cpu count
 /// only starts one new writer per tick, so builds already running get room first.
-/// The limit of a listed host is written into `policy`; an unlisted host gets none.
+/// A listed host uses its policy cap bounded by its profile ceiling. A full build queue or low disk pauses launches.
 pub(super) fn apply(
     facts: &mut HostFacts,
     policy: &mut Policy,
     cpu: Cpu,
+    limits: Limits,
 ) -> Result<Budget, String> {
     if facts.host.is_empty()
         || cpu.cpus == 0
@@ -176,13 +249,33 @@ pub(super) fn apply(
     )
     .unwrap_or(usize::MAX);
     let load_paced = !cpu.psi && cpu.load1.is_some_and(|load| load >= cpu.cpus as f64);
-    let listed = writer_limit(&facts.host, policy).is_some();
-    let new_writers_allowed = match (listed, load_paced) {
-        (false, _) => 0,
-        (true, true) => slots_by_ram.min(1),
-        (true, false) => slots_by_ram,
+    let cap =
+        writer_limit(&facts.host, policy).map(|cap| cap.min(limits.writer_ceiling.unwrap_or(cap)));
+    let refusal = cap.and_then(|cap| {
+        if facts.free_disk_bytes < policy.disk_floor_bytes {
+            Some("no_writer_place: work_disk")
+        } else if limits
+            .build_queue_limit
+            .is_some_and(|limit| limits.build_queue_depth >= limit)
+        {
+            Some("no_writer_place: build_queue_full")
+        } else if facts.running_writers >= cap && limits.writer_ceiling == Some(cap) {
+            Some("no_writer_place: host_profile_ceiling")
+        } else if slots_by_ram == 0 {
+            Some("no_writer_place: memory")
+        } else {
+            None
+        }
+    });
+    let paced_slots = if load_paced {
+        slots_by_ram.min(1)
+    } else {
+        slots_by_ram
     };
-    let limit = listed.then(|| facts.running_writers.saturating_add(new_writers_allowed));
+    let new_writers_allowed = cap.filter(|_| refusal.is_none()).map_or(0, |cap| {
+        paced_slots.min(cap.saturating_sub(facts.running_writers))
+    });
+    let limit = cap.map(|cap| cap.min(facts.running_writers.saturating_add(new_writers_allowed)));
     if let Some(limit) = limit {
         policy.max_writers.insert(facts.host.clone(), limit);
     }
@@ -191,6 +284,7 @@ pub(super) fn apply(
         new_writers_allowed,
         load_paced,
         limit,
+        refusal,
     })
 }
 
@@ -198,6 +292,51 @@ pub(super) fn apply(
 mod tests {
     use super::*;
     use std::io::{Error, ErrorKind};
+
+    /// A host profile can lower the writer cap and is named only when its ceiling binds.
+    #[test]
+    fn live_capacity_never_exceeds_the_policy_cap() {
+        for (writer_ceiling, running_writers, expected, refusal) in [
+            (None, 1, 3_usize, None),
+            (Some(9), 1, 3, None),
+            (Some(2), 1, 2, None),
+            (Some(0), 1, 0, Some("no_writer_place: host_profile_ceiling")),
+            (None, 3, 3, None),
+            (Some(9), 3, 3, None),
+            (Some(2), 2, 2, Some("no_writer_place: host_profile_ceiling")),
+        ] {
+            let mut policy = Policy::default();
+            policy.max_writers.insert("fixture-writer".into(), 3);
+            let mut facts: HostFacts = serde_json::from_value(serde_json::json!({
+                "host": "fixture-writer", "running_writers": running_writers,
+                "free_ram_bytes": 35_000_000_000u64,
+                "free_disk_bytes": 20_000_000_000u64, "observed_at": 1000
+            }))
+            .unwrap();
+            let budget = apply(
+                &mut facts,
+                &mut policy,
+                Cpu {
+                    cpus: 12,
+                    load1: None,
+                    psi: true,
+                },
+                Limits {
+                    writer_ceiling,
+                    ..Limits::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(budget.slots_by_ram, 8);
+            assert_eq!(
+                budget.new_writers_allowed,
+                expected.saturating_sub(running_writers)
+            );
+            assert_eq!(budget.limit, Some(expected));
+            assert_eq!(budget.refusal, refusal);
+            assert_eq!(writer_limit(&facts.host, &policy), Some(expected));
+        }
+    }
 
     #[test]
     fn only_a_missing_pressure_file_means_no_psi() {

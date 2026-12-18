@@ -70,6 +70,13 @@ fn decision(request: &Value, action: &str) -> Result<Value, String> {
             &request["cores"],
             &request["total_mb"]
         )),
+        "duplicate-batch" => {
+            let state = crate::state::resolve_state(None, |key| std::env::var_os(key))?;
+            match crate::native_batch_admission::check_card(&state, &request["card"]) {
+                Ok(()) => json!({"admitted":true}),
+                Err(error) => json!({"admitted":false,"error":error.into_error_data().message}),
+            }
+        }
         "profile" => {
             if !request["profile"].is_object() {
                 return Err("native writer registry entry must be an object".into());

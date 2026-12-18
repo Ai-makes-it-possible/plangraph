@@ -1,5 +1,13 @@
 # Spawner reliability
 
+## Train part single-seat rules
+
+- `gpt-high` uses `gpt` with a different writer family, effort `high`, decision `D-6804`.
+- `hydrogen` uses `agy-gemini-4-hydrogen-high`.
+
+The train review policy stores these entries under `_train_part_single_seat`.
+An entry can expire at the RFC 3339 timestamp in `expires_at`.
+
 ## RL29: slice 1 — records, inventory and shadow (partial)
 
 PR changelog: ships record bridges and read-only startup shadow inventory only;
