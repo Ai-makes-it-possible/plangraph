@@ -926,3 +926,5 @@ nearest rank. With no open items both sizes are zero.
 The Rust fixtures for define-check and the event contract hold a disposable
 PostgreSQL database for the duration of each fixture command. They set
 `PG_KEEPER_POLICY_BIN` when selecting the checkout-built Keeper policy CLI.
+The [local check evidence fixture](keeper-operations.md#local-check-evidence)
+exercises binary selection independently of PostgreSQL.

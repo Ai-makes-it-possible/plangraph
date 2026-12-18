@@ -184,7 +184,7 @@ pub(crate) fn prepare(
 
 #[path = "cli_review_checkout.rs"]
 mod checkout;
-pub(crate) use checkout::isolate;
+pub(crate) use checkout::{finish_checkout, isolate};
 
 fn read_log(record: &RunRecord) -> std::io::Result<String> {
     let path = record.path().with_file_name("live.log");

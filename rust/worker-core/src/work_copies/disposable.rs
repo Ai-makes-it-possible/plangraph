@@ -69,15 +69,6 @@ impl Disposable {
             directory.close()
         }
     }
-
-    /// Preserve the checkout and its live row when a child process still owns it.
-    pub fn retain(mut self) {
-        let _ = self
-            .directory
-            .take()
-            .expect("disposable directory is owned")
-            .keep();
-    }
 }
 
 impl Drop for Disposable {

@@ -1,6 +1,7 @@
 //! Disposable checkout and headless command permissions for native agy reviews.
 use super::{binding, clean_head, git, json, parameter, LaunchSpec, Path, ToolError, Value};
 use pg_worker_core::{
+    run::supervise::FinishHook,
     work_copies::{Disposable, Owner},
     work_disks::CheckoutKind,
 };
@@ -86,6 +87,25 @@ pub(crate) fn isolate(
     launch.argv = isolated;
     launch.cwd = clone.path().into();
     Ok(Some(clone))
+}
+
+/// Release the clone after terminal provenance checks and after the reviewer group is empty.
+pub(crate) fn finish_checkout(hook: FinishHook, checkout: Option<Disposable>) -> FinishHook {
+    let Some(checkout) = checkout else {
+        return hook;
+    };
+    hook.with_group_cleanup(move |record| {
+        let event = match checkout.close() {
+            Err(error) => {
+                json!({"event":"review_checkout_cleanup_failed", "reason":error.to_string()})
+            }
+            Ok(()) if record.get("survivors").is_some() => {
+                json!({"event":"review_checkout_reclaimed_after_survivors"})
+            }
+            Ok(()) => return,
+        };
+        let _ = record.push_event(event);
+    })
 }
 
 pub(super) fn verify_completion(
