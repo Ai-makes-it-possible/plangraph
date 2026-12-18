@@ -267,8 +267,14 @@ impl Host {
     /// Apply the writer's target and shared build settings to a direct Cargo command.
     pub(super) fn apply_cargo_build(&self, command: &mut Command) -> Result<(), String> {
         let pin = self.apply_cargo_target(command)?;
-        cargo_pool::configure_build_command(command, &pin.primary, cargo_pool::host_cores(), None)
-            .map_err(|error| error.to_string())
+        cargo_pool::configure_build_command(
+            command,
+            &pin.primary,
+            cargo_pool::host_cores(),
+            None,
+            pg_worker_core::rust_build::BuildMode::Writer,
+        )
+        .map_err(|error| error.to_string())
     }
 
     /// Propagate the reservation so child drivers can configure their own Cargo commands.

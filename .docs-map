@@ -456,3 +456,8 @@ rust/pg-spawnd/tests/review_quota/muse_receipts.rs -> docs/SPAWNER.md
 rust/pg-spawnd/tests/review_quota/provider_order.rs -> docs/routing.md
 rust/worker-core/src/batch_steps.rs -> docs/native-writer-progress-admission.md
 src/plangraph/config/spawner-review-order.json -> docs/spawner-leg-state.md
+rust/pg-spawnd/tests/watchdog_delivery.rs -> docs/stall-watchdog.md
+rust/worker-core/src/compiler_cache.rs -> docs/host-tools.md
+rust/plangraph-cli/src/setup_compiler_cache.rs -> docs/host-tools.md
+deploy/systemd/plangraph-sccache.service -> docs/host-tools.md
+deploy/systemd/plangraph-sccache-check.* -> docs/host-tools.md

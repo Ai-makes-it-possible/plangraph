@@ -656,8 +656,11 @@ when that script is tracked in the checked revision.
 When the checkout supplies the policy crate, the head gate builds and stages
 its Cargo-reported executable under the gate's Cargo lease before running the
 language and Class-Search checks.
-The policy build probes the compiler afresh and permits sccache with incremental
-Cargo builds. An explicit sccache incremental setting takes precedence.
+The writer keeps a private target on the work drive across turns and resumes.
+Its Cargo commands use incremental compilation according to the host's Rust
+build settings. The pinned sccache 0.21.0 runs incremental compilations locally
+and can serve non-incremental compilations from the host cache. The policy
+build probes the compiler afresh with the same wrapper settings.
 
 A saved check marked `running` is retried if the writer resumes on that head.
 Hosted checks consume the same affected Rust plan and run the full archives only

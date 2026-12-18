@@ -102,11 +102,10 @@ watchdog reads these rows locally (see `docs/flow-watchdog.md`).
 
 ## Build caches
 
-NOTE Worker host sessions. Set `RUSTC_WRAPPER=sccache` and an explicit
-`SCCACHE_CACHE_SIZE` in the host environment read by the spawner and
-fleet launcher. Set `SCCACHE_DIR` on the build disk. Size the cache so that it
-and active Cargo targets leave the configured free-space floor. Check the
-effective wrapper, cache directory and cap with a small spawned Cargo build.
+The host profile keeps the shared compiler cache on the build drive. Size the
+service cache so it and active Cargo targets leave the configured free-space
+floor. Check the effective wrapper, cache directory and cap with a small
+spawned Cargo build. See [host compiler cache setup](../host-tools.md).
 
 NOTE Watchdog host session. Give each host's `disks` array one `{device, used_percent,
 consumers}` sample per configured work mount, root and temp filesystem: `device` is the `st_dev`

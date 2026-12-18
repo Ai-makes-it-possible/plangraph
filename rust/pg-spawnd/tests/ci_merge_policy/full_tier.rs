@@ -44,8 +44,11 @@ fn fixround_postgres_entry_selection_excludes_sqlite_only_imports() {
     let root = temp.path();
     std::fs::create_dir(root.join("tests")).unwrap();
     for (name, source) in [
-        ("test_sqlite.py", "import sqlite3\nimport keeper_util\n"),
-        ("test_postgres.py", "import keeper_util\n"),
+        (
+            "test_sqlite.py",
+            "import sqlite3\nfrom plangraph.keeper import db\n",
+        ),
+        ("test_postgres.py", "from plangraph.keeper import db\n"),
     ] {
         std::fs::write(root.join("tests").join(name), source).unwrap();
     }
@@ -78,6 +81,48 @@ fn fixround_postgres_entry_selection_excludes_sqlite_only_imports() {
     );
     let selected: Vec<String> = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(selected, ["tests/test_postgres.py"]);
+}
+
+/// Both full Python jobs must expose the staged CLI to the ready and train fixtures.
+#[cfg(target_os = "linux")]
+#[test]
+fn python_fixtures_use_the_staged_checkout_cli() {
+    let action = include_str!("../../../../.github/actions/fleet-helper/action.yml");
+    let documents = Yaml::load_from_str(action).unwrap();
+    let mut expose = None;
+    visit_fields(&documents[0], "", &mut |path, text| {
+        if path == "/runs/steps/Expose the fleet helper/run" {
+            expose = Some(text.to_owned());
+        }
+    });
+    let temp = tempfile::tempdir().unwrap();
+    let staged = temp.path().join("fleet-helper");
+    std::fs::create_dir(&staged).unwrap();
+    for name in ["plangraph", "pg-spawnd"] {
+        pg_worker_core::executable_test_support::write_private_executable(
+            staged.join(name),
+            "#!/bin/sh\nexit 0\n",
+        );
+    }
+    let env_file = temp.path().join("env");
+    let output = std::process::Command::new("bash")
+        .args(["-c", &expose.expect("fleet helper expose step")])
+        .env("SHARED_HELPER_READY", "true")
+        .env("RUNNER_TEMP", temp.path())
+        .env("GITHUB_ENV", &env_file)
+        .env("GITHUB_PATH", temp.path().join("path"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let exports = std::fs::read_to_string(env_file).unwrap();
+    for variable in ["PLANGRAPH_CI_BIN", "PLANGRAPH_TEST_CLI"] {
+        assert!(
+            exports
+                .lines()
+                .any(|line| line == format!("{variable}={}", staged.join("plangraph").display())),
+            "{exports}"
+        );
+    }
 }
 
 /// Visit scalar fields with their job and step names.

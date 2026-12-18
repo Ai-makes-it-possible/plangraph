@@ -79,6 +79,7 @@ const RUST_INPUTS: &[&str] = &[
     // Maintained documentation is checked against the live CLI and workflow.
     "README.md",
     "docs/ci-gate.md",
+    "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv", // pg-train-model pins the protocol write set.
     "docs/contract/keeper-contract-v1-routes.md",
     "docs/operations/spawner-card-routing.md",
     "docs/operations/spawner-disk-admission.md",
@@ -171,6 +172,7 @@ const RUST_INPUTS: &[&str] = &[
     "tools/preflight.py",
     "tools/preflight_private_scrub.py",
     "deploy/omniroute/lib/invoke-go-gate.ps1",
+    "deploy/omniroute/README.md", // The central cutover fixture checks the operations guide.
     "deploy/omniroute/clients/*.jsonc",
     "deploy/omniroute/clients/models.md",
 ];

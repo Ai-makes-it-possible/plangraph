@@ -369,12 +369,12 @@ impl Host {
         let settings = pg_worker_core::rust_build::RustBuild::current();
         let running = pg_worker_core::cargo_pool::busy_slots(&pin.primary).unwrap_or(1);
         let jobs = settings.jobs(pg_worker_core::cargo_pool::host_cores(), running);
+        command.current_dir(&self.cwd);
         settings.apply(&mut command, jobs);
         command
             .env("PLANGRAPH_CARGO_TARGET_DIR", &pin.primary)
             .env("CARGO_TARGET_DIR", cargo_target)
-            .env("CARGO_BUILD_BUILD_DIR", cargo_target)
-            .current_dir(&self.cwd);
+            .env("CARGO_BUILD_BUILD_DIR", cargo_target);
         let sandbox =
             crate::native_writer_sandbox::sandbox_args(&roots).map_err(|e| e.to_string())?;
         let probe = match invocation {
