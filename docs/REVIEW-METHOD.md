@@ -204,7 +204,8 @@ entry point causes the verdict to be rejected.
 Run `plangraph review publish-seat --state PATH --run-id ID --head SHA --out PATH`
 for each completed seat. The command reads the saved run's final answer, verifies
 the exact head and terminal verdict, then writes the private artifact atomically.
-Every unquoted `HEAD:` declaration must contain only the candidate SHA.
+Every unquoted `HEAD:` declaration must contain only the candidate SHA, including
+declarations formatted in Markdown with bold labels or list markers.
 The last line must be `VERDICT: ACCEPT`, `VERDICT: PASS`,
 `VERDICT: REQUEST_CHANGES`, or `VERDICT: REJECT`.
 Its JSON receipt includes the canonical `path`, `bytes`, `sha256`, `run_id`,
@@ -215,6 +216,7 @@ containing the candidate `head` and ordered `seats`. Each seat has an `id`, the
 expected canonical `path`, and its `receipt` object or `null` while pending.
 The collector lists failed slot IDs under `failed` on exit 1. Replace only those
 receipts and retry the same manifest. Exit 2 indicates an invalid manifest or an
-I/O failure at publication. Exit 0 reports `PASS` when every verified seat
+I/O failure at publication. Artifact path lookup failures include the underlying
+filesystem error. Exit 0 reports `PASS` when every verified seat
 accepts, or `REQUEST_CHANGES` with the path of the single fix brief. Each output's
 parent directory must already exist.

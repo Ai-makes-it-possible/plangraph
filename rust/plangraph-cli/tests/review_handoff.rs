@@ -90,14 +90,74 @@ fn completed_negative_exit_can_publish_for_collect_fix() {
     let saved = dir.join("runs").join(id).join("record.json");
     for (verdict, exit) in [("REQUEST_CHANGES", 0), ("PASS", 2)] {
         let body =
-            format!("FILES READ: fixture\nTEST-GAMING: no\nHEAD: {HEAD}\nVERDICT: {verdict}\n");
+            format!("FILES READ: src/lib.rs\nTEST-GAMING: no\nHEAD: {HEAD}\nVERDICT: {verdict}\n");
         record(&dir, id, &body, HEAD, "completed");
         let mut row: Value = serde_json::from_slice(&fs::read(&saved).unwrap()).unwrap();
         row["exit_code"] = 1.into();
         fs::write(&saved, row.to_string()).unwrap();
         let published = publish(&dir, id, &out);
         assert_eq!(published.status.code(), Some(exit), "{published:?}");
+        if verdict == "PASS" {
+            assert!(String::from_utf8_lossy(&published.stderr)
+                .contains("review exit status does not support its verdict"));
+        }
     }
+}
+
+/// Markdown declarations count wherever they occur outside quoted material.
+#[test]
+fn attended_head_declarations_share_review_markdown_syntax() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().canonicalize().unwrap();
+    let out = dir.join("seat.txt");
+    let id = "run-decorated";
+    let body = |heads: &str| format!("{heads}\nVERDICT: REQUEST_CHANGES\n");
+    for conflicting in [
+        format!("**HEAD:** {OTHER}"),
+        format!("- HEAD: {OTHER}"),
+        format!("HEAD : {OTHER}"),
+        "**HEAD:**".into(),
+        format!("- HEAD: {HEAD} or {OTHER}"),
+    ] {
+        for heads in [
+            format!("{conflicting}\nHEAD: {HEAD}"),
+            format!("HEAD: {HEAD}\n{conflicting}"),
+        ] {
+            record(&dir, id, &body(&heads), HEAD, "completed");
+            let refusal = publish(&dir, id, &out);
+            assert_eq!(refusal.status.code(), Some(2), "{refusal:?}");
+            assert!(String::from_utf8_lossy(&refusal.stderr).contains("no exact HEAD"));
+            assert!(!out.exists());
+        }
+    }
+
+    for declaration in [
+        format!("**HEAD:** `{HEAD}`"),
+        format!("- HEAD: {HEAD}"),
+        format!("HEAD : {HEAD}"),
+        format!("**HEAD: {HEAD}**"),
+    ] {
+        let heads = format!("> HEAD: {OTHER}\n```\n- HEAD: {OTHER}\n```\n{declaration}");
+        record(&dir, id, &body(&heads), HEAD, "completed");
+        assert_eq!(result(&publish(&dir, id, &out), 0)["head"], HEAD);
+    }
+}
+
+/// A failed artifact lookup reports the filesystem error and the missing path.
+#[test]
+fn attended_publish_reports_missing_artifact() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().canonicalize().unwrap();
+    let id = "run-missing";
+    let body = format!("HEAD: {HEAD}\nVERDICT: REQUEST_CHANGES\n");
+    record(&dir, id, &body, HEAD, "completed");
+    let artifact = dir.join("runs").join(id).join("live.log");
+    fs::remove_file(&artifact).unwrap();
+    let error = artifact.canonicalize().unwrap_err();
+    let refusal = publish(&dir, id, &dir.join("seat.txt"));
+    assert_eq!(refusal.status.code(), Some(2), "{refusal:?}");
+    let expected = format!("{}: {error}", artifact.display());
+    assert!(String::from_utf8_lossy(&refusal.stderr).contains(&expected));
 }
 
 /// Incomplete and stale seats are retried individually before publishing a single brief.

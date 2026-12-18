@@ -2,4 +2,4 @@ Attended review handoff now publishes exact-head seat receipts and collects a si
 
 Local fast-check planning ignores untracked writer status and log files in the review directory, keeping pre-review lint selection tied to code and documentation changes.
 
-Attended seat handoffs reject conflicting HEAD declarations and declarations with extra text.
+Attended seat handoffs include Markdown-formatted HEAD declarations when checking for conflicts and extra text. Artifact lookup failures report the filesystem error.

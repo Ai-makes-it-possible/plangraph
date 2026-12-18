@@ -2,8 +2,8 @@
 use pg_worker_core::{
     review_run::read_live_log,
     review_split::{
-        has_files_read, parse_test_gaming_text, parse_verdict_text, unquoted_lines, SeatVerdict,
-        TestGaming,
+        has_files_read, key_tail, parse_test_gaming_text, parse_verdict_text, unquoted_lines,
+        SeatVerdict, TestGaming,
     },
     review_text::render_review,
     run::record::{run_dir, valid_run_id},
@@ -85,8 +85,8 @@ fn valid_head(head: &str) -> bool {
 /// Check the candidate echo, final decision and passing seat requirements.
 fn decision(text: &str, head: &str) -> Result<SeatVerdict> {
     let mut heads = unquoted_lines(text)
-        .filter_map(|line| line.trim().strip_prefix("HEAD:"))
-        .map(str::trim);
+        .filter_map(|line| key_tail(line, "HEAD"))
+        .map(|value| value.trim().trim_end_matches(['*', '_', '`']).trim_end());
     if !heads
         .next()
         .is_some_and(|seen| seen.eq_ignore_ascii_case(head))
@@ -128,7 +128,10 @@ fn target(path: &Path) -> Result<PathBuf> {
 
 /// Read protected UTF-8 evidence once per verification, using the review reader's size limit.
 fn read(path: &Path) -> Result<String> {
-    if path.canonicalize().ok().as_deref() != Some(path) {
+    let canonical = path
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    if canonical != path {
         return Err(format!(
             "{}: expected a canonical artifact path",
             path.display()
