@@ -314,7 +314,12 @@ fn review_group(
         && pg_worker_core::muse::executable().is_some()
         && pg_worker_core::env_check::has_cli("pg-spawnd")
     {
-        pg_worker_core::review_split::supervisor_review_route(&base_card, families)?
+        pg_worker_core::review_split::supervisor_review_route(&base_card, families).unwrap_or_else(
+            |error| {
+                eprintln!("review: supervisor route unavailable: {error}");
+                None
+            },
+        )
     } else {
         None
     };
@@ -522,12 +527,13 @@ fn execute_range(
             focus_text.as_deref(),
             None,
         );
+        let exclusions = family_exclusions(&families, &args.excluded_families);
         reserve()?;
         let group = pg_worker_core::review_split::dispatch_review_parts(
             &resolved.repo_root,
             card,
             &prompt,
-            &family_exclusions(&families, &args.excluded_families),
+            &exclusions,
             args.wait_s,
             args.dry_run,
         )?;

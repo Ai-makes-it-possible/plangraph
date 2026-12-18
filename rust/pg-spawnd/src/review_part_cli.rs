@@ -59,25 +59,20 @@ fn dispatch(args: serde_json::Map<String, Value>, tool: &str) -> Result<Value, S
 #[cfg(any(unix, windows))]
 async fn request(args: serde_json::Map<String, Value>, tool: &str) -> Result<Value, String> {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-    let preview = tool == "plangraph_agent_route";
     #[cfg(unix)]
     let stream = {
-        if preview && std::env::var_os("XDG_RUNTIME_DIR").is_none_or(|value| value.is_empty()) {
+        if std::env::var_os("XDG_RUNTIME_DIR").is_none_or(|value| value.is_empty()) {
             return Ok(json!({"supervisor_unavailable":true}));
         }
-        let path = crate::transport_unix::resolve_socket_path(None)?;
-        if preview {
-            crate::transport_unix::connect_optional(&path).await?
-        } else {
-            Some(crate::transport_unix::connect(&path).await?)
-        }
+        let path = crate::transport_unix::resolve_socket_path(None).map_err(prelaunch)?;
+        crate::transport_unix::connect_optional(&path)
+            .await
+            .map_err(prelaunch)?
     };
     #[cfg(windows)]
-    let stream = if preview {
-        crate::transport_windows::connect_optional().await?
-    } else {
-        Some(crate::transport_windows::connect().await?)
-    };
+    let stream = crate::transport_windows::connect_optional()
+        .await
+        .map_err(prelaunch)?;
     let Some(stream) = stream else {
         return Ok(json!({"supervisor_unavailable":true}));
     };
@@ -88,15 +83,12 @@ async fn request(args: serde_json::Map<String, Value>, tool: &str) -> Result<Val
     stream
         .write_all(format!("{initialize}\n").as_bytes())
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(prelaunch)?;
     let mut line = String::new();
-    stream
-        .read_line(&mut line)
-        .await
-        .map_err(|e| e.to_string())?;
-    let initialized: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+    stream.read_line(&mut line).await.map_err(prelaunch)?;
+    let initialized: Value = serde_json::from_str(&line).map_err(prelaunch)?;
     if initialized["id"] != 1 || initialized["result"].is_null() {
-        return Err("review supervisor did not initialize".into());
+        return Err(prelaunch("review supervisor did not initialize"));
     }
     let notify = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
     let call = json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
@@ -127,6 +119,12 @@ async fn request(args: serde_json::Map<String, Value>, tool: &str) -> Result<Val
             .ok_or("review supervisor returned no receipt")?;
         return serde_json::from_str(body).map_err(|e| e.to_string());
     }
+}
+
+/// Mark transport failures that provably precede submission of the tool call.
+#[cfg(any(unix, windows))]
+fn prelaunch(error: impl std::fmt::Display) -> String {
+    format!("review prelaunch: {error}")
 }
 
 #[cfg(not(any(unix, windows)))]

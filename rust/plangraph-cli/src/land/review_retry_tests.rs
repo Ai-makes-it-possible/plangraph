@@ -56,6 +56,17 @@ fn a_queued_review_dispatches_only_once_and_stays_queued_on_a_stale_base() {
     )
     .is_err());
     assert_eq!(read(&path).unwrap().status, QueueState::Queued);
+    let error = dispatch(
+        &path,
+        |_| Ok(()),
+        |_, reserve| {
+            reserve()?;
+            Err("split review supervisor: review prelaunch: supervisor unavailable".into())
+        },
+    )
+    .unwrap_err();
+    assert!(error.contains("supervisor unavailable"));
+    assert_eq!(read(&path).unwrap().status, QueueState::Queued);
     let result = dispatch(
         &path,
         |request| Ok(request.head.clone()),
