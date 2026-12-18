@@ -432,3 +432,22 @@ task = "example-work-disk"
     assert!(finding.contains("/mnt/wsl/work-a"), "{finding}");
     assert!(finding.contains("example-work-disk"), "{finding}");
 }
+
+/// An invalid cutoff falls back to the legacy value, while a valid profile wins.
+#[test]
+fn placement_cpu_threshold_tries_each_source_for_a_valid_cutoff() {
+    let checkout = tempfile::tempdir().unwrap();
+    let path = HostProfile::path_in(checkout.path(), "fixture");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let cutoff = |legacy| HostProfile::placement_cpu_threshold(checkout.path(), "fixture", legacy);
+    for invalid in ["0.0", "-0.5", "nan", "inf"] {
+        std::fs::write(
+            &path,
+            format!("host = \"fixture\"\ncpu_load_threshold = {invalid}\n"),
+        )
+        .unwrap();
+        assert_eq!(cutoff(Some(0.6)), 0.6, "{invalid}");
+    }
+    std::fs::write(path, "host = \"fixture\"\ncpu_load_threshold = 0.7\n").unwrap();
+    assert_eq!(cutoff(Some(0.6)), 0.7);
+}

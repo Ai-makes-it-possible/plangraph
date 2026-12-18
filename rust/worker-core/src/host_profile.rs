@@ -171,12 +171,14 @@ pub(crate) fn windows_drive_letter(path: &str) -> Option<u8> {
 impl HostProfile {
     /// Read the CPU cutoff from the host profile, falling back to its older placement setting.
     pub fn placement_cpu_threshold(checkout: &Path, host: &str, legacy: Option<f64>) -> f64 {
-        valid_host(host)
+        let profiled = valid_host(host)
             .then(|| Self::load(&Self::path_in(checkout, host)).ok())
             .flatten()
-            .and_then(|profile| profile.cpu_load_threshold)
-            .or(legacy)
-            .filter(|limit| limit.is_finite() && *limit > 0.0)
+            .and_then(|profile| profile.cpu_load_threshold);
+        [profiled, legacy]
+            .into_iter()
+            .flatten()
+            .find(|limit| limit.is_finite() && *limit > 0.0)
             .unwrap_or(crate::host_probe::DEFAULT_CPU_LOAD_THRESHOLD)
     }
 
