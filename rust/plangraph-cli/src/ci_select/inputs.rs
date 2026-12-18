@@ -46,6 +46,8 @@ const RUST_INPUTS: &[&str] = &[
     "src/plangraph/keeper/schema_pg.py", // the Rust keeper-schema gate embeds its registry reader.
     "src/plangraph/__init__.py",         // spawnd tests import the package.
     "src/plangraph/fleet_snapshot.py",   // spawnd tests patch its projection binary.
+    "src/plangraph/fleet_sync/__main__.py", // pg-policy checks the genconfig entry point.
+    "src/plangraph/fleet_sync/genconfig.py",
     "src/plangraph/planner/__init__.py",
     "src/plangraph/planner/routing.py",
     "src/plangraph/planner/benchmarks.py",
@@ -86,10 +88,14 @@ const RUST_INPUTS: &[&str] = &[
     "catalog/review-leg-limits.json", // worker-core embeds review scope and runtime limits.
     "deploy/omniroute/clients/litellm/config.yaml",
     "deploy/omniroute/combos.json",
+    "deploy/omniroute/README.md",
     "src/plangraph/config/improve_protected_paths.json",
     "docs/schemas/**",
     "docs/flow-watchdog.md",
+    "docs/native-codex-writer.md",
+    "docs/operations/spawner-routing-algorithm.md",
     "docs/site-config.md", // rust/plangraph-cli/tests/site_config.rs parses its example.
+    "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv",
     "docs/placement-rules.md",
     "docs/rust-hooks.md",
     "docs/spawner-reliability.md",
@@ -106,6 +112,7 @@ const RUST_INPUTS: &[&str] = &[
     "tools/affected_tests.py", // Part-entry planning and execution use the affected test tool.
     "skills/router-core/SKILL.md",
     "changelog.d/FLEET-WINDOW-CATALOG.md",
+    "changelog.d/MCP-SPAWNER-PROJECT-SERVER.md",
     "changelog.d/PLACEMENT-RULES-AUDIT.md",
     "changelog.d/SPAWNER-RL12-B1.md",
     "deploy/systemd/plangraph-agents-view.service",
@@ -148,6 +155,13 @@ const RUST_INPUTS: &[&str] = &[
     "tools/check_changelog_docs.py",
     "tools/check_file_size.py",
     "tools/check_new_code_lang.py",
+    ".mcp.json",
+    "configuration/native_writer_efforts.json",
+    "deploy/watchdog/watchdog.xml",
+    "skills/batch-writer/references/procedures.md",
+    "skills/plangraph-planning/references/task-contract.md",
+    "src/plangraph/config/spawner-review-order.json",
+    "src/plangraph/review/writer_brief.md",
     "tools/ci_select.py",
     "tools/claude_usage_policy.json",
     "tools/ci_commit_gate.py",

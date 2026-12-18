@@ -154,3 +154,11 @@ Each checked setting must appear once. Interactive roster entries require a live
 process identity before they can block a replacement session.
 If a background launch acknowledges a short job ID and session resolution fails,
 the launcher records that ID and asks Claude to stop the job.
+
+## Remote writer checkout identity
+
+An explicit writer checkout starts on its pinned commit. The overflow caller
+uses a transferred worker ref when one exists. If a registered worker already
+has the commit and no bundle is needed, the Rust placement command supplies
+a dedicated worker ref. The worker must resolve that ref to the pinned commit
+before it starts the session.

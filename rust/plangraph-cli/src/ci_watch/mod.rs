@@ -78,6 +78,14 @@ pub struct Task {
 struct Flakes {
     flakes: BTreeMap<String, String>,
 }
+
+/// Read the operator-maintained test IDs shared by CI Watch and landing recovery.
+pub(crate) fn configured_flakes(repo: &Path) -> Result<BTreeMap<String, String>> {
+    let mapping = fs::read_to_string(repo.join("deploy/ci-watch/flakes.toml"))
+        .map_err(|_| "cannot read deploy/ci-watch/flakes.toml")?;
+    let flakes: Flakes = toml::from_str(&mapping).map_err(|_| "invalid flake mapping")?;
+    Ok(flakes.flakes)
+}
 #[derive(Default, Deserialize, Serialize)]
 struct Reruns {
     runs: BTreeSet<u64>,
@@ -211,9 +219,7 @@ pub fn run(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> Resu
     let remote = github::command("git", &["remote", "get-url", "origin"])?;
     let repo = github::repository(&remote)?;
     let root = github::command("git", &["rev-parse", "--show-toplevel"])?;
-    let mapping = fs::read_to_string(Path::new(root.trim()).join("deploy/ci-watch/flakes.toml"))
-        .map_err(|_| "cannot read deploy/ci-watch/flakes.toml")?;
-    let flakes: Flakes = toml::from_str(&mapping).map_err(|_| "invalid flake mapping")?;
+    let flakes = configured_flakes(Path::new(root.trim()))?;
     let dir = home.join(".local/state/plangraph/ci-watch");
     let keeper_define = |task: &mut Task| {
         if use_keeper {
@@ -236,7 +242,7 @@ pub fn run(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> Resu
         &mut Gh { repo: repo.clone() },
         &repo,
         &dir,
-        &flakes.flakes,
+        &flakes,
         dry,
         |task| {
             // A failing head of a batch with a recorded owner goes to that batch's writer, not to a fix lane.
@@ -258,7 +264,7 @@ pub fn run(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> Resu
         rows.extend(run_main_freeze(
             &repo,
             &dir,
-            &flakes.flakes,
+            &flakes,
             now,
             keeper_define,
             |key: &str| {

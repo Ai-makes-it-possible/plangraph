@@ -287,34 +287,6 @@ def test_tick_cli_persists_status_and_delivers_w12(tmp_path, monkeypatch, capsys
     assert capsys.readouterr().out.startswith('! stall ')
 
 
-@pytest.mark.parametrize('host', ['linux', 'windows'])
-def test_scheduler_installation(tmp_path, host, monkeypatch):
-    monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'config'))
-    monkeypatch.delenv('PLANGRAPH_PROBE_HOSTS', raising=False)
-    monkeypatch.delenv('PLANGRAPH_PROBE_NOTIFY_CMD', raising=False)
-    calls = []
-    w.install(host, tmp_path, python='/usr/bin/python3', root=Path.cwd(),
-              run=lambda args, **kw: calls.append(args))
-    content = '\n'.join(p.read_text(encoding='utf-16' if host == 'windows' else 'utf-8') for p in tmp_path.iterdir())
-    assert 'plangraph.spawner.stall_watchdog' in content
-    if host == 'linux':
-        assert 'Environment="PLANGRAPH_PROBE_ROOT=' + str(Path.cwd()) + '"' in content
-        unit = (tmp_path / 'plangraph-remote-probe.service').read_text()
-        assert 'EnvironmentFile=-"' + str(tmp_path / 'config/plangraph/watchdog.env') + '"' in unit
-        assert 'OnUnitActiveSec=120' in content
-        assert ['systemctl', '--user', 'enable', '--now', 'plangraph-stall-watchdog.timer'] in calls
-        assert ['systemctl', '--user', 'disable', '--now', 'plangraph-remote-probe.timer'] in calls
-    else:
-        assert '<Interval>PT2M</Interval>' in content
-        assert calls[0][:2] == ['schtasks', '/Create']
-        import re
-        workdir = re.search(r'<WorkingDirectory>(.*)</WorkingDirectory>', content).group(1)
-        assert (Path(workdir.replace('\\', '/')) / 'plangraph/spawner/stall_watchdog.py').is_file()
-    bootstrap = Path('deploy/bootstrap.' + ('sh' if host == 'linux' else 'ps1')).read_text()
-    assert 'plangraph.spawner.stall_watchdog' in bootstrap
-    assert 'install' in bootstrap
-
-
 @pytest.mark.parametrize('config_text', ['', 'PLANGRAPH_PROBE_HOSTS=fixture',
     'PLANGRAPH_PROBE_HOSTS=fixture\nPLANGRAPH_PROBE_NOTIFY_CMD=notify --json',
     '# comment\nbare-token\nPLANGRAPH_PROBE_HOSTS=fixture\nPLANGRAPH_PROBE_NOTIFY_CMD=notify --json=a',

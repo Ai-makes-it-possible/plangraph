@@ -614,9 +614,15 @@ or approval sections in this format and includes the typed facts in the brief.
 If a plangraph lane's How names external code, it must also name the
 plangraph implementation target.
 
-Use `pg define --check --file FILE` or `plangraph keeper define --check --file FILE`
-to validate a create batch before submission. Keeper reports row errors and
-validates the candidate graph in preview mode. [Keeper API contract](contract/keeper-contract-v1-routes.md#post-v1create_items)
+Use `plangraph keeper define --check --file FILE` to validate a create batch
+before submission. Both `keeper --as ROLE define --check` and `pg define --check`
+use the guarded Rust request. Keeper reports row errors and
+validates the candidate graph in preview mode. The Rust client interprets
+file-level parents, item attachments, and an
+optional `--tier` before sending the batch. An item-level `parent: null`
+leaves its existing `under` field or the envelope parent in force. Keep the CLI and the Keeper service
+on the same release. A service that refuses the preview needs a release sync
+before retrying the check. [Keeper API contract](contract/keeper-contract-v1-routes.md#post-v1create_items)
 
 When running `pg define --file slices.json`, each entry must set `slice_parent`
 to the Keeper key of the item being sliced. Use

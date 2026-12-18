@@ -7,6 +7,17 @@ activate it, then use bounded selection for writer and L2 checks:
 python3 tools/affected_tests.py --base origin/main --local --files-only --run
 ```
 
+The Python selector passes the plan to the Rust `plangraph affected-test-run`
+command. Fast checks supply their own binary. Standalone callers can set
+`PG_AFFECTED_RUNNER` to the absolute path of a current build, or let the
+selector invoke Cargo. On Linux and WSL the runner owns the test process
+scope and stops its processes when execution ends. The wall-clock budget is
+540 seconds for local runs and 1,500 seconds otherwise.
+`PG_AFFECTED_TIMEOUT_SECONDS` overrides that budget.
+On Linux the standalone runner registers an `affected-tests` run with its PID and
+start tick. Normal exit finalizes the record with the exit code. A killed runner
+leaves the running record for the host reaper.
+
 Affected PR CI runs the selector without the local flags. The local selection stops at 39 test files,
 except for a change under `src/plangraph/spawner/`, `planner/` or `routing_support/`, which selects every
 test that reaches it (the pre-push hook keeps the bound with `--keep-local-bound`).
@@ -16,13 +27,35 @@ It also checks that push, merge queue, and manual dispatch trigger the workflow,
 that `plangraph ci select` receives the triggering event name, and that the
 verdict runs the policy from the comparison base. These jobs install the pinned
 Rust toolchain without loading compiler-cache settings from the PR checkout.
+
+### PostgreSQL selection
+
+Local affected checks and landing replay use the Rust `postgres-test-source`
+classifier. A SQLite import excludes a test selected only by the keeper import heuristic.
+`plangraph postgres-tests HEAD` reads test names and source from the requested
+Git revision.
+
+### Fast-check plans
+
 The CI dependency test checks that both Linux Rust jobs use the shared hashed lockfile when
 running the fast-check integration tests.
+The fast-check plan tests verify the selected steps and whether affected pytest
+already includes the bare-Python subprocess guard.
+For an owned checkout with a CI selector, a refused build mount leaves no check
+state or slot lease.
+
+`pg-host-readiness --project PATH` checks that Cargo starts for both the
+checkout's `rust-toolchain.toml` pin and `stable`. A broken stable Cargo
+component appears in its errors with the rustup repair commands. Fast-check
+pytest subprocesses inherit the checkout pin when they invoke Cargo from
+temporary fixture repositories.
 
 The selector's optional PostgreSQL pass needs both the server binaries and
 `psycopg` in the test interpreter to start a throwaway cluster. It reports a
-skip when either dependency is missing. An explicit `PG_DSN` still selects
-PostgreSQL tests and reports any missing dependency as a failure.
+skip when either dependency is missing. An explicit `PLANGRAPH_TEST_PG_DSN`
+selects the authorized database and reports any missing dependency as a failure.
+Rust Keeper integration tests share the affected runner's disposable cluster
+setup. Each test holds its cluster until the fixture command exits.
 
 For a train resolution, set `--base` to the start of the fix range and use
 `--local --files-only --run -n 2`. Run the push checks with
@@ -47,6 +80,10 @@ failure at the worker count; `FAILED-THEN-PASSED` is a pass after the tree chang
 failure is `FLAKY`, none timed out and `--maxfail` did not stop the run, the tool prints
 `FLAKY-ONLY: N flaky test(s) do not fail the run` and the pytest batch passes; any other label
 keeps the exit status of the first run. A test that failed by `TEST-TIMEOUT` is never rerun.
+
+Disk hygiene can reap marked `pg-affected-*` scratch after three idle hours
+above the cleanup floor. The runner's in-directory lease protects the scratch
+while the selector or its pytest controller still uses it.
 
 Pytest CI environment (read by `tests/conftest.py`, implemented in `tests/_split_ci_environment.py`):
 
@@ -138,6 +175,14 @@ flags statically identifiable PowerShell, Node and Cargo launches with limits be
 Targets: typical affected run under 3 minutes; full parallel run under 8 minutes.
 These are performance goals, not assertions to weaken when a host is overloaded.
 
+### Workspace test inventory
+
+Fast checks run `cargo nextest list --workspace` before compiling the selected
+test targets when the main Rust job is selected or a workflow changes.
+Nextest must report at least one case for each harness-free integration target.
+Fast checks use Cargo metadata to resolve member globs and exclusions before
+reading the harness declarations in those manifests.
+
 ## Preflight Rust target and sccache
 
 Install the repository-pinned cargo-nextest release (see `.github/actions/setup-nextest/action.yml`)
@@ -152,6 +197,15 @@ nonempty `# reason:` comment above any nextest timeout override.
 The hosted `rust-test` jobs reuse the archive's `pg-spawnd` executable once the
 test helper verifies that the namespace target is the current shard's private
 target. Local checkouts that share a Cargo target keep checkout-specific CLI builds.
+The fast-check, dispatch, and foreign-repository integration fixtures use
+`NEXTEST_BIN_EXE_plangraph` when a nextest archive is relocated. Fixtures that
+read repository files resolve their checkout from the runner's
+`CARGO_MANIFEST_DIR`. Plain Cargo test runs can use the paths provided at
+compilation.
+
+Fleet fast-check dispatch applies the registry's `env.PATH` to capacity probes
+and check commands on remote WSL hosts. The WSL launcher accepts a
+colon-separated list of absolute guest directories.
 
 `tools/preflight.py` runs its Rust family with a private `CARGO_TARGET_DIR`
 (`preflight-cargo-*` under `PLANGRAPH_PREFLIGHT_RUN_DIR`, default the parent of
@@ -314,7 +368,7 @@ untracked worktree files (including worktree files named with a `.lock` suffix).
 ## Rust keeper fixtures on PostgreSQL
 
 The landing and keeper CLI integration tests use the same disposable PostgreSQL fixture
-as Python affected checks. The PostgreSQL CI job supplies its disposable
+as Python affected checks. The standalone affected runner classifies its local selection in-process using the same criteria as CI. The PostgreSQL CI job supplies its disposable
 service through `PLANGRAPH_TEST_PG_DSN`. A local run can discover PostgreSQL
 server tools through `PG_BIN` or use an explicitly designated test database
 through that variable. When the test interpreter needs a separate directory
@@ -329,8 +383,8 @@ projection table is missing and checks that reads recover when the table returns
 From a clean candidate checkout, capture the affected command with
 `plangraph baseline capture-test --base BASE --out CAPTURE -- cargo test ...`.
 Use the original Cargo test arguments or the repository's `ci-temporal` wrapper.
-Capture preserves the suite's exit status and writes its streams and receipt to a
-fresh directory.
+Capture writes the suite's streams and receipt to a fresh directory. A zero
+exit without a completed passing test fails the capture gate.
 The receipt keeps a unit or integration failure's identity when Cargo runs a
 doctest phase afterward. The Temporal launcher's own Cargo startup line does
 not count as a test target.
@@ -342,25 +396,15 @@ Run `plangraph baseline replay-test --receipt CAPTURE/receipt.json --out REPLAY`
 from the same repository and build placement. The comparison records the two
 pinned revisions, the original selector and environment, and both observations.
 It reports a definitive result only when the original failing test repeats on
-the candidate and the base supplies usable evidence. Inspect the separate
-stdout and stderr files if the result is inconclusive.
+the candidate and that package, binary, and test also ran on the base.
+Compiler failures and missing Keeper transport leave the comparison
+inconclusive. The separate stdout and stderr files retain the diagnostics.
 
 Keeper journal tests use `plangraph ci check-pg-fixture` to detect an absent
 `PG_DSN` before opening the journal. The landing-mode fixture passes the
 checkout-built train CLI to both the test harness and that check.
 The Rust PostgreSQL archive exercises
 cache integrity, anchoring, CLI administration, and the other migrated keeper
-contracts against disposable schemas. The outbox tests run on PostgreSQL.
-
-Rust integration tests hold the disposable cluster open until the fixture
-command exits. When `PLANGRAPH_TEST_PG_DSN` names an authorized database,
-missing Python dependencies are errors. Without that setting, tests can skip
-when the local PostgreSQL tools or `psycopg` are unavailable.
-
-The shared PostgreSQL classifier can partition local selections or read a
-committed test inventory at a pinned Git revision. SQLite-only files are
-excluded from the import-based match. Explicit Keeper tests still qualify.
-
-Rust fixtures in relocated test archives resolve checkout files using the
-runner's `CARGO_MANIFEST_DIR`. When Nextest supplies a binary path, the
-fixture uses it before searching the Cargo build directory.
+contracts against disposable schemas. The keeper placement fixture runs in the keeper
+shard. The spawner shard also runs the work-copy lock and lifecycle regressions using
+the disposable service through `PLANGRAPH_TEST_WORK_COPY_DSN`. The outbox tests run on PostgreSQL.

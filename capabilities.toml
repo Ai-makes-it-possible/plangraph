@@ -1,0 +1,23 @@
+["CI early-policy"]
+documentation = "docs/ci-gate.md#early-policy-job"
+
+["plangraph affected-test-run"]
+documentation = "docs/TESTING.md#fast-writer-l2-and-pr-checks"
+
+["plangraph postgres-test-source"]
+documentation = "docs/TESTING.md#postgresql-selection"
+
+["plangraph postgres-tests"]
+documentation = "docs/TESTING.md#postgresql-selection"
+
+["plangraph windows-ci-commands"]
+documentation = "docs/ci-gate.md#changed-test-replay-for-the-python-batch-builder"
+
+["plangraph windows-watchdog-render"]
+documentation = "docs/stall-watchdog.md#orphaned-shell-keepalives-on-windows"
+
+["plangraph windows-watchdog-install"]
+documentation = "docs/stall-watchdog.md#orphaned-shell-keepalives-on-windows"
+
+["plangraph keeper define --check"]
+documentation = "docs/KEEPER.md#cli-pg"

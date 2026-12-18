@@ -1,0 +1,188 @@
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+#[cfg(unix)]
+#[path = "../../test_support/python.rs"]
+mod test_python;
+
+/// Keep the Linux scheduler contract and exercise the Windows bridge on the same host.
+#[cfg(unix)]
+#[test]
+fn watchdog_scheduler_uses_systemd_or_the_native_installer() {
+    let fixture = tempfile::tempdir().unwrap();
+    let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let output = test_python::command()
+        .env("XDG_CONFIG_HOME", fixture.path().join("config"))
+        .env_remove("PLANGRAPH_PROBE_HOSTS")
+        .env_remove("PLANGRAPH_PROBE_NOTIFY_CMD")
+        .args([
+            "-c",
+            r#"
+import json, sys
+from pathlib import Path
+from plangraph.spawner.stall_watchdog import install
+
+root, fixture = map(Path, sys.argv[1:])
+calls = {}
+for host in ("linux", "windows"):
+    calls[host] = []
+    install(host, fixture / host, python=sys.executable, root=root,
+            run=lambda args, **kw: calls[host].append(list(map(str, args))))
+print(json.dumps(calls))
+"#,
+        ])
+        .arg(&checkout)
+        .arg(fixture.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let calls: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let linux = fixture.path().join("linux");
+    let read = |name| std::fs::read_to_string(linux.join(name)).unwrap();
+    assert!(read("plangraph-stall-watchdog.service").contains("plangraph.spawner.stall_watchdog"));
+    assert!(read("plangraph-stall-watchdog.timer").contains("OnUnitActiveSec=120"));
+    let remote = read("plangraph-remote-probe.service");
+    assert!(remote.contains(&format!(
+        "Environment=\"PLANGRAPH_PROBE_ROOT={}\"",
+        checkout.display()
+    )));
+    assert!(remote.contains(&format!(
+        "EnvironmentFile=-\"{}/config/plangraph/watchdog.env\"",
+        fixture.path().display()
+    )));
+    let linux_calls = calls["linux"].as_array().unwrap();
+    for argv in [
+        serde_json::json!([
+            "systemctl",
+            "--user",
+            "enable",
+            "--now",
+            "plangraph-stall-watchdog.timer"
+        ]),
+        serde_json::json!([
+            "systemctl",
+            "--user",
+            "disable",
+            "--now",
+            "plangraph-remote-probe.timer"
+        ]),
+    ] {
+        assert!(linux_calls.contains(&argv), "{linux_calls:?}");
+    }
+    let windows = calls["windows"].as_array().unwrap();
+    assert_eq!(windows.len(), 1);
+    let command = windows[0].as_array().unwrap();
+    assert_eq!(
+        &command[..3],
+        &[
+            serde_json::json!("plangraph"),
+            serde_json::json!("windows-watchdog-install"),
+            serde_json::json!(checkout)
+        ]
+    );
+    assert_eq!(
+        command[4],
+        serde_json::json!(fixture.path().join("windows"))
+    );
+    assert_eq!(command[5], "enabled");
+    for (file, command) in [
+        ("deploy/bootstrap.sh", "plangraph.spawner.stall_watchdog"),
+        ("deploy/bootstrap.ps1", "windows-watchdog-install"),
+    ] {
+        assert!(std::fs::read_to_string(checkout.join(file))
+            .unwrap()
+            .contains(command));
+    }
+}
+
+/// Legacy review records keep valid effort evidence and tolerate unavailable optional transport.
+#[cfg(unix)]
+#[test]
+fn legacy_review_effort_keeps_valid_evidence_and_tolerates_transport_failures() {
+    let bin = tempfile::tempdir().unwrap();
+    let plangraph = std::env::var_os("NEXTEST_BIN_EXE_plangraph")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_plangraph").into());
+    std::os::unix::fs::symlink(plangraph, bin.path().join("plangraph")).unwrap();
+    let output = test_python::command()
+        .env("PATH", bin.path())
+        .args([
+            "-c",
+            r#"
+import os
+import subprocess
+from unittest.mock import patch
+from plangraph.spawner.item_key import annotate_item
+
+def annotate(role, decision):
+    record = {"role": role}
+    annotate_item(record, {"item_key": "demo:FIXTURE", "effort_decision": decision})
+    assert record["item_key"] == "demo:FIXTURE", record
+    return record.get("effort_decision")
+
+assert annotate("review", "D-6804") == "D-6804"
+assert annotate("review", "x" * 8192) is None
+assert annotate("review", {"invalid": True}) is None
+assert annotate("implement", "D-6804") is None
+with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("plangraph", 10)):
+    assert annotate("review", "D-6804") is None
+os.environ["PATH"] = ""
+assert annotate("review", "D-6804") is None
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// The cleanup caller consumes a boolean on stdout for both outcomes.
+#[test]
+fn review_cleanup_owner_prints_the_bridge_boolean() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("cancelled");
+    for (role, expected) in [("review", "true\n"), ("implement", "false\n")] {
+        let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .args(["review-cleanup-owner", role, "cancelled"])
+            .arg(&marker)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+    }
+}
+
+/// The overflow caller serializes an optional ref as a JSON string or null.
+#[test]
+fn overflow_placed_base_uses_the_transferred_ref_or_pinned_head() {
+    let head = "a".repeat(40);
+    for (input, expected) in [
+        (r#""refs/heads/fixture""#, "refs/heads/fixture"),
+        (r#""""#, head.as_str()),
+        ("null", head.as_str()),
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .args(["overflow-placed-base", &head])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            format!("{expected}\n")
+        );
+    }
+}

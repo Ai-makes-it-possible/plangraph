@@ -157,9 +157,8 @@ fn workflow_selects_with_rust_and_gates_from_base() {
     let select = super::steps(&wf["jobs"]["select"])
         .into_iter()
         .find(|step| step["id"] == "sel")
-        .unwrap()["run"]
-        .as_str()
         .unwrap();
+    let select = select["run"].as_str().unwrap();
     assert!(
         select.contains(r#"ci select --event "${{ github.event_name }}""#),
         "selection must receive the event that triggered the workflow"

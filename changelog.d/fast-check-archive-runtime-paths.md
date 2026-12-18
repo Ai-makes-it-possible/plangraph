@@ -1,0 +1,1 @@
+- Resolve the checkout and CLI at run time for fast-check integration tests run from a nextest archive.
