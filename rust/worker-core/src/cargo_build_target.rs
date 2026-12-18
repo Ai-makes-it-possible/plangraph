@@ -322,6 +322,14 @@ fn validate_legacy_links(primary: &Path, probe: &impl MountProbe) -> io::Result<
     };
     inspect(primary, true)?;
     let pool = inspect(&crate::cargo_pool::pool_root(primary)?, true)?;
+    // A regular-file ancestor cannot contain relocated slots. Checks that never
+    // start Cargo can still use this legacy placement.
+    if pool
+        .symlink_metadata()
+        .is_err_and(|error| error.kind() == io::ErrorKind::NotADirectory)
+    {
+        return Ok(());
+    }
     crate::cargo_pool_trim::validate_mounted_slots(&pool, |path, directory| {
         inspect(path, directory)
             .map(drop)

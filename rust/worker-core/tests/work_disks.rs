@@ -70,6 +70,19 @@ mod builds {
         build::resolve_with(list, percent.map(OsStr::new), pin, legacy, probe)
     }
 
+    /// Checks without Cargo can keep a legacy placement whose ancestor is a regular file.
+    #[test]
+    fn legacy_placement_accepts_a_cache_below_a_non_directory_ancestor() {
+        let (temp, probe) = fixture();
+        let ancestor = temp.path().join("no-cargo");
+        fs::write(&ancestor, "regular file").unwrap();
+        let target = ancestor.join("target");
+        let placement = build::resolve_with(None, None, None, || Ok(target.clone()), &probe)
+            .expect("legacy placement can be recorded without allocating a Cargo directory");
+        assert_eq!(placement, build::Placement::legacy(target));
+        assert_eq!(probe.samples.get(), 0);
+    }
+
     #[test]
     fn build_target_chooses_greatest_free_bytes_and_pins_choice() {
         let (_temp, probe) = fixture();
