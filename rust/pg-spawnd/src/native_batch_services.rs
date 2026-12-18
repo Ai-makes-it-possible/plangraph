@@ -269,7 +269,7 @@ impl Services {
             "CI classifier",
         )
         .map_err(|error| {
-            if error == "CI classifier: route adapter timed out" {
+            if error.strip_prefix("CI classifier: ") == Some(crate::adapter::COMMAND_TIMEOUT) {
                 "ci_pending: CI classifier did not settle before its read deadline".into()
             } else {
                 error

@@ -296,7 +296,7 @@ fn run<A: StepActions>(
         .map_err(Refusal::Binding)?;
     actions.restore(runner.steps()).map_err(Refusal::Binding)?;
     let (code, outcome) = ReceiptOutcome::report(runner.run(&mut actions, &mut sink, clock));
-    actions.finish(code).map_err(Refusal::Output)?;
+    let code = actions.finish(code).map_err(Refusal::Output)?;
     let receipt = Receipt {
         batch_key: &args.batch_key,
         steps: &sink.log.path,

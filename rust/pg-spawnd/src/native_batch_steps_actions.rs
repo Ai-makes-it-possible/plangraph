@@ -198,6 +198,11 @@ impl Actions {
     /// stay within `REVIEW_TRIES` reviews in total, and every stale report is saved as
     /// `review_base_retry`.
     fn review_run(&mut self, head: &str, stamp: &str) -> Result<Value, String> {
+        let deadline = native_writer::flow::phase_review_deadline(&mut self.record, head);
+        self.host.save(&self.record)?;
+        if pg_worker_core::run::finalize::now() >= deadline {
+            return Err("review_deadline: batch review phase expired".into());
+        }
         let mut run = self.review_on_admission(head)?;
         for _ in 1..native_writer::REVIEW_TRIES {
             if run["status"] != "base_stale" {
@@ -223,6 +228,9 @@ impl Actions {
 
     /// Retain the exact epoch grant during capacity waits and return explicit empty routes.
     fn review_on_admission(&mut self, head: &str) -> Result<Value, String> {
+        let deadline = self.record["review_deadline_unix"]
+            .as_f64()
+            .ok_or("missing review phase deadline")?;
         let services = &self.services;
         let items = &self.items;
         let claim = self.claim.as_ref().ok_or("batch claim unavailable")?;
@@ -232,7 +240,12 @@ impl Actions {
             head,
             self.previous_review.as_ref(),
             false,
-            || services.renew(items, claim),
+            || {
+                if pg_worker_core::run::finalize::now() >= deadline {
+                    return Err("review_deadline: batch review phase expired".into());
+                }
+                services.renew(items, claim)
+            },
         )
     }
 
@@ -257,22 +270,41 @@ impl StepActions for Actions {
     }
 
     /// Save the final outcome before releasing the private Cargo target.
-    fn finish(&mut self, code: i32) -> Result<(), String> {
-        if self.terminal_replay && self.record["exit_code"] == code {
-            return Ok(());
-        }
-        let terminal_error = if let Ok(head) = self.host.head() {
-            self.record["final_head"] = json!(head);
-            match native_writer::preserve_dirty_terminal(&mut self.host, &mut self.record, &head) {
-                Ok(false) => {
-                    native_writer::collect_terminal_head(&mut self.host, &mut self.record, &head);
-                    None
-                }
-                Ok(true) => Some("uncommitted_edits".to_owned()),
-                Err(error) => Some(error),
+    fn finish(&mut self, code: i32) -> Result<i32, String> {
+        if self.terminal_replay {
+            if let Some(saved) = self.record["exit_code"]
+                .as_i64()
+                .and_then(|exit| i32::try_from(exit).ok())
+            {
+                return Ok(saved);
             }
+        }
+        let terminal_error = if let Some(reason) = self.record["gitconfig_gate_failure"].as_str() {
+            Some(reason.to_owned())
         } else {
-            None
+            match self.host.head() {
+                Ok(head) => {
+                    self.record["final_head"] = json!(head);
+                    let outcome = native_writer::preserve_dirty_terminal(
+                        &mut self.host,
+                        &mut self.record,
+                        &head,
+                    );
+                    if !matches!(outcome, Ok(true)) {
+                        native_writer::collect_terminal_head(
+                            &mut self.host,
+                            &mut self.record,
+                            &head,
+                        );
+                    }
+                    match outcome {
+                        Ok(false) => None,
+                        Ok(true) => Some("uncommitted_edits".to_owned()),
+                        Err(error) => Some(error),
+                    }
+                }
+                Err(error) => Some(format!("cannot verify final HEAD: {error}")),
+            }
         };
         if let Some(reason) = &terminal_error {
             self.record["reason"] = json!(reason);
@@ -288,10 +320,7 @@ impl StepActions for Actions {
         let saved = self.host.save(&self.record);
         self.host.end_cargo_target(saved.is_ok());
         saved?;
-        if let (0, Some(error)) = (code, terminal_error) {
-            return Err(error);
-        }
-        Ok(())
+        Ok(exit)
     }
 
     fn claim(&mut self, items: &[String]) -> Result<Claim, String> {

@@ -11,8 +11,8 @@ pub trait StepActions {
     }
 
     /// Record the disposition while the admitted supervisor lock is still held.
-    fn finish(&mut self, _code: i32) -> Result<(), String> {
-        Ok(())
+    fn finish(&mut self, code: i32) -> Result<i32, String> {
+        Ok(code)
     }
 
     fn claim(&mut self, items: &[String]) -> Result<Claim, String>;
