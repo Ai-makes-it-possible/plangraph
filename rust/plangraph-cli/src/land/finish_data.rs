@@ -32,7 +32,8 @@ pub(crate) fn land_row(
     .map_err(|e| e.to_string())?;
     let tree = scratch.path();
     let tree_arg = tree.to_string_lossy().into_owned();
-    pg_worker_core::work_copies::create(
+    let mut attached = false;
+    let created = pg_worker_core::work_copies::create(
         &f.data_repo,
         tree,
         pg_worker_core::work_copies::Owner {
@@ -53,18 +54,30 @@ pub(crate) fn land_row(
                     &format!("origin/{BASE}"),
                 ],
             ))
-            .map_err(std::io::Error::other)
+            .map_err(std::io::Error::other)?;
+            attached = true;
+            Ok(())
         },
     )
-    .map_err(|error| error.to_string())?;
-    let pushed = commit_and_push(f, host, tree, row);
-    let removed = pg_worker_core::work_copies::remove(tree, || {
+    .map_err(|error| error.to_string());
+    if !attached {
+        created?;
+        return Err("data row checkout was not created".into());
+    }
+    let registered = created.is_ok();
+    let pushed = created.and_then(|()| commit_and_push(f, host, tree, row));
+    let mut remove = || {
         host.run(git(
             &f.data_repo,
             &["worktree", "remove", "--force", &tree_arg],
         ))
         .map_err(std::io::Error::other)
-    })
+    };
+    let removed = if registered {
+        pg_worker_core::work_copies::remove(tree, remove)
+    } else {
+        remove()
+    }
     .map_err(|error| error.to_string());
     if removed.is_err() {
         let _ = scratch.keep();
@@ -140,7 +153,7 @@ fn open_pr(host: &mut dyn Host, slug: &str, branch: &str) -> Result<Option<u64>,
 }
 
 /// Close the open PR of `branch`, if any (a row branch whose D-id another row took).
-pub(super) fn close_open_pr(
+pub(in crate::land) fn close_open_pr(
     host: &mut dyn Host,
     slug: &str,
     branch: &str,

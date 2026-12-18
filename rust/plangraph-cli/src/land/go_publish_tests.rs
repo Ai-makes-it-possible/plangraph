@@ -30,3 +30,13 @@ fn computed_row_readback_binds_the_ci_attempt() {
     let duplicate = format!("{row}\n| D-42 | name | unrelated |");
     assert!(readback(&duplicate, "name", &decision, &e).is_err());
 }
+
+/// A moved decisions tip gets a fresh branch even if it allocated no new decision ID.
+#[test]
+fn computed_publication_branch_changes_with_its_bound_snapshot() {
+    let row = rows::table_row(42, "fixture", "GO #7");
+    let first = row_branch(42, 7, &"a".repeat(40), &row);
+    assert_eq!(first, row_branch(42, 7, &"a".repeat(40), &row));
+    assert_ne!(first, row_branch(42, 7, &"b".repeat(40), &row));
+    assert_ne!(first, row_branch(42, 7, &"a".repeat(40), "another row"));
+}
