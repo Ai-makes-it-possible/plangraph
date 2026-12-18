@@ -123,14 +123,13 @@ helper selects only the two Cargo target settings from process environments and
 emits only the resolved paths. It never starts children.
 `PG_PROCESS_CWD_READER` can select an absolute path to an equivalent authoritative
 reader. The legacy modes return `[absolute_cwd_paths, build_running_boolean]`.
-Host release installs stage the same build of `pg-process-cwds` and
-`pg-disk-hygiene` in the user binary directory, with both artifact digests in
-the release receipt. The landed deployment for `bin:pg-process-cwds` uses
-the host's approved noninteractive privileged commands to prepare the new
-reader and atomically replace the root-owned copy. Its readback checks the
-artifact, owner, executable mode and capability. Verify both legacy modes
-and the new mode before enabling the updated hygiene service. The helper
-serves as the fallback after denied direct access and is authoritative in
+The landed deployment verifies release receipt digests for both
+`pg-process-cwds` and `pg-disk-hygiene` against the landed head. It uses the
+host's approved noninteractive privileged commands to stage the reader and
+atomically replace the root-owned copy. Staging and publication verify the
+reader digest, owner, mode, capability and `--hygiene-references` response.
+Verify both legacy modes and the new mode before enabling the updated hygiene
+service. The helper serves as the fallback after denied direct access and is authoritative in
 reader mode. If direct access and the reader fail, hygiene can still use readable
 process evidence for owner-private paths when all unreadable processes lack
 the ability to bypass that privacy. The fallback counts unreadable processes
@@ -465,7 +464,9 @@ prints unresolved findings when friction is unacknowledged or coverage is incomp
 
 For a green PR into main, the inbox and resume digest print
 `READY <pr> <head> since <time>: merge?` after an hour with both exact-head
-acceptance and green required checks. Check queued pull requests against the [landing rules](../AGENTS.md#branches-and-landing).
+acceptance and green required checks. Readiness uses the landing gate's configured
+single-seat policy when evaluating acceptance. Check queued pull requests against
+the [landing rules](../AGENTS.md#branches-and-landing).
 `plangraph land-train waiting --repo DIR` reports the
 current state and age of the repository’s accepted heads, including those with
 draft, red, conflicting, or missing pull requests. An acceptance voided by
