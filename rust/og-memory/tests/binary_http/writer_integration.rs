@@ -94,7 +94,10 @@ fn snapshot_pull_contract_mismatch_queues_owned_routing_alert() {
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let base = format!("http://{}/graphs/plangraph", listener.local_addr().unwrap());
-    let root = tempfile::tempdir().unwrap();
+    // The pull enforces its disk floor on the state volume. Use the build
+    // volume so pressure on the system temporary volume cannot stop the request.
+    let executable = std::env::current_exe().unwrap();
+    let root = tempfile::tempdir_in(executable.parent().unwrap()).unwrap();
     let path = root.path().join("token");
     let mut token = std::fs::OpenOptions::new()
         .write(true)
@@ -106,7 +109,11 @@ fn snapshot_pull_contract_mismatch_queues_owned_routing_alert() {
     let server = thread::spawn(move || {
         let (mut stream, headers, _) = receive_request(&listener);
         assert!(headers.starts_with("post /graphs/plangraph/changes/baseline "));
-        write_response(&mut stream, "400 Bad Request", r#"{"code":"api_contract_mismatch"}"#);
+        write_response(
+            &mut stream,
+            "400 Bad Request",
+            r#"{"code":"api_contract_mismatch"}"#,
+        );
     });
     let output = binary(&["snapshot-pull"])
         .env("XDG_STATE_HOME", root.path())
@@ -115,12 +122,16 @@ fn snapshot_pull_contract_mismatch_queues_owned_routing_alert() {
         .env("HOST_LINK_ID", "fixture")
         .output()
         .unwrap();
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("snapshot-pull failed reason=Unavailable"),
+        "{output:?}"
+    );
     server.join().unwrap();
     assert!(!output.status.success());
     let mut pending = std::fs::read_dir(root.path().join("plangraph/watchdog/outbox")).unwrap();
-    let event: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(pending.next().unwrap().unwrap().path()).unwrap()
-    ).unwrap();
+    let event: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(pending.next().unwrap().unwrap().path()).unwrap())
+            .unwrap();
     assert_eq!(event["recipient"], "routing");
     assert_eq!(event["item_key"], "plangraph:LE-OMNIGRAPH-CONTRACT-ALERT");
 }
