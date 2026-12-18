@@ -57,13 +57,14 @@ fn postgres_shard_explicitly_selects_work_copy_regressions() {
     );
 }
 
-/// Exercise the dispatch workflow's shell against a fake GitHub CLI.
+/// Exercise the dispatch workflow's shell on checkouts with either line ending.
 #[cfg(unix)]
 #[test]
 fn legacy_batch_label_requests_full_ci_for_the_current_head() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let workflow =
-        std::fs::read_to_string(root.join(".github/workflows/batch-full-ci.yml")).unwrap();
+    let workflow = std::fs::read_to_string(root.join(".github/workflows/batch-full-ci.yml"))
+        .unwrap()
+        .replace("\r\n", "\n");
     assert!(workflow.contains("pull_request_target:"));
     assert!(workflow.contains("types: [labeled, synchronize]"));
     assert!(workflow.contains("github.event.pull_request.head.repo.full_name == github.repository"));
