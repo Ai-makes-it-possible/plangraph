@@ -189,7 +189,8 @@ fn tick_mode(
     };
     let (plan, sources) = if let Some(plan) = saved {
         if matches!(config.mode, Mode::Apply) {
-            if let Some(result) = tick_plan::cancel_stale_recovery_base(journal, &plan, &main.tip)?
+            if let Some(result) =
+                tick_plan::cancel_stale_recovery_base(journal, &plan, &main.tip, forge)?
             {
                 return Ok(result);
             }
@@ -274,7 +275,8 @@ fn tick_mode(
                 .iter()
                 .map(|row| row.part.clone())
                 .collect::<Vec<_>>();
-            let counted = accept::counted_parts(&accept, &eligible)?;
+            let promotion = beta_only.then(|| accept.for_promotion());
+            let counted = accept::counted_parts(promotion.as_ref().unwrap_or(&accept), &eligible)?;
             accepted.retain(|row| {
                 row.part.own_base.is_some()
                     && counted.contains(&row.part.pr)

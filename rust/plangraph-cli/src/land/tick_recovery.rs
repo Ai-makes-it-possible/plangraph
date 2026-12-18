@@ -175,6 +175,15 @@ pub(super) fn report(source: &Pull, replacement: Option<&Pull>, recovery: &Recov
     .to_string()
 }
 
+/// Require the exact recovery notice on an unmerged closed train.
+pub(super) fn retired(row: &Value, pull: &Pull, recovery: &Recovery) -> bool {
+    row["state"] == "closed"
+        && row["merged"] == false
+        && row["body"]
+            .as_str()
+            .is_some_and(|body| retired_by_recovery(body, pull, recovery))
+}
+
 /// Recognize the exact notice written atomically with this recovery's source closure.
 pub(super) fn retired_by_recovery(body: &str, source: &Pull, recovery: &Recovery) -> bool {
     body.lines().any(|line| {

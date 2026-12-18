@@ -62,7 +62,11 @@ pub(super) trait LandingForge {
     }
     /// Check whether the journal still refers to the latest red attempt.
     fn recovery_current(&mut self, _pull: &Pull, _recovery: &Recovery) -> Result<bool, String> {
-        Ok(true)
+        Ok(false)
+    }
+    /// Check for a prior retirement with the exact recovery notice.
+    fn recovery_retired(&mut self, _pull: &Pull, _recovery: &Recovery) -> Result<bool, String> {
+        Ok(false)
     }
     /// Run the failed targets on the replacement before opening the full CI pull request.
     fn require_failed_targets(
@@ -137,10 +141,7 @@ impl LandingForge for Forge {
             return Ok(false);
         }
         if row["state"] == "closed" {
-            return Ok(row["merged"] == false
-                && row["body"]
-                    .as_str()
-                    .is_some_and(|body| tick_recovery::retired_by_recovery(body, pull, recovery)));
+            return Ok(tick_recovery::retired(&row, pull, recovery));
         }
         Ok(
             tick_recovery::latest(&mut self.gh, pull)?.is_some_and(|run| {
@@ -150,6 +151,14 @@ impl LandingForge for Forge {
                     && run["conclusion"] == "failure"
             }),
         )
+    }
+
+    /// Reconcile a closure after its journal was interrupted.
+    fn recovery_retired(&mut self, pull: &Pull, recovery: &Recovery) -> Result<bool, String> {
+        let row = self.read(pull.number)?;
+        Ok(self.parse(&row)? == *pull
+            && row["base"]["ref"] == "main"
+            && tick_recovery::retired(&row, pull, recovery))
     }
 
     /// Dispatch only the original failed targets before opening the replacement PR.
