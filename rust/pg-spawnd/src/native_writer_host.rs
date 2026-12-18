@@ -141,7 +141,7 @@ fn check_busy_error(code: Option<i32>, output: &str) -> Option<String> {
 
 impl Host {
     /// Select the same public project scope as non-native writer launches.
-    fn memory_scope(&self) -> &str {
+    fn memory_scope(&self) -> Option<String> {
         let card = commands::read_record(&self.record_path)
             .ok()
             .and_then(|record| {
@@ -162,7 +162,7 @@ impl Host {
         record: &Value,
     ) -> Result<Option<pg_worker_core::writer_families::ReviewPython>, String> {
         match record.get("review_python") {
-            Some(value) => pg_worker_core::writer_families::ReviewPython::from_saved(value)
+            Some(_) => commands::configured_review_python(record, &self.repo)
                 .map(Some)
                 .map_err(|reason| format!("review_interpreter_unavailable: {reason}")),
             None if cfg!(test) => Ok(None),
@@ -697,6 +697,7 @@ impl Host {
 }
 #[path = "native_writer_commands.rs"]
 mod commands;
+pub(crate) use commands::configured_review_python;
 pub(crate) use commands::{admit_review_python, execute, resume, resume_saved};
 #[cfg(target_os = "linux")]
 #[path = "native_batch_steps.rs"]
@@ -721,6 +722,7 @@ mod drops;
 pub(crate) mod preflight;
 #[path = "native_writer_publication.rs"]
 mod publication;
+pub(crate) use publication::admitted_push_ref;
 #[path = "native_writer_review.rs"]
 mod review;
 #[path = "native_writer_review_group.rs"]

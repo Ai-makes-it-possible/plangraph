@@ -696,10 +696,17 @@ pub(crate) const RESUME_REOPEN_FIELDS: &[&str] = &[
 ];
 /// Reopen an ended run by clearing the previous outcome, including any supervisor error.
 pub(crate) fn clear_ended(record: &mut Value, fields: &[&str]) {
+    let pending_publication = record["push_pending"].is_string();
     if let Some(map) = record.as_object_mut() {
         map.remove("error");
         for key in fields {
-            map.remove(*key);
+            let review_binding = matches!(
+                *key,
+                "review_status" | "review_deferred" | "review_deferred_head" | "writer_checks_only"
+            );
+            if !(pending_publication && review_binding) {
+                map.remove(*key);
+            }
         }
     }
     quota::clear(record);

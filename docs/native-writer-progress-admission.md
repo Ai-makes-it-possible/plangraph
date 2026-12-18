@@ -120,8 +120,9 @@ streak and HIGH file comparison there. Refusals leave a run record. Dry runs ski
 Terminal PR replans are queued by the same batch ledger and PR, so one batch
 has one terminal job per PR; the job keeps the triggering member as the Keeper
 item for item text. They define slices under that parent item and close the PR
-unmerged. Each slice carries explicit file metadata so the feeder can reserve
-its write set and include those paths in the launch card. The replan job runs
+unmerged. Each slice records explicit files in Keeper. The feeder reads the
+launch write set from the slice's spec card and skips slices without one.
+The replan job runs
 the strongest available planning leg in a disposable worktree and supplies
 the item text, counted files, confirmed findings and recorded failing-check
 counts. The planner groups files by failing area and puts shared test selection,

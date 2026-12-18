@@ -90,14 +90,15 @@ pub(crate) fn review(
         if defer_is_wait && result["status"] == super::REVIEW_DEFERRED {
             return Err("review_running: review route has no admitted seat".into());
         }
-        if !matches!(
+        let weak = !matches!(
             result["verdict"].as_str(),
             Some("ACCEPT" | "REQUEST_CHANGES")
-        ) {
-            let cause = crate::native_review_verdict::weak_diagnostic(&result);
-            if review_capacity(&cause) && driver.supports_capacity_wait() {
-                return Err(cause);
-            }
+        );
+        if let Some(reason) = result["reason"]
+            .as_str()
+            .filter(|reason| weak && driver.supports_capacity_wait() && review_capacity(reason))
+        {
+            return Err(pg_worker_core::redact::redact(reason));
         }
         Ok(result)
     })

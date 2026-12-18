@@ -231,9 +231,20 @@ for tool in ('cargo', 'git', 'codex'):
     let bin = dir.join("bin");
     fs::create_dir_all(&bin).unwrap();
     let home = dir.join("home");
-    if !systemd_path {
-        card_fixture::write_local_registry(&home, &repo);
-    }
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../src")
+        .canonicalize()
+        .unwrap();
+    let venv = dir.join("review-venv");
+    let created = test_python::command()
+        .args(["-m", "venv", "--without-pip", "--system-site-packages"])
+        .arg(&venv)
+        .output()
+        .unwrap();
+    assert!(created.status.success(), "{created:?}");
+    let imports = ".git/fixture-python-src";
+    std::os::unix::fs::symlink(source, repo.join(imports)).unwrap();
+    card_fixture::write_local_registry(&home, &repo, &venv.join("bin/python"), imports);
     let codex = if systemd_path {
         let node_bin = home.join(".nvm/versions/node/v24.19.0/bin");
         fs::create_dir_all(&node_bin).unwrap();

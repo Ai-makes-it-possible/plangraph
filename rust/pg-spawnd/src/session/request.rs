@@ -264,6 +264,11 @@ pub(super) fn launch(mut args: Vec<String>, paths: &Paths, out: &mut dyn Write) 
     } else {
         None
     };
+    if peer_resume {
+        if let Some(mcp) = request.spec["mcp"].as_str() {
+            request.args.set_option("mcp", mcp);
+        }
+    }
     let admission = Admission::check(
         &request,
         policy.as_ref(),

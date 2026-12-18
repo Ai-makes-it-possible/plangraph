@@ -30,7 +30,11 @@ pub(super) fn project_muse_plan(
 }
 
 pub(crate) fn probe(state: &Path, args: &Args) -> Result<String, ToolError> {
-    probe_with(args, crate::muse::executable(), |argv, timeout| {
+    let executable = (crate::muse::role_allowed("review")
+        || crate::muse::role_allowed("implement"))
+    .then(crate::muse::executable)
+    .flatten();
+    probe_with(args, executable, |argv, timeout| {
         run(state, argv, timeout, true)
     })
 }

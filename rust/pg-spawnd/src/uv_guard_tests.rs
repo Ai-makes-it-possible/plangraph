@@ -1,4 +1,23 @@
 use super::*;
+
+/// Environment-selected pip write targets must pass the same drive guard as explicit targets.
+#[test]
+fn pip_environment_targets_are_guarded() {
+    let args = ["pip", "install", "fixture"].map(OsString::from);
+    for target in ["/mnt/c/fixture-venv", "/mnt/c/fixture-venv/bin/python"] {
+        assert_eq!(
+            guard_args_with_project(
+                Path::new("/tmp"),
+                None,
+                &args,
+                None,
+                None,
+                &[Path::new(target)]
+            ),
+            Err(ENV_REFUSAL)
+        );
+    }
+}
 use std::fs;
 
 /// A bare interpreter selector can be used with a Linux environment on WSL.
@@ -13,13 +32,13 @@ fn follow_up_uv_allows_bare_python_selectors() {
     ] {
         let args = args.iter().map(OsString::from).collect::<Vec<_>>();
         assert!(
-            guard_args_with_project(cwd, Some(&target), &args, None, None).is_ok(),
+            guard_args_with_project(cwd, Some(&target), &args, None, None, &[]).is_ok(),
             "{args:?}"
         );
     }
     let args = ["pip", "install", "example", "--python", "./bin/python"].map(OsString::from);
     assert_eq!(
-        guard_args_with_project(cwd, Some(&target), &args, None, None),
+        guard_args_with_project(cwd, Some(&target), &args, None, None, &[]),
         Err(ENV_REFUSAL)
     );
 }
@@ -29,7 +48,14 @@ fn follow_up_uv_allows_bare_python_selectors() {
 fn follow_up_uv_refuses_unresolved_parent_targets() {
     let args = ["venv", "../../mnt/d/uv-guard-fixture/.venv"].map(OsString::from);
     assert_eq!(
-        guard_args_with_project(Path::new("/tmp/uv-guard-fixture"), None, &args, None, None),
+        guard_args_with_project(
+            Path::new("/tmp/uv-guard-fixture"),
+            None,
+            &args,
+            None,
+            None,
+            &[]
+        ),
         Err(ENV_REFUSAL)
     );
     let tree = tempfile::tempdir().unwrap();
@@ -59,7 +85,7 @@ fn follow_up_uv_consumes_options_before_the_command() {
             .map(OsString::from)
             .collect();
         assert_eq!(
-            guard_args_with_project(Path::new("/tmp"), None, &args, None, None),
+            guard_args_with_project(Path::new("/tmp"), None, &args, None, None, &[]),
             Err(ENV_REFUSAL),
             "{args:?}"
         );
@@ -130,7 +156,14 @@ fn round_two_checks_a_project_selected_through_the_environment() {
     let path = std::path::Path::new("/mnt/c/fixture-project");
     let args = vec!["sync".into()];
     assert_eq!(
-        guard_args_with_project(std::path::Path::new("/tmp"), None, &args, None, Some(path)),
+        guard_args_with_project(
+            std::path::Path::new("/tmp"),
+            None,
+            &args,
+            None,
+            Some(path),
+            &[]
+        ),
         Err("uv_windows_project_environment")
     );
 }
@@ -155,7 +188,7 @@ fn alpha_regression_uv_guards_explicit_windows_targets() {
     ] {
         let args = args.iter().map(OsString::from).collect::<Vec<_>>();
         assert_eq!(
-            guard_args_with_project(Path::new("/tmp"), None, &args, None, None),
+            guard_args_with_project(Path::new("/tmp"), None, &args, None, None, &[]),
             Err(ENV_REFUSAL),
             "{args:?}"
         );

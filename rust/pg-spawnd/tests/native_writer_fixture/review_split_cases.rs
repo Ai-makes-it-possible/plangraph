@@ -67,7 +67,7 @@ pub(super) fn check_split_deferral_and_recovery() {
     fs::remove_file(&socket).unwrap();
     // Replace the supervisor's seats with a deterministic response on its public wire.
     let response = split_response(&socket, |request| {
-        let group = passing_group(&request["card"]);
+        let group = passing_group(&request["card"], request["prompt"].as_str().unwrap());
         json!({"result":{"content":[{"text":group.to_string()}]}})
     });
     fixture.expire_start_window();
@@ -169,7 +169,7 @@ fn finish_response(socket: &Path, response: std::thread::JoinHandle<()>) {
 }
 
 /// Build a joined receipt for both families on every actual patch scope.
-fn passing_group(card: &Value) -> Value {
+fn passing_group(card: &Value, prompt: &str) -> Value {
     use pg_worker_core::review_split::{
         add_integration_parts, measure_review_patches, plan_review_parts, ReviewLimits,
         REQUIRED_LEGS,
@@ -177,21 +177,13 @@ fn passing_group(card: &Value) -> Value {
     let checkout = Path::new(card["review_checkout"].as_str().unwrap());
     let base = card["diff_ref"]["base"].as_str().unwrap();
     let head = card["diff_ref"]["head"].as_str().unwrap();
-    let criteria = card["review_criteria_digest"].as_str().unwrap();
+    let criteria_digest = card["review_criteria_digest"].as_str().unwrap();
     let files = measure_review_patches(checkout, base, head, None).unwrap();
     let limits = ReviewLimits::from_policy(&json!({"max_files":1}), &Value::Null);
-    let mut plan = plan_review_parts(
-        base,
-        head,
-        &files,
-        limits,
-        &Value::Null,
-        criteria,
-        false,
-        false,
-    )
-    .unwrap();
-    add_integration_parts(&mut plan, checkout, &files, criteria, None);
+    let mut plan =
+        plan_review_parts(base, head, &files, limits, &Value::Null, "", false, false).unwrap();
+    plan.manifest.criteria_digest = criteria_digest.to_owned();
+    add_integration_parts(&mut plan, checkout, &files, prompt, None);
     let digest = plan.manifest.digest();
     let mut seats = Vec::new();
     for (legs, families) in REQUIRED_LEGS {

@@ -73,7 +73,9 @@ pub(super) fn prepare(
 
     let mut definitions = server_inventory(config_dirs.iter().map(PathBuf::as_path))?;
     let managed = server_inventory(std::iter::once(managed))?;
-    let managed_enabled = managed.values().any(|server| server["enabled"] != false);
+    let managed_enabled = managed
+        .values()
+        .any(|server| server["enabled"] != false && server["disabled"] != true);
     definitions.extend(managed);
     let servers: Map<String, Value> = definitions
         .into_iter()

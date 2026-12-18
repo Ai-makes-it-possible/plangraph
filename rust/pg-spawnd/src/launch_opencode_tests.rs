@@ -209,5 +209,16 @@ fn open_code_review_disables_a_managed_only_server() {
         seat_config(&launch, seat.path())["mcp"]["system"]["enabled"],
         false
     );
-    assert_eq!(launch.events.unwrap()[0]["servers"], 1);
+    assert_eq!(launch.events.as_ref().unwrap()[0]["servers"], 1);
+
+    fs::write(
+        managed.path().join("opencode.jsonc"),
+        r#"{"mcp":{"servers":{"system":{"type":"local","command":["fixture"],"disabled":true}}}}"#,
+    )
+    .unwrap();
+    super::opencode::prepare(&mut launch, &[], managed.path()).unwrap();
+    assert_eq!(
+        seat_config(&launch, seat.path())["mcp"]["system"]["enabled"],
+        false
+    );
 }

@@ -272,10 +272,9 @@ effective CPU count divided by the busy slots, with a floor of two for both
 `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS`. Explicit environment values win.
 On Linux the build runs at niceness 10 or lower scheduling priority.
 
-Fast-check dispatch ranks eligible hosts with the same CPU headroom readings as
-writer and review placement. The host profile sets `cpu_load_threshold`,
-which defaults to 0.8 load per available processor. Each dispatch attempt's
-log row includes the CPU load and pressure that led to its placement.
+Fast-check dispatch uses the sampled one-minute load and rejects hosts with
+more than 0.7 load per available processor. The dispatch log records each
+attempt's host, attempt number and verdict.
 
 ## Native writer capacity waits
 
@@ -288,8 +287,8 @@ with the diagnostic and the run still releases its target.
 
 When a slot, target lease, review seat or exact-head CI result is pending, the
 supervisor keeps the current head and waits. The run record's `capacity_wait`
-contains the phase, reason, start time and retry number. The feeder and local
-admission omit these runs from writer-place occupancy while retaining their
-item claims. The owner remains running and cancellable during the wait. A
+contains the phase, reason, start time and retry number. The owner remains
+running and cancellable during the wait, retaining its item claims. Feeder
+occupancy includes these active writer records. A
 successful admission records the finished wait. A cooperative
 writer stop interrupts the next retry boundary.

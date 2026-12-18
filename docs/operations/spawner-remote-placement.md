@@ -55,35 +55,18 @@ Unreadable receipts or receipts without a nonblank remote run ID produce a
 local tracking ID, `acknowledged_unknown=true` and `status=unknown` on the
 selected host; they are never refused or retried.
 
-### CPU headroom
+### Host capacity
 
-Writer and review placement uses CPU load divided by available processors and
-the CPU pressure `some avg10` reading. Readiness and the memory and disk floors
-determine which hosts can enter placement. The host profile's
-`cpu_load_threshold` overrides the existing host placement setting when
-present. Without either setting, the threshold is 0.8. A card can request an
-eligible host with `host`. Equally loaded hosts are selected in registry order.
-Placement records include `load_per_core`, `psi_avg10`, and `free_mb`.
+Writer and review overflow sends the admitted memory, disk and readiness
+snapshot to `pg-spawnd place --overflow-json`. A fresh refusal for the selected
+leg excludes that worker. When CPU readings are available, the command ranks
+candidates by normalized load and pressure within their readiness tier.
+An unavailable placement command produces a fixed refusal.
 
-The Python launch adapter submits readiness and routing constraints as JSON on
-stdin to `pg-spawnd place --overflow-json`. The command responds with a host and
-a reason. A null host identifies either a local decision or a refusal, as
-indicated by its reason.
-
-`pg-spawnd place --overflow-compare` selects comparison for eligible registry
-requests before the launch adapter reads host capacity. The ranking reads CPU
-from the same fresh readiness record as the admitted memory and disk readings.
-Older readiness records retain their established placement behavior until the
-next CPU-capable readiness sweep.
-
-The launch adapter bounds both Rust calls. An unavailable placement command
-returns a fixed refusal reason and keeps subprocess diagnostics private.
-During rollout an unavailable comparison command
-preserves the native-writer and review-diff comparison policy. Readiness
-reports CPU transport and response failures under `placement-cpu`, separately
-from the processor count. The CPU probe requires a positive processor count
-to normalize load. An empty successful probe reply records
-`placement-cpu: missing_response`.
+The launch adapter asks `pg-spawnd place --overflow-compare` when placing a
+movable checkout on registered hosts. If the command fails, the adapter uses
+the native-writer and review-diff comparison policy. Readiness probes CPU only
+after a positive core count and records CPU probe failures as `placement-cpu`.
 
 ## Start a writer or review seats
 

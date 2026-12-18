@@ -8,6 +8,27 @@ use crate::{
 #[path = "muse_route.rs"]
 mod route;
 pub(crate) use route::{dispatch_seats, extend_route, pinned};
+
+/// Apply the planner's configured harness pause before adding a native Muse leg.
+pub(crate) fn role_allowed(role: &str) -> bool {
+    let policy = std::env::var_os("PLANGRAPH_ROUTE_POLICY")
+        .filter(|path| !path.is_empty())
+        .map_or_else(
+            || Ok(include_str!("../../../src/plangraph/planner/route_policy.json").to_owned()),
+            std::fs::read_to_string,
+        );
+    policy
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .is_some_and(|policy| {
+            let Some(pause) = policy["paused_harnesses"].get("muse") else {
+                return true;
+            };
+            pause["allowed_roles"]
+                .as_array()
+                .is_some_and(|roles| roles.iter().any(|item| item == role))
+        })
+}
 use serde_json::{json, Value};
 use std::{
     path::{Path, PathBuf},
@@ -32,19 +53,31 @@ pub(crate) fn is_muse(leg: &Value) -> bool {
 
 /// Select a real temp root outside the canonical worktree, including symlinked roots.
 fn temp_root(cwd: &Path) -> Result<PathBuf, ToolError> {
+    temp_root_from(
+        cwd,
+        [
+            Some(std::env::temp_dir()),
+            std::env::var_os("HOME").map(PathBuf::from),
+            std::env::var_os("USERPROFILE").map(PathBuf::from),
+        ]
+        .into_iter()
+        .flatten(),
+    )
+}
+
+/// Resolve candidate directories and select the first one outside the checkout.
+fn temp_root_from(
+    cwd: &Path,
+    candidates: impl IntoIterator<Item = PathBuf>,
+) -> Result<PathBuf, ToolError> {
     let canonical = cwd
         .canonicalize()
         .map_err(|_| parameter("Muse checkout unavailable"))?;
-    [
-        Some(std::env::temp_dir()),
-        std::env::var_os("HOME").map(PathBuf::from),
-        std::env::var_os("USERPROFILE").map(PathBuf::from),
-    ]
-    .into_iter()
-    .flatten()
-    .filter_map(|path| path.canonicalize().ok())
-    .find(|path| path.is_dir() && !path.starts_with(&canonical))
-    .ok_or_else(|| parameter("Muse requires a temporary directory outside the checkout"))
+    candidates
+        .into_iter()
+        .filter_map(|path| path.canonicalize().ok())
+        .find(|path| path.is_dir() && !path.starts_with(&canonical))
+        .ok_or_else(|| parameter("Muse requires a temporary directory outside the checkout"))
 }
 
 /// Construct the headless invocation on the worker that will start it.
@@ -192,6 +225,7 @@ pub(crate) fn probe_executable(executable: Option<PathBuf>, timeout: Duration) -
         command
             .args(&launch.argv[1..])
             .current_dir(&launch.cwd)
+            .env_clear()
             .envs(&launch.env);
         let (code, stdout, stderr) = crate::adapter::run_command(command, timeout)
             .map_err(|_| "probe_failed_or_timed_out")?;

@@ -189,6 +189,7 @@ fn review_resources_survive_until_group_exit(
                 Some(crate::cli_review::Dispatch {
                     head,
                     binding: None,
+                    base: None,
                 }),
             ),
             None,

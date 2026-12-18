@@ -67,7 +67,11 @@ fn assert_dry_run(s: &Sandbox, out: &Output) {
 
 pub fn forwarded_respawn_uses_destination_record(launcher: &Launcher) {
     let s = remote_sandbox(launcher);
-    s.write_json(&format!("{DEST_STATE}/{RECORD}"), record(&s, REMOTE, SID));
+    let saved_mcp = s.path("target/saved-mcp.json");
+    fs::write(&saved_mcp, r#"{"mcpServers":{}}"#).unwrap();
+    let mut destination = record(&s, REMOTE, SID);
+    destination["mcp"] = json!(saved_mcp);
+    s.write_json(&format!("{DEST_STATE}/{RECORD}"), destination);
     let (encoded, payload) = remote(&s, true);
     s.install_fixture_receiver();
     assert_dry_run(&s, &s.deliver(&encoded, &payload));

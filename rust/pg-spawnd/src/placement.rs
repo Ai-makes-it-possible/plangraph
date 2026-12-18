@@ -208,9 +208,14 @@ pub(crate) fn split_review_python(
             "split review differs from the owning writer record",
         ));
     }
-    let python =
-        pg_worker_core::writer_families::ReviewPython::from_saved(&writer["review_python"])
-            .map_err(|reason| unavailable(&reason))?;
+    if !writer["review_python"].is_object() {
+        return Err(unavailable("no saved interpreter pin"));
+    }
+    let repo = writer["repo"]
+        .as_str()
+        .ok_or_else(|| unavailable("missing owning repo"))?;
+    let python = crate::native_writer_host::configured_review_python(&writer, Path::new(repo))
+        .map_err(|reason| unavailable(&reason))?;
     Ok(Some(python))
 }
 
@@ -228,7 +233,13 @@ fn route_plan(state: &Path, args: &Args) -> Result<String, ToolError> {
     crate::card_sandbox::check(args)?;
     let args = &crate::leg_ref::admit(&crate::leg_ref::AdapterCatalog::new(state), args)?;
     let native_muse = std::env::var_os("PG_SPAWND_ADAPTER").is_none();
-    let installed = native_muse && crate::muse::executable().is_some();
+    let role = args
+        .get("role")
+        .and_then(Value::as_str)
+        .unwrap_or("implement");
+    let installed = (native_muse || crate::muse::pinned(args))
+        && crate::muse::role_allowed(role)
+        && crate::muse::executable().is_some();
     let native_pair = installed
         && args.get("role") == Some(&Value::from("review"))
         && args["card"]["required_review_pair"] == true
@@ -314,7 +325,7 @@ fn route_plan(state: &Path, args: &Args) -> Result<String, ToolError> {
 
     let records = crate::records::list_runs(state);
     crate::seat_admission::report_usage(&mut plan, &records);
-    if args.contains_key("leg") {
+    if args.contains_key("leg") || crate::muse::pinned(args) {
         return Ok(plan.to_string());
     }
     crate::review_health::suppress_silent(

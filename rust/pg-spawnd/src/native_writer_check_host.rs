@@ -49,7 +49,17 @@ impl Host {
             .arg(&self.state)
             .current_dir(&self.cwd);
         if let Some(exclude) = exclude {
-            command.args(["--exclude-host", exclude]);
+            let eligible = registry
+                .hosts
+                .iter()
+                .filter(|host| host.id != exclude && (host.id == local.id || host.remote_placement))
+                .map(|host| host.id.as_str())
+                .collect::<Vec<_>>()
+                .join(",");
+            if eligible.is_empty() {
+                return Err("no other dispatch candidates enabled".into());
+            }
+            command.args(["--hosts", &eligible]);
         }
         self.apply_cargo_target(&mut command)?;
         let decision = output(&mut command)?;
@@ -58,6 +68,9 @@ impl Host {
             .as_str()
             .and_then(|id| registry.resolve(id))
             .ok_or("placement selected an unknown host")?;
+        if exclude == Some(host.id.as_str()) {
+            return Err("placement selected the excluded host".into());
+        }
         let reason = decision["reason"]
             .as_str()
             .ok_or("placement reason missing")?;

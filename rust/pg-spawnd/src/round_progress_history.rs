@@ -61,6 +61,7 @@ pub(super) fn numbered_rounds(
 ) -> Result<Vec<Value>, ToolError> {
     let mut rounds = Vec::new();
     for run in runs {
+        let mut observed_top = false;
         if let Some(native) = run.get("native_fix_rounds") {
             let native = native
                 .as_array()
@@ -92,11 +93,12 @@ pub(super) fn numbered_rounds(
                         }
                     }
                 }
+                observed_top |= run["writer_round"] == turn["writer_round"];
                 turn["native_round"] = Value::Bool(true);
                 rounds.push(turn);
             }
         }
-        if run["writer_round"].is_u64() {
+        if run["writer_round"].is_u64() && !observed_top {
             rounds.push(run);
         }
     }
@@ -119,12 +121,13 @@ pub(crate) fn recorded_item(record: &Value) -> Option<&str> {
 #[test]
 fn round_two_numbered_rounds_keep_recorded_turn_outcomes() {
     let rounds = numbered_rounds([serde_json::json!({
-        "run_kind":"native-codex", "status":"failed", "ended":40, "survivors":[23],
+        "run_kind":"native-codex", "writer_round":1, "status":"failed", "ended":40, "survivors":[23],
         "native_fix_rounds":[{"writer_round":1,"status":"completed","ended":20,"survivors":[]},
                             {"writer_round":2}]
     })])
     .ok()
     .unwrap();
+    assert_eq!(rounds.len(), 2);
     assert_eq!(rounds[0]["status"], "completed");
     assert_eq!(rounds[0]["ended"], 20);
     assert_eq!(rounds[0]["survivors"], serde_json::json!([]));

@@ -14,7 +14,7 @@ use pg_spawnd::{
 };
 use pg_worker_core::batch_steps::{
     BatchSteps, CiClass, Claim, FastChecks, Fix, Push, Review, ReviewOutcome, ReviewRouteCause,
-    TrainJoin, Verdict, Worktree, Write,
+    ReviewRouteKind, ReviewRouteStage, TrainJoin, Verdict, Worktree, Write,
 };
 use serde_json::{json, Value};
 use std::{
@@ -191,10 +191,22 @@ impl Actions {
     fn review_run(&mut self, head: &str, stamp: &str) -> Result<Value, String> {
         let deadline = native_writer::flow::phase_review_deadline(&mut self.record, head);
         self.host.save(&self.record)?;
-        if pg_worker_core::run::finalize::now() >= deadline {
-            return Err("review_deadline: batch review phase expired".into());
-        }
-        let mut run = self.review_on_admission(head)?;
+        let expired = || pg_worker_core::run::finalize::now() >= deadline;
+        let defer = || {
+            super::review_route::deferred(
+                head,
+                ReviewRouteCause::new(
+                    ReviewRouteKind::RoutingInfrastructure,
+                    ReviewRouteStage::SeatLaunch,
+                    "review_deadline",
+                ),
+            )
+        };
+        let result = self.review_on_admission(head);
+        let mut run = match result {
+            Err(error) if expired() && error.starts_with("review_deadline:") => return Ok(defer()),
+            result => result?,
+        };
         for _ in 1..native_writer::REVIEW_TRIES {
             if run["status"] != "base_stale" {
                 return Ok(run);
@@ -205,7 +217,12 @@ impl Actions {
                 return Err("base_stale retry moved the fast-check stamp".into());
             }
             self.stamp(head, Some(stamp))?;
-            run = self.review_on_admission(head)?;
+            run = match self.review_on_admission(head) {
+                Err(error) if expired() && error.starts_with("review_deadline:") => {
+                    return Ok(defer())
+                }
+                result => result?,
+            };
         }
         if run["status"] == "base_stale" {
             self.record["review_base_retry"] = run.clone();
@@ -500,20 +517,28 @@ impl StepActions for Actions {
         sink: &mut dyn pg_spawnd::step_runner::StageSink,
     ) -> Result<Result<Push, String>, String> {
         let saved = sink.publication(None)?;
-        self.renew()?;
-        self.stamp(head, Some(stamp))?;
-        let accepted = self.load_review(head, review, Verdict::Accept)?;
-        if saved.is_none() {
-            self.host.gates()?;
-        }
-        let _guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
-        self.clean_head(Some(head))?;
-        let authorization = json!({
-            "session":self.record["session_id"], "review":accepted,
-            "stamp":stamp, "claim":self.claim.as_ref().map(|claim| &claim.claim),
-        });
-        native_writer::admit_batch_push(&mut self.record, head, accepted)?;
-        self.host.save(&self.record)?;
+        let prepare = (|| {
+            self.renew()?;
+            self.stamp(head, Some(stamp))?;
+            let accepted = self.load_review(head, review, Verdict::Accept)?;
+            if saved.is_none() {
+                self.host.gates()?;
+            }
+            let guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
+            self.clean_head(Some(head))?;
+            let authorization = json!({
+                "session":self.record["session_id"], "review":accepted,
+                "stamp":stamp, "claim":self.claim.as_ref().map(|claim| &claim.claim),
+            });
+            native_writer::admit_batch_push(&mut self.record, head, accepted)?;
+            self.host.save(&self.record)?;
+            Ok((guard, authorization))
+        })();
+        let (_guard, authorization) = match prepare {
+            Ok(prepared) => prepared,
+            Err(reason) if saved.is_none() => return Ok(Err(reason)),
+            Err(reason) => return Err(reason),
+        };
         let repository =
             self.host
                 .publish_batch(head, &self.services.repo, authorization, saved, sink)?;

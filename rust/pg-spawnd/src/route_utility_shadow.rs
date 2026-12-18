@@ -1,6 +1,5 @@
 //! Shadow ranking: each route appends the live leg order beside the order its utility
-//! (`u_core`) would give. The live order is never changed; `plangraph route-shadow --log`
-//! summarises the file.
+//! (`u_core`) would give. The shadow log keeps the current and one rotated generation.
 use serde_json::{json, Value};
 use std::{
     fs,

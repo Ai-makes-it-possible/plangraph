@@ -97,7 +97,8 @@ pub(crate) fn check_scope(
 
 /// Older local writers stored their proposed push ref only in the private launch request.
 fn holds_ref(record: &Value, directory: &Path, reference: &str) -> bool {
-    record["push_ref"] == reference
+    crate::native_writer_host::admitted_push_ref(record) == Some(reference)
+        || record["push_ref"] == reference
         || record["pushed"] == reference
         || (record["push_ref"].is_null()
             && !is_origin_copy(record)

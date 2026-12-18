@@ -66,7 +66,10 @@ impl Exec for SystemExec<'_> {
         let (code, stdout, stderr) = match tool {
             Tool::Spawner => {
                 let timeout = if args.first().is_some_and(|verb| verb == "spawn") {
-                    Duration::from_secs(planner::WAIT_SECONDS + 30)
+                    Duration::from_secs(
+                        planner::WAIT_SECONDS
+                            + crate::placement::SPAWN_ADMISSION_TIMEOUT_SECS as u64,
+                    )
                 } else {
                     COMMAND_TIMEOUT
                 };
@@ -91,7 +94,15 @@ impl Exec for SystemExec<'_> {
             }
             Tool::Bus => run_command(module("plangraph.fleet_bus.client"), COMMAND_TIMEOUT)?,
         };
-        if code != 0 {
+        let receipt = tool == Tool::Spawner
+            && matches!(args.first().map(String::as_str), Some("spawn" | "cancel"))
+            && serde_json::from_slice::<Value>(&stdout).is_ok_and(|row| {
+                row["status"].is_string()
+                    && row["run_id"]
+                        .as_str()
+                        .is_some_and(pg_worker_core::run::record::valid_run_id)
+            });
+        if code != 0 && !receipt {
             let name = format!("{tool:?}").to_lowercase();
             return Err(parameter(format!("replan_{name}_failed: {stderr}")));
         }

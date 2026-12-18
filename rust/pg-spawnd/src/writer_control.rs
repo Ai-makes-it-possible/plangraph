@@ -67,6 +67,15 @@ pub(crate) fn claim_launch(record: &Path, current: &Value) -> Result<bool, Strin
         &mut rand::rng(),
     )
     .map_err(|error| error.to_string())?;
+    let _cancellation = lockfile::lock_with_retry(
+        &record.with_file_name("cancel-projection.lock"),
+        std::time::Duration::from_secs(5),
+        &mut rand::rng(),
+    )
+    .map_err(|error| error.to_string())?;
+    if record.with_file_name("cancelled").exists() {
+        return Ok(false);
+    }
     match read_json(record) {
         Ok(saved) if saved["run_id"] != id => {
             return Err("native launch record belongs to another run".into());
@@ -77,7 +86,7 @@ pub(crate) fn claim_launch(record: &Path, current: &Value) -> Result<bool, Strin
         Err(ReadError::Invalid) => return Err("native launch record is unreadable".into()),
     }
     lifecycle::publish(state, record, current).map_err(|error| error.to_string())?;
-    Ok(true)
+    Ok(!record.with_file_name("cancelled").exists())
 }
 
 /// Keep a stored recovery receipt authoritative until it is resolved.

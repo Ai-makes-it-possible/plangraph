@@ -304,6 +304,18 @@ fn overflow_ranks_eligible_hosts_by_cpu_and_honors_an_admitted_card_host() {
         .unwrap()
         .contains("explicit host"));
     request["ready_records"]["second"]["cpu_load_threshold"] = json!(0.3);
+    assert_eq!(select_overflow(request.clone())["host"], "first");
+
+    request["explicit_host"] = Value::Null;
+    request["ready_records"]["first"]["placement_fallback"] = json!(true);
+    request["ready_records"]["second"]["load1"] = Value::Null;
+    assert_eq!(select_overflow(request.clone())["host"], "second");
+
+    request["leg"] = json!("review-leg");
+    request["ready_records"]["second"]["served_legs_checked_at"] =
+        json!(pg_worker_core::run::finalize::now() - 1.0);
+    request["ready_records"]["second"]["served_legs"] =
+        json!({"review-leg":{"served":false,"reason":"fixture unavailable"}});
     assert_eq!(select_overflow(request)["host"], "first");
 }
 

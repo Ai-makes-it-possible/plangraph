@@ -166,6 +166,7 @@ fn follow_up_push_retry_recovers_a_legacy_seated_head() {
             "checks-only" => unproven["writer_checks_only"] = json!({"head":"final-head"}),
             _ => unreachable!(),
         }
+        clear_ended(&mut unproven, RESUME_REOPEN_FIELDS);
         let refused = run_resume(&mut driver, unproven, "same-session", "retry");
         assert_eq!(refused["status"], "failed", "{changed}: {refused}");
         assert_eq!(driver.pushed, ["final-head"]);

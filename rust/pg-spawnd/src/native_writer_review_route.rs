@@ -75,14 +75,21 @@ pub(super) fn detach_alpha(host: &Host, head: &str) -> Result<Value, String> {
 /// Select native dispatch only when the supervisor returned a usable Muse route.
 pub(super) fn selects_muse(preview: Option<&Value>, override_leg: Option<&str>) -> bool {
     preview.is_some_and(|route| match override_leg {
-        Some(leg) => crate::muse::leg()["id"] == leg,
-        None => route
-            .get("muse_pair_slots")
-            .unwrap_or(&route["review_seats"])
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(crate::muse::is_muse),
+        Some(leg) => {
+            route["error"].is_null()
+                && crate::muse::leg()["id"] == leg
+                && route["legs"]
+                    .as_array()
+                    .is_some_and(|legs| legs.iter().any(crate::muse::is_muse))
+        }
+        None => {
+            route["error"].is_null()
+                && route
+                    .get("muse_pair_slots")
+                    .unwrap_or(&route["review_seats"])
+                    .as_array()
+                    .is_some_and(|seats| seats.len() >= 2 && seats.iter().any(crate::muse::is_muse))
+        }
     })
 }
 

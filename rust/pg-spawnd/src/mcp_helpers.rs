@@ -16,7 +16,7 @@ const TELEMETRY: &str = "mcp-helper-health.json";
 const OWNER_ENV: &str = pg_worker_core::run::record::HELPER_OWNER_ENV;
 const DEFAULT_LIMIT: usize = 128;
 const DEFAULT_PATTERNS: &str =
-    "@playwright/mcp,@upstash/context7-mcp,context7-mcp,graphify,omnigraph-mcp,serena";
+    "@playwright/mcp,@upstash/context7-mcp,context7-mcp,graphify,graphify.serve,graphify-mcp,omnigraph-mcp,serena";
 const TEST_PATTERNS: &str = "pytest,py.test,affected_tests.py,plangraph.keeper.daemon";
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -264,7 +264,7 @@ fn age_seconds(proc: &Path, start: u64) -> Option<u64> {
         .then(|| (seconds - start as f64 / ticks as f64).max(0.0) as u64)
 }
 
-/// Read the last host-sync observation without scanning the process table during placement.
+/// Read the last helper sweep observation without scanning the process table during placement.
 pub(crate) fn latest(state: &Path) -> Option<serde_json::Value> {
     record_file::read_json(&state.join(TELEMETRY)).ok()
 }

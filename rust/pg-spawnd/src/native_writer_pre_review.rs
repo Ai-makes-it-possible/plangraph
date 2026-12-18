@@ -4,16 +4,18 @@ use serde_json::{json, Value};
 
 /// Recognize legacy adapter and current Cargo lint deadlines at the pre-review boundary.
 fn pre_review_timeout(failure: &str) -> bool {
-    failure == "route adapter timed out"
-        || failure
-            .strip_prefix("cargo ")
-            .and_then(|command| command.rsplit_once(" timed out after "))
-            .is_some_and(|(args, duration)| {
-                matches!(args.split_ascii_whitespace().next(), Some("fmt" | "clippy"))
-                    && duration
-                        .strip_suffix(" seconds")
-                        .is_some_and(|seconds| seconds.parse::<u64>().is_ok())
-            })
+    matches!(
+        failure,
+        "route adapter timed out" | "check_new_code_lang.py: build pg-policy: command timed out"
+    ) || failure
+        .strip_prefix("cargo ")
+        .and_then(|command| command.rsplit_once(" timed out after "))
+        .is_some_and(|(args, duration)| {
+            matches!(args.split_ascii_whitespace().next(), Some("fmt" | "clippy"))
+                && duration
+                    .strip_suffix(" seconds")
+                    .is_some_and(|seconds| seconds.parse::<u64>().is_ok())
+        })
 }
 
 /// Record the same gate result both before review and after an accepted-head steer.

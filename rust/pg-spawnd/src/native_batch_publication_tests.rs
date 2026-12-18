@@ -91,7 +91,7 @@ pub(super) fn check_accepted_review_publication() {
     );
     sink.publication(Some(&saved)).unwrap();
     let row = json!([{"number":7, "headRefName":"lane/fixture", "headRefOid":head,
-        "isCrossRepository":false, "isDraft":true}]);
+        "isCrossRepository":false, "isDraft":true, "state":"OPEN"}]);
     write_private_executable(
         tools.join("gh"),
         format!("#!/bin/sh\n[ \"$2\" = list ] || exit 74\nprintf '%s\\n' '{row}'\n",),

@@ -83,10 +83,16 @@ pub(crate) fn run(
     // Retry the same native slot when quota changes which route leg serves it.
     let leg_id = leg["id"].as_str().unwrap_or_default();
     let slot = if native {
-        pg_worker_core::review_split::REQUIRED_LEGS
+        let slots = pg_worker_core::review_split::REQUIRED_LEGS;
+        let id = if crate::muse::is_muse(leg) {
+            slots[0].0[0]
+        } else {
+            leg_id
+        };
+        slots
             .iter()
-            .find(|(legs, _)| legs.contains(&leg_id))
-            .map_or(leg_id, |(legs, _)| legs[0])
+            .find(|(legs, _)| legs.contains(&id))
+            .map_or(id, |(legs, _)| legs[0])
     } else {
         leg_id
     };

@@ -102,7 +102,7 @@ pub fn dispatch_review_parts_typed(
 pub fn supervisor_review_route(card: &Value, writers: &[String]) -> Result<Option<Value>, String> {
     let response = request(
         "review-route",
-        &json!({"role":"review","card":card,"writer_families":writers}),
+        &json!({"role":"review","card":card,"writer_families":writers,"verbose":true}),
     )?;
     Ok((response["supervisor_unavailable"] != true).then_some(response))
 }

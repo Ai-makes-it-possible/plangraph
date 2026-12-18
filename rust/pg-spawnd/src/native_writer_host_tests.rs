@@ -319,6 +319,12 @@ fn native_weak_review_exits_as_missing_verdict_without_running_gates() {
         fn refresh_base(&mut self) -> Result<String, String> {
             panic!("weak review must not relaunch the writer")
         }
+        fn supports_capacity_wait(&self) -> bool {
+            true
+        }
+        fn capacity_wait(&mut self, _: u32) -> Result<(), String> {
+            panic!("quoted capacity marker must not park a weak verdict")
+        }
         fn disk_free(&mut self) -> Result<crate::native_writer::DiskSample, String> {
             Ok(crate::native_writer::DiskSample::fixture(5))
         }

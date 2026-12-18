@@ -232,7 +232,7 @@ fn verify_or_create_draft(
         "--state",
         "all",
         "--json",
-        "number,headRefName,headRefOid,isCrossRepository,isDraft,baseRefName",
+        "number,headRefName,headRefOid,isCrossRepository,isDraft,baseRefName,state",
     ]);
     let verify =
         |run: &mut dyn FnMut(&[String]) -> Result<String, String>| -> Result<Option<u64>, String> {
@@ -245,6 +245,7 @@ fn verify_or_create_draft(
                         && row["headRefOid"] == head
                         && row["isCrossRepository"] == false
                         && row["isDraft"] == true
+                        && row["state"] == "OPEN"
                         && draft.base.is_none_or(|base| row["baseRefName"] == base) =>
                 {
                     row["number"]
@@ -365,9 +366,9 @@ impl<R: CommandRunner, A: StepActions> StepActions for Composite<R, A> {
 mod tests {
     use super::*;
 
-    /// A closed draft is still an existing effect of the accepted publication.
+    /// A closed draft refuses publication without creating a replacement.
     #[test]
-    fn bound_draft_lookup_includes_closed_prs() {
+    fn bound_draft_lookup_refuses_closed_prs() {
         let head = "a".repeat(40);
         let mut lookups = 0;
         let pr = bound_draft_pr(
@@ -389,8 +390,11 @@ mod tests {
                 )
             },
         )
-        .unwrap();
-        assert_eq!(pr, 41);
+        .unwrap_err();
+        assert_eq!(
+            pr,
+            "draft pull request differs from the accepted publication"
+        );
         assert_eq!(lookups, 1);
     }
 }

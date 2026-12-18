@@ -31,7 +31,7 @@ fn publication_worktree(host: &Host) -> Result<Vec<Value>, String> {
 struct PublishLease<'a>(&'a mut Host);
 
 /// Older records may have the admitted target only in their saved publication authority.
-pub(super) fn admitted_push_ref(record: &Value) -> Option<&str> {
+pub(crate) fn admitted_push_ref(record: &Value) -> Option<&str> {
     record["admitted_push_ref"]
         .as_str()
         .or_else(|| record["push_publication"]["authority"]["target"].as_str())

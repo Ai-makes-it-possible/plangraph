@@ -15,12 +15,17 @@ pub(crate) fn check_items(prompt: &str, assigned: &[String]) -> Result<(), Refus
     if pg_spawnd::batch_writer_brief::typed_keys(prompt).is_none() {
         for line in prompt.lines() {
             let line = line.trim_start_matches(|ch: char| ch.is_whitespace() || ch == '#');
-            let line = line.trim_start_matches(|ch: char| ch.is_ascii_digit());
-            let line = line
-                .strip_prefix("- ")
-                .or_else(|| line.strip_prefix("* "))
-                .or_else(|| line.strip_prefix(". "))
-                .unwrap_or(line);
+            let numbered = line.trim_start_matches(|ch: char| ch.is_ascii_digit());
+            let line = if numbered.len() < line.len() {
+                numbered
+                    .strip_prefix(". ")
+                    .or_else(|| numbered.strip_prefix(") "))
+                    .unwrap_or(line)
+            } else {
+                line.strip_prefix("- ")
+                    .or_else(|| line.strip_prefix("* "))
+                    .unwrap_or(line)
+            };
             let Some((label, rest)) = line.split_once(':') else {
                 continue;
             };
@@ -29,7 +34,15 @@ pub(crate) fn check_items(prompt: &str, assigned: &[String]) -> Result<(), Refus
                     .trim_matches(|ch: char| ch.is_whitespace() || ch == '*')
                     .to_ascii_lowercase()
                     .as_str(),
-                "item" | "items" | "item keys" | "plan items" | "plan-item" | "key" | "keys"
+                "item"
+                    | "items"
+                    | "item key"
+                    | "item keys"
+                    | "plan item"
+                    | "plan items"
+                    | "plan-item"
+                    | "key"
+                    | "keys"
             ) {
                 continue;
             }
@@ -81,7 +94,7 @@ pub(crate) fn show_assigned(brief: &mut String, assigned: &Value) {
 }
 
 /// Resolve the existing prefix so symlink aliases to a not-yet-created directory agree.
-fn directory_identity(path: &Path) -> PathBuf {
+pub(crate) fn directory_identity(path: &Path) -> PathBuf {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     for ancestor in path.ancestors() {
         if let Ok(real) = ancestor.canonicalize() {
@@ -158,7 +171,11 @@ mod tests {
             "Item: demo:UNASSIGNED",
             "## Items: demo:UNASSIGNED",
             "1. Item: demo:UNASSIGNED",
+            "1) Item: demo:UNASSIGNED",
             "**Item:** demo:UNASSIGNED",
+            "plan item: demo:UNASSIGNED",
+            "Item Key: demo:UNASSIGNED",
+            "**Plan item:** demo:UNASSIGNED",
             "Item: (demo:UNASSIGNED)",
         ] {
             let prompt = format!("Plan item: demo:ADMITTED\n{line}");

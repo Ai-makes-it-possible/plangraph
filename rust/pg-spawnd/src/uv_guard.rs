@@ -150,6 +150,7 @@ fn guard_args_with_project(
     args: &[OsString],
     default_directory: Option<&Path>,
     default_project: Option<&Path>,
+    env_targets: &[&Path],
 ) -> Result<(), &'static str> {
     let mut directory = default_directory;
     let mut project = default_project;
@@ -259,7 +260,7 @@ fn guard_args_with_project(
         guard_target(&directory, path)?;
     }
     if matches!(subcommand, Some(b"install" | b"sync" | b"uninstall")) {
-        for path in pip_targets {
+        for path in pip_targets.into_iter().chain(env_targets.iter().copied()) {
             guard_target(&directory, path)?;
         }
     }
@@ -271,18 +272,26 @@ pub fn run(args: Vec<OsString>) -> i32 {
     let result = (|| -> io::Result<_> {
         let cwd = std::env::current_dir()?;
         let target = std::env::var_os(PROJECT_ENV).map(PathBuf::from);
-        let directory = std::env::var_os("UV_WORKING_DIR")
+        let directory = std::env::var_os("UV_WORKING_DIRECTORY")
             .filter(|path| !path.is_empty())
             .map(PathBuf::from);
         let project = std::env::var_os("UV_PROJECT")
             .filter(|path| !path.is_empty())
             .map(PathBuf::from);
+        let venv = std::env::var_os("VIRTUAL_ENV").filter(|path| !path.is_empty());
+        let python = std::env::var_os("UV_PYTHON").filter(|path| interpreter_path(Path::new(path)));
+        let env_targets: Vec<_> = [venv.as_deref(), python.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(Path::new)
+            .collect();
         guard_args_with_project(
             &cwd,
             target.as_deref(),
             &args,
             directory.as_deref(),
             project.as_deref(),
+            &env_targets,
         )
         .map_err(io::Error::other)?;
         Command::new("uv").args(args).status()

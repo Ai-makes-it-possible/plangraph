@@ -131,8 +131,9 @@ The commit hook checks staged source against the run's language policy base and
 gives the writer a Rust port instruction on a Python freeze refusal. If the turn
 ends with an unresolved refusal, the worker records the diagnostic and resumes
 the same session with the port brief up to twice. An older head refused at the
-pre-review gate gets the same recovery. The completed-head language check uses
-the net diff so a committed repair can clear an earlier edit.
+pre-review gate gets the same recovery. The completed-head language gate checks every commit for Python freeze
+violations. A later commit that reverses a prohibited edit leaves the earlier
+violation in the checked history.
 
 Put commands intended for the orchestrator in fenced shell blocks in the status
 file. Supply concrete arguments or a named configuration file. The native worker
@@ -143,12 +144,13 @@ Once the batch is written, the worker runs the repository's seconds-fast gates,
 including formatting and Clippy for the changed crates, file size, code and docs
 policy, item trailers and private scrub.
 The per-commit gates start at the push branch's current tip on origin. A branch
-absent on origin uses the admitted run base. The language policy and review
-keep their admitted comparison base for evaluating the complete change.
+absent on origin uses the saved commit floor when available, with the admitted
+run base as the fallback. Class-search checks use the per-commit base.
+New-code policy keeps the admitted run base, and review uses the admitted
+review comparison.
 Pre-review Cargo lints use the writer's reserved target and the shared Rust
 build settings for incremental compilation, debug information and parallel jobs.
-Each Clippy invocation uses the 540-second Rust build limit so it can compile
-dependencies on a cold target. A lint refusal names the step in the affected plan.
+A lint refusal names the step in the affected plan.
 The lint plan uses the committed base-to-head paths so local writer reports
 stay outside the crate selection.
 Fast-check replay tests run their scripts through a fixture interpreter that

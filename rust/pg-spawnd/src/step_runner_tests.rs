@@ -476,7 +476,7 @@ impl CommandRunner for Fake {
             }
             "gh pr list" => Ok(
                 serde_json::json!([{"number":42,"headRefName":"lane/x","headRefOid":self.head,
-                    "isCrossRepository":false,"isDraft":true}])
+                    "isCrossRepository":false,"isDraft":true,"state":"OPEN"}])
                 .to_string(),
             ),
             _ => Ok(String::new()),

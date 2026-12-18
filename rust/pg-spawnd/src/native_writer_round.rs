@@ -96,16 +96,32 @@ pub(crate) fn observe(
     if !tracked(record) {
         return Ok(None);
     }
-    let last = last_number(record);
-    let duplicate = record["native_fix_rounds"]
+    let latest = record["native_fix_rounds"]
         .as_array()
-        .and_then(|rounds| rounds.last())
-        .is_some_and(|round| round["head"] == head && round["round_cause"] == cause);
-    if !duplicate && !at_cap(record) {
-        let round = json!({"writer_round":last+1, "head":head, "round_cause":cause,
+        .and_then(|rounds| rounds.last());
+    let duplicate =
+        latest.is_some_and(|round| round["head"] == head && round["round_cause"] == cause);
+    let number = if latest.is_none() {
+        record["writer_round"]
+            .as_u64()
+            .unwrap_or_else(|| last_number(record) + 1)
+    } else {
+        last_number(record) + 1
+    };
+    if !duplicate && number <= round_progress::MAX_ROUNDS {
+        let review = cause == "review_finding";
+        let findings = review.then(|| {
+            output
+                .lines()
+                .filter(|line| crate::pre_review::finding_description(line).is_some())
+                .map(pg_worker_core::redact::redact)
+                .collect::<Vec<_>>()
+        });
+        let round = json!({"writer_round":number, "head":head, "round_cause":cause,
             "round_failing_checks":if cause == "review_finding" { 0 } else { blockers },
             "round_blockers":blockers,
-            "round_high_files":(cause == "review_finding").then(|| round_progress::high_files(output)),
+            "round_high_files":review.then(|| round_progress::high_files(output)),
+            "round_findings":findings,
             "round_output":pg_worker_core::redact::redacted_tail(output, 200, 24_000)});
         record
             .as_object_mut()
@@ -129,16 +145,13 @@ pub(crate) fn observe(
                 .filter_map(|entry| entry["round_blockers"].as_u64()),
         )
         .collect::<Vec<_>>();
+    let since = record["round_progress_since"].as_u64().unwrap_or(0) as usize;
     let churn = cause == "review_finding"
         && round_progress::high_file_churn(
             record["previous_review_high_files"]
                 .as_array()
                 .into_iter()
-                .flat_map(|files| {
-                    files
-                        .iter()
-                        .skip(record["round_progress_since"].as_u64().unwrap_or(0) as usize)
-                })
+                .flatten()
                 .cloned()
                 .chain(
                     record["native_fix_rounds"]
@@ -146,7 +159,8 @@ pub(crate) fn observe(
                         .into_iter()
                         .flatten()
                         .map(review_high_files),
-                ),
+                )
+                .skip(since),
         );
     let stop = churn
         .then_some(round_progress::HIGH_FILE_CHURN)
@@ -155,7 +169,7 @@ pub(crate) fn observe(
                 &counts,
                 last_number(record).saturating_add(1),
                 record["narrow_fix"] == true,
-                record["round_progress_since"].as_u64().unwrap_or(0) as usize,
+                since,
             )
         });
     driver.save(record)?;

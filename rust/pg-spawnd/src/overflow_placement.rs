@@ -36,6 +36,7 @@ struct Request {
     #[serde(default)]
     remote_required: bool,
     local_refusal: Option<String>,
+    leg: Option<String>,
     local_host: Option<String>,
     explicit_host: Option<String>,
     profile_checkout: Option<PathBuf>,
@@ -150,9 +151,23 @@ fn disk_refusal(row: &Value) -> Option<String> {
 }
 
 /// Reject unready routes before their CPU measurements enter the ranking.
-fn free_memory(row: &Value) -> Result<u64, String> {
+fn free_memory(row: &Value, leg: Option<&str>, now: f64) -> Result<u64, String> {
     if let Some(reason) = row["refusal"].as_str().filter(|reason| !reason.is_empty()) {
         return Err(reason.into());
+    }
+    if let Some(leg) = leg {
+        let service = &row["served_legs"][leg];
+        if service["served"] == false
+            && row["served_legs_checked_at"]
+                .as_f64()
+                .is_some_and(|checked| (0.0..3600.0).contains(&(now - checked)))
+        {
+            let reason = service["reason"]
+                .as_str()
+                .filter(|reason| !reason.is_empty())
+                .unwrap_or("unknown");
+            return Err(format!("leg_not_served: {leg} ({reason})"));
+        }
     }
     if row["ssh"].as_str().is_none_or(str::is_empty) && row["ssh"] != true {
         return Err("no_route".into());
@@ -243,9 +258,10 @@ fn select(request: &Request) -> Decision<'_> {
             .position(|name| name == host)
             .unwrap_or(usize::MAX)
     });
+    let now = pg_worker_core::run::finalize::now();
     for name in names {
         let row = &request.ready_records[name];
-        let free_mb = match free_memory(row) {
+        let free_mb = match free_memory(row, request.leg.as_deref(), now) {
             Ok(value) => value,
             Err(reason) => {
                 refused.push(format!("{name}: {reason}"));
@@ -299,8 +315,8 @@ fn select(request: &Request) -> Decision<'_> {
     }
 
     if let Some(fit) = fits.into_iter().min_by(|left, right| {
-        (!left.explicit, left.cpu.is_none(), left.fallback)
-            .cmp(&(!right.explicit, right.cpu.is_none(), right.fallback))
+        (!left.explicit, left.fallback, left.cpu.is_none())
+            .cmp(&(!right.explicit, right.fallback, right.cpu.is_none()))
             .then_with(|| match (left.cpu, right.cpu) {
                 (Some(left), Some(right)) => left.compare(right),
                 // A rollout can temporarily contain readiness records from before CPU probes.

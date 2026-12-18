@@ -230,10 +230,9 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
             .and_then(|mut file| file.read_to_end(&mut saved[number]))
             .map_err(|error| error.to_string())?;
     }
-    let from_worktree = !saved[0].is_empty();
-    let expected_patch = if from_worktree { &saved[0] } else { &saved[1] };
+    let expected_patch = &saved[0];
     if expected_patch.is_empty() {
-        return Err("recovery patches contain no changes".into());
+        return Err("recovery has no worktree changes to commit".into());
     }
     let effort = super::effort::recorded_effort(record["effort"].as_str());
     let mut message = String::from("Recover uncommitted writer edits\n\n");
@@ -248,13 +247,9 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
         if saved[0] != patch(cwd, tools, false)? || saved[1] != patch(cwd, tools, true)? {
             return Err("recovery edits changed after the patch was saved".into());
         }
-        let mut commit = vec!["commit"];
-        if from_worktree {
-            commit.push("--all");
-        }
-        commit.extend(["-m", &message]);
-        git(cwd, tools, &commit)?;
-    } else if !git(
+        git(cwd, tools, &["commit", "--all", "-m", &message])?;
+    }
+    if !git(
         cwd,
         tools,
         &["status", "--porcelain", "--untracked-files=no"],

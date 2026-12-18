@@ -18,7 +18,9 @@ fn preflight_with(
     mut capture: impl FnMut(&mut Command, Duration) -> std::io::Result<std::process::Output>,
 ) -> Result<(), String> {
     probe_writes(host, codex, writer, &mut capture)?;
-    let mut command = pg_worker_core::writer_families::python_command(host.python_src.as_deref());
+    let record = super::commands::read_record(&host.record_path).unwrap_or(Value::Null);
+    let pin = host.review_python(&record)?;
+    let mut command = host.helper_python(pin.as_ref());
     command
         .current_dir(&host.cwd)
         .env("PATH", &host.tool_path)

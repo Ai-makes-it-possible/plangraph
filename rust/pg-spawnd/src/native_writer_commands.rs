@@ -131,41 +131,7 @@ pub(crate) fn admit_review_python(
     repo: &Path,
     tool_path: &str,
 ) -> Result<ReviewPython, String> {
-    let registry = crate::prompt::repos();
-    let entry = registry.get("plangraph");
-    let checkout = entry.map_or_else(|| repo.to_owned(), |repo| PathBuf::from(&repo.root));
-    let checkout = checkout.canonicalize().map_err(|error| error.to_string())?;
-    let managed = entry
-        .and_then(|repo| repo.python.as_ref())
-        .map(PathBuf::from);
-    let roots = entry
-        .into_iter()
-        .flat_map(|repo| &repo.import_roots)
-        .map(|root| checkout.join(root))
-        .collect::<Vec<_>>();
-    let setting = std::env::var_os("PG_SPAWND_PYTHON").map(PathBuf::from);
-    let python = if let Some(saved) = record.get("review_python").filter(|value| !value.is_null()) {
-        let saved = ReviewPython::from_saved(saved)?;
-        let expected = setting.as_ref().or_else(|| {
-            (!saved.supervisor_override)
-                .then_some(managed.as_ref())
-                .flatten()
-        });
-        if saved.checkout != checkout
-            || saved.roots != roots
-            || expected.is_some_and(|path| *path != saved.program)
-            || (expected.is_none() && !saved.supervisor_override)
-        {
-            return Err("saved interpreter does not match the owning host settings".into());
-        }
-        saved
-    } else {
-        let supervisor_override = setting.is_some();
-        let program = setting
-            .or(managed)
-            .ok_or("owning host has no managed review interpreter")?;
-        ReviewPython::admit(program, checkout, roots, supervisor_override)?
-    };
+    let python = configured_review_python(record, repo)?;
     let command = || {
         let mut command = python.command();
         command.env("PATH", tool_path);
@@ -188,6 +154,38 @@ pub(crate) fn admit_review_python(
         ));
     }
     Ok(python)
+}
+
+/// Validate a saved interpreter against settings controlled by the owning supervisor.
+pub(crate) fn configured_review_python(
+    record: &Value,
+    repo: &Path,
+) -> Result<ReviewPython, String> {
+    let registry = crate::prompt::repos();
+    let entry = registry.get("plangraph");
+    let checkout = entry.map_or_else(|| repo.to_owned(), |repo| PathBuf::from(&repo.root));
+    let checkout = checkout.canonicalize().map_err(|error| error.to_string())?;
+    let managed = entry
+        .and_then(|repo| repo.python.as_ref())
+        .map(PathBuf::from);
+    let roots = entry
+        .into_iter()
+        .flat_map(|repo| &repo.import_roots)
+        .map(|root| checkout.join(root))
+        .collect::<Vec<_>>();
+    let setting = std::env::var_os("PG_SPAWND_PYTHON").map(PathBuf::from);
+    let supervisor_override = setting.is_some();
+    let program = setting
+        .or(managed)
+        .ok_or("owning host has no managed review interpreter")?;
+    if let Some(value) = record.get("review_python").filter(|value| !value.is_null()) {
+        let saved = ReviewPython::from_saved(value)?;
+        if saved.checkout != checkout || saved.roots != roots || saved.program != program {
+            return Err("saved interpreter does not match the owning host settings".into());
+        }
+        return Ok(saved);
+    }
+    ReviewPython::admit(program, checkout, roots, supervisor_override)
 }
 
 impl Host {

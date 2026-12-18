@@ -11,7 +11,7 @@ use std::path::Path;
 /// Whether the request explicitly selects the registered Muse CLI leg.
 pub(crate) fn pinned(args: &Args) -> bool {
     args.get("leg") == Some(&LEG["id"])
-        || (args.get("leg").is_none() && args.get("model") == Some(&LEG["model"]))
+        || (args.get("leg").is_none_or(Value::is_null) && args.get("model") == Some(&LEG["model"]))
 }
 
 /// Add the host-local leg while keeping the legacy route's other seats and order.
@@ -26,7 +26,10 @@ pub(crate) fn extend_route(plan: &mut Value, args: &Args, installed: bool) {
         .unwrap()
         .iter()
         .any(|entry| entry == role)
-        || (!selected && (args.contains_key("leg") || args.contains_key("model")))
+        || (!selected
+            && ["leg", "model"]
+                .iter()
+                .any(|key| args.get(*key).is_some_and(|value| !value.is_null())))
     {
         return;
     }
@@ -122,26 +125,8 @@ fn require_pair(plan: &mut Value, args: &Args) {
     let [subq, substitutes @ ..] = REQUIRED_LEGS[1].0 else {
         unreachable!("the required SubQ slot has a primary leg");
     };
-    let subq_blocked = plan["skipped"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|skip| {
-            skip["leg"] == *subq
-                && skip["reason"].as_str().is_some_and(|reason| {
-                    ["limit", "quota", "cap", "timeout", "timed out"]
-                        .iter()
-                        .any(|marker| reason.contains(marker))
-                })
-        });
     let routed_leg = |id| legs.iter().find(|leg| leg["id"] == id);
-    let second = routed_leg(*subq).or_else(|| {
-        if subq_blocked {
-            substitutes.iter().find_map(|&id| routed_leg(id))
-        } else {
-            None
-        }
-    });
+    let second = routed_leg(*subq).or_else(|| substitutes.iter().find_map(|&id| routed_leg(id)));
     let seats: Vec<_> = std::iter::once(muse).chain(second).cloned().collect();
     let coverage: Vec<_> = seats
         .iter()
@@ -213,9 +198,9 @@ pub(super) fn dispatch_seats_with(
         .unwrap_or(&route["review_seats"])
         .as_array()
         .ok_or_else(|| parameter("review route has no seats"))?;
-    if !seats.iter().any(is_muse) || seats.len() < 2 || !route["error"].is_null() {
+    if seats.len() < 2 || !route["error"].is_null() {
         return Err(parameter(
-            "verdict=MISSING second family on the Muse review route",
+            "verdict=MISSING second family on the review route",
         ));
     }
     let routed = route["legs"]

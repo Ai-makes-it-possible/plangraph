@@ -33,6 +33,33 @@ fn alpha_regression_turn_detects_an_effective_hooks_path_change() {
         .contains("before-fixture"));
 }
 
+/// Empty or missing checkout-owned includes are restored by the turn guard.
+#[test]
+fn turn_restores_empty_and_missing_includes() {
+    for initial in [None, Some("")] {
+        let repo = tempfile::tempdir().unwrap();
+        let cwd = repo.path();
+        assert!(git_command(cwd)
+            .args(["init", "-q", "--template="])
+            .status()
+            .unwrap()
+            .success());
+        let config = cwd.join(".git/config");
+        let base = std::fs::read_to_string(&config).unwrap();
+        std::fs::write(&config, format!("{base}\n[include]\npath = fixture\n")).unwrap();
+        let include = cwd.join(".git/fixture");
+        if let Some(text) = initial {
+            std::fs::write(&include, text).unwrap();
+        }
+        let result = guard(cwd, || {
+            std::fs::write(&include, "[core]\nquotePath = false\n").unwrap();
+            Ok(())
+        });
+        assert!(!result.unwrap_err().contains("restoration incomplete"));
+        assert_eq!(std::fs::read_to_string(include).ok().as_deref(), initial);
+    }
+}
+
 /// Read the effective hooks path without altering the bytes used for comparison.
 fn hooks_path(cwd: &Path) -> Result<Option<Vec<u8>>, &'static str> {
     let result = git_command(cwd)
@@ -82,33 +109,59 @@ fn included_snapshots(
         .iter()
         .filter_map(|snapshot| snapshot.path.parent().map(Path::to_path_buf))
         .collect();
-    let fields: Vec<_> = effective.split(|byte| *byte == 0).collect();
-    for origin in fields
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .filter_map(|row| row[0].strip_prefix(b"file:"))
-    {
-        #[cfg(unix)]
-        let origin = {
-            use std::os::unix::ffi::OsStrExt;
-            std::ffi::OsStr::from_bytes(origin)
-        };
-        #[cfg(not(unix))]
-        let origin = std::str::from_utf8(origin).map_err(io::Error::other)?;
-        let path = cwd.join(origin);
-        let candidate = path.canonicalize()?;
+    let mut take_snapshot = |path: &Path| -> io::Result<()> {
+        let candidate = crate::launch_admission::directory_identity(path);
         if (candidate.starts_with(&cwd) || roots.iter().any(|root| candidate.starts_with(root)))
             && !snapshots.iter().any(|snapshot| snapshot.path == candidate)
         {
-            super::safe(&path)?;
+            super::safe(path)?;
             snapshots.push(super::Snapshot {
                 bytes: super::optional(&candidate)?,
                 path: candidate,
             });
         }
+        Ok(())
+    };
+    let fields: Vec<_> = effective.split(|byte| *byte == 0).collect();
+    for [origin, setting] in fields.as_chunks::<2>().0 {
+        let Some(origin) = origin.strip_prefix(b"file:") else {
+            continue;
+        };
+        let origin = cwd.join(config_path(origin)?);
+        take_snapshot(&origin)?;
+        let Some(split) = setting.iter().position(|byte| *byte == b'\n') else {
+            continue;
+        };
+        let (key, value) = setting.split_at(split);
+        if key == b"include.path" || (key.starts_with(b"includeif.") && key.ends_with(b".path")) {
+            let value = &value[1..];
+            let target = if let Some(relative) = value.strip_prefix(b"~/") {
+                let Some(home) = std::env::var_os("HOME") else {
+                    continue;
+                };
+                Path::new(&home).join(config_path(relative)?)
+            } else {
+                origin.parent().unwrap_or(&cwd).join(config_path(value)?)
+            };
+            take_snapshot(&target)?;
+        }
     }
     Ok(())
+}
+
+/// Decode file names from Git's NUL-separated config output.
+fn config_path(bytes: &[u8]) -> io::Result<&Path> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Ok(Path::new(std::ffi::OsStr::from_bytes(bytes)))
+    }
+    #[cfg(not(unix))]
+    {
+        std::str::from_utf8(bytes)
+            .map(Path::new)
+            .map_err(io::Error::other)
+    }
 }
 
 /// Turn a config change into a gate failure before the supervisor can admit the head.

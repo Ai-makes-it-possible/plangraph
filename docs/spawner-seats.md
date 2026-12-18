@@ -84,13 +84,6 @@ the serving model is unknown. The route leg ID remains available for replay.
 Run the reader against an archived state directory to inspect a historical seat
 without contacting its provider.
 
-`plangraph review` books terminal seats that return no verdict in
-`no_verdict.jsonl` under the review state directory. Two distinct runs with the
-same normalized cause within 30 minutes form an incident. `alerts.jsonl` holds
-the current incidents, and one booking can announce several new incidents.
-`alert_announcements.jsonl` retains the announced seat pairs when late bookings
-move the incident boundaries or temporarily remove an incident.
-
 The reader handles rendered Claude, AGY, OpenCode, and Codex session output.
 Broken AGY progress frames can be skipped. The final result must still parse.
 In OpenCode archives, a redacted tool frame or a withheld overlong line clears
@@ -186,11 +179,9 @@ registered non-inventory host carrying the admitted repository.
 
 Require this verified host evidence at the integration head before offering it
 for landing. Lane fast-check receipts and hosted CI reports cannot satisfy it.
-`plangraph land-train drive` checks the locally published report before handing a
-green train off for landing. The coordinator records the build host's report for
-each new integration head, including a head produced by a remerge. Oversight reads
-the same published report and raises a finding after the candidate's evidence deadline
-if the report is missing, expired, invalid, or bound to a different tree.
+Host suite deliveries are recorded under `full-host-suite-deliveries/` in
+the Git common state directory. Use the explicit stamp check above to verify
+the report for the candidate head.
 
 ## Consecutive silent reviews
 

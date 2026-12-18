@@ -1,5 +1,21 @@
 use super::*;
 
+/// A temp directory inside the checkout falls back to the next safe root.
+#[test]
+fn temp_root_uses_external_fallback() {
+    let checkout = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let inside = checkout.path().join("temp");
+    std::fs::create_dir(&inside).unwrap();
+    assert_eq!(
+        temp_root_from(checkout.path(), [inside.clone(), home.path().to_owned()])
+            .ok()
+            .unwrap(),
+        home.path().canonicalize().unwrap()
+    );
+    assert!(temp_root_from(checkout.path(), [inside]).is_err());
+}
+
 #[path = "muse_reservation_tests.rs"]
 mod reservation;
 
@@ -110,20 +126,25 @@ fn muse_is_the_first_fallback_slot_when_its_native_leg_is_routed() {
 }
 
 #[test]
-fn muse_pair_requires_a_second_family_and_uses_deepseek_after_a_subq_limit() {
+fn muse_pair_requires_a_second_family_and_uses_the_routed_substitute() {
     let args =
         json!({"role":"review","card":{"required_review_pair":true},"writer_families":["gpt"]});
-    for (subq_present, limit, expected) in [
-        (true, false, Some(SUBQ)),
-        (false, true, Some(DEEPSEEK)),
-        (false, false, None),
+    for (subq_present, substitute, reason, expected) in [
+        (true, true, None, Some(SUBQ)),
+        (false, true, Some("quota limited"), Some(DEEPSEEK)),
+        (false, true, Some("provider_busy"), Some(DEEPSEEK)),
+        (false, true, None, Some(DEEPSEEK)),
+        (false, false, None, None),
     ] {
-        let mut legs = vec![seat(DEEPSEEK, "deepseek"), seat(OPENCODE_MUSE, "muse")];
+        let mut legs = vec![seat(OPENCODE_MUSE, "muse")];
+        if substitute {
+            legs.push(seat(DEEPSEEK, "deepseek"));
+        }
         if subq_present {
             legs.push(seat(SUBQ, "subq"));
         }
-        let skipped = if limit {
-            json!([{"leg":SUBQ,"reason":"quota limited"}])
+        let skipped = if let Some(reason) = reason {
+            json!([{"leg":SUBQ,"reason":reason}])
         } else {
             json!([])
         };
@@ -145,9 +166,11 @@ fn muse_pair_requires_a_second_family_and_uses_deepseek_after_a_subq_limit() {
 
 #[test]
 fn muse_pin_respects_no_fallthrough_and_skips_ineligible_cards() {
-    for no_fallthrough in [false, true] {
-        let args =
-            json!({"role":"review","card":{},"leg":leg()["id"],"no_fallthrough":no_fallthrough});
+    for (selector, model, no_fallthrough) in [
+        (leg()["id"].clone(), Value::Null, false),
+        (Value::Null, leg()["model"].clone(), true),
+    ] {
+        let args = json!({"role":"review","card":{},"leg":selector,"model":model,"no_fallthrough":no_fallthrough});
         let mut plan = json!({"legs":[seat(SUBQ,"subq")],"review_seats":[]});
         extend_route(&mut plan, args.as_object().unwrap(), true);
         assert_eq!(plan["first_leg"], *leg());

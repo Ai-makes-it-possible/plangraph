@@ -89,6 +89,11 @@ impl Arguments {
         })
     }
 
+    /// Use a destination-owned value for a transport-supplied option.
+    pub(super) fn set_option(&mut self, key: &str, value: &str) {
+        self.options.insert(key.into(), value.into());
+    }
+
     pub fn option(&self, key: &str) -> Option<&str> {
         self.options.get(key).map(String::as_str)
     }

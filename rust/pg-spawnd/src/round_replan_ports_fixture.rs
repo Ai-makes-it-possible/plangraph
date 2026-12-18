@@ -86,7 +86,9 @@ impl Exec for Recorder {
                     .to_string(),
                 )
             }
-            (Tool::Spawner, "cancel", "run-planner") => Ok(String::new()),
+            (Tool::Spawner, "cancel", "run-planner") => {
+                Ok(json!({"status":"cancelled","run_id":"run-planner","exit_code":1}).to_string())
+            }
             (Tool::Gh, "pr", "view") if self.split_by_area => Ok(json!({"files":[
                 {"path":"a/one.rs", "additions":700, "deletions":200},
                 {"path":"b/two.rs", "additions":80, "deletions":0},

@@ -145,42 +145,13 @@ are descriptive estimates. Paired replay will compare both policies on the
 same work. The sample flag marks rows below ten attempts by default.
 Use `--sample-floor N` to show a different threshold.
 
-## Benchmark cells and the utility shadow
+## Route utility shadow log
 
-`plangraph bench-fetch` uses the Artificial Analysis V2 language models API
-with the `x-api-key` header. The key comes from `ARTIFICIALANALYSIS_API_KEY` or the
-mode-0600 file `~/.config/plangraph/artificialanalysis.key`. It tries the Pro
-endpoint, switches to the free endpoint on an initial HTTP 403, and follows
-`pagination.has_more` until the last page. It records the reported tier and
-index version and stores each model's full JSON record, including nulls, in
-`benchmark_source_models`. It also stores queryable index, pricing and
-performance columns. Performance V3 means take precedence over older medians.
-
-`rust/plangraph-cli/benchmark_legs.toml` names one cell per route leg model, harness
-and effort; its source slug is the model id's last segment (lowercase, dots as
-dashes, effort appended) unless an alias `slug` is given. Give efforts separate
-cells when their source aliases differ, as with default and xhigh Muse Spark.
-Each matched cell
-with a score becomes a `catalog_benchmark_measurements` row with origin `aa-index`. The
-score uses the intelligence index, the task cost uses the published
-Intelligence Index cost per task, and `source_record` includes price and output
-speed when available. The report lists matched slugs with null scores in
-`unscored` and their existing route measurements remain available.
-`--cells` prints the cells with
-their slugs. `--source FILE` reads a saved response instead. Finished runs of the last 30
-days (`--days N`; Keeper telemetry, or `--attempts FILE`, or `--no-own`) add an
-`own` row per cell once it has 20 runs: the share of `ok` exits as score. The
-catalog (`--catalog`, else `PLANGRAPH_CATALOG_DB`, else the default path) must
-already hold the route tables. The JSON summary counts models with an
-intelligence score and models with an input or output token price. The command
-exits 1 when a configured slug is missing from the source. Matched rows are
-stored and missing slugs are listed in `unmatched`.
-`rust/plangraph-cli/tests/bench_fetch.rs` fails when a route candidate has no
-cell. Every route through the spawner daemon appends one line to
-`route-utility-shadow.jsonl` in its state directory: the live leg order, the
-same legs by descending `u_core`, the unmeasured legs and whether both pick the
-same first leg. The live order is unchanged. `plangraph route-shadow --log FILE
-[--json]` summarises the file per role.
+Routes through the spawner daemon append the live leg order, the same legs
+ranked by descending `u_core`, and whether both rankings pick the same first
+leg to `route-utility-shadow.jsonl` in the spawner state directory. Unmeasured
+legs are recorded separately. The log retains the current and one rotated
+generation. The catalog replay command and its inputs are described above.
 
 ## DeepSeek review identity (D-5641, D-5643)
 
@@ -329,10 +300,11 @@ When both are unavailable, Antigravity Sonnet and Opus precede the direct Claude
 subscription. For hard implementation cards, the direct subscription tries
 Sonnet xhigh before Sonnet high. A booked Codex quota remains visible as
 `codex_limited` when a Claude writer enters the plan. Reviews exclude every
-writer family regardless of the serving subscription. A host with Muse Code
-offers `muse-ember-1.1` in the native spawner ahead of the OpenCode Muse legs for
-review and implementation. Authentication and quota refusals can move the review
-to the next eligible leg on the same stamped comparison. The D-6652 / D-7190 review path serves the two
+writer family regardless of the serving subscription. The default route policy
+pauses the native Muse CLI. When the configured policy permits a role and the
+client is installed, the native spawner can offer `muse-ember-1.1` ahead of the
+corresponding OpenCode Muse legs. Authentication and quota refusals can move
+the review to the next eligible leg on the same stamped comparison. The D-6652 / D-7190 review path serves the two
 required OpenCode seats (`opencode-go-muse-ember`, `opencode-go-deepseek-v4-flash`,
 with checkout reads) outside every writer family, with `opencode-meta-muse-ember`
 (`meta/muse-ember-1.1`) ranked directly after as the Meta API fallback (skipped with
@@ -497,10 +469,6 @@ A card whose `sandbox` is not absent, `null` or `workspace-write` is refused wit
 ## Worker claim bases
 
 A worker card claimed against an accepted landing-train part receives the train head in `base_sha`. A retry of the same live lease uses the pinned SHA. Ordinary claims use the phase branch tip when one is available, otherwise the configured base branch tip.
-
-`route_policy.json` carries `_train_part_single_seat` for the landing gate.
-It names single seats that can admit a part, along with any family, effort,
-decision, or expiry requirements. [Train part single-seat rules](SPAWNER.md#train-part-single-seat-rules)
 
 ## Review seat concurrency
 

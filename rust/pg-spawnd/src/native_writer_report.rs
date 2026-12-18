@@ -116,8 +116,7 @@ pub(super) struct BlockerSnapshot {
 /// Capture the latest explicit blocker, if the current status report contains one.
 pub(super) fn blocker_snapshot(record: &Value) -> Option<BlockerSnapshot> {
     let status = read_status(record).ok()??;
-    let reason =
-        pg_worker_core::redact::redact(status.text.lines().rev().find_map(blocker_reason)?);
+    let reason = latest_blocker(&status.text)?;
     Some(BlockerSnapshot {
         digest: Sha256::digest(status.text.as_bytes()).into(),
         modified: status.modified,
@@ -153,6 +152,15 @@ pub(super) fn repeated_blocker<'a>(record: &'a Value, head: &str) -> Option<&'a 
     }
 }
 
+/// Select and scrub the most recent top-level blocker in the writer report.
+fn latest_blocker(status: &str) -> Option<String> {
+    status
+        .lines()
+        .rev()
+        .find_map(blocker_reason)
+        .map(pg_worker_core::redact::redact)
+}
+
 /// Parse a top-level blocker row in the writer report.
 fn blocker_reason(row: &str) -> Option<&str> {
     row.strip_prefix("BLOCKED ")
@@ -184,8 +192,8 @@ fn unreported_items(record: &Value) -> Result<Vec<String>, (i32, String)> {
     }
     let outstanding: Vec<_> = declared.into_iter().collect();
     if !outstanding.is_empty() {
-        let blocked = status.lines().find_map(blocker_reason);
-        if let Some(reason) = blocked {
+        if let Some(reason) = latest_blocker(status) {
+            let reason = pg_worker_core::redact::redacted_tail(&reason, 1, 4096);
             return Err((
                 7,
                 format!(

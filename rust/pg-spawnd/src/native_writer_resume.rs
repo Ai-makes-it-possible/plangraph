@@ -133,6 +133,7 @@ fn reopen(
         return Err("native request belongs to another host".into());
     }
     let mut host = Host::from_request(&request, &record, path)?;
+    let _review_dir = crate::launch_admission::claim_review_dir(state, &host.reviews, id)?;
     pg_worker_core::work_copies::existing_run(id, &host.cwd).map_err(|error| error.to_string())?;
     host.configure(&request)?;
     if !host.cwd.is_dir() {

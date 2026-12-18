@@ -154,6 +154,7 @@ pub(crate) enum ReviewRoute {
 pub(crate) fn automatic_review(args: &crate::placement::Args) -> bool {
     args.get("no_fallthrough") != Some(&json!(true))
         && args.get("leg").is_none_or(Value::is_null)
+        && !crate::muse::pinned(args)
         && args.get(crate::seat_fallback::FLAG) != Some(&json!(true))
 }
 

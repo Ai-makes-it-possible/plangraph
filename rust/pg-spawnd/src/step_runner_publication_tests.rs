@@ -20,7 +20,7 @@ fn bound_draft_creates_and_verifies_after_absence() {
                 1 => Ok("[]".into()),
                 2 => Err("lost create reply".into()),
                 3 => Ok(serde_json::json!([{"number":41,"headRefName":BRANCH,
-                "headRefOid":head,"isCrossRepository":false,"isDraft":true,"baseRefName":"main"}])
+                "headRefOid":head,"isCrossRepository":false,"isDraft":true,"state":"OPEN","baseRefName":"main"}])
                 .to_string()),
                 _ => panic!("unexpected forge command {args:?}"),
             }

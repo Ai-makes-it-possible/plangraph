@@ -284,7 +284,14 @@ pub(super) fn local(
             return Ok(2);
         }
     }
-    let _lease = cargo_env::lease(pin.as_ref())?;
+    let _lease = match cargo_env::lease(pin.as_ref()) {
+        Ok(lease) => lease,
+        Err(error) => {
+            log("refused", None);
+            eprintln!("fleet-launch: {error}");
+            return Ok(2);
+        }
+    };
     let spawner_state = spawner_state.expect("live launch state");
     let reservation = match external_run::reserve(&spawner_state, &admitted, args) {
         Ok(reservation) => reservation,
@@ -339,6 +346,7 @@ pub(super) fn local(
         .env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", compact)
         .env("FLEET_SESSION_NAME", &args.role)
         .env("PATH", settings::tool_path(&paths.home))
+        .env_remove("FLEET_SESSION_SEQ")
         .env_remove("FLEET_FORWARDED")
         .env_remove("FLEET_DEFER_RECORD")
         .output();

@@ -144,14 +144,17 @@ impl Driver for Host {
         })
     }
     fn memory_brief(&self) -> Option<String> {
-        crate::memory_legs::configured()
-            .then(|| crate::memory_legs::block(self.memory_scope(), &crate::memory_legs::Cli))
+        if !crate::memory_legs::configured() {
+            return None;
+        }
+        self.memory_scope()
+            .map(|project| crate::memory_legs::block(&project, &crate::memory_legs::Cli))
     }
     fn submit_memory(&self) -> Option<Value> {
         if !crate::memory_legs::configured() {
             return None;
         }
-        crate::memory_legs::submission(self.memory_scope(), &self.cwd, &crate::memory_legs::Cli)
+        crate::memory_legs::submission(&self.memory_scope()?, &self.cwd, &crate::memory_legs::Cli)
     }
     fn language_refusal(&self) -> Result<Option<String>, String> {
         session::language_refusal(self)

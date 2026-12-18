@@ -234,15 +234,17 @@ impl Host {
     ) -> Result<cargo_pool::SlotLease, String> {
         let checkout = self.cwd.canonicalize().map_err(|error| error.to_string())?;
         let directory = |path: &Path| {
-            cargo_cache::require_writer_target(&checkout, Some(path.as_os_str()), path)?;
-            if path.is_symlink() {
+            pin.revalidate()?;
+            let path = native_directory(path)?;
+            let checked =
+                cargo_cache::require_writer_target(&checkout, Some(path.as_os_str()), &path)?;
+            if checked != path {
                 return Err(io::Error::other("Cargo build slot is a symlink"));
             }
             #[cfg(target_os = "linux")]
             if let Some(mount) = cargo_cache::BuildMount::open(pin)? {
-                return mount.directory(path).map(Some);
+                return mount.directory(&path).map(Some);
             }
-            pin.revalidate()?;
             std::fs::create_dir_all(path)?;
             Ok(None)
         };
@@ -292,7 +294,10 @@ impl Host {
 
     /// Run the committed head's format and lint steps in the writer's reserved slot.
     pub(super) fn pre_review_lints(&self) -> Result<(), String> {
-        self.pre_review_lints_with(pg_worker_core::host_command::capture)
+        self.pre_review_lints_with(|command, budget| {
+            pg_worker_core::host_command::isolate_git(command);
+            pg_worker_core::host_command::capture_task(command, budget)
+        })
     }
 
     /// Run each planned Cargo step with the admitted target and a bounded subprocess.

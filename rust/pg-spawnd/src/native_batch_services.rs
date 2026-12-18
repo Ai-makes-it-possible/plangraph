@@ -275,15 +275,15 @@ impl Services {
                 error
             }
         })?;
+        if code != 0 {
+            return Err(format!("CI classifier refused (exit {code})"));
+        }
         if matches!(
             response["status"].as_str(),
             Some("pending" | "queued" | "in_progress")
         ) {
             exact_fields(&response, &request, "CI classifier")?;
             return Err("ci_pending: the exact-head workflow is still running".into());
-        }
-        if code != 0 {
-            return Err(format!("CI classifier refused (exit {code})"));
         }
         exact_fields(&response, &request, "CI classifier")?;
         let result: CiClass = serde_json::from_value(json!({

@@ -3,7 +3,7 @@ use pg_worker_core::host_probe::{self, CpuHeadroom};
 use std::{path::Path, process::Command};
 
 const WINDOWS_FREE: &str = "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory";
-const CAPACITY: &str = "cat /proc/meminfo && printf 'pg-cpu: %s ' \"$(nproc)\" && cat /proc/loadavg && (cat /proc/pressure/cpu 2>/dev/null || true)";
+const CAPACITY: &str = "cat /proc/meminfo && { if cores=$(nproc) && loads=$(cat /proc/loadavg); then printf 'pg-cpu: %s %s\\n' \"$cores\" \"$loads\"; fi; cat /proc/pressure/cpu 2>/dev/null || true; }";
 
 impl Placement {
     /// Read RAM, CPU, and checkout disk together from the destination's launch environment.
@@ -40,7 +40,7 @@ impl Placement {
             (read_text(Path::new("/proc/meminfo")).ok()?, cpu, disk)
         } else {
             let probe = format!(
-                "{CAPACITY} && LC_ALL=C df -Pk -- {}",
+                "{CAPACITY} && (LC_ALL=C df -Pk -- {} || true)",
                 shell_quote(cwd.to_str()?)
             );
             let mut command = if host.0["shell"] == "bash" {

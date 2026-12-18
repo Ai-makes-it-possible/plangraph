@@ -52,14 +52,22 @@ impl Receipt {
         }
     }
 
+    /// Budget for an empty array alongside its maximum possible omission count.
+    fn array_metadata(key: &str, value: &Value) -> usize {
+        value.as_array().map_or(0, |rows| {
+            key.len() * 2 + "_omitted".len() + rows.len().to_string().len() + 10
+        })
+    }
+
     /// Keep as many child receipts as the remaining response can hold.
     fn add_array_prefix(&mut self, key: &str, value: &Value) {
         let Some(rows) = value.as_array() else {
             return;
         };
         let omitted_key = format!("{key}_omitted");
-        let metadata_bytes = key.len() + omitted_key.len() + rows.len().to_string().len() + 10;
-        let mut room = self.remaining.saturating_sub(metadata_bytes);
+        let mut room = self
+            .remaining
+            .saturating_sub(Self::array_metadata(key, value));
         let kept: Vec<_> = rows
             .iter()
             .map_while(|row| {
@@ -270,6 +278,11 @@ pub(crate) fn mcp_run_text(payload: Value, state: &Path, verbose: bool) -> Strin
     }
     let run = mcp_receipt(&payload, state);
     let mut receipt = Receipt::with_limit(STATUS_BYTES);
+    let arrays = ["run_ids", "jobs"];
+    receipt.remaining -= arrays
+        .iter()
+        .map(|key| Receipt::array_metadata(key, &run[*key]))
+        .sum::<usize>();
     for key in ["run_id", "job_id", "status", "host", "leg"] {
         receipt.add(key, &run[key]);
     }
@@ -285,7 +298,8 @@ pub(crate) fn mcp_run_text(payload: Value, state: &Path, verbose: bool) -> Strin
         receipt.add(key, &run[key]);
     }
     receipt.add("served_model_mismatch", &run["served_model_mismatch"]);
-    for key in ["run_ids", "jobs"] {
+    for key in arrays {
+        receipt.remaining += Receipt::array_metadata(key, &run[key]);
         receipt.add_array_prefix(key, &run[key]);
     }
     receipt.text()
@@ -299,6 +313,29 @@ fn round_two_spawn_receipt_keeps_base_separate_from_head() {
         Path::new("."),
     );
     assert!(receipt["head_sha"].is_null());
+}
+
+/// Long seat lists leave room to say which job receipts were omitted.
+#[test]
+fn compact_status_counts_omitted_job_receipts() {
+    let seats = (0..50)
+        .map(|idx| json!({"run_id":format!("run-{idx:032x}")}))
+        .collect::<Vec<_>>();
+    let jobs = (0..24)
+        .map(|idx| json!({"job_id":format!("job-{idx:032x}"),"status":"running"}))
+        .collect::<Vec<_>>();
+    let text = mcp_run_text(
+        json!({"status":"running", "seats":seats, "jobs":jobs}),
+        Path::new("."),
+        false,
+    );
+    assert!(text.len() < STATUS_BYTES);
+    let compact: Value = serde_json::from_str(&text).unwrap();
+    let retained = compact["jobs"].as_array().unwrap().len();
+    assert_eq!(
+        compact["jobs_omitted"].as_u64().unwrap_or(0) as usize + retained,
+        24
+    );
 }
 
 /// Route detail cannot crowd out a refusal reason or its fetch command.

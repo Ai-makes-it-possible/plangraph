@@ -205,7 +205,7 @@ fn completed_run_submits_its_envelope_file_through_the_cli() {
     );
 }
 
-/// Submission uses the same public scope as the foreign project's recall envelope.
+/// A private project's envelope cannot enter shared project or global memory.
 #[test]
 fn alpha_regression_memory_submission_uses_public_scope() {
     let temp = tempfile::tempdir().unwrap();
@@ -215,19 +215,16 @@ fn alpha_regression_memory_submission_uses_public_scope() {
     std::fs::write(file, "{}\n").unwrap();
     let mut completed = record(temp.path(), "run-memoryd", Some("fixture-project"));
     after_run(&mut completed, &fake);
-    assert_eq!(
-        &fake.calls.borrow()[0][..3],
-        ["submit", "--project", "global"]
-    );
+    assert!(fake.calls.borrow().is_empty());
 }
 
 #[test]
-fn foreign_card_uses_only_the_global_public_scope() {
+fn private_card_does_not_recall_global_memory() {
     let mut request = args("implement");
     request.get_mut("card").unwrap()["key"] = json!("fictional-workspace:ITEM");
     let fake = Fake::new(Ok((0, BRIEF, "")));
     let mut spec = launch(None);
     inject(&request, &gemini(), &mut spec, true, &fake);
-    assert_eq!(fake.calls.borrow()[0][2], "global");
+    assert!(fake.calls.borrow().is_empty());
     assert!(!spec.prompt.unwrap().contains("fictional-workspace"));
 }

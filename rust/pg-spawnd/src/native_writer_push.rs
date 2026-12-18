@@ -87,9 +87,10 @@ pub(super) fn accepted(
     }
     let retry = record["push_pending"] == head;
     let prior = &record["push_publication_request"];
-    let bound = prior["head"] == head && prior["may_bind"] == true;
+    let can_bind = record["push_publication"].is_null()
+        || (prior["head"] == head && prior["may_bind"] == true);
     record["push_publication_request"] = json!({
-        "head":head, "may_bind":!retry || bound, "retry":retry,
+        "head":head, "may_bind":!retry || can_bind, "retry":retry,
     });
     record["push_pending"] = json!(head);
     driver.save(record)?;

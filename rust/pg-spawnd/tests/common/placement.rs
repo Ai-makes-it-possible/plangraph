@@ -61,14 +61,7 @@ impl Fixture {
             );
         }
         let socket = state.path().join("socket");
-        let binary = if muse.is_some() {
-            // Muse runs in the writer's assigned Cargo target with its just-built fixture.
-            std::env::var("NEXTEST_BIN_EXE_pg-spawnd")
-                .unwrap_or_else(|_| env!("CARGO_BIN_EXE_pg-spawnd").into())
-        } else {
-            crate::binary::spawnd().into()
-        };
-        let mut cmd = std::process::Command::new(binary);
+        let mut cmd = std::process::Command::new(crate::binary::spawnd());
         cmd.args(["serve", "--no-scope", "--socket"])
             .arg(&socket)
             .arg("--state")
@@ -79,6 +72,9 @@ impl Fixture {
             .env("PG_SPAWND_ADAPTER", route)
             .env("PG_SPAWND_LAUNCH_CMD", launch);
         if let Some(script) = muse {
+            let policy = state.path().join("route-policy.json");
+            std::fs::write(&policy, r#"{"paused_harnesses":{}}"#).unwrap();
+            cmd.env("PLANGRAPH_ROUTE_POLICY", policy);
             let bin = state.path().join("bin");
             std::fs::create_dir(&bin).unwrap();
             pg_worker_core::executable_test_support::write_executable(bin.join("muse"), script);

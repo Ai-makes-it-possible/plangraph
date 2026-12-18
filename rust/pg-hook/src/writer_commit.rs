@@ -78,6 +78,7 @@ pub fn check(
         .map_err(|e| e.to_string())?
         .trim();
     python(root, gate, ["check", "--base", &base, "--head", head])?;
+    check_writer_language(root, head)?;
     let docs = root.join("tools/check_changelog_docs.py");
     if docs.is_file() || root.join(".docs-map").exists() {
         python(root, &docs, ["--base", &base, "--head", head])?;
@@ -104,6 +105,54 @@ pub fn check(
         return Ok(());
     }
     format_index(root)
+}
+
+/// Check the proposed commit through the shared language policy and save a freeze refusal.
+fn check_writer_language(root: &Path, head: &str) -> Result<(), String> {
+    let (Some(base), Some(receipt)) = (
+        std::env::var_os("PG_WRITER_LANGUAGE_BASE"),
+        std::env::var_os("PG_WRITER_LANGUAGE_REFUSAL"),
+    ) else {
+        return Ok(());
+    };
+    let gate = root.join("tools/check_new_code_lang.py");
+    if !gate.is_file() {
+        return Ok(());
+    }
+    let receipt = Path::new(&receipt);
+    let output = Command::new("python3")
+        .arg(gate)
+        .arg("--base")
+        .arg(base)
+        .args(["--head", head])
+        .env_remove("CLASS_SEARCH_BASE")
+        .current_dir(root)
+        .output()
+        .map_err(|error| format!("writer language policy: {error}"))?;
+    let result = String::from_utf8_lossy(&output.stdout);
+    if output.status.success() {
+        match std::fs::remove_file(receipt) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("clear writer language refusal: {error}")),
+        }
+        return Ok(());
+    }
+    if result
+        .lines()
+        .any(|line| line.starts_with("FAIL ") && line.contains("Python lines are frozen (D-7207)"))
+    {
+        let diagnostic = "Python lines are frozen (D-7207). Port the change to Rust.";
+        let parent = receipt
+            .parent()
+            .ok_or("missing writer language refusal directory")?;
+        let file = tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
+        serde_json::to_writer(file.as_file(), diagnostic).map_err(|error| error.to_string())?;
+        file.persist(receipt).map_err(|error| error.to_string())?;
+        return Err(diagnostic.into());
+    }
+    eprint!("{result}{}", String::from_utf8_lossy(&output.stderr));
+    Err("writer language policy refused the staged commit".into())
 }
 
 /// Run the workspace formatter on index contents in a private temporary directory.

@@ -97,7 +97,15 @@ pub(super) fn run(
             .as_str()
             .filter(|id| pg_worker_core::run::record::valid_run_id(id))
         {
-            ports.exec.run(Tool::Spawner, &strings(&["cancel", id]))?;
+            let stopped = ports.exec.run(Tool::Spawner, &strings(&["cancel", id]))?;
+            let receipt = parse(&stopped, "planner_cancel")?;
+            if receipt["run_id"] != id
+                || !matches!(receipt["status"].as_str(), Some("cancelled" | "completed"))
+            {
+                return Err(parameter(
+                    "replan_planner_invalid: could not confirm planner cancellation",
+                ));
+            }
         }
     }
     if run["status"] != "completed" || run["chosen_leg"]["id"] != leg.name {

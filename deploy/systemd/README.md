@@ -208,40 +208,11 @@ The timer reports a verified cycle as `at <main> installed <release>`. If main
 advances during activation, the cycle exits nonzero and reports the newer tip.
 The host keeps the healthy activation and its receipt for the revision it installed.
 
-The rollout policy can register additional source checkouts in `checkout_mirrors`,
-keyed by the name shown in the timer digest. Each entry needs an absolute `root`
-accessible to the host running the timer. For a Windows-native checkout reached
-from WSL, use its mounted root and set `git` to the absolute path of Windows
-`git.exe`. Other mirrors can omit `git` to use the host's default Git executable.
-Each clean `main` mirror advances to the same approved revision when its
-`origin/main` agrees. `CHECKOUT` lines report the prior number of commits behind.
-A dirty or detached mirror keeps its checkout and reports its distance.
-`host-sync --check-release` on the primary checkout reads the local
-`host-sync.json` policy and fails if a listed mirror differs from the primary
-tracking tip. It reads the existing Git refs without fetching.
-The timer looks for other checkouts of the same origin directly under each
-mirror's parent and any absolute directories listed in `checkout_search_dirs`.
-It logs each unregistered path once using a marker in the host's state.
-A mirror failure is reported in the host-sync inbox and retried on the next cycle.
-The cycle still attempts every other mirror and retains the primary activation.
-The timer verifies the primary checkout's tracking tip after the mirror work
-before reporting the whole cycle current.
-
-Host sync reads the candidate's `.claude/settings.json` and deploy manifest
-before moving main. Rollout builds the registered command hooks from the
-candidate and installs them at their manifest paths before advancing the
-checkout. Rollout restores the previous hook
-binaries if activation fails. `--install-release` also installs the hooks
-for the supplied checkout, and `--check-release` checks their executability.
-Declare every command hook's destination in the manifest for all roles.
-Use a literal executable path or the `sh -c '…; exec "$1" MODE' _ "$HOME/…"`
-form in the settings so host sync can resolve the path without executing the hook.
-
-On Linux, host sync also invokes `pg-spawnd mcp-helper-sweep`. It publishes
-`mcp-helper-health.json` in the spawner state directory. Native writer readiness
-includes this observation. The sweep counts matching helpers and their RSS.
-It signals a helper when its inherited owner record proves the run ended and
-its original leader has exited.
+On Linux, run `pg-spawnd mcp-helper-sweep` to publish
+`mcp-helper-health.json` in the spawner state directory. The sweep counts
+matching helpers and their RSS. It signals a helper when its inherited owner
+record proves the run ended and its original leader has exited. Native writer
+readiness reads the latest published observation.
 
 Fleet launches copy the selected MCP configuration into the private run
 directory when it contains a stdio server. Each stdio server runs in its own
@@ -252,7 +223,8 @@ Untagged helpers count toward the alarm. Configure exact command tokens with
 `PG_MCP_HELPER_PATTERNS`, a comma-separated list. `PG_MCP_HELPER_LIMIT` and
 `PG_MCP_HELPER_RSS_LIMIT_MIB` default to 128 processes and 8192 MiB total RSS.
 
-The same timer sweeps test workers and test Keeper daemons separately.
+Use `pg-spawnd mcp-helper-sweep --test-processes` to sweep test workers and
+test Keeper daemons separately.
 `PG_TEST_PROCESS_PATTERNS` overrides its comma-separated command tokens.
 `test-process-health.json` records the PID, age and working directory of each
 process it signals. The sweep reads standalone affected-test runner receipts

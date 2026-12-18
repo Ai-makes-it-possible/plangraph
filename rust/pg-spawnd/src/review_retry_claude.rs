@@ -11,7 +11,9 @@ pub(super) fn pinned(record: &RunRecord, args: &Args, leg: &Value) -> bool {
             || record
                 .get("plan")
                 .is_some_and(|plan| plan["pinned"] == true || plan["p_source"] == "override")
-            || args.get("leg").is_some_and(Value::is_string))
+            || args
+                .get("leg")
+                .is_some_and(|selector| selector == &leg["id"] || selector == "claude-cli"))
 }
 
 /// Read the rendered final answer and require its verdict to name the dispatched head.

@@ -82,7 +82,7 @@ fn skipped_items(brief: &str, log: &str) -> Vec<String> {
 }
 
 impl Host {
-    /// Save the production batch's active writer record before any restored actions start.
+    /// Start a new review budget when activating a saved batch checkpoint.
     pub(super) fn activate_batch(
         &mut self,
         record: &mut Value,
@@ -91,6 +91,10 @@ impl Host {
         deferral: Option<(&str, &pg_worker_core::batch_steps::ReviewRouteCause)>,
     ) -> Result<(), String> {
         native_writer::clear_ended(record, native_writer::SAVED_REOPEN_FIELDS);
+        if let Some(fields) = record.as_object_mut() {
+            fields.remove("review_deadline_head");
+            fields.remove("review_deadline_unix");
+        }
         if let Some((head, cause)) = deferral {
             native_writer::review_record::record_deferral(record, head, cause);
         }
@@ -593,10 +597,21 @@ impl Host {
             .and_then(|(id, _)| (crate::muse::leg()["id"] == id.as_str()).then(|| id.clone()));
         let native_route = if (self.review_override.is_none() || muse_pin.is_some())
             && super::review_route::uses_default_review_cli(&self.review_cli)
+            && crate::muse::role_allowed("review")
             && crate::muse::executable().is_some()
             && pg_worker_core::env_check::has_cli("pg-spawnd")
         {
-            pg_worker_core::review_split::supervisor_review_route(&card, &families)?
+            match pg_worker_core::review_split::supervisor_review_route(&card, &families) {
+                Ok(route) => route,
+                Err(error) => {
+                    let cause = super::review_route::infrastructure(
+                        pg_worker_core::batch_steps::ReviewRouteStage::RoutePreview,
+                        "supervisor_route_preview_failed",
+                        &error,
+                    );
+                    return Ok(super::review_route::deferred(head, cause));
+                }
+            }
         } else {
             None
         };

@@ -90,19 +90,25 @@ pub(crate) fn applies(args: &Args, leg: &Value, on: bool) -> Option<String> {
         .get("role")
         .and_then(Value::as_str)
         .unwrap_or("implement");
-    (on && role != "review" && !is_claude(leg)).then(|| public_scope(&project(args)).into())
+    if on && role != "review" && !is_claude(leg) {
+        return public_scope(&project(args));
+    }
+    None
 }
 pub(crate) fn applies_configured(args: &Args, leg: &Value) -> Option<String> {
     applies(args, leg, configured())
 }
 
-/// Use the public project scope for Plangraph and generic facts elsewhere.
-pub(crate) fn public_scope(project: &str) -> &'static str {
-    if project == "plangraph" {
-        "plangraph"
-    } else {
-        "global"
-    }
+/// Use only a public project scope for a project-bound writer.
+pub(crate) fn public_scope(project: &str) -> Option<String> {
+    use pg_worker_core::hosts::HostRegistry;
+    let public = crate::worker_liveness::registry_path()
+        .ok()
+        .and_then(|path| HostRegistry::load(&path).ok())
+        .map_or(project == "plangraph", |registry| {
+            registry.public_repos.contains(project)
+        });
+    public.then(|| project.to_owned())
 }
 
 /// Runs the og-memory CLI. Tests substitute a fake.
@@ -218,14 +224,14 @@ pub(crate) fn after_run(record: &mut RunRecord, runner: &dyn Runner) {
 
 /// Submit a completed turn's public envelopes from its worktree.
 pub(crate) fn submission(project: &str, cwd: &Path, runner: &dyn Runner) -> Option<Value> {
-    let project = public_scope(project);
+    let project = public_scope(project)?;
     let file = cwd.join(SUBMIT_FILE);
     if !file.is_file() {
         return None;
     }
     let path = file.to_string_lossy();
     Some(
-        match runner.run(&["submit", "--project", project, "--file", &path]) {
+        match runner.run(&["submit", "--project", &project, "--file", &path]) {
             Ok((code, out, err)) => json!({"code":code,
             "report":serde_json::from_str::<Value>(out.trim()).unwrap_or(Value::Null),
             "reason":if code == 0 { Value::Null } else { json!(reason(&err)) }}),

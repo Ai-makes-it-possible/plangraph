@@ -223,6 +223,12 @@ impl LaunchAdapter {
         let mut request = with_head_writers(request, &crate::prompt::repos())?;
         let review_build = admit_review_build(&request, self.resolve_review_build)?;
         if crate::muse::is_muse(&request["leg"]) {
+            let role = request["role"].as_str().unwrap_or("implement");
+            if !crate::muse::role_allowed(role) {
+                return Err(spawn_refused(
+                    "the route policy pauses the Muse harness for this role",
+                ));
+            }
             let executable = crate::muse::executable().ok_or_else(crate::muse::missing)?;
             let mut launch = crate::muse::launch(state, &request, executable)?;
             if let Some(pin) = review_build {
@@ -236,6 +242,7 @@ impl LaunchAdapter {
             }
             return Ok(launch);
         }
+        let python = crate::placement::split_review_python(state, &request["card"])?;
         let defer_inline = request
             .as_object_mut()
             .and_then(|object| object.remove("defer_inline_diff"));
@@ -248,7 +255,6 @@ impl LaunchAdapter {
                 "launch adapter request exceeds the 16 MiB JSON limit",
             ));
         }
-        let python = crate::placement::split_review_python(state, &request["card"])?;
         let mut cmd = if let Some(program) = &self.program {
             if !Path::new(program).is_absolute() {
                 return Err(internal("launch adapter could not start"));
