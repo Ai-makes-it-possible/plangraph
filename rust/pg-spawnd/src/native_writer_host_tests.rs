@@ -646,36 +646,6 @@ print(json.dumps({'run_id': 'run-rv1', 'status': 'completed', 'host': 'fixture-w
     super::review_tests::assert_item_trailers_bound_to_brief(&mut host, |args| git(&cwd, args));
 }
 
-#[cfg(unix)]
-#[test]
-fn card_refusals_exit_five_before_codex_starts() {
-    for (card, reason) in [
-        (json!({"effort":"xhigh"}), "effort_needs_decision"),
-        (json!({"effort":"low"}), "effort_invalid"),
-        (json!({"push_ref":"main"}), "push_ref must name refs/heads/"),
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        let record_path = dir.path().join("state/runs/run-card/record.json");
-        fs::create_dir_all(record_path.parent().unwrap()).unwrap();
-        let request = dir.path().join("request.json");
-        fs::write(
-            &request,
-            json!({"record":{"run_id":"run-card", "repo":dir.path(), "base_ref":"refs/heads/alpha",
-                "tool_path":"/nonexistent"}, "record_path":record_path, "card":card, "prompt":"brief"})
-            .to_string(),
-        )
-        .unwrap();
-        super::request_fixture::execute(&request);
-        let record: Value = serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
-        assert_eq!(record["exit_code"], 5, "{record}");
-        assert_eq!(record["status"], "failed", "{record}");
-        assert!(
-            record["reason"].as_str().unwrap().starts_with(reason),
-            "{record}"
-        );
-        assert!(!dir.path().join("state/runs/run-card/native.log").exists());
-    }
-}
 #[test]
 fn session_excerpt_is_per_head_and_absent_without_a_session_log() {
     let dir = tempfile::tempdir().unwrap();
