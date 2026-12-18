@@ -163,6 +163,9 @@ impl Runs {
                 .and_then(|card| crate::lab::repo(card, &repos));
             crate::lab::guard_leg(&lab, repo, leg)?;
         }
+        let given_writers = (role == "review")
+            .then(|| crate::launch::review_writers(state, args))
+            .transpose()?;
         // The id is claimed before the prompt, the captured config or any record is written
         // into its directory: a refused id leaves every existing run of that id untouched.
         if !dry {
@@ -188,6 +191,9 @@ impl Runs {
         if let Some(token) = args.get(crate::seat_admission::TOKEN_FIELD) {
             base[crate::seat_admission::TOKEN_FIELD] = token.clone();
         }
+        if let Some(group) = args.get(crate::seat_fallback::SELECTED_GROUP) {
+            base["seat_group"] = group.clone();
+        }
         if let Some(part) = part {
             base["seat_group"] = json!(part.group);
             base["review_group"] = part.record();
@@ -210,13 +216,8 @@ impl Runs {
         {
             base["route_reason"] = json!("codex_limited");
         }
-        if role == "review" {
-            base["given_writer_families"] = crate::launch::with_head_writers(
-                &json!({"role":role, "card":args["card"],
-                    "writer_families":args.get("writer_families").cloned().unwrap_or(json!([]))}),
-                &crate::prompt::repos(),
-            )?["writer_families"]
-                .clone();
+        if let Some(writers) = given_writers {
+            base["given_writer_families"] = writers;
             if let Some(decision) = crate::review_part_cli::effort_decision(&args["card"])
                 .filter(|_| args["card"]["effort"] == leg["effort"])
             {

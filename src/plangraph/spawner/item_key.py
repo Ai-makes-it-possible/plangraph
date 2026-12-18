@@ -36,7 +36,6 @@ def annotate_item(record, card, *, inherit=False):
         record['item_keys'] = members
     if record.get('role') == 'review' and (writer_run := native_writer_review(card)):
         record['native_writer_run'] = writer_run
-    if not inherit and record.get('role') == 'review' and isinstance(card, dict) and card.get('effort_decision') and (command := __import__('shutil').which('pg-spawnd')): record.update(__import__('json').loads(__import__('subprocess').run([command, 'review-effort-record'], input=__import__('json').dumps({'effort': card.get('effort'), 'effort_decision': card['effort_decision']}), text=True, capture_output=True, timeout=30).stdout or '{}'))
     if value and record.get('role') == 'review' and not inherit:
         request = record.setdefault('request', {})
         request.update(item_key=value, role='review')

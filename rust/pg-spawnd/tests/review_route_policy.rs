@@ -293,3 +293,71 @@ fn review_effort_record_cli_preserves_launch_decision() {
         );
     }
 }
+
+/// Both compatibility spawns use context-pack annotation in their launch worker.
+#[test]
+fn compatibility_review_effort_uses_the_installed_helper_and_ignores_optional_failures() {
+    let fixture = tempfile::tempdir().unwrap();
+    let install = fixture.path().join(".local/bin");
+    std::fs::create_dir_all(&install).unwrap();
+    let binary = std::path::Path::new(env!("CARGO_BIN_EXE_pg-spawnd"));
+    std::fs::copy(binary, install.join(binary.file_name().unwrap())).unwrap();
+    let output = test_python::command()
+        .args([
+            "-c",
+            r#"
+import json, shutil, subprocess, sys
+from pathlib import Path
+from unittest.mock import patch
+from plangraph.spawner.context_pack import annotate
+from plangraph.spawner.item_key import annotate_item
+
+root = Path(sys.argv[1])
+card = {'effort': 'high', 'effort_decision': 'D-6804'}
+
+def projected(request):
+    record = {'role': 'review', 'status': 'running'}
+    annotate(record, '', request, root)
+    return {k: v for k, v in record.items() if k.startswith(('effort_', 'review_requested_'))}
+
+real_which = shutil.which
+def without_spawner(name, *args, **kwargs):
+    return None if name == 'pg-spawnd' else real_which(name, *args, **kwargs)
+
+with patch('shutil.which', side_effect=without_spawner), patch('pathlib.Path.home', return_value=root):
+    valid = projected(card)
+    invalid = [
+        projected({'effort': object(), 'effort_decision': 'D-6804'}),
+        projected({'effort': 'high', 'effort_decision': object()}),
+    ]
+    for reply in (
+        'invalid JSON', '123', '"str"', '[]', '{"role":"implement"}',
+        '{"effort_decision":"D-6804","review_requested_effort":"high","status":"completed"}',
+        OSError(), subprocess.TimeoutExpired('pg-spawnd', 1),
+        subprocess.CalledProcessError(2, 'pg-spawnd'),
+    ):
+        with patch('subprocess.check_output', **({'side_effect': reply} if isinstance(reply, Exception)
+                                                 else {'return_value': reply})):
+            invalid.append(projected(card))
+    with patch('plangraph.fleet_snapshot._projection_binary', side_effect=RuntimeError('no helper')):
+        invalid.append(projected(card))
+    identity = {'role': 'review', 'status': 'running'}
+    with patch('plangraph.fleet_snapshot._projection_binary', side_effect=AssertionError('identity starts a process')), \
+         patch('shutil.which', side_effect=AssertionError('identity searches PATH')):
+        annotate_item(identity, card)
+print(json.dumps({'valid': valid, 'invalid': invalid, 'identity': identity}))
+"#,
+        ])
+        .arg(fixture.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let output: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        output["valid"],
+        json!({"effort_decision":"D-6804","review_requested_effort":"high"})
+    );
+    assert_eq!(output["invalid"], json!(vec![json!({}); 12]));
+    assert!(output["identity"].get("effort_decision").is_none());
+    assert_eq!(output["identity"]["status"], "running");
+}

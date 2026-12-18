@@ -265,57 +265,12 @@ pub(crate) fn cover(
     crate::review_split::finish_group_seats(state, &group, &ids, args.get("wait_seconds"), false)
 }
 
-/// Dispatch the two exact legs selected by the ordinary review route.
-pub(crate) fn selected_pair(
-    state: &Path,
-    args: &Args,
-    route: &Value,
-    mut start: impl FnMut(&Args, Value) -> Result<Value, ToolError>,
-) -> Result<Value, ToolError> {
-    let Some([first, second]) = route["review_seats"].as_array().map(Vec::as_slice) else {
-        return Err(refused("verdict=MISSING second family".into()));
-    };
-    if first["family"].is_null()
-        || second["family"].is_null()
-        || first["family"] == second["family"]
-    {
-        return Err(refused("verdict=MISSING second family".into()));
-    }
-    let plans: Vec<_> = [first, second]
-        .into_iter()
-        .map(|leg| {
-            let mut plan = route.clone();
-            plan["first_leg"] = leg.clone();
-            plan["legs"] = json!([leg]);
-            plan
-        })
-        .collect();
-    let mut seat = args.clone();
-    seat.insert("wait_seconds".into(), json!(0));
-    seat.insert("no_fallthrough".into(), json!(true));
-    if args.get("dry_run") == Some(&json!(true)) {
-        let records = plans
-            .into_iter()
-            .map(|plan| start(&seat, plan))
-            .collect::<Result<Vec<_>, _>>()?;
-        return Ok(json!({"seats": records}));
-    }
-    let group = format!(
-        "seats-{}",
-        &pg_worker_core::run::record::new_run_id()["run-".len()..]
-    );
-    let result = start_plans(plans, |plan| start(&seat, plan));
-    if let Some(error) = result.failure {
-        return crate::review_split::unstarted_groups(state, &group, &result.ids, 2, error);
-    }
-    crate::review_split::finish_group_seats(
-        state,
-        &group,
-        &result.ids,
-        args.get("wait_seconds"),
-        false,
-    )
-}
+#[path = "selected_review.rs"]
+mod selected;
+pub(crate) use selected::dispatch as selected_pair;
+
+/// Private request metadata set only after the paired dispatch owns its seat group.
+pub(crate) const SELECTED_GROUP: &str = "selected_review_group";
 
 #[cfg(test)]
 #[path = "seat_fallback_tests.rs"]
