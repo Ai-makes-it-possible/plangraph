@@ -1,0 +1,7 @@
+path	disposition	budget	entry points	status
+.docs-map	read	0	mapping for the existing risk assessment	existing
+docs/SPAWNER.md	read	0	measure the tracked guide on pinned main and record its line count in the keeper receipt	existing
+docs/operations/spawner-risk-assessment.md	read	0	confirm the landed risk-assessment move	existing
+tools/check_file_size.py	read	0	run the existing --head --doc-headroom check and record the cap and checker summary in the keeper receipt	existing
+.filesize-baseline	read	0	verify the guide has no baseline exemption	existing
+.filesize-allow	read	0	verify the guide has no allow-list exemption	existing

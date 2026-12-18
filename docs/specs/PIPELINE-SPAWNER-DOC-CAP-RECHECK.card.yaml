@@ -1,0 +1,31 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PIPELINE-SPAWNER-DOC-CAP-RECHECK": {
+      "outcome": "Verify the tracked spawner guide is within its existing effective line limit.",
+      "read_set": [
+        ".docs-map",
+        "docs/SPAWNER.md",
+        "docs/operations/spawner-risk-assessment.md",
+        "tools/check_file_size.py",
+        ".filesize-baseline",
+        ".filesize-allow"
+      ],
+      "write_set": [],
+      "exports": [],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".filesize-allow",
+        ".filesize-baseline"
+      ],
+      "smoke_checks": [
+        "git show 9b942c361cfe597f91bce5c4d73be8ab06c5d430:docs/SPAWNER.md | wc -l"
+      ],
+      "check_cmd": "python3 -B tools/check_file_size.py --head 9b942c361cfe597f91bce5c4d73be8ab06c5d430 --doc-headroom",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 6000
+    }
+  }
+}

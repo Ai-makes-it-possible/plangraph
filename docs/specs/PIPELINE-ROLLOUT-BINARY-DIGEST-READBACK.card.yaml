@@ -1,0 +1,56 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PIPELINE-ROLLOUT-BINARY-DIGEST-READBACK": {
+      "outcome": "Require each rollout host to prove its installed plangraph and pg-spawnd bytes against the artifacts for its configured backup mode.",
+      "read_set": [
+        "rust/plangraph-cli/src/deploy_manifest/stamp.rs",
+        "rust/plangraph-cli/src/host_sync_plan.rs",
+        "rust/plangraph-cli/src/host_sync_release/restart_plan.rs",
+        "rust/plangraph-cli/src/host_sync_release/refresh_main.rs",
+        "rust/worker-core/src/hosts.rs",
+        "rust/plangraph-cli/tests/keeper_host_sync_evidence.rs",
+        ".docs-map",
+        "docs/host-tools.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/host_sync_release.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "rust/plangraph-cli/src/land/deploy_host.rs",
+        "rust/plangraph-cli/src/land/deploy_host_check.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/review.rs",
+        "rust/plangraph-cli/tests/deploy_host_check.rs",
+        "deploy/systemd/README.md",
+        "docs/landing-train.md",
+        "rust/plangraph-cli/src/host_sync.rs",
+        "rust/plangraph-cli/src/host_sync_release/fleet.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_restore.rs",
+        "rust/plangraph-cli/src/land/deploy_evidence_tests.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/fleet.rs",
+        "docs/KEEPER.md",
+        "changelog.d/PIPELINE-ROLLOUT-BINARY-DIGEST-READBACK.md"
+      ],
+      "exports": [
+        "host-sync --check-release REPO HEAD [--with-keeper-backup] with binary digests and selected backup mode",
+        "host-sync --release-receipts REGISTRY --require-head REV --roster FILE --rollout-state DIR"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".filesize-allow",
+        ".filesize-baseline"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout --test deploy_host_check --test keeper_host_sync_evidence && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib land::deploy_evidence_tests",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 55000
+    }
+  }
+}

@@ -1,0 +1,17 @@
+path	disposition	budget	entry points	status
+rust/plangraph-cli/src/host_sync_release.rs	write	320	host-sync release rollout and landed deploy-host	changed
+rust/plangraph-cli/src/host_sync_release/rollout.rs	write	320	host-sync release rollout and landed deploy-host	changed
+rust/plangraph-cli/src/land/deploy_host.rs	write	320	host-sync release rollout and landed deploy-host	changed
+rust/plangraph-cli/src/land/deploy_host_check.rs	write	320	host-sync release rollout and landed deploy-host	changed
+rust/plangraph-cli/tests/host_sync_rollout.rs	write	220	host-sync release rollout and landed deploy-host	changed
+rust/plangraph-cli/tests/host_sync_rollout/review.rs	write	220	host-sync release rollout and landed deploy-host	changed
+rust/plangraph-cli/tests/deploy_host_check.rs	write	220	host-sync release rollout and landed deploy-host	changed
+deploy/systemd/README.md	write	45	host-sync release rollout and landed deploy-host	changed
+docs/landing-train.md	write	45	host-sync release rollout and landed deploy-host	changed
+rust/plangraph-cli/src/host_sync.rs	write	40	host-sync fleet command and usage	changed
+rust/plangraph-cli/src/host_sync_release/fleet.rs	write	190	diagnostic collection and strict fleet readback with per-host backup mode	changed
+rust/plangraph-cli/src/host_sync_release/rollout_restore.rs	write	170	same-revision recovery and receipt rollback	changed
+rust/plangraph-cli/src/land/deploy_evidence_tests.rs	write	110	deploy sequence and receipt parser schema cases	changed
+rust/plangraph-cli/tests/host_sync_rollout/fleet.rs	write	220	strict rollout roster readback for both release stamps	new
+docs/KEEPER.md	write	40	fleet release readback contract	changed
+changelog.d/PIPELINE-ROLLOUT-BINARY-DIGEST-READBACK.md	write	12	rollout binary proof change	new
