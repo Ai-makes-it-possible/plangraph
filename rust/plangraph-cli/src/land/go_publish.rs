@@ -351,11 +351,11 @@ fn publish_row(
     let listing = git::out(&f.data_repo, &["ls-remote", "origin", &reference])?;
     if let Some((head, _)) = listing.split_once('\t') {
         git::out(&f.data_repo, &["fetch", "--quiet", "origin", head])?;
-        let parents = git::out(&f.data_repo, &["show", "-s", "--format=%P", head])?;
         let range = format!("{tip}..{head}");
         let paths = git::out(&f.data_repo, &["diff", "--name-only", &range])?;
         let raw = git::bytes(&f.data_repo, &["show", &format!("{head}:{DECISIONS_LOG}")])?;
-        if parents != tip
+        if stale_rows::row_fork(&f.data_repo, tip, head)?.is_none()
+            || !git::is_ancestor(&f.data_repo, tip, head)?
             || paths != DECISIONS_LOG
             || raw != rows::insert_row(text, table_row)?.into_bytes()
         {
