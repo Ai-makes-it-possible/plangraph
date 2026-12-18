@@ -45,13 +45,21 @@ fn git(cwd: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
-/// Claude Code stores a transcript at <home>/.claude/projects/<cwd, non-alphanumerics as '-'>/<id>.jsonl.
-pub fn transcript_path(home: &Path, cwd: &str, session_id: &str) -> PathBuf {
+/// Resolve Claude Code's state directory from the configured override or the default.
+pub fn claude_config_dir(home: &Path, configured: Option<&Path>) -> PathBuf {
+    configured
+        .filter(|path| !path.as_os_str().is_empty())
+        .map_or_else(|| home.join(".claude"), Path::to_path_buf)
+}
+
+/// Resolve a Claude transcript under the runtime configuration directory.
+pub fn transcript_path(config: &Path, cwd: &str, session_id: &str) -> PathBuf {
     let dir: String = cwd
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
-    home.join(".claude/projects")
+    config
+        .join("projects")
         .join(dir)
         .join(format!("{session_id}.jsonl"))
 }
@@ -207,7 +215,8 @@ impl Host for System {
 
     fn job_state(&self, rec: &Record) -> Option<JobState> {
         let home = PathBuf::from(std::env::var_os("HOME")?);
-        let text = std::fs::read_to_string(job_state_path(&home, rec)?).ok()?;
+        let text =
+            std::fs::read_to_string(job_state_path(&runtime_claude_config(&home), rec)?).ok()?;
         parse_job_state(&text)
     }
 
@@ -246,8 +255,9 @@ impl System {
         let home = PathBuf::from(std::env::var_os("HOME")?);
         match rec.agent() {
             Agent::Claude => {
-                let transcript = transcript_path(&home, rec.str("cwd")?, rec.str("session_id")?);
-                newest(vec![transcript, job_state_path(&home, rec)?])
+                let config = runtime_claude_config(&home);
+                let transcript = transcript_path(&config, rec.str("cwd")?, rec.str("session_id")?);
+                newest(vec![transcript, job_state_path(&config, rec)?])
             }
             Agent::Codex => newest(codex_rollouts(&home, rec.handle()?)),
             // OpenCode keeps one shared database: without a per-session `activity_path` the
@@ -302,13 +312,15 @@ fn mtime_ns(path: &Path) -> Option<u128> {
     Some(m.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos())
 }
 
-/// Resolve a Claude launch's canonical job state file under its home directory.
-pub fn job_state_path(home: &Path, rec: &Record) -> Option<PathBuf> {
-    Some(
-        home.join(".claude/jobs")
-            .join(rec.job_id()?)
-            .join("state.json"),
-    )
+/// Resolve Claude's state directory for the running supervisor.
+fn runtime_claude_config(home: &Path) -> PathBuf {
+    let configured = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
+    claude_config_dir(home, configured.as_deref())
+}
+
+/// Resolve a Claude launch's canonical job state file under its configuration directory.
+pub fn job_state_path(config: &Path, rec: &Record) -> Option<PathBuf> {
+    Some(config.join("jobs").join(rec.job_id()?).join("state.json"))
 }
 
 /// `rollout-*-<thread>.jsonl` under ~/.codex/sessions/<year>/<month>/<day>/.

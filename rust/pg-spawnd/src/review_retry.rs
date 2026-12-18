@@ -365,6 +365,7 @@ type Prepared = (
     String,
     crate::launch::LaunchSpec,
     Option<crate::cli_review::Dispatch>,
+    Option<Value>,
 );
 fn prepare(
     record: &RunRecord,
@@ -386,17 +387,29 @@ fn prepare(
     } else {
         value["cwd"].as_str().unwrap().into()
     };
-    let mut launch = LaunchAdapter::from_env().request(
-        state,
-        &json!({
+    let mut request = json!({
             "run_id":run_id,"job_id":job_id,"role":"review","dry_run":false,"leg":leg,
             "writer_families":args.get("writer_families").cloned().unwrap_or(json!([])),
             "review_of":args.get("review_of"),
             "prompt":args["prompt"],"card":args["card"],"cwd":cwd,"state":state.to_string_lossy()
-        }),
+    });
+    let mut launch = LaunchAdapter::from_env().request_for_launch(
+        state,
+        &mut request,
         Duration::from_secs(30),
     )?;
+    if let (Some(previous), Some(resolved)) = (
+        value["head_sha"].as_str(),
+        crate::launch::resolved_review_head(&request),
+    ) {
+        if previous != resolved {
+            return Err(crate::placement::parameter(
+                "review diff changed between attempts",
+            ));
+        }
+    }
     let review = crate::prompt::prepare_launch_group(args, leg, &mut launch, false, group)?;
+    crate::launch::verify_review_head(&request, review.as_ref())?;
     if let Some(dispatch) = &review {
         if value["head_sha"]
             .as_str()
@@ -409,7 +422,12 @@ fn prepare(
             ));
         }
     }
-    Ok((job_id, launch, review))
+    Ok((
+        job_id,
+        launch,
+        review,
+        request.get("writer_families").cloned(),
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -432,8 +450,11 @@ fn advance(
         .and_then(Path::parent)
         .unwrap();
     let run_id = value["run_id"].as_str().unwrap();
-    let (job_id, mut launch, review) = prepared;
+    let (job_id, mut launch, review, writers) = prepared;
     let mut metadata = json!({"cwd":launch.cwd});
+    if let Some(writers) = writers {
+        metadata["given_writer_families"] = writers;
+    }
     if let Some(review) = review {
         review.apply(&mut metadata);
     } else {
@@ -776,7 +797,7 @@ mod tests {
             &previous,
             1,
             leg.clone(),
-            (new_job_id(), launch, review),
+            (new_job_id(), launch, review, None),
             None,
             None,
             &mut None,
@@ -895,7 +916,7 @@ mod tests {
             &previous,
             1,
             leg.clone(),
-            (new_job_id(), launch, review),
+            (new_job_id(), launch, review, None),
             None,
             slot,
             &mut None,

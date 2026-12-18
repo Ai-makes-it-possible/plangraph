@@ -1,7 +1,9 @@
 use super::{Context, Session, Usage};
 use pg_session_resume::host::{Host, Process};
 use pg_session_resume::record::{Agent, Record};
-use pg_session_resume::system::{codex_rollouts, transcript_path, System, EXIT_WAIT_MS};
+use pg_session_resume::system::{
+    claude_config_dir, codex_rollouts, job_state_path, transcript_path, System, EXIT_WAIT_MS,
+};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -24,13 +26,20 @@ pub(super) fn read(
         log_file: routing.join("session-resume.log"),
         log_failed: false,
     };
+    let config = claude_config_dir(
+        ctx.home,
+        ctx.probe
+            .setting("CLAUDE_CONFIG_DIR")
+            .or_else(|| ctx.env.get("CLAUDE_CONFIG_DIR").map(String::as_str))
+            .map(Path::new),
+    );
     let mut sessions = Vec::new();
     let mut unreadable = 0;
     for path in ctx.probe.list_dir(&records)? {
         if path.extension().is_none_or(|ext| ext != "json") {
             continue;
         }
-        match read_one(ctx, &host, path, include_usage) {
+        match read_one(ctx, &host, &config, path, include_usage) {
             Ok(Some(session)) => sessions.push(session),
             Ok(None) => (),
             Err(_) => unreadable += 1,
@@ -43,6 +52,7 @@ pub(super) fn read(
 fn read_one(
     ctx: &Context<'_>,
     host: &System,
+    claude_config: &Path,
     path: PathBuf,
     include_usage: bool,
 ) -> Result<Option<Session>, String> {
@@ -55,8 +65,8 @@ fn read_one(
         return Ok(None);
     }
     let (runtime_open, children, runtime_activity) = if record.agent() == Agent::Claude {
-        let path = pg_session_resume::system::job_state_path(ctx.home, &record)
-            .ok_or("Claude launch has no job identity")?;
+        let path =
+            job_state_path(claude_config, &record).ok_or("Claude launch has no job identity")?;
         let bytes = ctx
             .probe
             .read_file(&path)?
@@ -105,7 +115,7 @@ fn read_one(
         .map(str::to_owned)
         .unwrap_or_else(|| record.label());
     let role = session_role(&record);
-    let transcript = source(ctx, &record)?;
+    let transcript = source(ctx, claude_config, &record)?;
     let activity = transcript
         .as_ref()
         .map(|path| ctx.probe.stat(path))
@@ -169,7 +179,11 @@ fn session_role(record: &Record) -> String {
 }
 
 /// Resolve the transcript location for a tracked session.
-fn source(ctx: &Context<'_>, record: &Record) -> Result<Option<PathBuf>, String> {
+fn source(
+    ctx: &Context<'_>,
+    claude_config: &Path,
+    record: &Record,
+) -> Result<Option<PathBuf>, String> {
     if let Some(path) = record.str("transcript_path").or_else(|| {
         (record.agent() != Agent::OpenCode)
             .then(|| record.str("activity_path"))
@@ -183,7 +197,7 @@ fn source(ctx: &Context<'_>, record: &Record) -> Result<Option<PathBuf>, String>
     match record.agent() {
         Agent::Claude => Ok(record
             .str("cwd")
-            .map(|cwd| transcript_path(ctx.home, cwd, handle))),
+            .map(|cwd| transcript_path(claude_config, cwd, handle))),
         Agent::Codex => {
             let mut newest = None;
             for path in codex_rollouts(ctx.home, handle) {

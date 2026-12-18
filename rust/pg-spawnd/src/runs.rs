@@ -45,7 +45,7 @@ impl Runs {
             } else {
                 Duration::from_secs(30)
             };
-            crate::launch::LaunchAdapter::from_env().request(state, request, timeout)
+            crate::launch::LaunchAdapter::from_env().request_for_launch(state, request, timeout)
         })
     }
     fn spawn_using(
@@ -55,7 +55,10 @@ impl Runs {
         host: &str,
         role: Value,
         plan: Value,
-        mut launch_adapter: impl FnMut(&Path, &Value) -> Result<crate::launch::LaunchSpec, ToolError>,
+        mut launch_adapter: impl FnMut(
+            &Path,
+            &mut Value,
+        ) -> Result<crate::launch::LaunchSpec, ToolError>,
     ) -> Result<Value, ToolError> {
         crate::lab::guard_prompt(args)?;
         let (run_id, job_id) = (new_run_id(), new_job_id());
@@ -85,13 +88,13 @@ impl Runs {
         } else {
             cwd
         };
-        let launch_req = json!({
+        let mut launch_req = json!({
             "run_id":run_id,"job_id":job_id,"role":role,"dry_run":dry,"leg":leg,
             "writer_families":args.get("writer_families").cloned().unwrap_or(json!([])),
             "review_of":args.get("review_of"),
             "prompt":args["prompt"],"card":args["card"],"cwd":cwd.to_string_lossy(),"state":state.to_string_lossy()
         });
-        let mut launch = launch_adapter(state, &launch_req)?;
+        let mut launch = launch_adapter(state, &mut launch_req)?;
         if role == "review" && shadow.is_none() {
             if let Some(scopes) = crate::review_part_scope::plan(args, &leg, &launch)? {
                 drop(admission);
@@ -111,9 +114,15 @@ impl Runs {
             }
         }
         let review = crate::prompt::prepare_launch(args, &leg, &mut launch, dry)?;
+        crate::launch::verify_review_head(&launch_req, review.as_ref())?;
+        let mut args = args.clone();
+        args.insert(
+            "writer_families".into(),
+            launch_req["writer_families"].clone(),
+        );
         let started = self.start_prepared(
             state,
-            args,
+            &args,
             host,
             &role,
             &plan,

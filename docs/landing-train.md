@@ -491,6 +491,9 @@ later of exact-head acceptance and the latest required check completion.
 The same observation feeds the `pr.ready` oversight check.
 Use `--format count` to get a single JSON number for the feeder's landing
 backlog. The count excludes heads whose review evidence no longer qualifies.
+When ancestry cannot be resolved, the line report starts with `INCOMPLETE`
+and lists the heads it could classify. The count command returns an error
+until the projection is complete.
 
 Provide `--accept-dir DIR` and optionally `--single-seat LEGS` to compare the
 historical receipt with the current train seat policy. The oversight runner
@@ -505,6 +508,8 @@ the repository, head and counting policy. Dispatch it with
 with the same seat settings. Dispatch rechecks the head and seat policy.
 A stale base or an error before seat dispatch keeps the request queued. An
 unknown submission result stays on the request for inspection.
+If an incomplete observation omits the requested head, the request stays
+queued until its status can be established.
 A green gate remains pending until the forge confirms the PR is mergeable.
 
 ## Rebuild a red train

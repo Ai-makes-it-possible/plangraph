@@ -105,9 +105,9 @@ pub(crate) fn observe(
     now: i64,
     accept_dir: Option<&Path>,
     single: Option<&str>,
-) -> Result<Vec<Waiting>, String> {
+) -> Result<(Vec<Waiting>, Option<String>), String> {
     let slug = repository(&git::out(repo, &["remote", "get-url", "origin"])?)?;
-    observe_in_repository(home, repo, &slug, now, accept_dir, single).map(|(rows, _)| rows)
+    observe_in_repository(home, repo, &slug, now, accept_dir, single)
 }
 
 /// Read the same landing projection when the forge repository is explicitly configured.

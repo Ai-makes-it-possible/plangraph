@@ -39,6 +39,7 @@ rust/plangraph-cli/src/feeder/runtime/state.rs -> docs/writer-feeder.md
 rust/plangraph-cli/src/feeder/runtime/capacity_line.rs -> docs/writer-feeder.md
 rust/plangraph-cli/src/feeder/backlog.rs -> docs/writer-feeder.md
 rust/pg-spawnd/src/native_batch_admission.rs -> docs/writer-feeder.md
+rust/pg-spawnd/src/launch_writers.rs -> docs/spawner-reliability.md
 rust/pg-spawnd/tests/feeder_duplicate_batch.rs -> docs/writer-feeder.md
 rust/plangraph-cli/src/batch_spec_facts*.rs -> docs/KEEPER.md
 src/plangraph/fleet_sync/** -> docs/fleet-sync.md

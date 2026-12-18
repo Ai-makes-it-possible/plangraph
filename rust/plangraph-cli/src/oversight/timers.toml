@@ -154,6 +154,11 @@ period = 900
 checks = ["timer.failed", "timer.late"]
 
 [[timer]]
+unit = "plangraph-sccache-check.timer"
+period = 300
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
 unit = "plangraph-stall-watchdog.timer"
 period = 120
 checks = ["timer.failed", "timer.late"]

@@ -90,6 +90,7 @@ fn ready_head_waits_an_hour_and_is_reported_once() {
            *pulls/6) echo '{}';;
            *pulls/7) echo '{}';;
            *pulls[?]*) echo '{}';;
+           *compare/{draft}...{main}) test ! -f \"$HOME/unresolved-ancestry\" || exit 1; echo '{{\"status\":\"diverged\"}}';;
            *compare/{folded}...{main}) echo '{{\"status\":\"ahead\"}}';;
            *compare/*) echo '{{\"status\":\"diverged\"}}';;
            *check-runs*)
@@ -220,4 +221,19 @@ fn ready_head_waits_an_hour_and_is_reported_once() {
         digest.lines().any(|line| line == train_question),
         "{digest}"
     );
+
+    fs::write(home.path().join("unresolved-ancestry"), "").unwrap();
+    let waiting = command(&["land-train", "waiting", "--repo", "."]);
+    assert!(waiting.starts_with("INCOMPLETE ancestry unresolved"));
+    assert!(waiting.lines().any(|line| line == ready_question));
+    let count = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .env_clear()
+        .env("HOME", home.path())
+        .env("PATH", home.path())
+        .args(["land-train", "waiting", "--repo", ".", "--format", "count"])
+        .output()
+        .unwrap();
+    assert!(!count.status.success());
+    assert!(count.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&count.stderr).contains("landing waiting incomplete"));
 }

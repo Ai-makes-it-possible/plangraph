@@ -37,21 +37,36 @@ pub(super) fn report(
     single: Option<&str>,
     count_only: bool,
 ) -> Result<Vec<String>, String> {
-    let rows = crate::oversight::landing_waiting(
+    let (rows, blind) = crate::oversight::landing_waiting(
         home,
         repo,
         chrono::Utc::now().timestamp(),
         accept_dir,
         single,
     )?;
+    render_report(&rows, blind.as_deref(), count_only)
+}
+
+/// Render known rows and refuse a count when the inventory is incomplete.
+fn render_report(
+    rows: &[Waiting],
+    blind: Option<&str>,
+    count_only: bool,
+) -> Result<Vec<String>, String> {
     if count_only {
+        if let Some(reason) = blind {
+            return Err(format!("landing waiting incomplete: {reason}"));
+        }
         let pending = rows
             .iter()
             .filter(|row| !matches!(row.status, Status::ReviewUncounted))
             .count();
         return Ok(vec![pending.to_string()]);
     }
-    Ok(rows.iter().map(Waiting::line).collect())
+    let coverage = blind
+        .into_iter()
+        .map(|reason| format!("INCOMPLETE {reason}"));
+    Ok(coverage.chain(rows.iter().map(Waiting::line)).collect())
 }
 
 impl Waiting {

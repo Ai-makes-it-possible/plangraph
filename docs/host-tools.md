@@ -84,7 +84,8 @@ cache key.
 `plangraph oversight run --check cargo.cache` reports hits, misses, hit rate
 and error counters for the local service since it started. A missing connection
 raises `oversight.blind`. An error count above zero opens a cache finding.
-Workers collect the same line through `plangraph-sccache-check.timer`.
+Workers collect the same line through `plangraph-sccache-check.timer` every five
+minutes. Oversight uses that interval to check whether the timer is late.
 
 For a cross-worktree trial, prepare two clean checkouts of the same head on the
 build drive. Set `PG_CACHE_CHECKOUT_FIRST` and `PG_CACHE_CHECKOUT_SECOND` to
@@ -452,6 +453,8 @@ An unreadable source produces a blind finding.
 Unreadable native run records and quota windows report partial coverage while
 readable entries still contribute evidence. Missing session measurements also
 report partial coverage, so the inbox retains findings without a fresh reading.
+The Claude census reads job state and transcripts from `CLAUDE_CONFIG_DIR`
+when it is set, defaulting to `~/.claude`.
 Unresolved forge comparisons and individual unit errors also leave their
 observations partial. The runner still publishes findings it can establish from
 the remaining heads or units.

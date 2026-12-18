@@ -209,11 +209,32 @@ fn expected_role_with_unknown_activity_is_incomplete() {
 #[cfg(target_os = "linux")]
 #[test]
 fn claude_job_census_uses_main_assistant_usage_and_published_seat_name() {
+    claude_job_census(false);
+}
+
+/// A relocated Claude config supplies both the live job and its transcript.
+#[cfg(target_os = "linux")]
+#[test]
+fn claude_job_census_uses_the_configured_runtime_directory() {
+    claude_job_census(true);
+}
+
+#[cfg(target_os = "linux")]
+fn claude_job_census(relocated: bool) {
     use serde_json::{json, Value};
     let home = tempfile::tempdir().unwrap();
     let records = home.path().join(".local/state/routing/launch/sessions");
     let cwd = home.path().join("checkout");
     let cwd = cwd.to_str().unwrap();
+    let claude = home.path().join(if relocated {
+        "relocated-claude"
+    } else {
+        ".claude"
+    });
+    let mut env = std::collections::BTreeMap::new();
+    if relocated {
+        env.insert("CLAUDE_CONFIG_DIR".into(), claude.to_str().unwrap().into());
+    }
     let mut probe = FakeProbe::default();
     for (job, state) in [
         ("job1", "working"),
@@ -228,11 +249,7 @@ fn claude_job_census_uses_main_assistant_usage_and_published_seat_name() {
                 "session_id":job,"job_id":job,"cwd":cwd,"context_window":400000})
             .to_string(),
         );
-        let job_path = home
-            .path()
-            .join(".claude/jobs")
-            .join(job)
-            .join("state.json");
+        let job_path = claude.join("jobs").join(job).join("state.json");
         let bytes = if state == "corrupt" {
             "{".into()
         } else {
@@ -240,7 +257,7 @@ fn claude_job_census_uses_main_assistant_usage_and_published_seat_name() {
         };
         probe.file(job_path, 2, 100, bytes);
     }
-    let transcript = pg_session_resume::system::transcript_path(home.path(), cwd, "job1");
+    let transcript = pg_session_resume::system::transcript_path(&claude, cwd, "job1");
     let events = [
         json!({"type":"assistant","timestamp":"1970-01-01T00:01:30Z",
                "message":{"usage":{"input_tokens":300000,"cache_read_input_tokens":10000}}}),
@@ -257,7 +274,7 @@ fn claude_job_census_uses_main_assistant_usage_and_published_seat_name() {
         check: &config::Check::test("session.silent", 60),
         config: &config::Config::parse(config::BUILTIN).unwrap(),
         probe: &probe,
-        env: &Default::default(),
+        env: &env,
         home: home.path(),
         host: "fixture",
         roles: &Default::default(),
