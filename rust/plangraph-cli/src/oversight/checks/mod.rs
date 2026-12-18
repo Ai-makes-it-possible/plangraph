@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
 
 mod alpha;
+mod cargo_cache;
 mod cargo_queue;
 #[cfg(test)]
 mod cargo_queue_tests;
@@ -22,6 +23,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     friction::ID,
     ready::ID,
     cargo_queue::ID,
+    cargo_cache::ID,
     alpha::ID,
     retirement::ID,
 ];
@@ -56,6 +58,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         friction::ID => friction::evaluate(ctx),
         ready::ID => ready::evaluate(ctx),
         cargo_queue::ID => cargo_queue::evaluate(ctx),
+        cargo_cache::ID => cargo_cache::evaluate(ctx),
         alpha::ID => alpha::evaluate(ctx),
         retirement::ID => retirement::evaluate(ctx),
         "feeder.error" => feeder::evaluate(ctx),

@@ -140,6 +140,12 @@ These are performance goals, not assertions to weaken when a host is overloaded.
 
 ## Preflight Rust target and sccache
 
+A clean persistent fast-check slot advances with an ordinary detached
+checkout, preserving timestamps of unchanged files even when Git has stale
+index stat data. A slot with tracked edits uses a forced checkout to restore
+the requested tree. Fast-check Cargo output uses plain diagnostics for the
+check log and its parsers.
+
 Install the repository-pinned cargo-nextest release (see `.github/actions/setup-nextest/action.yml`)
 for Rust preflight. Ordinary preflight runs the selected Rust cases using
 `rust/.config/nextest.toml` (`preflight --lane`, the push gate, runs formatting and
