@@ -4,9 +4,9 @@ Model selection is governed by a unified two-stage lexicographic optimization al
 
 ```mermaid
 flowchart TD
-    Candidates["Candidate Models (from SQLite / Combo)"] --> GateContext{"Phase 1 Gate:\nContext >= need_tokens?"}
+    Candidates["Candidate Models (from SQLite / Combo)"] --> GateContext{"Phase 1 Gate:\nContext >= floor(need_tokens * tau_role)?"}
     GateContext -- No --> Drop1["Rejected"]
-    GateContext -- Yes --> GateCliff{"Phase 1 Gate:\nneed_tokens * tau_role <= price_cliff?"}
+    GateContext -- Yes --> GateCliff{"Phase 1 Gate:\nfloor(need_tokens * tau_role) <= price_cliff?"}
     GateCliff -- No --> Drop2["Rejected (Price Cliff Buffer Guard)"]
     GateCliff -- Yes --> GateIntel{"Phase 1 Gate:\nI(M) >= I_min?"}
     GateIntel -- No --> Drop3["Dropped (or relaxed if empty)"]
@@ -22,10 +22,10 @@ flowchart TD
 
 Every candidate model $M$ must satisfy three hard gates:
 
-1. **Context Capacity**: $\text{Context}(M) \ge \text{need\_tokens}$
+1. **Context Capacity**: $\text{Context}(M) \ge \lfloor\text{need\_tokens} \times \tau_{\text{role}}\rfloor$
 2. **Multi-Turn Price Cliff Trajectory Buffer**:
    To prevent multi-turn tool calling loops from crossing catastrophic pricing thresholds (e.g. Anthropic Claude Haiku 100K token price cliff), `need_tokens` is scaled by a role-specific trajectory factor $\tau_{\text{role}}$:
-   $$\text{Trajectory Tokens} = \text{need\_tokens} \times \tau_{\text{role}}$$
+   $$\text{Trajectory Tokens} = \lfloor\text{need\_tokens} \times \tau_{\text{role}}\rfloor$$
    $$\text{Gate}_{\text{cliff}}(M) = \begin{cases} \text{Pass} & \text{if } M.\text{price\_cliff\_tokens} \text{ is None or } \text{Trajectory Tokens} \le M.\text{price\_cliff\_tokens} \\ \text{Reject} & \text{otherwise} \end{cases}$$
 
 | Role | Trajectory Factor $\tau_{\text{role}}$ | Rationale |
