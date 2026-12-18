@@ -45,3 +45,24 @@ documentation = "docs/spawner-ps.md#b16-bundle-replay"
 
 ["pg-disk-hygiene affected-test scratch"]
 documentation = "docs/host-tools.md"
+
+["plangraph feed --once --dry-run --record-shadow"]
+documentation = "docs/writer-feeder.md#scheduled-shadow-decisions"
+
+["plangraph feed windows-ram-sample"]
+documentation = "docs/writer-feeder.md#windows-task-samples"
+
+["plangraph oversight run --check feeder.shadow"]
+documentation = "docs/writer-feeder.md#scheduled-shadow-decisions"
+
+["plangraph land-train waiting --format count"]
+documentation = "docs/writer-feeder.md#independent-admission-limits"
+
+["plangraph oversight run --due"]
+documentation = "skills/plangraph-oversight/references/detection.md#landing-and-writer-health"
+
+["plangraph oversight collect"]
+documentation = "docs/operations/oversight-inbox.md"
+
+["plangraph oversight baseline --accept"]
+documentation = "docs/operations/oversight-inbox.md"

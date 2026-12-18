@@ -88,7 +88,7 @@ pub(crate) fn dispatch(
                         dry,
                         scopes,
                         &mut |state, request| {
-                            crate::launch::LaunchAdapter::from_env().request(
+                            crate::launch::LaunchAdapter::from_env().request_for_launch(
                                 state,
                                 request,
                                 std::time::Duration::from_secs(30),

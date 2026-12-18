@@ -1,5 +1,6 @@
 //! Exact-head landing diagnostics shared by the CLI and the oversight inbox.
 use serde::Serialize;
+use std::path::Path;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -26,6 +27,46 @@ pub(crate) struct Waiting {
     pub recheck: Option<super::reseat::Owner>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recheck_state: Option<String>,
+}
+
+/// Read the landing projection and render either its backlog count or status lines.
+pub(super) fn report(
+    home: &Path,
+    repo: &Path,
+    accept_dir: Option<&Path>,
+    single: Option<&str>,
+    count_only: bool,
+) -> Result<Vec<String>, String> {
+    let (rows, blind) = crate::oversight::landing_waiting(
+        home,
+        repo,
+        chrono::Utc::now().timestamp(),
+        accept_dir,
+        single,
+    )?;
+    render_report(&rows, blind.as_deref(), count_only)
+}
+
+/// Render known rows and refuse a count when the inventory is incomplete.
+fn render_report(
+    rows: &[Waiting],
+    blind: Option<&str>,
+    count_only: bool,
+) -> Result<Vec<String>, String> {
+    if count_only {
+        if let Some(reason) = blind {
+            return Err(format!("landing waiting incomplete: {reason}"));
+        }
+        let pending = rows
+            .iter()
+            .filter(|row| !matches!(row.status, Status::ReviewUncounted))
+            .count();
+        return Ok(vec![pending.to_string()]);
+    }
+    let coverage = blind
+        .into_iter()
+        .map(|reason| format!("INCOMPLETE {reason}"));
+    Ok(coverage.chain(rows.iter().map(Waiting::line)).collect())
 }
 
 impl Waiting {

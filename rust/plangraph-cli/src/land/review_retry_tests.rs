@@ -1,5 +1,22 @@
 use super::*;
 
+/// A missing head stays unclassified during a partial sample, while a known head can retry.
+#[test]
+fn review_retry_distinguishes_incomplete_inventory_from_a_settled_head() {
+    let blind = Some("ancestry unresolved");
+    let missing = still_needs_review(&[], "requested-head", blind).unwrap_err();
+    assert!(missing.contains("observation incomplete"), "{missing}");
+    let settled = still_needs_review(&[], "requested-head", None).unwrap_err();
+    assert!(settled.contains("no longer needs"), "{settled}");
+    let rows = [Waiting::new(
+        "requested-head".into(),
+        100,
+        160,
+        Status::ReviewUncounted,
+    )];
+    assert!(still_needs_review(&rows, "requested-head", blind).is_ok());
+}
+
 #[test]
 fn an_uncounted_young_head_has_one_exact_review_request() {
     let home = tempfile::tempdir().unwrap();
