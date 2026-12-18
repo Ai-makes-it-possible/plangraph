@@ -178,3 +178,15 @@ fn close_watch_checks_rate_age_and_ready_work() {
     items.pop();
     assert!(closures(&items, "plangraph", 1061, 60, 900).0.is_empty());
 }
+
+/// Writers can publish a shorter or longer review budget than the oversight default.
+#[test]
+fn writer_review_holds_use_the_published_deadline() {
+    let run = json!({"run_id":"writer", "role":"implement", "status":"waiting",
+        "review_wait_started":1000, "review_deadline_unix":2800});
+    assert!(review_holds(std::slice::from_ref(&run), 2800, 3600).is_empty());
+    assert_eq!(
+        review_holds(&[run], 2801, 3600)[0].evidence["deadline"],
+        2800
+    );
+}

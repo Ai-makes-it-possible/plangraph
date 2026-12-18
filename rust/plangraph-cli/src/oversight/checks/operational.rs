@@ -192,13 +192,13 @@ fn review_holds(rows: &[Value], now: i64, limit: i64) -> Vec<Signal> {
                 return None;
             }
             let id = row["run_id"].as_str()?;
-            let start = if row["role"] == "review" {
-                seconds(&row["started"])?
+            let (started, deadline) = if row["role"] == "review" {
+                (&row["started"], &row["expected_end"])
             } else {
-                seconds(&row["review_wait_started"])?
+                (&row["review_wait_started"], &row["review_deadline_unix"])
             };
-            let deadline =
-                seconds(&row["expected_end"]).unwrap_or_else(|| start.saturating_add(limit));
+            let start = seconds(started)?;
+            let deadline = seconds(deadline).unwrap_or_else(|| start.saturating_add(limit));
             (now > deadline).then(|| {
                 signal(
                     id,
