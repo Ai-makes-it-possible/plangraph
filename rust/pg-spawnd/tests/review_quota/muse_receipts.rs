@@ -51,7 +51,12 @@ fn install_plan(fixture: &Fixture, repo: &Path, next: &Value, prelude: &str) {
         "{prelude}\nprintf '%s\\n' {}",
         shell_quote(&answer.to_string())
     );
-    let fallback = json!({"argv":["/bin/sh","-ec",script],"cwd":repo,"env":{},
+    let env = if next["harness"] == "opencode" {
+        crate::common::opencode_review_env(fixture.state.path())
+    } else {
+        json!({})
+    };
+    let fallback = json!({"argv":["/bin/sh","-ec",script],"cwd":repo,"env":env,
         "prompt":"review","stdin":"review","warnings":null,"events":null});
     fs::write(
         fixture.state.path().join("launch"),

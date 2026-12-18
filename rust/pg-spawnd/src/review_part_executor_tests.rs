@@ -48,9 +48,10 @@ fn split_executor_dry_run_uses_valid_cards_and_returns_full_preview_records() {
     .as_object()
     .unwrap()
     .clone();
-    let spec =
-        json!({"argv":["/bin/true"],"cwd":checkout,"env":{},"stdin":"review","prompt":"review"});
-    std::fs::create_dir_all(&state).unwrap();
+    let seat_config = state.join("seat-config");
+    std::fs::create_dir_all(&seat_config).unwrap();
+    let spec = json!({"argv":["/bin/true"],"cwd":checkout,
+        "env":{"OPENCODE_CONFIG_DIR":seat_config},"stdin":"review","prompt":"review"});
     std::fs::write(
         state.join("fixture-launch.json"),
         serde_json::to_vec(&spec).unwrap(),
@@ -93,6 +94,10 @@ fn split_executor_dry_run_uses_valid_cards_and_returns_full_preview_records() {
                 );
                 assert_eq!(forwarded["writer_families"], json!(["fixture-writer"]));
                 assert!(forwarded.get("defer_inline_diff").is_none());
+                assert_eq!(
+                    spec.env["OPENCODE_CONFIG"],
+                    seat_config.join("opencode.json").to_str().unwrap()
+                );
                 Ok(spec)
             };
         let spec = prepare(&legacy)?;

@@ -59,7 +59,8 @@ fn quota_tries_replacement(status: u16, alternative: &str, diagnostic: &str, ski
     let launch = |command: &str| {
         shell_quote(
             &json!({"argv":["/bin/sh","-c",command],"cwd":fixture.state.path(),
-            "env":{},"prompt":"review","stdin":"review","warnings":null,"events":null})
+            "env":crate::common::opencode_review_env(fixture.state.path()),
+            "prompt":"review","stdin":"review","warnings":null,"events":null})
             .to_string(),
         )
     };
