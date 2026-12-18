@@ -345,7 +345,7 @@ fn native_weak_review_exits_as_missing_verdict_without_running_gates() {
         fn review(&mut self, head: &str, _: Option<&Value>) -> Result<Value, String> {
             Ok(
                 json!({"status":"no_verdict", "verdict":"no_verdict", "reason":"weak_verdict",
-                    "head":head, "first_finding":"MED unrelated:2 - fixture finding"}),
+                    "head":head, "first_finding":"MED unrelated:2 - fixture finding quotes seat_queue_timeout:"}),
             )
         }
         fn gates(&mut self) -> Result<(), String> {
@@ -360,7 +360,9 @@ fn native_weak_review_exits_as_missing_verdict_without_running_gates() {
     let reason = record["reason"].as_str().unwrap();
     assert!(reason.starts_with("weak_verdict"));
     assert!(
-        reason.ends_with(": weak_verdict: MED unrelated:2 - fixture finding"),
+        reason.ends_with(
+            ": weak_verdict: MED unrelated:2 - fixture finding quotes seat_queue_timeout:"
+        ),
         "{reason}"
     );
     assert!(record["review"].is_null());
@@ -373,9 +375,9 @@ fn batch_fix_unset_writer_effort_is_high() {
     assert_eq!(writer_effort(&json!({"effort":null})).unwrap(), "high");
 }
 
-/// An approved effort reaches the writer command under the current default policy.
+/// Explicit effort decisions can override the default of high.
 #[test]
-fn writer_effort_is_medium_unless_a_decision_names_a_higher_one() {
+fn writer_effort_defaults_to_high_and_audits_overrides() {
     assert_eq!(writer_effort(&json!({})).unwrap(), "high");
     assert_eq!(
         writer_effort(&json!({"effort":"medium","effort_decision":"D-6397"})).unwrap(),

@@ -31,8 +31,8 @@ pub(crate) fn execute_turn(
     let mut session = session.map(str::to_owned);
     let mut prompt = prompt.to_owned();
     loop {
-        let actual = execute_one_turn(driver, record, session.as_deref(), &prompt)?;
-        let Some(refusal) = driver.language_refusal().map_err(|error| (6, error))? else {
+        let (actual, refusal) = execute_one_turn(driver, record, session.as_deref(), &prompt)?;
+        let Some(refusal) = refusal else {
             return Ok(actual);
         };
         prompt = python_port_prompt(driver, record, &refusal)?;
@@ -69,7 +69,7 @@ fn execute_one_turn(
     record: &mut Value,
     session: Option<&str>,
     prompt: &str,
-) -> Result<String, (i32, String)> {
+) -> Result<(String, Option<String>), (i32, String)> {
     if let Some(failure) = record["gitconfig_gate_failure"].as_str() {
         return Err((7, failure.into()));
     }
@@ -110,7 +110,16 @@ fn execute_one_turn(
         record["session_id"] = json!(session_id);
         record["resumes"] = json!(0);
     }
-    if let Ok(head) = driver.head() {
+    let language_refusal = if result.is_ok() {
+        driver.language_refusal().map_err(|error| (6, error))?
+    } else {
+        None
+    };
+    if let Some(head) = record["gitconfig_gate_failure"]
+        .is_null()
+        .then(|| driver.head().ok())
+        .flatten()
+    {
         super::stage::record(record, "writing", &head, started);
         record["final_head"] = json!(head);
         if result.is_ok() {
@@ -121,7 +130,7 @@ fn execute_one_turn(
             record["writer_slice_keys"] = json!(owned);
         }
         driver.save(record).map_err(|e| (6, e))?;
-        if result.is_ok() {
+        if result.is_ok() && language_refusal.is_none() {
             require_committed_worktree(driver)?;
             let receipt = match driver.define_writer_slices(record, &head) {
                 Ok(Some(report)) => {
@@ -144,23 +153,25 @@ fn execute_one_turn(
         }
     }
     driver.save(record).map_err(|e| (6, e))?;
-    result.map_err(|e| {
-        let code = if e.starts_with(pg_worker_core::host_readiness::SANDBOX_UNAVAILABLE) {
-            2
-        } else if e.starts_with("kill_incomplete:")
-            || e.starts_with("preflight_uv:")
-            || e.starts_with("preflight_write:")
-        {
-            7
-        } else if e.starts_with(super::quota::PREFIX) {
-            super::quota::EXIT
-        } else if e.starts_with(crate::gitconfig_guard::turn::FAILURE) {
-            7
-        } else {
-            6
-        };
-        (code, e)
-    })
+    result
+        .map(|session| (session, language_refusal))
+        .map_err(|e| {
+            let code = if e.starts_with(pg_worker_core::host_readiness::SANDBOX_UNAVAILABLE) {
+                2
+            } else if e.starts_with("kill_incomplete:")
+                || e.starts_with("preflight_uv:")
+                || e.starts_with("preflight_write:")
+            {
+                7
+            } else if e.starts_with(super::quota::PREFIX) {
+                super::quota::EXIT
+            } else if e.starts_with(crate::gitconfig_guard::turn::FAILURE) {
+                7
+            } else {
+                6
+            };
+            (code, e)
+        })
 }
 
 /// Require a clean index and tracked worktree at a writer boundary.
