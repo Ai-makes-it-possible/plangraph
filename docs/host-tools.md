@@ -435,15 +435,15 @@ prints unresolved findings when friction is unacknowledged or coverage is incomp
 
 For a green PR into main, the inbox and resume digest print
 `READY <pr> <head> since <time>: merge?` after an hour with both exact-head
-acceptance and green required checks. This includes the train PR itself.
-Run `plangraph land-train waiting --repo DIR` to see the
+acceptance and green required checks. Check queued pull requests against the [landing rules](../AGENTS.md#branches-and-landing).
+`plangraph land-train waiting --repo DIR` reports the
 current state and age of the repository’s accepted heads, including those with
 draft, red, conflicting, or missing pull requests. An acceptance voided by
 policy is queued for native recheck on its owning worker. Without a local
 owner, the finding links to a durable review request for manual dispatch.
 A green PR remains pending while the forge computes mergeability.
 
-`alpha.intake` reports writer heads that have waited 15 minutes outside alpha,
+The legacy `alpha.intake` check reports writer heads that have waited 15 minutes outside alpha,
 merge conflicts immediately, and red joined checks. Malformed rows make the
 observation incomplete while valid rows still produce findings. The feeder check reports writer places
 that have sat idle alongside ready work for 15 minutes.

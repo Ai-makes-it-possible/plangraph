@@ -1,13 +1,18 @@
 # Cross-host ps
 
-`python3 -m plangraph.spawner.cli ps --all-hosts` uses the same merged listing
-as MCP `plangraph_agent_ps` (plain `ps` also includes configured hosts).
-Without site configuration, ps retains its local-only behavior. An optional
+`plangraph-spawn ps` and MCP `plangraph_agent_ps` read the same fleet view.
+`--all-hosts` is an alias for the default. `--local` reads this host's stored
+records and `--active` omits terminal local history. Without site configuration,
+the listing can still report local records. An optional
 `$XDG_CONFIG_HOME/plangraph/ps-hosts.json` (default: `~/.config/plangraph/ps-hosts.json`)
 supplies `{"hosts": [{"name": "display-label", "target": "ssh-alias"}]}`.
 Keep this file private and outside the repository. Names are public display
 labels; targets and transport stderr never appear in replies.
-Each POSIX host needs `python3` and plangraph available to its SSH shell.
+The installed view uses the bounded `runs --changed-since` transport. Each
+owner needs `pg-spawnd` available to its SSH shell.
+
+The explicit Python compatibility collector needs `python3` and plangraph
+available to the SSH shell on each POSIX host.
 Windows entries use `win_src`, for example `C:/source space/plangraph/src`;
 the command normalizes path separators for cmd.exe, groups the source guard
 so an existing directory reaches Python, and runs
@@ -39,3 +44,39 @@ expose reasons.
 The shared roster merger gives the owning host's observation priority when
 several rows carry the same run ID. The mirror can supply missing batch
 metadata. Process and host measurements come from the owning observation.
+
+## Owner projection
+
+The dispatcher stores the latest owner metadata and the last contiguous cursor
+for each host in `run-lifecycle/owner-projection.json`. A successful read can
+advance this cursor only with a complete page. A failed or discontinuous page
+keeps its last bookmark, and a later read tries again. Remote origin receipts
+remain visible as `unknown` with `owner_freshness: quarantined` until the owner
+answers for the run. A verified terminal owner row removes the active entry.
+The same refresh supplies installed `wait`, `status` and metadata `result`, as
+well as MCP status and bounded spawn waits. Concurrent readers retry the short
+publication lock within the query budget. A live observation from the same
+generation leaves a settled dispatcher receipt intact. For legacy receipts,
+an owner start after the recorded end can establish a resumed round. A
+dispatcher cancellation remains visible during an owner outage. Wait and
+active PS recognize ended runs with legacy terminal status names.
+
+### B16 bundle replay
+
+Replay an extracted bundle with the daemon from the release under test.
+
+```sh
+PLANGRAPH_B16_BUNDLE=./bundle pg-spawnd replay-b16 b16.tsv
+```
+
+The command joins `owner/runs/<run-id>/record.json` and
+`dispatcher/<run-id>/record.json` by run ID. The bundle's `runs.tsv` is an
+inventory. The paired record files determine which runs are replayed.
+Replay publishes the captured owner records into a temporary journal, then
+applies its pages to the captured dispatcher receipts with the dispatcher
+projection. It uses no live state or network transport.
+
+The report has one row per pair in run ID order, with `run_id`, `owner_state`
+and `dispatcher_state` columns. The command prints the terminal and still
+running counts. An unset or empty `PLANGRAPH_B16_BUNDLE` skips the replay
+without writing the report.

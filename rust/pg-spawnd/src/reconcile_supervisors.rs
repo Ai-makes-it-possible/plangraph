@@ -1,5 +1,7 @@
 //! Settle detached supervisor records on the host that owns their PIDs.
 
+#[cfg(unix)]
+use pg_spawnd::unix_process::pid_gone;
 use serde_json::Value;
 use std::path::Path;
 
@@ -8,7 +10,7 @@ use std::path::Path;
 pub(super) fn gone(record: &Value) -> Option<u32> {
     use std::io::Read;
 
-    if record["overflow_remote"] == true || record["origin_receipt"] == true {
+    if !super::reap::eligible(record) {
         return None;
     }
     // Earlier native resumes updated this pair before publishing `running`, while the
@@ -16,12 +18,18 @@ pub(super) fn gone(record: &Value) -> Option<u32> {
     if record["run_kind"] == "native-codex" {
         let native_pid = record["pid"].as_u64().and_then(valid_pid);
         if let Some((pid, start)) = native_pid.zip(record["pid_start"].as_u64()) {
-            return process_gone(pid, Some(start)).then_some(pid);
+            return pid_gone(pid, Some(start)).then_some(pid);
         }
+    }
+    let child = record["pid"].as_u64().and_then(valid_pid);
+    if child.is_some_and(|pid| !pid_gone(pid, record["pid_start"].as_u64())) {
+        return None;
     }
     let pid = if record["supervisor_pid"].is_null() {
         // Older supervisors wrote the PID beside their stderr log.
-        let log = record["supervisor_stderr_path"].as_str()?;
+        let Some(log) = record["supervisor_stderr_path"].as_str() else {
+            return child.filter(|_| record["pid_start"].is_u64());
+        };
         let mut text = String::new();
         pg_spawnd::record_file::open_record(Path::new(&format!("{log}.pid")))
             .ok()?
@@ -32,7 +40,7 @@ pub(super) fn gone(record: &Value) -> Option<u32> {
     } else {
         valid_pid(record["supervisor_pid"].as_u64()?)?
     };
-    process_gone(pid, record["supervisor_pid_start"].as_u64()).then_some(pid)
+    pid_gone(pid, record["supervisor_pid_start"].as_u64()).then_some(pid)
 }
 
 /// Accept only positive PIDs representable by the platform's process probe.
@@ -40,36 +48,6 @@ pub(super) fn gone(record: &Value) -> Option<u32> {
 fn valid_pid(pid: u64) -> Option<u32> {
     let pid = i32::try_from(pid).ok()?;
     (pid > 0).then_some(pid as u32)
-}
-
-/// Process identity comes from procfs, including the original start tick when recorded.
-#[cfg(target_os = "linux")]
-fn process_gone(pid: u32, expected_start: Option<u64>) -> bool {
-    use pg_worker_core::run::group_unix::parse_stat;
-    use std::io::ErrorKind;
-
-    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Ok(stat) => parse_stat(&stat).is_some_and(|(state, _, start)| {
-            matches!(state, 'Z' | 'X') || expected_start.is_some_and(|expected| start != expected)
-        }),
-        // Procfs can hide a live process belonging to another user.
-        Err(error) if error.kind() == ErrorKind::NotFound => pid_missing(pid),
-        Err(_) => false,
-    }
-}
-
-/// Preserve the legacy existence probe on Unix hosts without Linux procfs.
-#[cfg(all(unix, not(target_os = "linux")))]
-fn process_gone(pid: u32, _: Option<u64>) -> bool {
-    pid_missing(pid)
-}
-
-/// Distinguish an absent PID from one we lack permission to observe.
-#[cfg(unix)]
-fn pid_missing(pid: u32) -> bool {
-    // SAFETY: a positive, validated PID and signal zero only query process existence.
-    (unsafe { libc::kill(pid as i32, 0) == -1 })
-        && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
 /// Windows supervisor records have no POSIX liveness proof.
@@ -86,6 +64,12 @@ pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
     let Some(dir) = path.parent() else {
         return record;
     };
+    if !dir
+        .symlink_metadata()
+        .is_ok_and(|metadata| metadata.is_dir())
+    {
+        return record;
+    }
     let Some(id) = dir
         .file_name()
         .and_then(|name| name.to_str())
@@ -167,6 +151,31 @@ mod tests {
     #[test]
     fn dead_supervisor_frees_placement_and_ends_on_ps() {
         let state = tempfile::tempdir().unwrap();
+        // Exercise MCP dispatch with an isolated fleet configuration in this test process.
+        if std::env::var_os("FIXTURE_LOCAL_SUPERVISOR_PS").is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    concat!(
+                        module_path!(),
+                        "::dead_supervisor_frees_placement_and_ends_on_ps"
+                    )
+                    .split_once("::")
+                    .unwrap()
+                    .1,
+                ])
+                .env("FIXTURE_LOCAL_SUPERVISOR_PS", "1")
+                .env("HOME", state.path())
+                .env("XDG_CONFIG_HOME", state.path().join("config"))
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            assert!(
+                String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                "{output:?}"
+            );
+            return;
+        }
         let mut supervisor = std::process::Command::new("true").spawn().unwrap();
         let pid = supervisor.id();
         supervisor.wait().unwrap();
@@ -251,11 +260,11 @@ mod tests {
         record["supervisor_pid"] = Value::Null;
         assert_eq!(gone(&record), Some(expired_pid));
 
-        // A detached harness's supervisor owns the run even while its child is alive.
+        // A verified live child retains the run after the detached supervisor exits.
         record["pid"] = json!(pid);
         record["pid_start"] = json!(start);
         record["supervisor_pid"] = json!(expired_pid);
-        assert_eq!(gone(&record), Some(expired_pid));
+        assert_eq!(gone(&record), None);
     }
 
     /// Windows leaves a record with only POSIX supervisor evidence untouched.

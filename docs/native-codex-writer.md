@@ -514,9 +514,10 @@ prevent a resume. Before starting the next turn, the worker saves the run as
 `running` with the resume supervisor's PID and Linux start tick. See the
 [native writer run contract](native-codex-writer.md).
 
-Terminal writer runs hand committed work from completed review fix turns and
-other turns to alpha. The default base is `refs/heads/alpha-good`. A card that
-pins another work base supplies `base_reason`.
+Follow the [branch and landing rules](../AGENTS.md#branches-and-landing) for
+native writer work: start from green main and return the committed head for its
+pull request. Report any launcher base or publication behavior that conflicts
+with those rules. A card that pins a work base supplies `base_reason`.
 Batch completion reads item dispositions from the same status path published
 in the run record. For an admitted run it uses the lane's recorded membership,
 so headings in the brief body cannot add work to the batch.

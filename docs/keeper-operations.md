@@ -267,6 +267,14 @@ the last 7 days.
 
 ## Merge refresh readback
 
+Keeper uses `plangraph keeper-policy refresh-merged-default-ref` to fetch
+the configured remote branch before indexing a repository. A failed fetch
+leaves that repository unavailable to the close pass. The Keeper journal
+records a `merged_default_ref_refresh_failed` event with the project, Git exit
+code and bounded, scrubbed stderr. A failed fetch cannot supply merge evidence.
+Unrelated items can still use successful repository scans, while items whose
+own or explicitly named repository failed retain the per-project refusal.
+
 Keeper parses GO rows with the installed Rust `plangraph` binary at
 `~/.local/bin/plangraph`. Service deployments can set `PG_KEEPER_POLICY_BIN`
 to another absolute installation path. An unavailable parser leaves the row

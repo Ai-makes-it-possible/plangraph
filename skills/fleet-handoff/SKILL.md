@@ -22,9 +22,7 @@ set and otherwise uses the fleet state worklog documented by the wrapper.
 1. <step with its exact command> (a recurring wake-up, when the role has one, is step 1)
 ## Branches
 - main <sha> CI <run id, state>
-- beta <sha> PR#<n> CI <run id, state>
-- alpha <sha> tests <green | red: which | running: where>
-- not in alpha: <run id> <sha> <why>
+- main queue PR#<n> <head sha> <state> CI <run id, state>
 ## Writers
 - <batch> <run id> <host> <state> <next step>
 ## Reviews
@@ -34,7 +32,7 @@ set and otherwise uses the fleet state worklog documented by the wrapper.
 ## Traps
 ```
 
-   `## Branches` uses the fixed names of `skills/attended-implementer/references/operating-model.md`,
+   `## Branches` records main and its pull requests. See `skills/attended-implementer/references/operating-model.md`,
    "Integration and landing".
 2. Write the card next to it as `<handoff stem>.card.md`: at most 40 lines, these 8 headings in this order, an empty section is the single line `- none`. Role is `L1` or `L2`.
 

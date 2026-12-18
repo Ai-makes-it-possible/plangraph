@@ -254,6 +254,7 @@ class GitAdapter:
         *,
         timeout: float | None = None,
     ) -> subprocess.CompletedProcess:
+        if len(args) == 5 and args[:3] == ["fetch", "--quiet", "--"] and (ref := args[4].partition(":refs/remotes/")[2]): return subprocess.run([str(Path(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", Path.home() / ".local/bin/plangraph")).absolute()), "keeper-policy", "refresh-merged-default-ref"], input=__import__("json").dumps(dict(repo=repo, reference=ref, projects=[name for name in self._repos if self.repo_path(name) == repo and self.repo_ref(name) == ref], git=self._git, timeout=timing.io_timeout(self._timeout if timeout is None else float(timeout))), default=str), encoding="utf-8", timeout=22)
         return subprocess.run(
             [self._git, *args],
             cwd=repo,

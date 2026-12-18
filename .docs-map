@@ -131,6 +131,8 @@ rust/plangraph-cli/tests/lessons/keeper_fixture.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/host_sync_release/fleet.rs -> docs/KEEPER.md
 rust/plangraph-cli/tests/merge_close_restart.rs -> docs/KEEPER.md
 rust/plangraph-cli/src/land/parallel.rs -> docs/landing-train.md
+rust/pg-train-model/src/dynamics/** -> rust/pg-train-model/dynamics.md
+rust/pg-train-model/tests/dynamics* -> rust/pg-train-model/dynamics.md
 rust/plangraph-cli/src/land/push.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/remerge.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/tick.rs -> docs/landing-train.md
@@ -269,6 +271,8 @@ rust/plangraph-cli/tests/fast_checks/pytest_policy.rs -> docs/ci-gate.md
 rust/plangraph-cli/tests/preflight_failures.rs -> docs/ci-gate.md
 rust/plangraph-cli/src/keeper_policy.rs -> docs/keeper-operations.md
 rust/plangraph-cli/src/keeper_policy/local.rs -> docs/keeper-operations.md
+rust/plangraph-cli/src/keeper_policy/merge_refresh.rs -> docs/keeper-operations.md
+rust/plangraph-cli/tests/keeper_merge_refresh.rs -> docs/keeper-operations.md
 rust/plangraph-cli/tests/keeper_host_sync_evidence.rs -> docs/keeper-operations.md
 rust/plangraph-cli/tests/keeper_local_evidence.rs -> docs/keeper-operations.md
 rust/plangraph-cli/src/routing_policy.rs -> docs/routing.md
@@ -287,6 +291,19 @@ rust/plangraph-cli/tests/keeper_events/close_local.rs -> docs/KEEPER.md
 rust/plangraph-cli/tests/handoff_ready_fixture.rs -> docs/rust-hooks.md
 rust/plangraph-cli/tests/keeper_events/postgres_regressions.rs -> docs/keeper-postgres.md
 rust/plangraph-cli/src/keeper_events/brief_stats.rs -> docs/KEEPER.md
+rust/pg-spawnd/src/bin/plangraph-spawn.rs -> docs/SPAWNER.md
+rust/pg-spawnd/src/records_ps.rs -> docs/spawner-ps.md
+rust/pg-spawnd/src/records_reap.rs -> docs/SPAWNER.md
+rust/pg-spawnd/src/run_owner_client.rs -> docs/spawner-ps.md
+rust/pg-spawnd/src/run_owner_wait.rs -> docs/spawner-ps.md
+rust/pg-spawnd/src/run_query_cli.rs -> docs/SPAWNER.md
+rust/pg-spawnd/tests/fleet_ps.rs -> docs/spawner-ps.md
+rust/pg-spawnd/tests/fleet_ps/waits.rs -> docs/spawner-ps.md
+rust/pg-spawnd/tests/runstate_generation.rs -> docs/SPAWNER.md
+rust/pg-spawnd/tests/runstate_generation/release.rs -> docs/SPAWNER.md
+rust/pg-spawnd/tests/runstate_generation/replay.rs -> docs/spawner-ps.md
+rust/pg-spawnd/tests/common/installed_mcp.rs -> docs/spawner-ps.md
+rust/pg-spawnd/src/unix_process.rs -> docs/SPAWNER.md
 rust/pg-train-model/src/** -> rust/pg-train-model/README.md
 rust/pg-train-model/tests/protocol*.rs -> rust/pg-train-model/README.md
 rust/plangraph-cli/src/evidence.rs -> docs/operations/windows-popup-diagnostics.md

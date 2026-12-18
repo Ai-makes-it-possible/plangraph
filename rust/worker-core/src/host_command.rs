@@ -142,6 +142,11 @@ pub fn capture(command: &mut Command, timeout: Duration) -> io::Result<Output> {
     capture_with_stdout_limit(command, timeout, 1024 * 1024)
 }
 
+/// Capture an adapter command within its deadline, preserving caller environment and stdin.
+pub fn capture_with_environment(command: &mut Command, timeout: Duration) -> io::Result<Output> {
+    capture_output(command, Some(timeout), None, Some(1024 * 1024))
+}
+
 /// Use a command-specific stdout budget while retaining the default stderr budget.
 pub fn capture_with_stdout_limit(
     command: &mut Command,

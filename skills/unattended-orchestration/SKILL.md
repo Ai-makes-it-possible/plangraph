@@ -95,7 +95,7 @@ In every mode:
 - Before plan-order sends DONE, run `pg close-merged KEY GO-D-ID`
   without `--apply` for each item it would report DONE (R-batch-15). Report
   the proposed transition or the exact refusal reason.
-- Ready PRs combine into one batch PR; [R-batch-09](cards/batch.md) lists rule 3.39's exact exception tokens and conditions.
+- Each batch has its own pull request to main. Follow [R-batch-09](cards/batch.md) and AGENTS.md for the merge queue.
 - Fast checks pass on the exact head before any review.
 - Writer worktrees start at the fetched default head (R-lead-07); reviews use the exact proposed head.
 - Disk admission requires at least 5 GB free on `/`; running writers stop at 2 GB (rule 7.1).
