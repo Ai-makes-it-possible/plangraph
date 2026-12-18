@@ -115,6 +115,20 @@ fn invalid_pin() -> io::Error {
     io::Error::other("disk_low: invalid admitted cargo target")
 }
 
+/// Export the pinned build paths for a native child which invokes Cargo directly.
+pub fn pinned_environment(pin: &Placement) -> io::Result<[(&'static str, String); 4]> {
+    let target = pin.primary.to_str().ok_or_else(invalid_pin)?;
+    Ok([
+        ("CARGO_TARGET_DIR", target.into()),
+        ("CARGO_BUILD_BUILD_DIR", target.into()),
+        ("PLANGRAPH_CARGO_TARGET_DIR", target.into()),
+        (
+            PIN_ENV,
+            serde_json::to_string(pin).map_err(io::Error::other)?,
+        ),
+    ])
+}
+
 impl Placement {
     pub fn legacy(primary: PathBuf) -> Self {
         Self {

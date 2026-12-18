@@ -174,21 +174,26 @@ pub(crate) fn spawn_text(record: Value, state: &Path, verbose: bool) -> String {
             .filter(|value| value.is_string())
             .unwrap_or(&record["run_worktree"]["base_sha"]),
     );
+    receipt.add("fetch_cmd", &run["fetch_cmd"]);
+    add_reason(&mut receipt, &run);
+    for key in ["job_id", "served_model_mismatch", "seat_group", "run_ids"] {
+        receipt.add(key, &run[key]);
+    }
     plan_fields(&mut receipt, record.get("plan").unwrap_or(&record));
     if !receipt.fields.contains_key("skipped_count") {
         plan_fields(&mut receipt, &record);
     }
-    for key in [
-        "job_id",
-        "reason",
-        "served_model_mismatch",
-        "fetch_cmd",
-        "seat_group",
-        "run_ids",
-    ] {
-        receipt.add(key, &run[key]);
-    }
     receipt.text()
+}
+
+/// Keep a bounded diagnostic within the compact JSON receipt.
+fn add_reason(receipt: &mut Receipt, run: &Value) {
+    if let Some(reason) = run["reason"].as_str() {
+        receipt.add(
+            "reason",
+            &json!(reason.chars().take(160).collect::<String>()),
+        );
+    }
 }
 
 /// Render an MCP receipt without including the route plan or model output.
@@ -268,13 +273,7 @@ pub(crate) fn mcp_run_text(payload: Value, state: &Path, verbose: bool) -> Strin
     for key in ["run_id", "job_id", "status", "host", "leg"] {
         receipt.add(key, &run[key]);
     }
-    if let Some(reason) = run["reason"].as_str() {
-        // Escaped control characters can use six JSON bytes each.
-        receipt.add(
-            "reason",
-            &json!(reason.chars().take(160).collect::<String>()),
-        );
-    }
+    add_reason(&mut receipt, &run);
     receipt.add("admission_step", &payload["admission_step"]);
     for key in [
         "head_sha",
@@ -300,4 +299,25 @@ fn round_two_spawn_receipt_keeps_base_separate_from_head() {
         Path::new("."),
     );
     assert!(receipt["head_sha"].is_null());
+}
+
+/// Route detail cannot crowd out a refusal reason or its fetch command.
+#[test]
+fn alpha_regression_spawn_preserves_reason_and_fetch() {
+    let plan = json!({
+        "first_leg":{"id":"review"},
+        "legs":vec![json!({"id":"l".repeat(70)}); 7],
+        "review_seats":vec![json!({"id":"s".repeat(70)}); 7],
+        "skipped":vec![json!({"leg":"x".repeat(80),"reason":"y".repeat(64)}); 25]
+    });
+    let text = spawn_text(
+        json!({"run_id":"fixture", "plan":plan,
+        "reason":format!("refusal {}", "é".repeat(1000)), "fetch_cmd":"git fetch fixture"}),
+        Path::new("."),
+        false,
+    );
+    let result: Value = serde_json::from_str(&text).unwrap();
+    assert!(text.len() < REPLY_BYTES);
+    assert!(result["reason"].as_str().unwrap().starts_with("refusal "));
+    assert_eq!(result["fetch_cmd"], "git fetch fixture");
 }

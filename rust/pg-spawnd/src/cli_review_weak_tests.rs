@@ -10,6 +10,9 @@ fn alpha_regression_cli_review_honors_the_neon_medium_cost_hold() {
         json!({"id":"agy-gemini-4-neon-medium", "harness":"agy", "model":"gemini-4-neon-medium"});
     let route = json!({"first_leg":leg,"legs":[leg]});
     assert!(select(args.as_object().unwrap(), route.to_string()).is_err());
+    let docs = include_str!("../../../docs/spawner-operations.md");
+    assert!(docs.contains("D-6957 holds Neon medium"));
+    assert!(!docs.contains("`gemini-4-neon-medium`"));
 }
 
 #[test]

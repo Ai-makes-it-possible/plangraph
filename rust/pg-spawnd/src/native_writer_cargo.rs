@@ -406,3 +406,15 @@ fn prepare_directory(checkout: &Path, pin: &Placement, path: &Path) -> std::io::
 #[cfg(all(test, unix))]
 #[path = "native_writer_cargo_tests.rs"]
 mod tests;
+
+/// Keep the pre-review lint deadline and writer effort instructions in sync.
+#[test]
+fn alpha_regression_writer_docs_match_native_admission() {
+    let docs = include_str!("../../../docs/native-codex-writer.md");
+    assert!(docs.contains("has fifteen minutes to lint"));
+    assert!(docs.contains(&format!("Omit the field to use `{}`", super::WRITER_EFFORT)));
+    assert!(docs.contains(&format!(
+        "omit `effort`, include `{}`",
+        super::WRITER_EFFORT
+    )));
+}
