@@ -92,6 +92,67 @@ fn unavailable_placement_command_returns_a_refusal() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn legacy_overflow_dispatches_an_admitted_local_fallback() {
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path();
+    let lookup = home.join("bin");
+    let config = home.join("config/plangraph");
+    let repo = home.join("repo");
+    std::fs::create_dir(&lookup).unwrap();
+    std::fs::create_dir(&repo).unwrap();
+    std::fs::create_dir_all(&config).unwrap();
+    let card = home.join("card.json");
+    let prompt = home.join("prompt");
+    std::fs::write(&card, r#"{"host":"requested-worker"}"#).unwrap();
+    std::fs::write(&prompt, "fixture prompt").unwrap();
+    for (public, floor) in [(false, 0_u64), (true, 0), (true, 1_000_000_000)] {
+        std::fs::write(
+            config.join("hosts.json"),
+            json!({
+                "self":"fixture",
+                "public_repos":if public { vec!["plangraph"] } else { vec![] },
+                "hosts":[{
+                    "id":"fixture", "os":"linux", "transport":"local",
+                    "roles":["implement"], "caps":{"mem_floor_mb":floor},
+                    "warmup":{"ramp_mb":{"implement":1}},
+                    "repos":{"plangraph":{"root":repo}}
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let output = pg_worker_core::host_command::capture(
+            placement_python(home, &lookup)
+                .env("PLANGRAPH_DISK_FLOOR_GB", "0")
+                .args(["-m", "plangraph.spawner.overflow", "spawn", "--repo"])
+                .arg(&repo)
+                .arg("--card")
+                .arg(&card)
+                .arg("--prompt")
+                .arg(&prompt)
+                .arg("--state")
+                .arg(home.join("runs"))
+                // Only the local spawn parser consumes this flag, before starting a run.
+                .args(["--wait", "fixture-local-dispatch"]),
+            std::time::Duration::from_secs(15),
+        )
+        .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert_eq!(
+            stderr.contains("invalid float value: 'fixture-local-dispatch'"),
+            floor == 0,
+            "public={public} floor={floor}: {stderr}"
+        );
+        if floor != 0 {
+            let record: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(record["status"], "refused");
+        }
+    }
+}
+
 /// Run the real Python entry point with a fixture transport isolated from live configuration.
 #[cfg(unix)]
 fn placement_python(home: &std::path::Path, lookup: &std::path::Path) -> std::process::Command {
@@ -364,6 +425,41 @@ fn a_public_checkout_overflows_when_local_memory_is_below_its_floor() {
         }}
     });
     assert_eq!(select_overflow(request)["host"], "worker");
+}
+
+#[test]
+fn local_admission_keeps_a_stable_reason_with_an_explicit_host() {
+    let mut request = json!({
+        "local_mem_mb": 32_000, "role_mb": 1024, "floor_mb": 2048,
+        "public": true, "explicit_host": "requested",
+        "ready_records": {
+            "requested": {"refusal": "fixture unavailable"},
+            "other": {
+                "ssh": "fixture", "ok": true, "fresh": true, "live_runs": 0,
+                "mem_available_mb": 6000, "role_mb": 1024, "floor_mb": 2048
+            }
+        }
+    });
+    let decision = select_overflow(request.clone());
+    assert!(decision["host"].is_null(), "{decision}");
+    assert!(decision["reason"]
+        .as_str()
+        .unwrap()
+        .starts_with("local room;"));
+    request["ready_records"]["requested"] = request["ready_records"]["other"].clone();
+    assert_eq!(select_overflow(request.clone())["host"], "requested");
+    request["remote_required"] = json!(true);
+    request["ready_records"]["requested"] = json!({"refusal": "fixture unavailable"});
+    assert_eq!(select_overflow(request)["host"], "other");
+
+    let local = select_overflow(json!({
+        "local_mem_mb": 32_000, "role_mb": 1024, "floor_mb": 2048,
+        "public": true, "local_host": "fixture", "explicit_host": "fixture"
+    }));
+    assert!(local["host"].is_null(), "{local}");
+    let reason = local["reason"].as_str().unwrap();
+    assert_eq!(reason.split(';').next(), Some("local room"));
+    assert!(reason.contains("; explicit host"), "{local}");
 }
 
 #[test]

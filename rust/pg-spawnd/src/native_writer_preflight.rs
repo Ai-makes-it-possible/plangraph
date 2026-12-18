@@ -142,9 +142,10 @@ pub(super) fn write_probe_args(
     command: &mut Command,
     git_dirs: &[PathBuf],
     cargo_target: &Path,
-    lab_tmp: Option<PathBuf>,
+    temporary: &Path,
+    lab: bool,
 ) {
-    for path in git_dirs.iter().skip(usize::from(lab_tmp.is_some())) {
+    for path in git_dirs.iter().skip(usize::from(lab)) {
         command.arg("git").arg(path);
     }
     command
@@ -152,11 +153,9 @@ pub(super) fn write_probe_args(
         .arg(git_dirs[0].join("objects"))
         .arg("cargo")
         .arg(cargo_target)
-        .arg("temp");
-    if let Some(tmp) = lab_tmp {
-        command.arg(tmp);
-    } else {
-        command.arg(std::env::temp_dir());
+        .arg("temp")
+        .arg(temporary);
+    if !lab {
         let uv: Vec<_> = command
             .get_envs()
             .filter_map(|(key, value)| match key.to_str() {

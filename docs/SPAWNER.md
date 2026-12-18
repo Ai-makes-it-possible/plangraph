@@ -126,7 +126,8 @@ when its explicit cwd names the diff source. An enabled registry worker then che
 freshness and launches from a disposable checkout at the reviewed head with no Git remotes.
 Native reviews that need a private freshness proof stay on the owning writer's host.
 Each candidate must meet its memory floor and role reservation. Placement prefers an
-eligible host requested in the card, then considers ready workers before
+eligible host requested in the card. An unavailable preference still allows an admitted
+local launch. Placement considers ready workers before
 `placement_fallback` hosts. The local candidate can be compared using current CPU measurements.
 Candidates with CPU readings are ranked by CPU headroom and pressure. Candidates without
 readings are ranked by free RAM above their memory floor.

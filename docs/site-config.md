@@ -25,7 +25,8 @@ and resume. A card that sets `lab_required` needs an enabled profile there.
 The held-out gate must live outside the writer's readable roots. A private lab
 writer uses the registered non-training review route.
 The lab writer's writable roots must exclude the supervisor's interpreter
-admission directory.
+admission directory. The lab writer and its preflight write probe use the
+same run-local temporary directory.
 
 ## Schema
 

@@ -375,7 +375,13 @@ fn select(request: &Request) -> Decision<'_> {
 impl<'a> Fit<'a> {
     /// Preserve the local-host sentinel and emit a reason fit for a run record.
     fn decision(self, request: &Request, local_refusal: Option<&str>) -> Decision<'a> {
-        let prefix = if self.explicit { "explicit host; " } else { "" };
+        // The legacy caller uses the leading local-room reason to dispatch locally.
+        let (prefix, suffix) = match (self.explicit, self.host.is_none() && !request.compare_local)
+        {
+            (true, true) => ("", "; explicit host"),
+            (true, false) => ("explicit host; ", ""),
+            (false, _) => ("", ""),
+        };
         let legacy_comparison = self.cpu.is_none() && request.compare_local && request.public;
         let fallback = if self.fallback && (self.host.is_some() || legacy_comparison) {
             "fallback: "
@@ -414,7 +420,7 @@ impl<'a> Fit<'a> {
         );
         Decision {
             host: self.host,
-            reason: format!("{prefix}{fallback}{reason}"),
+            reason: format!("{prefix}{fallback}{reason}{suffix}"),
         }
     }
 }

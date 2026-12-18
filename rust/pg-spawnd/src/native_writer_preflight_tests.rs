@@ -45,6 +45,55 @@ fn native_preflight_refuses_unwritable_git_or_cargo_before_the_model() {
     }
 }
 
+#[test]
+fn native_write_probe_checks_the_writers_temporary_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (host, _, _) = fixture_host(&tmp);
+    let run = host.record_path.parent().unwrap();
+    fs::create_dir_all(run).unwrap();
+    let codex = tmp.path().join("codex");
+    for windows in [false, true] {
+        let writer = host
+            .writer_command_for_platform(&codex, None, run, windows)
+            .unwrap();
+        let probe = host
+            .sandboxed_writer_command(
+                &codex,
+                run,
+                windows,
+                super::super::WriterInvocation::WriteProbe(&codex),
+            )
+            .unwrap();
+        let env = |command: &Command, name: &str| {
+            command
+                .get_envs()
+                .find_map(|(key, value)| (key == name).then_some(value).flatten())
+                .unwrap()
+                .to_owned()
+        };
+        let expected = env(&writer, "TMPDIR");
+        assert!(Path::new(&expected).starts_with(run));
+        assert_eq!(env(&probe, "TMPDIR"), expected);
+        if windows {
+            assert_eq!(env(&probe, "TEMP"), expected);
+            assert_eq!(env(&probe, "TMP"), expected);
+        }
+        let args: Vec<_> = probe.get_args().collect();
+        assert!(args.contains(&std::ffi::OsStr::new(
+            "sandbox_workspace_write.exclude_slash_tmp=true"
+        )));
+        let start = args
+            .iter()
+            .position(|arg| *arg == "--child-check-writes")
+            .unwrap();
+        let (targets, remainder) = args[start + 1..].as_chunks::<2>();
+        assert!(remainder.is_empty());
+        let target = targets.iter().find(|pair| pair[0] == "temp").unwrap()[1];
+        assert_eq!(target, expected.as_os_str());
+        child_check_writes(&["temp".into(), target.to_str().unwrap().into()]).unwrap();
+    }
+}
+
 /// The write probe and resumed turn enter the same lab scope with the same Cargo target.
 #[cfg(target_os = "linux")]
 #[test]
@@ -81,6 +130,10 @@ fn resumed_lab_preflight_enters_the_writer_jail() {
         let args: Vec<_> = probe.get_args().collect();
         assert!(args.contains(&jail.as_os_str()));
         assert!(args.windows(2).any(|pair| pair == ["cargo", env_target]));
+        let temp = run.join("lab-tmp");
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["temp", temp.to_str().unwrap()]));
         assert!(args.iter().any(|arg| *arg == "--child-check-writes"));
         assert!(args.contains(&roots));
         Ok(Output {

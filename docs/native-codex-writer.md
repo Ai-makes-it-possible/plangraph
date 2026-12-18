@@ -43,7 +43,7 @@ Before every Codex turn, including a resume, the target checks the client versio
 unattended approval policy, then checks that a shell can run and Git can read
 the worktree HEAD inside the writer sandbox. Each probe has a 30-second bound.
 Native writer preflight also creates disposable files in both Git directories,
-the Git object store, the leased Cargo target, the sandbox's temporary directory
+the Git object store, the leased Cargo target, the run-local temporary directory used by the writer
 and any run-local uv directories. A failed write
 names the directory role in a `preflight_write` refusal before a model turn starts.
 The native supervisor checks the selected client's Codex home for interactive

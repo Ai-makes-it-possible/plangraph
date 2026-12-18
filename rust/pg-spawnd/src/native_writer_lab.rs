@@ -55,12 +55,12 @@ impl Host {
         mut roots: Vec<PathBuf>,
         directory: &Path,
         cargo_target: &Path,
+        tmp: &Path,
         probe: Option<&Path>,
     ) -> Result<Command, String> {
         let jail = self.lab.jail()?;
-        let tmp = directory.join("lab-tmp");
         let home = directory.join("lab-home");
-        fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+        fs::create_dir_all(tmp).map_err(|e| e.to_string())?;
         fs::create_dir_all(&home).map_err(|e| e.to_string())?;
         let codex_home = self
             .lab
@@ -97,7 +97,7 @@ impl Host {
         roots.push(common.join("objects"));
         roots.extend([
             self.cwd.clone(),
-            tmp.clone(),
+            tmp.to_owned(),
             home.clone(),
             codex_home.clone(),
             "/dev/null".into(),

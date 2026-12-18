@@ -345,8 +345,15 @@ impl Host {
             pg_worker_core::run::record::HELPER_OWNER_ENV,
             &self.record_path,
         );
+        let temporary = directory.join(if self.lab.enabled {
+            "lab-tmp"
+        } else if windows {
+            "temp"
+        } else {
+            "tmp"
+        });
         if windows {
-            crate::native_writer_sandbox::windows_uv(&mut command, directory)?;
+            crate::native_writer_sandbox::windows_uv(&mut command, directory, &temporary)?;
         }
         let output_directory = self.output_directory();
         fs::create_dir_all(&output_directory)
@@ -357,9 +364,9 @@ impl Host {
             serde_json::to_string(&context::item_keys(&self.brief)).map_err(|e| e.to_string())?,
         );
         if !self.lab.enabled {
-            let tmp = directory.join("tmp");
-            fs::create_dir_all(&tmp).map_err(|error| format!("writer temp directory: {error}"))?;
-            command.env("TMPDIR", tmp);
+            fs::create_dir_all(&temporary)
+                .map_err(|error| format!("writer temp directory: {error}"))?;
+            command.env("TMPDIR", &temporary);
             let home = std::env::home_dir().unwrap_or_default();
             if let Some(path) = pg_spawnd::uv_guard::project_environment(&self.cwd, &home)? {
                 fs::create_dir_all(&path)
@@ -414,11 +421,11 @@ impl Host {
                     .args(["-c", "approval_policy=never"])
                     .args(sandbox)
                     .arg("-o")
-                    .arg(directory.join(if self.lab.enabled {
-                        "lab-tmp/native.last"
+                    .arg(if self.lab.enabled {
+                        temporary.join("native.last")
                     } else {
-                        "native.last"
-                    }))
+                        directory.join("native.last")
+                    })
                     .arg("-");
                 None
             }
@@ -433,13 +440,21 @@ impl Host {
                     &mut command,
                     &git_dirs,
                     cargo_target,
-                    self.lab.enabled.then(|| directory.join("lab-tmp")),
+                    &temporary,
+                    self.lab.enabled,
                 );
                 Some(executable)
             }
         };
         if self.lab.enabled {
-            return self.lab_writer_command(command, roots, directory, cargo_target, probe);
+            return self.lab_writer_command(
+                command,
+                roots,
+                directory,
+                cargo_target,
+                &temporary,
+                probe,
+            );
         }
         Ok(command)
     }

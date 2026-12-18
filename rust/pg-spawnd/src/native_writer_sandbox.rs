@@ -113,13 +113,12 @@ fn allowed(name: &OsStr) -> bool {
 }
 
 /// Keep Windows uv cache and managed interpreter writes under the admitted run directory.
-pub(super) fn windows_uv(command: &mut Command, run: &Path) -> Result<(), String> {
-    for (variables, name) in [
-        (&["UV_CACHE_DIR"][..], "uv-cache"),
-        (&["UV_PYTHON_INSTALL_DIR"][..], "uv-python"),
-        (&["TEMP", "TMP"][..], "temp"),
+pub(super) fn windows_uv(command: &mut Command, run: &Path, tmp: &Path) -> Result<(), String> {
+    for (variables, directory) in [
+        (&["UV_CACHE_DIR"][..], run.join("uv-cache")),
+        (&["UV_PYTHON_INSTALL_DIR"][..], run.join("uv-python")),
+        (&["TEMP", "TMP"][..], tmp.to_owned()),
     ] {
-        let directory = run.join(name);
         let prepare = || -> std::io::Result<()> {
             std::fs::create_dir_all(&directory)?;
             if !std::fs::symlink_metadata(&directory)?.is_dir() {

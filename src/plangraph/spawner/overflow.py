@@ -1039,7 +1039,7 @@ def main(argv=None):
                 row.setdefault('refusal', refusal)
         attempts = 0
         while True:
-            decision = decide(memory, role_mb, floor_mb, records, public, local_refusal=disk, local_host=local_host, explicit_host=card.get('host') if not cwd else None)
+            if (decision := decide(memory, role_mb, floor_mb, records, public, local_refusal=disk, local_host=local_host, explicit_host=card.get('host') if not cwd else None)).host is None and decision.reason.split(';', 1)[0] == 'local room': return cli.main([*local, prompt, *options, *(['--cwd', selected] if selected is not None else [])])
             if decision.host is None or attempts == 2:
                 detail = decision.reason if decision.host is None else 'refused: retry limit'
                 detail = detail.replace('; queue:', '; refused:')
