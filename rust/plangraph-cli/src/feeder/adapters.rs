@@ -114,7 +114,7 @@ pub struct SlowKeeper<'a> {
     pub env: &'a Env,
     pub max_time_secs: u32,
 }
-pub(crate) const KEEPER_TIMEOUT: &str = "keeper request timed out";
+pub(crate) const KEEPER_TIMEOUT: &str = "keeper request timed out (curl_exit=28)";
 mod http;
 use http::http_response;
 pub use http::MERGE_INDEX_EXPIRED;
@@ -190,13 +190,15 @@ fn post(
         ]);
     }
     let out = capture_output(&mut cmd, end)?;
-    if !out.status.success() {
-        if out.status.code() == Some(28) {
-            return Err(KEEPER_TIMEOUT.into());
-        }
-        return Err("keeper request refused or unreachable".into());
+    match out.status.code() {
+        Some(0) => http_response(&out.stdout, verb),
+        Some(28) => Err(KEEPER_TIMEOUT.into()),
+        Some(code) => Err(format!("keeper request failed: curl_exit={code}")),
+        None => Err(format!(
+            "keeper request failed: curl {status}",
+            status = out.status
+        )),
     }
-    http_response(&out.stdout, verb)
 }
 
 fn pin_local(cmd: &mut Command, dir: &Path) -> io::Result<()> {

@@ -136,13 +136,17 @@ families, findings by severity and part, and repeated seats. Select a head with
 show HIGH findings absent from the split review. Missing comparison results
 remain visible as incomplete evidence.
 
-## Review gate from alpha to beta
+## Pull request review and stored passes
 
-Work enters beta, and through beta main, only after a review of the whole range
-(owner 2026-12-15, item `plangraph:LE-UNREVIEWED-WORK-REACHES-THE-TRAIN`). Review the
-whole alpha or beta head against main with `plangraph review`, so the seats see the
-overlaps between batches; per-batch reviews are not the default. A passing review
-writes `approval-<head>.txt` in the repository's `reviews` folder.
+Review each pull request to main before it enters the GitHub merge queue. Re-review
+only the diff from the last reviewed head to the new head. A stored pass counts for
+unchanged reviewed blobs, including after a main-only merge or a `.docs-map` union.
+Follow the [landing rules](../AGENTS.md#branches-and-landing) for review coverage.
+
+### Legacy train review receipts
+
+The retired train gate reviewed the combined range. Its passing review wrote
+`approval-<head>.txt` in the repository's `reviews` folder.
 `plangraph review --gate --repo <path> --head <sha>` passes a head when such an
 approval exists for it or for an ancestor. The recorded review base must lie on
 `--base` (default `origin/main`) and produce the same unique merge base with the
@@ -163,11 +167,11 @@ Binary changes, submodule changes, and merges with more than two parents in the
 fix tail require a fresh review because the gate cannot measure them in lines.
 The command exits 0 on pass, 1 on refusal, and 2 on usage or Git errors.
 `--post-status <owner/repo>` sets the GitHub commit status `review-gate`, which the
-ruleset of `beta` requires before any push.
+legacy `beta` ruleset required before publication.
 
-The rollout targets 25 minutes for a large split review. Evaluate the first
-three completed heads against their full-diff comparison before drawing a
-quality conclusion. Inspect any additional HIGH against the pinned code.
+The legacy rollout targeted 25 minutes for a large split review and compared the
+first three completed heads against their full diffs. Inspect any additional HIGH
+against the pinned code.
 
 A join requires authenticated serving witnesses. The current Rust launcher
 does not attach a response-side witness for the configured OpenCode Go legs.

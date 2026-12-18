@@ -445,9 +445,7 @@ pub fn run_pass(
                 keeper.call("close_merged_auto", Some(body.clone()))
             };
             match call() {
-                Err(error)
-                    if apply && error == MERGE_INDEX_EXPIRED && Instant::now() < deadline =>
-                {
+                Err(error) if apply && merge_index_expired(&error) && Instant::now() < deadline => {
                     let remaining = deadline.saturating_duration_since(Instant::now());
                     // Only the first refresh of a pass counts toward the pending streak: a
                     // refresh that is still running here keeps the expiry the pass reports.
@@ -460,7 +458,7 @@ pub fn run_pass(
             }
         });
         if let Err(error) = result {
-            if !apply || !pass.closed_any || error != MERGE_INDEX_EXPIRED {
+            if !apply || !pass.closed_any || !merge_index_expired(&error) {
                 return Err(error);
             }
             let remaining = projects.len() - index;
@@ -475,6 +473,11 @@ pub fn run_pass(
         return Err(format!("incomplete merge scan: {:?}", pass.scan_errors));
     }
     Ok(Pass::Done(pass.finish(deployment_only)))
+}
+
+/// Classify local expiry and the Keeper's expiry refusal with its HTTP diagnostic.
+fn merge_index_expired(error: &str) -> bool {
+    error.split_whitespace().next() == Some(MERGE_INDEX_EXPIRED)
 }
 
 /// Read the timer's refresh wait, in whole seconds, with a caller-specific default.

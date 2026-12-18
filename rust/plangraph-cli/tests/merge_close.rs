@@ -376,7 +376,7 @@ fn running_refresh_conflict_without_a_close_is_an_error() {
 #[test]
 fn failed_recovery_after_a_close_is_an_error() {
     for refusal in [
-        "keeper request refused or unreachable",
+        "keeper request failed: curl_exit=7",
         "item_refused:conflict",
     ] {
         let keeper = Script::new([
@@ -455,7 +455,7 @@ esac
             assert!(stdout.contains("continue\t1 projects remaining"));
         } else {
             let stderr = String::from_utf8(output.stderr).unwrap();
-            assert!(stderr.contains("keeper request refused or unreachable"));
+            assert!(stderr.contains("curl_exit=7"));
         }
     }
 }

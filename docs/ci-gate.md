@@ -140,6 +140,9 @@ Duplicate and wasted work:
 
 Selection check (`python3 tools/ci_select.py select --files ...`): `docs/` and `*.md` select nothing, except the Rust inputs in `RUST_INPUTS` (`docs/flow-watchdog.md` selects `rust`); `skills/*/SKILL.md` selects `pytest`, plus `rust` for a skill that Rust embeds (`skills/batch-writer/SKILL.md`); `skills/*/evals/evals.json` alone selects `pytest`, and every suite with `full=true` beside a non-text path (D-7122); `tools/ci_select.py` selects every suite; `rust/plangraph-cli/**` selects `pytest`, `pytest-postgres` and `rust` (and Windows); `src/plangraph/**` or `tests/**` selects `pytest` and `pytest-postgres`.
 
+The OmniRoute deployment guide and train selection model write set also
+select Rust checks because Rust fixtures embed both files.
+
 The fleet snapshot test also selects Rust because the fast-checks fixture uses
 its path to exercise the spawner prebuild selection.
 
@@ -218,7 +221,10 @@ a commit that removes more Python lines than it adds and adds only one literal
 extensions require net deletions or a matching
 allowlist entry backed by an operator decision from the base.
 
-## Changed-test replay for the Python batch builder
+## Changed-test replay for the legacy Python batch builder
+
+For new work, use the [pull request and merge queue rules](../AGENTS.md#branches-and-landing).
+The receipt commands here describe the legacy builder.
 
 `python3 tools/merge_batch.py build` requires five consistent observations of each applicable changed test in addition
 to the part's hosted Tests run and successful `ci-gate`. Use the declared parent head as a stacked part's comparison

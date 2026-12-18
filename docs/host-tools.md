@@ -43,21 +43,51 @@ build process running and a nonblocking exclusive lease on the sibling
 file; cleanup skips a leased root and holds its exclusive lease through scanning
 and deletion. The lock file stays in place after release.
 
-On approved x86-64 Linux and WSL hosts, install the pinned compiler cache with
+On approved x86-64 Linux and WSL hosts, install the pinned sccache 0.21.0 with
 `plangraph setup apply --component sccache`. The installer checks both the
 release archive and the executable before replacing `~/.local/bin/sccache`.
 Inspect the installed binary with `plangraph setup check --component sccache`.
 
-Spawner builds, pre-push preflight, Git hook installation and CI use
-`~/.cache/plangraph/sccache` for compiled objects. Set
-`PLANGRAPH_SCCACHE_CACHE_SIZE` in the host's build environment to change the
-default `20G` cap. Start a fresh sccache server after changing the cap.
-Self-hosted CI uses the host's installed binary through the shared Rust setup
-action. Each runner without sccache uses the same missing-wrapper fallback.
-`SCCACHE_BASEDIRS` can list the absolute roots of equivalent checkouts before
-server startup to normalize paths in cache keys.
-`sccache --show-stats` shows hits, misses and cache usage. With sccache absent,
-the build environment warns once and Cargo continues without a wrapper.
+On managed Linux hosts, host sync installs `plangraph-sccache.service` from the
+deploy manifest. The host profile projects the selected build drive's
+`plangraph/sccache` directory as `SCCACHE_DIR` into `plangraph.env`. Provision
+that directory and stop the previous unmanaged sccache instance before enabling
+the service. Set `SCCACHE_CACHE_SIZE` in that
+file to override the service's `20G` cap, then restart the service.
+The service uses the pinned static binary and requires unprivileged user
+namespaces for the daemon's executable restriction. Host writers and fast
+checks use the build account that owns the service socket.
+
+After the service starts, run `plangraph setup apply --component sccache-client`
+as the build user. It updates the default Cargo home, backs up the original
+config, and removes the old cache directory, size and error suppression from
+Cargo's `[env]`. It also removes the old managed startup guard from Cargo's
+`SCCACHE_ERROR_LOG` setting so a tool that supplies a private socket and cache
+directory can start its own daemon. Verify the migration with
+`plangraph setup check --component sccache-client`. Remove any exported
+`SCCACHE_IGNORE_SERVER_IO_ERROR` and `SCCACHE_LOG` from the build environment.
+Retire the temporary Cargo launcher if it overrides `CARGO_INCREMENTAL` for
+pool slots. A separate `CARGO_HOME` needs the same Cargo client settings.
+
+Managed clients use the daemon's Unix socket below the systemd user runtime
+directory and run rustc in the client process. Managed Rust launchers set the
+startup guard on their Cargo commands. If the service is unavailable, those
+commands fail with a cache connection or startup error. The launchers use the
+checkout root to normalize paths in Rust cache keys. `SCCACHE_BASEDIRS` can
+override that root or supply absolute roots for direct Cargo commands. A crate
+that embeds its Cargo manifest or build output paths keeps those paths in its
+cache key.
+`plangraph oversight run --check cargo.cache` reports hits, misses, hit rate
+and error counters for the local service since it started. A missing connection
+raises `oversight.blind`. An error count above zero opens a cache finding.
+Workers collect the same line through `plangraph-sccache-check.timer`.
+
+For a cross-worktree trial, prepare two clean checkouts of the same head on the
+build drive. Set `PG_CACHE_CHECKOUT_FIRST` and `PG_CACHE_CHECKOUT_SECOND` to
+their absolute paths, then from `rust/` run
+`cargo test -p plangraph-cli --test sccache measure_sccache_across_worktrees -- --ignored --nocapture`.
+Keep the output with both build exit statuses, times, target sizes and cache
+counter differences. Run on an idle host to attribute those differences to the trial.
 
 The shared target cap defaults to 32 GiB per root. A valid
 `PLANGRAPH_CARGO_TARGET_CAP_GB` value takes precedence over the host file
@@ -413,15 +443,15 @@ prints unresolved findings when friction is unacknowledged or coverage is incomp
 
 For a green PR into main, the inbox and resume digest print
 `READY <pr> <head> since <time>: merge?` after an hour with both exact-head
-acceptance and green required checks. This includes the train PR itself.
-Run `plangraph land-train waiting --repo DIR` to see the
+acceptance and green required checks. Check queued pull requests against the [landing rules](../AGENTS.md#branches-and-landing).
+`plangraph land-train waiting --repo DIR` reports the
 current state and age of the repository’s accepted heads, including those with
 draft, red, conflicting, or missing pull requests. An acceptance voided by
 policy is queued for native recheck on its owning worker. Without a local
 owner, the finding links to a durable review request for manual dispatch.
 A green PR remains pending while the forge computes mergeability.
 
-`alpha.intake` reports writer heads that have waited 15 minutes outside alpha,
+The legacy `alpha.intake` check reports writer heads that have waited 15 minutes outside alpha,
 merge conflicts immediately, and red joined checks. Malformed rows make the
 observation incomplete while valid rows still produce findings. The feeder check reports writer places
 that have sat idle alongside ready work for 15 minutes.

@@ -1,5 +1,8 @@
 # Accepted-only beta candidates
 
+This is the retired candidate flow. New work follows the
+[pull request and merge queue rules](../../AGENTS.md#branches-and-landing).
+
 The landing timer uses each native writer's recorded admission base and exact
 accepted head. Parts can carry the base explicitly as `own_base`. The builder
 replays only that linear range on main and retains the original reviewed head
