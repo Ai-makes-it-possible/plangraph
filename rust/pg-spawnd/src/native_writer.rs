@@ -702,7 +702,11 @@ pub(crate) fn clear_ended(record: &mut Value, fields: &[&str]) {
         for key in fields {
             let review_binding = matches!(
                 *key,
-                "review_status" | "review_deferred" | "review_deferred_head" | "writer_checks_only"
+                "review_status"
+                    | "review_deferred"
+                    | "review_deferred_head"
+                    | "review_deferred_reason"
+                    | "writer_checks_only"
             );
             if !(pending_publication && review_binding) {
                 map.remove(*key);

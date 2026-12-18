@@ -228,3 +228,15 @@ fn private_card_does_not_recall_global_memory() {
     assert!(fake.calls.borrow().is_empty());
     assert!(!spec.prompt.unwrap().contains("fictional-workspace"));
 }
+
+#[test]
+fn keyless_registry_defaults_only_to_plangraph() {
+    for registry in [None, Some(r#"{"hosts":[]}"#)] {
+        assert!(public_project("plangraph", registry));
+        assert!(!public_project("private-fixture", registry));
+    }
+    assert!(!public_project("plangraph", Some(r#"{"public_repos":[]}"#)));
+    let named = Some(r#"{"public_repos":["public-fixture"]}"#);
+    assert!(public_project("public-fixture", named));
+    assert!(!public_project("plangraph", named));
+}

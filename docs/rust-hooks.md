@@ -222,6 +222,10 @@ check and a commit-message gate. The writer passes its assigned item keys in
 message with the shared trailer, test-removal, documentation, and private-word
 checks, and checks formatting on the staged Rust tree. An existing pre-commit
 hook is kept. The commit-message gate also checks staged whitespace.
+The writer supplies the admitted language base and a refusal receipt path.
+When the staged commit violates the Python freeze, the hook writes the receipt
+so the supervisor can resume with a Rust port brief. A passing language check
+clears the receipt.
 
 ## Pre-push tree isolation
 

@@ -1,7 +1,7 @@
 use super::{native_writer, writer_effort, Driver, Host, WRITER_EFFORT};
 use pg_worker_core::cargo_build_target::{self, Placement};
 use pg_worker_core::run::record::valid_run_id;
-use pg_worker_core::writer_families::{probe_review_helpers, ReviewPython};
+use pg_worker_core::writer_families::ReviewPython;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -100,8 +100,14 @@ impl Host {
                                              "harness":"codex", "effort":self.effort}]);
             record["plan"]["static_v0"] = json!("native-codex");
         }
-        let python = admit_review_python(record, &self.repo, &self.tool_path)
-            .map_err(|reason| format!("review_interpreter_unavailable: {reason}"))?;
+        let python = super::interpreter::admit_review_python(
+            record,
+            &self.repo,
+            &self.tool_path,
+            &self.state,
+            &self.run_id,
+        )
+        .map_err(|reason| format!("review_interpreter_unavailable: {reason}"))?;
         if self.review_cli.is_empty() {
             self.review_cli = vec![
                 python
@@ -116,6 +122,12 @@ impl Host {
             ];
         }
         self.configure_with_python(request, Some(&python))?;
+        if python.supervisor_override
+            && std::env::var_os("PG_SPAWND_PYTHON").as_deref() == Some(python.program.as_os_str())
+        {
+            super::interpreter::save_override(&self.state, &self.run_id, &python)
+                .map_err(|reason| format!("review_interpreter_unavailable: {reason}"))?;
+        }
         record["review_python"] = json!(python);
         #[cfg(not(test))]
         {
@@ -123,69 +135,6 @@ impl Host {
         }
         Ok(())
     }
-}
-
-/// Select a pinned or managed interpreter from the owning supervisor and verify its imports.
-pub(crate) fn admit_review_python(
-    record: &Value,
-    repo: &Path,
-    tool_path: &str,
-) -> Result<ReviewPython, String> {
-    let python = configured_review_python(record, repo)?;
-    let command = || {
-        let mut command = python.command();
-        command.env("PATH", tool_path);
-        command
-    };
-    probe_review_helpers(&command)?;
-    let mut help = command();
-    help.args(["-m", "plangraph.spawner.cli", "--help"])
-        .stdin(std::process::Stdio::null());
-    let output =
-        pg_worker_core::host_command::capture(&mut help, std::time::Duration::from_secs(20))
-            .map_err(|error| {
-                format!("managed interpreter could not probe the review spawner: {error}")
-            })?;
-    if !output.status.success() {
-        let detail = pg_worker_core::redact::redact(String::from_utf8_lossy(&output.stderr).trim());
-        return Err(format!(
-            "managed interpreter could not load the review spawner ({}): {detail}",
-            output.status
-        ));
-    }
-    Ok(python)
-}
-
-/// Validate a saved interpreter against settings controlled by the owning supervisor.
-pub(crate) fn configured_review_python(
-    record: &Value,
-    repo: &Path,
-) -> Result<ReviewPython, String> {
-    let registry = crate::prompt::repos();
-    let entry = registry.get("plangraph");
-    let checkout = entry.map_or_else(|| repo.to_owned(), |repo| PathBuf::from(&repo.root));
-    let checkout = checkout.canonicalize().map_err(|error| error.to_string())?;
-    let managed = entry
-        .and_then(|repo| repo.python.as_ref())
-        .map(PathBuf::from);
-    let roots = entry
-        .into_iter()
-        .flat_map(|repo| &repo.import_roots)
-        .map(|root| checkout.join(root))
-        .collect::<Vec<_>>();
-    let setting = std::env::var_os("PG_SPAWND_PYTHON").map(PathBuf::from);
-    let supervisor_override = setting.is_some();
-    let program = setting
-        .or(managed)
-        .ok_or("owning host has no managed review interpreter")?;
-    if let Some(value) = record.get("review_python").filter(|value| !value.is_null()) {
-        let saved = ReviewPython::from_saved(value)?;
-        if saved.checkout != checkout || saved.roots != roots || saved.program != program {
-            return Err("saved interpreter does not match the owning host settings".into());
-        }
-        return Ok(saved);
-    }
-    ReviewPython::admit(program, checkout, roots, supervisor_override)
 }
 
 impl Host {

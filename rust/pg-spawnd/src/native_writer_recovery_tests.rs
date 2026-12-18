@@ -161,6 +161,15 @@ fn windows_codex_sandbox_commits_in_writer_clone() {
 
 #[test]
 fn failed_dirty_writer_retains_a_patch_and_recovers_only_tracked_edits() {
+    check_recovery(false);
+}
+
+#[test]
+fn failed_writer_recovers_staged_edits_when_worktree_matches_head() {
+    check_recovery(true);
+}
+
+fn check_recovery(index_only: bool) {
     const FIXTURE: &str = "PG_NATIVE_RECOVERY_FIXTURE";
     let Some(root) = std::env::var_os(FIXTURE) else {
         let root = tempfile::tempdir().unwrap();
@@ -206,6 +215,14 @@ fn failed_dirty_writer_retains_a_patch_and_recovers_only_tracked_edits() {
     fs::write(cwd.join("tracked"), "recovered\n").unwrap();
     fs::write(cwd.join("added"), "staged\n").unwrap();
     git(&["add", "added"]);
+    let tracked = if index_only {
+        git(&["add", "tracked"]);
+        fs::remove_file(cwd.join("added")).unwrap();
+        fs::write(cwd.join("tracked"), "base\n").unwrap();
+        "base\n"
+    } else {
+        "recovered\n"
+    };
     fs::write(cwd.join("scratch"), "untracked\n").unwrap();
     let row = json!({
         "run_id": "run-recover", "run_kind": "native-codex", "role": "implement",
@@ -214,16 +231,22 @@ fn failed_dirty_writer_retains_a_patch_and_recovers_only_tracked_edits() {
     });
     let record = native_writer::run_recheck(&mut host, row);
     assert_eq!(record["reason"], "uncommitted_edits", "{record}");
-    assert_eq!(
-        fs::read_to_string(cwd.join("tracked")).unwrap(),
-        "recovered\n"
-    );
+    assert_eq!(fs::read_to_string(cwd.join("tracked")).unwrap(), tracked);
     assert!(record["recovery"]["diffstat"]
         .as_str()
         .unwrap()
         .contains("tracked"));
     let patch = Path::new(record["recovery"]["patch"].as_str().unwrap());
-    assert!(fs::read_to_string(patch).unwrap().contains("+recovered"));
+    let worktree_patch = fs::read_to_string(patch).unwrap();
+    if index_only {
+        assert!(worktree_patch.is_empty(), "{worktree_patch}");
+        let index_patch = record["recovery"]["index_patch"].as_str().unwrap();
+        assert!(fs::read_to_string(index_patch)
+            .unwrap()
+            .contains("+recovered"));
+    } else {
+        assert!(worktree_patch.contains("+recovered"));
+    }
     let completion = record["status_line"].as_str().unwrap();
     assert_eq!(record["error"], completion);
     assert!(completion.contains(patch.to_str().unwrap()));
@@ -240,8 +263,21 @@ fn failed_dirty_writer_retains_a_patch_and_recovers_only_tracked_edits() {
     };
     fs::write(cwd.join("tracked"), "additional edit\n").unwrap();
     assert!(recover().unwrap_err().contains("edits changed"));
-    fs::write(cwd.join("tracked"), "recovered\n").unwrap();
+    fs::write(cwd.join("tracked"), tracked).unwrap();
     recover().unwrap();
+    assert_eq!(
+        fs::read_to_string(cwd.join("tracked")).unwrap(),
+        "recovered\n"
+    );
+    assert_eq!(fs::read_to_string(cwd.join("added")).unwrap(), "staged\n");
+    let status = pg_worker_core::git_test_support::command(&cwd)
+        .args(["status", "--porcelain", "--untracked-files=no"])
+        .output()
+        .unwrap();
+    assert!(
+        status.status.success() && status.stdout.is_empty(),
+        "{status:?}"
+    );
     let mut log = pg_worker_core::git_test_support::command(&cwd);
     let log = log
         .args(["log", "-1", "--format=%B", "--name-only"])
@@ -259,5 +295,8 @@ fn failed_dirty_writer_retains_a_patch_and_recovers_only_tracked_edits() {
     assert!(cwd.join("scratch").is_file());
     let recovered = super::commands::read_record(&host.record_path).unwrap();
     assert!(pg_worker_core::run_finished(&recovered).unwrap());
+    recover().unwrap();
+    let replayed = super::commands::read_record(&host.record_path).unwrap();
+    assert_eq!(replayed["recovered_head"], recovered["recovered_head"]);
     pg_worker_core::sweep_facts::terminal_run(&host.state, &cwd).unwrap();
 }

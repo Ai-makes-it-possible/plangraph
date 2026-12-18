@@ -318,9 +318,13 @@ retry it. The original verdict checkpoint format remains readable.
 The owning supervisor pins its absolute `PG_SPAWND_PYTHON` override or its
 registered Plangraph interpreter and import roots before a writer turn. The
 worker checks the spawner import and review helpers, saves the verified pin
-in the private run record, and uses it for test inventory, preflight, review
-and resume. An independent late finisher binds to the writer's pin and
-resolves the owning host's interpreter for legacy records. Missing or changed
+in the run record, and uses it for test inventory, preflight, review and resume.
+An override also has a supervisor admission outside the writer's writable
+roots, so resume can verify the same pin when the process has no override
+in its environment. Older overrides without an admission must be authorized
+by the owning host's current interpreter setting. An independent late finisher
+binds to the writer's pin and resolves the owning host's interpreter for legacy
+records. Missing or changed
 bindings report `review_interpreter_unavailable`. Failed helper imports
 include bounded, redacted diagnostics.
 
@@ -329,7 +333,9 @@ A writer turn that leaves staged or unstaged tracked edits fails with
 retains its checkout and records a private binary patch, index patch and diffstat.
 Run `pg-spawnd writer-recover RECORD` on the owning host to commit the saved edits
 with the run's plan items and writer trailer. The command verifies the saved
-head and both patches before invoking Git. After clearing edits you intend to
+head and both patches before invoking Git. When only the index differs from
+the saved head, recovery restores the saved staged contents to the worktree
+and commits them. After clearing edits you intend to
 discard, record the discard with `pg-spawnd writer-recover RECORD --discarded`.
 Reap, disk hygiene, launch replay and resume preserve pending recovery.
 A crashed turn retains its exit code and records the original error alongside

@@ -214,8 +214,9 @@ pub(crate) fn split_review_python(
     let repo = writer["repo"]
         .as_str()
         .ok_or_else(|| unavailable("missing owning repo"))?;
-    let python = crate::native_writer_host::configured_review_python(&writer, Path::new(repo))
-        .map_err(|reason| unavailable(&reason))?;
+    let python =
+        crate::native_writer_host::configured_review_python(&writer, Path::new(repo), state, id)
+            .map_err(|reason| unavailable(&reason))?;
     Ok(Some(python))
 }
 

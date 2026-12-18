@@ -230,9 +230,10 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
             .and_then(|mut file| file.read_to_end(&mut saved[number]))
             .map_err(|error| error.to_string())?;
     }
-    let expected_patch = &saved[0];
+    let index_only = saved[0].is_empty();
+    let expected_patch = if index_only { &saved[1] } else { &saved[0] };
     if expected_patch.is_empty() {
-        return Err("recovery has no worktree changes to commit".into());
+        return Err("recovery has no tracked changes to commit".into());
     }
     let effort = super::effort::recorded_effort(record["effort"].as_str());
     let mut message = String::from("Recover uncommitted writer edits\n\n");
@@ -244,10 +245,22 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
         super::WRITER_MODEL
     ));
     if head.trim() == base {
-        if saved[0] != patch(cwd, tools, false)? || saved[1] != patch(cwd, tools, true)? {
+        let worktree = patch(cwd, tools, false)?;
+        let already_restored = index_only && &worktree == expected_patch;
+        if (saved[0] != worktree && !already_restored) || saved[1] != patch(cwd, tools, true)? {
             return Err("recovery edits changed after the patch was saved".into());
         }
-        git(cwd, tools, &["commit", "--all", "-m", &message])?;
+        if index_only {
+            if !already_restored {
+                git(cwd, tools, &["restore", "--worktree", "--", "."])?;
+            }
+            if &patch(cwd, tools, false)? != expected_patch {
+                return Err("recovery worktree does not match the saved index".into());
+            }
+            git(cwd, tools, &["commit", "-m", &message])?;
+        } else {
+            git(cwd, tools, &["commit", "--all", "-m", &message])?;
+        }
     }
     if !git(
         cwd,

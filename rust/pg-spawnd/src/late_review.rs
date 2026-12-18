@@ -382,7 +382,7 @@ fn bind_finisher_interpreter(state: &Path, request: &mut Value) -> Result<(), St
     let tools = writer["tool_path"]
         .as_str()
         .ok_or("review_interpreter_unavailable: late review writer tool PATH missing")?;
-    let python = super::native_writer_host::admit_review_python(&writer, repo, tools)
+    let python = super::native_writer_host::admit_review_python(&writer, repo, tools, state, id)
         .map_err(|reason| format!("review_interpreter_unavailable: {reason}"))?;
     request["review_python"] = json!(python);
     Ok(())

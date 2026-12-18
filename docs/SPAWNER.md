@@ -125,8 +125,11 @@ Native Codex writers and reviews with a `diff_ref` compare ready hosts. A review
 when its explicit cwd names the diff source. An enabled registry worker then checks
 freshness and launches from a disposable checkout at the reviewed head with no Git remotes.
 Native reviews that need a private freshness proof stay on the owning writer's host.
-Each candidate must meet its memory floor and role reservation. The most free RAM above
-the floor wins, with `placement_fallback` hosts considered after the ready workers.
+Each candidate must meet its memory floor and role reservation. Placement prefers an
+eligible host requested in the card, then considers ready workers before
+`placement_fallback` hosts. The local candidate can be compared using current CPU measurements.
+Candidates with CPU readings are ranked by CPU headroom and pressure. Candidates without
+readings are ranked by free RAM above their memory floor.
 A host whose `roles` list no development role, or whose `max_runs` is zero,
 orchestrates: it takes an implement, review, research, judge or check role only
 after every connected worker refuses. That local fallback is recorded with

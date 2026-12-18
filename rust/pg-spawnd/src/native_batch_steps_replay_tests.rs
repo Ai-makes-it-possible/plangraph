@@ -6,22 +6,46 @@ use pg_worker_core::batch_steps::{
 /// The live host revalidates its saved interpreter after the initial admission.
 #[test]
 fn live_review_rejects_changed_interpreter() {
-    let root = tempfile::tempdir().unwrap();
-    let run = root.path().join("runs/run-fixture");
-    let host = ledger_host(root.path(), &run);
-    let interpreter = root.path().join("venv/bin/python");
+    const FIXTURE: &str = "PG_INTERPRETER_REPLAY_FIXTURE";
+    let Some(root) = std::env::var_os(FIXTURE) else {
+        let root = tempfile::tempdir().unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        pg_worker_core::git_test_support::configure(&mut child, root.path());
+        let output = child
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(FIXTURE, root.path())
+            .env_remove("PG_SPAWND_PYTHON")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && stdout.contains("1 passed; 0 failed"), "{stdout}");
+        return;
+    };
+    let root = Path::new(&root);
+    let run = root.join("runs/run-fixture");
+    let host = ledger_host(root, &run);
+    let interpreter = root.join("venv/bin/python");
     fs::create_dir_all(interpreter.parent().unwrap()).unwrap();
-    fs::write(root.path().join("venv/pyvenv.cfg"), "").unwrap();
+    fs::write(root.join("venv/pyvenv.cfg"), "").unwrap();
     write_private_executable(&interpreter, "#!/bin/sh\nexit 0\n");
     let pin = pg_worker_core::writer_families::ReviewPython::admit(
         interpreter.clone(),
-        root.path().into(),
+        root.into(),
         vec![],
         true,
     )
     .unwrap();
     let record = json!({"review_python":pin});
+    assert!(host.review_python(&record).is_err());
+    crate::native_writer_host::interpreter::save_override(root, "run-fixture", &pin).unwrap();
     assert!(host.review_python(&record).unwrap().is_some());
+    let other = interpreter.with_file_name("other-python");
+    write_private_executable(&other, "#!/bin/sh\nexit 0\n");
+    let other = pg_worker_core::writer_families::ReviewPython::admit(
+        other, root.into(), vec![], true,
+    )
+    .unwrap();
+    assert!(host.review_python(&json!({"review_python":other})).is_err());
     write_private_executable(&interpreter, "#!/bin/sh\nexit 99\n");
     let Err(reason) = host.review_python(&record) else {
         panic!("changed pin was accepted");

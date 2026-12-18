@@ -197,7 +197,6 @@ fn ci_select_selection_golden() {
                 | "catalog/ai-registry.schema.json"
                 | "deploy/omniroute/clients/litellm/config.yaml"
                 | "deploy/omniroute/combos.json"
-                | "deploy/omniroute/README.md"
                 | "docs/ci-gate.md"
                 | "docs/contract/keeper-contract-v1-routes.md"
                 | "docs/native-codex-writer.md"

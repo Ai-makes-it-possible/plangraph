@@ -241,7 +241,7 @@ def memory_floor_record(memory, role_mb, floor, detail, role='implement'):
 
 def decide(local_mem_mb, role_mb, floor_mb, ready_records, public, *,
             remote_first=False, local_refusal=None, host_order=(),
-            compare_local=False, local_fallback=False, last_resort=False, remote_required=False, leg=None):
+            compare_local=False, local_fallback=False, last_resort=False, remote_required=False, leg=None, local_host=None, explicit_host=None):
     """Select from config-enriched readiness records; age is computed on read.
 
     ``last_resort`` records why an orchestrator is running a development role
@@ -1020,7 +1020,7 @@ def main(argv=None):
         if not disk:
             selected, disk = local_disk_admission(named or args.repo, cli.SpawnService(state=args.state),
                                                   args.role, movable=not named)
-        if decide(memory, role_mb, floor_mb, {}, False, local_refusal=disk).reason == 'local room':
+        if decide(memory, role_mb, floor_mb, {}, False, local_refusal=disk, local_host=local_host, remote_first=not cwd and (card or {}).get('host') not in (None, local_host)).reason == 'local room':
             placement = ['--cwd', selected] if selected is not None else []
             return cli.main([*local, Path(args.prompt).read_text(), *options, *placement])
         if card is None:
@@ -1039,7 +1039,7 @@ def main(argv=None):
                 row.setdefault('refusal', refusal)
         attempts = 0
         while True:
-            decision = decide(memory, role_mb, floor_mb, records, public, local_refusal=disk)
+            decision = decide(memory, role_mb, floor_mb, records, public, local_refusal=disk, local_host=local_host, explicit_host=card.get('host') if not cwd else None)
             if decision.host is None or attempts == 2:
                 detail = decision.reason if decision.host is None else 'refused: retry limit'
                 detail = detail.replace('; queue:', '; refused:')

@@ -101,14 +101,22 @@ pub(crate) fn applies_configured(args: &Args, leg: &Value) -> Option<String> {
 
 /// Use only a public project scope for a project-bound writer.
 pub(crate) fn public_scope(project: &str) -> Option<String> {
-    use pg_worker_core::hosts::HostRegistry;
-    let public = crate::worker_liveness::registry_path()
+    let registry = crate::worker_liveness::registry_path()
         .ok()
-        .and_then(|path| HostRegistry::load(&path).ok())
-        .map_or(project == "plangraph", |registry| {
-            registry.public_repos.contains(project)
-        });
-    public.then(|| project.to_owned())
+        .and_then(|path| std::fs::read_to_string(path).ok());
+    public_project(project, registry.as_deref()).then(|| project.to_owned())
+}
+
+fn public_project(project: &str, registry: Option<&str>) -> bool {
+    let registry = match registry {
+        Some(text) => match serde_json::from_str::<Value>(text) {
+            Ok(value) if value.is_object() => value,
+            _ => return false,
+        },
+        None => Value::Null,
+    };
+    pg_worker_core::host_projection::public_repo_ids(&registry)
+        .is_ok_and(|repos| repos.contains(project))
 }
 
 /// Runs the og-memory CLI. Tests substitute a fake.

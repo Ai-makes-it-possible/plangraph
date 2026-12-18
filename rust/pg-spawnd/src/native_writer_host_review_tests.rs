@@ -611,13 +611,13 @@ fn a_fresh_feeder_launch_renders_the_gate_paths_before_its_worktree_exists() {
     let record_path = dir.path().join("state/runs/run-fresh/record.json");
     let record = json!({"run_id":"run-fresh", "repo":repo, "base_ref":"refs/heads/main",
         "tool_path":"/nonexistent", "cwd":dir.path().join("worktree-not-yet-created")});
-    let review_base = dir.path().join("reviews");
-    let review_dir = review_base.join("status-alpha-1-c71d5edc-e0");
-    let escaped = serde_json::to_string(&review_base).unwrap();
+    let review_dir = dir.path().join("reviews");
+    let escaped = serde_json::to_string(&review_dir).unwrap();
     let prompt = include_str!("../tests/fixtures/feeder-batch-input.txt")
         .replace("/reviews", escaped.trim_matches('"'));
     let request = json!({"record":record, "record_path":record_path,
-        "card":{"review_dir":review_dir,"writer_status_path":review_dir.join("status.txt")},
+        "card":{"review_dir":review_dir,
+            "writer_status_path":review_dir.join("status-alpha-1-c71d5edc-e0.txt")},
         "prompt":prompt});
     let mut host = Host::from_request(&request, &record, record_path).unwrap();
     host.configure(&request).unwrap();

@@ -4,6 +4,8 @@ use crate::native_writer::{self, DiskSample, Driver};
 mod disk;
 #[path = "native_writer_effort.rs"]
 mod effort;
+#[path = "native_writer_interpreter.rs"]
+mod interpreter;
 #[path = "native_writer_lab.rs"]
 mod lab;
 #[path = "native_writer_host_ledger.rs"]
@@ -162,9 +164,11 @@ impl Host {
         record: &Value,
     ) -> Result<Option<pg_worker_core::writer_families::ReviewPython>, String> {
         match record.get("review_python") {
-            Some(_) => commands::configured_review_python(record, &self.repo)
-                .map(Some)
-                .map_err(|reason| format!("review_interpreter_unavailable: {reason}")),
+            Some(_) => {
+                interpreter::configured_review_python(record, &self.repo, &self.state, &self.run_id)
+                    .map(Some)
+                    .map_err(|reason| format!("review_interpreter_unavailable: {reason}"))
+            }
             None if cfg!(test) => Ok(None),
             None => Err("review_interpreter_unavailable: no saved interpreter pin".into()),
         }
@@ -353,6 +357,9 @@ impl Host {
             serde_json::to_string(&context::item_keys(&self.brief)).map_err(|e| e.to_string())?,
         );
         if !self.lab.enabled {
+            let tmp = directory.join("tmp");
+            fs::create_dir_all(&tmp).map_err(|error| format!("writer temp directory: {error}"))?;
+            command.env("TMPDIR", tmp);
             let home = std::env::home_dir().unwrap_or_default();
             if let Some(path) = pg_spawnd::uv_guard::project_environment(&self.cwd, &home)? {
                 fs::create_dir_all(&path)
@@ -375,8 +382,21 @@ impl Host {
             .env("PLANGRAPH_CARGO_TARGET_DIR", &pin.primary)
             .env("CARGO_TARGET_DIR", cargo_target)
             .env("CARGO_BUILD_BUILD_DIR", cargo_target);
-        let sandbox =
+        interpreter::protect_admissions(
+            &self.state,
+            roots
+                .iter()
+                .map(PathBuf::as_path)
+                .chain([self.cwd.as_path()]),
+        )?;
+        let mut sandbox =
             crate::native_writer_sandbox::sandbox_args(&roots).map_err(|e| e.to_string())?;
+        sandbox.extend([
+            "-c".into(),
+            "sandbox_workspace_write.exclude_slash_tmp=true".into(),
+            "-c".into(),
+            "sandbox_workspace_write.exclude_tmpdir_env_var=true".into(),
+        ]);
         let probe = match invocation {
             WriterInvocation::Turn(session) => {
                 // Exec-level flags also apply when the saved session predates the current roots.
@@ -697,8 +717,8 @@ impl Host {
 }
 #[path = "native_writer_commands.rs"]
 mod commands;
-pub(crate) use commands::configured_review_python;
-pub(crate) use commands::{admit_review_python, execute, resume, resume_saved};
+pub(crate) use commands::{execute, resume, resume_saved};
+pub(crate) use interpreter::{admit_review_python, configured_review_python};
 #[cfg(target_os = "linux")]
 #[path = "native_batch_steps.rs"]
 mod batch_steps;

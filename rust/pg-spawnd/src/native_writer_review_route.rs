@@ -261,12 +261,21 @@ mod tests {
 
     #[test]
     fn muse_native_writer_requires_a_supervisor_route_and_honors_pins() {
-        let native = json!({"review_seats":[crate::muse::leg()]});
-        let legacy = json!({"review_seats":[{"harness":"opencode","family":"muse"}]});
+        let muse = crate::muse::leg();
+        let other = json!({"id":"other-leg","harness":"opencode","family":"subq"});
+        let single = json!({"review_seats":[muse]});
+        let native = json!({"review_seats":[muse,other],"legs":[muse,other]});
+        let legacy = json!({"review_seats":[other]});
         assert!(selects_muse(Some(&native), None));
+        assert!(!selects_muse(Some(&single), None));
         assert!(!selects_muse(Some(&legacy), None));
         assert!(!selects_muse(Some(&native), Some("other-leg")));
         assert!(!selects_muse(None, Some("muse-ember-1.1")));
-        assert!(selects_muse(Some(&legacy), Some("muse-ember-1.1")));
+        assert!(!selects_muse(Some(&legacy), Some("muse-ember-1.1")));
+        assert!(selects_muse(Some(&native), Some("muse-ember-1.1")));
+        let mut failed = native;
+        failed["error"] = json!("verdict=MISSING second family");
+        assert!(!selects_muse(Some(&failed), None));
+        assert!(!selects_muse(Some(&failed), Some("muse-ember-1.1")));
     }
 }

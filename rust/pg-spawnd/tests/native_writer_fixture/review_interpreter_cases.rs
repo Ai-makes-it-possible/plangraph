@@ -122,19 +122,7 @@ pub(super) fn check_resumed_interpreter() {
             write_review_registry(fixture.root.path(), &fixture.repo, &alternate);
         }
         fixture.expire_start_window();
-        if !legacy {
-            let refused = fixture.resume_with(command(&fixture), &fixture.request());
-            assert_ne!(refused["ok"], true, "{refused:#}");
-            assert!(
-                refused
-                    .to_string()
-                    .contains("review_interpreter_unavailable"),
-                "{refused:#}"
-            );
-        }
-        let mut resume = command(&fixture);
-        resume.env("PG_SPAWND_PYTHON", &program);
-        let resumed = fixture.resume_with(resume, &fixture.request());
+        let resumed = fixture.resume_with(command(&fixture), &fixture.request());
         assert_eq!(resumed["ok"], true, "{resumed:#}");
         let record = finished_resume(&fixture);
         assert_eq!(record["review"]["verdict"], "ACCEPT", "{record:#}");

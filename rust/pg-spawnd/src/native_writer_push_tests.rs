@@ -1,5 +1,33 @@
 use super::*;
 
+#[test]
+fn reopening_pending_publication_preserves_the_exhaustion_marker() {
+    let exhausted = json!({
+        "push_pending":"final-head",
+        "review_deferred_head":"final-head",
+        "review_deferred_reason":"no_verdict",
+        "writer_checks_only":{"head":"final-head","accepted_at":1},
+        "fast_checks":{"head":"final-head","status":"passed"},
+    });
+    assert!(review_record::exhausted_verdicts(&exhausted));
+    for fields in [SAVED_REOPEN_FIELDS, RESUME_REOPEN_FIELDS] {
+        let mut reopened = exhausted.clone();
+        clear_ended(&mut reopened, fields);
+        assert!(review_record::exhausted_verdicts(&reopened));
+        assert_eq!(review_record::deferred_head(&reopened), Some("final-head"));
+        let mut driver = Fake {
+            stamped: vec!["final-head".into()],
+            ..fake()
+        };
+        crate::native_writer::push::accepted(&mut driver, &mut reopened, "final-head").unwrap();
+        assert_eq!(reopened["status_line"], "DEFERRED");
+    }
+    let mut reopened = exhausted;
+    reopened["push_pending"] = Value::Null;
+    clear_ended(&mut reopened, SAVED_REOPEN_FIELDS);
+    assert!(!review_record::exhausted_verdicts(&reopened));
+}
+
 /// Retrying publication keeps the checks-only result and its exact head.
 #[test]
 fn alpha_regression_push_retry_does_not_promote_a_deferred_head() {

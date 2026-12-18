@@ -103,6 +103,7 @@ impl Host {
             "/dev/null".into(),
         ]);
         roots.retain(|path| path.exists());
+        super::interpreter::protect_admissions(&self.state, roots.iter().map(PathBuf::as_path))?;
         if let Some(gate) = &self.lab.heldout_gate {
             let gate = gate
                 .canonicalize()
