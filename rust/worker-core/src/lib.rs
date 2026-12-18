@@ -122,6 +122,7 @@ pub const GITHUB_TOKEN_BODY_FLOOR: usize =
         Some(floor) => floor,
         None => panic!("missing gh[pousr]_ token policy"),
     };
+pub mod buildid;
 pub mod fast_check_stamp;
 mod redact_wrapped;
 pub mod reset;

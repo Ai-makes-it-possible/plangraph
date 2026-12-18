@@ -87,8 +87,12 @@ pub fn sweep_finished_runs_in(
                 .and_then(|registry| registry.states.get(&worktree))
             {
                 Some(CopyState::Ended | CopyState::Merged) => true,
-                Some(_) => return Err(io::Error::other("registry has no verified end state")),
-                None => false,
+                Some(CopyState::Orphan) => {
+                    return Err(io::Error::other("registry has no verified end state"));
+                }
+                // Main's native writers do not update the registry. The run record,
+                // the idle window, and the ownership locks still prove eligibility.
+                Some(CopyState::Live) | None => false,
             };
             reap_journal::directory(&run)?;
             let meta = reap_journal::directory(&worktree)?;
@@ -264,7 +268,7 @@ fn owner(run: &Path, checkout: &Path) -> io::Result<Option<PathBuf>> {
     Ok(Some(repo.canonicalize()?))
 }
 
-/// Resolve only the run's legacy checkout or its exact managed runs/<id> path.
+/// Resolve a run's recorded checkout in either managed layout or its state directory.
 fn checkout(run: &Path, managed: &[PathBuf]) -> PathBuf {
     let legacy = run.join("worktree");
     if managed.is_empty() || legacy.exists() {
@@ -286,6 +290,9 @@ fn checkout(run: &Path, managed: &[PathBuf]) -> PathBuf {
         }
         managed.iter().find_map(|root| {
             let relative = tree.strip_prefix(root).ok()?;
+            if relative == Path::new(id) {
+                return Some(tree.clone());
+            }
             let project = relative.iter().next()?.to_str()?;
             let runs = crate::work_disks::project_root(
                 root,

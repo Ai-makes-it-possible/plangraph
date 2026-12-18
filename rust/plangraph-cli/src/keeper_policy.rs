@@ -1,6 +1,7 @@
 //! Policy for verified evidence assembled by Keeper.
 
 mod local;
+mod merge_refresh;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -85,8 +86,21 @@ pub fn run(args: &[String]) -> i32 {
             .map(|deployment| json!(deployment.proof())),
         Some("local-ref") => serde_json::from_reader(input).map(|input| local::reference(&input)),
         Some("local-check") => serde_json::from_reader(input).map(|input| local::verify(&input)),
+        Some("refresh-merged-default-ref") => {
+            return match serde_json::from_reader::<_, merge_refresh::Refresh>(input) {
+                Ok(request) => request.run(),
+                Err(error) => {
+                    eprintln!("keeper-policy: invalid refresh facts ({error})");
+                    2
+                }
+            };
+        }
+        Some("close-scan-projects") => {
+            serde_json::from_reader::<_, merge_refresh::CloseScan>(input)
+                .map(|scan| json!(scan.projects()))
+        }
         _ => {
-            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check");
+            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|close-scan-projects");
             return 2;
         }
     };

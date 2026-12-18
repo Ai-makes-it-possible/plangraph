@@ -177,6 +177,7 @@ fn preflight_reports_only_the_setting_that_failed() {
         let mut command = Command::new(env!("CARGO_BIN_EXE_pg-pilot-preflight"));
         command
             .env_clear()
+            .env("PG_DEPLOYMENT", "fixture")
             .env("PG_BUILD_ID", "fixture")
             .env("PG_CARD_ALLOWLIST", &allowed)
             .env("PG_JAIL_BIN", "/bin/true")

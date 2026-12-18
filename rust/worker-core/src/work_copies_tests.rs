@@ -1,4 +1,4 @@
-use super::{discover, CopyState, Registry, WorkCopy};
+use super::{discover, store::registry_test_dsn, CopyState, Registry, WorkCopy};
 use crate::testutil::repo;
 use crate::work_disks::CheckoutKind;
 
@@ -34,7 +34,8 @@ fn discover_registers_only_git_checkouts_at_managed_depth() {
 /// Check that reconciling a used checkout refreshes its head without losing ownership.
 #[test]
 fn postgres_tracks_creation_use_removal_and_vanishing_across_connections() {
-    let Ok(dsn) = std::env::var("PLANGRAPH_TEST_WORK_COPY_DSN") else {
+    let Some(dsn) = registry_test_dsn() else {
+        eprintln!("SKIP work-copy lifecycle fixture: test DSN is unset");
         return;
     };
     let dir = tempfile::tempdir().unwrap();
@@ -155,4 +156,47 @@ fn postgres_tracks_creation_use_removal_and_vanishing_across_connections() {
         .pop()
         .unwrap();
     assert!(!vanished.present && vanished.state == CopyState::Orphan);
+}
+
+/// An owner can end an interrupted checkout before Git creates its first commit.
+#[test]
+fn round2_postgres_ends_a_checkout_with_unborn_head() {
+    let Some(dsn) = registry_test_dsn() else {
+        eprintln!("SKIP work-copy lifecycle fixture: test DSN is unset");
+        return;
+    };
+    let fixture = tempfile::tempdir().unwrap();
+    let path = fixture.path().join("partial");
+    std::fs::create_dir(&path).unwrap();
+    let (source, _) = repo();
+    let host = crate::run::record::new_run_id();
+    let mut registry = Registry::connect(&dsn).unwrap();
+    registry
+        .created(
+            WorkCopy {
+                host: host.clone(),
+                project: "fixture".into(),
+                path: path.clone(),
+                repository: Some(source.path().into()),
+                kind: CheckoutKind::Review,
+                run_id: None,
+                item_keys: vec![],
+                head: None,
+                creation_head: None,
+                state: CopyState::Live,
+                size_bytes: 0,
+                last_use: 0,
+                present: true,
+            },
+            || crate::git::git(&path, &["init", "--quiet"]).map_err(std::io::Error::other),
+        )
+        .unwrap();
+    assert_eq!(
+        registry.local_copies(&host).unwrap()[0].state,
+        CopyState::Orphan
+    );
+    registry.observe(&host, &path, CopyState::Ended).unwrap();
+    let row = registry.local_copies(&host).unwrap().pop().unwrap();
+    assert_eq!(row.state, CopyState::Ended);
+    assert_eq!(row.head, None);
 }

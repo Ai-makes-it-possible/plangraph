@@ -40,32 +40,31 @@ an orchestrator may run both side by side.
 Reviewers and researchers work the same way in both modes. A brief that starts with no
 skill text names the role in its first lines: follow that role's skill.
 
-## Branches and trains
+## Branches and landing
 
-One set of names for every agent (owner, 2026-12-11). Work moves
-`codex/batch-<topic> -> alpha -> beta -> main`.
+Work moves from a `codex/batch-<topic>` branch based on green `main` to a pull request
+against `main`, through review and the GitHub merge queue, then to `main`. Pull requests
+run in parallel and merge automatically when the queue's required checks are green.
 
-- Every writer starts from green `main`. A writer that needs a batch still in `beta` starts from
-  `beta` only when that beta is accepted, green and frozen and lands first. A batch whose tests
-  fail on beta is dropped from beta, never fixed in place for rounds.
-- `alpha` holds all finished work, reviewed or not.
-- Until the tier gate is enforced, require passing review of the whole alpha range against main,
-  including integration, by two reviewer families outside the writer families. Preserve existing
-  reviews. Hold this alpha cut until T2, L1, L4 and G5 are deployed, reviews are imported against
-  the current tranche manifest, coverage is complete and all blockers are disposed. Once the T2
-  gate is enforced, require one non-writer family per normal part and two distinct non-writer
-  families per strict part, with tiers set by protected-base policy. Require a delta vote for a
-  strict fix tail.
-- Before cutting beta, run the full gate command in `skills/attended-implementer/references/landing.md`.
-  Require exit 0 and successful `review-gate` status on the still-current managed SHA. Run full CI
-  on beta at that SHA. Under the existing gate, beta takes small fixes of at most 300 changed lines
-  without a second review.
-- `beta` (and `beta-2` while `beta` is in CI) is the next train to main: accepted batches only,
-  one pull request, one full CI run. Only the attended session cuts and lands it.
-- No other train or integration branch name is used. The rules are in
-  `skills/attended-implementer/references/operating-model.md`, "Integration and landing".
-- Only the attended session may use the temporary phase-1 repair path to main. Follow the
-  activation, two-family proof, full CI and expiry rules in its landing procedure.
+- `alpha` and `beta` collect nothing. Push nothing new to either branch and cut no train or
+  shared integration branch. Land the existing work on `alpha` through the D-7266 tranche
+  pull requests, using the ledger of keys and paths per tranche. Keep PR #1449 open as
+  the reference until the last tranche lands.
+- Review each pull request, including the integration of its changes. Require two reviewer
+  families outside the writer families until T2 is enforced. Once enforced, require one
+  non-writer family per normal part and two distinct non-writer families per strict part,
+  with tiers set by protected-base policy. Require a delta vote for a strict fix tail.
+- Re-review only the diff from the last reviewed head to the new head. A stored pass still
+  counts for unchanged reviewed blobs. A merge of `main` alone or a `.docs-map` union
+  requires no re-review of unchanged code.
+- Drop a red pull request from the queue and fix it on its own branch before requeueing.
+  Keep fixes off shared branches.
+- When merging `main`, the writer resolves a `.docs-map` conflict by taking the union of
+  both sides. Each line is an independent mapping. GitHub's hosted merge ignores the union
+  attribute (PR #1456 reported `CONFLICTING` when a local merge was clean). Resolve the
+  conflict on the pull request branch until mappings live in per-change fragments.
+- Follow `skills/attended-implementer/references/operating-model.md`, "Integration and landing",
+  for landing authority and procedure.
 
 ## Every role
 

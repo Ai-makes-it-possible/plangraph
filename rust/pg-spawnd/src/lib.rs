@@ -25,3 +25,5 @@ pub mod step_runner_log;
 pub mod step_runner_shell;
 #[cfg(test)]
 mod step_runner_tests;
+#[cfg(unix)]
+pub mod unix_process;

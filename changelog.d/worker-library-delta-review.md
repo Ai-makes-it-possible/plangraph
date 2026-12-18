@@ -1,0 +1,1 @@
+Keep disk cleanup protections and the last complete disk sample. Share native drive, prompt, Windows mount and PostgreSQL selection rules with their callers, and stage supervisor-dependent review capabilities with their consumers.

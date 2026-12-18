@@ -747,6 +747,7 @@ jobs:
             cd rust
             # These fixtures do not use the jail helper included in the workspace archive.
             cargo nextest archive --locked --config-file /dev/null -p plangraph-cli -p pg-spawnd -p pg-worker-core \
+              --lib \
               --test landing_stages --test landing_consumed --test landing_report --test landing_settlement \
               --test inbox_watermark \
               --test keeper_define_check --test keeper_priority_range --test host_link_bridge --test hand_run \
@@ -865,7 +866,8 @@ jobs:
             cd rust
             export PATH="$PWD/target/debug:$PATH"
             cargo nextest run --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst" \
-              --extract-to "$PWD" --workspace-remap "$PWD" --no-tests=fail -E 'package(pg-spawnd)'
+              --extract-to "$PWD" --workspace-remap "$PWD" --no-tests=fail \
+              -E 'package(pg-spawnd) | (package(pg-worker-core) & test(/postgres_tracks_creation|registry_waits_past_sql_timeouts|postgres_ends_a_checkout/))'
       # The pg-telemetry keeper queries against this job's Postgres: schema or parity drift fails here.
       - name: pg-telemetry Postgres parity
         if: matrix.shard == 0

@@ -8,12 +8,13 @@ use std::{
     path::Path,
 };
 
-pub(super) const REQUIRED: [&str; 8] = [
+pub(super) const REQUIRED: [&str; 9] = [
     "PLANGRAPH_TEMPORAL_HTTP",
     "PG_KEEPER_URL",
     "PG_KEEPER_TOKEN",
     "PG_JAIL_BIN",
     "PG_HARNESS_VERSIONS",
+    "PG_DEPLOYMENT",
     "PG_BUILD_ID",
     "PG_CARD_ALLOWLIST",
     "PG_TEMPORAL_ADDR",
@@ -51,12 +52,7 @@ pub(super) fn valid_setting(settings: &Settings, key: &str) -> bool {
         "PG_JAIL_BIN" => executable(Path::new(value)),
         "PG_CARD_ALLOWLIST" => card_keys_valid(value),
         "PG_HARNESS_VERSIONS" => pins(value).is_some(),
-        "PG_BUILD_ID" => {
-            value.len() <= 63
-                && value
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-        }
+        "PG_DEPLOYMENT" | "PG_BUILD_ID" => pg_worker_core::buildid::validate(value),
         "PG_TEMPORAL_ADDR" if !value.contains("://") => http_url(&format!("http://{value}")),
         "PG_TEMPORAL_ADDR" => http_url(value),
         _ => false,

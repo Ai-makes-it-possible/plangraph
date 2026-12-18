@@ -120,7 +120,12 @@ impl Registry {
         let mut tx = self.0.transaction().map_err(db)?;
         lock(&mut tx, host)?;
         if let Some(mut row) = get(&mut tx, host, path)? {
-            row.head = Some(head(path)?);
+            row.head = match head(path) {
+                Ok(head) => Some(head),
+                // An owner can finish disposing of an incomplete clone before it acquires HEAD.
+                Err(_) if state == CopyState::Ended => row.head,
+                Err(error) => return Err(error),
+            };
             row.present = true;
             row.state = state;
             row.last_use = now();
@@ -319,10 +324,20 @@ fn db(error: postgres::Error) -> io::Error {
     }
 }
 
+/// Select the explicit registry fixture DSN or the shared CI test database.
+#[cfg(test)]
+pub(super) fn registry_test_dsn() -> Option<String> {
+    std::env::var("PLANGRAPH_TEST_WORK_COPY_DSN")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .or_else(crate::test_postgres::authorized_dsn)
+}
+
 /// A second connection waits for a host mutation even after its regular SQL timeouts.
 #[test]
 fn alpha_regression_registry_waits_past_sql_timeouts_for_checkout_lock() {
-    let Ok(dsn) = std::env::var("PLANGRAPH_TEST_WORK_COPY_DSN") else {
+    let Some(dsn) = registry_test_dsn() else {
+        eprintln!("SKIP work-copy lock fixture: test DSN is unset");
         return;
     };
     let host = crate::run::record::new_run_id();

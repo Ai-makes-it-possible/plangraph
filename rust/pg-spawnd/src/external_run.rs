@@ -1,4 +1,5 @@
 //! Register out-of-process harnesses in the host lifecycle journal.
+pub use crate::unix_process::pid_gone;
 use pg_worker_core::run::{
     finalize::now,
     group_unix::proc_start_time,
@@ -19,6 +20,7 @@ fn process_identity(pid: u32) -> Value {
     json!({"pid":pid,"start":proc_start_time(Path::new("/proc"), pid)})
 }
 
+/// Require the recorded identity of an external owner or child to be complete.
 fn gone(identity: &Value) -> bool {
     let Some(pid) = identity["pid"]
         .as_u64()
@@ -29,10 +31,7 @@ fn gone(identity: &Value) -> bool {
     let Some(start) = identity["start"].as_u64() else {
         return false;
     };
-    match proc_start_time(Path::new("/proc"), pid) {
-        Some(current) => start != current,
-        None => !Path::new("/proc").join(pid.to_string()).exists(),
-    }
+    pid_gone(pid, Some(start))
 }
 
 pub struct Registered {

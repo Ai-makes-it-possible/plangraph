@@ -1,5 +1,9 @@
 //! Disposable checkout and headless command permissions for native agy reviews.
 use super::{binding, clean_head, git, json, parameter, LaunchSpec, Path, ToolError, Value};
+use pg_worker_core::{
+    work_copies::{Disposable, Owner},
+    work_disks::CheckoutKind,
+};
 
 /// Keep the checkout alive until the finish hook has checked provenance and
 /// prepared any quota fallthrough. Dropping it also cleans up failed launches.
@@ -7,34 +11,55 @@ pub(crate) fn isolate(
     launch: &mut LaunchSpec,
     leg: &Value,
     head: Option<&str>,
-) -> Result<Option<tempfile::TempDir>, ToolError> {
+    run_id: Option<&str>,
+) -> Result<Option<Disposable>, ToolError> {
     let Some(head) = head.filter(|_| leg["harness"] == "agy") else {
         return Ok(None);
     };
-    let clone = tempfile::Builder::new()
-        .prefix("plangraph-agy-review-")
-        .tempdir()
-        .map_err(|_| parameter("could not create review checkout"))?;
     let source = launch.cwd.to_string_lossy().into_owned();
-    let destination = clone.path().to_string_lossy().into_owned();
-    git(
-        &launch.cwd,
-        &[
-            "clone",
-            "--shared",
-            "--no-checkout",
-            "--",
-            &source,
-            &destination,
-        ],
-    )?;
-    git(clone.path(), &["checkout", "--detach", head])?;
-    git(clone.path(), &["remote", "remove", "origin"])?;
-    if pg_worker_core::seat_pool::verify_review_head(clone.path(), head).is_err()
-        || !git(clone.path(), &["remote"])?.is_empty()
-    {
-        return Err(parameter("review clone does not match stamped HEAD"));
+    let populate = |checkout: &Path| {
+        let destination = checkout.to_string_lossy();
+        let git_error =
+            |error: ToolError| std::io::Error::other(error.into_error_data().message.into_owned());
+        git(
+            &launch.cwd,
+            &[
+                "clone",
+                "--shared",
+                "--no-checkout",
+                "--",
+                &source,
+                &destination,
+            ],
+        )
+        .map_err(git_error)?;
+        git(checkout, &["checkout", "--detach", head]).map_err(git_error)?;
+        git(checkout, &["remote", "remove", "origin"]).map_err(git_error)?;
+        if pg_worker_core::seat_pool::verify_review_head(checkout, head).is_err()
+            || !git(checkout, &["remote"]).map_err(git_error)?.is_empty()
+        {
+            return Err(std::io::Error::other(
+                "review clone does not match stamped HEAD",
+            ));
+        }
+        Ok(())
+    };
+    let prefix = "plangraph-agy-review-";
+    let clone = if let Some(run_id) = run_id {
+        Disposable::create(
+            &launch.cwd,
+            Owner {
+                kind: CheckoutKind::Review,
+                run_id: Some(run_id),
+                item_keys: &[],
+            },
+            prefix,
+            populate,
+        )
+    } else {
+        Disposable::temporary(prefix, populate)
     }
+    .map_err(|error| parameter(error.to_string()))?;
     // D-6054: headless permission globs cannot reliably constrain commands.
     // Allow commands only after switching to a remote-free disposable clone.
     let settings = launch

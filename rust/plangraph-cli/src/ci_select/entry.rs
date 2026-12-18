@@ -166,11 +166,11 @@ fn commands(
         ])]);
     }
     if class == "pytest-postgres" {
-        let within: Vec<String> = serde_json::from_value(python_json(
-            checkout,
-            &strings(&["tools/merge_batch_plan.py", "postgres-tests", head]),
-        )?)
-        .map_err(|e| e.to_string())?;
+        let within = pg_worker_core::pytest_postgres::inventory(&checkout.root, head)
+            .map_err(|error| error.to_string())?;
+        if within.is_empty() {
+            return Err("the pinned tree has no PostgreSQL tests".into());
+        }
         let mut argv = strings(&["env", "PG_KEEPER_BACKEND=postgres", &checkout.python]);
         if plan.fallback {
             argv.extend(strings(&["-m", "pytest", "-q"]));
@@ -324,6 +324,51 @@ pub(super) fn run(argv: &[String]) -> Result<bool, String> {
         }
     }
     Ok(failed)
+}
+
+/// The native entry command selects PostgreSQL tests from the pinned tree.
+#[test]
+fn round3_postgres_entry_uses_the_pinned_inventory() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let git = |args: &[&str]| {
+        let out = pg_worker_core::git_test_support::command(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    std::fs::create_dir(root.join("tests")).unwrap();
+    let pinned = root.join("tests/test_keeper_pinned.py");
+    std::fs::write(&pinned, "# fixture").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "pinned"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    std::fs::remove_file(&pinned).unwrap();
+    std::fs::write(root.join("tests/test_keeper_untracked.py"), "# fixture").unwrap();
+    let checkout = Checkout {
+        root: root.into(),
+        tools: root.into(),
+        python: "unused".into(),
+    };
+    let plan = Plan {
+        paths: Vec::new(),
+        suites: Default::default(),
+        python_tests: Vec::new(),
+        rust_packages: Vec::new(),
+        rust_tests: Vec::new(),
+        fallback: true,
+        windows: false,
+    };
+    let command = commands(&plan, "pytest-postgres", &checkout, &head, &head).unwrap();
+    assert!(command[0]
+        .iter()
+        .any(|arg| arg == "tests/test_keeper_pinned.py"));
+    assert!(!command[0]
+        .iter()
+        .any(|arg| arg == "tests/test_keeper_untracked.py"));
 }
 
 #[cfg(test)]

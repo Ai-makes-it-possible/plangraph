@@ -4,8 +4,11 @@
 mod binary;
 mod common;
 
-use common::TempDir;
-use std::io::Write;
+use common::{ChildGuard, TempDir};
+use std::{
+    io::Write,
+    process::{Command, Stdio},
+};
 
 #[test]
 fn hostile_records_are_invalid_and_skipped() {
@@ -31,19 +34,22 @@ fn hostile_records_are_invalid_and_skipped() {
         .write_all(&vec![b' '; 8 * 1024 * 1024 + 1 - prefix_len])
         .unwrap();
     let socket = tmp.path().join("socket");
-    let guard = common::ChildGuard::spawn(
-        binary::spawnd(),
-        &[
-            std::ffi::OsStr::new("serve"),
-            std::ffi::OsStr::new("--socket"),
-            socket.as_os_str(),
-            std::ffi::OsStr::new("--state"),
-            tmp.path().as_os_str(),
-        ],
-    );
+    let _guard = ChildGuard {
+        child: Command::new(binary::spawnd())
+            .args(["serve", "--socket"])
+            .arg(&socket)
+            .arg("--state")
+            .arg(tmp.path())
+            .env("HOME", tmp.path())
+            .env("XDG_CONFIG_HOME", tmp.path().join("config"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    };
     let mut client = common::McpClient::connect(&socket);
     client.initialize();
-    let _guard = guard;
     let mut call = |name: &str, args: serde_json::Value| {
         client.request(
             "tools/call",

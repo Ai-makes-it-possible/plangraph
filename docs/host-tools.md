@@ -440,15 +440,15 @@ prints unresolved findings when friction is unacknowledged or coverage is incomp
 
 For a green PR into main, the inbox and resume digest print
 `READY <pr> <head> since <time>: merge?` after an hour with both exact-head
-acceptance and green required checks. This includes the train PR itself.
-Run `plangraph land-train waiting --repo DIR` to see the
+acceptance and green required checks. Check queued pull requests against the [landing rules](../AGENTS.md#branches-and-landing).
+`plangraph land-train waiting --repo DIR` reports the
 current state and age of the repository’s accepted heads, including those with
 draft, red, conflicting, or missing pull requests. An acceptance voided by
 policy is queued for native recheck on its owning worker. Without a local
 owner, the finding links to a durable review request for manual dispatch.
 A green PR remains pending while the forge computes mergeability.
 
-`alpha.intake` reports writer heads that have waited 15 minutes outside alpha,
+The legacy `alpha.intake` check reports writer heads that have waited 15 minutes outside alpha,
 merge conflicts immediately, and red joined checks. Malformed rows make the
 observation incomplete while valid rows still produce findings. The feeder check reports writer places
 that have sat idle alongside ready work for 15 minutes.
@@ -488,15 +488,30 @@ days and items with a verified operator decision and no recorded start after
 
 Host profiles can order build, worktree and temporary drives separately. Drive
 admission checks the configured byte floors. On Linux it checks that configured
-mounts are present. On Windows it checks writable fixed volumes. Readiness
-reports drive drift separately from failures that prevent a worker from running.
+mounts are present. On Windows it checks writable fixed volumes. The profile
+commands and readiness probe verify mounts before sampling free space. Both
+readiness output formats report a host with drive drift as unready.
 
 Configure the work-copy library with `PLANGRAPH_WORK_COPY_DSN` and the
 registered host ID in `PLANGRAPH_WORK_COPY_HOST` or `HOST_LINK_ID`. Use a
 local PostgreSQL socket or protected tunnel. Disk hygiene uses registry entries,
 Git publication and process inventory to decide which terminal copies it can
-reap. A clone with incomplete process evidence stays in place.
+reap. Native review clones record completion when their owner releases them.
+Hygiene checks both flat native run paths and project-specific run paths. A
+terminal run with a stale live registry row still needs the normal idle,
+ownership, publication and process checks. A clone with incomplete process
+evidence stays in place.
+
+Disposable removals refresh checkout pins, active run ownership and process
+references before unlinking. An unavailable registry leaves the rest of the
+maintenance pass and its disk diagnostics available.
 
 Disk hygiene records complete directory measurements in `disk-growth.json`.
 It raises a growth alarm when a device gains more than 10 GiB per hour across
 the measured directories. The alarm includes the five largest increases.
+A malformed sample is replaced by the next complete measurement.
+When a watermark scan cannot measure every root on a device, it updates the
+capacity counters and keeps the last complete directory sample and its time.
+
+Host comparison uses the larger of one-minute CPU load per core and CPU pressure
+expressed as a fraction. Equal scores are ordered by load, then pressure.

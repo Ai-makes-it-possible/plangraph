@@ -27,8 +27,19 @@ pub(crate) fn record(
     at: u64,
     entries: BTreeMap<PathBuf, (u64, u64)>,
 ) -> io::Result<Vec<String>> {
+    let mut events = Vec::new();
     let previous: Option<Sample> = match fs::read(file) {
-        Ok(bytes) => Some(serde_json::from_slice(&bytes)?),
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(previous) => Some(previous),
+            Err(error) => {
+                events.push(format!(
+                    "disk growth baseline replaced: invalid sample at line {} column {}",
+                    error.line(),
+                    error.column()
+                ));
+                None
+            }
+        },
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
@@ -36,7 +47,6 @@ pub(crate) fn record(
         return Ok(Vec::new());
     }
     let sample = Sample { at, entries };
-    let mut events = Vec::new();
     if let Some(old) = previous {
         let seconds = at - old.at;
         let mut growing = BTreeMap::<u64, Vec<Directory>>::new();
@@ -70,4 +80,23 @@ pub(crate) fn record(
     }
     crate::run::record_io::atomic_write_private(file, &serde_json::to_vec(&sample)?)?;
     Ok(events)
+}
+
+/// A malformed baseline is replaced so the next complete sample can measure growth.
+#[test]
+fn round2_disk_growth_recovers_unreadable_baseline() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("growth.json");
+    let measured = folder.path().join("measured");
+    fs::write(&file, b"{\"old_schema\":true}").unwrap();
+    assert!(
+        record(&file, 1, BTreeMap::from([(measured.clone(), (1, 0))]))
+            .unwrap()
+            .iter()
+            .any(|event| event.contains("baseline"))
+    );
+    assert!(record(&file, 2, BTreeMap::from([(measured, (1, 1 << 30))]))
+        .unwrap()
+        .iter()
+        .any(|event| event.contains("added_bytes=")));
 }

@@ -52,14 +52,8 @@ An explicit read request in a tool-less review or judge needs the requested mate
 
 ### MiMo seat timeouts and reasoning-only output
 
-A terminal seat with no verdict yields its split part to the next admitted
-replacement. Transport resets can retry the same leg using bounded backoff.
-That completion handling applies to review runs. Run retries consider all
-untried admitted legs, with MiMo Pro last. Split parts advance through the
-route suffix after their current leg, with MiMo Pro last within that suffix.
-
 The Python watchdog ends an inline attempt after ten minutes or three failed tool calls, allowing the next leg to run within the shared deadline. Its tick also runs `pg-spawnd round-watch` for writer sessions: one telemetry row per round with the minutes by cause (`--digest` prints the median and shares per host; each native writer turn books its stage intervals as its own round; `--telemetry-only` books rows and acts on nothing). A background command is ended only when the writer's blocking task-output calls on it have spent over 15 minutes inside those calls (the union of the spans of the calls of one episode: overlapping calls count once, idle time between calls not at all, a late result of an earlier episode adds nothing; back-to-back calls within 30 s of each other are one wait, as one call blocks only minutes) and a call of that same episode is open (a call an interruption left behind authorises nothing for a later episode). Before any signal the watchdog appends a line saying why to the owner's own output through the owner's descriptor, after checking its start time and the inode it was recorded with; the line tells the writer and proves nothing. The owner is the process that was found, identified by its start time (where it writes to now does not matter); the signal is SIGTERM to each member of the launching process group, sent through a pidfd after the member's start time and group are checked again; SIGKILL escalates the same way. A stop counts only after the kernel accepted a signal for a member seen alive and that acceptance is written to the action file, and only once nothing of the group is left; a crash before that record leaves a released or finished stop and no strike, whatever exit code the harness reports. A shell loop that reads the task's output path books wait minutes for telemetry but never authorises a stop. The writer is told once; a second stop in one round closes the round BLOCKED: its minutes are booked up to the close, later lines are not, and the live session is stopped and confirmed gone through a strict `claude agents` listing once its BLOCKED notices are delivered, or 10 minutes after the block if the bridge is down or the notices cannot be queued. `fleet-launch --respawn` and `Sessions.relaunch` refuse that session. Command text is redacted in notices, the BLOCKED record, the refusals and the watchdog log.
-See [MiMo seats](operations/spawner-mimo-seats.md) for reasoning-only output retries (MIMO-VERDICT-TIMEOUTS, MIMO-REASONING-OUTPUT-LIMIT).
+See [MiMo seats](operations/spawner-mimo-seats.md) for seat timeout retries and reasoning-only output retries (MIMO-VERDICT-TIMEOUTS, MIMO-REASONING-OUTPUT-LIMIT).
 A review card with an empty diff fails once with `empty_diff` before any leg.
 
 ### Writer result finalization
@@ -173,21 +167,12 @@ Without either, the caller's cwd is unchanged. The selected path is recorded in
 HEAD at completion; a review without its own checkout (the spawner's default cwd, or never launched) reports its diff_ref head or none (`notify.reviewed_head`). Review records also carry it as `head_sha`, and `seat_verdict --head` checks it even when response artifacts are present. Python review dispatch records the brief digest and the serving attempt's response finish reason for [train delta admission](landing-train.md), and witness routing checks the [rendered gateway provider](opencode-gateway.md).
 An implement run can place an explicit cwd on a ready registry worker when the cwd belongs to a registered public repository and the worker has remote placement enabled. The controller bundles commits missing from origin, pins the selected HEAD, and starts a fresh worker worktree from that commit. Commit any local changes first or use a `native-codex` card. The controller records the reason if it has to run the work locally. On completion, the placed receipt reports `head_sha` and `fetch_cmd` for fetching the result from the worker. Remote placement checks every contributing repository against the public allowlist. A supplied `diff_ref` requires `repo`. Run worktrees retain `selected_cwd` for fresh attempts and fixer continuations even after the parent's attempt is pruned; legacy records recover the service's default checkout. Cwd must be a checkout root with a committed HEAD and is stored as its resolved absolute path. Validation runs once off the async loop; checkout Git operations ignore repository redirects, injected config parameters and alternate object directories.
 `--dry-run` plans without a child. Spawn returns a `wait_cmd`:
-`plangraph-spawn wait RUN_ID` (add `--timeout SECONDS`; omit it to block indefinitely). It names the command that runs on the spawning host: the checkout's executable `tools/plangraph-spawn` by absolute path, else `plangraph-spawn` on PATH, else `python3 -m plangraph.spawner.cli`.
-Never use `pgrep -f` wait loops, including in writer/seat briefs: they can match
-the waiting shell itself. Wait reads atomic run records, not process names;
-its timeout stops waiting, not the writer. Process waits use `plangraph wait-pid`
-(exact `--pid` or `--pid-file`, never a process-table cmdline scan), and
-`host_ready` probes non-unit sessions with `plangraph wait-pid --check --pid-file`
-for `.pid` targets or exact `pgrep -x --` otherwise.
-Set `env.PG_SESSION_UNIT` to a systemd unit, `.pid` file path, or exact process
-name (`comm`) to include a session probe. See the
-[WSL readiness and rollout notes](host-tools.md#three-host-writer-and-review-rollout).
-Migration note: a legacy `overflow-hosts.json` `session_unit` is no longer read; readiness
-takes the session from `env.PG_SESSION_UNIT` in the host's registry entry, and without it the
-session probe is skipped. Move the old value there, and replace a `pgrep -f` command-line
-substring (no longer matched under `pgrep -x --`) with a systemd unit name
-(`.service`/`.scope`/etc.), a `.pid` file path, or the exact process name (`comm`).
+`plangraph-spawn wait RUN_ID` runs on the spawning host. Add `--timeout SECONDS` for a bounded wait. Omit it to wait for a terminal record.
+
+### Installed run queries
+
+See [installed spawner run queries](operations/spawner-run-queries.md) for the launcher, owner receipts, and bounded waits.
+
 A queued admission is rechecked for cancellation before placement, removed when a host accepts it, and finalized as failed if admission raises an exception. A native writer waiting for a build host records each worker refusal in its queue entry.
 An acceptance needs a `FILES READ:` line naming an opened repository file. Missing file evidence advances to the next leg in the same run, as do quota refusals, including zero-exit CLI refusals. `--no-fallthrough` stops after the failed leg and retains its reason. See [review quota fallthrough](review-quota-fallthrough.md).
 Review/seat routes record each failed, limited or not-served attempt with its reason
@@ -291,7 +276,13 @@ expiry kills its process tree and records rc 124 with FAILED completion. The [re
 Terminal stall/timeout records preserve their outcome and events even without a watchdog event (`watchdog: null`). A provider stop leaves the harness status and exit code unchanged (completed with exit 0 stays completed), adding `provider_stop` only when no reason exists and the stopped leg's own coverage slot names a seat group, preserving it in the attempt and unfilled-slot error while leaving completed non-seat reasons unset and tolerating empty, absent or non-dict coverage entries. Review run records carry the watchdog deadline as `expected_end`. Without a numeric cap, it records the ordinary 90-minute maximum for late review reporting.
 Mixed seat/non-seat coverage never resolves a seat to an unrelated chosen leg. On Linux, the Rust launcher puts spawn adapters and native writer reviews in a separate transient user scope only when invoked from `pg-spawnd-serve.service`. Set `PLANGRAPH_SUPERVISOR_SCOPE=0` to launch directly. When scoping is enabled, a failed scope launch fails the spawn. Scoped supervisors survive a service restart.
 
-At serve startup, on `ps` and before local admission counts, Rust checks the recorded supervisor PID and its Linux start tick. A missing supervisor or a reused PID settles a running record as `failed` with reason `orphaned`. If the child exit was already saved, the record keeps that exit and output. Older local records can supply the PID through their stderr `.pid` file. The host that owns the process reconciles it. `pg-spawnd reconcile-supervisors` refreshes the local inventory under `PLANGRAPH_SPAWN_STATE` when state is available. With a run ID it prints the terminal snapshot or `null` when it has no readable terminal record. The private `--probe` form reads a queued record as JSON on stdin and returns `true` only when it can confirm that the supervisor has exited. If the helper cannot respond, compatibility inventory reads use the saved records, wait retries within its deadline, and supervised queues keep their records until the probe confirms the supervisor's exit.
+At serve startup, on `ps` and before local admission counts, Rust checks local process identities using recorded PIDs and Linux start ticks. A live child, recorded survivor or scope retains the running record. When the available identities prove the run has exited, the owner publishes the saved child exit and output if available, or publishes `failed` with reason `orphaned`. Older local records can supply the supervisor PID through their stderr `.pid` file. `pg-spawnd reconcile-supervisors` refreshes the local inventory under `PLANGRAPH_SPAWN_STATE` when state is available. With a run ID it prints the terminal snapshot or `null` when it has no readable terminal record. The private `--probe` form reads a queued record as JSON on stdin and returns `true` only when the local identity evidence proves exit. If the helper cannot respond, compatibility inventory reads use the saved records, wait retries within its deadline, and supervised queues retain their records.
+
+Installed `spawn --wait` refreshes admitted writers together within one deadline. Compatibility queue acknowledgements return immediately.
+Supervised MCP spawns with a wait budget read the saved run while it is queued. Review admission retains the wait budget for seat replacement.
+A group consisting only of queued seats exits with failure. Negative spawn waits submit immediately. A negative explicit `wait --timeout`
+returns a value error with exit 1. Native and checkout MCP spawns validate the
+adapter duration before admission and use the requested budget after admission.
 
 Native writer records also carry the owning Rust process as `pid` and `pid_start`. Reconciliation uses that pair when available so records written by earlier resume commands follow the current supervisor even if they still carry the launch supervisor's fields.
 Writing run roles (implement/fix) guard shared .git/config against in-place mutations (e.g. core.autocrlf), restoring original bytes and failing the run if changed. The spawner kills only the process tree it started: the root is proven ours at spawn (direct child, own group; or Job Object member), a snapshot of its descendants is taken before any signal, and a kill is verified (up to 10 s). Survivors fail the run with reason `kill_incomplete` (event `kill_incomplete`, `survivors` pids): no fall-through leg, no second writer. Runs use argv exec only (no shell wrapper), enforced by a static guard test.
@@ -318,7 +309,8 @@ attachment uses the request cap of the prepared launch.
 Split review requests use the running spawner's seat admission. Reviewers read
 their assigned patch from an ignored file in the review checkout. The spawner
 saves attempt identities before launch and keeps a usable verdict for each part.
-The `pg-spawnd review-parts` transport reads a pinned request from standard input.
+The shared split-review client sends its pinned request to `pg-spawnd review-parts`
+on standard input and passes the supervisor diagnostic to the caller.
 It reads patch entries in one Git diff and keeps each rename with both paths.
 Dry runs plan the manifest locally from the requested commits and configured
 limits, without requiring a checkout of the reviewed head or preparing seats.
@@ -360,8 +352,6 @@ minutes and can be set with the admitted leg's `first_output_seconds` setting.
 The run records the leg, deadline, prompt size and patch size where available.
 The [review leg catalog](../catalog/review-leg-limits.json) supplies the default
 changed-line and wall-clock ceilings. A route can tighten either ceiling.
-The split client keeps its string diagnostic for existing callers and can
-return a typed policy refusal to callers that need to distinguish it.
 Within its retry budget, a split scope sends the same prompt and patch to the
 next eligible leg in its required review slot.
 When attempts overlap, a change request takes precedence over a pass. A pass
@@ -373,7 +363,7 @@ designated DeepSeek leg can fill that slot. Landed approvals carry the joined
 receipt and preserve the reviewers' actual run and family identities.
 The spawner checks the group's writer exclusions before saving the joined receipt.
 The receipt and review history record the final join verdict and completion status.
-The beta review gate reuses the split join validator to verify receipt
+The legacy beta review gate used the split join validator to verify receipt
 coverage and writer exclusions before counting serving families.
 
 Small integration plans list up to 150 cross-scope and unchanged reader edges

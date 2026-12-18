@@ -85,3 +85,11 @@ or writer continuation runs. Cancellation, timeout and kill-incomplete still win
 Terminal status, reason, attempts and events are saved at the shared launch boundary before either caller returns; routed exhaustion keeps normal failure witness metadata, and both callers finalize `ended` and release monitor registrations in `finally`.
 Normal output, nonzero-output truncation and non-review roles retain existing behavior except that base-service watchdog exits now retain one attempt row, matching routed dispatch; `terminal_record` adds no rows, retries do not duplicate watchdog rows, and cancellation rows are unchanged.
 Hermetic coverage is in `tests/test_spawner_review_tools_inline.py` and `tests/test_spawner_runner_answer.py`, with Rust cap contracts in `rust/pg-spawnd/tests/mimo_output_cap.rs`; live seats remain an after-merge operator check.
+
+## Seat timeouts and retries
+
+A terminal seat with no verdict yields its split part to the next admitted
+replacement. Transport resets can retry the same leg using bounded backoff.
+That completion handling applies to review runs. Run retries consider all
+untried admitted legs, with MiMo Pro last. Split parts advance through the
+route suffix after their current leg, with MiMo Pro last within that suffix.
