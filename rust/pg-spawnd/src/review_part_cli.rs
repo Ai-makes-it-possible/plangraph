@@ -73,10 +73,18 @@ async fn request(args: serde_json::Map<String, Value>, tool: &str) -> Result<Val
         }
     };
     #[cfg(windows)]
-    let stream = if preview {
-        crate::transport_windows::connect_optional().await?
-    } else {
-        Some(crate::transport_windows::connect().await?)
+    let stream = match tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        if preview {
+            crate::transport_windows::connect_optional().await
+        } else {
+            crate::transport_windows::connect().await.map(Some)
+        }
+    })
+    .await
+    {
+        Ok(result) => result?,
+        Err(_) if preview => None,
+        Err(_) => return Err("review supervisor connection timed out".into()),
     };
     let Some(stream) = stream else {
         return Ok(json!({"supervisor_unavailable":true}));
@@ -138,27 +146,36 @@ fn dispatch(_args: serde_json::Map<String, Value>, _tool: &str) -> Result<Value,
 mod tests {
     use super::*;
 
+    /// Run Git in a temporary review checkout and return its trimmed output.
+    fn git(root: &std::path::Path, args: &[&str]) -> String {
+        let output = pg_worker_core::git_test_support::command(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    /// Create a range with exactly the requested number of changed lines.
+    fn fixture_range(lines: usize) -> (tempfile::TempDir, String, String) {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        git(root, &["init", "-q"]);
+        git(root, &["commit", "--allow-empty", "-qm", "base"]);
+        let base = git(root, &["rev-parse", "HEAD"]);
+        std::fs::write(root.join("evidence.txt"), "edit\n".repeat(lines)).unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "review"]);
+        let head = git(root, &["rev-parse", "HEAD"]);
+        (repo, base, head)
+    }
+
     /// Dry-run planning uses the requested commits even when the checkout is at the base.
     #[test]
     fn review_parts_previews_a_head_outside_the_checkout() {
-        let repo = tempfile::tempdir().unwrap();
+        let (repo, base, head) = fixture_range(401);
         let root = repo.path();
-        let git = |args: &[&str]| {
-            let output = pg_worker_core::git_test_support::command(root)
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{output:?}");
-            String::from_utf8(output.stdout).unwrap().trim().to_owned()
-        };
-        git(&["init", "-q"]);
-        git(&["commit", "--allow-empty", "-qm", "base"]);
-        let base = git(&["rev-parse", "HEAD"]);
-        std::fs::write(root.join("evidence.txt"), "edit\n".repeat(401)).unwrap();
-        git(&["add", "."]);
-        git(&["commit", "-qm", "review"]);
-        let head = git(&["rev-parse", "HEAD"]);
-        git(&["checkout", "--detach", &base]);
+        git(root, &["checkout", "--detach", &base]);
 
         let args = json!({"dry_run":true,"prompt":"Check the boundary.",
             "card":{"diff_ref":{"repo":root,"base":base,"head":head}}});
@@ -171,5 +188,27 @@ mod tests {
         assert_eq!(parts.len(), 3);
         assert_eq!(parts[0]["changed_lines"], 400);
         assert_eq!(parts[2]["name"], "integration");
+    }
+
+    /// Joint planning caps patch sizes before starting either family.
+    #[test]
+    fn routed_leg_changed_line_limit_splits_before_seating() {
+        let (repo, base, head) = fixture_range(7);
+        let args = json!({"prompt":"Check the boundary.",
+            "card":{"diff_ref":{"repo":repo.path(),"base":base,"head":head}}});
+        let legs = [json!({"id":"fixture","tool_mode":"tools",
+            "review_limits":{"max_changed_lines":3,"wall_clock_seconds":5}})];
+        let scopes = crate::review_part_scope::joint_plan(args.as_object().unwrap(), &legs)
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        assert_eq!(scopes.limits.max_changed_lines, 3);
+        let counts: Vec<_> = scopes
+            .plan
+            .manifest
+            .parts
+            .iter()
+            .filter(|part| part.changed_lines > 0)
+            .map(|part| part.changed_lines)
+            .collect();
+        assert_eq!(counts, [3, 3, 1]);
     }
 }

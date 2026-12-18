@@ -6,7 +6,7 @@ use std::path::PathBuf;
 #[path = "native_writer_checks.rs"]
 mod checks;
 #[path = "native_writer_flow.rs"]
-mod flow;
+pub(crate) mod flow;
 pub(crate) use flow::review_budget_seconds;
 use flow::writer_attempt;
 #[path = "native_fix_findings.rs"]
@@ -147,6 +147,10 @@ pub(crate) trait Driver {
     fn push(&mut self, _head: &str) -> Result<Option<String>, String> {
         Ok(None)
     }
+    /// Publish a checked head to its configured review lane, if any.
+    fn push_for_review(&mut self, _head: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
     /// Book a usage-limit stop of the writer leg in the leg state the route reads.
     fn record_quota(&mut self, _limit: &quota::Limit) -> Result<(), String> {
         Ok(())
@@ -210,8 +214,10 @@ pub(crate) enum RebaseReview {
         reason: &'static str,
     },
 }
-/// Review attempts per round before the run ends BLOCKED for want of a verdict.
+/// Retry budget for stale bases and review infrastructure failures.
 pub(crate) const REVIEW_TRIES: usize = 3;
+/// A native writer yields its head after this many attempts without a verdict.
+pub(crate) const NO_VERDICT_ATTEMPTS: usize = 2;
 /// Free disk a writer start needs, before and after its worktree is created.
 pub(crate) const DISK_FLOOR_GB: u64 = 5;
 pub(crate) const REVIEW_DEFERRED: &str = "deferred_to_batch_seat";
@@ -323,6 +329,7 @@ pub(crate) fn run_recheck(driver: &mut impl Driver, mut record: Value) -> Value 
             )),
         );
     }
+    review_record::clear_deferred_route(&mut record);
     let fields = record.as_object_mut().unwrap();
     for name in [
         "review",
@@ -331,6 +338,9 @@ pub(crate) fn run_recheck(driver: &mut impl Driver, mut record: Value) -> Value 
         "check_fix_from",
         "accepted_check_fix",
         "push_pending",
+        "review_status",
+        "review_causes",
+        "review_deferred_reason",
     ] {
         fields.remove(name);
     }
@@ -357,7 +367,11 @@ fn finish(
         record["admission_step"] = json!(step);
         record["error"] = json!(reason);
         reason = Some(timeout.into());
-    } else if let Ok(head) = driver.head() {
+    } else if let Some(head) = record["gitconfig_gate_failure"]
+        .is_null()
+        .then(|| driver.head().ok())
+        .flatten()
+    {
         match preserve_dirty_terminal(driver, &mut record, &head) {
             Ok(true) => {
                 if let Some(previous) = reason.replace("uncommitted_edits".into()) {
@@ -631,6 +645,15 @@ pub(crate) const SAVED_REOPEN_FIELDS: &[&str] = &[
     "reason",
     "result",
     "status_line",
+    "review_status",
+    "review_causes",
+    "review_deferred_reason",
+    "review_deferred",
+    "review_deferred_head",
+    "writer_checks_only",
+    "review_alert",
+    "admission_step",
+    "terminal_error",
 ];
 /// Fields of an ended run that `pg-spawnd resume` drops before it restarts.
 pub(crate) const RESUME_REOPEN_FIELDS: &[&str] = &[
@@ -643,6 +666,11 @@ pub(crate) const RESUME_REOPEN_FIELDS: &[&str] = &[
     "round_counts",
     "status_line",
     "review_test_status",
+    "review_causes",
+    "review_status",
+    "review_alert",
+    "admission_step",
+    "terminal_error",
     "push_retry_count",
     "pushed",
     "ledger_error",
@@ -778,15 +806,22 @@ fn resume(
     }
     Ok(())
 }
-/// Retry a review without a verdict bound to `head`, then end BLOCKED (exit 4).
+#[derive(Debug)]
+enum ReviewRound {
+    Report(Value),
+    Exhausted(Vec<Value>),
+}
+
+/// Keep exact-head seat failures separate from failures to obtain a review record.
 fn review_round(
     driver: &mut impl Driver,
     record: &mut Value,
     head: &str,
     previous: Option<&Value>,
     deadline: f64,
-) -> Result<Value, (i32, String)> {
+) -> Result<ReviewRound, (i32, String)> {
     let mut last = String::from("no review run");
+    let mut misses = Vec::new();
     for _ in 0..REVIEW_TRIES {
         if pg_worker_core::run::finalize::now() >= deadline {
             return Err((REVIEW_UNSEATED_EXIT, format!("review_deadline: {last}")));
@@ -799,14 +834,14 @@ fn review_round(
         });
         match result {
             Ok(review) if review["head"] == head && review["status"] == REVIEW_DEFERRED => {
-                return Ok(review)
+                return Ok(ReviewRound::Report(review));
             }
             Ok(review)
                 if review["head"] == head
                     && ["ACCEPT", "REQUEST_CHANGES"]
                         .contains(&review["verdict"].as_str().unwrap_or("")) =>
             {
-                return Ok(review)
+                return Ok(ReviewRound::Report(review));
             }
             Ok(review) if review["status"] == "client_missing" => {
                 return Err((
@@ -818,7 +853,7 @@ fn review_round(
                 ));
             }
             Ok(review) if review["head"] == head && review["status"] == "base_stale" => {
-                return Ok(review);
+                return Ok(ReviewRound::Report(review));
             }
             Ok(review) if review["status"] == "review_running" => {
                 return Err((
@@ -829,13 +864,36 @@ fn review_round(
                         .to_owned(),
                 ));
             }
-            Ok(review) => last = crate::native_review_verdict::weak_diagnostic(&review),
+            Ok(review) => {
+                if let Some(reason) = review["reason"]
+                    .as_str()
+                    .filter(|reason| crate::native_review_verdict::seat_refusal(reason))
+                {
+                    return Err((REVIEW_UNSEATED_EXIT, reason.to_owned()));
+                }
+                last = crate::native_review_verdict::weak_diagnostic(&review);
+                if review["head"] == head
+                    && review["verdict"] == "no_verdict"
+                    && review["reason"] != "weak_verdict"
+                {
+                    let parts = &review["exhausted_parts"];
+                    let part_exhausted = parts.as_array().is_some_and(|parts| !parts.is_empty());
+                    if review["split_review"] == true && !part_exhausted {
+                        continue;
+                    }
+                    misses.push(json!({"run_id":review["run_id"],"reason":last,
+                        "exhausted_parts":parts}));
+                    if misses.len() == NO_VERDICT_ATTEMPTS || part_exhausted {
+                        return Ok(ReviewRound::Exhausted(misses));
+                    }
+                }
+            }
             Err(error) if error == STOPPED => return Err((10, error)),
             Err(error) if error.starts_with("NO-NEW-COMMITS:") => return Err((7, error)),
+            Err(error) if crate::native_review_verdict::seat_refusal(&error) => {
+                return Err((REVIEW_UNSEATED_EXIT, error))
+            }
             Err(error) => last = error,
-        }
-        if crate::native_review_verdict::seat_refusal(&last) {
-            return Err((REVIEW_UNSEATED_EXIT, last));
         }
         if pg_worker_core::run::finalize::now() >= deadline {
             return Err((REVIEW_UNSEATED_EXIT, format!("review_deadline: {last}")));

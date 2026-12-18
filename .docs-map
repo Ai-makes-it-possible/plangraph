@@ -85,7 +85,6 @@ rust/pg-spawnd/src/round_replan* -> docs/native-writer-progress-admission.md
 rust/pg-spawnd/src/native_writer_cargo.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_effort.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_worktree.rs -> docs/native-codex-writer.md
-rust/pg-spawnd/src/native_writer_session_preflight.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_review_range_tests.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/head_gate*.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/external_run_gate_tests.rs -> docs/operations/spawner-prompt-rules.md
@@ -233,6 +232,8 @@ rust/plangraph-cli/src/oversight/checks/alpha*.rs -> docs/landing-train.md
 rust/pg-spawnd/src/native_writer_crash_fixture.rs -> docs/native-codex-writer.md
 rust/pg-spawnd/src/native_writer_alpha_tests.rs -> docs/native-codex-writer.md
 rust/worker-core/src/review_part_*.rs -> docs/SPAWNER.md
+rust/worker-core/src/review_leg_limits.rs -> docs/SPAWNER.md
+catalog/review-leg-limits.json -> docs/SPAWNER.md
 rust/pg-spawnd/src/review_part_*.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/native_writer_review_part_join.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/review_part_attempt.rs -> docs/SPAWNER.md
@@ -245,6 +246,7 @@ rust/worker-core/src/run/review_quota.rs -> docs/routing.md
 rust/worker-core/src/run/monitor.rs -> docs/routing.md
 rust/pg-spawnd/src/review_large_input_tests.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/launch_io.rs -> docs/SPAWNER.md
+rust/pg-spawnd/src/launch_opencode*.rs -> docs/lean-review-harness.md
 rust/pg-spawnd/src/seat_occupancy.rs -> docs/SPAWNER.md
 rust/pg-spawnd/tests/review_part_memory.rs -> docs/SPAWNER.md
 rust/worker-core/src/run/review_silence.rs -> docs/SPAWNER.md
@@ -262,6 +264,7 @@ rust/plangraph-cli/src/land/train_replay_tests.rs -> docs/landing-train.md
 rust/plangraph-cli/src/review_part_report.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/review_no_verdict*.rs -> docs/spawner-seats.md
 rust/pg-spawnd/tests/codex_review_cleanup.rs -> docs/native-codex-writer.md
+rust/pg-spawnd/tests/cancel_cleanup_bridge.rs -> docs/native-codex-writer.md
 rust/plangraph-cli/src/throughput.rs -> docs/throughput-telemetry.md
 rust/plangraph-cli/src/throughput/database.rs -> docs/throughput-telemetry.md
 rust/plangraph-cli/src/throughput/report.rs -> docs/throughput-telemetry.md
@@ -274,7 +277,6 @@ rust/plangraph-cli/src/land/join_check/entry_set.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/join-regressions.toml -> docs/landing-train.md
 rust/worker-core/src/windows_ci_commands.rs -> docs/landing-train.md
 rust/plangraph-cli/tests/windows_replay_bridge.rs -> docs/landing-train.md
-rust/plangraph-cli/src/pytest_postgres.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/postgres_test_classification.rs -> docs/TESTING.md
 rust/worker-core/tests/keeper_placement_report.rs -> docs/placement-rules.md
 rust/plangraph-cli/tests/agy_standalone.rs -> docs/lean-review-harness.md
@@ -448,7 +450,6 @@ rust/plangraph-cli/tests/apply_batch_support/** -> docs/BATCH.md
 rust/pg-spawnd/src/package_probe* -> docs/SPAWNER.md
 rust/plangraph-cli/tests/ci_workflow_rules/tree_reuse.rs -> docs/ci-gate.md
 rust/plangraph-cli/src/review_join.rs -> docs/SPAWNER.md
-rust/pg-spawnd/src/windows_ci_commands.rs -> docs/landing-train.md
 rust/plangraph-cli/src/host_sync_profile.rs -> docs/host-tools.md
 rust/worker-core/src/cargo_target_links.rs -> docs/host-tools.md
 rust/plangraph-cli/src/oversight/checks/writer_balance.rs -> docs/host-tools.md
@@ -487,6 +488,7 @@ rust/pg-spawnd/muse-leg.json -> docs/SPAWNER.md
 rust/pg-spawnd/src/muse*.rs -> docs/SPAWNER.md
 rust/worker-core/src/muse.rs -> docs/SPAWNER.md
 rust/plangraph-cli/src/review_dispatch.rs -> docs/SPAWNER.md
+rust/worker-core/src/writer_prompt.rs -> docs/rust-hooks.md
 rust/pg-hook/src/secret_read_case.rs -> docs/rust-hooks.md
 rust/plangraph-cli/src/review_gate*.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/ci_select/** -> docs/ci-gate.md

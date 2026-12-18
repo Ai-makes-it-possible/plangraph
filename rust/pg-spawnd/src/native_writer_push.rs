@@ -67,13 +67,18 @@ pub(super) fn accepted(
         super::review_record::clear_deferred_route(record);
     }
     let started = stage::now();
-    let pushed = driver.push(head);
+    let awaiting_review = super::review_record::exhausted_verdicts(record);
+    let pushed = if awaiting_review {
+        driver.push_for_review(head)
+    } else {
+        driver.push(head)
+    };
     if !matches!(pushed, Ok(None)) {
         stage::record(record, "push", head, started);
     }
     record["pushed"] = json!(pushed?);
     record.as_object_mut().unwrap().remove("push_pending");
-    record["status_line"] = json!("DONE");
+    record["status_line"] = json!(if awaiting_review { "DEFERRED" } else { "DONE" });
     Ok(())
 }
 
@@ -108,7 +113,7 @@ pub(super) fn retry(
             push_failure(record, &head, &failure);
             return Err((7, format!("push deferred on {head}: {failure}")));
         }
-        if record["writer_checks_only"]["head"] == head {
+        if record["writer_checks_only"]["head"] == head && record["status_line"] != "DEFERRED" {
             return Err(super::review_record::unseated_exit(record));
         }
         Ok(0)

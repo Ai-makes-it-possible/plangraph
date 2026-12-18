@@ -33,6 +33,9 @@ pub fn needs_review_parts(repo: &Path, base: &str, head: &str) -> Result<bool, S
 /// Apply the tightest configured limits before a live route selects the review legs.
 pub fn preview_limits(policy: &Value) -> ReviewLimits {
     let mut limits = ReviewLimits::from_policy(policy, &Value::Null);
+    limits.max_changed_lines = limits
+        .max_changed_lines
+        .min(crate::review_leg_limits::ReviewLegLimits::preview_changed_lines());
     if let Some(overrides) = policy["legs"].as_object() {
         for id in overrides.keys() {
             let next = ReviewLimits::from_policy(policy, &json!({"id":id}));

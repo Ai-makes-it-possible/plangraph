@@ -49,7 +49,9 @@ fn alpha_regression_review_deadline_preserves_a_finished_wait_result() {
         if refusal.is_some() {
             assert_eq!(result.unwrap_err(), (10, STOPPED.to_owned()));
         } else {
-            assert_eq!(result.unwrap()["verdict"], "ACCEPT");
+            assert!(
+                matches!(result.unwrap(), ReviewRound::Report(review) if review["verdict"] == "ACCEPT")
+            );
         }
     }
 }
@@ -256,4 +258,56 @@ fn native_review_unseated_releases_the_writer_and_keeps_the_head() {
         assert_eq!(driver.reviews.len(), 1);
         assert!(driver.pushed.is_empty());
     }
+}
+
+/// Exhausted seats publish a checked head for independent review without a third attempt.
+#[test]
+fn native_defers_and_publishes_after_two_no_verdict_seats() {
+    let mut driver = Fake {
+        verdicts: vec![("no_verdict", 0), ("no_verdict", 0), ("ACCEPT", 0)],
+        ..fake()
+    };
+    let record = run(&mut driver, json!({}), "brief");
+    assert_eq!(driver.reviews.len(), 2);
+    assert_eq!(record["exit_code"], 0, "{record}");
+    assert_eq!(record["review_status"], "deferred_to_batch_seat");
+    assert_eq!(record["review_deferred_head"], record["final_head"]);
+    assert_eq!(record["review_deferred_reason"], "no_verdict");
+    assert_eq!(record["status_line"], "DEFERRED");
+    assert_eq!(driver.stamped, ["final-head"]);
+    assert_eq!(driver.pushed, ["final-head"]);
+    assert!(record["review"]["verdict"].is_null());
+}
+
+/// A red exact head stays local when its reviewers return no verdict.
+#[test]
+fn native_does_not_publish_an_unchecked_deferred_head() {
+    let mut driver = Fake {
+        verdicts: vec![("no_verdict", 0), ("no_verdict", 0), ("ACCEPT", 0)],
+        fast_failures: 1,
+        ..fake()
+    };
+    let record = run(&mut driver, json!({}), "brief");
+    assert_eq!(driver.reviews.len(), 2);
+    assert_eq!(record["exit_code"], 7, "{record}");
+    assert_eq!(record["review_deferred_head"], record["final_head"]);
+    assert!(driver.pushed.is_empty());
+}
+
+/// A previous unseated outcome cannot make an accepted resume defer alpha intake.
+#[test]
+fn alpha_regression_seated_resume_clears_terminal_review_fields() {
+    let mut record = json!({"review_status":"review_unseated","review_alert":{"reason":"seat unavailable"},
+        "terminal_error":"old","admission_step":"old","ended":42});
+    clear_ended(&mut record, RESUME_REOPEN_FIELDS);
+    assert!(record["review_status"].is_null());
+    assert!(record["review_alert"].is_null());
+    assert!(record["terminal_error"].is_null());
+    assert!(record["admission_step"].is_null());
+
+    let mut record =
+        json!({"review_status":"review_unseated","review_alert":{"reason":"seat unavailable"}});
+    record_review(&mut record, json!({"head":"head","verdict":"ACCEPT"}));
+    assert!(record["review_status"].is_null());
+    assert!(record["review_alert"].is_null());
 }

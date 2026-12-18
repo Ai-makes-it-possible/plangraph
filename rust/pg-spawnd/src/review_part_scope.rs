@@ -161,13 +161,13 @@ fn require_inline_safe(root: &Path, files: &[core::MeasuredPatch]) -> Result<(),
     Ok(())
 }
 
-/// Plan split evidence when the transport needs a patch or the card requests a split.
+/// Plan supplied diff evidence within the selected leg's scope limits.
 pub(crate) fn plan(
     args: &Args,
     leg: &Value,
     launch: &LaunchSpec,
 ) -> Result<Option<ScopePlan>, ToolError> {
-    let reference = &args["card"]["diff_ref"];
+    let mut reference = args["card"]["diff_ref"].clone();
     if !reference.is_object() {
         return Ok(None);
     }
@@ -182,11 +182,22 @@ pub(crate) fn plan(
         || launch.split_inline_diff
         || adapter_inlined
         || (!repository_tools && crate::prompt::configured_mode("review") == "on");
-    if repository_tools && !inline && args["card"]["review_parts"] != true {
-        return Ok(None);
+    if repository_tools && !inline && reference["repo_id"].is_null() {
+        if reference["base"].is_null() {
+            if reference["base_sha"].is_null() {
+                return Ok(None);
+            }
+            reference["base"] = reference["base_sha"].clone();
+        }
+        if reference["repo"].is_null() {
+            reference["repo"] = json!(launch.cwd);
+        }
+        if reference["head"].is_null() {
+            reference["head"] = json!(reference["head_sha"].as_str().unwrap_or("HEAD"));
+        }
     }
-    let range = resolve(reference)?;
-    let scope = scoped_paths(reference)?;
+    let range = resolve(&reference)?;
+    let scope = scoped_paths(&reference)?;
     let files =
         core::measure_review_patches(&range.root, &range.base, &range.head, scope.as_deref())
             .map_err(parameter)?;

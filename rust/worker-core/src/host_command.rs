@@ -6,6 +6,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Bind a finite input source or give the child immediate EOF.
+pub fn child_stdin(command: &mut Command, input: Option<Stdio>) -> &mut Command {
+    command.stdin(input.unwrap_or_else(Stdio::null))
+}
+
 /// Build a bounded SSH route from an ASCII host/alias or IP, optionally prefixed by a user.
 pub fn ssh(destination: &str) -> io::Result<Command> {
     fn name(value: &str) -> bool {
@@ -77,7 +82,7 @@ pub fn isolate_git(command: &mut Command) {
             command.env_remove(key);
         }
     }
-    command.env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null());
+    child_stdin(command.env("GIT_TERMINAL_PROMPT", "0"), None);
 }
 pub fn output(command: &mut Command, timeout: Duration) -> io::Result<Vec<u8>> {
     output_before(command, timeout, None)

@@ -271,6 +271,13 @@ fn route_plan(state: &Path, args: &Args) -> Result<String, ToolError> {
     if !plan["legs"].is_array() {
         return Ok(text);
     }
+    for key in ["legs", "review_seats"] {
+        for leg in plan[key].as_array_mut().into_iter().flatten() {
+            bind_review_limits(leg);
+        }
+    }
+    bind_review_limits(&mut plan["first_leg"]);
+
     let records = crate::records::list_runs(state);
     crate::seat_admission::report_usage(&mut plan, &records);
     if args.contains_key("leg") {
@@ -283,6 +290,15 @@ fn route_plan(state: &Path, args: &Args) -> Result<String, ToolError> {
     );
     crate::review_health::demote(state, &mut plan, &records);
     Ok(plan.to_string())
+}
+
+/// Record the catalog ceilings in each routed review leg.
+fn bind_review_limits(leg: &mut Value) {
+    if leg.is_object() {
+        leg["review_limits"] = serde_json::json!(
+            pg_worker_core::review_leg_limits::ReviewLegLimits::for_leg(leg)
+        );
+    }
 }
 
 fn resolve_work_mode(
@@ -339,9 +355,65 @@ pub(crate) fn native_spawn(state: &Path, args: &Args) -> Result<Value, ToolError
     let keys = pg_spawnd::lane_guard::launch_keys(args["prompt"].as_str().unwrap(), &extra)
         .map_err(parameter)?;
     crate::native_batch_admission::check(state, &args["card"], &keys)?;
-    let _admission = crate::native_batch_admission::reserve(state, &args["card"], &keys)?;
-    crate::native_batch_admission::check(state, &args["card"], &keys)?;
-    spawn_adapter(state, args, Vec::new())
+    native_spawn_after_admission(
+        state,
+        args,
+        &keys,
+        |launch| spawn_adapter(state, launch, Vec::new()),
+        |record, wait| wait_for_native_spawn(state, record, wait),
+    )
+}
+
+/// Hold the scope through placement acknowledgement, then wait for the run independently.
+fn native_spawn_after_admission(
+    state: &Path,
+    args: &Args,
+    keys: &[String],
+    launch: impl FnOnce(&Args) -> Result<Value, ToolError>,
+    wait_for_run: impl FnOnce(Value, f64) -> Result<Value, ToolError>,
+) -> Result<Value, ToolError> {
+    let (wait, _) = spawn_budget(args)?;
+    let mut launch_args = args.clone();
+    launch_args.remove("wait_seconds");
+    let (_, acknowledgement) = spawn_budget(&launch_args)?;
+    let admission = crate::native_batch_admission::reserve(
+        state,
+        &args["card"],
+        keys,
+        acknowledgement.saturating_add(Duration::from_secs(5)),
+    )?;
+    crate::native_batch_admission::check(state, &args["card"], keys)?;
+    let record = launch(&launch_args)?;
+    drop(admission);
+    if wait > 0.0 && !crate::runs::terminal(&record) {
+        return wait_for_run(record, wait);
+    }
+    Ok(record)
+}
+
+/// Use the existing owner wait protocol, returning its last receipt at the caller's deadline.
+fn wait_for_native_spawn(state: &Path, record: Value, wait: f64) -> Result<Value, ToolError> {
+    let id = record["run_id"]
+        .as_str()
+        .filter(|id| pg_worker_core::run::record::valid_run_id(id))
+        .ok_or_else(|| parameter("invalid native run id"))?;
+    let budget = Duration::try_from_secs_f64(wait + 5.0)
+        .map_err(|_| parameter("wait_seconds exceeds the supported adapter duration"))?;
+    match native_call(
+        state,
+        &[
+            "wait".into(),
+            id.into(),
+            "--timeout".into(),
+            wait.to_string(),
+        ],
+        budget,
+    ) {
+        Err(ToolError::Value(reason)) if reason == format!("run wait timed out: {id}") => {
+            Ok(crate::records::read_record(state, &serde_json::json!(id)).unwrap_or(record))
+        }
+        outcome => outcome,
+    }
 }
 
 /// Explicit writer checkouts use the same admission and SSH transfer as the spawn CLI.
@@ -400,18 +472,7 @@ fn spawn_adapter(state: &Path, args: &Args, flags: Vec<String>) -> Result<Value,
     let mut argv = route_args(args)?;
     argv[0] = "spawn".into();
     argv.extend(flags);
-    let wait = args
-        .get("wait_seconds")
-        .map(|wait| {
-            wait.as_f64()
-                .filter(|n| *n >= 0.0)
-                .ok_or_else(|| parameter("wait_seconds must be a number >= 0"))
-        })
-        .transpose()?
-        .unwrap_or(0.0);
-    // The Python origin may wait five minutes for a worker before returning a receipt.
-    let timeout = Duration::try_from_secs_f64(SPAWN_ADMISSION_TIMEOUT_SECS + wait)
-        .map_err(|_| parameter("wait_seconds exceeds the supported adapter duration"))?;
+    let (wait, timeout) = spawn_budget(args)?;
     if wait > 0.0 {
         argv.extend(["--wait".into(), wait.to_string()]);
     }
@@ -457,4 +518,57 @@ pub(crate) fn owner_control(state: &Path, record: &Value, verb: &str) -> Result<
         ));
     }
     Ok(result)
+}
+
+/// Use the adapter's acknowledgement budget when serializing overlapping launches.
+fn spawn_budget(args: &Args) -> Result<(f64, Duration), ToolError> {
+    let wait = args
+        .get("wait_seconds")
+        .map(|wait| {
+            wait.as_f64()
+                .filter(|n| *n >= 0.0)
+                .ok_or_else(|| parameter("wait_seconds must be a number >= 0"))
+        })
+        .transpose()?
+        .unwrap_or(0.0);
+    let timeout = Duration::try_from_secs_f64(SPAWN_ADMISSION_TIMEOUT_SECS + wait)
+        .map_err(|_| parameter("wait_seconds exceeds the supported adapter duration"))?;
+    Ok((wait, timeout))
+}
+
+/// A long caller wait cannot retain an acknowledged launch's admission lock.
+#[test]
+fn alpha_regression_native_ack_releases_scope_before_wait() {
+    let state = tempfile::tempdir().unwrap();
+    let args = serde_json::json!({"card":{},"wait_seconds":600.0});
+    let keys = ["demo:ONE".to_owned()];
+    let result = native_spawn_after_admission(
+        state.path(),
+        args.as_object().unwrap(),
+        &keys,
+        |launch| {
+            assert!(!launch.contains_key("wait_seconds"));
+            assert!(crate::native_batch_admission::reserve(
+                state.path(),
+                &args["card"],
+                &keys,
+                Duration::ZERO
+            )
+            .is_err());
+            Ok(serde_json::json!({"run_id":"run-fixture","status":"running"}))
+        },
+        |record, wait| {
+            assert_eq!(wait, 600.0);
+            let _successor = crate::native_batch_admission::reserve(
+                state.path(),
+                &args["card"],
+                &keys,
+                Duration::ZERO,
+            )?;
+            Ok(record)
+        },
+    )
+    .map_err(|error| error.into_error_data().message)
+    .unwrap();
+    assert_eq!(result["run_id"], "run-fixture");
 }
