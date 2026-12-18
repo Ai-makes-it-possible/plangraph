@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+#[path = "support/fast_check_paths.rs"]
+mod runtime_paths;
+
 use postgres::{Client, NoTls};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -14,7 +17,7 @@ const ZERO: &str = "0000000000000000000000000000000000000000";
 
 /// Run the public administration command with an isolated connection and config.
 fn cli(dsn: &str, config: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_plangraph"))
+    Command::new(runtime_paths::plangraph_binary())
         .args(["keeper", "commit-remap"])
         .args(args)
         .env("PLANGRAPH_ENV_FILE", config)

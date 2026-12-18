@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+#[path = "support/fast_check_paths.rs"]
+mod runtime_paths;
+
 use serde_json::Value;
 use std::ffi::OsStr;
 use std::path::Path;
@@ -271,10 +274,27 @@ fn admin(root: &Path) -> Command {
 
 /// Invoke the fixture binary with an isolated environment file.
 fn native(root: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+    let mut command = Command::new(runtime_paths::plangraph_binary());
     command
         .env("PLANGRAPH_ENV_FILE", root.join("empty.env"))
         .env_remove("PG_DSN")
         .env_remove("PG_SCHEMA");
     command
+}
+
+/// The DSN-backed test binaries must be included in the fixture archive consumed by CI.
+#[test]
+fn postgres_archive_carries_both_commit_evidence_test_binaries() {
+    let workflow = include_str!("../../../.github/workflows/tests.yml");
+    let archive = workflow
+        .split_once("  postgres-fixtures:\n")
+        .unwrap()
+        .1
+        .split_once("--archive-file")
+        .unwrap()
+        .0;
+    for binary in ["keeper_commit_map", "keeper_commit_remap"] {
+        assert!(archive.contains(&format!("--test {binary}")), "{binary}");
+    }
+    assert!(archive.contains("cargo nextest archive"));
 }
