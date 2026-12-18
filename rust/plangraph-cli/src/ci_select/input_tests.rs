@@ -139,6 +139,7 @@ fn ci_select_rust_repository_inputs_are_selected() {
     let inputs = repo_inputs(&root());
     for witness in [
         "docs/schemas/examples/hosts.example.json",
+        "catalog/review-leg-limits.json",
         "tests/fixtures/redact_parity.json",
         "tools/check_changelog_docs.py",
         "tools/probe_admission_policy_guard.py",
