@@ -1,0 +1,275 @@
+//! Verify GitHub PR associations by commit in bounded repository batches.
+use super::refresh_observations::item_id;
+use pg_worker_core::host_command::{capture, capture_with_environment_until};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
+    io::{Seek, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+const QUERY_LIMIT: usize = 200;
+
+#[derive(Deserialize)]
+pub(super) struct Request {
+    project: String,
+    target_ref: Option<String>,
+    adapter: String,
+    #[serde(default)]
+    adapter_fields: BTreeSet<String>,
+    mode: Option<String>,
+    gh: Option<PathBuf>,
+    git: Option<PathBuf>,
+    commits: BTreeMap<String, Vec<Value>>,
+    keys: Vec<String>,
+    #[serde(default)]
+    cached: Vec<([String; 2], (Value, f64))>,
+    now: Option<f64>,
+    miss_seconds: Option<f64>,
+    timeout_seconds: Option<f64>,
+    enabled: Option<bool>,
+}
+
+impl Request {
+    /// Return authoritative matching records, omitting unavailable or incomplete answers.
+    pub(super) fn read(self) -> Value {
+        let mut observations = BTreeMap::new();
+        let mut requests = 0;
+        if self.enabled != Some(false)
+            && self.adapter == "plangraph.keeper.evidence_ci.CIAdapter"
+            && !["merged_pr_for", "mode", "_slug"]
+                .iter()
+                .any(|field| self.adapter_fields.contains(*field))
+        {
+            self.scan(&mut observations, &mut requests);
+        }
+        json!({"observations": observations, "requests": requests})
+    }
+
+    /// Resolve the GitHub repository once, then ask only about cold immutable merge IDs.
+    fn scan(&self, answers: &mut BTreeMap<String, Value>, requests: &mut usize) {
+        let mut shas = BTreeSet::new();
+        for key in &self.keys {
+            if let Some(bare) = item_id(key) {
+                for name in [key.as_str(), bare] {
+                    for commit in self.commits.get(name).into_iter().flatten() {
+                        let sha = commit["merge"]["sha"]
+                            .as_str()
+                            .or_else(|| commit["sha"].as_str());
+                        if let Some(sha) = sha.filter(|sha| valid_sha(sha)) {
+                            shas.insert(sha);
+                        }
+                    }
+                }
+            }
+        }
+        let now = self.now.unwrap_or_default();
+        let miss_seconds = self.miss_seconds.unwrap_or(600.);
+        for ([project, sha], (record, at)) in &self.cached {
+            if project == &self.project
+                && (record["checks"]["verified"] == true
+                    || (now - at < miss_seconds
+                        && record["checks"]["detail"] != "check_runs_unavailable"))
+            {
+                shas.remove(sha.as_str());
+            }
+        }
+        if shas.is_empty() {
+            return;
+        }
+        let Some(mode) = self.mode.as_deref().map(str::trim).filter(|mode| {
+            !mode.is_empty() && !mode.eq_ignore_ascii_case("none") && !mode.starts_with("forgejo:")
+        }) else {
+            answers.extend(shas.into_iter().map(|sha| (sha.to_owned(), Value::Null)));
+            return;
+        };
+        let (Some(gh), Some(target)) = (&self.gh, self.target_ref.as_deref()) else {
+            return;
+        };
+        let budget = self.timeout_seconds.unwrap_or(20.).clamp(0., 30.);
+        let deadline = Instant::now() + Duration::from_secs_f64(budget * 0.9);
+        let Some((slug, branch)) = self.scope(mode, target, deadline) else {
+            return;
+        };
+        let shas: Vec<_> = shas.into_iter().collect();
+        for batch in shas.chunks(QUERY_LIMIT) {
+            if Instant::now() >= deadline {
+                break;
+            }
+            *requests += 1;
+            if let Some(response) = query(gh, &slug, batch, deadline) {
+                answers.extend(parse(&response, &slug, &branch, batch));
+            }
+        }
+    }
+
+    /// Match the existing adapter's checkout and remote-qualified target rules.
+    fn scope(&self, mode: &str, target: &str, deadline: Instant) -> Option<(String, String)> {
+        let checkout = Path::new(mode).is_dir();
+        let slug = if checkout {
+            let origin = git(
+                self.git.as_deref(),
+                mode,
+                &["remote", "get-url", "origin"],
+                deadline,
+            )?;
+            let origin = gix::url::parse(origin.trim()).ok()?;
+            if !origin.host()?.eq_ignore_ascii_case("github.com") {
+                return None;
+            }
+            let path = std::str::from_utf8(origin.path_query_fragment().path.as_ref()).ok()?;
+            path.trim_matches('/').trim_end_matches(".git").to_owned()
+        } else {
+            mode.to_owned()
+        };
+        split_slug(&slug)?;
+        let normalized = target
+            .strip_prefix("refs/remotes/")
+            .map(|rest| rest.split_once('/').map_or(rest, |(_, name)| name))
+            .or_else(|| target.strip_prefix("refs/heads/"));
+        let branch = if let Some(branch) = normalized {
+            branch
+        } else if let Some((prefix, rest)) = target.split_once('/') {
+            if checkout {
+                let remotes = git(self.git.as_deref(), mode, &["remote"], deadline)?;
+                if remotes.lines().any(|name| name == prefix) {
+                    rest
+                } else {
+                    target
+                }
+            } else if prefix == "origin" {
+                rest
+            } else {
+                target
+            }
+        } else {
+            target
+        };
+        (!branch.is_empty()).then(|| (slug, branch.to_owned()))
+    }
+}
+
+/// Read the few Git repository facts needed to establish scope.
+fn git(program: Option<&Path>, cwd: &str, args: &[&str], deadline: Instant) -> Option<String> {
+    let timeout = deadline.checked_duration_since(Instant::now())?;
+    let output = capture(
+        Command::new(program.unwrap_or(Path::new("git")))
+            .current_dir(cwd)
+            .args(args),
+        timeout,
+    )
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8(output.stdout).ok()
+}
+
+/// Execute one authenticated, read-only GraphQL query for the requested commit aliases.
+fn query(gh: &Path, slug: &str, shas: &[&str], deadline: Instant) -> Option<Value> {
+    let (owner, name) = split_slug(slug)?;
+    let mut document = format!("query {{ repository(owner: \"{owner}\", name: \"{name}\") {{ nameWithOwner defaultBranchRef {{ name }} ");
+    for (index, sha) in shas.iter().enumerate() {
+        write!(document, "c{index}: object(oid: \"{sha}\") {{ ... on Commit {{ oid associatedPullRequests(first: 10) {{ totalCount pageInfo {{ hasNextPage }} nodes {{ number mergedAt baseRefName baseRepository {{ nameWithOwner }} mergeCommit {{ oid }} headRefOid }} }} }} }} ").ok()?;
+    }
+    document.push_str("} }");
+    let mut body = tempfile::tempfile().ok()?;
+    serde_json::to_writer(&mut body, &json!({"query": document})).ok()?;
+    body.flush().ok()?;
+    body.rewind().ok()?;
+    let mut command = Command::new(gh);
+    command
+        .args(["api", "graphql", "--input", "-"])
+        .stdin(Stdio::from(body));
+    let output = capture_with_environment_until(&mut command, deadline).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    serde_json::from_slice(&output.stdout).ok()
+}
+
+/// Assert repository, commit, untruncated connection and precise PR provenance.
+fn parse(response: &Value, slug: &str, branch: &str, shas: &[&str]) -> BTreeMap<String, Value> {
+    if response
+        .get("errors")
+        .is_some_and(|errors| errors.as_array().is_none_or(|errors| !errors.is_empty()))
+    {
+        return BTreeMap::new();
+    }
+    let repo = &response["data"]["repository"];
+    if repo["nameWithOwner"] != slug {
+        return BTreeMap::new();
+    }
+    shas.iter()
+        .enumerate()
+        .filter_map(|(index, sha)| {
+            let commit = &repo[format!("c{index}")];
+            let prs = &commit["associatedPullRequests"];
+            let nodes = prs["nodes"].as_array()?;
+            if commit["oid"] != *sha
+                || prs["pageInfo"]["hasNextPage"] != false
+                || prs["totalCount"].as_u64() != Some(nodes.len() as u64)
+            {
+                return None;
+            }
+            let mut matches = Vec::new();
+            for pr in nodes {
+                let number = pr["number"].as_u64().filter(|number| *number > 0)?;
+                let branch_name = pr["baseRefName"].as_str()?;
+                // An open PR has no merged date or immutable merge commit.
+                let Some(merged_at) = pr["mergedAt"].as_str() else {
+                    if !pr["mergedAt"].is_null() || pr.get("mergedAt").is_none() {
+                        return None;
+                    }
+                    continue;
+                };
+                let merge = pr["mergeCommit"]["oid"]
+                    .as_str()
+                    .filter(|sha| valid_sha(sha))?;
+                let base = pr["baseRepository"]["nameWithOwner"].as_str()?;
+                if merge == *sha && branch_name == branch && base == slug {
+                    let head = pr["headRefOid"].as_str().filter(|sha| valid_sha(sha))?;
+                    if merged_at.is_empty() {
+                        return None;
+                    }
+                    matches
+                        .push(json!({"number":number,"merged_at":merged_at,"head":{"sha":head}}));
+                }
+            }
+            match matches.len() {
+                0 if repo["defaultBranchRef"]["name"] == branch => {
+                    Some(((*sha).to_owned(), Value::Null))
+                }
+                0 => None,
+                1 => Some(((*sha).to_owned(), matches.pop()?)),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// Restrict repository coordinates to the existing adapter's ASCII grammar.
+fn split_slug(slug: &str) -> Option<(&str, &str)> {
+    let (owner, name) = slug.split_once('/')?;
+    let valid = |part: &str| {
+        !part.is_empty()
+            && part != "."
+            && part != ".."
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+    };
+    (valid(owner) && valid(name)).then_some((owner, name))
+}
+
+/// Demand an exact immutable object name from both the index and the provider.
+fn valid_sha(sha: &str) -> bool {
+    sha.len() == 40
+        && sha
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}

@@ -317,6 +317,29 @@ journalctl --user --utc -o json --since "$FROM_UTC" --until "$UNTIL_UTC" \
 
 Keep timestamps, output receipts, sample counts, workload, concurrent
 rollouts and omissions. Deduplicate by Keeper invocation ID and generation.
+`deploy_snapshot_attempts` counts candidate visits. A visit can reuse a
+previous unchanged deployment proof or share the repository's batch with
+other candidates. The internal `plangraph keeper-policy batch-deploy-snapshot`
+command receives Keeper's pinned work-index facts on standard input and reads
+the matching committed trees directly. It reports per-item proof tokens and
+path statuses, along with the number of repository opens and comparisons.
+Keeper uses the established reader for explicit merge revisions and deliveries
+whose topology or cancellation requires separate verification.
+`open_lanes_attempts` also counts candidate visits. Candidates share the
+`batch-lane-ancestry` command's Git history walk at the refresh's pinned tip.
+Hosted lane checks and exceptional Git graphs still use Keeper's existing
+verification.
+Keeper calls `batch-refresh-observations` once per repository to publish
+ordinary deployment proofs and lane ancestry memo entries. Rust selects
+eligible proofs and leaves named revisions and uncertain results on the
+existing authority path.
+The deploy batch indexes default ancestry once and reuses that index for
+part ranges. `batch-merged-prs` batches cold commit associations by
+repository. It validates the merge commit, repository, and target branch and
+leaves incomplete or ambiguous results to the established lookup. Keeper
+shares the exact landing and CI observations within a refresh and reuses
+verified landing records in subsequent daemon generations. Forge batch time
+is included in `landing_warm` and `merged_pr_for`. [GitHub commit associations](https://docs.github.com/en/graphql/reference/commits)
 Match unit waits to generation intervals using the terminal timestamp minus
 `elapsed_ms` for the start. Treat ambiguous or missing matches as
 unclassified. Compare terminal passes, pending streaks and service failures by
@@ -333,3 +356,97 @@ enter this calculation. Name a dominant stage only when one top-level stage
 accounts for at least half the comparison total across the slow group. With no slow samples,
 incomplete coverage, a tie or no dominant stage, report the readback as
 inconclusive.
+
+## Read-only Keeper merge refresh
+
+On the Keeper controller, run from the checkout whose Python package matches
+the policy binary. Load the daemon's PostgreSQL and forge environment when
+the Keeper config relies on those variables. Include `PG_DSN`, `PG_SCHEMA`,
+`PG_KEEPER_BACKEND`, and `PG_LANDING_HOSTS` when the unit sets them.
+
+```sh
+export PYTHONPATH=src
+plangraph keeper-policy merge-refresh --dry-run --project plangraph
+```
+
+`--store` takes a local Keeper JSON config with mode 0600 and defaults to the
+path shown. `--python` selects the running daemon's interpreter and shared
+library, including the site-packages of a virtual environment. It takes
+precedence over `PG_KEEPER_PYTHON`. The default when neither is supplied is
+`/usr/bin/python3`.
+
+The command runs a cold generation through the daemon's refresh builder.
+It fetches into disposable Git repositories that read the registered
+repositories' existing objects. It leaves source refs, the running Keeper's
+refresh state, and the PostgreSQL store untouched. Candidate reads and close
+previews use committed read-only transactions. Preview pages use the same
+close policy with applying disabled. The project selects the output items
+and the refresh indexes the configured repositories, including repositories
+where an item from that project may have landed.
+
+Add `--since "$CURSOR"` to warm and preview only active keys named by
+`Plan-Item` trailers introduced after that first-parent cursor on the
+project's default ref. Pass a full commit ID. Repeat
+`--since "repository=$OTHER_CURSOR"` to include deliveries from another
+registered repository. Supply known unresolved keys with repeated
+`--retry-key KEY` flags. The preview reports each selected interval and
+rejects a cursor outside the retained first-parent history or a selected tip
+that differs from the completed index. Existing peer indexes still
+participate in historical proof and repository ambiguity checks. Use
+`--full` for a separate full diagnostic run outside the usual 180-second
+generation budget.
+
+Add `--cursor-state "$HOME/.local/state/plangraph/merge-preview.json"` to
+save preview progress locally. On the first run, supply a `--since` seed for
+each repository to track. Subsequent runs can use the state file alone with
+the same Keeper config. The state advances atomically after the selected
+tips are verified and all preview pages finish. Concurrent previews cannot
+overwrite a newer state. Since a preview applies no closes, its active
+keys stay in the retry set until Keeper reports them inactive. This option
+writes only local cursor state. A preview without it leaves no persistent
+state.
+
+`plangraph keeper-policy merge-scope` reads JSON planning facts from stdin.
+Supply `repo`, `reference`, `cursor`, and `active_keys`. An optional
+`unresolved` list carries retry keys. The command returns the pinned
+`tip`, original `cursor`, and scoped `keys` without changing Git or Keeper.
+
+The report prints the refresh outcome, elapsed and budget seconds, then one
+line per journal stage. The stage seconds sum worker time and may overlap.
+Each `would_close` line names a PR, its merge commit, and the eligible item
+keys. A PR value of `none` identifies a verified direct landing. Each
+`disposition` line is JSON and gives the key, disposition and gate, with
+Keeper's reason where available. A refusal's `pinned_index` association
+identifies candidate landings and can name multiple repositories. A null PR
+on a refusal means its PR could not be determined. A failed or over-budget
+generation exits 1 and reports `within_budget=false`. A completed `--full`
+diagnostic reports whether the same run would have fit 180 seconds. Python
+import and scan failures include the reason and traceback on stderr, with
+credential-shaped text redacted.
+
+## Scheduled Keeper merge close
+
+The Keeper service starts the original daemon through `plangraph keeper-policy
+serve-merge-refresh`. Set `PG_KEEPER_PYTHON` in the service environment when
+Keeper uses a virtualenv. Existing unit overrides that invoke Python directly
+need the new launcher. Keep the daemon's existing PostgreSQL, forge and
+`PG_LANDING_HOSTS` settings.
+
+`pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the
+Keeper system credential. It warms the cursor range outside the writer lock
+and closes through Keeper in individual pages. A complete apply advances the
+per-repository cursor and retains keys that still need evidence. Failed
+repositories keep their preceding cursors. The cursor file is private to the
+Keeper service's state directory.
+
+Run `plangraph merge-close --keeper-scope --full` once to rebuild the historical
+index, apply eligible items, and seed the cursors. The same explicit command
+repairs a rewritten cursor and adds a newly registered repository. The full
+generation runs outside the usual 180-second budget.
+
+For a read-only controller check use `plangraph merge-close --keeper-scope
+--dry-run`. To check an unseeded repository, add `--since` followed by its
+registered name and full commit ID joined with an equals sign. Keeper fetches
+the preview into disposable refs and returns the refresh elapsed time and
+close dispositions. The journal records its refresh stages. Preview calls
+leave the cursor and item state untouched.

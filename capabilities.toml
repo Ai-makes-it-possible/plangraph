@@ -24,3 +24,27 @@ documentation = "docs/spawner-ps.md#owner-projection"
 
 ["pg-spawnd replay-b16"]
 documentation = "docs/spawner-ps.md#b16-bundle-replay"
+
+["plangraph keeper-policy batch-deploy-snapshot"]
+documentation = "docs/keeper-operations.md#merge-refresh-readback"
+
+["plangraph keeper-policy batch-lane-ancestry"]
+documentation = "docs/keeper-operations.md#merge-refresh-readback"
+
+["plangraph keeper-policy batch-refresh-observations"]
+documentation = "docs/keeper-operations.md#merge-refresh-readback"
+
+["plangraph keeper-policy batch-merged-prs"]
+documentation = "docs/keeper-operations.md#merge-refresh-readback"
+
+["plangraph keeper-policy merge-refresh --dry-run"]
+documentation = "docs/keeper-operations.md#read-only-keeper-merge-refresh"
+
+["plangraph keeper-policy merge-scope"]
+documentation = "docs/keeper-operations.md#read-only-keeper-merge-refresh"
+
+["plangraph keeper-policy serve-merge-refresh"]
+documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
+
+["plangraph merge-close --keeper-scope"]
+documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"

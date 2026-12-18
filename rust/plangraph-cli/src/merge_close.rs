@@ -13,6 +13,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
+mod daemon;
+
 /// Keep a bound on each keeper call, including a page of close results.
 const MAX_TIME_SECS: u32 = 300;
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(95);
@@ -557,6 +559,12 @@ pub fn run_once(env: &Env, project: Option<&str>) -> Result<Outcome, String> {
 /// `merge-close [--count | --repos | --deploy-status] [--project NAME]`.
 /// The flags only report counts, repositories, or unproven deployments.
 pub fn run(env: &Env, args: &[String]) -> i32 {
+    if args
+        .first()
+        .is_some_and(|action| action == "--keeper-scope")
+    {
+        return daemon::run(env, &args[1..]);
+    }
     let mut count = false;
     let mut repos = false;
     let mut deploy_status = false;
