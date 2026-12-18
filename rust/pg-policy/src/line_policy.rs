@@ -46,7 +46,7 @@ fn diff(comparison: Diff<'_>, format: &str, paths: &[&str]) -> Result<String, St
     if format == "--numstat" {
         args.push("-z");
     } else {
-        args.push("--unified=0");
+        args.extend(["--text", "--unified=0"]);
     }
     match comparison {
         Diff::Net { base, head } => args.extend([base, head]),
@@ -62,7 +62,11 @@ fn diff(comparison: Diff<'_>, format: &str, paths: &[&str]) -> Result<String, St
     }
     args.push("--");
     args.extend(paths);
-    git(&args)
+    if format == "--numstat" {
+        git(&args)
+    } else {
+        Ok(String::from_utf8_lossy(&super::git_output(&args)?).into_owned())
+    }
 }
 
 /// Read machine-delimited numstat records, preserving tabs and newlines in paths.
@@ -136,6 +140,35 @@ fn rust_call(line: &str, capability: &str) -> bool {
     })
 }
 
+/// The fleet and Windows installer handoffs must remain single authorized Rust calls.
+#[test]
+fn fleet_and_watchdog_bridges_pass_the_port_invocation_policy() {
+    let main = include_str!("../../../src/plangraph/fleet_sync/__main__.py");
+    let config = include_str!("../../../src/plangraph/fleet_sync/genconfig.py");
+    let watchdog = include_str!("../../../src/plangraph/spawner/stall_watchdog.py");
+    let call_after = |source: &'static str, marker: &str| {
+        source.split_once(marker).unwrap().1.lines().nth(1).unwrap()
+    };
+    for (source, marker, capability) in [
+        (main, "elif args.command == 'genconfig':", "genconfig"),
+        (
+            config,
+            "def sync(registry, write=False, directory=None):",
+            "genconfig",
+        ),
+        (
+            watchdog,
+            "elif host == 'windows':",
+            "windows-watchdog-install",
+        ),
+    ] {
+        assert!(
+            rust_call(call_after(source, marker), capability),
+            "{marker}"
+        );
+    }
+}
+
 /// Verify a port removes Python and contributes exactly one Rust invocation.
 fn port(
     commit: &str,
@@ -206,10 +239,6 @@ fn python_authorized(commit: &str, parents: usize, operators: &[&str]) -> Result
 /// Attribute the net added Python lines to the commits that supplied them.
 fn python_origins(base: &str, head: &str, edit: &Edit<'_>) -> Result<HashSet<String>, String> {
     let pathspec = format!(":(literal){}", edit.path);
-    if edit.added.is_none() {
-        let revision = git(&["log", "-1", "--format=%H", head, "--", &pathspec])?;
-        return Ok(HashSet::from([revision.trim().to_owned()]));
-    }
     let patch = diff(Diff::Net { base, head }, "--patch", &[&pathspec])?;
     let mut args = vec![
         "blame".to_owned(),
@@ -229,6 +258,9 @@ fn python_origins(base: &str, head: &str, edit: &Edit<'_>) -> Result<HashSet<Str
         }
     }
     if args.len() == 4 {
+        if edit.added.is_none() {
+            return Ok(HashSet::new());
+        }
         return Err(format!("missing added Python lines for {}", edit.path));
     }
     args.extend([format!("{base}..{head}"), "--".into(), edit.path.into()]);
@@ -277,7 +309,7 @@ pub(super) fn check(
         }
         if edit.python() {
             let origins = python_origins(base, head, &edit)?;
-            let mut authorized = !origins.is_empty();
+            let mut authorized = edit.added.is_none() || !origins.is_empty();
             for commit in origins {
                 let approved = match approvals.get(&commit) {
                     Some(&approved) => approved,

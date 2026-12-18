@@ -22,6 +22,11 @@ pub fn enter_repository_root() -> Result<(), String> {
 
 /// Read git output from the current checkout without trimming machine-delimited fields.
 pub fn git(args: &[&str]) -> Result<String, String> {
+    String::from_utf8(git_output(args)?).map_err(|e| e.to_string())
+}
+
+/// Keep raw patch bytes so line headers remain available for binary-classified Python.
+fn git_output(args: &[&str]) -> Result<Vec<u8>, String> {
     let out = Command::new("git")
         .args(args)
         .output()
@@ -29,7 +34,7 @@ pub fn git(args: &[&str]) -> Result<String, String> {
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
     }
-    String::from_utf8(out.stdout).map_err(|e| e.to_string())
+    Ok(out.stdout)
 }
 
 fn blob(revision: &str, path: &str) -> Result<String, String> {
