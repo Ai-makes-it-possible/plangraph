@@ -181,6 +181,17 @@ impl Runs {
         let mut base = json!({"card_hash":crate::pyjson::card_hash(&args["card"]),"role":role,
             "plan":plan,"chosen_leg":null,"request_side_model":null,"witness_kind":null,
             "writer_family":leg["family"],"cwd":launch.cwd.to_string_lossy(),"job_id":job_id});
+        if let Some(decision) = args["card"]["effort_decision"].as_str().filter(|decision| {
+            decision
+                .strip_prefix("D-")
+                .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
+        }) {
+            base["effort_decision"] = json!(decision);
+        }
+        if role == "review" {
+            base["given_writer_families"] =
+                args.get("writer_families").cloned().unwrap_or(json!([]));
+        }
         if let Some(project) = crate::memory_legs::applies_configured(args, leg) {
             base[crate::memory_legs::RECORD_PROJECT] = json!(project);
         }

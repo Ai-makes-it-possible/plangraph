@@ -18,6 +18,7 @@ use std::{
 pub(in crate::oversight) const ID: &str = "pr.ready";
 
 #[derive(Default)]
+#[cfg_attr(test, derive(Clone))]
 struct Receipt {
     at: i64,
     runs: BTreeSet<String>,
@@ -28,9 +29,11 @@ struct Receipt {
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let accept_dir = ctx.env.get("PG_LAND_ACCEPT_DIR").map(Path::new);
     let single = ctx.env.get("PG_LAND_SINGLE_SEAT").map(String::as_str);
-    let mut rows = observe(ctx.home, Path::new("."), ctx.now, accept_dir, single)?;
+    let repo = Path::new(".");
+    let slug = repository(&git::out(repo, &["remote", "get-url", "origin"])?)?;
+    let (mut rows, mut blind) =
+        observe_in_repository(ctx.home, repo, &slug, ctx.now, accept_dir, single)?;
     let mut requests = BTreeMap::new();
-    let mut queue_error = None;
     if let Some(dir) = accept_dir {
         let gate = AcceptGate::configured(dir.to_owned(), single)?;
         let state = ctx.home.join(".local/state/plangraph");
@@ -67,7 +70,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
                     }
                     Err(error) => {
                         let reason = format!("seat queue pending: {error}");
-                        queue_error = Some(error);
+                        blind.get_or_insert(error);
                         reason
                     }
                 },
@@ -89,8 +92,8 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         .collect();
     Ok(Observation {
         signals,
-        complete: queue_error.is_none(),
-        blind: queue_error,
+        complete: blind.is_none(),
+        blind,
         data: json!(rows),
     })
 }
@@ -104,7 +107,7 @@ pub(crate) fn observe(
     single: Option<&str>,
 ) -> Result<Vec<Waiting>, String> {
     let slug = repository(&git::out(repo, &["remote", "get-url", "origin"])?)?;
-    observe_in_repository(home, repo, &slug, now, accept_dir, single)
+    observe_in_repository(home, repo, &slug, now, accept_dir, single).map(|(rows, _)| rows)
 }
 
 /// Read the same landing projection when the forge repository is explicitly configured.
@@ -115,7 +118,7 @@ pub(super) fn observe_in_repository(
     now: i64,
     accept_dir: Option<&Path>,
     single: Option<&str>,
-) -> Result<Vec<Waiting>, String> {
+) -> Result<(Vec<Waiting>, Option<String>), String> {
     let mut gh = Gh { repo: slug.into() };
     let pulls = gh.pages("pulls?state=open&per_page=100", None)?;
     let mut receipts = receipts(&home.join(".local/state/plangraph/runs"), slug, &pulls)?;
@@ -152,88 +155,6 @@ pub(super) fn observe_in_repository(
         },
         now,
     )
-}
-
-struct Projection<'a> {
-    receipts: BTreeMap<String, Receipt>,
-    uncounted: &'a BTreeSet<String>,
-    frozen: &'a BTreeMap<String, Vec<String>>,
-}
-
-/// Find open PRs and trains at pinned heads, including heads with a receipt but no PR.
-fn project(
-    repo: &Path,
-    slug: &str,
-    gh: &mut impl Github,
-    pulls: Vec<Value>,
-    inputs: Projection<'_>,
-    now: i64,
-) -> Result<Vec<Waiting>, String> {
-    let Projection {
-        receipts,
-        uncounted,
-        frozen,
-    } = inputs;
-    if receipts.is_empty() {
-        return Ok(Vec::new());
-    }
-    let main = gh.value("branches/main")?;
-    let main = sha(&main["commit"]["sha"]).ok_or("main's head is unavailable")?;
-    let trains: Vec<_> = pulls.iter().filter(|pr| train_pr(pr, slug)).collect();
-    let mut delivered = BTreeSet::new();
-    for (train, heads) in frozen {
-        if heads.iter().any(|head| receipts.contains_key(head))
-            && contains(repo, gh, train, main, true)? == Some(true)
-        {
-            delivered.extend(heads.iter().map(String::as_str));
-        }
-    }
-    let mut required = None;
-    let mut rows = Vec::new();
-    for (head, receipt) in receipts {
-        if delivered.contains(head.as_str()) {
-            continue;
-        }
-        let pull = pulls
-            .iter()
-            .find(|pr| pr["head"]["sha"] == head.as_str() && pr["base"]["ref"] == "main");
-        if contains(repo, gh, &head, main, pull.is_some())? == Some(true) {
-            continue;
-        }
-        let mut in_train = None;
-        for train in &trains {
-            let train_head = pull_head(train)?;
-            if head != train_head
-                && (frozen
-                    .get(train_head)
-                    .is_some_and(|heads| heads.contains(&head))
-                    || contains(repo, gh, &head, train_head, pull.is_some())? == Some(true))
-            {
-                in_train = Some(number(train)?);
-                break;
-            }
-        }
-        let (status, green_at) = if let Some(pr) = in_train {
-            (Status::InTrain(pr), None)
-        } else if uncounted.contains(&head) {
-            (Status::ReviewUncounted, None)
-        } else if let Some(pr) = pull {
-            pull_status(repo, gh, pr, &head, &mut required)?
-        } else {
-            (Status::NoPullRequest, None)
-        };
-        let mut waiting = Waiting::new(head, receipt.at, now, status);
-        waiting.green_at = green_at;
-        waiting.recheck = receipt.recheck;
-        rows.push(waiting);
-    }
-    rows.sort_by(|left, right| {
-        right
-            .age_seconds
-            .cmp(&left.age_seconds)
-            .then(left.head.cmp(&right.head))
-    });
-    Ok(rows)
 }
 
 /// Ask Git for just the conflict paths of the two observed commits, without touching the checkout.
@@ -384,8 +305,12 @@ fn add_receipt(result: &mut BTreeMap<String, Receipt>, head: &str, at: i64, runs
 
 #[path = "ready_gate.rs"]
 mod gate;
+#[cfg(test)]
 use gate::pull_status;
+#[path = "ready_projection.rs"]
+mod projection;
 pub(crate) use gate::release_gate;
+use projection::{project, Projection};
 
 #[cfg(test)]
 #[path = "ready_tests.rs"]

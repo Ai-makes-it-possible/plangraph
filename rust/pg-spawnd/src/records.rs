@@ -5,8 +5,11 @@ use pg_worker_core::run::record::{run_dir, valid_run_id};
 use serde_json::{json, Value};
 use std::path::Path;
 
+#[path = "records_inventory.rs"]
+mod inventory;
 #[path = "records_reap.rs"]
 mod reap;
+pub(crate) use inventory::{checked_runs, list_runs, reconcile_supervisors, run_record_paths};
 #[path = "reconcile_supervisors.rs"]
 mod supervisors;
 
@@ -310,63 +313,4 @@ pub(crate) fn mcp_run_text(payload: Value, state: &Path, verbose: bool) -> Strin
     } else {
         pretty
     }
-}
-
-/// Iterate durable run record paths without materializing the run inventory.
-pub(crate) fn run_record_paths(state: &Path) -> impl Iterator<Item = std::path::PathBuf> {
-    std::fs::read_dir(state.join("runs"))
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .filter(|e| e.file_name().to_string_lossy().starts_with("run-"))
-        .map(|e| e.path().join("record.json"))
-}
-
-/// Find on-disk run records in a stable order.
-fn record_paths(state: &Path) -> Vec<std::path::PathBuf> {
-    let mut paths: Vec<_> = run_record_paths(state).collect();
-    paths.sort();
-    paths
-}
-
-/// Settle abandoned local supervisors before the daemon starts taking requests.
-pub(crate) fn reconcile_supervisors(state: &Path) {
-    for path in record_paths(state) {
-        let _ = read_local_record_at(state, &path);
-    }
-}
-
-/// Read local records after settling abandoned supervisors for admission and ps.
-pub(crate) fn list_runs(state: &Path) -> Vec<Value> {
-    let mut runs = Vec::new();
-    for path in record_paths(state) {
-        let Ok(mut record) = read_local_record_at(state, &path) else {
-            continue;
-        };
-        if !record.is_object() || !record["run_id"].is_string() {
-            continue;
-        }
-        for (source, dest) in [("parent_session", "parent_session"), ("item", "item_key")] {
-            if (dest == "item_key" && record[dest].is_null())
-                || (dest != "item_key" && record.get(dest).is_none())
-            {
-                if let Some(value) = record["completion"].get(source).cloned() {
-                    if dest != "item_key" || value.as_str().is_some_and(valid_item) {
-                        record[dest] = value;
-                    }
-                }
-            }
-        }
-        if path.parent().unwrap().join("parent.delivered").exists() {
-            record["_completion_acknowledged"] = true.into();
-        }
-        runs.push(record);
-    }
-    runs.sort_by(|a, b| {
-        b["started"]
-            .as_f64()
-            .unwrap_or(0.0)
-            .total_cmp(&a["started"].as_f64().unwrap_or(0.0))
-    });
-    runs
 }

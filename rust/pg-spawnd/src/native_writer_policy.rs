@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-/// Select the role and liveness of a locally owned native run.
+/// Select locally owned native runs that currently occupy a writer place.
 pub(crate) fn live_writer(row: &Value) -> bool {
     row["run_kind"] == "native-codex"
         // Native writer launch required the implement role before records carried it.
@@ -14,6 +14,7 @@ pub(crate) fn live_writer(row: &Value) -> bool {
             || matches!(row["role"].as_str(), Some("implement" | "writer" | "fix")))
         && matches!(row["status"].as_str(), Some("running" | "waiting"))
         && row["ended"].is_null()
+        && row["writer_place_released"] != true
         && row["origin_receipt"] != true
         && row["overflow_remote"] != true
 }
@@ -181,6 +182,8 @@ mod tests {
         let rows = json!([
             {"role":"implement","run_kind":"native-codex","status":"waiting","item_key":"standalone:T"},
             {"role":"implement","run_kind":"native-codex","status":"running","repo":"/fixture/ordinary"},
+            {"role":"implement","run_kind":"native-codex","status":"running","repo":"/fixture/ordinary",
+             "writer_place_released":true,"capacity_wait":{"phase":"fast-checks","reason":"fast_checks_busy"}},
             {"role":"review","run_kind":"native-codex","status":"running","repo":"/fixture/ordinary"},
             {"role":"research","run_kind":"native-codex","status":"running","repo":"/fixture/ordinary"},
             {"role":"implement","run_kind":"native-codex","status":"running","overflow_remote":true},

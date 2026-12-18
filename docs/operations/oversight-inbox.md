@@ -18,6 +18,10 @@ at the start of the oversight beat. The command reports an unreachable
 runner as stale and keeps its last available findings. Omit `--hosts all`
 for the local inbox. Run `plangraph oversight collect` to refresh the
 overseer's remote snapshots without displaying the findings.
+WSL entries use the registered distribution and guest PATH for both collection
+and acknowledgement. A fresh report remains visible if its cache cannot be
+written. On a cache miss the acknowledgement command looks up the finding
+in the live inboxes.
 
 Use `plangraph oversight ack ID --item KEY` to link a finding to the item
 tracking its fix. An acknowledged finding leaves the actionable view.
@@ -29,6 +33,12 @@ To inspect one signal, run `plangraph oversight run --check ID`.
 Urgent transitions notify the configured recipient roles through
 `fleet-msg`. Delivery failures appear in the runner journal and the
 finding remains readable from the inbox.
+
+`bus.unanswered` tracks individual and grouped asks until Keeper records an
+acknowledgement or a linked reply reaches the sender. For signed replies the
+check resolves role names through the fleet bus inventory when configured.
+An unavailable forge comparison keeps the ready-head observation incomplete.
+Confirmed observations of other heads remain available.
 
 Run `plangraph oversight baseline --accept` to accept the current failed
 system and user units on this host. The command replaces the stored

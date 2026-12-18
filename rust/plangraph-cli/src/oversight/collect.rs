@@ -1,7 +1,7 @@
 use super::config::valid_id;
 use super::finding::{one_line, Finding, Severity, Signal};
 use super::inbox::{read_json, write_json, Reading, Store};
-use pg_worker_core::host_command::{output, output_before, ssh};
+use pg_worker_core::host_command::{output, output_before, ssh, wsl_exec};
 use pg_worker_core::hosts::HostRegistry;
 use std::path::Path;
 use std::process::Command;
@@ -12,6 +12,7 @@ const REMOTE_TIMEOUT: Duration = Duration::from_secs(8);
 pub(super) struct Target {
     pub id: String,
     pub route: Option<String>,
+    pub wsl: Option<(String, Option<String>)>,
 }
 
 pub(super) struct RemoteInbox {
@@ -30,6 +31,10 @@ pub(super) fn targets(home: &Path) -> Result<Vec<Target>, String> {
         .map(|host| Target {
             id: host.id.clone(),
             route: host.ssh_route(),
+            wsl: host
+                .wsl_distro
+                .clone()
+                .map(|distro| (distro, host.env.get("PATH").cloned())),
         })
         .collect())
 }
@@ -56,15 +61,15 @@ pub(super) fn collect(
             .join("collect")
             .join(role)
             .join(format!("{}.json", target.id));
-        let result = fetch(target, role)
-            .and_then(|text| parse_remote(&text, &target.id, role))
-            .and_then(|report| {
-                write_json(&cached, &report.findings)
-                    .map_err(|error| format!("cannot write remote inbox cache: {error}"))?;
-                Ok(report)
-            });
+        let result = fetch(target, role).and_then(|text| parse_remote(&text, &target.id, role));
         let (report, reason) = match result {
             Ok(report) => {
+                if write_json(&cached, &report.findings).is_err() {
+                    eprintln!(
+                        "oversight: cannot write remote inbox cache for {}",
+                        target.id
+                    );
+                }
                 let reason = report
                     .line
                     .starts_with("RUNNER STALE")
@@ -128,6 +133,7 @@ fn observe_stale(inbox: &mut super::inbox::Inbox, host: &str, now: i64, reason: 
     );
 }
 
+/// Locate a remote finding using readable caches, then verify live reports on a cache miss.
 pub(super) fn cached_target<'a>(
     store: &Store,
     role: &str,
@@ -147,7 +153,7 @@ pub(super) fn cached_target<'a>(
             .join("collect")
             .join(role)
             .join(format!("{}.json", target.id));
-        let cached: Option<Vec<Finding>> = read_json(&path)?;
+        let cached: Option<Vec<Finding>> = read_json(&path).unwrap_or_default();
         if cached.is_some_and(|rows| rows.iter().any(|row| row.id == id)) {
             if matched.is_some() {
                 return Err("finding ID appears in more than one remote inbox".into());
@@ -156,6 +162,46 @@ pub(super) fn cached_target<'a>(
         }
     }
     Ok(matched)
+}
+
+/// Find the owner of a displayed finding even if a previous cache publication failed.
+pub(super) fn fresh_target<'a>(
+    targets: &'a [Target],
+    role: &str,
+    id: &str,
+    mut fetch: impl FnMut(&Target, &str) -> Result<String, String>,
+) -> Result<Option<&'a Target>, String> {
+    if !valid_id(id) || !valid_id(role) {
+        return Err("invalid inbox role or finding identifier".into());
+    }
+    let mut matched = None;
+    for target in targets {
+        if let Ok(report) =
+            fetch(target, role).and_then(|text| parse_remote(&text, &target.id, role))
+        {
+            if report.findings.iter().any(|row| row.id == id) && matched.replace(target).is_some() {
+                return Err("finding ID appears in more than one remote inbox".into());
+            }
+        }
+    }
+    Ok(matched)
+}
+
+/// Reach the guest executable through its configured Windows SSH hop, if present.
+pub(super) fn remote_command(target: &Target) -> Result<Command, String> {
+    let route = target
+        .route
+        .as_deref()
+        .ok_or("inventory host has no SSH route")?;
+    let mut command = ssh(route).map_err(|e| e.to_string())?;
+    if let Some((distro, path)) = &target.wsl {
+        command.args(wsl_exec(distro, path.as_deref()).map_err(|e| e.to_string())?);
+        command.arg("plangraph");
+    } else {
+        command.arg("~/.local/bin/plangraph");
+    }
+    command.arg("oversight");
+    Ok(command)
 }
 
 /// Send an acknowledgement to the host that owns the finding.
@@ -168,19 +214,8 @@ pub(super) fn remote_ack(
     if !valid_id(id) || !valid_id(role) {
         return Err("invalid inbox role or finding identifier".into());
     }
-    let route = target
-        .route
-        .as_deref()
-        .ok_or("inventory host has no SSH route")?;
-    let mut command = ssh(route).map_err(|e| e.to_string())?;
-    command.args([
-        "~/.local/bin/plangraph",
-        "oversight",
-        "ack",
-        id,
-        "--role",
-        role,
-    ]);
+    let mut command = remote_command(target)?;
+    command.args(["ack", id, "--role", role]);
     for flag in ["--item", "--lesson", "--fix"] {
         if let Some(value) = flags.get(flag) {
             if value.is_empty()
@@ -231,19 +266,8 @@ fn parse_remote(text: &str, host: &str, role: &str) -> Result<RemoteInbox, Strin
 
 /// Read a remote role inbox over the registered SSH route.
 pub(super) fn remote(target: &Target, role: &str) -> Result<String, String> {
-    let route = target
-        .route
-        .as_deref()
-        .ok_or("inventory host has no SSH route")?;
-    let mut command = ssh(route).map_err(|e| e.to_string())?;
-    command.args([
-        "~/.local/bin/plangraph",
-        "oversight",
-        "inbox",
-        "--role",
-        role,
-        "--json",
-    ]);
+    let mut command = remote_command(target)?;
+    command.args(["inbox", "--role", role, "--json"]);
     let bytes = output(&mut command, REMOTE_TIMEOUT)
         .map_err(|e| format!("remote inbox unavailable: {e}"))?;
     String::from_utf8(bytes).map_err(|_| "remote inbox is not UTF-8".into())

@@ -282,8 +282,11 @@ fn command(
             })?;
             if !local {
                 let targets = collect::targets(home)?;
-                let target = collect::cached_target(&store, role, id, &targets)?
-                    .ok_or("finding not found")?;
+                let target = match collect::cached_target(&store, role, id, &targets)? {
+                    Some(target) => target,
+                    None => collect::fresh_target(&targets, role, id, collect::remote)?
+                        .ok_or("finding not found")?,
+                };
                 collect::remote_ack(target, role, id, &flags)?;
             }
             println!("ACK {id}");

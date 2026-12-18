@@ -7,6 +7,9 @@
 
 The train review policy stores these entries under `_train_part_single_seat`.
 An entry can expire at the RFC 3339 timestamp in `expires_at`.
+Native review run records carry the launch card's effort decision and the
+writer families supplied at dispatch. The landing gate checks these fields
+against the rule for the exact reviewed head.
 
 ## RL29: slice 1 — records, inventory and shadow (partial)
 

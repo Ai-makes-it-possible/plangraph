@@ -107,11 +107,13 @@ limits live in the oversight schedule and can be set in
 | `landing.train-age` | Ready PRs are in alpha and no head built by `land-train` has landed in six hours. |
 | `landing.train-provenance` | An open or recently merged train PR lacks a build receipt for its exact head. |
 | `writer.early-end` | Three or more native writers with the same stop reason end before their second turn in an hour. |
-| `writer.review-hold` | A review exceeds its recorded deadline, or one hour from admission when it has no recorded deadline. |
+| `writer.review-hold` | A review or waiting writer exceeds its recorded deadline, or one hour from the start of its wait when it has no recorded deadline. |
 | `landing.ci-per-item` | Main push test workflow runs exceed distinct merged items over the latest complete 24 hours of landing telemetry. |
 | `keeper.close-age` | Priority-10 work is open and nothing has closed for two hours. The checkpoint also records the past hour's close count. |
 
-Train age uses forge ancestry for ready heads missing locally. The CI-per-item
+Train age uses forge ancestry for ready heads missing locally. Unresolved
+ancestry marks the sample incomplete while confirmed ready heads still count.
+The CI-per-item
 window ends at the latest telemetry sample, up to two hours before the check.
 
 The forge checks read the checkout set by `PG_REPO`, which defaults to the

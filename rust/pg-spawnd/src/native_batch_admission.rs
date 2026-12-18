@@ -24,25 +24,27 @@ pub(crate) fn check_scope(
     if wanted_ref.is_none() && keys.is_empty() {
         return Ok(());
     }
-    for row in crate::records::list_runs(state) {
+    let unreadable = |name| lane_guard::Refusal {
+        code: "lane_unreadable",
+        message: format!("lane_unreadable: cannot verify batch ownership of {name}"),
+    };
+    for row in crate::records::checked_runs(state).map_err(unreadable)? {
+        let id = row["run_id"].as_str().expect("checked run identity");
         if row["run_kind"] != "native-codex"
             || !matches!(row["role"].as_str(), None | Some("implement" | "writer" | "fix"))
-            || pg_worker_core::run_finished(&row).unwrap_or(false)
             // The origin hands off its released queue row before the target registers.
             || (row["status"] == "queued" && row["origin_receipt"] == true && row["overflow_remote"] != true)
+            || pg_worker_core::run_finished(&row).map_err(|_| unreadable(id.to_owned()))?
         {
             continue;
         }
-        let Some(id) = row["run_id"].as_str() else {
-            continue;
-        };
-        let Ok(directory) = run_dir(state, id) else {
-            continue;
-        };
+        let directory = run_dir(state, id).map_err(|_| unreadable(id.to_owned()))?;
         let held_keys = lane_guard::record_keys(&row);
-        if keys.iter().any(|key| held_keys.contains(key))
-            || wanted_ref.is_some_and(|reference| holds_ref(&row, &directory, reference))
-        {
+        let held_ref = wanted_ref
+            .map(|reference| holds_ref(&row, &directory, reference))
+            .transpose()
+            .map_err(|()| unreadable(format!("{id} native request")))?;
+        if keys.iter().any(|key| held_keys.contains(key)) || held_ref == Some(true) {
             return Err(lane_guard::Refusal {
                 code: "duplicate_batch",
                 message: format!("duplicate_batch: {id}"),
@@ -53,17 +55,22 @@ pub(crate) fn check_scope(
 }
 
 /// Older local writers stored their proposed push ref only in the private launch request.
-fn holds_ref(record: &Value, directory: &Path, reference: &str) -> bool {
-    record["push_ref"] == reference
-        || record["pushed"] == reference
-        || (record["push_ref"].is_null()
-            && !is_origin_copy(record)
-            && record_file::read_json(&directory.join("native-request.json")).is_ok_and(
-                |request| {
-                    request["record"]["run_id"] == record["run_id"]
-                        && request["card"]["push_ref"] == reference
-                },
-            ))
+fn holds_ref(record: &Value, directory: &Path, reference: &str) -> Result<bool, ()> {
+    if record["push_ref"] == reference || record["pushed"] == reference {
+        return Ok(true);
+    }
+    if !record["push_ref"].is_null() || is_origin_copy(record) {
+        return Ok(false);
+    }
+    match record_file::read_json(&directory.join("native-request.json")) {
+        Ok(request)
+            if request["record"]["run_id"] == record["run_id"] && request["card"].is_object() =>
+        {
+            Ok(request["card"]["push_ref"] == reference)
+        }
+        Err(record_file::ReadError::Missing) => Ok(false),
+        _ => Err(()),
+    }
 }
 
 /// Check a placement request which carries the card but no brief.

@@ -106,9 +106,10 @@ fn ready_alpha_uses_forge_ancestry_and_keeps_other_ready_heads() {
         Waiting::new(alpha.clone(), 0, 1, Status::Ready(2)),
         Waiting::new(forge_head.clone(), 0, 1, Status::Ready(1)),
     ];
-    let found =
+    let (found, coverage) =
         sources::ready_in_alpha(dir.path(), &mut Compare(forge_head), &alpha, rows).unwrap();
     assert_eq!(found, [1, 2]);
+    assert!(coverage.unwrap().contains("3"));
 }
 
 /// A broken run record neither drops valid writer signals nor marks the sample complete.
@@ -173,8 +174,15 @@ fn close_watch_checks_rate_age_and_ready_work() {
     let (signals, data) = closures(&items, "plangraph", 1060, 60, 900);
     assert!(signals.is_empty());
     assert_eq!(data["closed_last_hour"], 1);
-    let (signals, _) = closures(&items, "plangraph", 1061, 60, 900);
-    assert_eq!(signals[0].evidence["open_items"], json!(["plangraph:B"]));
+    for state in ["open", "claimed", "in_review"] {
+        items[1]["state"] = json!(state);
+        let (signals, _) = closures(&items, "plangraph", 1061, 60, 900);
+        assert_eq!(
+            signals[0].evidence["open_items"],
+            json!(["plangraph:B"]),
+            "{state}"
+        );
+    }
     items.pop();
     assert!(closures(&items, "plangraph", 1061, 60, 900).0.is_empty());
 }
@@ -189,4 +197,18 @@ fn writer_review_holds_use_the_published_deadline() {
         review_holds(&[run], 2801, 3600)[0].evidence["deadline"],
         2800
     );
+}
+
+/// Waiting writer records from the native supervisor already carry a start timestamp.
+#[test]
+fn waiting_writer_uses_its_start_and_running_writer_does_not_alert() {
+    let mut run = json!({"run_id":"writer", "role":"implement", "run_kind":"native-codex",
+        "status":"waiting", "started":1000});
+    assert!(review_holds(std::slice::from_ref(&run), 1100, 100).is_empty());
+    assert_eq!(
+        review_holds(std::slice::from_ref(&run), 1101, 100)[0].subject,
+        "writer"
+    );
+    run["status"] = json!("running");
+    assert!(review_holds(&[run], 1101, 100).is_empty());
 }

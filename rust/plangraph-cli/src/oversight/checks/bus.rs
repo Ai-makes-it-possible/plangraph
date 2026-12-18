@@ -25,6 +25,8 @@ impl Cursor {
 
 #[derive(Deserialize, Serialize)]
 struct Ask {
+    #[serde(default)]
+    seq: u64,
     at: i64,
     sender: String,
     recipient: String,
@@ -58,12 +60,32 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     } else {
         serde_json::from_value(ctx.prior.clone()).map_err(|_| "invalid bus message cursor")?
     };
+    // Replay older tracked asks so a subsequent Keeper receipt can identify their sequence.
+    if cursor.asks.values().any(|ask| ask.seq == 0) {
+        cursor = Cursor::default();
+    }
     let bytes = ctx
         .probe
         .http_get(&format!("v1/messages?since={}", cursor.seq), true)?;
     let document: Value =
         serde_json::from_slice(&bytes).map_err(|_| "invalid keeper messages response")?;
-    let count = read_page(&mut cursor, &document["rows"])?;
+    let routes = match ctx.probe.setting("FLEET_MSG_INVENTORY") {
+        Some(path) => {
+            let bytes = ctx
+                .probe
+                .read_file(Path::new(path))?
+                .ok_or("fleet bus inventory missing")?;
+            let inventory: Value =
+                serde_json::from_slice(&bytes).map_err(|_| "invalid fleet bus inventory")?;
+            match inventory.get("agents").filter(|value| !value.is_null()) {
+                Some(agents) => serde_json::from_value(agents.clone())
+                    .map_err(|_| "invalid fleet bus agent routes")?,
+                None => BTreeMap::new(),
+            }
+        }
+        None => BTreeMap::new(),
+    };
+    let count = read_page(&mut cursor, &document["rows"], &routes)?;
     cursor.expire(ctx.now);
     if count == PAGE_LIMIT {
         // A later page may contain a reply, so publish no conclusion until caught up.
@@ -86,7 +108,11 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
 }
 
 /// Apply message rows in sequence and retain unresolved asks.
-pub(super) fn read_page(cursor: &mut Cursor, page: &Value) -> Result<usize, String> {
+pub(super) fn read_page(
+    cursor: &mut Cursor,
+    page: &Value,
+    routes: &BTreeMap<String, String>,
+) -> Result<usize, String> {
     let rows = page
         .as_array()
         .ok_or("keeper messages response has no rows")?;
@@ -100,6 +126,16 @@ pub(super) fn read_page(cursor: &mut Cursor, page: &Value) -> Result<usize, Stri
         }
         let recipient = row["to"].as_str().ok_or("message has no recipient")?;
         let body = &row["body"];
+        if recipient == "bus-ack" {
+            // Keeper reserves this recipient for its authenticated acknowledgement verb.
+            if let Some(ack) = body["ack"].as_u64().filter(|&ack| ack < seq) {
+                if row["trace_id"] == format!("ack:{ack}") {
+                    cursor.asks.retain(|_, ask| ask.seq != ack);
+                }
+            }
+            cursor.seq = seq;
+            continue;
+        }
         let text = body
             .as_str()
             .or_else(|| body["text"].as_str())
@@ -116,16 +152,20 @@ pub(super) fn read_page(cursor: &mut Cursor, page: &Value) -> Result<usize, Stri
             .as_str()
             .map(str::to_owned)
             .unwrap_or_else(|| format!("seq-{seq}"));
+        let host = row["from"].as_str().ok_or("message has no sender")?;
         let sender = body["from_role"]
             .as_str()
-            .or_else(|| row["from"].as_str())
-            .ok_or("message has no sender")?;
+            .filter(|role| same_address(routes, role, host))
+            .unwrap_or(host);
         let trace = row["trace_id"].as_str().unwrap_or_default();
-        if matches!(tag, "ASK" | "QUERY" | "QUESTION" | "GO-REQ") {
+        if matches!(tag, "ASK" | "ASK-GROUP" | "QUERY" | "QUESTION" | "GO-REQ")
+            && row["delivery"] != "confirmed"
+        {
             let at = row["ts"].as_i64().ok_or("ask message has no timestamp")? / 1000;
             cursor.asks.insert(
                 id,
                 Ask {
+                    seq,
                     at,
                     sender: sender.into(),
                     recipient: recipient.into(),
@@ -135,8 +175,8 @@ pub(super) fn read_page(cursor: &mut Cursor, page: &Value) -> Result<usize, Stri
         } else if matches!(tag, "ANSWER" | "REPLY" | "GO" | "ACK" | "BLOCKED") {
             let reply_to = body["reply_to"].as_str().or_else(|| words.next());
             cursor.asks.retain(|id, ask| {
-                !(ask.recipient == sender
-                    && ask.sender == recipient
+                !(same_address(routes, &ask.recipient, sender)
+                    && same_address(routes, recipient, &ask.sender)
                     && (reply_to.is_some_and(|reply| id == reply)
                         || (!trace.is_empty() && ask.trace == trace)))
             });
@@ -144,6 +184,13 @@ pub(super) fn read_page(cursor: &mut Cursor, page: &Value) -> Result<usize, Stri
         cursor.seq = seq;
     }
     Ok(rows.len())
+}
+
+/// Match a role or its signed host without treating distinct roles on one host as aliases.
+fn same_address(routes: &BTreeMap<String, String>, address: &str, sender: &str) -> bool {
+    address == sender
+        || routes.get(address).is_some_and(|host| host == sender)
+        || routes.get(sender).is_some_and(|host| host == address)
 }
 
 /// Find aged asks addressed to live sessions.

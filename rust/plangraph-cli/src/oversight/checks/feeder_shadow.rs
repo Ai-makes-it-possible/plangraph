@@ -56,6 +56,11 @@ fn comparison(samples: &[Shadow], runs: &[Value], host: &str, now: i64) -> Value
         .filter_map(|row| {
             let at = row["started"].as_f64()?;
             if row["role"] != "implement"
+                || row["dry_run"] == true
+                || matches!(
+                    row["status"].as_str(),
+                    Some("dry_run" | "refused" | "queued" | "skipped")
+                )
                 || row["overflow_remote"] == true
                 || row["origin_receipt"] == true
                 || !window.contains(&(at as i64))
@@ -117,6 +122,10 @@ mod tests {
             json!({"started":2004,"role":"implement","item_key":"demo:C"}),
             json!({"started":100,"role":"implement","item_key":"demo:OLD"}),
             json!({"started":2004,"role":"review","item_key":"demo:D"}),
+            json!({"started":2004,"role":"implement","host":"fixture-a",
+                   "status":"refused","item_keys":["demo:A","demo:B"]}),
+            json!({"started":2004,"role":"implement","dry_run":true,"item_key":"demo:DRY"}),
+            json!({"started":2004,"role":"implement","status":"queued","item_key":"demo:QUEUE"}),
         ];
         let row = comparison(&samples, &runs, "fixture-a", 2005);
         assert_eq!(row["matched"], 1);

@@ -168,6 +168,8 @@ feeder's configured limit as the fallback. Low work disk or a build queue with
 at least one waiting writer per pool slot pauses new writers. Active builds
 consume pool slots. Parked writers count toward the queue while their run
 is still active and their writer place has been released for the build lease.
+The native writer supervisor publishes the affected build host and the start
+of the wait during backoff, then clears the wait before retrying.
 The decision records the queue depth and limit, writer ceiling and the
 binding `no_writer_place` reason.
 CPU pressure above `cpu_pressure_max_percent` (50% by

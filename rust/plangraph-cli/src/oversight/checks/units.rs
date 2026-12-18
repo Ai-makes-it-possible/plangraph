@@ -34,7 +34,6 @@ type Properties = BTreeMap<String, String>;
 
 /// Evaluate a systemd finding from sampled unit state.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
-    let mut signals = Vec::new();
     if ctx.check.id == "units.failed" {
         let baseline = ctx
             .probe
@@ -45,57 +44,76 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
             })
             .transpose()?
             .unwrap_or_default();
-        signals.extend(new_failed(ctx.host, &failed_units(ctx.probe)?, &baseline));
+        let mut current = BTreeSet::new();
+        let mut problems = Vec::new();
+        for scope in [Scope::User, Scope::System] {
+            let label = scope_label(scope);
+            match failed_in_scope(ctx.probe, scope) {
+                Ok(units) => {
+                    current.extend(units.into_iter().map(|unit| format!("{label}/{unit}")))
+                }
+                Err(error) => problems.push(format!("{label}: {error}")),
+            }
+        }
         return Ok(Observation {
-            blind: None,
-            signals,
+            blind: (!problems.is_empty()).then(|| problems.join("; ")),
+            signals: new_failed(ctx.host, &current, &baseline),
             data: Value::Null,
-            complete: true,
+            complete: problems.is_empty(),
         });
     }
-    let previous: BTreeMap<String, i64> = if ctx.prior.is_null() {
-        BTreeMap::new()
-    } else {
-        serde_json::from_value(ctx.prior.clone()).map_err(|_| "invalid unit-check counters")?
-    };
-    let mut counters = previous.clone();
-    let units = monitored(ctx)?;
-    let mut missing_periods = Vec::new();
-    for unit in &units {
+    let (units, problems) = monitored(ctx)?;
+    evaluate_units(ctx, &units, problems)
+}
+
+/// Preserve observations and counters when an individual unit cannot be sampled.
+pub(super) fn evaluate_units(
+    ctx: &Context<'_>,
+    units: &[Unit],
+    mut problems: Vec<String>,
+) -> Result<Observation, String> {
+    let mut counters = serde_json::from_value::<Option<BTreeMap<_, _>>>(ctx.prior.clone())
+        .map_err(|_| "invalid unit-check counters")?
+        .unwrap_or_default();
+    let mut signals = Vec::new();
+    let inventory_complete = problems.is_empty();
+    for unit in units {
         if ctx.check.id == "timer.late" {
             if !unit.name.ends_with(".timer") {
                 continue;
             }
             if unit.period.is_none() {
-                missing_periods.push(unit.key());
+                problems.push(format!("{}: timer period missing", unit.key()));
                 continue;
             }
         } else if ctx.check.id == "timer.noisy" && !unit.name.ends_with(".service") {
             continue;
         }
-        let snapshot = show(ctx.probe, unit)?;
-        match ctx.check.id.as_str() {
-            "timer.failed" => {
-                signals.extend(failed(ctx.check, ctx.host, unit, &snapshot, &mut counters)?)
-            }
-            "timer.late" => signals.extend(late(ctx.check, ctx.host, unit, &snapshot, ctx.now)?),
-            "timer.noisy" => signals.extend(noisy(ctx.probe, unit, &snapshot, ctx.check.limit)?),
-            _ => return Err("unknown unit check".into()),
+        let sampled = show(ctx.probe, unit).and_then(|snapshot| match ctx.check.id.as_str() {
+            "timer.failed" => failed(ctx.check, ctx.host, unit, &snapshot, &mut counters),
+            "timer.late" => late(ctx.check, ctx.host, unit, &snapshot, ctx.now),
+            "timer.noisy" => noisy(ctx.probe, unit, &snapshot, ctx.check.limit),
+            _ => Err("unknown unit check".into()),
+        });
+        match sampled {
+            Ok(rows) => signals.extend(rows),
+            Err(error) => problems.push(format!("{}: {error}", unit.key())),
         }
     }
-    let active: BTreeSet<_> = units.iter().map(Unit::key).collect();
-    counters.retain(|unit, _| active.contains(unit));
+    if inventory_complete {
+        let active: BTreeSet<_> = units.iter().map(Unit::key).collect();
+        counters.retain(|unit, _| active.contains(unit));
+    }
     Ok(Observation {
-        blind: (!missing_periods.is_empty())
-            .then(|| format!("timer periods missing for {}", missing_periods.join(", "))),
+        blind: (!problems.is_empty()).then(|| problems.join("; ")),
         signals,
         data: json!(counters),
-        complete: missing_periods.is_empty(),
+        complete: problems.is_empty(),
     })
 }
 
 /// Resolve manifest units and installed template instances.
-fn monitored(ctx: &Context<'_>) -> Result<Vec<Unit>, String> {
+fn monitored(ctx: &Context<'_>) -> Result<(Vec<Unit>, Vec<String>), String> {
     let manifest = Manifest::parse(MANIFEST)?;
     let periods = ctx.config.timer_periods();
     let mut units = Vec::new();
@@ -114,11 +132,14 @@ fn monitored(ctx: &Context<'_>) -> Result<Vec<Unit>, String> {
             let period = periods.get(name.as_str()).copied();
             let names = if name.contains("@.") {
                 let key = scope_label(family.scope);
-                if !instances.contains_key(key) {
-                    instances.insert(key, installed_units(ctx.probe, family.scope)?);
-                }
+                let Ok(installed) = instances
+                    .entry(key)
+                    .or_insert_with(|| installed_units(ctx.probe, family.scope))
+                else {
+                    continue;
+                };
                 let (prefix, suffix) = name.split_once("@.").expect("checked template name");
-                instances[key]
+                installed
                     .iter()
                     .filter(|unit| {
                         unit.starts_with(&format!("{prefix}@"))
@@ -143,7 +164,15 @@ fn monitored(ctx: &Context<'_>) -> Result<Vec<Unit>, String> {
             }
         }
     }
-    Ok(units)
+    let problems = instances
+        .into_iter()
+        .filter_map(|(scope, sample)| {
+            sample
+                .err()
+                .map(|error| format!("{scope} template inventory: {error}"))
+        })
+        .collect();
+    Ok((units, problems))
 }
 
 /// Parse systemctl's property-block output.

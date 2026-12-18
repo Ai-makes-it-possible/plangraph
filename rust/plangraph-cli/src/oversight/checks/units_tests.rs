@@ -102,3 +102,36 @@ fn every_deployed_timer_has_an_oversight_period() {
         "missing configured periods: {missing:?}"
     );
 }
+
+/// A lost unit observation retains counters and still publishes known peer failures.
+#[test]
+fn unit_failure_preserves_other_units() {
+    use crate::oversight::{checks::Context, config};
+    use serde_json::json;
+    let mut probe = FakeProbe::default();
+    let units = [
+        monitored("known.service", None),
+        monitored("unreadable.service", None),
+    ];
+    probe.commands.insert(
+        "systemctl --user show known.service --property=Result,ExecMainStatus,ActiveState,LastTriggerUSec,UnitFileState,LoadState".into(),
+        (0, "Result=exit-code\nActiveState=failed\n".into()),
+    );
+    let ctx = Context {
+        check: &Check::test("timer.failed", 60),
+        config: &config::Config::parse(config::BUILTIN).unwrap(),
+        probe: &probe,
+        env: &Default::default(),
+        home: std::path::Path::new("/fixture"),
+        host: "fixture",
+        roles: &Default::default(),
+        prior: json!({"user/known.service":2,"user/unreadable.service":1}),
+        now: 100,
+        heartbeat_age: None,
+    };
+    let observation = evaluate_units(&ctx, &units, Vec::new()).unwrap();
+    assert!(!observation.complete);
+    assert!(observation.blind.unwrap().contains("unreadable.service"));
+    assert_eq!(observation.signals[0].evidence["consecutive"], 3);
+    assert_eq!(observation.data["user/unreadable.service"], 1);
+}

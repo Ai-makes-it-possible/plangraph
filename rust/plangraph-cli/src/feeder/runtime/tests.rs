@@ -1,4 +1,103 @@
 use super::*;
+
+/// Claim and snapshot transports stop even if curl ignores its own timeout.
+#[cfg(unix)]
+#[test]
+fn batch_keeper_calls_have_a_command_deadline_and_bounded_curl_timeout() {
+    use super::super::deadline::DEADLINE;
+    use pg_worker_core::executable_test_support::write_private_executable;
+
+    let dir = tempfile::tempdir().unwrap();
+    let token = dir.path().join("token");
+    fs::write(&token, "fixture-token").unwrap();
+    write_private_executable(
+        dir.path().join("curl"),
+        r#"#!/bin/sh
+previous=
+for arg do
+    if [ "$previous" = --max-time ]; then printf '%s\n' "$arg" > "$FIXTURE/timeout"; fi
+    previous=$arg
+done
+/bin/sleep 8
+printf '{"epoch":1,"items":[]}\n200'
+"#,
+    );
+    let env = Env::from([
+        ("PG_URL".into(), "http://fixture.invalid".into()),
+        ("PG_TOKEN_FILE".into(), token.to_string_lossy().into_owned()),
+        ("PATH".into(), dir.path().to_string_lossy().into_owned()),
+        ("FIXTURE".into(), dir.path().to_string_lossy().into_owned()),
+    ]);
+    let mut adapter = Adapters {
+        keeper: Keeper { env: &env },
+        env: &env,
+        repo: dir.path().into(),
+        state: dir.path().into(),
+        host: "fixture".into(),
+    };
+    for claim in [true, false] {
+        let start = Instant::now();
+        let hard = start + Duration::from_secs(2);
+        let _deadline = Deadlines {
+            work: hard,
+            launch: hard,
+            hard,
+        }
+        .install();
+        let error = if claim {
+            match adapter.claim("plangraph:FIXTURE").unwrap_err() {
+                ClaimError::Unavailable(error) => error,
+                other => panic!("unexpected claim error: {other:?}"),
+            }
+        } else {
+            adapter
+                .rival("plangraph:FIXTURE", &["src/lib.rs".into()], &[])
+                .unwrap_err()
+        };
+        assert_eq!(error, DEADLINE);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("timeout")).unwrap(),
+            "2\n"
+        );
+        assert!(Instant::now() >= hard && start.elapsed() < Duration::from_secs(7));
+    }
+}
+
+/// Runtime policy bounds a real Keeper subprocess and rejects budgets outside its range.
+#[cfg(unix)]
+#[test]
+fn configured_work_budget_bounds_ready_and_validates_the_range() {
+    use super::super::deadline::DEADLINE;
+    use pg_worker_core::executable_test_support::write_private_executable;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut options = options(dir.path(), &["--once".into(), "--dry-run".into()]).unwrap();
+    options.repo = dir.path().into();
+    options.policy = dir.path().join("policy.toml");
+    let token = dir.path().join("token");
+    fs::write(&token, "fixture-token").unwrap();
+    write_private_executable(dir.path().join("curl"), "#!/bin/sh\n/bin/sleep 8\nexit 1\n");
+    let env = Env::from([
+        ("PG_URL".into(), "http://fixture.invalid".into()),
+        ("PG_TOKEN_FILE".into(), token.to_string_lossy().into_owned()),
+        ("PATH".into(), dir.path().to_string_lossy().into_owned()),
+    ]);
+    let decide = |budget| {
+        fs::write(&options.policy, format!("tick_budget_seconds = {budget}\n")).unwrap();
+        decision(dir.path(), &env, &options, dir.path()).unwrap_err()
+    };
+    for invalid in [0, TICK_LAUNCH_SECS, TICK_LAUNCH_SECS + 1] {
+        assert_eq!(decide(invalid), "invalid tick_budget_seconds");
+    }
+    let start = Instant::now();
+    options.started = Some(start);
+    fs::write(&options.policy, "tick_budget_seconds = 1\n").unwrap();
+    assert_eq!(
+        decision(dir.path(), &env, &options, dir.path()).unwrap_err(),
+        DEADLINE
+    );
+    assert!(start.elapsed() >= Duration::from_secs(1) && start.elapsed() < Duration::from_secs(7));
+}
 #[test]
 fn error_flag_always_raises_no_progress_finding_even_for_routine_reasons() {
     let mut row =

@@ -80,16 +80,21 @@ pub(super) fn trains(mut source: Gh, now: i64, limit: i64) -> Result<Vec<Train>,
 }
 
 /// Use the established acceptance and CI projection, and require the head to be in alpha.
-pub(super) fn ready(ctx: &Context<'_>, repo: &Path, slug: &str) -> Result<Vec<u64>, String> {
+pub(super) fn ready(
+    ctx: &Context<'_>,
+    repo: &Path,
+    slug: &str,
+) -> Result<(Vec<u64>, Option<String>), String> {
     let accept_dir = ctx.env.get("PG_LAND_ACCEPT_DIR").map(Path::new);
     let single = ctx.env.get("PG_LAND_SINGLE_SEAT").map(String::as_str);
-    let rows =
+    let (rows, coverage) =
         ready_check::observe_in_repository(ctx.home, repo, slug, ctx.now, accept_dir, single)?;
     let alpha = git::out(
         repo,
         &["rev-parse", "--verify", "refs/remotes/origin/alpha"],
     )?;
-    ready_in_alpha(repo, &mut Gh { repo: slug.into() }, &alpha, rows)
+    let (prs, ancestry) = ready_in_alpha(repo, &mut Gh { repo: slug.into() }, &alpha, rows)?;
+    Ok((prs, coverage.or(ancestry)))
 }
 
 /// Keep ready heads known to be in alpha, using forge ancestry when objects are absent locally.
@@ -98,18 +103,23 @@ pub(super) fn ready_in_alpha(
     forge: &mut impl Github,
     alpha: &str,
     rows: Vec<Waiting>,
-) -> Result<Vec<u64>, String> {
+) -> Result<(Vec<u64>, Option<String>), String> {
     let mut prs = Vec::new();
+    let mut unresolved = Vec::new();
     for row in rows {
         if let Status::Ready(pr) = row.status {
-            if ready_check::contains(repo, forge, &row.head, alpha, true)? == Some(true) {
-                prs.push(pr);
+            match ready_check::contains(repo, forge, &row.head, alpha, true) {
+                Ok(Some(true)) => prs.push(pr),
+                Ok(Some(false)) => (),
+                Ok(None) | Err(_) => unresolved.push(pr),
             }
         }
     }
     prs.sort_unstable();
     prs.dedup();
-    Ok(prs)
+    let blind = (!unresolved.is_empty())
+        .then(|| format!("alpha ancestry unresolved for ready PRs {unresolved:?}"));
+    Ok((prs, blind))
 }
 
 /// Read main push test workflows created within the 24-hour window.

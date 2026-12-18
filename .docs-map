@@ -88,6 +88,7 @@ rust/pg-spawnd/tests/session_watchdog_writer.rs -> docs/spawner-sessions.md
 rust/plangraph-cli/src/lessons/** -> CONTRIBUTING.md
 rust/plangraph-cli/src/site/** -> docs/site-config.md
 rust/plangraph-cli/src/oversight/** -> docs/host-tools.md
+rust/plangraph-cli/src/oversight/checks/sessions/local_tests.rs -> docs/operations/oversight-inbox.md
 rust/plangraph-cli/src/oversight/checks/feeder_shadow.rs -> docs/writer-feeder.md
 rust/plangraph-cli/src/oversight/checks/operational*.rs -> skills/plangraph-oversight/references/detection.md
 rust/plangraph-cli/src/oversight/checks/writer_balance.rs -> docs/host-tools.md
@@ -174,6 +175,7 @@ rust/plangraph-cli/src/land/waiting.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/waiting_tests.rs -> docs/landing-train.md
 rust/plangraph-cli/src/oversight/checks/ready_tests.rs -> docs/host-tools.md
 rust/plangraph-cli/src/oversight/checks/ready_gate.rs -> docs/host-tools.md
+rust/plangraph-cli/src/oversight/checks/ready_projection.rs -> docs/operations/oversight-inbox.md
 skills/scientific-model-building/** -> AGENTS.md
 skills/experiment-pages/** -> AGENTS.md
 rust/pg-spawnd/src/session/restart/stalled.rs -> docs/spawner-sessions.md
@@ -309,6 +311,7 @@ rust/plangraph-cli/tests/keeper_events/postgres_regressions.rs -> docs/keeper-po
 rust/plangraph-cli/src/keeper_events/brief_stats.rs -> docs/KEEPER.md
 rust/pg-spawnd/src/bin/plangraph-spawn.rs -> docs/operations/spawner-run-queries.md
 rust/pg-spawnd/src/records_ps.rs -> docs/spawner-ps.md
+rust/pg-spawnd/src/records_inventory.rs -> docs/spawner-ps.md
 rust/pg-spawnd/src/records_reap.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/run_owner_client.rs -> docs/spawner-ps.md
 rust/pg-spawnd/src/run_owner_wait.rs -> docs/spawner-ps.md

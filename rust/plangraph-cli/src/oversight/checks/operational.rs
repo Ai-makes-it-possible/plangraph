@@ -39,7 +39,8 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
             if ctx.check.id == HAND_CUT {
                 hand_cut(&trains, &built)
             } else {
-                let ready = sources::ready(ctx, &repo, &slug)?;
+                let (ready, coverage) = sources::ready(ctx, &repo, &slug)?;
+                blind = coverage;
                 train_age(&trains, &built, &ready, now, limit, since)
             }
         }
@@ -192,22 +193,44 @@ fn review_holds(rows: &[Value], now: i64, limit: i64) -> Vec<Signal> {
                 return None;
             }
             let id = row["run_id"].as_str()?;
-            let (started, deadline) = if row["role"] == "review" {
-                (&row["started"], &row["expected_end"])
-            } else {
-                (&row["review_wait_started"], &row["review_deadline_unix"])
+            let (start, deadline) = match row["role"].as_str() {
+                Some("review") => (seconds(&row["started"]), seconds(&row["expected_end"])),
+                Some("implement") => (
+                    seconds(&row["review_wait_started"]).or_else(|| {
+                        if row["status"] == "waiting" {
+                            seconds(&row["started"])
+                        } else {
+                            None
+                        }
+                    }),
+                    seconds(&row["review_deadline_unix"]),
+                ),
+                _ => return None,
             };
-            let start = seconds(started)?;
-            let deadline = seconds(deadline).unwrap_or_else(|| start.saturating_add(limit));
-            (now > deadline).then(|| {
-                signal(
-                    id,
-                    &format!("review {id} is {}s past its deadline", now - deadline),
-                    json!({"run":id, "started":start, "deadline":deadline}),
-                )
-            })
+            review_hold(id, start?, deadline, now, limit)
         })
         .collect()
+}
+
+/// Report an overdue review or writer wait using its deadline if available.
+fn review_hold(
+    id: &str,
+    start: i64,
+    deadline: Option<i64>,
+    now: i64,
+    limit: i64,
+) -> Option<Signal> {
+    let deadline = deadline.unwrap_or_else(|| start.saturating_add(limit));
+    (now > deadline).then(|| {
+        signal(
+            id,
+            &format!(
+                "review {id} is {}s past its deadline",
+                now.saturating_sub(deadline)
+            ),
+            json!({"run":id, "started":start, "deadline":deadline}),
+        )
+    })
 }
 
 /// Compare distinct main push CI runs with distinct merged items, retaining rerun counts.
@@ -259,7 +282,10 @@ fn closures(
         } else if item["priority"]
             .as_i64()
             .is_some_and(|priority| priority >= 10)
-            && matches!(item["state"].as_str(), Some("open" | "active" | "claimed"))
+            && matches!(
+                item["state"].as_str(),
+                Some("open" | "claimed" | "in_review")
+            )
         {
             open.insert(key);
         }

@@ -204,3 +204,132 @@ fn expected_role_with_unknown_activity_is_incomplete() {
     assert!(!result.complete && result.blind.is_some());
     assert!(result.signals.is_empty());
 }
+
+/// The fleet Claude launcher writes name, session ID, and job ID without procfs identity.
+#[cfg(target_os = "linux")]
+#[test]
+fn claude_job_census_uses_main_assistant_usage_and_published_seat_name() {
+    use serde_json::{json, Value};
+    let home = tempfile::tempdir().unwrap();
+    let records = home.path().join(".local/state/routing/launch/sessions");
+    let cwd = home.path().join("checkout");
+    let cwd = cwd.to_str().unwrap();
+    let mut probe = FakeProbe::default();
+    for (job, state) in [
+        ("job1", "working"),
+        ("job2", "stopped"),
+        ("job3", "corrupt"),
+    ] {
+        probe.file(
+            records.join(format!("{job}.json")),
+            1,
+            100,
+            json!({"agent":"claude","name":"orchestrator","session_name":"orchestrator-0001",
+                "session_id":job,"job_id":job,"cwd":cwd,"context_window":400000})
+            .to_string(),
+        );
+        let job_path = home
+            .path()
+            .join(".claude/jobs")
+            .join(job)
+            .join("state.json");
+        let bytes = if state == "corrupt" {
+            "{".into()
+        } else {
+            json!({"state":state,"inFlight":{"tasks":1}}).to_string()
+        };
+        probe.file(job_path, 2, 100, bytes);
+    }
+    let transcript = pg_session_resume::system::transcript_path(home.path(), cwd, "job1");
+    let events = [
+        json!({"type":"assistant","timestamp":"1970-01-01T00:01:30Z",
+               "message":{"usage":{"input_tokens":300000,"cache_read_input_tokens":10000}}}),
+        json!({"type":"assistant","isSidechain":true,"message":{"usage":{"input_tokens":390000}}}),
+        json!({"type":"user","message":{"usage":{"input_tokens":399000}}}),
+    ];
+    probe.file(
+        transcript,
+        3,
+        95,
+        events.map(|event| event.to_string()).join("\n"),
+    );
+    let ctx = super::Context {
+        check: &config::Check::test("session.silent", 60),
+        config: &config::Config::parse(config::BUILTIN).unwrap(),
+        probe: &probe,
+        env: &Default::default(),
+        home: home.path(),
+        host: "fixture",
+        roles: &Default::default(),
+        prior: Value::Null,
+        now: 200,
+        heartbeat_age: None,
+    };
+    let (rows, unreadable) = super::sessions::read_sessions(&ctx, true).unwrap();
+    assert_eq!(unreadable, 1);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].role, "orchestrator");
+    assert_eq!(rows[0].activity, Some(100));
+    assert_eq!(rows[0].open, Some(true));
+    assert!(silent(&rows[0], 200, 60, 3600).unwrap().is_some());
+    assert!(expected(&rows, &["orchestrator".into()], 140, 60).is_empty());
+    let usage = rows[0].usage.as_ref().unwrap();
+    assert_eq!((usage.at, usage.used, usage.window), (90, 310000, 400000));
+}
+
+/// An OpenCode writer can publish task state without any transcript events.
+#[cfg(target_os = "linux")]
+#[test]
+fn opencode_job_census_uses_runtime_turn_end_marker() {
+    use serde_json::{json, Value};
+    use std::{
+        fs::File,
+        path::Path,
+        time::{Duration, UNIX_EPOCH},
+    };
+    let home = tempfile::tempdir().unwrap();
+    let activity = home.path().join("activity");
+    let marker = home.path().join("turn-end");
+    let create = |path, seconds| {
+        File::create(path)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(seconds))
+            .unwrap();
+    };
+    create(&activity, 100);
+    create(&marker, 99);
+    let pid = std::process::id();
+    let start = pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid).unwrap();
+    let mut probe = FakeProbe::default();
+    probe.file(
+        home.path()
+            .join(".local/state/routing/launch/sessions/overseer-0001.json"),
+        1,
+        100,
+        json!({"agent":"opencode","opencode_session":"fixture","session_name":"overseer-0001",
+            "pid":pid, "pid_start":start, "activity_path":activity,"turn_end_path":marker})
+        .to_string(),
+    );
+    let ctx = super::Context {
+        check: &config::Check::test("session.silent", 60),
+        config: &config::Config::parse(config::BUILTIN).unwrap(),
+        probe: &probe,
+        env: &Default::default(),
+        home: home.path(),
+        host: "fixture",
+        roles: &Default::default(),
+        prior: Value::Null,
+        now: 200,
+        heartbeat_age: None,
+    };
+    let read = || {
+        let (rows, unreadable) = super::sessions::read_sessions(&ctx, false).unwrap();
+        assert_eq!(unreadable, 0);
+        assert_eq!(rows[0].role, "overseer");
+        assert_eq!(rows[0].activity, Some(100));
+        rows[0].open
+    };
+    assert_eq!(read(), Some(true));
+    create(&marker, 101);
+    assert_eq!(read(), Some(false));
+}

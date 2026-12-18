@@ -207,7 +207,7 @@ impl Host for System {
 
     fn job_state(&self, rec: &Record) -> Option<JobState> {
         let home = PathBuf::from(std::env::var_os("HOME")?);
-        let text = std::fs::read_to_string(job_dir(&home, rec)?.join("state.json")).ok()?;
+        let text = std::fs::read_to_string(job_state_path(&home, rec)?).ok()?;
         parse_job_state(&text)
     }
 
@@ -247,7 +247,7 @@ impl System {
         match rec.agent() {
             Agent::Claude => {
                 let transcript = transcript_path(&home, rec.str("cwd")?, rec.str("session_id")?);
-                newest(vec![transcript, job_dir(&home, rec)?.join("state.json")])
+                newest(vec![transcript, job_state_path(&home, rec)?])
             }
             Agent::Codex => newest(codex_rollouts(&home, rec.handle()?)),
             // OpenCode keeps one shared database: without a per-session `activity_path` the
@@ -302,8 +302,13 @@ fn mtime_ns(path: &Path) -> Option<u128> {
     Some(m.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos())
 }
 
-fn job_dir(home: &Path, rec: &Record) -> Option<PathBuf> {
-    Some(home.join(".claude/jobs").join(rec.job_id()?))
+/// Resolve a Claude launch's canonical job state file under its home directory.
+pub fn job_state_path(home: &Path, rec: &Record) -> Option<PathBuf> {
+    Some(
+        home.join(".claude/jobs")
+            .join(rec.job_id()?)
+            .join("state.json"),
+    )
 }
 
 /// `rollout-*-<thread>.jsonl` under ~/.codex/sessions/<year>/<month>/<day>/.

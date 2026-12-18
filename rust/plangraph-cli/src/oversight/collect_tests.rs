@@ -9,6 +9,7 @@ fn unreachable_host_is_a_finding() {
     let targets = [Target {
         id: "fixture".into(),
         route: Some("fixture".into()),
+        wsl: None,
     }];
     let rows = collect(&store, "overseer", 10_000, &targets, |_, _| {
         Err("offline".into())
@@ -88,15 +89,24 @@ fn cached_remote_finding_retains_the_host_for_acknowledgement() {
     let remote = Store::new(&dir.path().join("remote"));
     let findings = fire(&remote, 1, Severity::Urgent);
     let id = &findings[0].id;
-    let targets = [Target {
-        id: "fixture".into(),
-        route: Some("fixture".into()),
-    }];
+    let targets = [
+        Target {
+            id: "fixture".into(),
+            route: Some("fixture".into()),
+            wsl: None,
+        },
+        Target {
+            id: "broken".into(),
+            route: None,
+            wsl: None,
+        },
+    ];
     let body = serde_json::to_string(&findings).unwrap();
-    collect(&local, "overseer", 1, &targets, |_, _| {
+    collect(&local, "overseer", 1, &targets[..1], |_, _| {
         Ok(format!("RUNNER OK fixture 0s\n{body}"))
     })
     .unwrap();
+    std::fs::write(local.root.join("collect/overseer/broken.json"), "{").unwrap();
     let target = super::collect::cached_target(&local, "overseer", id, &targets)
         .unwrap()
         .unwrap();
@@ -111,6 +121,7 @@ fn one_cache_failure_does_not_abort_collection() {
     let target = |id: &str| Target {
         id: id.into(),
         route: None,
+        wsl: None,
     };
     let targets = [
         target("broken-read"),
@@ -118,13 +129,15 @@ fn one_cache_failure_does_not_abort_collection() {
         target("healthy"),
     ];
     let cache = dir.path().join("collect/overseer");
+    let remote = Store::new(&dir.path().join("remote"));
+    let body = serde_json::to_string(&fire(&remote, 1, Severity::Urgent)).unwrap();
     std::fs::create_dir_all(cache.join("broken-write.json")).unwrap();
     std::fs::write(cache.join("broken-read.json"), "{").unwrap();
     let rows = collect(&store, "overseer", 1000, &targets, |target, _| {
         if target.id == "broken-read" {
             Err("offline".into())
         } else {
-            Ok(format!("RUNNER OK {} 0s\n[]", target.id))
+            Ok(format!("RUNNER OK {} 0s\n{body}", target.id))
         }
     })
     .unwrap();
@@ -132,9 +145,57 @@ fn one_cache_failure_does_not_abort_collection() {
         rows.iter().map(|row| row.line.as_str()).collect::<Vec<_>>(),
         [
             "RUNNER STALE broken-read unknown",
-            "RUNNER STALE broken-write unknown",
+            "RUNNER OK broken-write 0s",
             "RUNNER OK healthy 0s"
         ]
     );
-    assert_eq!(store.read().unwrap().list("overseer", 1000).len(), 2);
+    assert_eq!(rows[1].findings.len(), 1);
+    assert_eq!(store.read().unwrap().list("overseer", 1000).len(), 1);
+    let found = super::collect::fresh_target(
+        &targets,
+        "overseer",
+        &rows[1].findings[0].id,
+        |target, _| {
+            if target.id == "broken-write" {
+                Ok(format!("RUNNER OK fixture 0s\n{body}"))
+            } else {
+                Err("offline".into())
+            }
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(found.id, "broken-write");
+}
+
+/// Collection and acknowledgement use the same guest command prefix.
+#[test]
+fn oversight_hops_through_the_configured_wsl_guest() {
+    let target = Target {
+        id: "fixture-guest".into(),
+        route: Some("fixture-hop".into()),
+        wsl: Some((
+            "FixtureDistro".into(),
+            Some("/opt/test/bin:/usr/bin".into()),
+        )),
+    };
+    let cmd = super::collect::remote_command(&target).unwrap();
+    let argv = cmd
+        .get_args()
+        .map(|arg| arg.to_str().unwrap())
+        .collect::<Vec<_>>();
+    assert!(
+        argv.ends_with(&[
+            "fixture-hop",
+            "wsl.exe",
+            "--distribution",
+            "FixtureDistro",
+            "--exec",
+            "/usr/bin/env",
+            "PATH=/opt/test/bin:/usr/bin",
+            "plangraph",
+            "oversight"
+        ]),
+        "{argv:?}"
+    );
 }

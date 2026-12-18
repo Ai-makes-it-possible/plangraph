@@ -422,6 +422,9 @@ An unreadable source produces a blind finding.
 Unreadable native run records and quota windows report partial coverage while
 readable entries still contribute evidence. Missing session measurements also
 report partial coverage, so the inbox retains findings without a fresh reading.
+Unresolved forge comparisons and individual unit errors also leave their
+observations partial. The runner still publishes findings it can establish from
+the remaining heads or units.
 Keeper health checks the endpoint's status and compares schema versions when
 the response supplies an applied version. The quota hold check reads
 `quota-pause` from the configured spawner state directory.

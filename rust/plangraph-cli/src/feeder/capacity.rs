@@ -191,7 +191,14 @@ pub(super) fn live_limits(
     };
     let build_queue_depth = runs
         .iter()
-        .filter(|run| same_host(&run.host, host, policy) && waiting_for_build(run))
+        .filter(|run| {
+            waiting_for_build(run)
+                && same_host(
+                    run.capacity_wait["host"].as_str().unwrap_or(&run.host),
+                    host,
+                    policy,
+                )
+        })
         .count();
     Ok(Limits {
         writer_ceiling: profile
@@ -217,6 +224,13 @@ fn waiting_for_build(run: &Run) -> bool {
         )
         && run.capacity_wait["reason"].as_str().is_some_and(|reason| {
             reason.starts_with("fast_checks_busy")
+                || matches!(
+                    reason,
+                    "cargo pool slots are busy"
+                        | "cargo lease unavailable"
+                        | "CargoLeaseTimeout"
+                        | "cache lease held"
+                )
                 || reason.contains("cargo_lease_timeout")
                 || reason.contains("the run's cargo target is held by another process")
         })
