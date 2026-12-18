@@ -189,6 +189,7 @@ pub mod cargo_run_target;
 mod cargo_target_links;
 pub mod claude_job_reports;
 pub mod cleanup_policy;
+pub mod compiler_cache;
 #[cfg(target_os = "linux")]
 mod disk_finished_runs;
 
