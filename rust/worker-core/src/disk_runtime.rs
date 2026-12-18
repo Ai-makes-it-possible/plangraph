@@ -248,6 +248,8 @@ fn process_reader_command(reader: &Path) -> io::Result<std::process::Command> {
 }
 
 #[cfg(target_os = "linux")]
+pub(crate) use hygiene::run_worktree_references;
+#[cfg(target_os = "linux")]
 pub use hygiene::{hygiene_references, hygiene_references_direct};
 
 #[cfg(target_os = "linux")]

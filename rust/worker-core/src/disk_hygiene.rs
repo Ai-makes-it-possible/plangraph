@@ -5,7 +5,7 @@ mod fast_worktrees;
 #[path = "disk_hygiene_plan.rs"]
 mod plan;
 #[cfg(target_os = "linux")]
-pub use crate::disk_finished_runs::sweep_finished_runs;
+pub use crate::disk_finished_runs::{sweep_finished_runs, sweep_finished_runs_in};
 #[cfg(target_os = "linux")]
 pub(crate) use hygiene_report::display_path;
 #[cfg(target_os = "linux")]
@@ -93,7 +93,8 @@ mod inventory {
             self.unreadable_own_processes += row.unreadable_own_processes;
         }
 
-        pub(crate) fn decode(bytes: &[u8]) -> io::Result<Self> {
+        /// Decode and validate a versioned process inventory returned by the helper.
+        pub fn decode(bytes: &[u8]) -> io::Result<Self> {
             let rows: Self = serde_json::from_slice(bytes).map_err(|_| invalid_inventory())?;
             if rows.version != 1
                 || rows.references().any(|path| {
