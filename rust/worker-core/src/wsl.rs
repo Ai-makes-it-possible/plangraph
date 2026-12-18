@@ -73,6 +73,49 @@ pub fn startup_warnings(osrelease: &str, wsl_conf: Option<&str>) -> Vec<String> 
     wsl_findings(wsl_conf)
 }
 
+/// Identify the most specific Windows filesystem for a WSL path.
+pub fn windows_mount(path: &Path, is_wsl: bool, mountinfo: &str) -> bool {
+    if !is_wsl {
+        return false;
+    }
+    // mountinfo octal-escapes these four characters in mount point paths.
+    let escaped = path
+        .to_string_lossy()
+        .replace('\\', "\\134")
+        .replace(' ', "\\040")
+        .replace('\t', "\\011")
+        .replace('\n', "\\012");
+    let mount = mountinfo
+        .lines()
+        .filter_map(|line| {
+            let (fields, fs) = line.split_once(" - ")?;
+            let point = Path::new(fields.split_whitespace().nth(4)?);
+            (point != Path::new("/") && Path::new(&escaped).starts_with(point))
+                .then_some((point.as_os_str().len(), fs.split_whitespace().next()?))
+        })
+        .max_by_key(|&(length, _)| length);
+    match mount {
+        Some((_, filesystem)) => matches!(filesystem, "drvfs" | "9p"),
+        None => path.strip_prefix("/mnt").ok().and_then(|relative| relative.iter().next()).is_some_and(
+            |drive| matches!(drive.as_encoded_bytes(), [letter] if letter.is_ascii_alphabetic()),
+        ),
+    }
+}
+
+/// Capture the kernel and mount information used to classify paths during admission.
+pub fn mount_context() -> (bool, String) {
+    let read = |path| std::fs::read_to_string(path).unwrap_or_default();
+    let wsl = cfg!(target_os = "linux") && is_wsl(&read("/proc/sys/kernel/osrelease"));
+    (
+        wsl,
+        if wsl {
+            read("/proc/self/mountinfo")
+        } else {
+            String::new()
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,47 +209,4 @@ mod tests {
         assert!(is_wsl("Linux 5.15.0-MICROSOFT-standard-WSL2"));
         assert!(!is_wsl("Linux 6.1.0-generic"));
     }
-}
-
-/// Identify the most specific Windows filesystem for a WSL path.
-pub fn windows_mount(path: &Path, is_wsl: bool, mountinfo: &str) -> bool {
-    if !is_wsl {
-        return false;
-    }
-    // mountinfo octal-escapes these four characters in mount point paths.
-    let escaped = path
-        .to_string_lossy()
-        .replace('\\', "\\134")
-        .replace(' ', "\\040")
-        .replace('\t', "\\011")
-        .replace('\n', "\\012");
-    let mount = mountinfo
-        .lines()
-        .filter_map(|line| {
-            let (fields, fs) = line.split_once(" - ")?;
-            let point = Path::new(fields.split_whitespace().nth(4)?);
-            (point != Path::new("/") && Path::new(&escaped).starts_with(point))
-                .then_some((point.as_os_str().len(), fs.split_whitespace().next()?))
-        })
-        .max_by_key(|&(length, _)| length);
-    match mount {
-        Some((_, filesystem)) => matches!(filesystem, "drvfs" | "9p"),
-        None => path.strip_prefix("/mnt").ok().and_then(|relative| relative.iter().next()).is_some_and(
-            |drive| matches!(drive.as_encoded_bytes(), [letter] if letter.is_ascii_alphabetic()),
-        ),
-    }
-}
-
-/// Capture the kernel and mount information used to classify paths during admission.
-pub fn mount_context() -> (bool, String) {
-    let read = |path| std::fs::read_to_string(path).unwrap_or_default();
-    let wsl = cfg!(target_os = "linux") && is_wsl(&read("/proc/sys/kernel/osrelease"));
-    (
-        wsl,
-        if wsl {
-            read("/proc/self/mountinfo")
-        } else {
-            String::new()
-        },
-    )
 }
