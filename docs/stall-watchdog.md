@@ -139,10 +139,13 @@ API has no target. This holds whether keeper transport is configured or absent.
 ### Orphaned shell keepalives on Windows
 
 The x64 Windows task runs `plangraph orphan-keepalives --apply` after its stall tick.
-Put the installed `plangraph` on `PATH` when installing the task. The installer pins
-that executable and the checkout directory with `plangraph windows-watchdog-render CHECKOUT PYTHON OUTPUT`
-before registering the UTF-16 task XML. The renderer escapes the supplied paths
-for XML. The two actions share a
+`plangraph windows-watchdog-install CHECKOUT PYTHON` reads the checkout template,
+registers the UTF-16 task, and pins the installer executable or the path in
+`PLANGRAPH_BIN`. Pass `DESTINATION disabled` to write the task XML in a specific directory
+and leave the task disabled. The Windows bootstrap uses a configured or installed
+installer that supports this command and builds it from the checkout if needed.
+`windows-watchdog-render CHECKOUT PYTHON OUTPUT` writes the XML for inspection.
+The renderer escapes supplied paths for XML. The two actions share a
 two-minute execution limit. The command checks for exact `tail -f /dev/null`
 and `sleep infinity` invocations at least 12 hours old whose parent is gone and
 whose CPU time stays flat during the sample. A process with unavailable ownership
