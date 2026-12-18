@@ -1,0 +1,1 @@
+- **HOST-CODE-SYNC / DEPLOY-LIVE-ROLLOUT** selects the exact main ref in the controller preview and sends a valid research card to the spawner during release health checks.
