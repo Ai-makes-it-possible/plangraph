@@ -1,5 +1,6 @@
 """Worker ownership and state guards."""
 import json
+import os
 import shutil
 import subprocess
 from copy import copy
@@ -18,15 +19,19 @@ _EXEC_IDS = ("workflow_id", "run_id", "attempt")
 
 
 
-def project_review_missing(facts):
-    binary = shutil.which("plangraph") or str(Path.home() / ".local/bin/plangraph")
+def rust_policy(facts, args=("review", "missing", "--input"), timeout=5, unavailable="review_missing_projector_unavailable"):
+    """Send facts to the native policy and decode its JSON response."""
+    binary = os.environ.get("PG_KEEPER_POLICY_BIN") or shutil.which("plangraph") or str(Path.home() / ".local/bin/plangraph")
     try:
-        proc = subprocess.run([binary, "review", "missing", "--input"],
-                              input=json.dumps(facts), text=True, capture_output=True,
-                              timeout=timing.io_timeout(5), check=True)
+        proc = subprocess.run([binary, *args],
+                              input=json.dumps(facts, default=list), text=True, capture_output=True,
+                              timeout=timing.io_timeout(timeout), check=True)
         return json.loads(proc.stdout)
     except (OSError, ValueError, subprocess.SubprocessError):
-        raise Refused("evidence_unverified", "review_missing_projector_unavailable") from None
+        raise Refused("evidence_unverified", unavailable) from None
+
+
+project_review_missing = rust_policy
 
 
 class WorkerGuardsMixin:

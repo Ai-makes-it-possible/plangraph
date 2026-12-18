@@ -329,6 +329,10 @@ whose topology or cancellation requires separate verification.
 `batch-lane-ancestry` command's Git history walk at the refresh's pinned tip.
 Hosted lane checks and exceptional Git graphs still use Keeper's existing
 verification.
+Keeper calls `batch-refresh-observations` once per repository to publish
+ordinary deployment proofs and lane ancestry memo entries. Rust selects
+eligible proofs and leaves named revisions and uncertain results on the
+existing authority path.
 Match unit waits to generation intervals using the terminal timestamp minus
 `elapsed_ms` for the start. Treat ambiguous or missing matches as
 unclassified. Compare terminal passes, pending streaks and service failures by
@@ -353,13 +357,15 @@ the policy binary. Load the daemon's PostgreSQL and forge environment when
 the Keeper config relies on those variables.
 
 ```sh
-PYTHONPATH="$PWD/src" plangraph keeper-policy merge-refresh --dry-run --project plangraph --store "$HOME/.local/share/plangraph/keeper.json"
+KEEPER_PYTHON=$(tr '\0' '\n' < "/proc/$(systemctl --user show plangraph-keeper.service --property=MainPID --value)/cmdline" | head -n 1)
+PYTHONPATH="$PWD/src" plangraph keeper-policy merge-refresh --dry-run --project plangraph --store "$HOME/.local/share/plangraph/keeper.json" --python "$KEEPER_PYTHON"
 ```
 
 `--store` takes a local Keeper JSON config with mode 0600 and defaults to the
-path shown. The command uses the controller's `/usr/bin/python3` and its
-shared library. Set `PG_KEEPER_PYTHON` to the daemon's Python executable if
-it uses a different environment.
+path shown. `--python` selects the running daemon's interpreter and shared
+library, including the site-packages of a virtual environment. It takes
+precedence over `PG_KEEPER_PYTHON`. The default when neither is supplied is
+`/usr/bin/python3`.
 
 The command runs a cold generation through the daemon's refresh builder.
 It fetches into disposable Git repositories that read the registered
@@ -374,4 +380,6 @@ The report prints the refresh outcome, elapsed and budget seconds, then one
 line per journal stage. The stage seconds sum worker time and may overlap.
 Each `would_close` line names a PR, its merge commit, and the eligible item
 keys. A PR value of `none` identifies a verified direct landing. A failed
-or over-budget refresh exits 1 after printing its stage timings.
+or over-budget refresh exits 1 and reports `within_budget=false`. Python
+import and scan failures include the reason and traceback on stderr, with
+credential-shaped text redacted.

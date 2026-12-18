@@ -15,10 +15,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-const USAGE: &str = "usage: plangraph keeper-policy merge-refresh --dry-run --project PROJECT [--store KEEPER_CONFIG]";
+const USAGE: &str = "usage: plangraph keeper-policy merge-refresh --dry-run --project PROJECT [--store KEEPER_CONFIG] [--python KEEPER_PYTHON]";
 struct Options {
     project: String,
     store: PathBuf,
+    python: Option<PathBuf>,
 }
 
 /// Run the Keeper preview with local access to its configured PostgreSQL store.
@@ -42,6 +43,7 @@ impl Options {
         let mut dry = false;
         let mut project = None;
         let mut store = None;
+        let mut python = None;
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -50,6 +52,7 @@ impl Options {
                     project = Some(args.next()?.clone());
                 }
                 "--store" if store.is_none() => store = Some(PathBuf::from(args.next()?)),
+                "--python" if python.is_none() => python = Some(PathBuf::from(args.next()?)),
                 _ => return None,
             }
         }
@@ -58,7 +61,11 @@ impl Options {
             std::env::var_os("HOME")
                 .map(|home| PathBuf::from(home).join(".local/share/plangraph/keeper.json"))
         })?;
-        dry.then_some(Self { project, store })
+        dry.then_some(Self {
+            project,
+            store,
+            python,
+        })
     }
 }
 
@@ -96,19 +103,73 @@ fn preview(options: &Options) -> Result<bool> {
     );
     let scratch = tempfile::tempdir().map_err(|_| "cannot create private Git workspace")?;
     repos::Repositories::new(scratch.path()).project(&mut config)?;
-    let interpreter = std::env::var_os("PG_KEEPER_PYTHON")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/usr/bin/python3"));
+    let interpreter = interpreter(options)?;
     let py = Python::new(&shared_library(&interpreter)?, &interpreter)?;
-    let session = Session::new(&py, &options.store, &config)?;
-    let counters = session.refresh()?;
-    let timing = Timing::parse(&counters)?;
-    timing.print();
-    if timing.outcome != "ready" {
-        return Ok(false);
+    let sys = py.module("sys")?;
+    let previous = sys.attr("stderr")?;
+    let capture = py.module("io")?.method("StringIO", &[])?;
+    sys.set("stderr", &capture)?;
+    let result = (|| {
+        validate_prefix(&py, &sys, &interpreter)?;
+        let session = Session::new(&py, &options.store, &config)?;
+        session.refresh()?;
+        let counters = py.decode(&capture.method("getvalue", &[])?)?;
+        let timing = Timing::parse(&counters)?;
+        timing.print();
+        if timing.outcome != "ready" {
+            eprintln!(
+                "keeper-policy merge-refresh: scan ended with {}",
+                timing.outcome
+            );
+            return Ok(false);
+        }
+        session.proposals(&options.project)?.print();
+        Ok(true)
+    })();
+    sys.set("stderr", &previous)?;
+    let log = py.decode(&capture.method("getvalue", &[])?)?;
+    for line in log
+        .lines()
+        .filter(|line| !(line.contains("merge_index_refresh") && line.contains(" outcome=")))
+    {
+        eprintln!("{}", pg_worker_core::redact::redact(line));
     }
-    session.proposals(&options.project)?.print();
-    Ok(true)
+    result
+}
+
+/// Resolve the explicit interpreter while preserving symlinks that identify a venv.
+fn interpreter(options: &Options) -> Result<PathBuf> {
+    let choice = options
+        .python
+        .clone()
+        .or_else(|| std::env::var_os("PG_KEEPER_PYTHON").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("/usr/bin/python3"));
+    if choice.components().count() > 1 {
+        return std::path::absolute(choice).map_err(|_| "invalid Keeper Python path".into());
+    }
+    let path = std::env::var_os("PATH").ok_or("cannot locate Keeper Python without PATH")?;
+    std::env::split_paths(&path)
+        .map(|directory| directory.join(&choice))
+        .find(|path| path.is_file())
+        .ok_or_else(|| "cannot locate the selected Keeper Python executable on PATH".into())
+}
+
+/// A venv executable must load its own site-packages even if the executable is a symlink.
+fn validate_prefix(py: &Python, sys: &Object<'_>, executable: &Path) -> Result<()> {
+    if let Some(venv) = executable
+        .parent()
+        .and_then(Path::parent)
+        .filter(|path| path.join("pyvenv.cfg").is_file())
+    {
+        let prefix = py.decode(&sys.attr("prefix")?)?;
+        if venv.canonicalize().ok() != Path::new(&prefix).canonicalize().ok() {
+            return Err(format!(
+                "selected Keeper virtualenv {} was not activated (Python prefix {prefix})",
+                venv.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Locate the shared library belonging to the Python interpreter used by Keeper.
@@ -119,6 +180,12 @@ fn shared_library(executable: &Path) -> Result<PathBuf> {
         capture_with_environment_until(&mut command, Instant::now() + Duration::from_secs(10))
             .map_err(|_| "cannot query the Keeper Python installation")?;
     if !output.status.success() {
+        if !output.stderr.is_empty() {
+            eprintln!(
+                "{}",
+                pg_worker_core::redact::redact(&String::from_utf8_lossy(&output.stderr))
+            );
+        }
         return Err("cannot query the Keeper Python installation".into());
     }
     let output =
@@ -209,17 +276,15 @@ impl<'py> Session<'py> {
         })
     }
 
-    /// Run the daemon's builder synchronously and capture its normal timing record.
-    fn refresh(&self) -> Result<String> {
-        let sys = self.py.module("sys")?;
-        let previous = sys.attr("stderr")?;
-        let capture = self.py.module("io")?.method("StringIO", &[])?;
+    /// Run the daemon's builder synchronously while collecting otherwise handled failures.
+    fn refresh(&self) -> Result<()> {
         let started = self.py.module("time")?.method("monotonic", &[])?;
-        sys.set("stderr", &capture)?;
-        let built = self.refresh.method("_build", &[&self.py.int(0)?, &started]);
-        sys.set("stderr", &previous)?;
-        built?;
-        self.py.decode(&capture.method("getvalue", &[])?)
+        let build = self.refresh.attr("_build")?;
+        let scan = self.server.attr("store")?.attr("warm_merge_scan")?;
+        self.py.trace_refresh(&build, &scan, || {
+            build.call(&[&self.py.int(0)?, &started], &[])?;
+            Ok(())
+        })
     }
 
     /// Evaluate the normal close policy with apply disabled, using a read transaction per page.

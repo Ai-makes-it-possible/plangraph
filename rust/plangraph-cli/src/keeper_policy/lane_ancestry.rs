@@ -29,37 +29,98 @@ impl Request {
     fn observe(&self, opened: &mut u8, deadline: Instant) -> Option<BTreeMap<&str, u8>> {
         let repo = gix::open_opts(&self.repo, gix::open::Options::isolated()).ok()?;
         *opened = 1;
-        if repo.is_shallow().ok()?
-            || repo
-                .references()
-                .ok()?
-                .prefixed("refs/replace/")
-                .ok()?
-                .next()
-                .is_some()
-        {
+        codes(&repo, &self.target, &self.tips, deadline)
+    }
+}
+
+/// Create immutable Git memo entries for branch tips relevant to this refresh's candidates.
+pub(super) fn memo(
+    path: &std::path::Path,
+    target: &str,
+    slugs: &BTreeSet<String>,
+    deadline: Instant,
+) -> Option<BTreeMap<String, (u8, &'static str)>> {
+    let repo = gix::open_opts(path, gix::open::Options::isolated()).ok()?;
+    let refs = repo.references().ok()?;
+    let mut tips = BTreeSet::new();
+    for (count, reference) in refs.all().ok()?.enumerate() {
+        if count >= 5_000 || Instant::now() >= deadline {
             return None;
         }
-        let target = gix::ObjectId::from_hex(self.target.as_bytes()).ok()?;
-        let mut reachable = HashSet::new();
-        for commit in repo.rev_walk([target]).all().ok()? {
-            if Instant::now() >= deadline {
-                return None;
+        let mut reference = reference.ok()?;
+        let name = reference.name().as_bstr().to_string();
+        let Some(branch) = name
+            .strip_prefix("refs/heads/")
+            .or_else(|| name.strip_prefix("refs/remotes/"))
+        else {
+            continue;
+        };
+        let branch = branch.to_ascii_lowercase();
+        if slugs.iter().any(|slug| branch.contains(slug)) {
+            if let Ok(id) = reference.peel_to_id() {
+                tips.insert(id.to_string());
             }
-            reachable.insert(commit.ok()?.id);
         }
-        Some(
-            self.tips
-                .iter()
-                .filter_map(|tip| {
-                    let id = gix::ObjectId::from_hex(tip.as_bytes()).ok()?;
-                    if reachable.contains(&id) {
-                        Some((tip.as_str(), 0))
-                    } else {
-                        repo.find_commit(id).ok().map(|_| (tip.as_str(), 1))
-                    }
-                })
-                .collect(),
-        )
     }
+    if tips.is_empty() {
+        return Some(BTreeMap::new());
+    }
+    let codes = codes(&repo, target, &tips, deadline)?;
+    let path = path.to_str()?;
+    Some(
+        codes
+            .into_iter()
+            .map(|(tip, code)| {
+                let args = [
+                    path,
+                    "merge-base",
+                    "--is-ancestor",
+                    "--end-of-options",
+                    tip,
+                    target,
+                ];
+                (args.join("\0"), (code, ""))
+            })
+            .collect(),
+    )
+}
+
+/// Keep unsupported or unreadable Git ancestry out of the memo.
+fn codes<'a>(
+    repo: &gix::Repository,
+    target: &str,
+    tips: &'a BTreeSet<String>,
+    deadline: Instant,
+) -> Option<BTreeMap<&'a str, u8>> {
+    if repo.is_shallow().ok()?
+        || repo
+            .references()
+            .ok()?
+            .prefixed("refs/replace/")
+            .ok()?
+            .next()
+            .is_some()
+    {
+        return None;
+    }
+    let target = gix::ObjectId::from_hex(target.as_bytes()).ok()?;
+    let mut reachable = HashSet::new();
+    for commit in repo.rev_walk([target]).all().ok()? {
+        if Instant::now() >= deadline {
+            return None;
+        }
+        reachable.insert(commit.ok()?.id);
+    }
+    Some(
+        tips.iter()
+            .filter_map(|tip| {
+                let id = gix::ObjectId::from_hex(tip.as_bytes()).ok()?;
+                if reachable.contains(&id) {
+                    Some((tip.as_str(), 0))
+                } else {
+                    repo.find_commit(id).ok().map(|_| (tip.as_str(), 1))
+                }
+            })
+            .collect(),
+    )
 }

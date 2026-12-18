@@ -1,10 +1,13 @@
 //! Bind the installed Keeper interpreter only when running the offline preview.
 //! Calls go to existing Python objects. The regular CLI has no libpython dependency.
+mod trace;
+
 use libc::{c_char, c_int, c_long, c_void, wchar_t};
 use std::{ffi::CString, marker::PhantomData, os::unix::ffi::OsStrExt, path::Path, ptr, rc::Rc};
 
 pub(super) type Result<T> = std::result::Result<T, String>;
 type Raw = *mut c_void;
+type TraceFn = unsafe extern "C" fn(Raw, Raw, c_int, Raw) -> c_int;
 
 macro_rules! python_api {
     ($($field:ident : $symbol:literal => $function:ty),+ $(,)?) => {
@@ -43,6 +46,12 @@ python_api! {
     incref: "Py_IncRef" => unsafe extern "C" fn(Raw),
     decref: "Py_DecRef" => unsafe extern "C" fn(Raw),
     clear: "PyErr_Clear" => unsafe extern "C" fn(),
+    fetch_error: "PyErr_Fetch" => unsafe extern "C" fn(*mut Raw, *mut Raw, *mut Raw),
+    normalize_error: "PyErr_NormalizeException" => unsafe extern "C" fn(*mut Raw, *mut Raw, *mut Raw),
+    display_error: "PyErr_Display" => unsafe extern "C" fn(Raw, Raw, Raw),
+    set_trace: "PyEval_SetTrace" => unsafe extern "C" fn(Option<TraceFn>, Raw),
+    frame_code: "PyFrame_GetCode" => unsafe extern "C" fn(Raw) -> Raw,
+    tuple_item: "PyTuple_GetItem" => unsafe extern "C" fn(Raw, isize) -> Raw,
 }
 
 pub(super) struct Python(Api, PhantomData<Rc<()>>);
@@ -114,9 +123,26 @@ impl Python {
         })
     }
 
-    /// Keep Python exception payloads private because they can include connection values.
+    /// Print the actual exception and traceback, preserving the Rust operation context.
     fn error(&self, operation: &str) -> String {
-        unsafe { (self.0.clear)() };
+        let (mut kind, mut value, mut traceback) =
+            (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+        unsafe {
+            (self.0.fetch_error)(&mut kind, &mut value, &mut traceback);
+            if !kind.is_null() {
+                (self.0.normalize_error)(&mut kind, &mut value, &mut traceback);
+                if !kind.is_null() && !value.is_null() {
+                    (self.0.display_error)(kind, value, traceback);
+                }
+                for object in [kind, value, traceback]
+                    .into_iter()
+                    .filter(|value| !value.is_null())
+                {
+                    (self.0.decref)(object);
+                }
+            }
+            (self.0.clear)();
+        }
         format!("Keeper Python failed to {operation}")
     }
 }
@@ -166,7 +192,7 @@ impl<'py> Object<'py> {
     pub(super) fn method(&self, name: &str, args: &[&Self]) -> Result<Self> {
         self.attr(name)?
             .call(args, &[])
-            .map_err(|_| self.python.error(name))
+            .map_err(|error| format!("{name}: {error}"))
     }
 }
 

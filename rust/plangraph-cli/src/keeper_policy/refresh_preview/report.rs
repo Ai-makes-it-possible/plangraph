@@ -60,7 +60,7 @@ impl<'a> Timing<'a> {
             "merge_refresh outcome={} elapsed_seconds={:.3} budget_seconds=180 within_budget={}",
             self.outcome,
             self.elapsed_ms as f64 / 1000.,
-            self.elapsed_ms < 180_000 && self.outcome != "budget_exceeded"
+            self.elapsed_ms < 180_000 && self.outcome == "ready"
         );
         for stage in STAGES {
             println!(

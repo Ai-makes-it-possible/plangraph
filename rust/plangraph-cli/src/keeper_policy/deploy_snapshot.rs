@@ -10,6 +10,7 @@ use std::{
     path::PathBuf,
     rc::Rc,
     sync::LazyLock,
+    time::{Duration, Instant},
 };
 
 type History = BTreeMap<String, (Vec<String>, Option<Commit>)>;
@@ -42,11 +43,17 @@ struct Scan<'a> {
     main: HashSet<&'a str>,
     tagged: BTreeMap<&'a str, Vec<&'a str>>,
     ranges: RefCell<RangeCache<'a>>,
+    deadline: Instant,
 }
 
 impl Request {
     /// Open one repository and prepare independent proofs, sharing tree diffs by object ID.
     pub(super) fn read(self) -> Read<Value> {
+        self.read_until(Instant::now() + Duration::from_secs(180))
+    }
+
+    /// Return completed proofs within the batch's remaining budget.
+    pub(super) fn read_until(self, deadline: Instant) -> Read<Value> {
         let mut objects = Objects::open(&self.repo)?;
         objects.commit_tree(&self.head)?;
         let mut scan = Scan {
@@ -54,6 +61,7 @@ impl Request {
             main: HashSet::new(),
             tagged: BTreeMap::new(),
             ranges: RefCell::default(),
+            deadline,
         };
         scan.main = scan.walk(&self.head, &HashSet::new(), true)?;
         for (sha, names) in &self.trailed {
@@ -65,6 +73,9 @@ impl Request {
         }
         let mut proofs = BTreeMap::new();
         for (key, explicit_hosts) in &self.items {
+            if Instant::now() >= deadline {
+                break;
+            }
             let names = [key.as_str(), key.rsplit(':').next().unwrap_or(key)];
             let tagged: BTreeSet<_> = names
                 .iter()
@@ -109,6 +120,9 @@ impl<'a> Scan<'a> {
         let mut todo = vec![start];
         let mut seen = HashSet::new();
         while let Some(sha) = todo.pop() {
+            if Instant::now() >= self.deadline {
+                return Err("deployment batch deadline elapsed");
+            }
             if excluded.contains(sha) || !seen.insert(sha) {
                 continue;
             }

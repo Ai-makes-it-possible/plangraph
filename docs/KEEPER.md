@@ -459,6 +459,9 @@ and CI lookups reuse one observation per adapter and exact arguments for the
 generation. Nested attempts count actual adapter calls, including failures.
 For a pinned tip, the lane readers share a repository ancestry batch and use
 the existing hosted-branch verification for lanes that still need it.
+The Rust refresh call publishes eligible deploy proofs and immutable lane
+memo entries together, once per repository. Candidates without a complete
+native observation use the existing Keeper checks.
 
 Stage durations sum work across threads, so they can exceed elapsed wall time.
 `residual_ms` subtracts the wall time covered by any top-level stage before

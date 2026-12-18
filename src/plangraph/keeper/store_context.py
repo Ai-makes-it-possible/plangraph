@@ -42,6 +42,7 @@ from .item_fields import CLOCK_PREMISE_FIELDS
 from .evidence_decisions import decision_book, decisions_naming
 from .evidence_types import valid_commit_ref
 from .store_runs import merged_decision_delivery
+from .store_worker_helpers import rust_policy
 from .schema import DEFINITION_EVENTS
 
 __all__ = ["ContextMixin", "STALE_DAYS", "READY_GIT_LIMIT", "FORCE_STALE_MAX"]
@@ -704,6 +705,20 @@ class ContextMixin:
                 raise
 
         deploy_submit = partial(submit, "deploy_snapshot", attempt=False) if workers else None
+        if workers:
+            with refresh.stage("deploy_snapshot", attempt=False):
+                observations = rust_policy(
+                    dict(repo=git.repo_path(project), project=project, head=head,
+                         adapter=type(git).__module__ + "." + type(git).__qualname__,
+                         adapter_fields=list(getattr(git, "__dict__", {})),
+                         history=index.get("merged_history"), trailed=index.get("trailed"),
+                         commits=index["commits"], order=index.get("order", {}),
+                         items=getattr(self, "_deploy_inputs", {}), previous=list(previous.items()),
+                         memo_size=len(src._pure_cache(git) or ()), timeout_seconds=timing.io_timeout(180)),
+                    ("keeper-policy", "batch-refresh-observations"), 180, "merge_refresh_observations_unavailable")
+            if observations["ancestry"]:
+                src._pure_cache(git).update(observations["ancestry"])
+            previous.update(((project, key), record) for key, record in observations["deployments"].items())
         with executor as pool:
             try:
                 for key, _ in candidates:

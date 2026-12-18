@@ -115,7 +115,7 @@ def _git(git, repo, args):
     Answers about full object ids are kept (a failure or timeout never is; a
     ``--is-ancestor`` "no" is an answer, any other non-zero code is not).
     """
-    key = (str(repo), tuple(args))
+    key = "\0".join((str(repo), *args))
     cache = _pure_cache(git) if _pure_answer(args) else None
     if cache is not None:
         with _PURE_CACHE_LOCK:
@@ -791,7 +791,7 @@ def open_lanes(git, project, key, fresh=False, *, closed=None, cache=None, froze
             continue
         head, _, rest = name.partition("/")
         short = rest if remote_ref and head in remotes and rest else name
-        (code, _), origin = (_pure_cache(git).setdefault((str(repo), tuple(lane_args)), (ancestry, "")), observed[1]) if (lane_args := ["merge-base", "--is-ancestor", "--end-of-options", shas.get(full, full), target]) and not frozen and timing.merge_refresh_timing() is not None and full in shas and _pure_answer(lane_args) and getattr(git._run, "__func__", None) is __import__("plangraph.keeper.evidence_git", fromlist=["GitAdapter"]).GitAdapter._run and (lane_budget := timing.io_timeout(20)) >= 1 and (os := __import__("os")).access((policy := os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph")))), os.X_OK) and (observed := timing.merge_lookup(("batch_lane_ancestry", id(git), repo, target), lambda: (json.loads(subprocess.run([policy, "keeper-policy", "batch-lane-ancestry"], input=json.dumps(dict(repo=repo, target=target, tips=sorted(set(shas.values())), timeout_seconds=lane_budget * 0.75)), encoding="utf-8", capture_output=True, check=False, timeout=lane_budget, env={}).stdout or "{}").get("codes", {}), _ok(git, repo, ["remote", "get-url", "origin"]) if "origin" in remotes else ""))) and (ancestry := observed[0].get(shas[full])) is not None else (_git(git, repo, lane_args), origin)
+        code, _ = _git(git, repo, ["merge-base", "--is-ancestor", "--end-of-options", shas.get(full, full), target])
         if code == 0:            # already on the ref: finished, not open
             continue
         if code != 1:            # git error: the whole answer is unknown
