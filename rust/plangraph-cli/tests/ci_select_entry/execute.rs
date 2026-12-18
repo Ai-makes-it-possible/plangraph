@@ -113,6 +113,33 @@ fn ci_select_entry_preserves_landing_fixture_cli_precedence() {
     }
 }
 
+/// Find the same-build spawner even when the fixture's PATH excludes it.
+#[test]
+fn ci_select_entry_reports_the_fixture_spawner_beside_the_bridge() {
+    let temp = tempfile::tempdir().unwrap();
+    let bridge = temp.path().join("fixture bridge");
+    let spawner = bridge.with_file_name(format!("pg-spawnd{}", std::env::consts::EXE_SUFFIX));
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .args(["ci", "executable", "--spawnd"])
+            .env("PLANGRAPH_CI_BIN", &bridge)
+            .env_remove("PLANGRAPH_TEST_CLI")
+            .env_remove("PATH")
+            .output()
+            .unwrap()
+    };
+    let absent = run();
+    assert!(absent.status.success(), "{absent:?}");
+    assert!(absent.stdout.is_empty(), "{absent:?}");
+    std::fs::write(&spawner, "fixture").unwrap();
+    let present = run();
+    assert!(present.status.success(), "{present:?}");
+    assert_eq!(
+        String::from_utf8(present.stdout).unwrap().trim(),
+        spawner.to_str().unwrap()
+    );
+}
+
 /// Ask Cargo for the checkout CLI, even when an older binary occupies its target directory.
 #[test]
 fn ci_select_entry_python_bridge_revalidates_the_checkout_binary() {
