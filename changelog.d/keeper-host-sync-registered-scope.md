@@ -1,0 +1,1 @@
+- Resolve `Deploy-Hosts:` against the release roster so prose cannot block closure. Require every registered host when the item names none, including registered hosts with missing receipts.
