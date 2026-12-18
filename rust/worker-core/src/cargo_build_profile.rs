@@ -1,8 +1,9 @@
 //! Build drives from the receiving host's product profile and fleet registry.
 use super::{
-    resolve_configured, BuildMountProbe, DiskSpace, Placement, Sample, BUILD_MOUNTS, FREE_PERCENT,
+    configured_mounts, resolve_with_policy, BuildMountProbe, Placement, BUILD_MOUNTS,
+    BUILD_SELECTION, FREE_PERCENT,
 };
-use crate::host_profile::{expand_home, Drive, DriveRole, HostProfile, Selection};
+use crate::host_profile::{drive_policy::DrivePolicy, expand_home, HostProfile, BUILD_POLICY};
 use serde_json::Value;
 use std::{
     env,
@@ -12,16 +13,51 @@ use std::{
 };
 
 pub(super) struct BuildConfig {
-    pub(super) host: Option<String>,
+    host: Option<String>,
     pub(super) mounts: Option<OsString>,
-    policy: Option<BuildPolicy>,
+    policy: Option<OsString>,
     managed_writer: bool,
 }
 
-pub(super) struct BuildPolicy {
-    profile: HostProfile,
-    home: String,
-    state: PathBuf,
+/// Admit a build or revalidate headroom on a saved run's mount.
+pub fn resolve(pin: Option<&Placement>) -> io::Result<Placement> {
+    BuildConfig::local()?.resolve(pin, false)
+}
+
+/// Read the build placement without advancing the round-robin cursor.
+pub fn preview() -> io::Result<Placement> {
+    BuildConfig::local()?.resolve(None, true)
+}
+
+/// Admit on the receiving host, moving legacy pins onto configured build drives.
+pub fn resolve_native(pin: Option<&Placement>, resume: bool, host: &str) -> io::Result<Placement> {
+    let config = BuildConfig::local()?;
+    if let Some(pin) = pin.filter(|pin| pin.mount.is_none()) {
+        pin.revalidate()?;
+    }
+    let mounted = pin.and_then(|pin| Some((pin, pin.mount.as_ref()?)));
+    if let Some((pin, mount)) = mounted {
+        if !configured_mounts(config.mounts.as_deref()).is_some_and(|mounts| mounts.contains(mount))
+        {
+            return Err(io::Error::other(format!(
+                "disk_low: host {}: pinned Cargo mount is absent from {BUILD_MOUNTS}",
+                config.host.as_deref().unwrap_or(host)
+            )));
+        }
+        if !resume {
+            pin.revalidate()?;
+            if !config
+                .policy(false)?
+                .is_some_and(|policy| policy.round_robin())
+            {
+                return Ok(pin.clone());
+            }
+        }
+    }
+    if config.mounts.is_none() {
+        return Err(config.missing_mounts(host));
+    }
+    config.resolve(mounted.map(|(pin, _)| pin).filter(|_| resume), false)
 }
 
 /// Read one local JSON configuration file, distinguishing a missing file from a bad one.
@@ -46,7 +82,7 @@ impl BuildConfig {
         let mut result = Self {
             host: env::var("PLANGRAPH_HOST_NAME").ok(),
             mounts: env::var_os(BUILD_MOUNTS).filter(|value| !value.is_empty()),
-            policy: None,
+            policy: env::var_os(BUILD_POLICY).filter(|value| !value.is_empty()),
             managed_writer: false,
         };
         #[cfg(all(target_os = "linux", debug_assertions, feature = "test-support"))]
@@ -89,7 +125,16 @@ impl BuildConfig {
             .as_str()
             .filter(|value| !value.is_empty())
         {
-            result.mounts = Some(expand_home(mounts, &home).into());
+            let paths =
+                env::split_paths(mounts).map(|path| expand_home(&path.to_string_lossy(), &home));
+            let mounts = env::join_paths(paths).map_err(io::Error::other)?;
+            if result.mounts.as_ref() != Some(&mounts) {
+                result.policy = None;
+            }
+            result.mounts = Some(mounts);
+            if let Some(policy) = entry["env"][BUILD_POLICY].as_str() {
+                result.policy = Some(policy.into());
+            }
         }
         if let Some(checkout) = entry["repos"]["plangraph"]["root"].as_str() {
             if !id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
@@ -112,105 +157,52 @@ impl BuildConfig {
                         "disk_low: host {id}: host profile id differs"
                     )));
                 }
-                if let Some(mounts) = profile.env(&home, 0, &|_| None).remove(BUILD_MOUNTS) {
+                let mut generated = profile.env(&home, 0, &|_| None);
+                if let Some(mounts) = generated.remove(BUILD_MOUNTS) {
                     result.mounts = Some(mounts.into());
-                    let state = env::var_os("XDG_STATE_HOME")
-                        .filter(|path| !path.is_empty())
-                        .map(PathBuf::from)
-                        .unwrap_or_else(|| Path::new(&home).join(".local/state"))
-                        .join("plangraph");
-                    result.policy = Some(BuildPolicy {
-                        profile,
-                        home,
-                        state,
-                    });
+                    result.policy = generated.remove(BUILD_POLICY).map(Into::into);
                 }
             }
         }
         Ok(result)
     }
 
-    /// Resolve one placement with the configured drives and reject unmanaged cache fallback on workers.
-    pub(super) fn resolve(&self, pin: Option<&Placement>, advance: bool) -> io::Result<Placement> {
-        resolve_configured(
+    /// Use the shared policy for profile and legacy mounts, with preview limited to reads.
+    fn resolve(&self, pin: Option<&Placement>, preview: bool) -> io::Result<Placement> {
+        resolve_with_policy(
             self.mounts.as_deref(),
             env::var_os(FREE_PERCENT).as_deref(),
+            self.policy(preview)?,
             pin,
+            crate::work_disks::ordered_rule(BUILD_SELECTION),
             || {
                 if self.managed_writer {
-                    return Err(io::Error::other(format!(
-                        "disk_low: host {}: missing build drives in host profile or {BUILD_MOUNTS}",
-                        self.host.as_deref().unwrap_or("local")
-                    )));
+                    return Err(self.missing_mounts("local"));
                 }
                 Ok(crate::cargo_cache::shared_cache_roots()?.remove(0))
             },
             &BuildMountProbe,
-            self.policy.as_ref(),
-            advance,
         )
     }
 
-    /// A round-robin writer selects at admission even when readiness provided a tentative pin.
-    pub(super) fn round_robin(&self) -> bool {
+    /// Parse the drive rule and mount floors emitted together by the profile.
+    fn policy(&self, preview: bool) -> io::Result<Option<DrivePolicy>> {
         self.policy
-            .as_ref()
-            .is_some_and(|policy| policy.profile.rule(DriveRole::Build) == Selection::RoundRobin)
-    }
-}
-
-impl BuildPolicy {
-    /// The default rule already uses the exact byte count in the shared mount selector.
-    pub(super) fn selects_by_rule(&self) -> bool {
-        self.profile.rule(DriveRole::Build) != Selection::MostFree
-    }
-    /// Match the same spelling that the host profile exports into its unit environment.
-    fn path(&self, drive: &Drive) -> String {
-        drive.expanded_path(&self.home)
+            .as_deref()
+            .map(|value| {
+                let count =
+                    configured_mounts(self.mounts.as_deref()).map_or(0, |mounts| mounts.len());
+                let policy = DrivePolicy::parse(value, count)?;
+                Ok(if preview { policy.preview() } else { policy })
+            })
+            .transpose()
     }
 
-    /// Apply the per-drive floor at admission and on resume.
-    pub(super) fn accepts(&self, mount: &Path, free: u64) -> bool {
-        self.profile
-            .drives_for(DriveRole::Build)
-            .into_iter()
-            .any(|drive| mount == Path::new(&self.path(drive)) && (free >> 30) >= drive.min_free_gb)
-    }
-
-    /// Select from verified eligible samples by the profile rule.
-    pub(super) fn pick<'a>(
-        &self,
-        samples: &'a [Sample],
-        advance: bool,
-    ) -> io::Result<(&'a Path, DiskSpace)> {
-        let find = |drive: &Drive| {
-            let path = self.path(drive);
-            samples
-                .iter()
-                .find(|sample| sample.eligible == Some(true) && sample.mount == Path::new(&path))
-        };
-        let role = DriveRole::Build;
-        let cursor = match self.profile.rule(role) {
-            Selection::RoundRobin if advance => self.profile.next_cursor(&self.state, role)?,
-            Selection::RoundRobin => self.profile.cursor(&self.state, role)?,
-            _ => 0,
-        };
-        let row = self
-            .profile
-            .pick(role, cursor, &|drive| Some(find(drive)?.free_bytes? >> 30))
-            .and_then(find)
-            .ok_or_else(|| {
-                io::Error::other(format!(
-                    "disk_low: host {}: no eligible build drive under profile rule",
-                    self.profile.host
-                ))
-            })?;
-        Ok((
-            &row.mount,
-            DiskSpace {
-                free: row.free_bytes.unwrap(),
-                total: row.total_bytes.unwrap(),
-            },
+    /// Identify the receiving host when required build drives are absent.
+    fn missing_mounts(&self, fallback: &str) -> io::Error {
+        io::Error::other(format!(
+            "disk_low: host {}: missing build drives in host profile or {BUILD_MOUNTS}",
+            self.host.as_deref().unwrap_or(fallback)
         ))
     }
 }
@@ -218,7 +210,7 @@ impl BuildPolicy {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::cargo_build_target::MountProbe;
+    use crate::{cargo_build_target::MountProbe, disk_runtime::DiskSpace, host_profile::Selection};
     use std::{cell::Cell, ffi::OsStr};
 
     const GIB: u64 = 1 << 30;
@@ -249,18 +241,20 @@ mod tests {
         }
     }
 
-    fn fixture(home: &Path, first: &str, rule: &str) -> (BuildPolicy, Drives) {
+    fn fixture(home: &Path, first: &str, rule: &str) -> (BuildConfig, Drives) {
         let paths = [home.to_owned(), home.with_extension("other")];
         fs::create_dir_all(&paths[1]).unwrap();
         let profile = HostProfile::parse(&format!(
             "host = 'fixture'\n[selection]\nbuild = '{rule}'\n[[drives]]\npath = '{first}'\nroles = ['build']\norder = 1\nmin_free_gb = 15\n[[drives]]\npath = '{}'\nroles = ['build']\norder = 2\nmin_free_gb = 1",
             paths[1].display(),
         )).unwrap();
+        let mut generated = profile.env(home.to_str().unwrap(), 0, &|_| None);
         (
-            BuildPolicy {
-                profile,
-                home: home.to_str().unwrap().into(),
-                state: home.join(".local/state/plangraph"),
+            BuildConfig {
+                host: Some(profile.host),
+                mounts: generated.remove(BUILD_MOUNTS).map(Into::into),
+                policy: generated.remove(BUILD_POLICY).map(Into::into),
+                managed_writer: true,
             },
             Drives {
                 paths,
@@ -270,19 +264,18 @@ mod tests {
     }
 
     fn resolve_profile(
-        policy: &BuildPolicy,
+        config: &BuildConfig,
         drives: &Drives,
         advance: bool,
     ) -> io::Result<PathBuf> {
-        let env = policy.profile.env(&policy.home, 0, &|_| None);
-        let chosen = resolve_configured(
-            env.get(BUILD_MOUNTS).map(OsStr::new),
+        let chosen = resolve_with_policy(
+            config.mounts.as_deref(),
             Some(OsStr::new("10")),
+            config.policy(!advance)?,
             None,
+            Selection::MostFree,
             || panic!("profile cannot fall back"),
             drives,
-            Some(policy),
-            advance,
         )?;
         Ok(chosen.mount.unwrap())
     }
@@ -300,6 +293,19 @@ mod tests {
 
     #[test]
     fn profile_probes_preserve_round_robin_and_resolve_all_rules() {
+        const FIXTURE: &str = "PG_TEST_ROUND_ROBIN_STATE";
+        if env::var_os(FIXTURE).is_none() {
+            let state = tempfile::tempdir().unwrap();
+            let output = std::process::Command::new(env::current_exe().unwrap())
+                .args(["--exact", "cargo_build_target::profile::tests::profile_probes_preserve_round_robin_and_resolve_all_rules"])
+                .env(FIXTURE, state.path())
+                .env("PLANGRAPH_SPAWN_STATE", state.path())
+                .output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            return;
+        }
+        let cursor =
+            PathBuf::from(env::var_os(FIXTURE).unwrap()).join("drive-selection/build.cursor");
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().canonicalize().unwrap().join("home");
         fs::create_dir(&home).unwrap();
@@ -318,9 +324,7 @@ mod tests {
                 resolve_profile(&policy, &drives, false).unwrap(),
                 drives.paths[expected]
             );
-            assert!(!home
-                .join(".local/state/plangraph/host-profile-cursor")
-                .exists());
+            assert!(!cursor.exists());
             drives.free.set([14, 30]);
             if rule == "pinned" {
                 assert!(resolve_profile(&policy, &drives, false).is_err());
