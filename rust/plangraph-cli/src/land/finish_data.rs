@@ -32,7 +32,7 @@ pub(crate) fn land_row(
     .map_err(|e| e.to_string())?;
     let tree = scratch.path();
     let tree_arg = tree.to_string_lossy().into_owned();
-    let mut attached = false;
+    let mut attempted = false;
     let created = pg_worker_core::work_copies::create(
         &f.data_repo,
         tree,
@@ -42,30 +42,35 @@ pub(crate) fn land_row(
             item_keys: &[],
         },
         || {
+            attempted = true;
             host.run(git(
                 &f.data_repo,
                 &[
                     "worktree",
                     "add",
                     "-q",
-                    "-b",
-                    row.branch,
+                    "--detach",
                     &tree_arg,
                     &format!("origin/{BASE}"),
                 ],
             ))
             .map_err(std::io::Error::other)?;
-            attached = true;
             Ok(())
         },
     )
     .map_err(|error| error.to_string());
-    if !attached {
+    if !attempted {
         created?;
         return Err("data row checkout was not created".into());
     }
     let registered = created.is_ok();
-    let pushed = created.and_then(|()| commit_and_push(f, host, tree, row));
+    let mut branch_created = false;
+    let pushed = created.and_then(|()| {
+        // Create the branch only after Git has checked out and registered the disposable tree.
+        host.run(git(tree, &["switch", "-q", "-c", row.branch]))?;
+        branch_created = true;
+        commit_and_push(f, host, tree, row)
+    });
     let mut remove = || {
         host.run(git(
             &f.data_repo,
@@ -79,10 +84,12 @@ pub(crate) fn land_row(
         remove()
     }
     .map_err(|error| error.to_string());
-    if removed.is_err() {
+    if removed.is_err() && tree.join(".git").exists() {
         let _ = scratch.keep();
     }
-    let deleted = host.run(git(&f.data_repo, &["branch", "-D", row.branch]));
+    let deleted = branch_created
+        .then(|| host.run(git(&f.data_repo, &["branch", "-D", row.branch])))
+        .transpose();
     let head = pushed?;
     removed?;
     deleted?;
