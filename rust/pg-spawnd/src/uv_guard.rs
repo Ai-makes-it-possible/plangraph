@@ -11,18 +11,15 @@ pub const PROJECT_ENV: &str = "UV_PROJECT_ENVIRONMENT";
 const ENV_REFUSAL: &str = "uv_windows_project_environment";
 const VENV_REFUSAL: &str = "uv_windows_venv_home";
 
-/// Identify a WSL Windows drive prefix from path components.
+/// Classify all paths in one uv admission using the same WSL mount snapshot.
 fn windows_mount(path: &Path) -> bool {
-    if !cfg!(target_os = "linux") {
-        return false;
-    }
-    let mut parts = path.components();
-    matches!(
-        (parts.next(), parts.next(), parts.next()),
-        (Some(Component::RootDir), Some(Component::Normal(mnt)), Some(Component::Normal(drive)))
-            if mnt == "mnt" && drive.as_encoded_bytes().len() == 1
-                && drive.as_encoded_bytes()[0].is_ascii_alphabetic()
-    )
+    static MOUNTS: std::sync::LazyLock<(bool, String)> = std::sync::LazyLock::new(|| {
+        if cfg!(all(test, target_os = "linux")) {
+            return (true, String::new());
+        }
+        pg_worker_core::wsl::mount_context()
+    });
+    pg_worker_core::wsl::windows_mount(path, MOUNTS.0, &MOUNTS.1)
 }
 
 /// Resolve existing prefixes before checking where uv will write.
@@ -158,7 +155,7 @@ fn guard_args_with_project(
     let mut project = default_project;
     let mut command: Option<&[u8]> = None;
     let mut subcommand: Option<&[u8]> = None;
-    let mut venv_path = None;
+    let mut venv_paths = Vec::new();
     let mut pip_targets = Vec::new();
     let mut args = args.iter();
     let mut options = true;
@@ -169,9 +166,50 @@ fn guard_args_with_project(
         }
         if !options || !arg.as_encoded_bytes().starts_with(b"-") {
             match command {
-                None => command = Some(arg.as_encoded_bytes()),
-                Some(b"venv") if venv_path.is_none() => venv_path = Some(Path::new(arg)),
-                Some(b"pip") if subcommand.is_none() => subcommand = Some(arg.as_encoded_bytes()),
+                None if matches!(arg.as_encoded_bytes(), b"pip" | b"venv") => {
+                    command = Some(arg.as_encoded_bytes())
+                }
+                None if matches!(
+                    arg.as_encoded_bytes(),
+                    b"run"
+                        | b"tool"
+                        | b"python"
+                        | b"init"
+                        | b"lock"
+                        | b"sync"
+                        | b"add"
+                        | b"remove"
+                        | b"build"
+                        | b"publish"
+                        | b"cache"
+                        | b"self"
+                        | b"export"
+                        | b"tree"
+                        | b"version"
+                        | b"help"
+                        | b"auth"
+                ) =>
+                {
+                    command = Some(arg.as_encoded_bytes())
+                }
+                Some(b"venv") => venv_paths.push(Path::new(arg)),
+                Some(b"pip")
+                    if subcommand.is_none()
+                        && matches!(
+                            arg.as_encoded_bytes(),
+                            b"install"
+                                | b"sync"
+                                | b"uninstall"
+                                | b"compile"
+                                | b"list"
+                                | b"show"
+                                | b"check"
+                                | b"tree"
+                                | b"freeze"
+                        ) =>
+                {
+                    subcommand = Some(arg.as_encoded_bytes())
+                }
                 _ => {}
             }
             continue;
@@ -185,7 +223,9 @@ fn guard_args_with_project(
                 pip_targets.extend(value().filter(|path| interpreter_path(path)))
             }
             b"--target" | b"-t" | b"--prefix" => pip_targets.extend(value()),
-            b"--color"
+            b"--python-preference"
+            | b"--activators"
+            | b"--color"
             | b"--allow-insecure-host"
             | b"--cert"
             | b"--config-file"
@@ -215,9 +255,10 @@ fn guard_args_with_project(
     if let Some(project) = project {
         guard(&directory.join(project), env)?;
     }
-    if let Some(path) = venv_path {
+    for path in venv_paths {
         guard_target(&directory, path)?;
-    } else if matches!(subcommand, Some(b"install" | b"sync" | b"uninstall")) {
+    }
+    if matches!(subcommand, Some(b"install" | b"sync" | b"uninstall")) {
         for path in pip_targets {
             guard_target(&directory, path)?;
         }
