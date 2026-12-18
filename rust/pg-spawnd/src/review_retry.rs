@@ -12,7 +12,7 @@ mod claude;
 #[path = "review_retry/order.rs"]
 mod order;
 
-/// Finalize the seat and prepare any admitted replacement with a fresh launch.
+/// Finalize the seat and prepare any admitted replacement before releasing its checkout.
 pub(crate) fn hook_with_group(
     args: Args,
     leg: Value,
@@ -39,18 +39,11 @@ fn hook_with_preparer(
     mut followup: Option<crate::seat_fallback::Followup>,
     prepare_retry: Preparer,
 ) -> FinishHook {
-    FinishHook::new(move |record, status| {
-        let _checkout = if record.get("survivors").is_some() {
-            if let Some(checkout) = checkout {
-                checkout.retain();
-            }
-            None
-        } else {
-            checkout
-        };
-        let checkout = _checkout
-            .as_ref()
-            .map(pg_worker_core::work_copies::Disposable::path);
+    let checkout_path = checkout.as_ref().map(|checkout| checkout.path().to_owned());
+    let finish = FinishHook::new(move |record, status| {
+        let checkout = checkout_path
+            .as_deref()
+            .filter(|_| record.get("survivors").is_none());
         let muse = crate::muse::is_muse(&leg);
         let stdout = record
             .get("stdout_tail")
@@ -265,7 +258,8 @@ fn hook_with_preparer(
             let _ = record.transition(Status::Failed, pg_worker_core::run::finalize::now());
         }
         None
-    })
+    });
+    crate::cli_review::finish_checkout(finish, checkout)
 }
 
 /// Normalize Muse's refused, incomplete and timed-out attempts for route fallthrough.

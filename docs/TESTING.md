@@ -360,8 +360,10 @@ Rust integration tests hold the disposable cluster open until the fixture
 command exits. When `PLANGRAPH_TEST_PG_DSN` names an authorized database,
 missing Python dependencies are errors. Without that setting, tests can skip
 when the local PostgreSQL tools or `psycopg` are unavailable.
-The PostgreSQL spawner shard also runs the work-copy lock and lifecycle
-regressions with that test DSN. The shared Python fixture uses
+The PostgreSQL shards select Keeper and Spawner integration tests from the
+archive. The Spawner shard also selects the worker-core work-copy lock and
+lifecycle regressions and the spawner review-checkout lifecycle case by name.
+These cases use the shard's test DSN. The shared Python fixture uses
 `PG_KEEPER_POLICY_BIN` to pin Keeper policy calls to the checkout-built CLI.
 
 The native PostgreSQL entry runner reads its test inventory from the pinned

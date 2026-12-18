@@ -633,8 +633,10 @@ stamped HEAD with origin removed. Commands are pre-approved inside that checkout
 so headless plan mode can inspect callers and run bounded tests without a
 permission prompt. This is checkout isolation, not a command security sandbox.
 The original checkout remains the provenance source and is rechecked when the
-review ends. The clone lives through completion and quota fallthrough setup,
-then is removed. Empty or whitespace-only agy responses produce an explicit
+review ends. The clone lives through completion and quota fallthrough setup.
+If the supervisor reports surviving processes, it keeps the clone registered
+as live until the process group drains, then removes it and records completion.
+Empty or whitespace-only agy responses produce an explicit
 `VERDICT: FAIL` with available tool frames and stderr diagnostics; they never
 gain a served-model witness or count as a passing seat. No empty-output retry
 can replace the required repository-access review.

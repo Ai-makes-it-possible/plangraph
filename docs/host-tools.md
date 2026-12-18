@@ -497,9 +497,10 @@ terminal run with a stale live registry row still needs the normal idle,
 ownership, publication and process checks. A clone with incomplete process
 evidence stays in place.
 
-Disposable removals refresh checkout pins, active run ownership and process
-references before unlinking. An unavailable registry leaves the rest of the
-maintenance pass and its disk diagnostics available.
+Disposable reaper dry runs and removals both require current checkout pins,
+run ownership and process inventory. If inventory exhausts the cleanup budget,
+the reaper leaves the checkout in place. An unavailable registry leaves the
+rest of the maintenance pass and its disk diagnostics available.
 
 Disk hygiene records complete directory measurements in `disk-growth.json`.
 It raises a growth alarm when a device gains more than 10 GiB per hour across
