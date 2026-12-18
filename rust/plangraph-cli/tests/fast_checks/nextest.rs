@@ -45,6 +45,10 @@ if [ "$1:$2:$3" = "nextest:list:--workspace" ]; then
     printf '{"rust-suites":{"demo::custom":{"testcases":{%s}}}}\n' "$NEXT_LISTED_CASE"
     exit 0
 fi
+if [ "$1" = metadata ]; then
+    printf '{"packages":[{"name":"demo","manifest_path":"%s/demo/Cargo.toml"}]}\n' "$PWD"
+    exit 0
+fi
 exit 0
 "#,
     );
@@ -58,6 +62,7 @@ exit 0
             .current_dir(root)
             .args(["fast-checks", "--base", "HEAD"])
             .env("PATH", &path)
+            .env("CARGO", tools.path().join("wrong-cargo"))
             .env("PLANGRAPH_STATE_DIR", tools.path().join("state"))
             .env("OBSERVED_CARGO", &calls)
             .env("NEXT_LISTED_CASE", cases)
@@ -69,11 +74,12 @@ exit 0
     let error = String::from_utf8_lossy(&red.stderr);
     assert!(error.contains("custom harness demo::custom"), "{red:?}");
     let commands = fs::read_to_string(&calls).unwrap();
-    assert_eq!(commands.lines().count(), 1, "{commands}");
+    assert_eq!(commands.lines().count(), 2, "{commands}");
     assert!(
         commands.starts_with("nextest list --workspace "),
         "{commands}"
     );
+    assert!(commands.lines().last().unwrap().starts_with("metadata "));
     let green = run(r#""named":{"ignored":false}"#);
     assert!(green.status.success(), "{green:?}");
 }

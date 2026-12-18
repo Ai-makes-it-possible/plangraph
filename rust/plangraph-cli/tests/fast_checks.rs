@@ -781,6 +781,7 @@ esac
         r#"#!/bin/sh
 case "$1" in
 nextest) echo '{"rust-suites":{}}';;
+metadata) printf '{"packages":[{"name":"case","manifest_path":"%s/case/Cargo.toml"}]}\n' "$PWD";;
 clippy) test -z "$FAIL_CLIPPY";;
 test)
     case " $* " in *' --no-fail-fast '*) ;; *) exit 4;; esac
@@ -902,8 +903,13 @@ if [ "$1" = nextest ]; then
     echo '{"rust-suites":{}}'
     exit 0
 fi
+if [ "$1" = metadata ]; then
+    printf '{"packages":[{"name":"demo","manifest_path":"%s/demo/Cargo.toml"}]}\n' "$PWD"
+    exit 0
+fi
 case " $* " in
   *" test "*" --no-run "*)
+    if test "${FIXTURE_COMPILE_HANG:-}" = 1; then exec sleep 30; fi
     if test "${FIXTURE_COMPILE_FAIL:-}" = 1; then
       printf '%s\n' "$*" >> "$FIXTURE_EVENTS"
       printf '%s\n' '{"reason":"compiler-message","package_id":"path+file:///fixture/demo#demo@0.1.0","message":{"level":"error","code":{"code":"E0061"},"message":"fixture compiler error","spans":[]}}'
@@ -971,4 +977,20 @@ esac
     assert_eq!(rows[0]["base"], base, "{text}");
     assert_eq!(rows[0]["diagnostics"][0]["package"], "demo@0.1.0");
     assert_eq!(rows[0]["diagnostics"][0]["code"], "E0061");
+
+    let timeout = launch
+        .env_remove("FIXTURE_COMPILE_FAIL")
+        .env("FIXTURE_COMPILE_HANG", "1")
+        .env("PG_FAST_CHECK_SLOT_WAIT_S", "2")
+        .output()
+        .unwrap();
+    assert_eq!(timeout.status.code(), Some(75), "{timeout:?}");
+    let stderr = String::from_utf8_lossy(&timeout.stderr);
+    let reason = stderr
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|row| row["reason"] == "host_busy")
+        .expect("preparation supplied no busy reason");
+    assert_eq!(reason["stage"], "cargo_prepare");
+    assert_eq!(reason["tests_started"], 0);
 }

@@ -106,14 +106,13 @@ function Invoke-PlangraphBootstrap {
 
     $checkout = Split-Path -Parent $PSScriptRoot
     $pythonPath = (Get-Command $pythonCommand -CommandType Application).Source
-    $watchdogArgs = @("windows-watchdog-install", $checkout, $pythonPath)
-    if ($DryRun) { Write-Host "[DRY-RUN] Would install the Windows watchdog from $checkout" }
+    $watchdogArgs = @("-m", "plangraph.spawner.stall_watchdog", "install", "--host", "windows")
+    $nativeWatchdogArgs = @("windows-watchdog-install", $checkout, $pythonPath)
+    if ($DryRun) { Write-Host "[DRY-RUN] Would execute: $pythonCommand $($watchdogArgs -join ' ')" }
     else {
-        $watchdogCommand = $env:PLANGRAPH_BIN
-        if (-not $watchdogCommand) {
-            $installed = Get-Command plangraph.exe -CommandType Application -ErrorAction SilentlyContinue
-            if ($installed) { $watchdogCommand = $installed.Source }
-        }
+        $watchdogName = if ($env:PLANGRAPH_BIN) { $env:PLANGRAPH_BIN } else { "plangraph.exe" }
+        $installed = Get-Command $watchdogName -CommandType Application -ErrorAction SilentlyContinue
+        $watchdogCommand = if ($installed) { $installed.Source }
         $supported = $false
         if ($watchdogCommand -and (Test-Path -LiteralPath $watchdogCommand -PathType Leaf)) {
             $previousPreference = $ErrorActionPreference
@@ -125,8 +124,10 @@ function Invoke-PlangraphBootstrap {
                 $ErrorActionPreference = $previousPreference
             }
         }
-        if ($supported) {
-            & $watchdogCommand @watchdogArgs
+        if ($supported -and -not $env:PLANGRAPH_BIN) {
+            & $pythonCommand @watchdogArgs
+        } elseif ($supported) {
+            & $watchdogCommand @nativeWatchdogArgs
         } else {
             $cargo = Get-Command cargo.exe -CommandType Application -ErrorAction SilentlyContinue
             if (-not $cargo) { throw "Watchdog installation needs the current plangraph or Cargo" }
@@ -134,7 +135,7 @@ function Invoke-PlangraphBootstrap {
             try {
                 Remove-Item Env:PLANGRAPH_BIN -ErrorAction SilentlyContinue
                 Push-Location (Join-Path $checkout "rust")
-                try { & $cargo.Source run --locked -p plangraph-cli --bin plangraph -- @watchdogArgs }
+                try { & $cargo.Source run --locked -p plangraph-cli --bin plangraph -- @nativeWatchdogArgs }
                 finally { Pop-Location }
             } finally {
                 $env:PLANGRAPH_BIN = $previousBin

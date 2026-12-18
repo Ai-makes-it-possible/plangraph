@@ -403,13 +403,12 @@ fn verified_remerge_exports_go_evidence_for_its_exact_train() {
     assert!(codes(&e).is_empty());
 }
 
-/// Both policy jobs must pass in every full tier, even when the aggregate gate reports success.
+/// The job `new-code-lang` also runs the commit-trailer and migration checks beside the suites (tests.yml), so
+/// the pinned matrix must refuse a run in which it failed or is missing, in every full tier.
 #[test]
 fn a_failed_or_missing_job_that_hosts_the_early_policy_checks_is_refused_by_name() {
-    for (name, tier) in ["New code is Rust", "early-policy"]
-        .into_iter()
-        .flat_map(|name| ["self", "hosted"].map(|tier| (name, tier)))
-    {
+    let name = "New code is Rust";
+    for tier in ["self", "hosted"] {
         let mut e = green();
         e.ci.tier = tier.into();
         e.ci.jobs = jobs(&pins(), tier, 2);

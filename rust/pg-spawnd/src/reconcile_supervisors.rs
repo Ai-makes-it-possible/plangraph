@@ -11,9 +11,18 @@ pub(super) fn gone(record: &Value) -> Option<u32> {
     if record["overflow_remote"] == true || record["origin_receipt"] == true {
         return None;
     }
-    // Earlier native resumes updated this pair before publishing `running`, while the
-    // supervisor fields could still describe their original launcher.
+    if record["run_kind"] == "affected-tests" {
+        #[cfg(target_os = "linux")]
+        {
+            let pid = record["pid"].as_u64().and_then(valid_pid)?;
+            let start = record["pid_start"].as_u64().filter(|tick| *tick > 0)?;
+            return process_gone(pid, Some(start)).then_some(pid);
+        }
+        #[cfg(not(target_os = "linux"))]
+        return None;
+    }
     if record["run_kind"] == "native-codex" {
+        // A resumed record can still have supervisor fields for its original launcher.
         let native_pid = record["pid"].as_u64().and_then(valid_pid);
         if let Some((pid, start)) = native_pid.zip(record["pid_start"].as_u64()) {
             return process_gone(pid, Some(start)).then_some(pid);

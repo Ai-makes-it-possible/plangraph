@@ -45,7 +45,7 @@ fn define_check_normalizes_the_definition_envelope_in_rust() {
                                      "under":"demo:GOAL","review_tier":"high"}]);
     let file = serde_json::json!({"parent":"demo:GOAL",
                                  "items":[{"project":"demo","id":"VALID"}]});
-    for mut cli in [native_cli(), pg_json_cli()] {
+    for mut cli in [native_cli(), native_json_cli()] {
         cli.args(["--tier", "high"]);
         let (output, writes) = preview_batch(
             cli,
@@ -63,52 +63,50 @@ fn define_check_normalizes_the_definition_envelope_in_rust() {
     }
 }
 
-/// The pg entry point uses the same request guard and supports JSON output.
+/// Native JSON previews use the same request guard.
 #[test]
-fn pg_define_check_uses_the_guarded_preview() {
-    let (refused, writes) = preview_against(pg_json_cli(), false, "");
+fn native_json_define_check_uses_the_guarded_preview() {
+    let (refused, writes) = preview_against(native_json_cli(), false, "");
     assert_eq!(writes, 0);
     assert_eq!(refused.status.code(), Some(2));
     assert!(
         String::from_utf8_lossy(&refused.stderr).contains("does not support definition previews")
     );
-    let (checked, writes) = preview_against(pg_json_cli(), true, r#"{"checked":["demo:VALID"]}"#);
+    let (checked, writes) =
+        preview_against(native_json_cli(), true, r#"{"checked":["demo:VALID"]}"#);
     assert_eq!(writes, 0);
     assert!(checked.status.success(), "{:?}", checked.stderr);
     assert_eq!(checked.stdout, b"{\"checked\":[\"demo:VALID\"]}\n");
 }
 
-/// The compatibility entry calls the configured native executable with a finite deadline.
+/// The frozen pg compatibility caller can preview even without a native binary.
 #[test]
-fn pg_define_check_bypasses_path_wrappers() {
+fn pg_define_check_keeps_its_existing_client_without_a_native_parser() {
+    let fixture = tempfile::tempdir().unwrap();
+    let definitions = fixture.path().join("items.json");
+    std::fs::write(&definitions, r#"[{"project":"demo","id":"VALID"}]"#).unwrap();
     let output = test_python::command()
-        .env("PLANGRAPH_KEEPER_PARSER", env!("CARGO_BIN_EXE_plangraph"))
+        .env("PLANGRAPH_KEEPER_PARSER", fixture.path().join("missing"))
         .args([
             "-c",
             r#"
 from types import SimpleNamespace
 from unittest.mock import patch
-import os
-import subprocess
+import sys
 from plangraph.keeper.cli_output_verbs import cmd_define
 
-args = SimpleNamespace(check=True, edit=False, file='fixture.json', tier='high')
+args = SimpleNamespace(check=True, edit=False, file=sys.argv[1], tier=None)
 session = SimpleNamespace(_url='http://127.0.0.1:1', json_mode=True)
-with patch.object(subprocess, 'run', return_value=SimpleNamespace(returncode=2)) as run:
-    assert cmd_define(args, session) == 2
-argv, = run.call_args.args
-assert argv == [os.environ['PLANGRAPH_KEEPER_PARSER'], 'keeper', 'define', '--check',
-                '--file', 'fixture.json', '--tier', 'high', '--url', session._url, '--json']
-assert 0 < run.call_args.kwargs['timeout'] <= 30
+with patch('plangraph.keeper.cli_verbs.write', return_value=0) as write:
+    assert cmd_define(args, session) == 0
+    assert write.call_args.args[:3] == (session, "create_items",
+        {"items": [{"project": "demo", "id": "VALID"}], "check": True})
 "#,
         ])
+        .arg(definitions)
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{output:?}");
 }
 
 /// Invoke the compiled standalone definition check.
@@ -118,11 +116,10 @@ fn native_cli() -> Command {
     command
 }
 
-/// Invoke pg through its normal Python entry point with the compiled Rust CLI.
-fn pg_json_cli() -> Command {
-    let mut command = test_python::command();
-    assert!(test_python::use_cargo_binary(&mut command, "plangraph"));
-    command.args(["-m", "plangraph.keeper.cli", "define", "--json"]);
+/// Invoke the compiled definition check with JSON output.
+fn native_json_cli() -> Command {
+    let mut command = native_cli();
+    command.arg("--json");
     command
 }
 

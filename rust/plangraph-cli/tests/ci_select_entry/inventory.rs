@@ -7,19 +7,9 @@ use serde_json::Value;
 pub(super) fn read(root: &Path) -> Value {
     let tools = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools");
     let (_fixture, helper) = windows_helper();
-    let mut python = super::test_python::command();
-    let path = python
-        .get_envs()
-        .find_map(|(name, value)| (name == "PATH").then_some(value).flatten())
-        .unwrap();
-    let path = std::env::join_paths(
-        std::iter::once(helper.parent().unwrap().to_owned()).chain(std::env::split_paths(path)),
-    )
-    .unwrap();
-    let output = python
+    let output = super::test_python::command()
         .current_dir(&tools)
-        .env("PATH", path)
-        .env("PLANGRAPH_TEST_FLEET_SPAWND", &helper)
+        .env("PLANGRAPH_TEST_FLEET_SPAWND", helper)
         .args(["-c", "from merge_batch_plan import replay_inventory; from pathlib import Path; import json, sys; print(json.dumps(replay_inventory(Path(sys.argv[1]), 'HEAD^', 'HEAD')))"])
         .arg(root).output().unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -32,7 +22,7 @@ pub(super) fn windows_helper() -> (tempfile::TempDir, PathBuf) {
     let source = fixture.path().join("windows_commands.rs");
     let binary = fixture
         .path()
-        .join(format!("plangraph{}", std::env::consts::EXE_SUFFIX));
+        .join(format!("windows_commands{}", std::env::consts::EXE_SUFFIX));
     std::fs::write(
         &source,
         r##"

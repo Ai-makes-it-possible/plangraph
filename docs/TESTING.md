@@ -7,16 +7,13 @@ activate it, then use bounded selection for writer and L2 checks:
 python3 tools/affected_tests.py --base origin/main --local --files-only --run
 ```
 
-The Python selector passes the plan to the Rust `plangraph affected-test-run`
-command. Fast checks supply their own binary. Standalone callers can set
-`PG_AFFECTED_RUNNER` to the absolute path of a current build, or let the
-selector invoke Cargo. On Linux and WSL the runner owns the test process
-scope and stops its processes when execution ends. The wall-clock budget is
-540 seconds for local runs and 1,500 seconds otherwise.
-`PG_AFFECTED_TIMEOUT_SECONDS` overrides that budget.
-On Linux the standalone runner registers an `affected-tests` run with its PID and
-start tick. Normal exit finalizes the record with the exit code. A killed runner
-leaves the running record for the host reaper.
+The native `plangraph affected-test-run` command accepts a selected test plan
+on stdin. The Python CLI retains its checkout-local execution path. On Linux
+the native runner owns its process scope and records its PID and start tick.
+Its budget is 540 seconds for local plans and 1,500 seconds otherwise.
+`PG_AFFECTED_TIMEOUT_SECONDS` overrides the budget. Normal exit records the
+result. Spawner supervisor reconciliation settles a killed runner after
+verifying its original PID is gone, releasing protection for the run directory.
 
 Affected PR CI runs the selector without the local flags. The local selection stops at 39 test files,
 except for a change under `src/plangraph/spawner/`, `planner/` or `routing_support/`, which selects every
@@ -368,7 +365,7 @@ untracked worktree files (including worktree files named with a `.lock` suffix).
 ## Rust keeper fixtures on PostgreSQL
 
 The landing and keeper CLI integration tests use the same disposable PostgreSQL fixture
-as Python affected checks. The standalone affected runner classifies its local selection in-process using the same criteria as CI. The PostgreSQL CI job supplies its disposable
+as Python affected checks. The native runner classifies its local selection in-process using the same criteria as CI. The PostgreSQL CI job supplies its disposable
 service through `PLANGRAPH_TEST_PG_DSN`. A local run can discover PostgreSQL
 server tools through `PG_BIN` or use an explicitly designated test database
 through that variable. When the test interpreter needs a separate directory

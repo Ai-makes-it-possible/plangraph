@@ -169,7 +169,7 @@ fn execute(
         .collect();
     let mut initial = outcome::Results::default();
     if !primary.is_empty() {
-        let first_hash = outcome::tree_hash(&request.root);
+        let first_hash = outcome::tree_hash(&request.root, runner.deadline);
         let mut args = runner.parallel.clone();
         args.push("--durations=30".into());
         if !request.loud {

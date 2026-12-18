@@ -285,7 +285,8 @@ pub fn unit_env_files(
 /// them (`cargo metadata`): explicit `[[bin]]`, `src/main.rs`, `src/bin/*`, member globs, `exclude`
 /// and `autobins = false` are Cargo's own business, not a second implementation here.
 pub fn bin_targets(repo: &Path) -> Result<BTreeSet<(String, String)>, String> {
-    let metadata = workspace_metadata(repo)?;
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let metadata = workspace_metadata(repo, &cargo, None)?;
     let mut out = BTreeSet::new();
     for package in metadata["packages"].as_array().into_iter().flatten() {
         let name = package["name"].as_str().ok_or("package without a name")?;
@@ -302,10 +303,16 @@ pub fn bin_targets(repo: &Path) -> Result<BTreeSet<(String, String)>, String> {
 }
 
 /// Use Cargo's resolved workspace inventory for members and their target declarations.
-pub(crate) fn workspace_metadata(repo: &Path) -> Result<serde_json::Value, String> {
+pub(crate) fn workspace_metadata(
+    repo: &Path,
+    cargo: &std::ffi::OsStr,
+    cargo_path: Option<&std::ffi::OsStr>,
+) -> Result<serde_json::Value, String> {
     let rust = repo.join("rust");
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut command = Command::new(cargo);
+    if let Some(path) = cargo_path {
+        command.env("PATH", path);
+    }
     command.current_dir(&rust).args([
         "metadata",
         "--format-version",

@@ -33,6 +33,7 @@ fn ci_select_rust_repository_inputs_are_selected() {
         "tools/check_changelog_docs.py",
         "tools/probe_admission_policy_guard.py",
         "tests/test_fleet_snapshot.py",
+        "deploy/watchdog/watchdog.xml",
         "deploy/omniroute/lib/invoke-go-gate.ps1",
         "deploy/omniroute/clients/models.md",
         "AGENTS.md",
@@ -74,6 +75,9 @@ fn ci_select_selection_golden() {
             "deploy/omniroute/clients/models.md"
                 | "AGENTS.md"
                 | "skills/fleet-handoff/SKILL.md"
+                | "skills/batch-writer/references/procedures.md"
+                | "skills/plangraph-planning/references/task-contract.md"
+                | "src/plangraph/review/writer_brief.md"
                 | "tools/affected_tests.py"
                 | "tools/merge_batch_plan.py"
                 | ".github/actions/fleet-helper/action.yml"

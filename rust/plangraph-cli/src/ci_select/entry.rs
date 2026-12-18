@@ -305,8 +305,7 @@ pub(super) fn run(argv: &[String]) -> Result<bool, String> {
                 command
                     .current_dir(root)
                     .env("PYTHONPATH", pythonpath(root)?)
-                    .env("PLANGRAPH_BIN", &policy)
-                    .env("PG_AFFECTED_RUNNER", &policy);
+                    .env("PLANGRAPH_BIN", &policy);
             }
             if !command
                 .args(&argv[1..])

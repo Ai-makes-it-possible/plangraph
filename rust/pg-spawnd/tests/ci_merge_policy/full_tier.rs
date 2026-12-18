@@ -60,14 +60,14 @@ fn fixround_postgres_entry_selection_excludes_sqlite_only_imports() {
     git(&["add", "."]);
     git(&["commit", "-qm", "test inputs"]);
     let script = super::root().join("tools/merge_batch_plan.py");
+    let cli = super::test_python::cargo_binary("plangraph")
+        .expect("the workspace fixture build must include plangraph");
     let output = super::test_python::command()
         .arg(&script)
         .args(["postgres-tests", &git(&["rev-parse", "HEAD"])])
         .current_dir(root)
-        .env(
-            "PLANGRAPH_TEST_FLEET_SPAWND",
-            env!("CARGO_BIN_EXE_pg-spawnd"),
-        )
+        .env_remove("PLANGRAPH_CI_BIN")
+        .env("PLANGRAPH_BIN", cli)
         .output()
         .unwrap();
     assert!(
@@ -290,5 +290,28 @@ fn postgres_keeper_integration_builds_both_packages_in_one_cargo_invocation() {
         ] {
             assert!(command.contains(argument), "{argument}: {command}");
         }
+    }
+}
+
+/// The Postgres service actually runs both work-copy fixtures with a nonempty selection.
+#[test]
+fn work_copy_regressions_use_the_postgres_service() {
+    let workflow = include_str!("../../../../.github/workflows/tests.yml");
+    let prefix = "pytest-postgres/steps/Work-copy registry on PostgreSQL";
+    let mut fields = BTreeMap::new();
+    visit_jobs(workflow, |path, text| {
+        if path.starts_with(prefix) {
+            fields.insert(path.to_owned(), text.to_owned());
+        }
+    });
+    assert_eq!(fields[&format!("{prefix}/if")], "matrix.shard == 1");
+    let command = &fields[&format!("{prefix}/with/command")];
+    for argument in [
+        "PLANGRAPH_TEST_WORK_COPY_DSN=\"$PG_DSN\"",
+        "-p pg-worker-core --lib --no-tests=fail",
+        "test(=work_copies::store::alpha_regression_registry_waits_past_sql_timeouts_for_checkout_lock)",
+        "test(=work_copies::tests::postgres_tracks_creation_use_removal_and_vanishing_across_connections)",
+    ] {
+        assert!(command.contains(argument), "{argument}: {command}");
     }
 }

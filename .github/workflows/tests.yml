@@ -237,17 +237,9 @@ jobs:
       - env:
           NEWCODE_BASE: ${{ github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || github.event_name == 'pull_request' && 'origin/main' || 'HEAD~1' }}
         run: python3 tools/check_new_code_lang.py
-
-  early-policy:
-    name: early-policy
-    needs: select
-    if: ${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with: {fetch-depth: 0, persist-credentials: false}
-      - uses: ./.github/actions/setup-rust
+      # The two checks of ci-gate that used to run after every suite run here, beside them (this job is short, has
+      # the full history and the Rust toolchain). ci-gate needs this job and fails when it fails; its own steps for
+      # the same checks run only when this job did not succeed, so a refusal still names its reason there.
       # The trailers check stays pinned to the base copy of the checker: a pull request cannot weaken the gate.
       - name: Commit trailers (base-pinned checker)
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
@@ -257,7 +249,7 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           PUSH_AFTER: ${{ github.sha }}
-        run: &commit-trailers |
+        run: |
           set -euo pipefail
           if [ "$EVENT" = "pull_request" ]; then
             BASE="$PR_BASE"
@@ -874,6 +866,17 @@ jobs:
             export PATH="$PWD/target/debug:$PATH"
             cargo nextest run --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst" \
               --extract-to "$PWD" --workspace-remap "$PWD" --no-tests=fail -E 'package(pg-spawnd)'
+      - name: Work-copy registry on PostgreSQL
+        if: matrix.shard == 1
+        timeout-minutes: 12
+        uses: ./.github/actions/bounded-step
+        with:
+          seconds: '705'
+          command: |
+            cd rust
+            PLANGRAPH_TEST_WORK_COPY_DSN="$PG_DSN" cargo nextest run --locked \
+              -p pg-worker-core --lib --no-tests=fail \
+              -E 'test(=work_copies::store::alpha_regression_registry_waits_past_sql_timeouts_for_checkout_lock) | test(=work_copies::tests::postgres_tracks_creation_use_removal_and_vanishing_across_connections)'
       # The pg-telemetry keeper queries against this job's Postgres: schema or parity drift fails here.
       - name: pg-telemetry Postgres parity
         if: matrix.shard == 0
@@ -1692,7 +1695,7 @@ jobs:
   ci-gate:
     name: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title) && 'ci-pr-description' || 'ci-gate' }}
     runs-on: ubuntu-24.04
-    needs: [select, scrub, file-size, new-code-lang, early-policy, changelog-docs, helper, pytest, postgres-fixtures, pytest-postgres, rust, rust-lint, rust-cross, rust-test, rust-worker, rust-worker-guard, rust-spike, rust-windows, rust-windows-core, browser]
+    needs: [select, scrub, file-size, new-code-lang, changelog-docs, helper, pytest, postgres-fixtures, pytest-postgres, rust, rust-lint, rust-cross, rust-test, rust-worker, rust-worker-guard, rust-spike, rust-windows, rust-windows-core, browser]
     if: ${{ always() }}
     permissions:
       contents: read
@@ -1762,25 +1765,36 @@ jobs:
           if [ "$PYTEST_PG" = true ]; then require postgres-fixtures; fi
           if [ "$FULL" = true ] && { [ "$PYTEST" = true ] || [ "$PYTEST_PG" = true ]; }; then require helper; fi
           exit "$status"
-      - name: Gate (early policy)
-        if: ${{ always() && !(github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base) && !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) && needs.select.outputs.duplicate == '' }}
-        env:
-          EARLY: ${{ needs.early-policy.result }}
-        run: |
-          if [ "$EARLY" != success ]; then
-            echo "early-policy: ${EARLY:-missing}" >&2
-            exit 1
-          fi
-      # Metadata-only runs skip the early job and still check the base's trailer policy.
+      # Use BASE: a PR cannot weaken the gate that judges it; L1 needs green ci-gate at merge.
       - name: Commit trailers
-        if: ${{ always() && github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title) }}
+        if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'push') && (!(github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base) || (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title))) }}
         env:
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           PUSH_AFTER: ${{ github.sha }}
-        run: *commit-trailers
+          EARLY: ${{ needs.new-code-lang.result }}
+        run: |
+          set -euo pipefail
+          # The job new-code-lang ran this same check beside the suites; a run where it did not succeed checks here.
+          if [ "$EARLY" = success ]; then
+            echo "checked in the job new-code-lang of this run"
+            exit 0
+          fi
+          if [ "$EVENT" = "pull_request" ]; then
+            BASE="$PR_BASE"
+            HEAD="$PR_HEAD"
+          else
+            BASE="$PUSH_BEFORE"
+            HEAD="$PUSH_AFTER"
+          fi
+          if [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            echo "new ref: nothing to check"
+            exit 0
+          fi
+          git show "$BASE:tools/ci_commit_gate.py" > "$RUNNER_TEMP/ci_commit_gate_base.py"
+          python3 "$RUNNER_TEMP/ci_commit_gate_base.py" check --base "$BASE" --head "$HEAD" --exempt tools/ci_commit_exempt.txt
       # The trusted verifier of a computed GO (land-train go-verify): it refuses evidence with a skipped or
       # missing job, a moved head, a stale base or an operator-class path without a grant. The collector
       # writes the evidence file of the train pull request to GO_EVIDENCE; without one there is no GO to
@@ -1796,6 +1810,26 @@ jobs:
             exit 0
           fi
           cargo run --locked --quiet --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- land-train go-verify --evidence "$GO_EVIDENCE"
+      # A pull request that raises the keeper schema version must name it: its body holds the standalone line
+      # `MIGRATION <version>` (merge-batch writes it; land copies it into the GO row and refuses a GO without it).
+      # The versions come from the merge base and the head; a rise without the line fails the gate, no rise needs
+      # nothing. The deploy of a rise is `plangraph keeper-restart`, never a plain restart.
+      - name: Require MIGRATION on a keeper schema rise
+        if: ${{ success() && github.event_name == 'pull_request' && needs.select.outputs.full == 'true' }}
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          EARLY: ${{ needs.new-code-lang.result }}
+        run: |
+          set -euo pipefail
+          # The job new-code-lang ran this same rule beside the suites; a run where it did not succeed checks here.
+          if [ "$EARLY" = success ]; then
+            echo "checked in the job new-code-lang of this run"
+            exit 0
+          fi
+          printf '%s\n' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
+          cargo run --locked --quiet --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- land-train require-migration --repo . --base "$(git merge-base "$PR_BASE" "$PR_HEAD")" --head "$PR_HEAD" --body-file "$RUNNER_TEMP/pr-body.md"
       # Evidence for the landing mode tested-ff: the full run of a train pull request says which tree it
       # tested. `ci-full` is posted only when that tree is the head commit's tree (plangraph ci ci-full);
       # it is evidence for the lander, never a required check: the step runs after the required checks and

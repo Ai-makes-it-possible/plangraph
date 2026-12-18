@@ -25,16 +25,15 @@ import json, sys
 from pathlib import Path
 from plangraph.spawner.stall_watchdog import install
 
-root, fixture = map(Path, sys.argv[1:])
+fixture = Path(sys.argv[1])
 calls = {}
 for host in ("linux", "windows"):
     calls[host] = []
-    install(host, fixture / host, python=sys.executable, root=root,
+    install(host, fixture / host, python=sys.executable,
             run=lambda args, **kw: calls[host].append(list(map(str, args))))
 print(json.dumps(calls))
 "#,
         ])
-        .arg(&checkout)
         .arg(fixture.path())
         .output()
         .unwrap();
@@ -42,7 +41,10 @@ print(json.dumps(calls))
     let calls: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let linux = fixture.path().join("linux");
     let read = |name| std::fs::read_to_string(linux.join(name)).unwrap();
-    assert!(read("plangraph-stall-watchdog.service").contains("plangraph.spawner.stall_watchdog"));
+    let service = read("plangraph-stall-watchdog.service");
+    assert!(service.contains("plangraph.spawner.stall_watchdog"));
+    assert!(service.contains(&checkout.display().to_string()));
+    assert!(!service.contains(&checkout.join("src/src").display().to_string()));
     assert!(read("plangraph-stall-watchdog.timer").contains("OnUnitActiveSec=120"));
     let remote = read("plangraph-remote-probe.service");
     assert!(remote.contains(&format!(
@@ -88,14 +90,69 @@ print(json.dumps(calls))
         serde_json::json!(fixture.path().join("windows"))
     );
     assert_eq!(command[5], "enabled");
-    for (file, command) in [
-        ("deploy/bootstrap.sh", "plangraph.spawner.stall_watchdog"),
-        ("deploy/bootstrap.ps1", "windows-watchdog-install"),
-    ] {
-        assert!(std::fs::read_to_string(checkout.join(file))
-            .unwrap()
-            .contains(command));
-    }
+    let linux_bootstrap = std::fs::read_to_string(checkout.join("deploy/bootstrap.sh")).unwrap();
+    let windows_bootstrap = std::fs::read_to_string(checkout.join("deploy/bootstrap.ps1")).unwrap();
+    assert!(linux_bootstrap.contains("plangraph.spawner.stall_watchdog"));
+    assert!(windows_bootstrap.contains("plangraph.spawner.stall_watchdog"));
+    assert!(windows_bootstrap.contains("windows-watchdog-install"));
+}
+
+/// The installer pins a PATH hit and surfaces registration errors from both streams.
+#[cfg(unix)]
+#[test]
+fn watchdog_install_resolves_command_names_and_preserves_diagnostics() {
+    use pg_worker_core::executable_test_support::write_private_executable;
+    let temp = tempfile::tempdir().unwrap();
+    let bin = temp.path().join("bin");
+    let root = temp.path().join("checkout");
+    std::fs::create_dir(&bin).unwrap();
+    std::fs::create_dir_all(root.join("deploy/watchdog")).unwrap();
+    std::fs::write(
+        root.join("deploy/watchdog/watchdog.xml"),
+        include_str!("../../../deploy/watchdog/watchdog.xml"),
+    )
+    .unwrap();
+    let path_cli = bin.join("plangraph");
+    write_private_executable(&path_cli, "#!/bin/sh\nexit 0\n");
+    write_private_executable(root.join("plangraph"), "#!/bin/sh\nexit 9\n");
+    write_private_executable(
+        bin.join("schtasks"),
+        "#!/bin/sh\nprintf 'invalid definition\\n'\nprintf 'access denied\\n' >&2\nexit 5\n",
+    );
+    let dest = temp.path().join("task");
+    let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .current_dir(&root)
+        .env("PATH", &bin)
+        .env("PLANGRAPH_BIN", "plangraph")
+        .arg("windows-watchdog-install")
+        .arg(&root)
+        .arg("fixture-python")
+        .arg(&dest)
+        .arg("enabled")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("invalid definition"), "{stderr}");
+    assert!(stderr.contains("access denied"), "{stderr}");
+    let xml = std::fs::read(dest.join("plangraph-stall-watchdog.xml")).unwrap();
+    let xml = String::from_utf16(
+        &xml[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes)
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    assert!(
+        xml.contains(&format!(
+            "<Command>{}</Command>",
+            path_cli.canonicalize().unwrap().display()
+        )),
+        "{xml}"
+    );
 }
 
 /// Legacy review records keep valid effort evidence and tolerate unavailable optional transport.

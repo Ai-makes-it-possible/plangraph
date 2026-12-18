@@ -100,29 +100,56 @@ fn install_watchdog(
     directory: &std::path::Path,
     disabled: bool,
 ) -> std::io::Result<()> {
-    let plangraph = std::env::var_os("PLANGRAPH_BIN")
-        .filter(|path| !path.is_empty())
-        .map_or_else(std::env::current_exe, std::fs::canonicalize)?;
+    let plangraph = watchdog_executable()?;
     register_watchdog(root, python, &plangraph, directory, disabled, |args| {
         let mut command = std::process::Command::new("schtasks");
         command.args(args);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        let output = pg_worker_core::host_command::capture_until(
+        let output = pg_worker_core::host_command::capture(
             &mut command,
-            Some((deadline, deadline)),
-            &mut false,
-            false,
-            Ok,
+            std::time::Duration::from_secs(20),
         )?;
         if output.status.success() {
             Ok(())
         } else {
             Err(std::io::Error::other(format!(
-                "schtasks returned {}",
-                output.status
+                "schtasks returned {}\nstdout: {}\nstderr: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stdout).trim(),
+                String::from_utf8_lossy(&output.stderr).trim(),
             )))
         }
     })
+}
+
+/// Resolve a configured command via PATH, or pin the supplied filesystem path.
+fn watchdog_executable() -> std::io::Result<std::path::PathBuf> {
+    use std::{
+        env, fs, io,
+        path::{Component, Path},
+    };
+    let Some(value) = env::var_os("PLANGRAPH_BIN").filter(|value| !value.is_empty()) else {
+        return env::current_exe();
+    };
+    let path = Path::new(&value);
+    if matches!(
+        path.components().collect::<Vec<_>>().as_slice(),
+        [Component::Normal(_)]
+    ) {
+        let found = value
+            .to_str()
+            .and_then(|name| {
+                pg_worker_core::env_check::find_cli(name, env::var_os("PATH").as_deref())
+            })
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "PLANGRAPH_BIN command was not found on PATH",
+                )
+            })?;
+        fs::canonicalize(found)
+    } else {
+        fs::canonicalize(path)
+    }
 }
 
 /// Render the checkout's template and register it before applying the disabled option.

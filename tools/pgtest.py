@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
 """Run tests in a bounded Linux slice or a Windows kill-on-close job."""
 import asyncio
+from contextlib import contextmanager, nullcontext
 import importlib.util
+from itertools import count
 import json
 import os
 import re
 from pathlib import Path
+import shlex
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import tomllib
+from urllib.parse import urlencode
 
 
 def nextest_policy_error(text):
@@ -170,9 +175,54 @@ def test_environment(root, env, *, timeout=30):
             and not key.upper().startswith("GIT_CONFIG")}
 
 
+@contextmanager
+def affected_pytest():
+    """Allocate a scratch root and a distinct basetemp for each pytest process."""
+    temporary = tempfile.TemporaryDirectory(prefix="pg-affected-")
+    with temporary as scratch:
+        with open(Path(scratch) / ".lease", "xb") as lease:
+            inherited = {}
+            if os.name == "posix":
+                import fcntl
+                fcntl.flock(lease, fcntl.LOCK_EX)
+                # A surviving pytest controller still protects its scratch if the selector dies.
+                inherited["pass_fds"] = (lease.fileno(),)
+            lease.write(b"plangraph-affected-pytest-v1\n")
+            lease.flush()
+            attempts = count()
+
+            def run(command, **kwargs):
+                basetemp = str(Path(scratch) / f"pytest-{next(attempts)}")
+                return subprocess.run([*command[:3], "--basetemp", basetemp, *command[3:]],
+                                      **inherited, **kwargs)
+
+            try:
+                yield scratch, run
+            finally:
+                # Keep the lease held until the scratch files have been removed.
+                if inherited:
+                    temporary.cleanup()
+
+
+POSTGRES_TEST_NAMES = frozenset({
+    "test_keeper_pg_unit.py", "test_keeper_pg_parity.py", "test_keeper_pg_copy.py",
+    "test_projector_ddl.py", "test_worker_claim.py", "test_claim_parity_dispatch.py",
+})
+_KEEPER_TEST_IMPORT = re.compile(r"keeper_util|door_util|plangraph\.keeper|from plangraph import")
+KEEPER_TEST_RE = re.compile(r"^tests/test_keeper_[^/]+\.py$")
+POSTGRES_BIN_GLOBS = ("/usr/lib/postgresql/*/bin", "/usr/local/pgsql/bin", "/opt/homebrew/opt/postgresql@16/bin")
+POSTGRES_TEST_DSN = "PLANGRAPH_TEST_PG_DSN"
+KEEPER_POSTGRES_ENV = (POSTGRES_TEST_DSN, "PG_DSN", "PG_KEEPER_BACKEND")
+
+
 def postgres_test_source(path, source=""):
     """Classify the same contract and keeper paths in local and CI entry sets."""
-    return json.loads(subprocess.run([os.environ.get("PLANGRAPH_BIN") or "plangraph", "postgres-test-source", os.fspath(path)], input=source, encoding="utf-8", capture_output=True, check=True, timeout=10).stdout)
+    path = Path(path)
+    if path.parts[:2] == ("tests", "contract"):
+        return True
+    return path.parent == Path("tests") and (
+        path.name in POSTGRES_TEST_NAMES or KEEPER_TEST_RE.fullmatch(path.as_posix()) is not None
+        or (_KEEPER_TEST_IMPORT.search(source) is not None and json.loads(subprocess.check_output(([binary] if (binary := os.environ.get("PLANGRAPH_TEST_FLEET_SPAWND")) else ["cargo", "run", "--quiet", "--locked", "--manifest-path", str(Path(__file__).resolve().parents[1] / "rust/Cargo.toml"), "-p", "pg-spawnd", "--bin", "pg-spawnd", "--"]) + ["postgres-keeper-source"], input=source, encoding="utf-8"))))
 
 
 def keeper_postgres_files(root, changed):
@@ -184,6 +234,44 @@ def keeper_postgres_files(root, changed):
                 and (postgres_test_source(path) or postgres_test_source(path, file.read_text(encoding="utf-8"))):
             files.add(path)
     return sorted(files)
+
+
+def postgres_bin(env, search=POSTGRES_BIN_GLOBS):
+    """The directory with initdb and pg_ctl: PG_BIN, then PATH, then the usual install places."""
+    names = ("initdb", "pg_ctl", "createdb")
+    candidates = [Path(env["PG_BIN"])] if env.get("PG_BIN") else []
+    candidates += [Path(d) for d in env.get("PATH", "").split(os.pathsep) if d]
+    for pattern in search:
+        candidates += sorted(Path("/").glob(pattern.lstrip("/")), reverse=True)
+    for directory in candidates:
+        if all(shutil.which(name, path=str(directory)) for name in names):
+            return directory
+    return None
+
+
+@contextmanager
+def disposable_postgres(directory, env):
+    """Use an owner-only Unix socket directory for the trust-authenticated fixture."""
+    def tool(name, *args):
+        binary = shutil.which(name, path=str(directory))
+        subprocess.run([binary, *args], env=env, check=True, capture_output=True, timeout=60)
+
+    with tempfile.TemporaryDirectory(prefix="pgkeeper-") as scratch:
+        data = Path(scratch) / "data"
+        tool("initdb", "-D", str(data), "-U", "postgres", "--auth=trust")
+        # PostgreSQL parses -k as a directory list. pg_ctl passes -o via a shell.
+        socket_setting = '"' + scratch.replace('"', '""') + '"'
+        running = False
+        try:
+            tool("pg_ctl", "-D", str(data), "-w", "-o",
+                 f"-c listen_addresses='' -k {shlex.quote(socket_setting)}", "-l",
+                 str(Path(scratch) / "log"), "start")
+            running = True
+            tool("createdb", "-h", scratch, "-U", "postgres", "keeper")
+            yield "postgresql://postgres@/keeper?" + urlencode({"host": scratch})
+        finally:
+            if running or (data / "postmaster.pid").is_file():
+                tool("pg_ctl", "-D", str(data), "-m", "immediate", "-w", "stop")
 
 
 POSTGRES_REFERENCE_REQUEST = """
@@ -200,6 +288,83 @@ with psycopg.connect(dsn, connect_timeout=5) as connection:
     if connection.execute('SELECT 1').fetchone() != (1,):
         raise SystemExit(1)
 """
+
+
+def keeper_postgres_head(root, env):
+    """A dirty or unverifiable checkout can only report a workspace result."""
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=root, stderr=subprocess.DEVNULL,
+                                       env=dict(env, GIT_OPTIONAL_LOCKS="0"), text=True, timeout=10).strip()
+
+    try:
+        return "workspace" if git("status", "--porcelain", "--untracked-files=all") else git("rev-parse", "HEAD")
+    except (OSError, subprocess.SubprocessError):
+        return "workspace"
+
+
+def run_keeper_postgres(root, changed, env, *, runner=subprocess.run, search=POSTGRES_BIN_GLOBS):
+    """Run changed keeper files on a disposable or explicitly authorized test database."""
+    files = keeper_postgres_files(root, changed)
+    if not files:
+        return 0
+    head = keeper_postgres_head(root, env)
+    authorized = env.get(POSTGRES_TEST_DSN)
+    directory = postgres_bin(env, search) if not authorized and os.name == "posix" else None
+    # Discard libpq defaults, including PGHOSTADDR, which can override a socket host.
+    pg_env = {key: value for key, value in env.items() if key not in KEEPER_POSTGRES_ENV
+              and (not key.startswith("PG") or key.startswith("PG_"))}
+
+    def probe(script):
+        return subprocess.run([sys.executable, "-c", script], cwd=root, env=pg_env,
+                              capture_output=True, timeout=15).returncode
+
+    def run():
+        if not authorized and directory is None:
+            reason = ("no Postgres binaries on this host" if os.name == "posix"
+                      else "private Unix socket fixture unavailable on this platform")
+            print(f"keeper-postgres: SKIPPED: {reason} (set PG_BIN or {POSTGRES_TEST_DSN})", flush=True)
+            return None
+        if probe("import psycopg; from psycopg.conninfo import conninfo_to_dict"):
+            status = "FAIL" if authorized else "SKIPPED"
+            print(f"keeper-postgres: {status}: Python cannot import psycopg with {sys.executable}", flush=True)
+            return 1 if authorized else None
+        fixture = nullcontext(authorized) if authorized else disposable_postgres(directory, pg_env)
+        with fixture as dsn:
+            pg_env.update(PG_DSN=dsn, PG_KEEPER_BACKEND="postgres")
+            preflight = probe(POSTGRES_REFERENCE_REQUEST)
+            if preflight:
+                reason = ("test DSN requires explicit host and database without service or hostaddr" if preflight == 2
+                          else "reference request failed")
+                print(f"keeper-postgres: FAIL: {reason}", flush=True)
+                return 1
+            command = [sys.executable, "-m", "pytest", *files]
+            return runner(command, cwd=root, env=pg_env).returncode
+
+    try:
+        code = run()
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"keeper-postgres: FAIL: fixture setup, preflight, or teardown failed ({type(exc).__name__})", flush=True)
+        code = 1
+    if head != keeper_postgres_head(root, env):
+        head = "workspace"
+    result = "skipped" if code is None else "failed" if code else "passed"
+    print(f"KEEPER_POSTGRES head={head} result={result}", flush=True)
+    return code
+
+
+def affected_postgres_runner(pytest):
+    """Use the affected-test recorder to recognize PostgreSQL batches with no executed tests."""
+    def recorded(command, *, cwd, env):
+        code, outcomes, _ = pytest(command[3:], test_env=env)
+        if not code and not outcomes:
+            print("keeper-postgres: FAIL: no test outcomes recorded", flush=True)
+            code = 1
+        elif code == 5 or (not code and set(outcomes.values()) == {"skipped"}):
+            print("keeper-postgres: SKIPPED: no selected PostgreSQL tests executed", flush=True)
+            code = None
+        return subprocess.CompletedProcess(command, code)
+
+    return recorded
 
 
 if __name__ == "__main__":
@@ -254,6 +419,19 @@ def with_result_line(run, wants_run):
     return code
 
 
+def build_fleet_spawnd(root, env):
+    """Build pg-spawnd from the selected checkout (a push preflight runs in a detached one); a failing exit code, else None."""
+    print('fleet tests: building pg-spawnd from the selected checkout', flush=True)
+    try:
+        build = subprocess.run(
+            ['cargo', 'build', '--locked', '--manifest-path', 'rust/Cargo.toml', '-p', 'pg-spawnd'],
+            cwd=root, env=env)
+    except OSError as error:
+        print(f'CARGO FAIL: could not prepare pg-spawnd ({error})', file=sys.stderr)
+        return 1
+    return build.returncode or None
+
+
 def affected_parser(description):
     """The argument parser of tools/affected_tests.py (here so the run-mode decision and `_main` share it)."""
     import argparse
@@ -278,3 +456,45 @@ def affected_parser(description):
     parser.add_argument("--within", nargs="+", action="extend", help="restrict selection to given paths")
     parser.add_argument("--root", default=None, help="repository root")
     return parser
+
+
+def flake_labels(failed, first_rerun, second_rerun, hashes, parallel=True):
+    """FLAKY needs an explicit pass on both reruns and one tree hash around every run.
+
+    FAILED-IN-PARALLEL needs workers that actually ran (parallel); a serial sequence has none."""
+    stable = None not in hashes and len(set(hashes)) == 1
+    lines = []
+    for nodeid in failed:
+        low, high = first_rerun.get(nodeid), second_rerun.get(nodeid)
+        if "passed" in (low, high) and not stable:
+            lines.append(f"FAILED-THEN-PASSED: {nodeid}")
+        elif parallel and low == "passed" and high == "failed":
+            lines.append(f"FAILED-IN-PARALLEL: {nodeid}")
+        elif low == high == "passed":
+            lines.append(f"FLAKY (rerun -n0; a parallel race is not excluded): {nodeid}")
+    return lines
+
+
+def recorded_timeouts(directory):
+    """(timed-out node ids, faulthandler dumps) from the timeout plugin's record directory
+    (tests/_split_ci_environment.py TIMEOUT_DIR_ENV): every listed SIGALRM timeout, plus the
+    test a non-empty backstop dump of the same process names (that hang killed the process)."""
+    directory = Path(directory)
+    nodeids, dumps = set(), []
+    for listed in directory.glob("timeouts-*"):
+        nodeids.update(line for line in listed.read_text(encoding="utf-8").splitlines() if line)
+    for dump in sorted(directory.glob("backstop-*")):
+        text = dump.read_text(encoding="utf-8", errors="replace")
+        armed = directory / ("armed-" + dump.name.removeprefix("backstop-"))
+        nodeid = armed.read_text(encoding="utf-8").strip() if armed.exists() else ""
+        if text and nodeid:
+            nodeids.add(nodeid)
+            dumps.append(text)
+    return sorted(nodeids), dumps
+
+
+def flaky_only(failed, timed_out, labels, maxfail):
+    """True when every failure is FLAKY, none timed out and --maxfail did not cut the run short."""
+    flaky = [line for line in labels if line.startswith("FLAKY ")]
+    stopped = bool(maxfail) and len(failed) + len(timed_out) >= maxfail
+    return bool(failed) and not timed_out and not stopped and len(flaky) == len(failed)

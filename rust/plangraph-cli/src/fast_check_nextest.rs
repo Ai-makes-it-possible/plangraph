@@ -1,6 +1,7 @@
 //! Check that custom Cargo test targets can list their cases through libtest.
 use serde_json::Value;
 use std::{
+    ffi::OsStr,
     fs::{self, File},
     io::{Seek, SeekFrom},
     path::Path,
@@ -33,7 +34,12 @@ pub(super) fn step_for(selection: &str, paths: &[String]) -> Option<super::Step>
 }
 
 /// Decode nextest's workspace list and check each custom harness declared by the workspace.
-pub(super) fn validate(root: &Path, mut result: File) -> Result<(), String> {
+fn validate(
+    root: &Path,
+    mut result: File,
+    cargo: &OsStr,
+    cargo_path: Option<&OsStr>,
+) -> Result<(), String> {
     result
         .seek(SeekFrom::Start(0))
         .map_err(|error| error.to_string())?;
@@ -41,7 +47,7 @@ pub(super) fn validate(root: &Path, mut result: File) -> Result<(), String> {
     if !inventory["rust-suites"].is_object() {
         return Err("nextest did not report the workspace inventory".into());
     }
-    let workspace = crate::deploy_manifest::scan::workspace_metadata(root)?;
+    let workspace = crate::deploy_manifest::scan::workspace_metadata(root, cargo, cargo_path)?;
     let packages = workspace["packages"]
         .as_array()
         .ok_or("workspace packages absent")?;
@@ -64,7 +70,9 @@ pub(super) fn validate(root: &Path, mut result: File) -> Result<(), String> {
                     .get("name")
                     .and_then(toml::Value::as_str)
                     .ok_or("custom harness has no name")?;
-                require_listed(&inventory, name, test)?;
+                if harness_runs_on_host(name, test, std::env::consts::OS) {
+                    require_listed(&inventory, name, test)?;
+                }
             }
         }
     }
@@ -90,7 +98,12 @@ pub(super) fn run(
     if !status.success() {
         return Err(format!("nextest could not list workspace tests ({status})"));
     }
-    validate(root, inventory)
+    validate(root, inventory, OsStr::new(&step.args[0]), cargo_path)
+}
+
+/// Fleet launch parity only has a Linux test body. Other custom harnesses must list on every host.
+fn harness_runs_on_host(package: &str, target: &str, os: &str) -> bool {
+    (package, target) != ("pg-spawnd", "fleet_launch_parity") || os == "linux"
 }
 
 #[cfg(test)]

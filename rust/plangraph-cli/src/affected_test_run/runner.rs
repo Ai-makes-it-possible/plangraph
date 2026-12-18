@@ -133,9 +133,7 @@ impl<'a> Runner<'a> {
             command.env(pg_worker_core::run::record::HELPER_OWNER_ENV, owner);
         }
         if let Ok(executable) = env::current_exe() {
-            command
-                .env("PG_AFFECTED_RUNNER", &executable)
-                .env("PLANGRAPH_BIN", executable);
+            command.env("PLANGRAPH_BIN", executable);
         }
         command
     }
@@ -261,7 +259,7 @@ impl<'a> Runner<'a> {
         {
             return Ok(());
         }
-        let second = outcome::tree_hash(&self.request.root);
+        let second = outcome::tree_hash(&self.request.root, self.deadline);
         let mut serial = Vec::new();
         if !self.parallel.is_empty() {
             serial.extend(["-n".into(), "0".into()]);
@@ -269,12 +267,12 @@ impl<'a> Runner<'a> {
         serial.extend(quiet());
         serial.extend(failed.iter().cloned());
         let low = self.pytest(&serial, Streams::Capture, None, true)?;
-        let third = outcome::tree_hash(&self.request.root);
+        let third = outcome::tree_hash(&self.request.root, self.deadline);
         let mut parallel = self.parallel.clone();
         parallel.extend(quiet());
         parallel.extend(failed.iter().cloned());
         let high = self.pytest(&parallel, Streams::Capture, None, true)?;
-        let fourth = outcome::tree_hash(&self.request.root);
+        let fourth = outcome::tree_hash(&self.request.root, self.deadline);
         let stable = first.is_some() && [second, third, fourth].iter().all(|hash| *hash == first);
         let flaky = outcome::labels(&failed, &low, &high, stable)
             .into_iter()

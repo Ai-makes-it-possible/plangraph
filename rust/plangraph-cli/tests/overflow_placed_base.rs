@@ -1,6 +1,48 @@
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+/// A failed or timed-out fallback helper refuses the host before starting a writer.
+#[test]
+fn fallback_helper_errors_are_checkout_refusals() {
+    let output = test_python::command()
+        .args([
+            "-c",
+            r#"
+import subprocess
+from unittest.mock import patch
+from plangraph.spawner import overflow
+
+host = {'ssh': 'fixture', 'repo': '/fixture/repo', 'spawner_src': '/fixture/src', 'registry': True}
+for error in (subprocess.CalledProcessError(2, 'plangraph'),
+              subprocess.TimeoutExpired('plangraph', 10),
+              FileNotFoundError('plangraph')):
+    calls = []
+    def run(args, **kwargs):
+        calls.append(args)
+        if args[:2] == ['plangraph', 'overflow-fallback-placement']:
+            raise error
+        if args[0] == 'ssh':
+            return subprocess.CompletedProcess(args, 0, '/fixture/staging')
+        raise AssertionError(args)
+
+    with (patch.object(overflow, 'target_checkout', return_value=host['repo']),
+          patch.object(overflow, 'native_placement', return_value=None),
+          patch.object(subprocess, 'run', run)):
+        try:
+            overflow.remote_spawn('fixture', host, {'repo': '/fixture/source'},
+                                  'fixture', [], automatic=True, checkout_head='a' * 40)
+        except overflow.RemoteRefusal as exc:
+            assert 'could not prepare the checkout commits' in str(exc), exc
+        else:
+            raise AssertionError('the writer was not refused')
+    assert [call[0] for call in calls] == ['ssh', 'plangraph', 'ssh'], calls
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
 /// Exercise both remote spawn paths that have a checkout head without a transfer ref.
 #[test]
 fn remote_spawn_pins_the_checkout_head_without_a_placement_ref() {

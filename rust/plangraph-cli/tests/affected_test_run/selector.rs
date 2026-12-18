@@ -1,4 +1,4 @@
-use super::{test_python, Fixture, CLI};
+use super::{test_python, Fixture};
 use pg_worker_core::git_test_support::command;
 use serde_json::Value;
 use std::{fs, path::Path};
@@ -75,7 +75,6 @@ fn local_python_deletion_selects_only_live_consumers() {
             .arg("--root")
             .arg(root)
             .args(["--base", &base, "--local", "--files-only"])
-            .env("PG_AFFECTED_RUNNER", CLI)
             .env("PLANGRAPH_SPAWN_STATE", fixture.home.path().join("state"))
             .env_remove("PLANGRAPH_MCP_OWNER_RECORD");
         if survivor == "new" {
@@ -112,59 +111,56 @@ fn local_python_deletion_selects_only_live_consumers() {
     }
 }
 
-/// An explicit keeper file reaches the exact runner with no separate CLI on PATH.
+/// The frozen selector can exclude an explicit Keeper file without a CLI on PATH.
 #[test]
-fn standalone_local_selector_needs_only_the_staged_runner_for_keeper_files() {
-    for runner in ["PG_AFFECTED_RUNNER", "PLANGRAPH_TEST_CLI"] {
-        let fixture = Fixture::new();
-        let root = &fixture.root;
-        let keeper = "tests/test_keeper_fixture.py";
-        write(root, keeper, "def test_keeper(): pass\n");
-        write(root, "src/pytest.py", "");
-        let bin = fixture.home.path().join("bin");
-        fs::create_dir(&bin).unwrap();
-        let path = std::env::var_os("PATH").unwrap();
-        let git = std::env::split_paths(&path)
-            .map(|directory| directory.join("git"))
-            .find(|path| path.is_absolute() && path.is_file())
-            .expect("Git is required by affected tests");
-        std::os::unix::fs::symlink(git, bin.join("git")).unwrap();
-        let selector = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/affected_tests.py");
-        let output = test_python::command()
-            .arg(selector)
-            .arg("--root")
-            .arg(root)
-            .args([
-                "--base",
-                "unused",
-                "--changed",
-                keeper,
-                "--within",
-                keeper,
-                "--local",
-                "--files-only",
-                "--run",
-                "--skip-postgres",
-                "-n",
-                "0",
-            ])
-            .env("PATH", bin)
-            .env_remove("PG_AFFECTED_RUNNER")
-            .env_remove("PLANGRAPH_TEST_CLI")
-            .env_remove("PLANGRAPH_BIN")
-            .env(runner, CLI)
-            .env("PLANGRAPH_SPAWN_STATE", fixture.home.path().join("state"))
-            .env_remove("PLANGRAPH_MCP_OWNER_RECORD")
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{runner}: {output:?}");
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        assert!(stdout.contains(keeper), "{stdout}");
-        assert!(
-            stdout.ends_with("AFFECTED rc=0 batches=0 failed=0\n"),
-            "{stdout}"
-        );
-    }
+fn standalone_local_selector_can_skip_keeper_without_a_cli() {
+    let fixture = Fixture::new();
+    let root = &fixture.root;
+    let keeper = "tests/test_keeper_fixture.py";
+    write(root, keeper, "def test_keeper(): pass\n");
+    write(root, "src/pytest.py", "");
+    let bin = fixture.home.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let git = std::env::split_paths(&path)
+        .map(|directory| directory.join("git"))
+        .find(|path| path.is_absolute() && path.is_file())
+        .expect("Git is required by affected tests");
+    std::os::unix::fs::symlink(git, bin.join("git")).unwrap();
+    let selector = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/affected_tests.py");
+    let output = test_python::command()
+        .arg(selector)
+        .arg("--root")
+        .arg(root)
+        .args([
+            "--base",
+            "unused",
+            "--changed",
+            keeper,
+            "--within",
+            keeper,
+            "--local",
+            "--files-only",
+            "--run",
+            "--skip-postgres",
+            "-n",
+            "0",
+        ])
+        .env("PATH", bin)
+        .env_remove("PG_AFFECTED_RUNNER")
+        .env_remove("PLANGRAPH_TEST_CLI")
+        .env_remove("PLANGRAPH_BIN")
+        .env("PLANGRAPH_SPAWN_STATE", fixture.home.path().join("state"))
+        .env_remove("PLANGRAPH_MCP_OWNER_RECORD")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains(keeper), "{stdout}");
+    assert!(
+        stdout.ends_with("AFFECTED rc=0 batches=0 failed=0\n"),
+        "{stdout}"
+    );
 }
 
 #[test]
@@ -187,7 +183,6 @@ fn python_compatibility_entry_runs_full_and_collection_only_plans() {
             .arg(&fixture.root)
             .args(["--full", "--run", "-n", "0"])
             .args(extra)
-            .env("PG_AFFECTED_RUNNER", CLI)
             .env("PLANGRAPH_SPAWN_STATE", fixture.home.path().join("state"))
             .env_remove("PLANGRAPH_MCP_OWNER_RECORD")
             .output()

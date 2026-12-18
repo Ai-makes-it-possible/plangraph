@@ -107,59 +107,109 @@ pub(super) fn labels(
         .collect()
 }
 
-/// Hash the checkout without imposing the host probe payload limit on Git.
-pub(super) fn tree_hash(root: &Path) -> Option<[u8; 32]> {
+/// Hash only bounded, readable checkout data inside the caller's remaining time.
+pub(super) fn tree_hash(root: &Path, deadline: std::time::Instant) -> Option<[u8; 32]> {
     use std::io::{BufRead, BufReader, Read};
 
+    let deadline = deadline.min(std::time::Instant::now() + Duration::from_secs(10));
+    let timeout = || deadline.checked_duration_since(std::time::Instant::now());
     let git = |args: &[&str]| {
         let mut command = Command::new("git");
         command.current_dir(root).args(args);
         command
     };
-    let timeout = Duration::from_secs(10);
     let mut digest = Sha256::new();
+    let mut budget = 64 * 1024 * 1024;
     for args in [&["rev-parse", "HEAD"][..], &["diff", "--binary", "HEAD"]] {
-        pg_worker_core::host_command::output_file(&mut git(args), timeout, |mut file| {
-            let mut buffer = [0; 8192];
-            loop {
-                let len = file.read(&mut buffer)?;
-                if len == 0 {
-                    return Ok(());
-                }
-                digest.update(&buffer[..len]);
-            }
+        pg_worker_core::host_command::output_file(&mut git(args), timeout()?, |file| {
+            hash_stream(file, &mut digest, &mut budget, deadline)
         })
         .ok()?;
     }
     let mut files = Vec::new();
     pg_worker_core::host_command::output_file(
         &mut git(&["ls-files", "-z", "-o", "--exclude-standard"]),
-        timeout,
+        timeout()?,
         |file| {
-            for name in BufReader::new(file).split(0) {
-                let name = name?;
-                if !name.is_empty() {
-                    files.push(name);
+            let mut reader = BufReader::new(file.take(1024 * 1024));
+            loop {
+                pg_worker_core::test_process::checkpoint(deadline)?;
+                let mut name = Vec::new();
+                if reader.read_until(0, &mut name)? == 0 {
+                    return Ok(());
                 }
+                if reader.get_ref().limit() == 0 || name.pop() != Some(0) {
+                    return Err(std::io::Error::other(
+                        "untracked path inventory exceeds hash budget",
+                    ));
+                }
+                files.push(name);
             }
-            Ok(())
         },
     )
     .ok()?;
     files.sort_unstable();
     for name in files {
+        pg_worker_core::test_process::checkpoint(deadline).ok()?;
         digest.update(&name);
         digest.update(b"\0");
         #[cfg(unix)]
         let path = std::ffi::OsStr::from_bytes(&name);
         #[cfg(not(unix))]
         let path = std::str::from_utf8(&name).ok()?;
-        match fs::read(root.join(path)) {
-            Ok(bytes) => digest.update(bytes),
-            Err(_) => digest.update(b"<unreadable>"),
+        let path = root.join(path);
+        let kind = fs::symlink_metadata(&path).ok()?.file_type();
+        if kind.is_symlink() {
+            digest.update(b"link\0");
+            digest.update(fs::read_link(path).ok()?.as_os_str().as_encoded_bytes());
+        } else if kind.is_file() {
+            digest.update(b"file\0");
+            let mut options = fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+                options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+            }
+            let file = options.open(path).ok()?;
+            let metadata = file.metadata().ok()?;
+            if !metadata.is_file() || metadata.len() > budget {
+                return None;
+            }
+            hash_stream(file, &mut digest, &mut budget, deadline).ok()?;
+        } else {
+            return None;
         }
+        digest.update(b"\0");
     }
     Some(digest.finalize().into())
+}
+
+/// Stream at most the remaining bytes and check the time and interrupt flag between reads.
+fn hash_stream(
+    mut reader: impl std::io::Read,
+    digest: &mut Sha256,
+    budget: &mut u64,
+    deadline: std::time::Instant,
+) -> std::io::Result<()> {
+    let mut buffer = [0; 8192];
+    loop {
+        pg_worker_core::test_process::checkpoint(deadline)?;
+        let len = reader.read(&mut buffer)?;
+        if len == 0 {
+            return Ok(());
+        }
+        *budget = budget
+            .checked_sub(len as u64)
+            .ok_or_else(|| std::io::Error::other("checkout exceeds hash budget"))?;
+        digest.update(&buffer[..len]);
+    }
 }
 
 #[cfg(unix)]
@@ -168,6 +218,41 @@ use std::os::unix::ffi::OsStrExt;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An untracked symlink is identified by its own target string.
+    #[cfg(unix)]
+    #[test]
+    fn tree_hash_does_not_read_through_untracked_symlinks() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().join("checkout");
+        fs::create_dir(&root).unwrap();
+        let git = |args: &[&str]| {
+            let result = pg_worker_core::git_test_support::command(&root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "--allow-empty", "-qm", "base"]);
+        let target = fixture.path().join("target");
+        fs::write(&target, "first").unwrap();
+        let link = root.join("untracked");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let original =
+            tree_hash(&root, std::time::Instant::now() + Duration::from_secs(10)).unwrap();
+        fs::write(&target, "changed only the referent").unwrap();
+        assert_eq!(
+            tree_hash(&root, std::time::Instant::now() + Duration::from_secs(10)),
+            Some(original)
+        );
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink("other-target", &link).unwrap();
+        assert_ne!(
+            tree_hash(&root, std::time::Instant::now() + Duration::from_secs(10)).unwrap(),
+            original
+        );
+    }
 
     /// Large changes still supply a stable, content-sensitive working tree identity.
     #[test]
@@ -187,10 +272,16 @@ mod tests {
         git(&["add", "fixture.txt"]);
         git(&["commit", "-qm", "fixture"]);
         fs::write(&path, "fixture content\n".repeat(100_000)).unwrap();
-        let first = tree_hash(root).unwrap();
-        assert_eq!(tree_hash(root), Some(first));
+        let first = tree_hash(root, std::time::Instant::now() + Duration::from_secs(10)).unwrap();
+        assert_eq!(
+            tree_hash(root, std::time::Instant::now() + Duration::from_secs(10)),
+            Some(first)
+        );
         fs::write(path, "modified content\n".repeat(100_000)).unwrap();
-        assert_ne!(tree_hash(root).unwrap(), first);
+        assert_ne!(
+            tree_hash(root, std::time::Instant::now() + Duration::from_secs(10)).unwrap(),
+            first
+        );
     }
 
     #[test]

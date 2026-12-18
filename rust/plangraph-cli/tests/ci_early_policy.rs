@@ -17,7 +17,7 @@ fn step<'a, 'input>(job: &'a Yaml<'input>, name: &str) -> &'a Yaml<'input> {
 fn test_workflow_commit_trailers_step_runs_always_on_pull_request() {
     let docs = Yaml::load_from_str(include_str!("../../../.github/workflows/tests.yml")).unwrap();
     let jobs = &docs[0]["jobs"];
-    let early = &jobs["early-policy"];
+    let early = &jobs["new-code-lang"];
     assert_eq!(early["needs"].as_str(), Some("select"));
     assert!(early["if"]
         .as_str()
@@ -34,32 +34,7 @@ fn test_workflow_commit_trailers_step_runs_always_on_pull_request() {
         .as_sequence()
         .unwrap()
         .iter()
-        .any(|need| need.as_str() == Some("early-policy")));
-    let verdict = step(gate, "Gate (early policy)");
-    let condition = verdict["if"].as_str().unwrap();
-    let suite_condition = step(gate, "Gate")["if"].as_str().unwrap();
-    assert_eq!(
-        condition,
-        format!(
-            "${{{{ always() && {} && needs.select.outputs.duplicate == '' }}}}",
-            suite_condition
-                .trim_start_matches("${{ ")
-                .trim_end_matches(" }}")
-        )
-    );
-    assert_eq!(
-        verdict["env"]["EARLY"].as_str(),
-        Some("${{ needs.early-policy.result }}")
-    );
-    let script = verdict["run"].as_str().unwrap();
-    for (value, success) in [("success", true), ("failure", false), ("", false)] {
-        let status = std::process::Command::new("sh")
-            .args(["-c", script])
-            .env("EARLY", value)
-            .status()
-            .unwrap();
-        assert_eq!(status.success(), success, "{value}");
-    }
+        .any(|need| need.as_str() == Some("new-code-lang")));
     let metadata = step(gate, "Commit trailers");
     let metadata_condition = metadata["if"].as_str().unwrap();
     assert!(metadata_condition.contains("github.event.action == 'edited'"));
@@ -67,13 +42,23 @@ fn test_workflow_commit_trailers_step_runs_always_on_pull_request() {
     assert!(
         metadata_condition.contains("(github.event.changes.body || github.event.changes.title)")
     );
-    assert_eq!(metadata["run"], trailer["run"]);
-    assert!(gate["steps"].as_sequence().unwrap().iter().all(|step| {
-        !step
-            .as_mapping_get("run")
-            .and_then(Yaml::as_str)
-            .is_some_and(|script| script.contains("require-migration"))
-    }));
+    assert_eq!(
+        metadata["env"]["EARLY"].as_str(),
+        Some("${{ needs.new-code-lang.result }}")
+    );
+    let fallback = metadata["run"].as_str().unwrap();
+    assert!(fallback.contains("git show \"$BASE:tools/ci_commit_gate.py\""));
+    assert!(fallback.contains("python3 \"$RUNNER_TEMP/ci_commit_gate_base.py\""));
+    assert!(fallback.contains("[ \"$EARLY\" = success ]"));
+    let migration_fallback = step(gate, "Require MIGRATION on a keeper schema rise");
+    assert_eq!(
+        migration_fallback["env"]["EARLY"].as_str(),
+        metadata["env"]["EARLY"].as_str()
+    );
+    assert!(migration_fallback["run"]
+        .as_str()
+        .unwrap()
+        .contains("land-train require-migration"));
 }
 
 /// The early job still runs the checker read from the base revision on PRs and pushes.
@@ -81,7 +66,7 @@ fn test_workflow_commit_trailers_step_runs_always_on_pull_request() {
 fn early_policy_reads_the_base_checker_on_pull_requests_and_pushes() {
     let docs = Yaml::load_from_str(include_str!("../../../.github/workflows/tests.yml")).unwrap();
     let workflow = &docs[0];
-    let early = &workflow["jobs"]["early-policy"];
+    let early = &workflow["jobs"]["new-code-lang"];
     let run = step(early, "Commit trailers (base-pinned checker)")["run"]
         .as_str()
         .unwrap();
@@ -107,7 +92,7 @@ fn migration_step<'a, 'input>(early: &'a Yaml<'input>) -> &'a Yaml<'input> {
 #[test]
 fn test_the_step_runs_the_command_on_the_merge_base_and_the_pull_request_body() {
     let docs = Yaml::load_from_str(include_str!("../../../.github/workflows/tests.yml")).unwrap();
-    let migration = migration_step(&docs[0]["jobs"]["early-policy"]);
+    let migration = migration_step(&docs[0]["jobs"]["new-code-lang"]);
     let env = &migration["env"];
     for (name, field) in [
         ("PR_BODY", "body"),
@@ -138,7 +123,7 @@ fn test_the_step_runs_the_command_on_the_merge_base_and_the_pull_request_body() 
 fn test_the_step_is_blocking_and_runs_where_go_verify_runs() {
     let docs = Yaml::load_from_str(include_str!("../../../.github/workflows/tests.yml")).unwrap();
     let jobs = &docs[0]["jobs"];
-    let early = &jobs["early-policy"];
+    let early = &jobs["new-code-lang"];
     let migration = migration_step(early);
     let full_pr = "github.event_name == 'pull_request' && needs.select.outputs.full == 'true'";
     assert_eq!(
