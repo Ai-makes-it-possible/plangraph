@@ -34,7 +34,11 @@ runs:
       env:
         CARGO_INCREMENTAL: '0'
       run: |
-        if command -v python3 >/dev/null 2>&1; then
+        if [ "${CI_SELF_HOSTED_RUN:-}" = 1 ] && [ -x "$HOME/.local/bin/plangraph" ] &&
+            cache_env=$("$HOME/.local/bin/plangraph" rust-build env) &&
+            grep -q '^SCCACHE_SERVER_UDS=' <<< "$cache_env"; then
+          grep -E '^(SCCACHE_[A-Z_]+=|RUSTC_WRAPPER=|CARGO_INCREMENTAL=)' <<< "$cache_env" >> "$GITHUB_ENV"
+        elif command -v python3 >/dev/null 2>&1; then
           PYTHONPATH="$PWD/src" python3 -m plangraph.spawner.host_ready --cargo-cache-env "$GITHUB_ENV"
         elif command -v python >/dev/null 2>&1; then
           PYTHONPATH="$PWD/src" python -m plangraph.spawner.host_ready --cargo-cache-env "$GITHUB_ENV"

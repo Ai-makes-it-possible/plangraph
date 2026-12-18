@@ -91,8 +91,10 @@ GitHub logs. The remaining non-Python CI jobs need the same treatment separately
 The build job compiles one nextest archive. The build and test jobs use private
 bubblewrap mount namespaces to give embedded Cargo paths the same names on
 each runner. Linux self-hosted Rust runners need `bwrap` and unprivileged user
-namespaces. An archive build using sccache starts its compiler cache inside
-the namespace so the daemon resolves those paths. Each shard downloads and
+namespaces. A managed host uses its sccache service socket from inside the
+archive namespace and resolves compiler paths in the client. Runners without
+a managed service start an isolated cache for the archive and stop it on exit.
+Each shard downloads and
 extracts into a unique runner temp
 directory and writes its JUnit report there. The Python 3.14 native-writer
 pass reuses its shard's extracted binaries. The first shard checks the unpartitioned archive for runnable tests when packages are

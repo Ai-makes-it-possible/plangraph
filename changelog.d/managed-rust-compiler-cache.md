@@ -1,0 +1,1 @@
+Deploy one systemd-owned sccache service per build host with storage on the profile's build drive. Keep compiler execution in the client, reject daemon startup from managed Cargo clients, and report cache hits and errors in oversight.

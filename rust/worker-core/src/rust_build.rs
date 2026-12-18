@@ -16,6 +16,12 @@ pub const ENV_INCREMENTAL: &str = "PLANGRAPH_RUST_BUILD_INCREMENTAL";
 pub const ENV_MIN_JOBS: &str = "PLANGRAPH_RUST_BUILD_MIN_JOBS";
 pub const ENV_DEBUG_INFO: &str = "PLANGRAPH_RUST_BUILD_DEBUG_INFO";
 
+/// A persistent writer reuses incremental state and a suite reuses cached compiler outputs.
+pub enum BuildMode {
+    Writer,
+    Suite,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RustBuild {
@@ -119,6 +125,18 @@ impl RustBuild {
         command.env("CARGO_INCREMENTAL", self.incremental_flag());
     }
 
+    /// A suite or fresh checkout uses compiler-cache reuse across targets.
+    pub fn configure_suite(command: &mut Command) {
+        command.env("CARGO_INCREMENTAL", "0");
+        crate::compiler_cache::configure(command);
+    }
+
+    /// Apply the shared build settings for a suite or a fresh checkout.
+    pub fn apply_suite(&self, command: &mut Command, jobs: usize) {
+        self.apply_resources(command, jobs);
+        Self::configure_suite(command);
+    }
+
     /// The cargo settings of a build as `KEY=VALUE` lines, for a caller that builds its own
     /// child environment (`plangraph rust-build env`). `primary` is the cargo pool whose busy
     /// builds share the host's threads.
@@ -139,6 +157,13 @@ impl RustBuild {
     /// debug info) always replaces the caller's value; only the job count and the test
     /// threads keep a value the caller already set.
     pub fn apply(&self, command: &mut Command, jobs: usize) {
+        self.force_incremental(command);
+        crate::compiler_cache::configure(command);
+        self.apply_resources(command, jobs);
+    }
+
+    /// Apply the settings shared by writers and suite builds.
+    fn apply_resources(&self, command: &mut Command, jobs: usize) {
         let set = |command: &Command, key: &str| {
             command
                 .get_envs()
@@ -148,7 +173,6 @@ impl RustBuild {
                     |(_, value)| value.is_some(),
                 )
         };
-        self.force_incremental(command);
         let wanted = vec![
             ("CARGO_BUILD_JOBS", jobs.to_string()),
             ("RUST_TEST_THREADS", jobs.to_string()),
@@ -174,6 +198,7 @@ fn flag(value: &str) -> Option<bool> {
 
 /// Probe the compiler afresh for a gate build and allow sccache to coexist with incremental Cargo.
 pub fn configure_policy_probe(command: &mut Command) {
+    crate::compiler_cache::configure(command);
     const MODE: &str = "SCCACHE_ALLOW_INCREMENTAL";
     let mode_is_set = command
         .get_envs()

@@ -19,6 +19,21 @@
 
 # --- unit families -------------------------------------------------------------------------------
 [[unit]]
+name = "plangraph-sccache"
+files = ["plangraph-sccache.service"]
+enable = "plangraph-sccache.service"
+hosts = ["worker", "keeper", "wsl"]
+env_files = ["plangraph.env"]
+first_run = "the user service stays active and the cargo.cache oversight check reports hits, misses and errors for the host"
+
+[[unit]]
+name = "plangraph-sccache-check"
+files = ["plangraph-sccache-check.service", "plangraph-sccache-check.timer"]
+hosts = ["worker", "wsl"]
+env_files = ["plangraph.env"]
+first_run = "the timer journals one cargo.cache line and the worker's oversight inbox records cache failures"
+
+[[unit]]
 name = "plangraph-host-sync"
 files = ["plangraph-host-sync.service", "plangraph-host-sync.timer"]
 hosts = ["all"]
