@@ -353,10 +353,14 @@ pub(super) fn writer_attempt(
                 Ok(()) => return Ok(0),
                 Err(failure) => {
                     let failures = push_failure(record, &head, &failure);
-                    if push::cargo_refusal(&failure) {
+                    if push::cargo_refusal(&failure) || failure.starts_with("publication pending:")
+                    {
                         record["push_pending"] = json!(head);
                         return Err((7, format!("push deferred on {head}: {failure}")));
                     }
+                    let fields = record.as_object_mut().unwrap();
+                    fields.remove("push_pending");
+                    fields.remove("push_publication_request");
                     if awaiting_review
                         || failures > PUSH_FIXES
                         || round_cap(record)

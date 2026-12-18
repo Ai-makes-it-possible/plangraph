@@ -1,1 +1,1 @@
-- Scope native writer commit checks to the current destination branch so resumed pushes validate only newly published commits.
+- Native writer publication scopes commit trailers and Class-Search to the advertised destination tip while retaining the admitted base for language checks.

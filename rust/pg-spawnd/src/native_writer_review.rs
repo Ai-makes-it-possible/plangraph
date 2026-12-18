@@ -1,7 +1,10 @@
 //! Native writer reviews, short gates and exact-head evidence.
 use super::{context, review_group, Host};
 pub(crate) use crate::native_review_verdict::review_verdict;
-use crate::{late_review, native_writer::Driver};
+use crate::{
+    late_review,
+    native_writer::{self, Driver},
+};
 use pg_worker_core::review_split::REVIEW_OUTPUT_SECTION;
 use pg_worker_core::run::record_io::atomic_write_private;
 use serde_json::{json, Value};
@@ -79,6 +82,25 @@ fn skipped_items(brief: &str, log: &str) -> Vec<String> {
 }
 
 impl Host {
+    /// Save the production batch's active writer record before any restored actions start.
+    pub(super) fn activate_batch(
+        &mut self,
+        record: &mut Value,
+        steps: &Path,
+        base: &str,
+    ) -> Result<(), String> {
+        native_writer::clear_ended(record, native_writer::SAVED_REOPEN_FIELDS);
+        super::commands::mark_process(record);
+        record["batch_steps_file"] = json!(steps);
+        record["base_sha"] = json!(base);
+        record["admitted_base_sha"] = record["base_sha"].clone();
+        record["status"] = json!("running");
+        record["effort"] = json!(self.effort);
+        record["requested_model"] = json!(super::WRITER_MODEL);
+        record["manifest"] = native_writer::manifest(record, &self.brief, 1);
+        self.save(record)
+    }
+
     pub(super) fn review_delta_base<'a>(
         &self,
         base: &'a str,

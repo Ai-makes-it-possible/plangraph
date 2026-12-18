@@ -1,7 +1,9 @@
 //! Action and persistence interfaces of the batch step runner.
 use pg_worker_core::batch_steps::{
-    BatchSteps, CiClass, Claim, FastChecks, Fix, Push, Review, TrainJoin, Worktree, Write,
+    BatchSteps, CiClass, Claim, FastChecks, Fix, Push, Review, StepAttempt, TrainJoin, Worktree,
+    Write,
 };
+use serde_json::Value;
 
 /// One method per step type. An `Err` is a failed attempt and carries its reason.
 pub trait StepActions {
@@ -21,7 +23,15 @@ pub trait StepActions {
     fn fast_checks(&mut self, head: &str) -> Result<FastChecks, String>;
     fn review(&mut self, head: &str, stamp: &str) -> Result<Review, String>;
     fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String>;
-    fn push(&mut self, head: &str, stamp: &str, review: &str) -> Result<Push, String>;
+    /// Recover the exact push attempt before allowing any further step.
+    /// The outer error parks the intent, the inner error is a completed refusal.
+    fn push_attempt(
+        &mut self,
+        head: &str,
+        stamp: &str,
+        review: &str,
+        sink: &mut dyn StageSink,
+    ) -> Result<Result<Push, String>, String>;
     fn ci_class(&mut self, head: &str, pr: u64) -> Result<CiClass, String>;
     fn train_join(
         &mut self,
@@ -38,6 +48,16 @@ pub trait StageSink {
     /// Record intent when an action cannot safely be repeated after an interruption.
     fn before_attempt(&mut self, _step: &str, _index: usize, _attempt: u32) -> Result<(), String> {
         Ok(())
+    }
+
+    /// Read or update the publication evidence in the active push intent.
+    fn publication(&mut self, _updated: Option<&Value>) -> Result<Option<Value>, String> {
+        Err("batch push intent unavailable".into())
+    }
+
+    /// Retain a candidate row's stage identity when completing a split checkpoint.
+    fn settle_row(&mut self, row: StepAttempt) -> Result<StepAttempt, String> {
+        Ok(row)
     }
 
     fn record(&mut self, steps: &BatchSteps) -> Result<(), String>;

@@ -66,28 +66,12 @@ pub fn push_with_receipt(
     let receipt = local_green_receipt(repo, head)?;
     let designated = receipt_ref_for(&target);
 
-    // The lease must come from the push destination, which can differ from the fetch URL.
-    let urls = run(&["remote", "get-url", "--push", "--all", "origin"])?;
-    let urls: Vec<_> = urls.lines().collect();
-    let [url] = urls.as_slice() else {
-        return Err("managed lane push requires one origin push destination".into());
-    };
-    let advertised =
-        run(&["ls-remote", "--refs", "--", url, &target, &designated]).map_err(|_| {
-            format!("could not read {target} and its receipt from the origin push destination")
-        })?;
-    let advertised_oid = |reference: &str| {
-        advertised
-            .lines()
-            .filter_map(|row| row.split_once('\t'))
-            .find_map(|(oid, name)| (name == reference).then_some(oid))
-            .unwrap_or_default()
-    };
-    let old_receipt = advertised_oid(&designated);
-    if advertised_oid(&target) == head {
+    let url = push_endpoint(&mut run)?;
+    let advertised = RemoteRefs::read(&url, &target, Some(&designated), &mut run)?;
+    if advertised.tip == head {
         // Git omits up-to-date branches from pre-push input. A retry may confirm the same pair,
         // but it cannot replace a receipt by pushing it alone.
-        return if old_receipt == receipt {
+        return if advertised.receipt == receipt {
             Ok(())
         } else {
             Err(format!(
@@ -96,20 +80,98 @@ pub fn push_with_receipt(
         };
     }
 
-    let lease = format!("--force-with-lease={designated}:{old_receipt}");
+    push_pair(
+        &lane_update,
+        &designated,
+        &receipt,
+        &advertised.receipt,
+        None,
+        &mut run,
+    )
+}
+
+/// Resolve the push endpoint itself, since fetch may use a different repository.
+fn push_endpoint(
+    run: &mut impl FnMut(&[&str]) -> Result<String, String>,
+) -> Result<String, String> {
+    let urls = run(&["remote", "get-url", "--push", "--all", "origin"])
+        .map_err(|_| "could not resolve the origin push destination")?;
+    let urls: Vec<_> = urls.lines().collect();
+    match urls.as_slice() {
+        [url] if !url.is_empty() => Ok((*url).to_owned()),
+        _ => Err("managed push requires one origin push destination".into()),
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+struct RemoteRefs {
+    tip: String,
+    receipt: String,
+}
+
+impl RemoteRefs {
+    /// Observe exactly the requested refs at the push endpoint without tracking refs.
+    fn read(
+        endpoint: &str,
+        target: &str,
+        receipt: Option<&str>,
+        run: &mut impl FnMut(&[&str]) -> Result<String, String>,
+    ) -> Result<Self, String> {
+        let mut args = vec!["ls-remote", "--refs", "--", endpoint, target];
+        args.extend(receipt);
+        let response = run(&args)
+            .map_err(|_| format!("could not read {target} from the origin push destination"))?;
+        let mut refs = Self {
+            tip: String::new(),
+            receipt: String::new(),
+        };
+        for line in response.lines() {
+            let (oid, name) = line
+                .split_once('\t')
+                .ok_or("malformed remote ref response")?;
+            let slot = if name == target {
+                &mut refs.tip
+            } else if Some(name) == receipt {
+                &mut refs.receipt
+            } else {
+                // Git matches ref patterns against suffixes as well as exact names.
+                continue;
+            };
+            if !slot.is_empty() || !full_oid(oid) {
+                return Err("invalid remote ref object in publication response".into());
+            }
+            *slot = oid.into();
+        }
+        Ok(refs)
+    }
+}
+
+/// Send a lane and its receipt atomically through the ordinary hook.
+fn push_pair(
+    head_update: &str,
+    designated: &str,
+    receipt: &str,
+    old_receipt: &str,
+    head_lease: Option<&str>,
+    run: &mut impl FnMut(&[&str]) -> Result<String, String>,
+) -> Result<(), String> {
+    let receipt_lease = format!("--force-with-lease={designated}:{old_receipt}");
     let receipt_update = format!("{receipt}:{designated}");
-    run(&[
+    let mut args = vec![
         "--no-replace-objects",
         "push",
         "--atomic",
         "--no-follow-tags",
-        &lease,
-        "origin",
-        &lane_update,
-        &receipt_update,
-    ])
-    .map(|_| ())
+        &receipt_lease,
+    ];
+    args.extend(head_lease);
+    args.extend(["origin", head_update, &receipt_update]);
+    run(&args).map(|_| ())
 }
+
+/// Durable evidence used by the owning host to recover its accepted push.
+#[path = "push_with_receipt.rs"]
+pub mod push_with_receipt;
 
 /// Fetch the named lane and its designated receipt from origin in one transaction.
 /// Only the freshly fetched pair can satisfy this check.
@@ -157,3 +219,7 @@ pub fn fetch_lane_receipt(repo: &Path, head: &str, target: &str) -> Result<(), S
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "push_with_receipt_tests.rs"]
+mod publication_tests;

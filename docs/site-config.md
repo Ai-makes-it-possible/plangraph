@@ -200,3 +200,6 @@ shared drive lock and reports failures to persist it. The cursor is reserved onl
 round-robin selection.
 Lab turns receive the writer's Cargo settings, admitted item keys and scrub-word
 path through the jail's environment.
+On resume, the write probe uses the same systemd scope and Landlock policy as
+the turn. It checks the linked worktree's Git metadata, the shared object
+directory and the run's admitted Cargo target before Codex resumes the session.

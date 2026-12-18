@@ -16,6 +16,7 @@ pub(crate) use effort::writer_effort;
 #[path = "native_writer_merge.rs"]
 mod merge;
 use pg_worker_core::cargo_build_target::{Placement, PIN_ENV};
+use pg_worker_core::fast_check_stamp::push_with_receipt::Pending as PendingPublication;
 use pg_worker_core::run::lifecycle;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -28,6 +29,17 @@ use std::{
 /// Lead native Codex writer model and its default effort.
 const WRITER_MODEL: &str = "gpt-6.2-sol";
 const WRITER_EFFORT: &str = "high";
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PublicationPurpose {
+    Accepted,
+    QuotaStop,
+}
+
+enum WriterInvocation<'a> {
+    Turn(Option<&'a str>),
+    WriteProbe(&'a Path),
+}
+
 /// A push target must be a branch ref.
 fn check_push_ref(card: &Value) -> Result<(), String> {
     match card["push_ref"].as_str() {
@@ -168,46 +180,43 @@ impl Host {
         Err("disk_low: native writer has no admitted cargo target".into())
     }
 
-    /// Push `head` to `target` with its receipt in one push (a lane gets its designated receipt
-    /// ref, any other branch is pushed alone). The caller holds the mutation guard.
-    fn publish_head(&mut self, head: &str, target: &str) -> Result<(), String> {
-        // Writer work is done. Host reclamation takes its own exclusive lease.
-        self.end_cargo_target(false);
-        // Resolve the target on the owning host, outside the Codex .git masks.
-        if !cfg!(test)
-            || commands::read_record(&self.record_path)
-                .is_ok_and(|record| record.get("cargo_build").is_some())
-        {
-            let pin = self
-                .cargo_build()
-                .map_err(|error| format!("cargo push preflight: {error}"))?;
-            pg_worker_core::disk_runtime::pre_push_cargo(&self.cwd, &pin)
-                .map_err(|error| format!("cargo push preflight: {error}"))?;
-        }
-        let record = if self.record_path.is_file() {
-            commands::read_record(&self.record_path)?
-        } else {
-            Value::Null
-        };
-        let launch_base = record["admitted_base_sha"]
-            .as_str()
-            .or(record["base_sha"].as_str());
-        pg_worker_core::fast_check_stamp::push_with_receipt(&self.cwd, head, target, |args| {
-            let mut command = self.command("git");
+    /// Run publication Git with the pinned Cargo environment only when the hook needs it.
+    fn publication_git(&self, args: &[&str]) -> Result<String, String> {
+        let mut command = self.command("git");
+        command
+            .arg("-C")
+            .arg(&self.cwd)
+            .args(args)
+            .env("GIT_TERMINAL_PROMPT", "0");
+        if matches!(args, ["push", ..] | ["--no-replace-objects", "push", ..]) {
             self.apply_cargo_target(&mut command)?;
             command.env_remove("PLANGRAPH_WRITER_LAUNCH_BASE");
-            if let Some(base) = launch_base {
-                command.env("PLANGRAPH_WRITER_LAUNCH_BASE", base);
+            if self.record_path.is_file() {
+                let record = commands::read_record(&self.record_path)?;
+                if let Some(base) = record["admitted_base_sha"]
+                    .as_str()
+                    .or(record["base_sha"].as_str())
+                {
+                    command.env("PLANGRAPH_WRITER_LAUNCH_BASE", base);
+                }
             }
-            output(
-                command
-                    .arg("-C")
-                    .arg(&self.cwd)
-                    .args(args)
-                    .env("PLANGRAPH_NATIVE_PUSH_RECORD", "1"),
-            )
-        })
+            let state = self
+                .record_path
+                .parent()
+                .ok_or("record directory missing")?;
+            let trace =
+                tempfile::NamedTempFile::new_in(state).map_err(|error| error.to_string())?;
+            command
+                .env("PLANGRAPH_NATIVE_PUSH_RECORD", "1")
+                .env("GIT_TRACE2_EVENT", trace.path());
+            return output(&mut command).map_err(|failure| {
+                let trace = fs::read_to_string(trace.path()).unwrap_or_default();
+                preflight::trace_push_failure(&trace, failure)
+            });
+        }
+        output(&mut command)
     }
+
     fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
         let mut command = Command::new(program);
         command.env("PATH", &self.tool_path);
@@ -241,12 +250,39 @@ impl Host {
         self.writer_command_for_platform(codex, session, directory, cfg!(windows))
     }
 
+    /// Build the same turn command for an explicit platform in fixtures.
     fn writer_command_for_platform(
         &self,
         codex: impl AsRef<std::ffi::OsStr>,
         session: Option<&str>,
         directory: &Path,
         windows: bool,
+    ) -> Result<Command, String> {
+        self.sandboxed_writer_command(codex, directory, windows, WriterInvocation::Turn(session))
+    }
+
+    /// Build the probe with the writer's lease, workspace-write roots and lab scope.
+    fn write_probe_command(&self, codex: &Path) -> Result<Command, String> {
+        let directory = self
+            .record_path
+            .parent()
+            .ok_or("record directory missing")?;
+        let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+        self.sandboxed_writer_command(
+            codex,
+            directory,
+            cfg!(windows),
+            WriterInvocation::WriteProbe(&executable),
+        )
+    }
+
+    /// Prepare the shared environment and mounting policy for an exec turn or a write probe.
+    fn sandboxed_writer_command(
+        &self,
+        codex: impl AsRef<std::ffi::OsStr>,
+        directory: &Path,
+        windows: bool,
+        invocation: WriterInvocation<'_>,
     ) -> Result<Command, String> {
         let pin = self.cargo_build()?;
         let cargo_target = self.prepare_turn_target(&pin)?;
@@ -289,16 +325,6 @@ impl Host {
             command.env("PLANGRAPH_SCRUB_WORDS", words);
         }
 
-        // Exec-level flags apply to fresh and resumed turns, including saved sessions
-        // whose sandbox permissions were built from an earlier invocation.
-        command.arg("exec").arg("--cd").arg(&self.cwd);
-        command.arg("--add-dir").arg(&git_dirs[1]);
-        if git_dirs[0] != git_dirs[1] {
-            command.arg("--add-dir").arg(&git_dirs[0]);
-        }
-        if let Some(id) = session {
-            command.args(["resume", id]);
-        }
         let settings = pg_worker_core::rust_build::RustBuild::current();
         let running = pg_worker_core::cargo_pool::busy_slots(&pin.primary).unwrap_or(1);
         let jobs = settings.jobs(pg_worker_core::cargo_pool::host_cores(), running);
@@ -307,20 +333,52 @@ impl Host {
             .env("PLANGRAPH_CARGO_TARGET_DIR", &pin.primary)
             .env("CARGO_TARGET_DIR", cargo_target)
             .env("CARGO_BUILD_BUILD_DIR", cargo_target)
-            .args(["--json"])
-            .args(model_args(&self.effort))
-            .args(["-c", "approval_policy=never"])
-            .args(crate::native_writer_sandbox::sandbox_args(&roots).map_err(|e| e.to_string())?)
-            .arg("-o")
-            .arg(directory.join(if self.lab.enabled {
-                "lab-tmp/native.last"
-            } else {
-                "native.last"
-            }))
-            .arg("-")
             .current_dir(&self.cwd);
+        let sandbox =
+            crate::native_writer_sandbox::sandbox_args(&roots).map_err(|e| e.to_string())?;
+        let probe = match invocation {
+            WriterInvocation::Turn(session) => {
+                // Exec-level flags also apply when the saved session predates the current roots.
+                command.arg("exec").arg("--cd").arg(&self.cwd);
+                command.arg("--add-dir").arg(&git_dirs[1]);
+                if git_dirs[0] != git_dirs[1] {
+                    command.arg("--add-dir").arg(&git_dirs[0]);
+                }
+                if let Some(id) = session {
+                    command.args(["resume", id]);
+                }
+                command
+                    .args(["--json"])
+                    .args(model_args(&self.effort))
+                    .args(["-c", "approval_policy=never"])
+                    .args(sandbox)
+                    .arg("-o")
+                    .arg(directory.join(if self.lab.enabled {
+                        "lab-tmp/native.last"
+                    } else {
+                        "native.last"
+                    }))
+                    .arg("-");
+                None
+            }
+            WriterInvocation::WriteProbe(executable) => {
+                command
+                    .arg("sandbox")
+                    .args(sandbox)
+                    .args(["-c", "approval_policy=never", "--"])
+                    .arg(executable)
+                    .arg("--child-check-writes");
+                preflight::write_probe_args(
+                    &mut command,
+                    &git_dirs,
+                    cargo_target,
+                    self.lab.enabled.then(|| directory.join("lab-tmp")),
+                );
+                Some(executable)
+            }
+        };
         if self.lab.enabled {
-            return self.lab_writer_command(command, roots, directory, cargo_target);
+            return self.lab_writer_command(command, roots, directory, cargo_target, probe);
         }
         Ok(command)
     }
@@ -471,6 +529,7 @@ impl Host {
         fs::write(stamp, format!("{}\n{skips}", text.trim_end_matches('\n'))).map_err(Into::into)
     }
 }
+
 #[rustfmt::skip]
 fn receipt_text(text: &str) -> &str {
     let Some((receipt, block)) = text.rsplit_once("\nskips ") else { return text };
@@ -774,35 +833,10 @@ impl Driver for Host {
         Ok(())
     }
     fn push(&mut self, head: &str) -> Result<Option<String>, String> {
-        let Some(target) = self.push_ref.clone() else {
-            return Ok(None);
-        };
-        let _guard = crate::writer_control::mutation_guard(&self.record_path)?;
-        self.publish_head(head, &target)?;
-        if self.lab.enabled {
-            let branch = target
-                .strip_prefix("refs/heads/")
-                .ok_or("invalid lab lane ref")?;
-            let base = self
-                .base_ref
-                .strip_prefix("refs/heads/")
-                .ok_or("invalid lab base ref")?;
-            pg_spawnd::step_runner_shell::draft_pr(
-                branch,
-                Some(base),
-                None,
-                &format!("Lab writer {}", self.run_id),
-                "Held-out checks passed. Human review and merge required.",
-                |args| {
-                    output(
-                        self.command(&args[0])
-                            .current_dir(&self.cwd)
-                            .args(&args[1..]),
-                    )
-                },
-            )?;
-        }
-        Ok(Some(target))
+        self.push_owned(head, PublicationPurpose::Accepted)
+    }
+    fn push_at_quota(&mut self, head: &str) -> Result<Option<String>, String> {
+        self.push_owned(head, PublicationPurpose::QuotaStop)
     }
     /// Only managed lanes can receive a head awaiting review.
     fn push_for_review(&mut self, head: &str) -> Result<Option<String>, String> {
@@ -874,6 +908,26 @@ impl Host {
             .as_object_mut()
             .ok_or("invalid writer record")?
             .remove("work_copy_observation_error");
+        if let Ok(saved) = commands::read_record(&self.record_path) {
+            if let Some(target) = publication::admitted_push_ref(&saved) {
+                record["admitted_push_ref"] = json!(target);
+            }
+            let publication = &saved["push_publication"];
+            if publication.is_object()
+                && publication["authority"]["session"] == record["session_id"]
+                && (publication["authority"]["head"] == record["final_head"]
+                    || publication["authority"]["head"] == record["push_pending"])
+            {
+                record["push_publication"] = publication.clone();
+            }
+        }
+        if let Some(target) = self
+            .push_ref
+            .as_deref()
+            .filter(|_| record["admitted_push_ref"].is_null())
+        {
+            record["admitted_push_ref"] = json!(target);
+        }
         if let Some(directory) = self.record_path.parent() {
             crate::native_steer::project_admissions(directory, &mut record)?;
             let output = self.output_directory();
@@ -959,6 +1013,8 @@ mod context;
 mod drops;
 #[path = "native_writer_preflight.rs"]
 pub(crate) mod preflight;
+#[path = "native_writer_publication.rs"]
+mod publication;
 #[path = "native_writer_review.rs"]
 mod review;
 #[path = "native_writer_review_group.rs"]
@@ -977,6 +1033,8 @@ use review::{review_run_text, review_verdict};
 #[cfg(test)]
 #[path = "native_writer_base_tests.rs"]
 mod base_tests;
+#[cfg(all(test, unix))]
+pub(crate) use base_tests::check_host_publication_retry;
 #[cfg(test)]
 #[path = "native_writer_review_range_tests.rs"]
 mod review_range_tests;

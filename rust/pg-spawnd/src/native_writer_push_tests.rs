@@ -105,7 +105,12 @@ fn accepted_batch_releases_capacity_and_preserves_its_resume_identity() {
 fn accepted_head_retries_host_cargo_preflight_without_a_writer_or_review() {
     let mut driver = Fake {
         push_failures: 1,
-        push_error: Some("cargo push preflight: cache lease held"),
+        push_error: Some(concat!(
+            "command failed (exit status: 1):\n",
+            "  pg-policy build: cargo lease unavailable: OSError: [Errno 30] ",
+            "Read-only file system: '/readonly/plangraph/cargo-target.plangraph-lock'\n",
+            "error: failed to push some refs"
+        )),
         ..fake()
     };
     let blocked = run(&mut driver, json!({}), "brief");
@@ -127,6 +132,51 @@ fn accepted_head_retries_host_cargo_preflight_without_a_writer_or_review() {
     assert_eq!(driver.pushed, ["final-head", "final-head"]);
     assert_eq!(driver.calls, [None]);
     assert_eq!(driver.reviews.len(), 1);
+}
+
+/// Recover a legacy marker only with exact checks and seats for the admitted writer.
+#[test]
+fn follow_up_push_retry_recovers_a_legacy_seated_head() {
+    let mut driver = Fake {
+        push_failures: 1,
+        push_error: Some("cargo push preflight: fixture lease held"),
+        ..fake()
+    };
+    let mut blocked = run(&mut driver, json!({"cwd":"/fixture/worktree"}), "brief");
+    assert_eq!(blocked["push_pending"], "final-head");
+    blocked["review_status"] = json!(REVIEW_DEFERRED);
+    blocked["reviews"][0]["head_acceptance"]["fast_checks"] = blocked["fast_checks"].clone();
+
+    for changed in ["seat", "session", "deferred", "checks-only"] {
+        let mut unproven = blocked.clone();
+        match changed {
+            "seat" => unproven["reviews"][0]["head_acceptance"]["seat_runs"] = json!([""]),
+            "session" => {
+                unproven["reviews"][0]["head_acceptance"]["writer"]["session_id"] =
+                    json!("another-session")
+            }
+            "deferred" => unproven["review_deferred_head"] = json!("final-head"),
+            "checks-only" => unproven["writer_checks_only"] = json!({"head":"final-head"}),
+            _ => unreachable!(),
+        }
+        let refused = run_resume(&mut driver, unproven, "same-session", "retry");
+        assert_eq!(refused["status"], "failed", "{changed}: {refused}");
+        assert_eq!(driver.pushed, ["final-head"]);
+    }
+
+    let resumed = run_resume(&mut driver, blocked, "same-session", "retry");
+    assert_eq!(resumed["status"], "completed", "{resumed}");
+    assert!(resumed["review_status"].is_null());
+    assert_eq!(resumed["pushed"], "refs/heads/lane/fixture");
+    assert_eq!(driver.calls, [None]);
+    assert_eq!(driver.reviews.len(), 1);
+}
+
+/// Observing the exact ref update after a lost reply leaves no push for a retry.
+#[test]
+#[cfg(unix)]
+fn accepted_head_push_hooks_once() {
+    crate::native_writer_host::check_host_publication_retry();
 }
 
 /// Reopening an accepted request preserves it through a missing stamp and another cap refusal.

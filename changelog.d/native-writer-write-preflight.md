@@ -1,1 +1,1 @@
-Verify native writer Git and Cargo write access inside Codex before submitting the prompt.
+- Probe writes to the admitted Git worktree, Cargo target and applicable cache directories inside the native Codex sandbox before fresh and resumed turns.

@@ -281,12 +281,15 @@ impl Runner {
                 head,
                 stamp,
                 review,
-            } => Step::Push {
-                head: head.clone(),
-                stamp: stamp.clone(),
-                review: review.clone(),
-                result: attempt!("push", actions.push(head, stamp, review)),
-            },
+            } => {
+                sink.before_attempt("push", self.progress.index, self.progress.attempt)?;
+                Step::Push {
+                    head: head.clone(),
+                    stamp: stamp.clone(),
+                    review: review.clone(),
+                    result: wrap(actions.push_attempt(head, stamp, review, sink)?),
+                }
+            }
             State::CiClass { head, pr } => Step::CiClass {
                 head: head.clone(),
                 pr: *pr,
@@ -331,7 +334,7 @@ impl Runner {
                 }
             };
             let ended = clock().max(started);
-            let row = StepAttempt {
+            let row = match sink.settle_row(StepAttempt {
                 step,
                 stage: Stage {
                     step_index: index,
@@ -339,7 +342,16 @@ impl Runner {
                     started_at_ms: started,
                     ended_at_ms: ended,
                 },
+            }) {
+                Ok(row) => row,
+                Err(reason) => {
+                    return Outcome::NotSaved {
+                        step_index: index,
+                        reason,
+                    }
+                }
             };
+            let ended = row.stage.ended_at_ms;
             let name = step_name(&row.step);
             self.steps.rows.push(row);
             if let Err(reason) = self.steps.validate() {

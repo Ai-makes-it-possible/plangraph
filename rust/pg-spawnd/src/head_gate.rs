@@ -9,6 +9,9 @@ use std::{
 
 #[path = "head_gate_policy.rs"]
 mod policy_binary;
+#[path = "head_gate_remote.rs"]
+mod remote;
+use remote::remote_head;
 
 /// The inputs pinned by the writer's run record.
 pub struct Gate<'a> {
@@ -119,7 +122,7 @@ pub fn run_with(
     run_for_push_with(gate, None, command, prepare_policy)
 }
 
-/// Scope commit checks to the current destination when a writer has a push branch.
+/// Scope the commit checks to an admitted push branch's advertised tip.
 pub fn run_for_push_with(
     gate: &Gate<'_>,
     target: Option<&str>,

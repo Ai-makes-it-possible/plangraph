@@ -1,5 +1,5 @@
 //! Codex turn transport and private follow-up briefs on the writer host.
-use super::preflight::{preflight, probe_writes};
+use super::preflight::preflight;
 use super::Host;
 use pg_worker_core::host_readiness::{bwrap_start_failure, sandbox_unavailable};
 use serde_json::Value;
@@ -103,18 +103,7 @@ pub(super) fn execute(host: &Host, session: Option<&str>, prompt: &str) -> Resul
         session,
         prompt,
         || host.confirm_disk_floor(2, || host.free()),
-        |host, codex, command| {
-            if session.is_none() {
-                preflight(host, codex, command)
-            } else {
-                probe_writes(
-                    host,
-                    codex,
-                    command,
-                    &mut pg_worker_core::host_command::capture,
-                )
-            }
-        },
+        preflight,
     )
 }
 

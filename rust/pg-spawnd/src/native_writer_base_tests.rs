@@ -173,7 +173,7 @@ fn base_ref_that_exists_only_in_the_host_repo_starts_and_pushes_its_result() {
     );
     let head = git_in(&host.cwd, &["rev-parse", "HEAD"]);
     assert_eq!(
-        host.push(&head).unwrap().as_deref(),
+        host.push_at_quota(&head).unwrap().as_deref(),
         Some("refs/heads/phase/local-result")
     );
     let origin = dir.path().join("origin.git");
@@ -181,11 +181,27 @@ fn base_ref_that_exists_only_in_the_host_repo_starts_and_pushes_its_result() {
         git_in(&origin, &["rev-parse", "refs/heads/phase/local-result"]),
         head
     );
+    let saved = commands::read_record(&host.record_path).unwrap();
+    assert_eq!(saved["push_publication"]["authority"]["quota_stop"], true);
+    assert_eq!(saved["push_publication"]["pending"]["entered_git"], true);
+    assert!(saved["push_publication"]["pending"]["stamp"]
+        .as_str()
+        .unwrap()
+        .is_empty());
+    fs::write(host.cwd.join("tracked"), "staged fixture").unwrap();
+    git_in(&host.cwd, &["add", "tracked"]);
+    let refusal = host.push_at_quota(&head).unwrap_err();
+    assert!(
+        refusal.contains("HEAD or tracked files changed"),
+        "{refusal}"
+    );
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[path = "native_writer_base_push_tests.rs"]
 mod push_tests;
+#[cfg(unix)]
+pub(crate) use push_tests::check_host_publication_retry;
 
 #[test]
 fn batch_fix_merge_card_starts_conflicting_merge_from_an_older_base() {
