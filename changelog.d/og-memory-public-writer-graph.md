@@ -1,0 +1,1 @@
+- Route launcher memory through a dedicated writer graph with explicit credentials, public project scopes and configured private identifiers checked in both directions.

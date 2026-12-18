@@ -233,6 +233,11 @@ notifier is one executable, without shell evaluation; delivery failure exits 1.
 Git writes retain normal hook/runtime behavior, without the inspection helper's
 hook suppression or its query timeout. No credentials or Git config are changed.
 
+The PR conflict probe uses the shared cleanup policy before creating a
+disposable checkout. On hosts with a configured work root, probe checkouts use
+the repository's managed `review` directory. The cleanup journal records
+removal, and a refused cleanup retains the registered checkout.
+
 Hook discovery follows each selected checkout's effective `core.hooksPath`
 (including inherited and relative paths) and symlinked hook files into their
 owning checkout. Targets outside `$HOME/code`, such as a dedicated

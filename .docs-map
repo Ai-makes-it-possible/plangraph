@@ -1,6 +1,8 @@
 # enforce-after: 2026-11-08
 # Docs mapping for plangraph (rule D-653)
 # New docs/<area>/<ITEM>.md fragments can satisfy the corresponding shared reference.
+rust/og-memory/** -> docs/og-memory-contract.md
+rust/og-memory/src/local_copy*.rs -> docs/og-memory-contract.md
 skills/profiling/** -> docs/TESTING.md
 rust/pg-ctx/** -> docs/repo-mirror.md
 rust/pg-hook/** -> docs/rust-hooks.md
@@ -90,6 +92,7 @@ rust/pg-spawnd/tests/mcp_run_receipts.rs -> docs/SPAWNER.md
 rust/worker-core/src/bin/pg_disk_hygiene/transient_units.rs -> docs/host-tools.md
 rust/worker-core/src/cargo_lock_holders.rs -> docs/operations/spawner-disk-admission.md
 rust/pg-repo-sync/src/preserve.rs -> docs/host-tools.md
+rust/pg-repo-sync/src/refresh.rs -> docs/host-tools.md
 rust/worker-core/src/cargo_pool_command.rs -> docs/operations/spawner-disk-admission.md
 rust/worker-core/src/cargo_cache_windows.rs -> docs/operations/spawner-disk-admission.md
 rust/plangraph-cli/src/host_sync_release/refresh_main.rs -> deploy/systemd/README.md
@@ -117,6 +120,7 @@ rust/plangraph-cli/tests/keeper_define_check.rs -> docs/KEEPER.md
 rust/plangraph-cli/src/brief_tests.rs -> CONTRIBUTING.md
 rust/pg-spawnd/src/batch_writer_brief_tests.rs -> docs/SPAWNER.md
 rust/pg-repo-sync/tests/preserve.rs -> docs/host-tools.md
+rust/pg-repo-sync/tests/refresh.rs -> docs/host-tools.md
 rust/pg-repo-sync/tests/support/sync.rs -> docs/host-tools.md
 rust/pg-spawnd/src/native_writer_check_host.rs -> docs/SPAWNER.md
 rust/plangraph-cli/src/fast_check_affected.rs -> docs/native-codex-writer.md
