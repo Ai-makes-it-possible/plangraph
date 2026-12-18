@@ -37,6 +37,9 @@ fn review_regression_alpha_keeps_observations_from_valid_records() {
         std::fs::create_dir_all(&path).unwrap();
         std::fs::write(path.join("record.json"), record).unwrap();
     }
+    let registry = repo.join(".config/plangraph/hosts.json");
+    std::fs::create_dir_all(registry.parent().unwrap()).unwrap();
+    std::fs::write(&registry, "{").unwrap();
     let observation = evaluate(&Context {
         check: &Check::test(ID, 60),
         probe: &FakeProbe::default(),
@@ -48,6 +51,10 @@ fn review_regression_alpha_keeps_observations_from_valid_records() {
         prior: Value::Null,
         now: 1000,
         heartbeat_age: None,
+        config: &crate::oversight::config::Config::parse(crate::oversight::config::BUILTIN)
+            .unwrap(),
+        host: "fixture",
+        roles: &Default::default(),
     })
     .unwrap();
     assert!(!observation.complete);
@@ -74,4 +81,16 @@ fn reports_a_head_and_writer_places_after_fifteen_minutes() {
         idle_alarm(&row, 1500).is_none(),
         "the capacity sample is stale"
     );
+}
+
+/// A continuously unused ready worker is visible while another worker is at capacity.
+#[test]
+fn ready_idle_host_is_reported_after_thirty_minutes_of_imbalance() {
+    let row = json!({"since":100,"at":1899,"ready":true,"free":6,"host":"fixture-a","loaded_host":"fixture-b"});
+    assert!(idle_alarm(&row, 1899).is_none());
+    let mut row = row;
+    row["at"] = json!(1900);
+    let alarm = idle_alarm(&row, 1900).unwrap();
+    assert_eq!(alarm.subject, "writer-places:fixture-a");
+    assert!(alarm.summary.contains("fixture-b"), "{}", alarm.summary);
 }

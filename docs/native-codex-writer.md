@@ -509,6 +509,12 @@ with an idle warm Cargo slot or an isolated temporary target. Remote checks run 
 and the writer imports the validated green receipt for the exact head before
 review or push.
 
+When build capacity forces a retry, the writer records the affected build host
+and the start of the backoff, releasing its writer place while it waits. Its
+item keys remain held. The supervisor clears the wait before retrying and
+clears stale wait markers when a new supervisor takes over. It records the
+review wait separately while a review is in flight.
+
 ## Resume a fix round
 
 `plangraph-spawn resume RUN_ID --prompt-file PATH` routes a fix round to the native
