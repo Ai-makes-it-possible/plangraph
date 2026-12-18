@@ -4,6 +4,7 @@ mod deploy_snapshot;
 mod lane_ancestry;
 mod local;
 mod merge_refresh;
+mod merged_pr_batch;
 mod refresh_observations;
 #[cfg(unix)]
 mod refresh_preview;
@@ -116,6 +117,8 @@ pub fn run(args: &[String]) -> i32 {
             serde_json::from_reader::<_, refresh_observations::Request>(input)
                 .map(refresh_observations::Request::read)
         }
+        Some("batch-merged-prs") => serde_json::from_reader::<_, merged_pr_batch::Request>(input)
+            .map(merged_pr_batch::Request::read),
         Some("batch-deploy-snapshot") => {
             return match serde_json::from_reader::<_, deploy_snapshot::Request>(input) {
                 Ok(request) => match request.read() {
@@ -135,7 +138,7 @@ pub fn run(args: &[String]) -> i32 {
             };
         }
         _ => {
-            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|batch-lane-ancestry|batch-refresh-observations|merge-refresh");
+            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|batch-lane-ancestry|batch-refresh-observations|batch-merged-prs|merge-refresh");
             return 2;
         }
     };

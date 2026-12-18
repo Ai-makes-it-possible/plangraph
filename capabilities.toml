@@ -34,5 +34,8 @@ documentation = "docs/keeper-operations.md#merge-refresh-readback"
 ["plangraph keeper-policy batch-refresh-observations"]
 documentation = "docs/keeper-operations.md#merge-refresh-readback"
 
+["plangraph keeper-policy batch-merged-prs"]
+documentation = "docs/keeper-operations.md#merge-refresh-readback"
+
 ["plangraph keeper-policy merge-refresh --dry-run"]
 documentation = "docs/keeper-operations.md#read-only-keeper-merge-refresh"

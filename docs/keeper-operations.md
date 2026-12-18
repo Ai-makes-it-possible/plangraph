@@ -333,6 +333,13 @@ Keeper calls `batch-refresh-observations` once per repository to publish
 ordinary deployment proofs and lane ancestry memo entries. Rust selects
 eligible proofs and leaves named revisions and uncertain results on the
 existing authority path.
+The deploy batch indexes default ancestry once and reuses that index for
+part ranges. `batch-merged-prs` batches cold commit associations by
+repository. It validates the merge commit, repository, and target branch and
+leaves incomplete or ambiguous results to the established lookup. Keeper
+shares the exact landing and CI observations within a refresh and reuses
+verified landing records in subsequent daemon generations. Forge batch time
+is included in `landing_warm` and `merged_pr_for`. [GitHub commit associations](https://docs.github.com/en/graphql/reference/commits)
 Match unit waits to generation intervals using the terminal timestamp minus
 `elapsed_ms` for the start. Treat ambiguous or missing matches as
 unclassified. Compare terminal passes, pending streaks and service failures by
@@ -354,7 +361,8 @@ inconclusive.
 
 On the Keeper controller, run from the checkout whose Python package matches
 the policy binary. Load the daemon's PostgreSQL and forge environment when
-the Keeper config relies on those variables.
+the Keeper config relies on those variables. Include `PG_DSN`, `PG_SCHEMA`,
+and `PG_KEEPER_BACKEND` when the unit sets them.
 
 ```sh
 KEEPER_PYTHON=$(tr '\0' '\n' < "/proc/$(systemctl --user show plangraph-keeper.service --property=MainPID --value)/cmdline" | head -n 1)

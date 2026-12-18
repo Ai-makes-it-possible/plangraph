@@ -121,3 +121,61 @@ fn keeper_deploy_batch_keeps_train_units_scoped_to_their_item() {
         );
     }
 }
+
+/// Inspect a short topic without revisiting the long default history for each range.
+#[test]
+fn keeper_deploy_range_skips_the_already_indexed_default_prefix() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path();
+    git(repo, &["init", "-qb", "main"]);
+    let tree = git(repo, &["write-tree"]);
+    let mut base = git(repo, &["commit-tree", &tree, "-m", "root"]);
+    let mut history = json!({&base: [[], {"subject":"root"}]});
+    for index in 0..128 {
+        let next = git(
+            repo,
+            &[
+                "commit-tree",
+                &tree,
+                "-p",
+                &base,
+                "-m",
+                &format!("base {index}"),
+            ],
+        );
+        history[&next] = json!([[base], {"subject":"base"}]);
+        base = next;
+    }
+    git(repo, &["update-ref", "refs/heads/main", &base]);
+    git(repo, &["checkout", "-qb", "topic"]);
+    fs::write(repo.join("note.md"), "added").unwrap();
+    git(repo, &["add", "note.md"]);
+    git(repo, &["commit", "-qm", "work\n\nPlan-Item: demo:A"]);
+    let part = git(repo, &["rev-parse", "HEAD"]);
+    git(
+        repo,
+        &["commit", "--allow-empty", "-qm", "Revert unrelated work"],
+    );
+    let followup = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-q", "main"]);
+    git(repo, &["merge", "--no-ff", "-qm", "Delivery (#7)", "topic"]);
+    let head = git(repo, &["rev-parse", "HEAD"]);
+    history[&part] = json!([[base], {"subject":"work", "merge": {"sha":head}}]);
+    history[&followup] = json!([[part], null]);
+    history[&head] = json!([[base, followup], {"subject":"Delivery (#7)"}]);
+    let result = policy(
+        "batch-deploy-snapshot",
+        json!({
+            "repo":repo,"head":head,"history":history,"trailed":{&part:["demo:A"]},"items":{"demo:A":false},
+        }),
+    );
+    assert!(result.status.success(), "{result:?}");
+    let result: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(result["proofs"]["demo:A"][1], json!([["A", "note.md"]]));
+    assert!(
+        result["range_visits"]
+            .as_u64()
+            .is_some_and(|visits| visits <= 4),
+        "{result}"
+    );
+}

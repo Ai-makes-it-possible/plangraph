@@ -1,5 +1,6 @@
 //! Batch deployment tree reads against the Keeper's pinned default-branch index.
 mod objects;
+mod topology;
 
 use objects::{Change, Objects, Read};
 use serde::Deserialize;
@@ -12,6 +13,7 @@ use std::{
     sync::LazyLock,
     time::{Duration, Instant},
 };
+use topology::Topology;
 
 type History = BTreeMap<String, (Vec<String>, Option<Commit>)>;
 type Paths = BTreeSet<Change>;
@@ -40,10 +42,9 @@ struct Merge {
 
 struct Scan<'a> {
     request: &'a Request,
-    main: HashSet<&'a str>,
+    topology: Topology<'a>,
     tagged: BTreeMap<&'a str, Vec<&'a str>>,
     ranges: RefCell<RangeCache<'a>>,
-    deadline: Instant,
 }
 
 impl Request {
@@ -58,12 +59,10 @@ impl Request {
         objects.commit_tree(&self.head)?;
         let mut scan = Scan {
             request: &self,
-            main: HashSet::new(),
+            topology: Topology::new(&self.history, &self.head, deadline)?,
             tagged: BTreeMap::new(),
             ranges: RefCell::default(),
-            deadline,
         };
-        scan.main = scan.walk(&self.head, &HashSet::new(), true)?;
         for (sha, names) in &self.trailed {
             if self.history.contains_key(sha) {
                 for name in names {
@@ -97,6 +96,7 @@ impl Request {
             "repository_opens": 1,
             "git_processes": 0,
             "tree_diffs": objects.diff_count(),
+            "range_visits": scan.topology.visits(),
         }))
     }
 }
@@ -110,41 +110,13 @@ impl<'a> Scan<'a> {
             .ok_or("missing pinned deploy history")
     }
 
-    /// Traverse the pinned graph with Git's first-parent and excluded-history options.
-    fn walk(
-        &self,
-        start: &'a str,
-        excluded: &HashSet<&str>,
-        first_parent: bool,
-    ) -> Read<HashSet<&'a str>> {
-        let mut todo = vec![start];
-        let mut seen = HashSet::new();
-        while let Some(sha) = todo.pop() {
-            if Instant::now() >= self.deadline {
-                return Err("deployment batch deadline elapsed");
-            }
-            if excluded.contains(sha) || !seen.insert(sha) {
-                continue;
-            }
-            let parents = &self.row(sha)?.0;
-            todo.extend(
-                parents
-                    .iter()
-                    .take(if first_parent { 1 } else { parents.len() })
-                    .map(String::as_str),
-            );
-        }
-        Ok(seen)
-    }
-
     /// Read part scope at the same first-parent boundary used by the merge proof.
     fn range(&self, base: &'a str, tip: &'a str, first_parent: bool) -> Read<Rc<HashSet<&'a str>>> {
         let key = (base, tip, first_parent);
         if let Some(range) = self.ranges.borrow().get(&key) {
             return Ok(Rc::clone(range));
         }
-        let excluded = self.walk(base, &HashSet::new(), false)?;
-        let range = Rc::new(self.walk(tip, &excluded, first_parent)?);
+        let range = Rc::new(self.topology.range(base, tip, first_parent)?);
         self.ranges.borrow_mut().insert(key, Rc::clone(&range));
         Ok(range)
     }
@@ -152,7 +124,7 @@ impl<'a> Scan<'a> {
     /// Verify an introducing merge against the pinned first-parent and second-parent walks.
     fn landing(&self, sha: &'a str) -> Read<Option<&'a str>> {
         let (parents, meta) = self.row(sha)?;
-        if self.main.contains(sha) {
+        if self.topology.on_main(sha) {
             return Ok((parents.len() >= 2).then_some(sha));
         }
         let merge = meta
@@ -161,7 +133,7 @@ impl<'a> Scan<'a> {
             .ok_or("unknown deploy landing")?;
         let parents = &self.row(&merge.sha)?.0;
         if parents.len() < 2
-            || !self.main.contains(merge.sha.as_str())
+            || !self.topology.on_main(&merge.sha)
             || !self.range(&parents[0], &parents[1], false)?.contains(sha)
         {
             return Err("unproven deploy landing");
@@ -233,15 +205,17 @@ impl<'a> Scan<'a> {
         let mut tagged = false;
         for &sha in self.range(base, part, train)?.iter() {
             let (parents, meta) = self.row(sha)?;
-            if meta.is_none() {
-                return Err("deploy range requires legacy cancellation proof");
-            }
-            let trailers = self
-                .request
-                .trailed
-                .get(sha)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
+            let raw;
+            let trailers = if meta.is_none() {
+                raw = objects.raw_plan_items(sha)?;
+                raw.as_slice()
+            } else {
+                self.request
+                    .trailed
+                    .get(sha)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default()
+            };
             tagged |= !trailers.is_empty();
             if trailers.iter().any(|tag| names.contains(&tag.as_str())) {
                 if parents.len() > 1 {
@@ -314,12 +288,7 @@ impl<'a> Scan<'a> {
                     continue;
                 }
                 let work = self.range(first, sha, false)?;
-                if work.iter().any(|sha| {
-                    self.request
-                        .trailed
-                        .get(*sha)
-                        .is_some_and(|tags| tags.iter().any(|tag| names.contains(&tag.as_str())))
-                }) {
+                if self.part_has_item(objects, &work, names)? {
                     out.insert(
                         sha,
                         (
@@ -331,6 +300,32 @@ impl<'a> Scan<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Include original trailer attribution for exceptional indexed rows within a train part.
+    fn part_has_item(
+        &self,
+        objects: &mut Objects,
+        work: &HashSet<&str>,
+        names: &[&str],
+    ) -> Read<bool> {
+        for sha in work {
+            let raw;
+            let tags = if self.row(sha)?.1.is_none() {
+                raw = objects.raw_plan_items(sha)?;
+                raw.as_slice()
+            } else {
+                self.request
+                    .trailed
+                    .get(*sha)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default()
+            };
+            if tags.iter().any(|tag| names.contains(&tag.as_str())) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 

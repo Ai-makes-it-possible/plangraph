@@ -23,6 +23,7 @@ pub(super) struct Objects {
     commits: HashMap<String, ObjectId>,
     trees: HashMap<ObjectId, Rc<Tree>>,
     diffs: HashMap<(Option<ObjectId>, ObjectId), Diff>,
+    plans: HashMap<String, Rc<Vec<String>>>,
 }
 
 impl Objects {
@@ -36,6 +37,7 @@ impl Objects {
             commits: HashMap::new(),
             trees: HashMap::new(),
             diffs: HashMap::new(),
+            plans: HashMap::new(),
         })
     }
 
@@ -152,14 +154,39 @@ impl Objects {
 
     /// Read Deploy trailers from the same immutable merge or topic commit as its diff.
     pub(super) fn deployment_hosts(&self, sha: &str) -> Read<BTreeSet<String>> {
+        Ok(trailer_values(&self.message(sha)?, "Deploy")
+            .iter()
+            .flat_map(|value| value.split(|c: char| c.is_whitespace() || c == ','))
+            .filter(|word| {
+                !word.is_empty()
+                    && word
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+            })
+            .map(str::to_owned)
+            .collect())
+    }
+
+    /// Read original plan trailers when the work index suppresses cancellation metadata.
+    pub(super) fn raw_plan_items(&mut self, sha: &str) -> Read<Rc<Vec<String>>> {
+        if let Some(items) = self.plans.get(sha) {
+            return Ok(Rc::clone(items));
+        }
+        let items = Rc::new(trailer_values(&self.message(sha)?, "Plan-Item"));
+        self.plans.insert(sha.to_owned(), Rc::clone(&items));
+        Ok(items)
+    }
+
+    /// Read the exact commit message from the opened object store.
+    fn message(&self, sha: &str) -> Read<String> {
         let id = ObjectId::from_hex(sha.as_bytes()).map_err(|_| "invalid deploy commit")?;
         let commit = self
             .repo
             .find_commit(id)
             .map_err(|_| "missing deploy commit")?;
-        let text = std::str::from_utf8(commit.message_raw_sloppy().as_ref())
-            .map_err(|_| "invalid deploy commit message")?;
-        Ok(host_trailers(text))
+        std::str::from_utf8(commit.message_raw_sloppy().as_ref())
+            .map(str::to_owned)
+            .map_err(|_| "invalid deploy commit message")
     }
 }
 
@@ -179,14 +206,14 @@ fn leaf(before: Option<Entry>, after: Option<Entry>) -> Option<char> {
     }
 }
 
-/// Decode Deploy from trailing trailer paragraphs, including continued values.
-fn host_trailers(message: &str) -> BTreeSet<String> {
+/// Decode trailing trailer paragraphs, preserving continued values as a single trailer.
+fn trailer_values(message: &str, label: &str) -> Vec<String> {
     static PARAGRAPH: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"\n[ \t]*\n").unwrap());
     static TRAILER: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"^[A-Za-z0-9][A-Za-z0-9-]*:[ \t]*\S").unwrap());
     let paragraphs: Vec<_> = PARAGRAPH.split(message.trim_matches('\n')).collect();
-    let mut hosts = BTreeSet::new();
+    let mut values = Vec::new();
     for paragraph in paragraphs.iter().skip(1).rev() {
         if paragraph.is_empty()
             || !paragraph
@@ -196,29 +223,24 @@ fn host_trailers(message: &str) -> BTreeSet<String> {
         {
             break;
         }
-        let mut deploy = false;
+        let mut matched = false;
         for line in paragraph.lines() {
-            let value = if line.starts_with([' ', '\t']) {
-                line
+            if line.starts_with([' ', '\t']) {
+                if matched {
+                    if let Some(value) = values.last_mut() {
+                        let value: &mut String = value;
+                        value.push(' ');
+                        value.push_str(line.trim());
+                    }
+                }
             } else {
                 let (key, value) = line.split_once(':').expect("validated trailer");
-                deploy = key.eq_ignore_ascii_case("deploy");
-                value
-            };
-            if deploy {
-                hosts.extend(
-                    value
-                        .split(|c: char| c.is_whitespace() || c == ',')
-                        .filter(|word| {
-                            !word.is_empty()
-                                && word
-                                    .bytes()
-                                    .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-                        })
-                        .map(str::to_owned),
-                );
+                matched = key.eq_ignore_ascii_case(label);
+                if matched {
+                    values.push(value.trim().to_owned());
+                }
             }
         }
     }
-    hosts
+    values
 }

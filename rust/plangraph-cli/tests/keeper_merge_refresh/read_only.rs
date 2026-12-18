@@ -50,7 +50,7 @@ fn refresh_observations_return_the_repository_cache_entries_and_leave_named_proo
             "adapter": "plangraph.keeper.evidence_git.GitAdapter", "adapter_fields": [],
             "history": {&head: [[], delivery]}, "trailed": {&head: ["demo:A", "demo:B"]},
             "commits": {"demo:A": [delivery], "demo:B": [delivery]}, "order": {&head: 0},
-            "items": {"demo:A": {"description": "ordinary"}, "demo:B": {"note": "Merge-Repo: demo #7"}},
+        "items": {"demo:A": {"description": "ordinary", "note": "Merge-Repo: demo"}, "demo:B": {"note": "Merge-Repo: demo #7"}},
             "previous": []
         }),
     );
@@ -188,4 +188,50 @@ fn dry_refresh_reports_python_import_traceback() {
         reason.contains("ModuleNotFoundError") && reason.contains("keeper_preview_missing_fixture"),
         "{reason}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn merged_pr_batch_uses_one_forge_call_and_keeps_incomplete_associations_unknown() {
+    use pg_worker_core::executable_test_support::write_executable;
+
+    let workspace = tempfile::tempdir().unwrap();
+    let gh = workspace.path().join("gh-fixture");
+    let a = "a".repeat(40);
+    let b = "b".repeat(40);
+    let c = "c".repeat(40);
+    let head = "d".repeat(40);
+    let answer = json!({"data":{"repository":{"nameWithOwner":"example/demo","defaultBranchRef":{"name":"main"},
+        "c0":{"oid":a,"associatedPullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false},"nodes":[{"number":7,"mergedAt":"2026-12-12T00:00:00Z","mergeCommit":{"oid":a},"baseRefName":"main","baseRepository":{"nameWithOwner":"example/demo"},"headRefOid":head}]}},
+        "c1":{"oid":b,"associatedPullRequests":{"totalCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]}},
+        "c2":{"oid":c,"associatedPullRequests":{"totalCount":20,"pageInfo":{"hasNextPage":true},"nodes":[]}}
+    }}});
+    write_executable(&gh, format!("#!/bin/sh\n[ \"$1\" = api ] && [ \"$2\" = graphql ] || exit 9\ncat <<'JSON'\n{answer}\nJSON\n"));
+    let checkout = workspace.path().join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    git(&checkout, &["init", "-qb", "main"]);
+    git(
+        &checkout,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "ssh://git@github.com/example/demo.git",
+        ],
+    );
+    for mode in ["example/demo", checkout.to_str().unwrap()] {
+        let result = policy(
+            "batch-merged-prs",
+            json!({"project":"demo","target_ref":"origin/main",
+            "adapter":"plangraph.keeper.evidence_ci.CIAdapter","mode":mode,"gh":gh,
+            "commits":{"demo:A":[{"sha":a},{"sha":b},{"sha":c}],"demo:B":[{"sha":a}]},"keys":["demo:A","demo:B"]}),
+        );
+        assert!(result.status.success(), "{result:?}");
+        let result: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(result["requests"], 1, "{mode}: {result}");
+        assert_eq!(result["observations"][&a]["head"]["sha"], head);
+        assert_eq!(result["observations"][&a]["number"], 7);
+        assert_eq!(result["observations"].get(&b), Some(&Value::Null));
+        assert!(result["observations"].get(&c).is_none());
+    }
 }

@@ -22,7 +22,8 @@ pub(super) struct Request {
     items: BTreeMap<String, Item>,
     previous: Vec<((String, String), Value)>,
     #[serde(default)]
-    memo_size: usize,
+    memo: Vec<(String, Value)>,
+    enabled: Option<bool>,
     timeout_seconds: Option<f64>,
 }
 
@@ -35,23 +36,25 @@ struct Item {
 impl Request {
     /// Export only complete native observations; all other reads retain their established paths.
     pub(super) fn read(self) -> Value {
-        let empty = || json!({"ancestry": {}, "deployments": {}});
-        let (Some(repo), Some(head)) = (&self.repo, &self.head) else {
-            return empty();
-        };
-        if self.adapter != "plangraph.keeper.evidence_git.GitAdapter" {
-            return empty();
-        }
-        let budget = self.timeout_seconds.unwrap_or(180.).clamp(0., 180.);
-        let started = Instant::now();
-        let time_limit = started + Duration::from_secs_f64(budget * 0.9);
-        let lane_time = time_limit.min(started + Duration::from_secs(20));
         let prior: BTreeMap<_, _> = self
             .previous
             .iter()
             .filter(|((project, _), _)| project == &self.project)
             .map(|((_, key), record)| (key.as_str(), record))
             .collect();
+        let empty =
+            || json!({"ancestry": {}, "deployments": {}, "previous": prior, "memo": self.memo});
+        let (Some(repo), Some(head)) = (&self.repo, &self.head) else {
+            return empty();
+        };
+        if self.enabled == Some(false) || self.adapter != "plangraph.keeper.evidence_git.GitAdapter"
+        {
+            return empty();
+        }
+        let budget = self.timeout_seconds.unwrap_or(180.).clamp(0., 180.);
+        let started = Instant::now();
+        let time_limit = started + Duration::from_secs_f64(budget * 0.9);
+        let lane_time = time_limit.min(started + Duration::from_secs(20));
         let mut slugs = BTreeSet::new();
         let mut input = BTreeMap::new();
         let mut records = BTreeMap::new();
@@ -70,7 +73,8 @@ impl Request {
             if self.adapter_fields.contains("deploy_changes")
                 || text
                     .lines()
-                    .any(|line| line.trim_start().starts_with("Merge-Repo:"))
+                    .filter_map(|line| line.trim_start().strip_prefix("Merge-Repo:"))
+                    .any(|hint| hint.trim() != self.project)
                 || prior.get(key.as_str()).is_some_and(|record| {
                     !record["changes"].is_null()
                         && record["text"] == text
@@ -84,14 +88,8 @@ impl Request {
             input.insert(key, explicit_hosts(&text));
             records.insert(key, (text, commits));
         }
-        let capacity = 40_000usize.saturating_sub(self.memo_size);
-        let ancestry = if capacity > 0 && !self.adapter_fields.contains("_run") && !slugs.is_empty()
-        {
-            lane_ancestry::memo(repo, head, &slugs, lane_time)
-                .unwrap_or_default()
-                .into_iter()
-                .take(capacity)
-                .collect()
+        let ancestry = if !self.adapter_fields.contains("_run") && !slugs.is_empty() {
+            lane_ancestry::memo(repo, head, &slugs, lane_time).unwrap_or_default()
         } else {
             BTreeMap::new()
         };
@@ -116,7 +114,20 @@ impl Request {
                 }
             }
         }
-        json!({"ancestry": ancestry, "deployments": deployments})
+        let mut previous: BTreeMap<_, _> = prior;
+        previous.extend(deployments.iter().map(|(key, value)| (key.as_str(), value)));
+        let new_keys: BTreeSet<_> = ancestry.keys().map(String::as_str).collect();
+        let additions = ancestry
+            .iter()
+            .map(|(key, value)| (key.clone(), json!(value)));
+        let mut memo: Vec<_> = self
+            .memo
+            .into_iter()
+            .filter(|(key, _)| !new_keys.contains(key.as_str()))
+            .chain(additions)
+            .collect();
+        memo.drain(..memo.len().saturating_sub(40_000));
+        json!({"ancestry": ancestry, "deployments": deployments, "previous": previous, "memo": memo})
     }
 
     /// Follow the index's qualified and bare matching and commit ordering.
@@ -136,7 +147,7 @@ impl Request {
 }
 
 /// Match the Keeper's qualified or bare key grammar before using it in a scan.
-fn item_id(key: &str) -> Option<&str> {
+pub(super) fn item_id(key: &str) -> Option<&str> {
     let valid = |word: &str| {
         !word.is_empty()
             && word

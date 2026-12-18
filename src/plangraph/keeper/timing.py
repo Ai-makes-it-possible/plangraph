@@ -355,12 +355,12 @@ def merge_lookup(key, fetch):
     return fetch() if refresh is None else refresh.lookup(key, fetch)
 
 
-def merge_stage_call(name, fn, *args, **kwargs):
+def merge_stage_call(name, fn, *args, attempt=True, **kwargs):
     """Time an existing call only when a background refresh owns the context."""
     refresh = _merge_refresh.get()
     if refresh is None:
         return fn(*args, **kwargs)
-    with refresh.stage(name):
+    with refresh.stage(name, attempt=attempt):
         return fn(*args, **kwargs)
 
 

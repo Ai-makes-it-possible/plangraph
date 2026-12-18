@@ -28,7 +28,7 @@ import bisect
 import json
 import re
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
@@ -705,20 +705,30 @@ class ContextMixin:
                 raise
 
         deploy_submit = partial(submit, "deploy_snapshot", attempt=False) if workers else None
-        if workers:
-            with refresh.stage("deploy_snapshot", attempt=False):
-                observations = rust_policy(
-                    dict(repo=git.repo_path(project), project=project, head=head,
-                         adapter=type(git).__module__ + "." + type(git).__qualname__,
-                         adapter_fields=list(getattr(git, "__dict__", {})),
-                         history=index.get("merged_history"), trailed=index.get("trailed"),
-                         commits=index["commits"], order=index.get("order", {}),
-                         items=getattr(self, "_deploy_inputs", {}), previous=list(previous.items()),
-                         memo_size=len(src._pure_cache(git) or ()), timeout_seconds=timing.io_timeout(180)),
-                    ("keeper-policy", "batch-refresh-observations"), 180, "merge_refresh_observations_unavailable")
-            if observations["ancestry"]:
-                src._pure_cache(git).update(observations["ancestry"])
-            previous.update(((project, key), record) for key, record in observations["deployments"].items())
+        observations = timing.merge_stage_call(
+            "deploy_snapshot", rust_policy,
+            dict(repo=git.repo_path(project), project=project, head=head, enabled=bool(workers),
+                 adapter=type(git).__module__ + "." + type(git).__qualname__,
+                 adapter_fields=list(getattr(git, "__dict__", {})),
+                 history=index.get("merged_history"), trailed=index.get("trailed"),
+                 commits=index["commits"], order=index.get("order", {}),
+                 items=getattr(self, "_deploy_inputs", {}), previous=list(previous.items()),
+                 memo=list((src._pure_cache(git) or {}).items()), timeout_seconds=timing.io_timeout(180)),
+            ("keeper-policy", "batch-refresh-observations"), 180, "merge_refresh_observations_unavailable",
+            attempt=False)
+        getattr(git, "__dict__", {})["_context_pure_git"] = OrderedDict(observations["memo"])
+        ci = self._adapter("ci")
+        self._refresh_prs = {project: timing.merge_stage_call(
+            "landing_warm", partial(timing.merge_stage_call, "merged_pr_for", rust_policy, attempt=False),
+            dict(project=project, target_ref=git.repo_ref(project), enabled=bool(workers),
+                 adapter=type(ci).__module__ + "." + type(ci).__qualname__,
+                 adapter_fields=list(getattr(ci, "__dict__", {})),
+                 mode=getattr(ci, "_ci", {}).get(project), gh=getattr(ci, "_gh", None),
+                 git=getattr(ci, "_git", None), keys=[key for key, _ in candidates], commits=index["commits"],
+                 cached=list(self._landings.items()), now=self.now(), miss_seconds=self._LANDING_MISS_S,
+                 timeout_seconds=timing.io_timeout(30)),
+            ("keeper-policy", "batch-merged-prs"), 30, "merge_refresh_pr_observations_unavailable",
+            attempt=False)["observations"]}
         with executor as pool:
             try:
                 for key, _ in candidates:
@@ -733,7 +743,7 @@ class ContextMixin:
                         timing.merge_stage_call("open_lanes", src.open_lanes, git, project, key,
                                                 cache=lanes_cache, head=head, fresh=False)
                     deploy = timing.merge_stage_call("deploy_snapshot", self._snapshot_deploy,
-                                                     key, project, commits, previous.get((project, key)),
+                                                     key, project, commits, observations["previous"].get(key),
                                                      submit=deploy_submit)
                     if workers:
                         pending.append((landing, lanes, deploy))

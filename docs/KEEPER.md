@@ -462,6 +462,10 @@ the existing hosted-branch verification for lanes that still need it.
 The Rust refresh call publishes eligible deploy proofs and immutable lane
 memo entries together, once per repository. Candidates without a complete
 native observation use the existing Keeper checks.
+The deployment batch indexes default ancestry once and reuses it when
+scoping part diffs. Hosted PR observations are collected in repository
+batches by merge commit. Landing evidence still checks each distinct CI head
+and reuses verified records across refreshes.
 
 Stage durations sum work across threads, so they can exceed elapsed wall time.
 `residual_ms` subtracts the wall time covered by any top-level stage before

@@ -275,6 +275,7 @@ rust/plangraph-cli/src/keeper_policy/deploy_snapshot/** -> docs/keeper-operation
 rust/plangraph-cli/src/keeper_policy/lane_ancestry.rs -> docs/keeper-operations.md
 rust/plangraph-cli/src/keeper_policy/local.rs -> docs/keeper-operations.md
 rust/plangraph-cli/src/keeper_policy/merge_refresh.rs -> docs/keeper-operations.md
+rust/plangraph-cli/src/keeper_policy/merged_pr_batch.rs -> docs/keeper-operations.md
 rust/plangraph-cli/src/keeper_policy/refresh_observations.rs -> docs/keeper-operations.md
 rust/plangraph-cli/src/keeper_policy/refresh_preview.rs -> docs/keeper-operations.md
 rust/plangraph-cli/src/keeper_policy/refresh_preview/** -> docs/keeper-operations.md
