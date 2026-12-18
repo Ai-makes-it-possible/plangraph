@@ -6,7 +6,24 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 const USAGE: &str =
-    "usage: plangraph keeper define --check --file FILE [--tier standard|high|none] [--json]";
+    "usage: plangraph keeper define --check --file FILE [--tier standard|high|none] [--url URL] [--json]";
+
+const PREVIEW_FLAGS: &[&str] = &["--file", "--tier", "--url", "--json", "--check", "--edit"];
+
+/// Resolve exact and uniquely abbreviated options recognized by the Keeper client.
+pub(crate) fn preview_flag(flag: &str) -> &str {
+    if !flag.starts_with("--") || flag.len() <= 2 || PREVIEW_FLAGS.contains(&flag) {
+        return flag;
+    }
+    let mut matches = PREVIEW_FLAGS
+        .iter()
+        .copied()
+        .filter(|option| option.starts_with(flag));
+    match (matches.next(), matches.next()) {
+        (Some(option), None) => option,
+        _ => flag,
+    }
+}
 
 struct Preview<'a> {
     path: &'a Path,
@@ -23,24 +40,43 @@ impl<'a> Preview<'a> {
         let mut url = None;
         let mut json = false;
         let mut check = false;
+        let mut key = None;
+        let mut positional = false;
         let mut args = args.iter().map(String::as_str);
         while let Some(arg) = args.next() {
+            if !positional && arg == "--" {
+                positional = true;
+                continue;
+            }
+            if positional || !arg.starts_with('-') || arg == "-" {
+                if key.replace(arg).is_some() {
+                    return Err(USAGE.into());
+                }
+                continue;
+            }
             let (flag, inline) = arg
                 .split_once('=')
                 .map_or((arg, None), |(flag, value)| (flag, Some(value)));
-            let mut value = || inline.or_else(|| args.next()).ok_or(USAGE);
-            match flag {
-                "--file" if path.is_none() => path = Some(Path::new(value()?)),
-                "--tier" if tier.is_none() => {
+            let mut value = || {
+                inline
+                    .or_else(|| {
+                        args.next()
+                            .filter(|value| *value == "-" || !value.starts_with('-'))
+                    })
+                    .ok_or(USAGE)
+            };
+            match preview_flag(flag) {
+                "--file" => path = Some(Path::new(value()?)),
+                "--tier" => {
                     let value = value()?;
                     if !matches!(value, "standard" | "high" | "none") {
                         return Err(USAGE.into());
                     }
                     tier = Some(value);
                 }
-                "--url" if url.is_none() => url = Some(value()?),
-                "--json" if !json && inline.is_none() => json = true,
-                "--check" if !check && inline.is_none() => check = true,
+                "--url" => url = Some(value()?),
+                "--json" if inline.is_none() => json = true,
+                "--check" if inline.is_none() => check = true,
                 "--edit" => {
                     return Err(
                         "--check validates creates and cannot be combined with --edit".into(),
@@ -104,7 +140,7 @@ fn normalize(
     let Some(fields) = item.as_object_mut() else {
         return Ok(());
     };
-    if let Some(parent) = fields.remove("parent").filter(|value| !value.is_null()) {
+    if let Some(parent) = fields.remove("parent") {
         if fields.get("under").is_some_and(|under| under != &parent) {
             return Err("parent and under disagree");
         }
@@ -148,19 +184,50 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Null item parents are absent, leaving the item's own or envelope attachment in force.
+    /// The compatibility preview keeps the last option values and ignores the optional key.
     #[test]
-    fn null_parent_preserves_item_and_envelope_attachment() {
+    fn preview_accepts_keeper_argparse_options() {
+        let args = [
+            "demo:key",
+            "--ch",
+            "--check",
+            "--fi",
+            "old.json",
+            "--file=new.json",
+            "--ti=high",
+            "--u",
+            "https://keeper.invalid",
+            "--j",
+            "--json",
+        ]
+        .map(str::to_owned);
+        let parsed = Preview::parse(&args).unwrap();
+        assert_eq!(parsed.path, Path::new("new.json"));
+        assert_eq!(parsed.tier, Some("high"));
+        assert_eq!(parsed.url, Some("https://keeper.invalid"));
+        assert!(parsed.json);
+        let edit = ["--ch", "--fi", "new.json", "--ed"].map(str::to_owned);
+        assert_eq!(
+            Preview::parse(&edit).err().unwrap(),
+            "--check validates creates and cannot be combined with --edit"
+        );
+    }
+
+    /// An explicitly null item parent overrides the envelope and must agree with under.
+    #[test]
+    fn null_parent_is_an_explicit_attachment_choice() {
         let envelope = json!("demo:envelope");
+        let mut conflict = json!({"parent": null, "under": "demo:explicit"});
+        assert_eq!(
+            normalize(&mut conflict, Some(&envelope), None, false),
+            Err("parent and under disagree")
+        );
         for (mut item, want) in [
-            (
-                json!({"parent": null, "under": "demo:explicit"}),
-                "demo:explicit",
-            ),
-            (json!({"parent": null}), "demo:envelope"),
+            (json!({"parent": null}), Value::Null),
+            (json!({}), envelope.clone()),
         ] {
             normalize(&mut item, Some(&envelope), None, false).unwrap();
-            assert_eq!(item["under"], want);
+            assert_eq!(item.get("under"), Some(&want));
             assert!(item.get("parent").is_none());
         }
     }
