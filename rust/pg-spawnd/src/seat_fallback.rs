@@ -173,13 +173,21 @@ pub(crate) struct Started {
 /// run ids in `Started`; `Err` only when no seat could be planned, so nothing started.
 pub(crate) fn start_seats(
     open_route: &Value,
-    mut start: impl FnMut(Value) -> Result<Value, ToolError>,
+    start: impl FnMut(Value) -> Result<Value, ToolError>,
 ) -> Result<Started, ToolError> {
+    Ok(start_plans(seat_plans(open_route)?, start))
+}
+
+/// Keep partial dispatch evidence when a planned slot fails to launch.
+fn start_plans(
+    plans: Vec<Value>,
+    mut start: impl FnMut(Value) -> Result<Value, ToolError>,
+) -> Started {
     let mut started = Started {
         ids: vec![],
         failure: None,
     };
-    for plan in seat_plans(open_route)? {
+    for plan in plans {
         let answer = match start(plan) {
             Ok(answer) => answer,
             Err(error) => {
@@ -200,7 +208,7 @@ pub(crate) fn start_seats(
             break;
         }
     }
-    Ok(started)
+    started
 }
 
 /// The request for a fallback seat: no leg selector, no reservation claim, and (for a split review)
@@ -255,6 +263,58 @@ pub(crate) fn cover(
         return crate::review_split::unstarted_groups(state, &group, &ids, total, error);
     }
     crate::review_split::finish_group_seats(state, &group, &ids, args.get("wait_seconds"), false)
+}
+
+/// Dispatch the two exact legs selected by the ordinary review route.
+pub(crate) fn selected_pair(
+    state: &Path,
+    args: &Args,
+    route: &Value,
+    mut start: impl FnMut(&Args, Value) -> Result<Value, ToolError>,
+) -> Result<Value, ToolError> {
+    let Some([first, second]) = route["review_seats"].as_array().map(Vec::as_slice) else {
+        return Err(refused("verdict=MISSING second family".into()));
+    };
+    if first["family"].is_null()
+        || second["family"].is_null()
+        || first["family"] == second["family"]
+    {
+        return Err(refused("verdict=MISSING second family".into()));
+    }
+    let plans: Vec<_> = [first, second]
+        .into_iter()
+        .map(|leg| {
+            let mut plan = route.clone();
+            plan["first_leg"] = leg.clone();
+            plan["legs"] = json!([leg]);
+            plan
+        })
+        .collect();
+    let mut seat = args.clone();
+    seat.insert("wait_seconds".into(), json!(0));
+    seat.insert("no_fallthrough".into(), json!(true));
+    if args.get("dry_run") == Some(&json!(true)) {
+        let records = plans
+            .into_iter()
+            .map(|plan| start(&seat, plan))
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok(json!({"seats": records}));
+    }
+    let group = format!(
+        "seats-{}",
+        &pg_worker_core::run::record::new_run_id()["run-".len()..]
+    );
+    let result = start_plans(plans, |plan| start(&seat, plan));
+    if let Some(error) = result.failure {
+        return crate::review_split::unstarted_groups(state, &group, &result.ids, 2, error);
+    }
+    crate::review_split::finish_group_seats(
+        state,
+        &group,
+        &result.ids,
+        args.get("wait_seconds"),
+        false,
+    )
 }
 
 #[cfg(test)]

@@ -41,6 +41,21 @@ fn validate_in(py: Python<'_>, checkout: &Path, options: &Options) -> PyResult<V
     let batch = live
         .call_method1("load_batch", (file,))?
         .cast_into::<PyDict>()?;
+    let base = batch
+        .get_item("base_seq")?
+        .unwrap_or_else(|| py.None().into_bound(py));
+    if options.per_op && !base.is_none() {
+        return Ok(Validation::UsageError(
+            "base_seq needs the atomic mode (drop --per-op)".into(),
+        ));
+    }
+    let ops = required(&batch, "ops")?.cast_into::<PyList>()?;
+    if !(1..=ops.len()).contains(&options.from) {
+        return Ok(Validation::UsageError(format!(
+            "--from must be between 1 and {}",
+            ops.len()
+        )));
+    }
     let source = live.call_method1("resolve_source", (file, required(&batch, "source")?))?;
     let digest = live.call_method1("sha256_of", (&source,))?;
     if !digest.eq(required(&batch, "source_sha256")?)? {
@@ -50,21 +65,6 @@ fn validate_in(py: Python<'_>, checkout: &Path, options: &Options) -> PyResult<V
         Ok(token) => token,
         Err(error) => return Ok(Validation::UsageError(message(py, error)?)),
     };
-    let ops = required(&batch, "ops")?.cast_into::<PyList>()?;
-    if !(1..=ops.len()).contains(&options.from) {
-        return Ok(Validation::UsageError(format!(
-            "--from must be between 1 and {}",
-            ops.len()
-        )));
-    }
-    let base = batch
-        .get_item("base_seq")?
-        .unwrap_or_else(|| py.None().into_bound(py));
-    if options.per_op && !base.is_none() {
-        return Ok(Validation::UsageError(
-            "base_seq needs the atomic mode (drop --per-op)".into(),
-        ));
-    }
     let mut refusals = Refusals::new();
     for (index, op) in (1..).zip(ops.iter()).skip(options.from - 1) {
         let checked = (|| {

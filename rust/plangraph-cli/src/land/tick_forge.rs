@@ -108,10 +108,10 @@ impl LandingForge for Forge {
         manifest: &Manifest,
         protected: &[String],
     ) -> Result<Option<(Recovery, Vec<PartIn>)>, String> {
-        let Some(row) = tick_recovery::latest(&mut self.gh, pull)? else {
+        let slug = self.gh.repo.clone();
+        let Some(row) = tick_recovery::latest(&mut self.gh, &slug, pull)? else {
             return Ok(None);
         };
-        let slug = self.gh.repo.clone();
         tick_recovery::recover(
             &mut self.gh,
             repo,
@@ -125,7 +125,8 @@ impl LandingForge for Forge {
 
     /// Count a completed current-head Tests success for scheduling.
     fn train_green(&mut self, pull: &Pull) -> Result<bool, String> {
-        Ok(tick_recovery::latest(&mut self.gh, pull)?
+        let slug = self.gh.repo.clone();
+        Ok(tick_recovery::latest(&mut self.gh, &slug, pull)?
             .is_some_and(|row| row["status"] == "completed" && row["conclusion"] == "success"))
     }
 
@@ -143,8 +144,9 @@ impl LandingForge for Forge {
         if row["state"] == "closed" {
             return Ok(tick_recovery::retired(&row, pull, recovery));
         }
+        let slug = self.gh.repo.clone();
         Ok(
-            tick_recovery::latest(&mut self.gh, pull)?.is_some_and(|run| {
+            tick_recovery::latest(&mut self.gh, &slug, pull)?.is_some_and(|run| {
                 run["id"] == recovery.run
                     && run["run_attempt"] == recovery.attempt
                     && run["status"] == "completed"

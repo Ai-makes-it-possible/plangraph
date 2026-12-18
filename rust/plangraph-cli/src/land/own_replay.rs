@@ -220,8 +220,7 @@ fn read_native_batches(
             };
             if review["verdict"] != "ACCEPT"
                 || review["head"] != head
-                || acceptance["fast_checks"]["head"] != head
-                || acceptance["fast_checks"]["status"] != "passed"
+                || !checked_head(&record, head)
             {
                 continue;
             }
@@ -261,9 +260,13 @@ fn writer_checked_head<'a>(record: &'a serde_json::Value, base: &str) -> Option<
         && record["review_causes"]
             .as_array()
             .is_some_and(|causes| !causes.is_empty())
-        && record["fast_checks"]["head"] == head
-        && record["fast_checks"]["status"] == "passed")
-        .then_some((head, at as i64))
+        && checked_head(record, head))
+    .then_some((head, at as i64))
+}
+
+/// Require the writer's stamp for the exact admitted head.
+fn checked_head(record: &serde_json::Value, head: &str) -> bool {
+    record["fast_checks"]["head"] == head && record["fast_checks"]["status"] == "passed"
 }
 
 /// Combine receipts from the same writer and refuse heads with ambiguous ownership.

@@ -272,7 +272,9 @@ already landed part prevents promotion.
 ### New workflow jobs
 
 A train that introduces a workflow job needs a green result for the job on
-the last active part carrying the exact workflow blob. Run
+the last active part carrying the exact workflow blob. The proof uses the
+original reviewed head, including after a main remerge or a replay of the
+part. Run
 `plangraph land-train check-chain` to see the source branch and the successful
 Actions attempt and job IDs.
 
@@ -283,6 +285,9 @@ Before updating a train or an open PR whose previous Tests attempt failed, run
 The receipt binds the candidate SHA, branch, attempt and failed job IDs to the
 exact Rust and pytest cases replayed in a disposable checkout. The push hook
 and train publication check the receipt against the latest forge evidence.
+A cancelled or pending rerun leaves a preceding failed attempt in force.
+If an attempt failed before any job failed, replay records that attempt with
+an empty job list and checks earlier attempts for unresolved failures.
 
 For Windows replay set `PLANGRAPH_CI_WINDOWS_HOST` to a native Windows registry
 host with Plangraph and Rust installed. An unidentified failure refuses

@@ -22,8 +22,8 @@ fn parallel_admission_keeps_legacy_heads_when_native_receipts_do_not_bind() {
         "run_id": "run-writer1", "run_kind": "native-codex", "repo": fixture.fx.path(),
         "admitted_base_sha": fixture.main.tip, "final_head": entries[0].head,
         "reviews": [{"head": entries[0].head, "verdict": "ACCEPT",
-            "head_acceptance": {"head": entries[0].head, "seat_runs": [entries[0].receipt.run_id],
-                "fast_checks": {"head": entries[0].head, "status": "failed"}}}],
+            "head_acceptance": {"head": entries[0].head, "seat_runs": [entries[0].receipt.run_id]}}],
+        "fast_checks": {"head": entries[0].head, "status": "failed"},
     });
     std::fs::write(writer.join("record.json"), record.to_string()).unwrap();
     fixture.request.batches =
@@ -63,8 +63,8 @@ fn parallel_admission_drops_an_unusable_writer_receipt_independently() {
             "run_id": id, "run_kind": "native-codex", "repo": fixture.fx.path(),
             "admitted_base_sha": fixture.main.tip, "final_head": part.head,
             "reviews": [{"head": part.head, "verdict": "ACCEPT",
-                "head_acceptance": {"head": part.head, "seat_runs": [part.receipt.run_id],
-                    "fast_checks": {"head": part.head, "status": status}}}],
+                "head_acceptance": {"head": part.head, "seat_runs": [part.receipt.run_id]}}],
+            "fast_checks": {"head": part.head, "status": status},
         });
         std::fs::write(writer.join("record.json"), record.to_string()).unwrap();
     }
@@ -96,30 +96,37 @@ fn native_batches_require_exact_passing_writer_checks() {
         "verdict": "ACCEPT", "head": head,
         "head_acceptance": {"head": head, "seat_runs": ["run-review"]},
     });
-    let save = |review: &Value| {
+    let save = |review: &Value, checks: &Value| {
         let record = json!({
             "run_id": "run-exactwriter",
             "run_kind": "native-codex",
             "repo": fixture.fx.path(),
             "admitted_base_sha": base,
             "reviews": [review],
+            "fast_checks": checks,
         });
         std::fs::write(writer.join("record.json"), record.to_string()).unwrap();
         crate::land::own_replay::native_batches(home, fixture.fx.path())
             .unwrap()
             .accepted
     };
-    assert!(save(&review).is_empty(), "missing checks must refuse");
-    review["head_acceptance"]["fast_checks"] = json!({"head": "b".repeat(40), "status": "passed"});
-    assert!(save(&review).is_empty(), "stale checks must refuse");
-    review["head_acceptance"]["fast_checks"] = json!({"head": head, "status": "failed"});
-    assert!(save(&review).is_empty(), "red checks must refuse");
-    review["head_acceptance"]["fast_checks"]["status"] = json!("passed");
+    assert!(
+        save(&review, &Value::Null).is_empty(),
+        "missing checks must refuse"
+    );
+    let stale = json!({"head": "b".repeat(40), "status": "passed"});
+    assert!(save(&review, &stale).is_empty(), "stale checks must refuse");
+    let mut checks = json!({"head": head, "status": "failed"});
+    assert!(save(&review, &checks).is_empty(), "red checks must refuse");
+    checks["status"] = json!("passed");
     review["verdict"] = json!("REQUEST_CHANGES");
-    assert!(save(&review).is_empty(), "rejected review must refuse");
+    assert!(
+        save(&review, &checks).is_empty(),
+        "rejected review must refuse"
+    );
     review["verdict"] = json!("ACCEPT");
     assert_eq!(
-        save(&review)
+        save(&review, &checks)
             .get(&head)
             .expect("discover the exact receipt in the writer host's run directory")
             .writer
@@ -201,9 +208,9 @@ fn red_part_stays_parked_after_source_train_leaves_the_request() {
                 "head_acceptance": {
                     "head": red.parts[1].head,
                     "seat_runs": [red.parts[1].receipt.run_id],
-                    "fast_checks": {"head": red.parts[1].head, "status": "passed"},
                 },
             }],
+            "fast_checks": {"head": red.parts[1].head, "status": "passed"},
         })
         .to_string(),
     )
@@ -222,6 +229,7 @@ fn red_part_stays_parked_after_source_train_leaves_the_request() {
     assert_eq!(parked["part_receipt"], json!(red.parts[1].receipt));
     assert_eq!(parked["tests"], json!(["tests/test_train.py::test_part"]));
     assert_eq!(parked["head"], red.parts[1].head);
+    assert_eq!(parked["items"], json!(["demo:PART-2"]));
     let replacement: Manifest =
         cli::read(output["candidates"][0]["manifest"].as_str().unwrap()).unwrap();
     fixture.main.tip = replacement.train_sha;

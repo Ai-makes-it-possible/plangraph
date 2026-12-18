@@ -14,6 +14,16 @@ mod test_python;
 
 /// Submit a batch without contacting a Keeper and collect its command report.
 fn dry_run(ops: Vec<Value>, wrapper: Option<&str>, extra: &[&str]) -> Output {
+    run_prepared(ops, wrapper, extra, |_| {})
+}
+
+/// Install the real compatibility script and allow a test to arrange conflicting inputs.
+fn run_prepared(
+    ops: Vec<Value>,
+    wrapper: Option<&str>,
+    extra: &[&str],
+    prepare: impl FnOnce(&Path),
+) -> Output {
     let fixture = tempfile::tempdir().unwrap();
     apply_batch_support::git(fixture.path(), &["init", "-b", "main"]);
     apply_batch_support::git(
@@ -29,6 +39,7 @@ fn dry_run(ops: Vec<Value>, wrapper: Option<&str>, extra: &[&str]) -> Output {
         "source_sha256": format!("{:x}", Sha256::digest(source)), "ops": ops,
     });
     fs::write(fixture.path().join("batch.yaml"), batch.to_string()).unwrap();
+    prepare(fixture.path());
     let binary = Path::new(env!("CARGO_BIN_EXE_plangraph"));
     let mut command = if let Some(dry_flag) = wrapper {
         let mut python = test_python::command();
@@ -54,8 +65,12 @@ fn dry_run(ops: Vec<Value>, wrapper: Option<&str>, extra: &[&str]) -> Output {
             .arg(fixture.path());
         native
     };
+    if extra.contains(&"--") {
+        command.current_dir(fixture.path());
+    } else {
+        command.arg(fixture.path().join("batch.yaml"));
+    }
     command
-        .arg(fixture.path().join("batch.yaml"))
         .args(["--url", "http://127.0.0.1:0", "--token-file"])
         .arg(fixture.path().join("token"))
         .args(extra)
@@ -230,4 +245,55 @@ fn legacy_batch_dry_run_abbreviation_reports_the_refusal_first() {
         "{output:?}"
     );
     assert!(!queue.exists());
+}
+
+/// Both usage errors take precedence over a mismatched source pin and missing token.
+#[test]
+fn batch_usage_errors_precede_pin_and_token_checks() {
+    for (args, expected) in [
+        (&["--from", "2"][..], "--from must be between 1 and 1"),
+        (&["--per-op"][..], "base_seq needs the atomic mode"),
+    ] {
+        let output = run_prepared(vec![create(1, json!({}))], None, args, |root| {
+            let path = root.join("batch.yaml");
+            let mut batch: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            batch["base_seq"] = json!(1);
+            batch["source_sha256"] = json!("0".repeat(64));
+            fs::write(path, batch.to_string()).unwrap();
+            fs::remove_file(root.join("token")).unwrap();
+        });
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains(expected));
+    }
+}
+
+/// The wrapper preserves separator paths and honors an explicit checkout before them.
+#[test]
+fn batch_wrapper_keeps_separator_and_explicit_checkout() {
+    let operations = vec![create(1, json!({}))];
+    let output = run_prepared(
+        operations.clone(),
+        Some("--dry"),
+        &["--", "-batch"],
+        |root| {
+            fs::rename(root.join("batch.yaml"), root.join("-batch")).unwrap();
+        },
+    );
+    assert!(output.status.success(), "{output:?}");
+    let foreign = tempfile::tempdir().unwrap();
+    let output = run_prepared(
+        operations,
+        Some("--dry"),
+        &[
+            "--checkout",
+            foreign.path().to_str().unwrap(),
+            "--",
+            "-batch",
+        ],
+        |root| {
+            fs::rename(root.join("batch.yaml"), root.join("-batch")).unwrap();
+        },
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Keeper checkout unavailable"));
 }

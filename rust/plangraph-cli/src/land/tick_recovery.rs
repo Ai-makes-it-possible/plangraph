@@ -62,7 +62,11 @@ pub(super) fn writer_checked_parts(
 }
 
 /// Read the latest Tests run for the current same-repository train branch and head.
-pub(super) fn latest(gh: &mut impl Github, pull: &Pull) -> Result<Option<Value>, String> {
+pub(super) fn latest(
+    gh: &mut impl Github,
+    slug: &str,
+    pull: &Pull,
+) -> Result<Option<Value>, String> {
     let rows = gh.page(
         &format!(
             "actions/workflows/tests.yml/runs?head_sha={}&event=pull_request&per_page=100",
@@ -77,6 +81,11 @@ pub(super) fn latest(gh: &mut impl Github, pull: &Pull) -> Result<Option<Value>,
                 && row["head_branch"] == pull.branch
                 && row["event"] == go_verify::EVENT
                 && row["path"] == go_verify::WORKFLOW_PATH
+                && super::go_collect::repository_is(&row["repository"], slug)
+                && super::go_collect::repository_is(&row["head_repository"], slug)
+                && row["pull_requests"].as_array().is_none_or(|prs| {
+                    prs.is_empty() || prs.iter().any(|pr| pr["number"] == pull.number)
+                })
                 && !row["display_title"]
                     .as_str()
                     .is_some_and(|title| title.starts_with("PR metadata check "))
@@ -137,15 +146,7 @@ pub(super) fn recover(
     };
     let mut dropped = Vec::new();
     for part in manifest.parts.iter().filter(|part| drop.contains(&part.pr)) {
-        let base = part
-            .own_base
-            .as_deref()
-            .unwrap_or_else(|| build::part_base(repo, &manifest.base, part.parent.as_ref()));
-        let range = format!("{base}..{}", part.head);
-        let log = git::out(repo, &["log", "--no-merges", "--format=%B", &range])?;
-        let items = deploy_derive::trailers(&log, "Plan-Item")
-            .into_iter()
-            .collect();
+        let items = part_items(repo, &manifest.base, part)?;
         dropped.push(ParkedPart {
             pr: part.pr,
             head: part.head.clone(),
@@ -166,6 +167,23 @@ pub(super) fn recover(
         },
         remaining,
     )))
+}
+
+/// Recover a part's declared items from its original reviewed range.
+pub(super) fn part_items(
+    repo: &Path,
+    train_base: &str,
+    part: &super::train::Part,
+) -> Result<BTreeSet<String>, String> {
+    let base = part
+        .own_base
+        .as_deref()
+        .unwrap_or_else(|| build::part_base(repo, train_base, part.parent.as_ref()));
+    let range = format!("{base}..{}", part.head);
+    let log = git::out(repo, &["log", "--no-merges", "--format=%B", &range])?;
+    Ok(deploy_derive::trailers(&log, "Plan-Item")
+        .into_iter()
+        .collect())
 }
 
 /// Record each evicted batch and its declared items in the tick output.
@@ -232,4 +250,48 @@ mod tests {
             }
         ));
     }
+}
+
+/// A fork or another PR cannot supersede the train's own run for the same SHA.
+#[test]
+fn tick_tests_run_must_bind_the_train_repository_and_pull() {
+    struct Forge(Vec<Value>);
+    impl Github for Forge {
+        fn pages(&mut self, _: &str, _: Option<&str>) -> Result<Vec<Value>, String> {
+            unreachable!()
+        }
+        fn page(&mut self, _: &str, key: Option<&str>) -> Result<Vec<Value>, String> {
+            assert_eq!(key, Some("workflow_runs"));
+            Ok(self.0.clone())
+        }
+        fn log(&mut self, _: u64) -> Result<String, String> {
+            unreachable!()
+        }
+        fn rerun(&mut self, _: u64) -> Result<(), String> {
+            unreachable!()
+        }
+    }
+    let pull = Pull {
+        number: 7,
+        branch: "land/train-fixture".into(),
+        head: "a".repeat(40),
+    };
+    let slug = "owner/repository";
+    let exact = json!({
+        "id":11,"head_branch":pull.branch,"head_sha":pull.head,
+        "event":go_verify::EVENT,"path":go_verify::WORKFLOW_PATH,
+        "head_repository":{"full_name":slug},"repository":{"full_name":slug},
+        "pull_requests":[{"number":7}],
+    });
+    let mut fork = exact.clone();
+    fork["id"] = json!(12);
+    fork["head_repository"]["full_name"] = json!("fork/repository");
+    let mut elsewhere = exact.clone();
+    elsewhere["id"] = json!(13);
+    elsewhere["repository"]["full_name"] = json!("another/repository");
+    let mut unrelated = exact.clone();
+    unrelated["id"] = json!(14);
+    unrelated["pull_requests"][0]["number"] = json!(9);
+    let mut forge = Forge(vec![unrelated, elsewhere, fork, exact.clone()]);
+    assert_eq!(latest(&mut forge, slug, &pull).unwrap(), Some(exact));
 }

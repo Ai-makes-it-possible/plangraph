@@ -364,11 +364,9 @@ fn review_group(
     let first_leg_id = first_leg["id"].as_str();
     let native = supervisor_selected
         && if args.seats {
-            route_json["review_seats"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|leg| leg["harness"] == "muse")
+            route_json["review_seats"].as_array().is_some_and(|seats| {
+                seats.len() == 2 && seats.iter().any(|leg| leg["harness"] == "muse")
+            })
         } else {
             first_leg["harness"] == "muse"
         };

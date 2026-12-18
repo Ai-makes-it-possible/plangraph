@@ -217,16 +217,27 @@ fn migration_approved(e: &Evidence) -> bool {
 
 /// Every reason the evidence does not prove a GO; empty when it does.
 pub fn verify(e: &Evidence, pins: &Pins) -> Vec<Refusal> {
-    verify_with_approval(e, pins, true)
+    verify_with_approval(e, pins, ApprovalMode::Any)
 }
 
 /// Apply the protected checks before a computed row exists, including schema authorization.
 pub(super) fn verify_candidate(e: &Evidence, pins: &Pins) -> Vec<Refusal> {
-    verify_with_approval(e, pins, false)
+    verify_with_approval(e, pins, ApprovalMode::Candidate)
 }
 
-/// Verify common evidence and require an existing GO when checking a landing.
-fn verify_with_approval(e: &Evidence, pins: &Pins, require_approval: bool) -> Vec<Refusal> {
+/// Require a computed approval while checking migrations against every approval.
+pub(super) fn verify_computed(e: &Evidence, pins: &Pins) -> Vec<Refusal> {
+    verify_with_approval(e, pins, ApprovalMode::Computed)
+}
+
+enum ApprovalMode {
+    Candidate,
+    Any,
+    Computed,
+}
+
+/// Verify common evidence and require the corresponding GO when checking a landing.
+fn verify_with_approval(e: &Evidence, pins: &Pins, mode: ApprovalMode) -> Vec<Refusal> {
     let mut out = Vec::new();
     let o = &e.observed;
     if o.repo != e.repo || o.pr != e.pr {
@@ -271,13 +282,16 @@ fn verify_with_approval(e: &Evidence, pins: &Pins, require_approval: bool) -> Ve
         ));
     }
     ci(e, pins, &mut out);
-    if require_approval
+    if !matches!(mode, ApprovalMode::Candidate)
         && !e.approvals.iter().any(|a| {
             a.repo == e.repo
                 && a.pr == e.pr
                 && a.head == e.head
                 && valid_d_id(&a.d_id)
-                && a.computed.as_ref().is_none_or(|binding| binding.matches(e))
+                && match &a.computed {
+                    Some(binding) => binding.matches(e),
+                    None => matches!(mode, ApprovalMode::Any),
+                }
         })
     {
         out.push(no(

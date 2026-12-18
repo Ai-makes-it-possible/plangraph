@@ -82,3 +82,79 @@ fn fast_checks_prior_red_parses_exact_libtest_target() {
 fn fast_checks_prior_red_selects_the_failed_windows_step() {
     replay::assert_windows_step();
 }
+
+/// An interrupted rerun leaves the previous actionable attempt in force.
+#[test]
+fn prior_ci_replays_failure_before_interrupted_rerun() {
+    struct Forge {
+        row: Value,
+        failed_jobs: Value,
+    }
+    impl Github for Forge {
+        fn pages(&mut self, endpoint: &str, _: Option<&str>) -> Result<Vec<Value>, String> {
+            assert!(!endpoint.contains("status=completed"), "{endpoint}");
+            let mut green = self.row.clone();
+            green["id"] = json!(9);
+            green["run_attempt"] = json!(1);
+            green["conclusion"] = json!("success");
+            Ok(vec![self.row.clone(), green])
+        }
+        fn page(&mut self, _: &str, _: Option<&str>) -> Result<Vec<Value>, String> {
+            unreachable!()
+        }
+        fn value(&mut self, endpoint: &str) -> Result<Value, String> {
+            match endpoint {
+                "actions/runs/10/attempts/1" => {
+                    let mut previous = self.row.clone();
+                    previous["run_attempt"] = json!(1);
+                    previous["status"] = json!("completed");
+                    previous["conclusion"] = json!("failure");
+                    Ok(previous)
+                }
+                "actions/runs/10/attempts/1/jobs?per_page=100&page=1" => {
+                    Ok(self.failed_jobs.clone())
+                }
+                _ => panic!("unexpected request {endpoint}"),
+            }
+        }
+        fn log(&mut self, _: u64) -> Result<String, String> {
+            unreachable!()
+        }
+        fn rerun(&mut self, _: u64) -> Result<(), String> {
+            unreachable!()
+        }
+    }
+    let branch = "land/train-fixture";
+    let mut forge = Forge {
+        row: json!({"id":10,"run_attempt":2,"head_sha":"c".repeat(40),
+            "head_branch":branch,"head_repository":{"full_name":"fixture/example"},
+            "event":"pull_request","display_title":"Tests: fixture"}),
+        failed_jobs: json!({"total_count":1,
+            "jobs":[{"id":80,"run_id":10,"run_attempt":1,"conclusion":"failure"}]}),
+    };
+    for (status, conclusion) in [
+        ("completed", json!("cancelled")),
+        ("in_progress", Value::Null),
+    ] {
+        forge.row["status"] = json!(status);
+        forge.row["conclusion"] = conclusion;
+        let (receipt, _) = latest(&mut forge, "fixture/example", branch, &"a".repeat(40))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (receipt.run, receipt.attempt, receipt.jobs),
+            (10, 1, vec![80])
+        );
+    }
+    forge.row["run_attempt"] = json!(1);
+    forge.row["status"] = json!("completed");
+    forge.row["conclusion"] = json!("startup_failure");
+    forge.failed_jobs = json!({"total_count":0, "jobs":[]});
+    let (receipt, _) = latest(&mut forge, "fixture/example", branch, &"a".repeat(40))
+        .unwrap()
+        .unwrap();
+    assert_eq!((receipt.run, receipt.attempt), (10, 1));
+    assert!(receipt.jobs.is_empty());
+    assert!(require_receipt(&receipt, None).is_err());
+    assert!(require_receipt(&receipt, Some(&receipt)).is_ok());
+}

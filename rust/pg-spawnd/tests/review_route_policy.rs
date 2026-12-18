@@ -188,3 +188,108 @@ print(json.dumps([[l.id for l in route_card(dict(estimate_tokens=size), legs=leg
     );
     assert_eq!(output[1], json!(["opencode-go-subq-savant"]));
 }
+
+/// The installed CLI asks the supervisor for a route without calling spawn.
+#[cfg(unix)]
+#[test]
+fn review_route_cli_previews_through_the_supervisor() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+    use std::process::{Command, Stdio};
+
+    let runtime = tempfile::tempdir().unwrap();
+    let directory = runtime.path().join("plangraph");
+    std::fs::create_dir(&directory).unwrap();
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let listener = UnixListener::bind(directory.join("spawnd.sock")).unwrap();
+    let args = json!({
+        "role":"review", "card":{"title":"Fixture"},
+        "writer_families":["claude"],
+    });
+    let route = json!({"first_leg":{"harness":"muse"}});
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        .arg("review-route")
+        .env("XDG_RUNTIME_DIR", runtime.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    write!(child.stdin.take().unwrap(), "{args}").unwrap();
+
+    let peer = std::thread::spawn({
+        let route = route.clone();
+        move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut input = BufReader::new(stream.try_clone().unwrap());
+            let read = |input: &mut BufReader<_>| -> Value {
+                let mut line = String::new();
+                input.read_line(&mut line).unwrap();
+                serde_json::from_str(&line).unwrap()
+            };
+            assert_eq!(read(&mut input)["method"], "initialize");
+            writeln!(stream, "{}", json!({"jsonrpc":"2.0","id":1,"result":{}})).unwrap();
+            assert_eq!(read(&mut input)["method"], "notifications/initialized");
+            let request = read(&mut input);
+            assert_eq!(request["params"]["name"], "plangraph_agent_route");
+            assert_eq!(request["params"]["arguments"], args);
+            writeln!(
+                stream,
+                "{}",
+                json!({"jsonrpc":"2.0","id":2,"result":{
+                    "content":[{"type":"text","text":route.to_string()}]
+                }})
+            )
+            .unwrap();
+        }
+    });
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    peer.join().unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        route
+    );
+}
+
+/// The compatibility launch records admit only valid elevated decision metadata.
+#[test]
+fn review_effort_record_cli_preserves_launch_decision() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    for (effort, decision, expected) in [
+        (
+            "high",
+            "D-6804",
+            json!({"effort_decision":"D-6804","review_requested_effort":"high"}),
+        ),
+        ("medium", "D-6804", json!({})),
+        ("high", "unapproved", json!({})),
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+            .arg("review-effort-record")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        write!(
+            child.stdin.take().unwrap(),
+            "{}",
+            json!({
+                "effort":effort,"effort_decision":decision
+            })
+        )
+        .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            expected
+        );
+    }
+}

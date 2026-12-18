@@ -18,11 +18,48 @@ fn train_push_requires_exact_green_job_attempt_for_each_addition() {
     g(repo, &["merge", "--no-ff", "-m", "Train fixture", &part]);
     let head = g(repo, &["rev-parse", "HEAD"]);
     let order = repo.join("fixture.heads");
-    std::fs::write(&order, part).unwrap();
-    let result = super::super::chain::check_push_chain(repo, &head, &order);
-    assert!(result
-        .unwrap_err()
-        .contains("new CI job .github/workflows/new.yml:added"));
+    std::fs::write(&order, &part).unwrap();
+    let slug = "owner/repo";
+    let workflow = ".github/workflows/new.yml";
+    let pulls = [serde_json::json!({
+        "head":{"sha":part,"ref":"lane/source","repo":{"full_name":slug}}
+    })];
+    let mut forge = Forge {
+        run: serde_json::json!({
+            "id":8, "run_attempt":2, "head_sha":part, "status":"completed",
+            "head_branch":"lane/foreign", "repository":{"full_name":slug},
+            "head_repository":{"full_name":slug}, "path":workflow, "event":"pull_request",
+        }),
+        jobs: serde_json::json!({"total_count":1,"jobs":[{
+            "id":21,"name":"added","run_id":8,"run_attempt":2,"head_sha":part,
+            "status":"completed","conclusion":"failure",
+        }]}),
+    };
+    let check = |forge: &mut Forge| {
+        super::super::chain::check_push_chain_with(
+            repo,
+            &head,
+            &order,
+            |repo, base, head, parts| {
+                check_with(repo, base, head, parts, |path, key, names, sha| {
+                    assert_eq!(sha, part);
+                    green(forge, slug, &pulls, path, key, names, sha)
+                })
+            },
+        )
+    };
+    let prefix = "new CI job .github/workflows/new.yml:added";
+    assert_eq!(
+        check(&mut forge).unwrap_err(),
+        format!("{prefix}: branch_identity_mismatch")
+    );
+    forge.run["head_branch"] = "lane/source".into();
+    assert_eq!(
+        check(&mut forge).unwrap_err(),
+        format!("{prefix}: green_job_instances_missing")
+    );
+    forge.jobs["jobs"][0]["conclusion"] = "success".into();
+    assert_eq!(check(&mut forge).unwrap().len(), 1);
 }
 
 /// An attempt with one matrix instance missing supplies no proof.
@@ -223,12 +260,30 @@ fn beta_checks_new_jobs_on_the_original_reviewed_part() {
         source
     );
     crate::land::delivery::record(repo, &manifest).unwrap();
-    let proof = with_beta_sources(repo, &manifest.train_sha, |repo, base, head, sources| {
+    let check_original = |repo: &Path, base: &str, head: &str, sources: &[&str]| {
         check_with(repo, base, head, sources, |job_path, key, _, sha| {
             assert_eq!((job_path, key, sha), (path, "added", source.as_str()));
             Ok("proof".into())
         })
-    })
-    .unwrap();
+    };
+    let proof = with_beta_sources(repo, &manifest.train_sha, check_original).unwrap();
+    assert_eq!(proof, ["proof"]);
+
+    g(repo, &["checkout", "main"]);
+    g(repo, &["commit", "--allow-empty", "-qm", "Advance main"]);
+    let main = g(repo, &["rev-parse", "HEAD"]);
+    g(repo, &["update-ref", "refs/remotes/origin/main", &main]);
+    g(repo, &["checkout", "--detach", &manifest.train_sha]);
+    g(repo, &["merge", "--no-ff", "-m", "Refresh train", &main]);
+    let remerged = g(repo, &["rev-parse", "HEAD"]);
+    let order = repo.join("train.heads");
+    let parents: Vec<_> = manifest
+        .parts
+        .iter()
+        .map(|part| part.merge_head())
+        .collect();
+    std::fs::write(&order, parents.join("\n")).unwrap();
+    let proof = super::super::chain::check_push_chain_with(repo, &remerged, &order, check_original)
+        .unwrap();
     assert_eq!(proof, ["proof"]);
 }

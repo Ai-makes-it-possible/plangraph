@@ -154,10 +154,12 @@ impl Rule {
         self.effort
             .as_ref()
             .is_none_or(|effort| record["chosen_leg"]["effort"] == effort.as_str())
-            && self
-                .effort_decision
-                .as_ref()
-                .is_none_or(|id| record["effort_decision"] == id.as_str())
+            && self.effort_decision.as_ref().is_none_or(|id| {
+                record["effort_decision"] == id.as_str()
+                    && record["review_requested_effort"]
+                        .as_str()
+                        .is_none_or(|requested| record["chosen_leg"]["effort"] == requested)
+            })
             && (self.family.is_none() && !self.different_writer_family
                 || self.matches_family(&record))
     }

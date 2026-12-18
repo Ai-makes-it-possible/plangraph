@@ -5,6 +5,12 @@
 - `gpt-high` uses `gpt` with a different writer family, effort `high`, decision `D-6804`.
 - `hydrogen` uses `agy-gemini-4-hydrogen-high`.
 
+The native spawner and the compatibility record writer preserve the launch card's
+effort decision for review receipts. The compatibility writer obtains the fields
+from `pg-spawnd review-effort-record`. Landing checks that the completed seat
+used the requested effort and that the recorded writer families are distinct
+from the served reviewer family.
+
 The landing gate reads these entries from `_train_part_single_seat` in the review
 route policy. A train manifest records the entry used for each part. An entry can
 expire at an RFC 3339 timestamp set in `expires_at`.

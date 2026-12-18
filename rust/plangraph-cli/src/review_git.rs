@@ -139,19 +139,18 @@ pub(super) fn with_review_range(
 
 /// Locate the local Plangraph helper source when reviewing another repository.
 pub(super) fn review_python(repo: &Path) -> std::process::Command {
-    let source = crate::site::config::resolve_hosts_path(&|key| std::env::var(key).ok())
-        .and_then(|path| pg_worker_core::hosts::HostRegistry::load(&path).ok())
-        .and_then(|registry| {
+    let source = repo
+        .join("src/plangraph/spawner/cli.py")
+        .is_file()
+        .then(|| repo.to_owned())
+        .or_else(|| {
+            let path = crate::site::config::resolve_hosts_path(&|key| std::env::var(key).ok())?;
+            let registry = pg_worker_core::hosts::HostRegistry::load(&path).ok()?;
             registry
                 .self_host()
                 .repos
                 .get("plangraph")
                 .map(|entry| PathBuf::from(&entry.root))
-        })
-        .or_else(|| {
-            repo.join("src/plangraph/spawner/cli.py")
-                .is_file()
-                .then(|| repo.to_owned())
         });
     let mut command = python_command(source.as_deref());
     command.arg("-P");

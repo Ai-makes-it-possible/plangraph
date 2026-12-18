@@ -177,7 +177,7 @@ rust/pg-spawnd/src/launch_io.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/seat_occupancy.rs -> docs/SPAWNER.md
 rust/pg-spawnd/tests/review_part_memory.rs -> docs/SPAWNER.md
 rust/worker-core/src/run/review_silence.rs -> docs/SPAWNER.md
-rust/plangraph-cli/src/review_join.rs -> docs/SPAWNER.md
+rust/plangraph-cli/src/review_join.rs -> docs/SPAWNER.md, docs/REVIEW-METHOD.md
 rust/pg-spawnd/src/native_writer_policy.rs -> docs/placement-rules.md
 rust/plangraph-cli/src/land/own_replay.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/train_pace.rs -> docs/landing-train.md
@@ -230,6 +230,7 @@ rust/plangraph-cli/src/site/host_run/script.rs -> docs/site-config.md
 rust/plangraph-cli/tests/site_host_run/e2e.rs -> docs/site-config.md
 rust/plangraph-cli/src/land/ci_full.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/go_collect*.rs -> docs/landing-train.md
+tests/fixtures/go_row_prefixes.json -> docs/computed-go-landing.md
 rust/plangraph-cli/tests/go_verifier_entrypoint.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/fixtures/go-ci-*.json -> docs/landing-train.md
 rust/plangraph-cli/tests/site_host_run/disconnect.rs -> docs/site-config.md
@@ -283,7 +284,7 @@ rust/plangraph-cli/tests/ci_workflow_rules/toolchain.rs -> docs/ci-gate.md
 rust/plangraph-cli/tests/omniroute_litellm.rs -> deploy/omniroute/clients/models.md
 rust/plangraph-cli/tests/keeper_events/contract.rs -> docs/KEEPER.md
 rust/plangraph-cli/tests/keeper_storage_schema/locking.rs -> docs/keeper-postgres.md
-rust/pg-spawnd/tests/review_route_policy.rs -> docs/spawner-leg-state.md
+rust/pg-spawnd/tests/review_route_policy.rs -> docs/spawner-leg-state.md, docs/SPAWNER.md
 rust/pg-spawnd/tests/check_role_routing.rs -> docs/operations/spawner-check-role.md
 rust/pg-spawnd/tests/slowest_snapshot.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/keeper_events/close_local.rs -> docs/KEEPER.md
@@ -371,7 +372,6 @@ rust/plangraph-cli/src/land/beta_push*.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/driver_test_fixture.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/finish_fixture.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/failure_attribution*.rs -> docs/landing-train.md
-rust/plangraph-cli/src/review_join.rs -> docs/SPAWNER.md, docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/review_no_verdict*.rs -> docs/spawner-seats.md
 rust/plangraph-cli/src/land/go_publish.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/go_publish_stale.rs -> docs/landing-train.md
@@ -429,9 +429,9 @@ rust/plangraph-cli/src/land/train.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/train_tests.rs -> docs/landing-train.md
 rust/plangraph-cli/src/review_outcome.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/review_seat_completion.rs -> docs/REVIEW-METHOD.md
-rust/plangraph-cli/tests/fixtures/go_row_prefixes.json -> docs/computed-go-landing.md
 rust/plangraph-cli/tests/review_cmd.rs -> docs/REVIEW-METHOD.md
 rust/worker-core/src/review_split.rs -> docs/REVIEW-METHOD.md
+rust/pg-spawnd/src/review_part_cli.rs -> docs/SPAWNER.md, docs/spawner-reliability.md
 rust/worker-core/src/review_part_client.rs -> docs/REVIEW-METHOD.md
 tools/hooks/pre-push -> docs/rust-hooks.md
 tools/ci_commit_gate.py -> docs/rust-hooks.md
