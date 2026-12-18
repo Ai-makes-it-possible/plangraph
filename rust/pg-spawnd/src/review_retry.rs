@@ -221,9 +221,9 @@ fn hook_with_preparer(
             && !record.path().with_file_name("cancelled").exists()
             && record.get("survivors").is_none()
             && status != Status::DryRun;
-        // A native split part delegates retries to its persisted per-part attempt budget.
-        let native_part =
-            args["card"]["native_writer_run"].is_string() && record.get("review_group").is_some();
+        let native_part = args.get("card").is_some_and(|card| {
+            card["native_writer_run"].is_string() && record.get("review_group").is_some()
+        });
         if can_start && transport && !native_part && !muse {
             if let Some(spec) = retry_transport(record, &args, &leg, attempt, &group, &mut followup)
             {
