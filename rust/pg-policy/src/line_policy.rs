@@ -229,15 +229,15 @@ fn python_authorized(commit: &str, parents: usize, operators: &[&str]) -> Result
 }
 
 /// Attribute the net added Python lines to the commits that supplied them.
-fn python_origins(base: &str, head: &str, edit: &Edit<'_>) -> Result<HashSet<String>, String> {
+fn python_origins(
+    base: &str,
+    head: &str,
+    edit: &Edit<'_>,
+    commits: &HashMap<&str, usize>,
+) -> Result<HashSet<String>, String> {
     let pathspec = format!(":(literal){}", edit.path);
     let patch = diff(Diff::Net { base, head }, "--patch", &[&pathspec])?;
-    let mut args = vec![
-        "blame".to_owned(),
-        "--incremental".to_owned(),
-        "--ignore-revs-file".to_owned(),
-        String::new(),
-    ];
+    let mut ranges = Vec::new();
     for hunk in patch.lines().filter_map(|line| ADDED_HUNK.captures(line)) {
         let start: u64 = hunk[1].parse().map_err(|_| "invalid Python diff line")?;
         let count: u64 = hunk
@@ -246,26 +246,59 @@ fn python_origins(base: &str, head: &str, edit: &Edit<'_>) -> Result<HashSet<Str
             .parse()
             .map_err(|_| "invalid Python diff line count")?;
         if count > 0 {
-            args.extend(["-L".into(), format!("{start},+{count}")]);
+            ranges.push(format!("{start},+{count}"));
         }
     }
-    if args.len() == 4 {
+    if ranges.is_empty() {
         if edit.added.is_none() {
             return Ok(HashSet::new());
         }
         return Err(format!("missing added Python lines for {}", edit.path));
     }
-    args.extend([format!("{base}..{head}"), "--".into(), edit.path.into()]);
-    let output = git(&args.iter().map(String::as_str).collect::<Vec<_>>())?;
-    Ok(output
-        .lines()
-        .filter_map(|line| line.split_once(' '))
-        .map(|(first, _)| first)
-        .filter(|first| {
-            matches!(first.len(), 40 | 64) && first.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
-        .map(str::to_owned)
-        .collect())
+    let revisions = format!("{base}..{head}");
+    let blame = |ranges: &[String], follow: bool| {
+        let mut args = vec!["blame", "--incremental", "--ignore-revs-file", ""];
+        if !follow {
+            args.push("--no-follow");
+        }
+        for range in ranges {
+            args.extend(["-L", range]);
+        }
+        args.extend([&revisions, "--", edit.path]);
+        git(&args)
+    };
+    let history = blame(&ranges, true)?;
+    let mut origins = HashSet::new();
+    let mut boundary = Vec::new();
+    for (commit, range) in blame_origins(&history) {
+        if commits.contains_key(commit) {
+            origins.insert(commit.to_owned());
+        } else {
+            boundary.push(range);
+        }
+    }
+    // A carried pre-base line still needs authority for its addition at the new path.
+    // Keep in-range origins from followed blame so an approved rename cannot cover an earlier edit.
+    if !boundary.is_empty() {
+        let path_history = blame(&boundary, false)?;
+        origins.extend(blame_origins(&path_history).map(|(commit, _)| commit.to_owned()));
+    }
+    Ok(origins)
+}
+
+/// Read the origin and destination range in each incremental blame header.
+fn blame_origins(output: &str) -> impl Iterator<Item = (&str, String)> {
+    output.lines().filter_map(|line| {
+        let mut fields = line.split_whitespace();
+        let commit = fields.next()?;
+        if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return None;
+        }
+        let start = fields.nth(1)?;
+        let count = fields.next()?;
+        Some((commit, format!("{start},+{count}")))
+    })
 }
 
 /// Reject surviving additions and check Python authorizations on their originating commits.
@@ -300,7 +333,7 @@ pub(super) fn check(
             continue;
         }
         if edit.python() {
-            let origins = python_origins(base, head, &edit)?;
+            let origins = python_origins(base, head, &edit, &parents)?;
             let mut authorized = edit.added.is_none() || !origins.is_empty();
             for commit in origins {
                 let approved = match approvals.get(&commit) {

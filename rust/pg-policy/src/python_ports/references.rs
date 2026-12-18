@@ -183,8 +183,12 @@ fn imports(
                 .strip_prefix(target)
                 .is_some_and(|rest| rest.starts_with('.'))
     };
+    let matches_local = |name: &str| {
+        matches(name) || (!package.is_empty() && matches(&format!("{package}.{name}")))
+    };
     if node.kind() == "call" {
-        return dynamic_module(node, source, package, aliases).is_some_and(|name| matches(&name));
+        return dynamic_module(node, source, package, aliases)
+            .is_some_and(|name| matches_local(&name));
     }
     let module = match node.kind() {
         "import_from_statement" => {
@@ -194,7 +198,7 @@ fn imports(
             else {
                 return false;
             };
-            if matches(&module) {
+            if matches_local(&module) {
                 return true;
             }
             Some(module)
@@ -206,8 +210,8 @@ fn imports(
         .map(|name| name.child_by_field_name("name").unwrap_or(name))
         .map(text)
         .any(|name| match &module {
-            Some(module) => matches(&format!("{module}.{name}")),
-            None => matches(name) || (!package.is_empty() && matches(&format!("{package}.{name}"))),
+            Some(module) => matches_local(&format!("{module}.{name}")),
+            None => matches_local(name),
         })
 }
 
@@ -222,14 +226,15 @@ pub(super) fn references(rev: &str, path: &str) -> Result<BTreeSet<String>, Stri
             "-z",
             "-l",
             "-I",
-            "-F",
-            "-w",
+            "-E",
             "-e",
-            name,
+            &regex::escape(name),
             "-e",
             "importlib",
             "-e",
             "__import__",
+            "-e",
+            r"from[[:space:]]*(\.|\\[[:space:]]*$)",
             rev,
             "--",
             "*.py",

@@ -3,6 +3,11 @@ use crate::{
     shell_argv::{shell_scripts, verb_index},
     shell_words::{base, simple_commands},
 };
+use std::path::{Component, Path, PathBuf};
+
+#[path = "controller_args.rs"]
+mod args;
+use args::{cargo_command, cargo_filter, Options, Word};
 
 /// Set only on the controller, to the registry id of its test host.
 pub const TEST_HOST_ENV: &str = "PLANGRAPH_CONTROLLER_TEST_HOST";
@@ -16,7 +21,12 @@ pub fn refusal(payload: &[u8], host: &str) -> Option<String> {
     if input["tool_name"] != "Bash" {
         return None;
     }
-    whole_suite(command, 0).map(|remote| {
+    let cwd = input["cwd"]
+        .as_str()
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| ".".into());
+    inspect_shell(command, &cwd, 0).map(|remote| {
         format!("guard-hook: whole-suite tests use the configured remote host. Run plangraph host-run --host {host} . {remote}")
     })
 }
@@ -29,57 +39,145 @@ pub fn valid_test_host(host: &str) -> bool {
         && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// Locate the first broad test invocation, including standard wrappers and shell command mode.
+#[cfg(test)]
 fn whole_suite(command: &str, depth: u8) -> Option<&'static str> {
+    inspect_shell(command, &std::env::current_dir().unwrap(), depth)
+}
+
+/// Locate the first broad invocation using the tool's working directory.
+fn inspect_shell(command: &str, cwd: &Path, depth: u8) -> Option<&'static str> {
     for words in simple_commands(command) {
         let (at, _) = verb_index(&words);
-        let Some(verb) = words.get(at).map(|word| base(word)) else {
+        let Some(verb) = words.get(at) else {
             continue;
         };
         let args = command_operands(&words[at + 1..]);
-        let args = args.as_slice();
-        if verb == "cargo" {
-            if let Some(at) = args.windows(2).position(|pair| pair == ["nextest", "run"]) {
-                if !cargo_filter(&args[at + 2..], true) {
-                    return Some("cargo nextest run --manifest-path rust/Cargo.toml");
-                }
-            } else if args
-                .iter()
-                .position(|arg| arg == "test")
-                .is_some_and(|at| !cargo_filter(&args[at + 1..], false))
-            {
-                return Some("cargo test --manifest-path rust/Cargo.toml");
-            }
-        }
-        let pytest = if verb == "pytest" {
-            Some(args)
-        } else if verb.starts_with("python") {
-            args.windows(2)
-                .position(|pair| pair == ["-m", "pytest"])
-                .map(|i| &args[i + 2..])
-        } else {
-            None
-        };
-        if pytest.is_some_and(|args| !pytest_filter(args)) {
-            return Some("python3 -m pytest");
-        }
-        if depth < 3 {
-            let nested = match verb {
-                "bash" | "sh" | "zsh" | "dash" | "ksh" => shell_scripts(args)
-                    .into_iter()
-                    .find_map(|script| whole_suite(script, depth + 1)),
-                "eval" => whole_suite(
-                    &args.strip_prefix(&["--".into()]).unwrap_or(args).join(" "),
-                    depth + 1,
-                ),
-                _ => None,
-            };
-            if let Some(remote) = nested {
-                return Some(remote);
-            }
+        if let Some(remote) = inspect_command(verb, &args, cwd, depth) {
+            return Some(remote);
         }
     }
     None
+}
+
+/// Identify Cargo, Python and pytest before looking through nested command wrappers.
+fn inspect_command(verb: &str, args: &[String], cwd: &Path, depth: u8) -> Option<&'static str> {
+    let verb = base(verb).trim_end_matches(".exe");
+    match verb {
+        "cargo" => cargo_command(args)
+            .and_then(|(remote, args, nextest)| (!cargo_filter(args, nextest)).then_some(remote)),
+        "pytest" | "py.test" => (!pytest_filter(args, cwd)).then_some("python3 -m pytest"),
+        python
+            if python.strip_prefix("python").is_some_and(|suffix| {
+                suffix
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || byte == b'.')
+            }) =>
+        {
+            python_pytest(args)
+                .and_then(|args| (!pytest_filter(args, cwd)).then_some("python3 -m pytest"))
+        }
+        _ if depth >= 3 => None,
+        "uv" => uv_run(args, cwd, depth + 1),
+        "bash" | "sh" | "zsh" | "dash" | "ksh" => shell_scripts(args)
+            .into_iter()
+            .find_map(|script| inspect_shell(script, cwd, depth + 1)),
+        "eval" => inspect_shell(
+            &args.strip_prefix(&["--".into()]).unwrap_or(args).join(" "),
+            cwd,
+            depth + 1,
+        ),
+        _ => None,
+    }
+}
+
+/// Inspect the interpreter's module flag before any script and its operands.
+fn python_pytest(args: &[String]) -> Option<&[String]> {
+    let mut options = Options::new(args);
+    while let Some(word) =
+        options.next(|flag| matches!(flag, "m" | "c" | "W" | "X" | "--check-hash-based-pycs"))
+    {
+        match word {
+            Word::Flag("m", Some("pytest" | "py.test")) => return Some(options.rest),
+            Word::Flag("m" | "c", _) | Word::Operand(_) => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Consume options to uv itself and to its run subcommand before inspecting the command.
+fn uv_run(args: &[String], cwd: &Path, depth: u8) -> Option<&'static str> {
+    let mut options = Options::new(args);
+    let mut cwd = cwd.to_path_buf();
+    let (mut run, mut module) = (false, false);
+    while let Some(word) = options.next(uv_value) {
+        match word {
+            Word::Flag("--directory", Some(dir)) => cwd.push(dir),
+            Word::Flag("m" | "--module", None) => module = true,
+            Word::Operand("run") if !run => run = true,
+            Word::Operand(verb) if run => {
+                let verb = if verb == "--" { options.pop()? } else { verb };
+                if module && !matches!(verb, "pytest" | "py.test") {
+                    return None;
+                }
+                return inspect_command(verb, options.rest, &cwd, depth);
+            }
+            Word::Operand(_) => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Options whose following operand belongs to uv, rather than to the wrapped command.
+fn uv_value(flag: &str) -> bool {
+    matches!(
+        flag,
+        "w" | "i"
+            | "f"
+            | "P"
+            | "C"
+            | "p"
+            | "--extra"
+            | "--no-extra"
+            | "--group"
+            | "--no-group"
+            | "--only-group"
+            | "--env-file"
+            | "--with"
+            | "--with-editable"
+            | "--with-requirements"
+            | "--package"
+            | "--python-platform"
+            | "--index"
+            | "--default-index"
+            | "--index-url"
+            | "--extra-index-url"
+            | "--find-links"
+            | "--index-strategy"
+            | "--keyring-provider"
+            | "--upgrade-package"
+            | "--resolution"
+            | "--prerelease"
+            | "--fork-strategy"
+            | "--exclude-newer"
+            | "--exclude-newer-package"
+            | "--reinstall-package"
+            | "--link-mode"
+            | "--config-setting"
+            | "--config-settings-package"
+            | "--no-build-isolation-package"
+            | "--no-build-package"
+            | "--no-binary-package"
+            | "--cache-dir"
+            | "--refresh-package"
+            | "--python"
+            | "--color"
+            | "--allow-insecure-host"
+            | "--directory"
+            | "--project"
+            | "--config-file"
+    )
 }
 
 /// Ignore redirection targets when identifying test selectors.
@@ -96,128 +194,15 @@ fn command_operands(words: &[String]) -> Vec<String> {
     operands
 }
 
-/// Detect an explicit Cargo test target or name, ignoring values of build options.
-fn cargo_filter(args: &[String], nextest: bool) -> bool {
-    let separator = args
-        .iter()
-        .position(|arg| arg == "--")
-        .unwrap_or(args.len());
-    let options = args[..separator].iter();
-    let all_packages = options
-        .clone()
-        .any(|arg| matches!(arg.as_str(), "--workspace" | "--all"));
-    let mut options = options.map(String::as_str);
-    while let Some(arg) = options.next() {
-        if nextest {
-            let expression = match arg {
-                "-E" | "--filterset" | "--filter-expr" => options.next(),
-                _ => arg
-                    .strip_prefix("--filterset=")
-                    .or_else(|| arg.strip_prefix("--filter-expr="))
-                    .or_else(|| arg.strip_prefix("-E")),
-            };
-            if let Some(expression) = expression {
-                if nextest_filter(expression) {
-                    return true;
-                }
-                continue;
-            }
-        }
-        if matches!(arg, "-p" | "--package") {
-            if !all_packages {
-                return true;
-            }
-            options.next();
-            continue;
-        }
-        if arg.starts_with("--package=") || (arg.starts_with("-p") && arg.len() > 2) {
-            if !all_packages {
-                return true;
-            }
-            continue;
-        }
-        if matches!(arg, "--test" | "--bin" | "--example" | "--bench")
-            || ["--test=", "--bin=", "--example=", "--bench="]
-                .iter()
-                .any(|flag| arg.starts_with(flag))
-            || !arg.starts_with('-')
-        {
-            return true;
-        }
-        if matches!(
-            arg,
-            "-j" | "--jobs"
-                | "--profile"
-                | "--manifest-path"
-                | "--target"
-                | "--target-dir"
-                | "--features"
-                | "-F"
-                | "--exclude"
-                | "--config"
-                | "-Z"
-                | "--color"
-                | "--message-format"
-                | "--config-file"
-                | "--cargo-profile"
-                | "--status-level"
-                | "--final-status-level"
-                | "--failure-output"
-                | "--success-output"
-                | "--archive-file"
-                | "--extract-to"
-                | "--workspace-remap"
-                | "--target-dir-remap"
-                | "--binaries-metadata"
-                | "--cargo-metadata"
-                | "--test-threads"
-                | "--retries"
-                | "--partition"
-                | "--run-ignored"
-                | "--no-tests"
-                | "--compile-target"
-                | "--max-fail"
-        ) {
-            options.next();
-        }
-    }
-    args.get(separator + 1..).is_some_and(binary_filter)
-}
-
-/// Only recognize standalone, positive nextest test-name selectors.
-fn nextest_filter(expression: &str) -> bool {
-    expression
-        .trim()
-        .strip_prefix("test(")
-        .and_then(|name| name.strip_suffix(')'))
-        .map(|name| name.trim().trim_start_matches(['=', '~']))
-        .is_some_and(|name| {
-            !name.is_empty()
-                && name.bytes().all(|byte| {
-                    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b':' | b'-' | b'.')
-                })
-        })
-}
-
-/// Identify a positive test-name filter in arguments forwarded to the test binary.
-fn binary_filter(args: &[String]) -> bool {
-    let mut args = args.iter().map(String::as_str);
-    while let Some(arg) = args.next() {
-        match arg {
-            "--" => return args.any(|name| !name.is_empty()),
-            "--skip" | "--test-threads" | "--shuffle-seed" | "--format" | "--color"
-            | "--logfile" | "-Z" => {
-                args.next();
-            }
-            name if !name.is_empty() && !name.starts_with('-') => return true,
-            _ => {}
-        }
-    }
-    false
-}
-
 /// Detect an explicit pytest path, node or marker selection.
-fn pytest_filter(args: &[String]) -> bool {
+fn pytest_filter(args: &[String], cwd: &Path) -> bool {
+    let cwd = resolve_path(cwd);
+    let root = cwd
+        .ancestors()
+        .find(|ancestor| ancestor.join(".git").exists())
+        .unwrap_or(&cwd);
+    let suite = resolve_path(&root.join("tests"));
+    let (mut broad, mut targeted) = (false, false);
     let mut options = true;
     let mut args = args.iter().map(String::as_str);
     while let Some(arg) = args.next() {
@@ -262,13 +247,33 @@ fn pytest_filter(args: &[String]) -> bool {
                 continue;
             }
         }
-        if (!options || !arg.starts_with('-'))
-            && (arg.ends_with(".py") || arg.contains("::") || arg.starts_with("tests/"))
-        {
-            return true;
+        if !options || !arg.starts_with('-') {
+            let operand = arg.split_once("::").map_or(arg, |(path, _)| path);
+            let path = resolve_path(&cwd.join(operand));
+            broad |= suite.starts_with(&path);
+            targeted |= path.starts_with(&suite)
+                || path.starts_with(root) && path.exists()
+                || operand.ends_with(".py");
         }
     }
-    false
+    targeted && !broad
+}
+
+/// Resolve symlinks for real paths and normalize relative components for planned paths.
+fn resolve_path(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| {
+        let mut resolved = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::ParentDir => {
+                    resolved.pop();
+                }
+                Component::CurDir => {}
+                other => resolved.push(other.as_os_str()),
+            }
+        }
+        resolved
+    })
 }
 
 #[cfg(test)]

@@ -205,6 +205,9 @@ range that installs the policy. Deletions pass.
 ### Python port call
 
 Each surviving Python addition is attributed to its originating commit.
+When a rename carries a line from before the comparison base, the commit that
+introduced it at the new path supplies its authorization. Edits from within
+the range still require their own authorization after a rename.
 The commit requires a `Python-Edit: D-id reason` trailer with an
 operator decision from the base, or a `Python-Edit: port capability` trailer on
 a commit that deletes existing Python and adds exactly one Python line calling
@@ -234,14 +237,15 @@ with `Port-Caller: path/to/caller.py`. The gate checks those paths against the
 imports at the batch tip. Only production callers qualify for this exception.
 The import scan includes literal calls through `importlib` or `builtins`,
 import aliases, adjacent or added string literals, and relative imports with
-an explicit package. The check also infers paths from Python edits in new
+an explicit package. It also resolves imports of a sibling script and relative
+imports of a package initializer. The check infers paths from Python edits in new
 commits marked `Python-Edit: port …` or `Python-Edit: D-7215 …` once their parent
 contains the cleanup policy. The gate rejects a net increase in committed `.py`
 lines once the policy is present at the comparison base.
 
-From `rust/`, run `cargo run -p pg-policy -- --python-ports` to list the
-known Rust counterparts in `rust/pg-policy/python-port-inventory.tsv` and the
-corresponding Python files still present at HEAD. Where the overlap covers one
+From `rust/`, run `cargo run -p pg-policy -- --python-ports` to list
+the tracked Rust counterparts declared in `rust/pg-policy/python-port-inventory.tsv`
+and the corresponding Python files still present at HEAD. Where the overlap covers one
 capability in a larger module or test file, finish migrating its other callers
 before deletion.
 

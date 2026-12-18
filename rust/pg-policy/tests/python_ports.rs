@@ -394,3 +394,6 @@ fn inferred_ports_accept_bare_decision_and_case_variants() {
         );
     }
 }
+
+#[path = "python_ports/import_references.rs"]
+mod import_references;

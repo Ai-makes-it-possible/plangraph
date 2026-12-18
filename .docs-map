@@ -110,6 +110,7 @@ rust/pg-policy/src/line_policy/port_invocation.rs -> docs/ci-gate.md
 rust/pg-policy/src/python_ports.rs -> docs/ci-gate.md
 rust/pg-policy/src/python_ports/** -> docs/ci-gate.md
 rust/pg-policy/tests/python_ports.rs -> docs/ci-gate.md
+rust/pg-policy/tests/python_ports/import_references.rs -> docs/ci-gate.md
 rust/pg-policy/python-port-inventory.tsv -> docs/ci-gate.md
 rust/pg-policy/tests/language_gate.rs -> docs/ci-gate.md
 rust/pg-policy/tests/language_gate/repaired_history.rs -> docs/ci-gate.md

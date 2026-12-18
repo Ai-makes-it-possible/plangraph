@@ -2,6 +2,125 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn fix2_uv_run_routes_whole_suites() {
+    for command in [
+        "uv run pytest",
+        "uv run --no-project --with-requirements requirements-ci.txt python -m pytest",
+        "uv -q run -qp python3 -- python3 -mpytest",
+    ] {
+        assert!(whole_suite(command, 0).is_some(), "{command}");
+    }
+    for command in ["uv run pytest -k contract", "uv run echo pytest"] {
+        assert!(whole_suite(command, 0).is_none(), "{command}");
+    }
+}
+
+#[test]
+fn fix2_cargo_clusters_consume_filter_and_package_values() {
+    for command in [
+        "cargo nextest run -qE 'all()'",
+        "cargo nextest run -qE'all()'",
+        "cargo test -qp fixture --workspace",
+        "cargo test -qpfixture --all",
+    ] {
+        assert!(whole_suite(command, 0).is_some(), "{command}");
+    }
+    for command in [
+        "cargo test -qpfixture",
+        "cargo nextest run -qE 'test(=one)'",
+    ] {
+        assert!(whole_suite(command, 0).is_none(), "{command}");
+    }
+}
+
+#[test]
+fn fix2_cargo_uses_its_subcommand_and_recognizes_test_aliases() {
+    for command in [
+        "cargo new test",
+        "cargo run --bin test",
+        "cargo build --features test",
+        "cargo --config test build",
+        "cargo nextest list run",
+        "cargo t -p fixture",
+        "cargo nextest r -E 'test(one)'",
+    ] {
+        assert!(whole_suite(command, 0).is_none(), "{command}");
+    }
+    for command in [
+        "cargo t",
+        "cargo +stable -q --config test t",
+        "cargo nextest r",
+        "cargo nextest --config-file fixture.toml r",
+    ] {
+        assert!(whole_suite(command, 0).is_some(), "{command}");
+    }
+}
+
+#[test]
+fn fix2_cargo_and_nextest_option_values_are_not_test_names() {
+    for command in [
+        "cargo test -m rust/Cargo.toml",
+        "cargo test -qm rust/Cargo.toml",
+        "cargo nextest run --build-jobs 4",
+        "cargo nextest run --tool-config-file fixture.toml",
+        "cargo nextest run --platform-filter target",
+        "cargo nextest run --archive-format tar-zst",
+        "cargo nextest run -P fixture",
+    ] {
+        assert!(whole_suite(command, 0).is_some(), "{command}");
+    }
+    assert!(whole_suite("cargo test -m rust/Cargo.toml one_test", 0).is_none());
+}
+
+#[test]
+fn fix2_pytest_aliases_and_python_module_forms_follow_the_same_rules() {
+    for command in [
+        "py.test -q",
+        "python3 -m py.test",
+        "python3 -mpytest",
+        "python -I -W ignore -mpy.test",
+    ] {
+        assert!(whole_suite(command, 0).is_some(), "{command}");
+    }
+    for command in [
+        "py.test -k test_one",
+        "python3 -mpytest tests/test_queue.py",
+        "python -c 'print(1)' -m pytest",
+    ] {
+        assert!(whole_suite(command, 0).is_none(), "{command}");
+    }
+}
+
+#[test]
+fn fix2_pytest_resolves_suite_paths_from_the_working_directory() {
+    let checkout = tempfile::tempdir().unwrap();
+    let root = checkout.path();
+    let suite = root.join("tests");
+    std::fs::create_dir_all(suite.join("unit")).unwrap();
+    std::fs::write(root.join(".git"), "").unwrap();
+    std::fs::write(suite.join("unit/test_one.py"), "").unwrap();
+    for (cwd, operand, broad) in [
+        (root, "tests/", true),
+        (root, "./tests/.", true),
+        (root, "tests/unit/..", true),
+        (root, ".", true),
+        (suite.as_path(), "./", true),
+        (suite.as_path(), "unit/", false),
+        (root, "tests/unit/", false),
+        (root, "tests/unit/test_one.py::test_one", false),
+    ] {
+        let payload = json!({"cwd": cwd, "tool_name": "Bash", "tool_input": {"command": format!("pytest {operand}")}});
+        assert_eq!(
+            refusal(payload.to_string().as_bytes(), "worker-a").is_some(),
+            broad,
+            "{cwd:?} {operand}"
+        );
+    }
+    let payload = json!({"cwd": root, "tool_name": "Bash", "tool_input": {"command": "cd tests && pytest ."}});
+    assert!(refusal(payload.to_string().as_bytes(), "worker-a").is_some());
+}
+
+#[test]
 fn controller_declines_whole_suite_commands_with_the_remote_command() {
     for command in [
         "cargo test",

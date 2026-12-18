@@ -20,3 +20,21 @@ fn batch_writer_documents_base_failure_trailers_once() {
     assert_eq!(procedures.matches("`Fails-at-Base:").count(), 1);
     assert!(procedures.contains("unless the Run values say otherwise"));
 }
+
+/// Every inventory row must have a Rust implementation and a Rust test on this tranche.
+#[test]
+fn fix2_repository_python_ports_inventory_names_existing_counterparts() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for row in include_str!("../python-port-inventory.tsv")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+    {
+        let fields: Vec<_> = row.split('\t').collect();
+        for file in [fields[1], fields[3]] {
+            assert!(
+                root.join(file).is_file(),
+                "missing Rust counterpart: {file}"
+            );
+        }
+    }
+}

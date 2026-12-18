@@ -234,7 +234,9 @@ previous hook and keeps custom pre-commit hooks. The commit-message gate also
 checks staged whitespace. It checks the staged candidate with the shared
 language policy and the worker's pinned base. A Python freeze refusal names
 the affected file, gives the Rust port instructions, and records the diagnostic
-for the worker.
+for the worker. Both regular and lab writer launches supply the base and a
+writable refusal path. The worker records unresolved refusals and can resume
+the same writer session up to twice with the Rust port brief.
 
 ## Pre-push tree isolation
 
@@ -343,10 +345,12 @@ On the controller, set `PLANGRAPH_CONTROLLER_TEST_HOST` to the registry ID of
 the remote test host. The Bash guard refuses whole-suite Cargo and pytest
 commands and prints the corresponding `plangraph host-run` invocation. It
 recognizes explicit pytest test paths and attached or separate `-k` and `-m`
-selectors, and consumes configuration, exclusion, and report option values.
-Workspace-wide `cargo test` and `cargo nextest run` use the same controller
-rule. A standalone nextest name expression such as `-E 'test(=checks::one_case)'`
-qualifies as a targeted run.
+selectors, and resolves the suite root relative to the command's working
+directory. It also recognizes `py.test`, Python module invocations, and
+`uv run` wrappers. Workspace-wide `cargo test` and `cargo nextest run`
+use the same rule, including the `t` and `r` aliases. The parser consumes Cargo
+build options and their values before recognizing test filters. A standalone nextest name expression
+such as `-E 'test(=checks::one_case)'` qualifies as a targeted run.
 
 ## Pre-push open PR check
 

@@ -1,5 +1,61 @@
 use super::*;
 
+/// Renaming a Python path requires the approved rename and cannot authorize prior edits.
+#[test]
+fn fix2_python_rename_attributes_boundary_lines_to_the_rename() {
+    for (rename_decision, prior_edit, accepted) in [
+        ("", false, false),
+        ("\n\nPython-Edit: D-5912 fixture", false, true),
+        ("\n\nPython-Edit: D-5912 fixture", true, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        git(root, &["init", "-q"]);
+        fs::create_dir(root.join("tools")).unwrap();
+        fs::write(
+            root.join("tools/new_code_allowlist.txt"),
+            "existing.py | historical\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("tools/new_code_decisions_index.txt"),
+            "D-5912 | OPERATOR\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("rust/pg-policy/src")).unwrap();
+        fs::write(
+            root.join("rust/pg-policy/src/line_policy.rs"),
+            "// activation\n",
+        )
+        .unwrap();
+        let initial = "# old first line\n# old second line\n# old third line\n";
+        let source = root.join("existing.py");
+        fs::write(&source, initial).unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "base"]);
+        let base = git(root, &["rev-parse", "HEAD"]);
+        if prior_edit {
+            fs::write(&source, format!("{initial}# unauthorized addition\n")).unwrap();
+            git(root, &["commit", "-qam", "add a frozen line"]);
+        }
+        git(root, &["mv", "existing.py", "renamed.py"]);
+        git(
+            root,
+            &["commit", "-qm", &format!("rename{rename_decision}")],
+        );
+        git(root, &["commit", "--allow-empty", "-qm", "later commit"]);
+        let result = Command::new(env!("CARGO_BIN_EXE_pg-policy"))
+            .current_dir(root)
+            .args(["--base", &base])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.success(), accepted, "{result:?}");
+        if !accepted {
+            assert!(String::from_utf8_lossy(&result.stdout).contains("Python lines are frozen"));
+        }
+    }
+}
+
 /// A later approval for a binary-classified file cannot authorize earlier surviving lines.
 #[test]
 fn binary_python_checks_all_surviving_line_origins() {
