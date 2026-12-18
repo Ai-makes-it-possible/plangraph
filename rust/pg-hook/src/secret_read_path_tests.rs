@@ -180,7 +180,7 @@ fn review_ripgrep_json_overrides_output_mode() {
 #[test]
 fn review_ripgrep_value_options() {
     let f = fixture();
-    for flag in ["--glob-not", "-G", "--in", "--max-bytes"] {
+    for flag in ["--glob-not", "-G", "--in", "--in0", "--max-bytes"] {
         let command = format!("rg {flag} -q fixture ~/.config/plangraph/client.key");
         assert!(bash(&f, &command).is_some(), "{command}");
     }

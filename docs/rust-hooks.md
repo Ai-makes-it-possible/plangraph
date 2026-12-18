@@ -319,7 +319,8 @@ and before entering a stack entry. Rotating to the current directory rechecks it
 the previous directory. After `cd -` with an unknown previous directory, the guard refuses
 printing commands with unresolved relative operands. In clustered `cd` options, the last
 `L` or `P` selects logical or physical paths. Search exceptions follow option arity and output
-mode, including abbreviated GNU grep and ag values and ripgrep's JSON mode. The guard checks
+mode, including abbreviated GNU grep and ag values and ripgrep's JSON mode. The ripgrep value
+table targets 16.0.0, including the legacy `--maxdepth` alias. The guard checks
 brace alternatives and ranges before tilde expansion. It resolves symlinks before checking parent
 components and preserves the closing quote when an ANSI-C control escape has no operand. It checks operands
 around descriptor redirects, inspects shell commands after attached options, and checks

@@ -1,5 +1,50 @@
 //! Recognize the output modes of supported search commands.
 
+/// Value options from ripgrep 16.0.0's `--help` and `--generate complete-fish`,
+/// plus the legacy `--maxdepth` alias confirmed by its option parser.
+const RIPGREP_VALUE_OPTIONS: &[(&str, Option<char>)] = &[
+    ("after-context", Some('A')),
+    ("before-context", Some('B')),
+    ("color", None),
+    ("colors", None),
+    ("context", Some('C')),
+    ("context-separator", None),
+    ("dfa-size-limit", None),
+    ("encoding", Some('E')),
+    ("engine", None),
+    ("field-context-separator", None),
+    ("field-match-separator", None),
+    ("file", Some('f')),
+    ("generate", None),
+    ("glob", Some('g')),
+    ("glob-not", Some('G')),
+    ("hostname-bin", None),
+    ("hyperlink-format", None),
+    ("iglob", None),
+    ("ignore-file", None),
+    ("in", None),
+    ("in0", None),
+    ("max-bytes", None),
+    ("max-columns", Some('M')),
+    ("max-count", Some('m')),
+    ("max-depth", Some('d')),
+    ("max-filesize", None),
+    ("maxdepth", None),
+    ("path-separator", None),
+    ("pre", None),
+    ("pre-glob", None),
+    ("regex-size-limit", None),
+    ("regexp", Some('e')),
+    ("replace", Some('r')),
+    ("sort", None),
+    ("sortr", None),
+    ("threads", Some('j')),
+    ("type", Some('t')),
+    ("type-add", None),
+    ("type-clear", None),
+    ("type-not", Some('T')),
+];
+
 #[derive(Clone, Copy)]
 enum SearchTool {
     Grep,
@@ -21,11 +66,12 @@ impl SearchTool {
     /// A flag taking a value consumes the rest of its short cluster or the next word.
     fn short_value(self, flag: char) -> bool {
         match self {
-            Self::Grep => "efmABCdD",
-            Self::Ripgrep => "efmABCgGtTjMErd",
-            Self::Ag => "ABCgGmpW",
+            Self::Grep => "efmABCdD".contains(flag),
+            Self::Ripgrep => RIPGREP_VALUE_OPTIONS
+                .iter()
+                .any(|&(_, short)| short == Some(flag)),
+            Self::Ag => "ABCgGmpW".contains(flag),
         }
-        .contains(flag)
     }
 
     /// Only the listed flags suppress matching lines for this executable.
@@ -64,10 +110,9 @@ impl SearchTool {
         }
     }
 
-    /// Long options with required separate values. GNU grep and ag also have options
-    /// whose optional values are attached to the flag.
-    fn long_values(self) -> &'static [&'static str] {
-        match self {
+    /// Check for a required value. GNU grep and ag also accept getopt_long prefixes.
+    fn long_value(self, flag: &str) -> bool {
+        let options: &[&str] = match self {
             Self::Grep => &[
                 "regexp",
                 "file",
@@ -85,46 +130,7 @@ impl SearchTool {
                 "label",
                 "group-separator",
             ],
-            Self::Ripgrep => &[
-                "regexp",
-                "file",
-                "max-count",
-                "after-context",
-                "before-context",
-                "context",
-                "glob",
-                "glob-not",
-                "type",
-                "type-not",
-                "replace",
-                "threads",
-                "pre",
-                "pre-glob",
-                "dfa-size-limit",
-                "encoding",
-                "engine",
-                "regex-size-limit",
-                "iglob",
-                "ignore-file",
-                "in",
-                "max-bytes",
-                "max-depth",
-                "max-filesize",
-                "type-add",
-                "type-clear",
-                "color",
-                "colors",
-                "context-separator",
-                "field-context-separator",
-                "field-match-separator",
-                "hostname-bin",
-                "hyperlink-format",
-                "max-columns",
-                "path-separator",
-                "sort",
-                "sortr",
-                "generate",
-            ],
+            Self::Ripgrep => return RIPGREP_VALUE_OPTIONS.iter().any(|&(long, _)| long == flag),
             Self::Ag => &[
                 "ackmate-dir-filter",
                 "color-line-number",
@@ -141,15 +147,9 @@ impl SearchTool {
                 "width",
                 "workers",
             ],
-        }
-    }
-
-    /// GNU grep and ag accept getopt_long prefixes. A possible value owns its next word.
-    fn long_value(self, flag: &str) -> bool {
-        let options = self.long_values();
+        };
         options.contains(&flag)
-            || !matches!(self, Self::Ripgrep)
-                && flag != "color"
+            || flag != "color"
                 && !self.quiet_long(flag)
                 && options.iter().any(|name| name.starts_with(flag))
     }
@@ -204,4 +204,42 @@ pub(super) fn grep_is_quiet(verb: &str, args: &[String]) -> bool {
         }
     }
     quiet || silent
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    /// Check all spellings from the versioned inventory against the quiet-mode parser.
+    #[test]
+    fn ripgrep_value_options_consume_quiet_like_operands() {
+        let mut spellings = HashSet::new();
+        let mut unconsumed = Vec::new();
+        for &(long, short) in RIPGREP_VALUE_OPTIONS {
+            for flag in
+                std::iter::once(format!("--{long}")).chain(short.map(|flag| format!("-{flag}")))
+            {
+                assert!(spellings.insert(flag.clone()), "duplicate option {flag}");
+                if grep_is_quiet("rg", &[flag.clone(), "-q".into()]) {
+                    unconsumed.push(flag.clone());
+                }
+                let args = [flag, "fixture".into(), "-q".into()];
+                assert!(grep_is_quiet("rg", &args), "{} hid the next flag", args[0]);
+            }
+            if let Some(short) = short {
+                assert!(!grep_is_quiet("rg", &[format!("-{short}q")]), "-{short}");
+            }
+        }
+        assert_eq!(
+            RIPGREP_VALUE_OPTIONS.len(),
+            40,
+            "long spellings in ripgrep 16.0.0"
+        );
+        assert_eq!(spellings.len(), 55, "all value spellings in ripgrep 16.0.0");
+        assert!(
+            unconsumed.is_empty(),
+            "recognized as a quiet flag: {unconsumed:?}"
+        );
+    }
 }
