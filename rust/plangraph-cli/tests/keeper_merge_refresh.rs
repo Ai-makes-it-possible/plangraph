@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::{
     fs,
     io::Write,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
 
@@ -28,12 +28,10 @@ fn git(repo: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-/// An unreadable remote has its own diagnostic, and a healthy one still advances.
-#[test]
-fn merge_refresh_records_the_failed_fetch_and_advances_a_healthy_ref() {
-    let root = tempfile::tempdir().unwrap();
-    let source = root.path().join("source");
-    let mirror = root.path().join("mirror");
+/// Create a local remote and an empty mirror so every successful fetch advances the ref.
+fn remote_and_mirror(root: &Path) -> (PathBuf, PathBuf) {
+    let source = root.join("source");
+    let mirror = root.join("mirror");
     fs::create_dir(&source).unwrap();
     fs::create_dir(&mirror).unwrap();
     git(&source, &["init", "-qb", "main"]);
@@ -43,7 +41,14 @@ fn merge_refresh_records_the_failed_fetch_and_advances_a_healthy_ref() {
         &mirror,
         &["remote", "add", "origin", source.to_str().unwrap()],
     );
+    (source, mirror)
+}
 
+/// An unreadable remote has its own diagnostic, and a healthy one still advances.
+#[test]
+fn merge_refresh_records_the_failed_fetch_and_advances_a_healthy_ref() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, mirror) = remote_and_mirror(root.path());
     let refresh = |projects: &[&str], reference: &str| {
         policy(
             "refresh-merged-default-ref",
@@ -125,5 +130,51 @@ fn merge_refresh_preserves_local_refs_and_rejects_invalid_remote_refs() {
         assert_eq!(result.status.code(), Some(1), "{result:?}");
         let diagnostic: Value = serde_json::from_slice(&result.stderr).unwrap();
         assert_eq!(diagnostic["stderr"], "invalid registered repository or ref");
+    }
+}
+
+/// A generation that spent its scan budget still gives the next fetch its own window.
+#[test]
+fn merge_refresh_fetches_after_the_shared_scan_deadline() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, mirror) = remote_and_mirror(root.path());
+
+    let result = policy(
+        "refresh-merged-default-ref",
+        json!({
+            "projects": ["demo"], "repo": mirror, "reference": "origin/main",
+            "git": "git", "timeout": 0,
+        }),
+    );
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        git(&mirror, &["rev-parse", "origin/main"]),
+        git(&source, &["rev-parse", "main"])
+    );
+    let diagnostic: Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(diagnostic["event"], "merged_default_ref_refreshed");
+    assert_eq!(diagnostic["scan_remaining_ms"], 0);
+    assert_eq!(diagnostic["fetch_budget_ms"], 20_000);
+    assert!(diagnostic["git_ms"].is_u64());
+    assert!(diagnostic["setup_ms"].is_u64());
+}
+
+/// The main repository goes first without changing which projects are registered.
+#[test]
+fn merge_refresh_prioritizes_plangraph_without_reordering_peers() {
+    for (projects, expected) in [
+        (
+            json!(["aaa", "zzz", "plangraph", "bbb"]),
+            json!(["plangraph", "aaa", "zzz", "bbb"]),
+        ),
+        (json!(["zzz", "aaa"]), json!(["zzz", "aaa"])),
+        (json!([]), json!([])),
+    ] {
+        let result = policy("order-merge-refresh-projects", projects);
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&result.stdout).unwrap(),
+            expected
+        );
     }
 }

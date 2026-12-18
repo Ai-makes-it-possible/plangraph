@@ -268,12 +268,21 @@ the last 7 days.
 ## Merge refresh readback
 
 Keeper uses `plangraph keeper-policy refresh-merged-default-ref` to fetch
-the configured remote branch before indexing a repository. A failed fetch
-leaves that repository unavailable to the close pass. The Keeper journal
-records a `merged_default_ref_refresh_failed` event with the project, Git exit
-code and bounded, scrubbed stderr. A failed fetch cannot supply merge evidence.
-Unrelated items can still use successful repository scans, while items whose
-own or explicitly named repository failed retain the per-project refusal.
+the configured remote branch before indexing a repository. If the scan includes
+`plangraph`, `keeper-policy order-merge-refresh-projects` puts that project first
+and keeps the peer order. Each fetch starts its own 20-second Git window.
+The generation still has its own deadline for publishing merge evidence.
+
+The Keeper journal records `merged_default_ref_refreshed` or
+`merged_default_ref_refresh_failed` with the project, Git exit code and
+bounded, scrubbed failure stderr. `scan_remaining_ms` is the generation's
+sampled allowance at dispatch, capped at 20 seconds. `fetch_budget_ms` is
+the new Git window.
+`setup_ms`, `git_ms` and `elapsed_ms` time request setup, the bounded
+subprocess call and the total within the Rust policy. Rows with the same
+`fetch_pid` in one invocation can represent aliases of the same fetch.
+A failed fetch leaves that repository unavailable to the close pass. Items
+whose own or explicitly named repository failed retain the per-project refusal.
 
 Keeper parses GO rows with the installed Rust `plangraph` binary at
 `~/.local/bin/plangraph`. Service deployments can set `PG_KEEPER_POLICY_BIN`
@@ -302,6 +311,8 @@ journalctl --user --utc -o json --since "$FROM_UTC" --until "$UNTIL_UTC" \
   -u pg-merge-close.service -u pg-merge-close-continue.service
 journalctl --user --utc -o json --since "$FROM_UTC" --until "$UNTIL_UTC" \
   -u plangraph-keeper.service --grep '^(keeper: )?merge_index_refresh '
+journalctl --user --utc -o json --since "$FROM_UTC" --until "$UNTIL_UTC" \
+  -u plangraph-keeper.service --grep '"event":"merged_default_ref_(refreshed|refresh_failed)"'
 ```
 
 Keep timestamps, output receipts, sample counts, workload, concurrent
@@ -314,8 +325,11 @@ attempt counts for successful generations and slow generations
 (`budget_exceeded` or confidently matched to a pending unit pass). Report the
 nested forge counters separately and leave the residual unclassified. For
 concurrent generations, use summed top-level work to calculate stage shares
-and elapsed wall time to compare against the budget. Name a dominant stage
-only when one top-level stage accounts for at least half the comparison total
-across the slow group. With no slow samples,
+and elapsed wall time to compare against the budget. Residual excludes the
+union of measured stage intervals. To bound a stage's wall coverage from
+below, subtract residual and the summed work of all other top-level stages
+from elapsed wall time, with a floor of zero. Nested forge counters do not
+enter this calculation. Name a dominant stage only when one top-level stage
+accounts for at least half the comparison total across the slow group. With no slow samples,
 incomplete coverage, a tie or no dominant stage, report the readback as
 inconclusive.

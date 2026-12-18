@@ -7,11 +7,11 @@ use std::{
     io,
     path::PathBuf,
     process::{Command, Stdio},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const FAILED: &str = "merged_default_ref_refresh_failed";
-const FETCH_LIMIT_SECS: f64 = 20.0;
+const FETCH_BUDGET: Duration = Duration::from_secs(20);
 
 #[derive(Deserialize)]
 pub(super) struct Refresh {
@@ -19,30 +19,30 @@ pub(super) struct Refresh {
     repo: Option<PathBuf>,
     reference: String,
     git: String,
-    timeout: f64,
+    // The adapter samples its scan deadline contextually. The Git process has its own budget.
+    #[serde(rename = "timeout")]
+    scan_remaining: f64,
 }
 
 impl Refresh {
-    /// Fetch a remote-tracking branch within the Keeper's remaining I/O window.
+    /// Fetch a remote-tracking branch within a fresh per-repository deadline.
     pub(super) fn run(self) -> i32 {
+        let started = Instant::now();
         let Some(repo) = self
             .repo
             .as_ref()
             .filter(|path| !path.as_os_str().is_empty())
         else {
-            return self.failure(None, "invalid registered repository or ref");
+            return self.report(None, "invalid registered repository or ref", started, None);
         };
         if !valid_ref(&self.reference) {
-            return self.failure(None, "invalid registered repository or ref");
+            return self.report(None, "invalid registered repository or ref", started, None);
         }
         let Some((remote, branch)) = self.reference.split_once('/') else {
             return 0;
         };
         if !valid_ref(remote) || !valid_ref(branch) {
-            return self.failure(None, "invalid registered repository or ref");
-        }
-        if self.timeout <= 0.0 {
-            return self.failure(None, "default-ref fetch deadline elapsed");
+            return self.report(None, "invalid registered repository or ref", started, None);
         }
 
         let mut git = Command::new(&self.git);
@@ -53,32 +53,66 @@ impl Refresh {
                 "+refs/heads/{branch}:refs/remotes/{}",
                 self.reference
             ));
-        let limit = Duration::from_secs_f64(self.timeout.min(FETCH_LIMIT_SECS));
-        match host_command::capture_with_environment(&mut git, limit) {
-            Ok(output) if output.status.success() => 0,
-            Ok(output) => self.failure(
+        let git_started = Instant::now();
+        let (rc, stderr) = match host_command::capture_with_environment(&mut git, FETCH_BUDGET) {
+            Ok(output) => (
                 output.status.code(),
-                &String::from_utf8_lossy(&output.stderr),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
             ),
             Err(error) if error.kind() == io::ErrorKind::TimedOut => {
-                self.failure(None, "default-ref fetch timed out")
+                (None, "default-ref fetch timed out".into())
             }
-            Err(error) => self.failure(None, &error.to_string()),
-        }
+            Err(error) => (None, error.to_string()),
+        };
+        self.report(rc, &stderr, started, Some(git_started))
     }
 
-    /// Publish one Keeper journal event for a failed fetch without exposing credentials.
-    fn failure(&self, rc: Option<i32>, stderr: &str) -> i32 {
-        let stderr: String = redact::redact(stderr.trim()).chars().take(1024).collect();
+    /// Record setup and Git wall time separately alongside the remaining scan budget.
+    fn report(
+        &self,
+        rc: Option<i32>,
+        stderr: &str,
+        started: Instant,
+        git_started: Option<Instant>,
+    ) -> i32 {
+        let ended = Instant::now();
+        let success = rc == Some(0);
+        let event = if success {
+            "merged_default_ref_refreshed"
+        } else {
+            FAILED
+        };
+        let stderr: String = if success {
+            String::new()
+        } else {
+            redact::redact(stderr.trim()).chars().take(1024).collect()
+        };
         let unregistered = self.projects.is_empty().then_some(None);
         for project in self.projects.iter().map(Some).chain(unregistered) {
             eprintln!(
                 "{}",
-                json!({"event": FAILED, "project": project, "rc": rc, "stderr": stderr})
+                json!({
+                    "event": event,
+                    "project": project,
+                    "rc": rc,
+                    "stderr": stderr,
+                    "fetch_pid": std::process::id(),
+                    "scan_remaining_ms": (self.scan_remaining * 1_000.0) as u64,
+                    "fetch_budget_ms": FETCH_BUDGET.as_millis(),
+                    "setup_ms": git_started.unwrap_or(ended).duration_since(started).as_millis(),
+                    "git_ms": git_started.map_or(0, |start| ended.duration_since(start).as_millis()),
+                    "elapsed_ms": ended.duration_since(started).as_millis(),
+                })
             );
         }
-        1
+        i32::from(!success)
     }
+}
+
+/// Prioritize the Keeper's own repository while preserving selection and peer scan order.
+pub(super) fn order_projects(mut projects: Vec<String>) -> Vec<String> {
+    projects.sort_by_key(|project| project != "plangraph");
+    projects
 }
 
 /// Accept the registered-ref grammar before using a ref or remote in Git arguments.

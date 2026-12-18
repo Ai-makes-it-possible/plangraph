@@ -328,7 +328,7 @@ class RunsMixin:
         previous = self.__dict__.get("_deploy_warm", {})
         self.__dict__.update(_warmed={}, _lanes={}, _deploy_warm={}, _merge_scan_errors={})
         timing.merge_stage_call("decision_snapshot", self._snapshot_landing_decisions, candidates)
-        for project in list(scan()) if callable(scan) else []:
+        for project in json.loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "order-merge-refresh-projects"], input=json.dumps(projects), encoding="utf-8", capture_output=True, check=True, timeout=5, env={}).stdout) if "plangraph" in (projects := list(scan()) if callable(scan) else []) and projects[0] != "plangraph" else projects:
             try:
                 if not timing.merge_stage_call("default_ref", self._refresh_merged_default_ref, git, project):
                     raise Refused("evidence_unverified", "merged_default_ref_refresh_failed")
