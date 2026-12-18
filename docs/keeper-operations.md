@@ -268,12 +268,21 @@ the last 7 days.
 ## Merge refresh readback
 
 Keeper uses `plangraph keeper-policy refresh-merged-default-ref` to fetch
-the configured remote branch before indexing a repository. A failed fetch
-leaves that repository unavailable to the close pass. The Keeper journal
-records a `merged_default_ref_refresh_failed` event with the project, Git exit
-code and bounded, scrubbed stderr. A failed fetch cannot supply merge evidence.
-Unrelated items can still use successful repository scans, while items whose
-own or explicitly named repository failed retain the per-project refusal.
+the configured remote branch before indexing a repository. Keeper visits
+repositories in the adapter's scan order. Each fetch uses the caller's
+remaining I/O allowance, up to 20 seconds. An exhausted allowance records
+a per-repository failure before Git starts.
+
+The Keeper journal records `merged_default_ref_refreshed` or
+`merged_default_ref_refresh_failed` with the project, Git exit code and
+bounded, scrubbed failure stderr. `scan_remaining_ms` is the caller's
+sampled allowance at dispatch. `fetch_budget_ms` is the effective allowance
+after applying the fetch ceiling.
+`setup_ms`, `git_ms` and `elapsed_ms` time request setup, the bounded
+subprocess call and the total within the Rust policy. Rows with the same
+`fetch_pid` in one invocation can represent aliases of the same fetch.
+A failed fetch leaves that repository unavailable to the close pass. Items
+whose own or explicitly named repository failed retain the per-project refusal.
 
 Keeper parses GO rows with the installed Rust `plangraph` binary at
 `~/.local/bin/plangraph`. Service deployments can set `PG_KEEPER_POLICY_BIN`
@@ -290,7 +299,9 @@ policy binary through `PG_KEEPER_POLICY_BIN`.
 Attach a completed spawner check with `pg evidence KEY --kind local --commit SHA
 --host HOST --run RUN_ID`. Keeper reads the run from its trusted spawner record
 directory and verifies the item, commit, host, successful check steps and spawner
-output fingerprint. The evidence records the run coordinates.
+output fingerprint. The evidence records the run coordinates. The local evidence
+integration test clears the executable search path and uses `PG_KEEPER_POLICY_BIN`
+to exercise the Python entry point with the checkout-built policy binary.
 
 For a production readback, save the queries and their exact UTC bounds.
 Collect the preceding six hours of unit receipts before the approved restart.
@@ -302,6 +313,8 @@ journalctl --user --utc -o json --since "$FROM_UTC" --until "$UNTIL_UTC" \
   -u pg-merge-close.service -u pg-merge-close-continue.service
 journalctl --user --utc -o json --since "$FROM_UTC" --until "$UNTIL_UTC" \
   -u plangraph-keeper.service --grep '^(keeper: )?merge_index_refresh '
+journalctl --user --utc -o json --since "$FROM_UTC" --until "$UNTIL_UTC" \
+  -u plangraph-keeper.service --grep '"event":"merged_default_ref_(refreshed|refresh_failed)"'
 ```
 
 Keep timestamps, output receipts, sample counts, workload, concurrent
@@ -314,9 +327,12 @@ attempt counts for successful generations and slow generations
 (`budget_exceeded` or confidently matched to a pending unit pass). Report the
 nested forge counters separately and leave the residual unclassified. For
 concurrent generations, use summed top-level work to calculate stage shares
-and elapsed wall time to compare against the budget. Name a dominant stage
-only when one top-level stage accounts for at least half the comparison total
-across the slow group. With no slow samples,
+and elapsed wall time to compare against the budget. Residual excludes the
+union of measured stage intervals. To bound a stage's wall coverage from
+below, subtract residual and the summed work of all other top-level stages
+from elapsed wall time, with a floor of zero. Nested forge counters do not
+enter this calculation. Name a dominant stage only when one top-level stage
+accounts for at least half the comparison total across the slow group. With no slow samples,
 incomplete coverage, a tie or no dominant stage, report the readback as
 inconclusive.
 

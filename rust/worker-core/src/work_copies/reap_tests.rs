@@ -272,6 +272,63 @@ fn round3_reaper_retains_clone_after_inventory_error() {
     assert!(row.path.join(".git").is_dir());
 }
 
+/// A dry run reports only clones that process inventory allows removing.
+#[test]
+fn reaper_dry_run_requires_process_inventory() {
+    use std::{
+        io,
+        time::{Duration, Instant},
+    };
+    let (source, base) = testutil::repo();
+    let (layout, root, row) = terminal_clone(source.path(), &base);
+    let none = None::<fn(&WorkCopy) -> io::Result<u64>>;
+    let plan = |can_remove: fn(&std::path::Path) -> io::Result<bool>| {
+        super::reap_candidates(
+            std::slice::from_ref(&row),
+            std::slice::from_ref(&root),
+            Instant::now() + Duration::from_secs(30),
+            can_remove,
+            none,
+        )
+    };
+    let allowed = plan(|_| Ok(true));
+    assert_eq!(allowed.actions.len(), 1);
+    assert!(allowed.actions[0].starts_with("would-remove "));
+    let denied = plan(|_| Ok(false));
+    assert!(denied.actions.is_empty());
+    assert_eq!(denied.skipped.len(), 1);
+    assert!(denied.skipped[0].contains("process inventory protects checkout"));
+    let unavailable = plan(|_| Err(io::Error::other("fixture process inventory incomplete")));
+    assert!(unavailable.actions.is_empty());
+    assert_eq!(unavailable.skipped.len(), 1);
+    assert!(unavailable.skipped[0].contains("fixture process inventory incomplete"));
+    assert!(row.path.join(".git").is_dir());
+    assert!(!layout.path().join("cleanup.ndjson").exists());
+}
+
+/// A process inventory that runs past the budget prevents cleanup before journaling starts.
+#[test]
+fn reaper_stops_before_journaling_when_inventory_exhausts_the_budget() {
+    use std::time::{Duration, Instant};
+    let (source, base) = testutil::repo();
+    let (layout, root, row) = terminal_clone(source.path(), &base);
+    let ran_inventory = std::cell::Cell::new(false);
+    let end = Instant::now() + Duration::from_secs(2);
+    let error = super::remove_disposable(&row, &[root], Some(layout.path()), end, |_| {
+        ran_inventory.set(true);
+        std::thread::sleep(end.saturating_duration_since(Instant::now()));
+        Ok(true)
+    })
+    .unwrap_err();
+    assert!(ran_inventory.get());
+    assert!(row.path.join(".git").is_dir());
+    assert!(!layout.path().join("cleanup.ndjson").exists());
+    assert_eq!(
+        error.to_string(),
+        "cleanup budget or process inventory protects checkout"
+    );
+}
+
 /// A clean clone with a stash or other custom ref still contains local commits.
 #[test]
 fn round_two_ref_only_work_prevents_reaping() {
