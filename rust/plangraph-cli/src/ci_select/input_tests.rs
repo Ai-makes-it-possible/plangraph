@@ -79,8 +79,6 @@ fn ci_select_selection_golden() {
             "deploy/omniroute/clients/models.md"
                 | "deploy/bootstrap.ps1"
                 | "deploy/bootstrap.sh"
-                | "deploy/omniroute/README.md" // The central gateway cutover test reads this guide.
-                | "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv"
                 | "AGENTS.md"
                 | "skills/fleet-handoff/SKILL.md"
                 | "skills/batch-writer/references/procedures.md"
@@ -96,6 +94,7 @@ fn ci_select_selection_golden() {
                 | "deploy/omniroute/clients/litellm/config.yaml"
                 | "deploy/omniroute/combos.json"
                 | "deploy/omniroute/README.md" // The central gateway cutover test reads this guide.
+                | "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv"
                 | "docs/ci-gate.md"
                 | "docs/contract/keeper-contract-v1-routes.md"
                 | "docs/native-codex-writer.md"
