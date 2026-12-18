@@ -60,6 +60,17 @@ const REPOSITORY_RULE_TESTS: [(&str, &str); 2] = [
     ("rust/pg-hook", "unix_header"),
 ];
 
+/// The review-child test crosses the Python adapter, the Rust policy CLI and the native runner.
+fn is_review_child_input(path: &str) -> bool {
+    path.starts_with("src/plangraph/spawner/")
+        || path.starts_with("rust/pg-spawnd/src/")
+        || path.starts_with("rust/worker-core/src/run/")
+        || matches!(
+            path,
+            "src/plangraph/routing_support/clients.py" | "rust/plangraph-cli/src/routing_policy.rs"
+        )
+}
+
 #[derive(Default)]
 pub(super) struct Affected {
     pub(super) integration: BTreeSet<String>,
@@ -76,8 +87,10 @@ pub(super) fn targets<'a>(
     let mut selection = Affected::default();
     let directory = format!("{owner}/");
     let mut rust_changed = false;
+    let mut review_child_changed = false;
     for path in paths {
         rust_changed |= path.starts_with("rust/") && path.ends_with(".rs");
+        review_child_changed |= is_review_child_input(path);
         let Some(relative) = path.strip_prefix(&directory) else {
             continue;
         };
@@ -119,6 +132,16 @@ pub(super) fn targets<'a>(
             }
         }
     }
+    const REVIEW_CHILD_TARGET: &str = "review_prompt_argv_limit";
+    if owner == "rust/pg-spawnd"
+        && review_child_changed
+        && root
+            .join(owner)
+            .join(format!("tests/{REVIEW_CHILD_TARGET}.rs"))
+            .is_file()
+    {
+        selection.integration.insert(REVIEW_CHILD_TARGET.into());
+    }
     selection
 }
 
@@ -156,6 +179,44 @@ fn unit_test_names(source: &str) -> impl Iterator<Item = String> + '_ {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A review child runs in the Rust workspace job when its launch path changes.
+    #[test]
+    fn affected_review_child_follows_the_spawner() {
+        let root = tempfile::tempdir().unwrap();
+        let owner = "rust/pg-spawnd";
+        let target = "review_prompt_argv_limit";
+        let tests = root.path().join(owner).join("tests");
+        std::fs::create_dir_all(&tests).unwrap();
+        std::fs::write(tests.join(format!("{target}.rs")), "").unwrap();
+        let package = super::super::Package {
+            manifest: format!("{owner}/Cargo.toml"),
+            name: "pg-spawnd".into(),
+            standalone: false,
+            lint: false,
+        };
+        for (changed, expected) in [
+            ("rust/pg-train-model/src/lib.rs", false),
+            ("src/plangraph/spawner/runner.py", true),
+            ("rust/pg-spawnd/src/spawn.rs", true),
+            ("src/plangraph/routing_support/clients.py", true),
+            ("rust/plangraph-cli/src/routing_policy.rs", true),
+            ("rust/worker-core/src/run/supervisor.rs", true),
+        ] {
+            let steps = super::super::affected_cargo_steps(
+                root.path(),
+                &[changed.into()],
+                &BTreeSet::new(),
+                std::slice::from_ref(&package),
+            );
+            let selected = steps.iter().any(|step| {
+                step.args.starts_with(&["cargo".into(), "test".into()])
+                    && step.args.windows(2).any(|args| args == ["-p", "pg-spawnd"])
+                    && step.args.windows(2).any(|args| args == ["--test", target])
+            });
+            assert_eq!(selected, expected, "{changed}");
+        }
+    }
 
     /// A train-sized diff must find references from both ends of the path list.
     #[test]

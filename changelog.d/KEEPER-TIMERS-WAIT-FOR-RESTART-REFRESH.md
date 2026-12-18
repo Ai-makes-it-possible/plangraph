@@ -1,2 +1,3 @@
 - The scheduled Keeper merge jobs retry refresh timeouts with backoff. Reconcile reports a running scan as refresh_pending and keeps the last proposal batch until a subsequent tick can finish. Deploy the updated plangraph CLI on the timer host.
 - Scheduled merge-close exits successfully while Keeper reports a running refresh, including the third and subsequent pending passes. The streak still warns from the third wait. Deploy the updated CLI and refresh the service definition.
+- Both scheduled merge jobs resume a scan when a Keeper restart leaves the index idle. If the wait ends first, the next timer pass retries.

@@ -1,9 +1,6 @@
 """R-orch-19: large reviews must cross real exec boundaries, not mocked Popen."""
 import asyncio
-import hashlib
 import json
-import os
-import sys
 from types import SimpleNamespace
 
 import pytest
@@ -13,67 +10,6 @@ from plangraph.routing_support.clients import build_command, launch_stdin_payloa
 
 pytestmark = pytest.mark.usefixtures('fixed_build_placement')   # the build-target probe is answered by the fixture
 
-
-
-@pytest.mark.skipif(not sys.platform.startswith('linux'), reason='Linux MAX_ARG_STRLEN regression')
-@pytest.mark.parametrize('size', [200 * 1024, 300 * 1024])
-def test_real_review_child_reaches_leg(tmp_path, monkeypatch, size):
-    from plangraph.planner.legs import DEFAULT_LEGS
-    from plangraph.planner.routing import SpawnPlan
-    from plangraph.spawner import leg_probe, resolver, runner as runner_module
-    binary = tmp_path / 'agy'
-    binary.write_text(
-        f'#!{sys.executable}\n'
-        'import hashlib, json, os, sys\n'
-        f'assert os.environ["CARGO_TARGET_DIR"] == {str(tmp_path / "shared-cargo")!r}\n'
-        'data = sys.stdin.buffer.read()\n'
-        'prompt = json.loads(data)["message"]["content"].encode()\n'
-        'digest = hashlib.sha256(prompt).hexdigest()\n'
-        'digest = ":".join(digest[i:i + 8] for i in range(0, len(digest), 8))\n'
-        'proof = f"bytes={len(prompt)} sha256={digest}"\n'
-        'print(json.dumps({"event":"result", "result":{"status":"SUCCESS",'
-        '"response":"FILES READ: src/lib.rs\\nVERDICT: ACCEPT " + proof}}))\n'
-    )
-    binary.chmod(0o700)
-    # No inherited PATH, gateway endpoint, state, credentials, or notification hook.
-    for name in list(os.environ):
-        monkeypatch.delenv(name)
-    monkeypatch.setenv('PLANGRAPH_CARGO_TARGET_DIR', str(tmp_path / 'shared-cargo'))
-    monkeypatch.setenv('PATH', str(tmp_path))
-    monkeypatch.setenv('HOME', str(tmp_path))
-    monkeypatch.setenv('PLANGRAPH_OMNIROUTE_LEG_STATE', '0')
-    monkeypatch.setattr(runner_module, 'build_child_env', lambda *a, **kw: dict(PATH=str(tmp_path)))
-    async def no_probe(*a, **kw):
-        return None
-    monkeypatch.setattr(leg_probe, 'before_launch', no_probe)
-    async def fixed_plan(plan, **kw):
-        return plan
-    monkeypatch.setattr(resolver, 'plan_for_launch_async', fixed_plan)
-    leg = next(leg for leg in DEFAULT_LEGS if leg.id == 'agy-gemini-4-hydrogen-medium')
-    from plangraph.spawner import prompt_input
-    monkeypatch.setattr(prompt_input, 'read_skill', lambda *a: '---\nname: review\n---\nskill\n')
-    brief = 'review this change\n' + 'x' * (size - 20) + '\n\n'
-    prompt = prompt_input.compose(brief, 'review', 'agy', None, leg.id)
-
-    async def run():
-        # Default process factory executes the real Python OOM child entry point.
-        runner = SpawnerRunner(default_cwd=str(tmp_path))
-        sink = SimpleNamespace(deliver=lambda *a, **kw: None)
-        service = spawn_service(runner, state=tmp_path / 'state', completion_sink=sink, keeper_sink=sink)
-        monkeypatch.setattr(service, 'admit_spawn', lambda *a, **kw: None)
-        monkeypatch.setattr(service, '_route', lambda *a, **kw: SpawnPlan((leg,), (), 'test', (), ()))
-        record = await service.spawn(card={'estimate_tokens': 1000}, prompt=brief,
-            role='review', writer_families=['gpt'], wait_seconds=None)
-        assert record['status'] == 'completed', record.get('error')
-        # Keep every digest bit, separated so output redaction cannot mistake it for a secret.
-        digest = hashlib.sha256(prompt.encode()).hexdigest()
-        digest = ':'.join(digest[i:i + 8] for i in range(0, len(digest), 8))
-        assert record['stdout_tail'].strip() == f'FILES READ: src/lib.rs\nVERDICT: ACCEPT bytes={len(prompt.encode())} sha256={digest}'
-        assert record['attempts'][0]['status'] == 'completed'
-        assert runner.jobs[record['job_id']].command[0] == 'agy'
-        assert runner.jobs[record['job_id']].exit_code == 0
-        assert service.result(record['run_id'])['status'] == 'completed'
-    asyncio.run(run())
 
 
 @pytest.mark.parametrize('harness', ['opencode', 'agy', 'qoder', 'qodercli', 'codex', 'claude', 'gemini', 'qwen'])

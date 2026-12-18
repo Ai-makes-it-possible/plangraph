@@ -31,6 +31,42 @@ the model and its fixtures. The GO row is an in-memory value. Publishing or
 consuming a live GO, the separate human authorization, actual timestamps and
 rollout wiring are outside this model.
 
+## Campaign mode
+
+Construct a campaign with `new_campaign` and its named pin, managed refs,
+reviewed card, planner limits and protected review revision. Inventory records
+initial batch order and exact dependencies. Admission attaches outside receipts
+to those heads or records the early-inventory exception. Freeze takes a prefix
+of whole batches. Red recovery retains dropped heads and descendant holds.
+A repaired or rebound batch joins the tail with fresh exact-head receipts.
+Rebinds use verified landings for replacement parents. Restart retains
+committed facts and discards unsealed builder bindings.
+
+The hand path requires a passing dry rehearsal, the reviewed single-key write
+set, full checks and two independently witnessed outside families. Merging a
+repair opens catch-up debt against the exact repaired main. Conflicts retain both
+parents. If the publication hook refuses, the reconciled tip remains on the
+staging pin and can support further repairs. Deployed split-size PASS closes the
+hand path. The first successful beta landing expires campaign repair authority.
+
+Both modes use `freeze`, `push`, `observe_attempt`, `publish_go` and `land`.
+Campaign push also requires the current published pin, authoritative manifest,
+and successful exact-head review gate. GO and settlement recheck that authority,
+the latest full attempt, and linked audit findings. Dependency digests use canonical
+target, path and blob bindings. Compatible ordinary scopes retain votes across
+base changes. Integration scopes need fresh coverage. Summary digests require
+actual scope hunks, resolved dependencies and criteria to earn coverage.
+
+Blind audits retain the original SHA, scope, class and seat versions across
+replacement. Pending audits leave promotion available. A linked negative blocks
+cut or settlement until disposition and opens a repair if it arrives after
+landing. A confirmed HIGH raises coverage for the sampled class. Quota events
+use model hours and record waits, seat versions and the earliest reset.
+
+The red retry replay carries rules from the earlier dynamics model (234cf64c6
+and df03e4ade). Stack splits, single-stack prefixes and repeat eviction counts
+follow the main landing splitter.
+
 ## B2 and B6 handoff fixtures
 
 B2's `fast-checks --verify-full` verifies the registered host, run, job, required
@@ -59,9 +95,10 @@ proves the exact row and the authorization still matches the current evidence.
 The production publisher owns D-id allocation and the fresh read of
 `origin/main`.
 
-Run from the repository root after admission on the registered host runner.
-The protected GO fixtures use the checkout's Python environment.
+Run the card check from the repository root with checkout Python available.
+The protected GO fixtures require a plangraph binary built from the same
+checkout in the same Cargo target directory.
 
 ```sh
-cargo test --locked --offline --manifest-path rust/pg-train-model/Cargo.toml -j1
+cargo build --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph && cargo test --manifest-path rust/Cargo.toml -p pg-train-model
 ```

@@ -13,6 +13,11 @@ rust/plangraph-cli/tests/omniroute_leaf_permissions.rs -> deploy/omniroute/clien
 rust/plangraph-cli/tests/omniroute_go_gate.rs -> deploy/omniroute/README.md
 rust/plangraph-cli/src/probe_ledger.rs -> skills/routing-registry/references/live-state.md
 rust/plangraph-cli/tests/probe_ledger.rs -> skills/routing-registry/references/live-state.md
+rust/plangraph-cli/src/fast_check_worktree.rs -> docs/TESTING.md
+rust/plangraph-cli/tests/fast_checks/paths.rs -> docs/TESTING.md
+rust/plangraph-cli/tests/support/fast_check_paths.rs -> docs/TESTING.md
+rust/plangraph-cli/tests/support/fast_check_remap.rs -> docs/TESTING.md
+rust/test_support/cargo_manifest.rs -> docs/TESTING.md
 rust/plangraph-cli/src/fast_check_compile_baseline.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/fast_check_python.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/fast_check_lane_gate.rs -> CONTRIBUTING.md
@@ -124,7 +129,9 @@ rust/pg-spawnd/tests/lane_admit/keeper.rs -> docs/native-writer-progress-admissi
 rust/plangraph-cli/src/ci_watch/keeper/incident.rs -> CONTRIBUTING.md
 rust/plangraph-cli/tests/lessons/keeper_fixture.rs -> CONTRIBUTING.md
 rust/plangraph-cli/src/host_sync_release/fleet.rs -> docs/KEEPER.md
+rust/plangraph-cli/tests/merge_close_restart.rs -> docs/KEEPER.md
 rust/plangraph-cli/src/land/parallel.rs -> docs/landing-train.md
+rust/plangraph-cli/src/land/push.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/remerge.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/tick.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/tick_forge.rs -> docs/landing-train.md
@@ -183,6 +190,7 @@ rust/plangraph-cli/tests/throughput_train* -> docs/throughput-telemetry.md
 rust/plangraph-cli/src/ci_watch/timing/** -> docs/ci-watch.md
 rust/plangraph-cli/tests/ci_timing.rs -> docs/ci-watch.md
 rust/plangraph-cli/src/land/join_regressions.rs -> docs/landing-train.md
+rust/plangraph-cli/src/land/join_check/entry_set.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/join-regressions.toml -> docs/landing-train.md
 rust/pg-spawnd/src/windows_ci_commands.rs -> docs/landing-train.md
 rust/pg-spawnd/tests/ci_merge_policy/full_tier.rs -> docs/TESTING.md
@@ -229,7 +237,14 @@ rust/pg-ctx/src/nav/connected.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/review_pack.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/test_vacuity.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/tests/connected_review.rs -> docs/REVIEW-METHOD.md
+rust/plangraph-cli/src/review_approval.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/review_fallback.rs -> docs/REVIEW-METHOD.md
+rust/plangraph-cli/src/review_handoff.rs -> docs/REVIEW-METHOD.md
+rust/plangraph-cli/tests/review_handoff.rs -> docs/REVIEW-METHOD.md
+rust/plangraph-cli/tests/central_gateway_cutover.rs -> deploy/omniroute/README.md, docs/opencode-gateway.md, docs/routing.md
+rust/plangraph-cli/tests/central_gateway_cutover/drift_cli.rs -> deploy/omniroute/README.md
+rust/plangraph-cli/tests/central_gateway_cutover/rollout_policy.rs -> docs/specs/OR-REGISTRY-RECONCILE.md
+rust/plangraph-cli/tests/omniroute_registry_cutover.rs -> deploy/omniroute/clients/models.md
 rust/pg-spawnd/src/native_review_verdict.rs -> docs/REVIEW-METHOD.md
 rust/pg-spawnd/src/native_writer_review_entry_point_tests.rs -> docs/REVIEW-METHOD.md
 rust/worker-core/src/cleanup_policy.rs -> docs/host-tools.md
@@ -246,6 +261,7 @@ rust/pg-spawnd/src/native_writer_review_group_tests.rs -> docs/native-codex-writ
 rust/pg-hook/src/secret_read_case.rs -> docs/rust-hooks.md
 rust/plangraph-cli/src/review_gate*.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/ci_select/** -> docs/ci-gate.md
+rust/pg-spawnd/tests/review_prompt_argv_limit.rs -> docs/ci-gate.md
 rust/plangraph-cli/src/land/join_entry.rs -> docs/ci-gate.md
 rust/plangraph-cli/tests/ci_select_entry.rs -> docs/ci-gate.md
 rust/plangraph-cli/tests/ci_select_entry/** -> docs/ci-gate.md
@@ -284,3 +300,8 @@ rust/pg-spawnd/tests/runstate_generation/release.rs -> docs/SPAWNER.md
 rust/pg-spawnd/tests/runstate_generation/replay.rs -> docs/spawner-ps.md
 rust/pg-spawnd/tests/common/installed_mcp.rs -> docs/spawner-ps.md
 rust/pg-spawnd/src/unix_process.rs -> docs/SPAWNER.md
+rust/pg-train-model/src/** -> rust/pg-train-model/README.md
+rust/pg-train-model/tests/protocol*.rs -> rust/pg-train-model/README.md
+rust/plangraph-cli/src/evidence.rs -> docs/operations/windows-popup-diagnostics.md
+rust/plangraph-cli/src/evidence/popup.rs -> docs/operations/windows-popup-diagnostics.md
+rust/plangraph-cli/tests/popup_evidence.rs -> docs/operations/windows-popup-diagnostics.md

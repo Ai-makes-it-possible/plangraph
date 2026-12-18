@@ -16,13 +16,13 @@ struct HostScope {
 }
 
 impl HostScope {
-    /// Prefer the item's explicit hosts, even when a host hasn't reported.
-    fn required(&self) -> &BTreeSet<String> {
-        if self.named.is_empty() {
-            &self.reporting
-        } else {
-            &self.named
+    /// Resolve the item's names against the roster, which also contains hosts with no receipt.
+    fn required(self) -> BTreeSet<String> {
+        let named: BTreeSet<_> = self.named.intersection(&self.reporting).cloned().collect();
+        if named.is_empty() {
+            return self.reporting;
         }
+        named
     }
 }
 
@@ -37,17 +37,18 @@ struct Deployment {
 impl Deployment {
     /// Assemble the host-sync proof only after every required release covers all landings.
     fn proof(self) -> Option<Value> {
-        let scope = HostScope {
+        let required = HostScope {
             named: self.named,
             reporting: self.coverage.keys().cloned().collect(),
-        };
-        let first = scope.required().first()?;
+        }
+        .required();
+        let first = required.first()?;
         if self.landings.is_empty() {
             return None;
         }
         let mut hosts = BTreeMap::new();
         let mut binaries = BTreeMap::new();
-        for host in scope.required() {
+        for host in &required {
             let (revision, ancestors, installed) = self.coverage.get(host)?.as_ref()?;
             if !self.landings.is_subset(ancestors) {
                 return None;

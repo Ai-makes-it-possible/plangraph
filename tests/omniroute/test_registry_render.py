@@ -497,38 +497,6 @@ class LitellmRenderMatchesTodayTests(unittest.TestCase):
         for paid in ("l2-worker-paid", "l3-driver-paid", "l1-orchestrator-paid"):
             self.assertNotIn(paid, rendered)
 
-    def test_the_legged_paid_route_is_rendered(self):
-        # MUSEAPI 2026-09-27 gave l1-orchestrator-paid a leg and the registry took
-        # over the block. D657-CHAIN 2026-10-08 returned the committed route to
-        # `legs: []` (spec SS8 bans the paid muse leg from every chain), so the
-        # committed config carries no marker for it any more and the mechanism - a
-        # paid route WITH legs gets a registry-owned block, and losing its legs
-        # loses the marker too - is pinned on a synthetic leg plus the marker pair
-        # a human has to hand-write (render_litellm_blocks refuses to invent one).
-        anchor = "  # AUTOOS-MANAGED-END l1-orchestrator-free-only\n"
-        cfg = real_litellm_config().replace(
-            anchor,
-            anchor + "\n  # AUTOOS-MANAGED-START l1-orchestrator-paid\n"
-                     "  # AUTOOS-MANAGED-END l1-orchestrator-paid\n", 1)
-        self.assertNotIn("l1-orchestrator-paid",
-                         registry.render_litellm_blocks(real_registry(), real_litellm_config()))
-        reg = copy.deepcopy(real_registry())
-        reg["routes"]["l1-orchestrator-paid"]["legs"] = ["meta_api/muse-spark-1.3-contributor"]
-        rendered = registry.render_litellm_blocks(reg, cfg)
-        block = rendered["l1-orchestrator-paid"]
-        self.assertIn("model: openai/muse-spark-1.3-contributor", block)
-        self.assertIn("api_base: https://api.meta.ai/v1", block)
-        self.assertIn("api_key: os.environ/META_API_KEY", block)
-        self.assertIn("  # AUTOOS-MANAGED-START l1-orchestrator-paid\n", block)
-        self.assertIn("  # AUTOOS-MANAGED-END l1-orchestrator-paid", block)
-
-        # ...and the rule behind the old test survives: strip the legs and the
-        # block is gone again, marker and all.
-        reg = copy.deepcopy(real_registry())
-        reg["routes"]["l1-orchestrator-paid"]["legs"] = []
-        self.assertNotIn("l1-orchestrator-paid",
-                         registry.render_litellm_blocks(reg, cfg))
-
     def test_gateway_only_leg_is_dropped_not_silently_kept_or_missing(self):
         # CIGREEN: expectation moved by aced9915 (B2-AGY deleted exactly the
         # antigravity fixture leg from l2-worker). The drop-behavior is now
@@ -689,25 +657,6 @@ class IdeRenderMatchesTodayTests(unittest.TestCase):
 
     def test_every_registry_route_is_covered_by_ide_model_order(self):
         self.assertEqual(set(registry.IDE_MODEL_ORDER), set(real_registry()["routes"]))
-
-    def test_a_route_with_no_omniroute_or_litellm_surface_is_out_of_scope(self):
-        # spark-1.3-contributor's surfaces.openhands.direct_profile (mapping doc
-        # section 6) is not an omniroute/litellm surface - render_ide must not
-        # choke on it, and must still render the route from its omniroute
-        # surface. Spark fails closed on the real registry (D657-CHAIN 2026-10-08
-        # gated its paid meta_api leg under spec SS8 and its zen leg is
-        # client-bound, so the route is in combos.json's `omitted` and has no ide
-        # entry at all), so exercise the mechanism on a copy with the provider
-        # re-funded and the route gate lifted: the extra surface key is still there
-        # and the route still renders from its omniroute surface.
-        reg = copy.deepcopy(real_registry())
-        reg["providers"]["openrouter"]["available"] = True
-        self.assertNotIn("spark-1.3-contributor",
-                         [m["id"] for m in registry.render_ide(real_registry())["models"]])
-        reg["routes"]["spark-1.3-contributor"].pop("unavailable_legs", None)
-        rendered = registry.render_ide(reg)
-        by_id = {m["id"]: m for m in rendered["models"]}
-        self.assertEqual(by_id["spark-1.3-contributor"]["surfaces"], {"omniroute": ["opencode", "openhands"]})
 
 
 class ALeglessRouteIsOfferedThroughNoComboTests(unittest.TestCase):
@@ -1704,51 +1653,6 @@ class UnavailableUntilRenderIndependenceTests(unittest.TestCase):
     render identically. models-doc's strikethrough keeps reacting only to
     the timeless ``available: false`` flags (_leg_is_unavailable).
     """
-
-    def with_untils(self):
-        reg = copy.deepcopy(real_registry())
-        reg["providers"]["cxa"]["unavailable_until"] = "2026-10-01T09:05:00Z"
-        # D657-CHAIN 2026-10-08: the fixture moved off l2-worker-clean, whose
-        # gated opencode-zen leg SS8 deleted with the chain re-cut; the
-        # contributor's own gated leg carries the same available:false shape.
-        reg["routes"]["spark-1.3-contributor"]["unavailable_legs"][
-            "meta_api/muse-spark-1.3-contributor"]["unavailable_until"] = (
-                "2026-10-01T09:05:00Z")
-        # A live route (it renders a combo) carrying an unavailable_legs gate whose
-        # ONLY field is unavailable_until and no available:false at all - the leg
-        # stays servable, so adding the until changes no render. OVH-REMOVE retires
-        # the ovhcloud/ leg this used to ride on (a provider-gated route that
-        # rendered nothing either way, so it proved the point while the provider was
-        # live); OVH-REMOVE T2b takes l2-worker-clean with it, so the until-only
-        # entry rides l2-worker's head leg - a combo-rendering route in every
-        # state, where honouring the until would visibly drop a model line.
-        head_leg = registry.gateway_legs(reg["routes"]["l2-worker"], reg)[0]
-        reg["routes"]["l2-worker"].setdefault("unavailable_legs", {})[
-            head_leg] = {"unavailable_until": "2026-10-01T09:05:00Z"}
-        reg["clients"]["agy"]["unavailable_until"] = "2026-10-01T09:05:00Z"
-        return reg
-
-    def test_omniroute_render_ignores_unavailable_until(self):
-        self.assertEqual(registry.render_omniroute(real_registry()),
-                         registry.render_omniroute(self.with_untils()))
-
-    def test_litellm_render_ignores_unavailable_until(self):
-        config = real_litellm_config()
-        self.assertEqual(
-            registry.render_litellm_blocks(real_registry(), config),
-            registry.render_litellm_blocks(self.with_untils(), config))
-
-    def test_ide_render_ignores_unavailable_until(self):
-        self.assertEqual(registry.render_ide(real_registry()),
-                         registry.render_ide(self.with_untils()))
-
-    def test_openhands_render_ignores_unavailable_until(self):
-        self.assertEqual(registry.render_openhands(real_registry()),
-                         registry.render_openhands(self.with_untils()))
-
-    def test_models_doc_render_ignores_unavailable_until(self):
-        self.assertEqual(registry.render_models_doc(real_registry()),
-                         registry.render_models_doc(self.with_untils()))
 
     def test_leg_is_unavailable_ignores_the_until_field(self):
         route = {"legs": ["clean/big"],

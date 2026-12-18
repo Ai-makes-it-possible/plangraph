@@ -1,0 +1,7 @@
+path	disposition	budget	entry points	status
+rust/plangraph-cli/src/evidence.rs	write	320	offline triggering-workload and A14 comparison validation	changed
+rust/plangraph-cli/src/evidence/popup.rs	write	320	offline triggering-workload and A14 comparison validation	new
+rust/plangraph-cli/tests/popup_evidence.rs	write	220	offline triggering-workload and A14 comparison validation	new
+.docs-map	write	10	offline triggering-workload and A14 comparison validation	changed
+docs/operations/windows-popup-diagnostics.md	write	45	offline triggering-workload and A14 comparison validation	new
+changelog.d/LE-WINDOWS-PYTHON-CRASH-POPUP.md	write	12	offline triggering-workload and A14 comparison validation	new

@@ -452,6 +452,10 @@ A saved check marked `running` is retried if the writer resumes on that head.
 Hosted checks consume the same affected Rust plan and run the full archives only
 for a merge candidate or a trusted full dispatch. The planner batches test-reference
 lookups so train-sized path lists fit within the Windows process command-line limit.
+Changes to the review launch path select the `pg-spawnd` prompt transport
+integration test even when the test-reference lookup finds nothing. It starts
+the real launch adapter with the checkout-built policy CLI. See
+[CI gate](ci-gate.md) for the direct local invocation.
 
 Fast checks replay each pytest node cited by a `Fails-at-Base` trailer in
 `origin/main..HEAD` once at the integration base. Invalid pins, malformed

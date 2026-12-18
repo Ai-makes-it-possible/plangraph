@@ -241,12 +241,12 @@ fn fence_marker(line: &str) -> Option<(char, usize)> {
     (count >= 3).then_some((first, count))
 }
 
-fn key_tail<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+/// Read a labeled field from an unquoted review line with optional Markdown decoration.
+pub fn key_tail<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let stripped = line.trim_start_matches(|c: char| {
         c.is_whitespace() || matches!(c, '>' | '#' | '*' | '_' | '`' | '-')
     });
-    let upper = stripped.to_ascii_uppercase();
-    if !upper.starts_with(key) {
+    if !stripped.get(..key.len())?.eq_ignore_ascii_case(key) {
         return None;
     }
     let rest = &stripped[key.len()..];
