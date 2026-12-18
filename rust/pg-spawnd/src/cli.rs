@@ -6,10 +6,10 @@ use std::io::Write;
 
 #[cfg(target_os = "linux")]
 pub(crate) const USAGE: &str =
-    "Usage: pg-spawnd <probe|place|serve|shim|steps|check|batch-steps|head-gate|host|health|agents-view|ledger-report|review-parts|check-manage-key|check-install|resume|resume-local|writer-stop|writer-resume|steer-local|session|hand-run|settings-web> [args]";
+    "Usage: pg-spawnd <probe|place|serve|shim|steps|check|batch-steps|head-gate|host|health|agents-view|ledger-report|review-parts|check-manage-key|check-install|resume|resume-local|writer-stop|writer-resume|steer-local|session|hand-run|settings-web|replay-b16> [args]";
 #[cfg(not(target_os = "linux"))]
 pub(crate) const USAGE: &str =
-    "Usage: pg-spawnd <probe|place|serve|shim|steps|check|head-gate|host|health|agents-view|ledger-report|review-parts|check-manage-key|check-install|worker-liveness|worker-maintenance|resume|writer-stop|writer-resume|steer-local|settings-web> [args]";
+    "Usage: pg-spawnd <probe|place|serve|shim|steps|check|head-gate|host|health|agents-view|ledger-report|review-parts|check-manage-key|check-install|worker-liveness|worker-maintenance|resume|writer-stop|writer-resume|steer-local|settings-web|replay-b16> [args]";
 
 /// `--help`/`-h` print usage and exit 0 only as the CLI's first argument or a
 /// verb's first argument; anywhere else they are unknown flags and fail. As a
@@ -102,11 +102,27 @@ fn parse_shim(args: std::vec::IntoIter<String>) -> Result<(), String> {
     crate::shim::run(socket)
 }
 
+/// Dispatch the Rust daemon commands and public run queries.
 pub(crate) fn execute(
     args: Vec<OsString>,
     out: &mut dyn Write,
     reader: impl FnOnce(&str) -> Result<HostProbe, HostProbeError>,
 ) -> Result<(), String> {
+    if args == ["--version"] {
+        return writeln!(out, "pg-spawnd {}", env!("CARGO_PKG_VERSION"))
+            .map_err(|error| error.to_string());
+    }
+    if matches!(
+        crate::run_query_cli::command(&args),
+        Some("wait" | "status" | "ps" | "result")
+    ) {
+        let code = crate::run_query_cli::execute(&args, out)?;
+        out.flush().map_err(|error| error.to_string())?;
+        if code != 0 {
+            std::process::exit(code);
+        }
+        return Ok(());
+    }
     let mut args = args
         .into_iter()
         .map(|arg| arg.into_string().map_err(|_| "non-UTF-8 argument"))
@@ -205,7 +221,7 @@ pub(crate) fn execute(
     }
     if matches!(
         verb.as_deref(),
-        Some("runs" | "record-publish" | "record-recover" | "reconcile-supervisors")
+        Some("runs" | "record-publish" | "record-recover" | "reconcile-supervisors" | "replay-b16")
     ) {
         return crate::lifecycle_cli::execute(verb.as_deref().unwrap(), &rest, out);
     }

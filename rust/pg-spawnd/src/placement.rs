@@ -308,7 +308,7 @@ pub(crate) fn checkout_spawn(state: &Path, args: &Args) -> Result<Value, ToolErr
     spawn_adapter(state, &args, flags)
 }
 
-/// Forward the validated spawn arguments to the Python admission owner.
+/// Admit through the compatibility adapter and then wait on the dispatcher owner view.
 fn spawn_adapter(state: &Path, args: &Args, flags: Vec<String>) -> Result<Value, ToolError> {
     let prompt = args
         .get("prompt")
@@ -326,14 +326,14 @@ fn spawn_adapter(state: &Path, args: &Args, flags: Vec<String>) -> Result<Value,
         })
         .transpose()?
         .unwrap_or(0.0);
-    // The Python origin may wait five minutes for a worker before returning a receipt.
-    let timeout = Duration::try_from_secs_f64(380.0 + wait)
+    // Preserve the adapter duration limit before admission can start a run.
+    Duration::try_from_secs_f64(380.0 + wait)
         .map_err(|_| parameter("wait_seconds exceeds the supported adapter duration"))?;
-    if wait > 0.0 {
-        argv.extend(["--wait".into(), wait.to_string()]);
-    }
     argv.extend(["--".into(), prompt.into()]);
-    native_call(state, &argv, timeout)
+    // The origin may wait five minutes for a worker before returning a receipt.
+    let mut record = native_call(state, &argv, Duration::from_secs(380))?;
+    crate::run_owner_client::wait_spawn(state, &mut record, Duration::from_secs_f64(wait))?;
+    Ok(record)
 }
 fn native_call(state: &Path, argv: &[String], timeout: Duration) -> Result<Value, ToolError> {
     let (code, bytes, line) = Adapter(state).run(argv, timeout)?;

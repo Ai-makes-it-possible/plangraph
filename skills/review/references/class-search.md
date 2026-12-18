@@ -11,7 +11,7 @@ supplies a passing result for the fix. If a verdict is due while pending, use th
 negative verdict.
 On a checkout of the branch under review, a descendant commit can record
 `Class-Search: <fix-sha8> <pattern> -> <n> hits, <m> changed` in its body.
-Use `pg-policy --class-search --train-delta FIX_SHA` only for a train delta review
+Use `pg-policy --class-search --train-delta FIX_SHA` only when auditing a legacy train delta
 that covers the resolution. It exempts single-parent `Train N: resolve` commits.
 
 ## Later rounds
@@ -20,8 +20,7 @@ On resume or when the brief supplies previous findings and the writer's answers,
 the delta since the last reviewed head. Verify every earlier HIGH or MED was fixed or
 refuted with evidence. Reopen a refuted finding only with new evidence.
 
-Report new findings at any severity on changed hunks. On code unchanged since your first
-review, report HIGH only with a reproduction you ran. Other new findings there are NEW-REQ.
-When the brief says the base changed, review the whole range it assigns. When a scripted
-driver's brief assigns the same head after a refutation, reassess each earlier finding against
+Report new findings at any severity on changed hunks. Unchanged reviewed blobs retain
+their stored pass. When a scripted driver's brief assigns the same head after a refutation,
+reassess each earlier finding against
 the code and the writer's evidence. Keep it with the reason the refutation fails or drop it.

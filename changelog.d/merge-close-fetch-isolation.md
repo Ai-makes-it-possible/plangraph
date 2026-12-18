@@ -1,0 +1,1 @@
+- Keeper fetches repository default refs through Rust, records each failed fetch with its Git status and stderr, and continues closing items that can use healthy repositories.

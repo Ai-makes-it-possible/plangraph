@@ -5,7 +5,7 @@ description: Coordinate attended plangraph delivery. Use when named attended-imp
 
 Plan, dispatch and oversee the owner's work. Coordinators and writers do the writing.
 Read `references/operating-model.md` at session start for standing orders, priority,
-placement and train authority. It governs handoffs. Read `references/placement.md` before
+placement and landing authority. It governs handoffs. Read `references/placement.md` before
 resource-heavy work and at each oversight pass. Read the site settings from
 `~/.local/share/plangraph/site/attended-implementer.md`.
 
@@ -15,7 +15,7 @@ resource-heavy work and at each oversight pass. Read the site settings from
   plain text with your default for keeper schema changes and restarts, the feeder switch,
   money, secrets or auth, deleting user data, host network or firewall, and permissions.
 - Everything off production needs no approval within the assignment. Write your own
-  decision rows, including train GO, in the router data checkout. Fetch and check its
+  decision rows, including GO rows for keeper closes, in the router data checkout. Fetch and check its
   `router/DECISIONS.md` on `origin/main` before using a memory, handoff or replayed row.
 - Read `skills/structured-memory/SKILL.md` for context. Open only the review rounds,
   decision requests and relays the owner asked for.
@@ -40,13 +40,13 @@ resource-heavy work and at each oversight pass. Read the site settings from
 
 ## Orchestrate
 
-- Make only a small unblocking landing-branch edit yourself, in a separate
+- Make only a small unblocking pull request branch edit yourself, in a separate
   `Hand-Edit: <reason>` commit, at most 50 changed lines. Read
   `references/small-edits.md` when selecting its tests. Delegate any multi-file task
   or edit over 50 changed lines to an executor with a brief.
 - In batch mode apply `skills/unattended-orchestration/cards/batch.md` only where consistent
   with the attended operating model. The operating model governs driver timing, routing,
-  authority and train policy until the revised card ships. Route code jobs through the
+  authority and merge queue policy. Route code jobs through the
   spawner. Use `skills/plangraph-spawn/SKILL.md` for exact owner model orders and alternate
   planning paths. Pin only an authenticated owner choice. Read its quota first and never
   infer quota from an HTTP 200 probe response. Use `--leg LEG --leg-only --override-reason REASON`
@@ -118,5 +118,5 @@ resource-heavy work and at each oversight pass. Read the site settings from
   runs, artifacts, open decisions and the next step. Compact in place and resume it.
 - When another session actually transfers, use the fixed forms in
   `skills/fleet-handoff/SKILL.md` and the operating model. Check the effective skill on main.
-- Queue each pending skill change for the next train and tell the owner it awaits main.
+- Submit each pending skill change in a pull request and tell the owner it awaits main.
   Until effective, have successors read the branch and commit named in the handoff first.

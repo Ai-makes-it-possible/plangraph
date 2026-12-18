@@ -3,6 +3,9 @@
 Both bootstrap scripts install the two-minute scheduler. Linux uses a user timer;
 Windows registers a task for the installing user (Python must have plangraph on
 its import path). No live scheduler is started by the test suite.
+The delivery integration fixtures run the watchdog and remote probe against
+disposable state, with the checkout's supervisor reconciliation executable
+and fixture-owned notification recipients.
 
 The watchdog reads `PLANGRAPH_SPAWN_STATE` (the spawner default otherwise).
 Producers must attach `parent_session` and `item_key` to run records and touch

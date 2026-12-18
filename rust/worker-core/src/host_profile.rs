@@ -434,8 +434,15 @@ impl HostProfile {
             self.pick(role, cursor, free_gb)
                 .map(|d| format!("{}/{tail}", d.expanded_path(home)))
         };
-        if let Some(path) = root(DriveRole::Build, "plangraph/cargo-target") {
-            env.insert("PLANGRAPH_CARGO_TARGET_DIR".into(), path);
+        if let Some(path) = root(DriveRole::Build, "plangraph") {
+            env.insert(
+                "PLANGRAPH_CARGO_TARGET_DIR".into(),
+                format!("{path}/cargo-target"),
+            );
+            env.insert(
+                crate::compiler_cache::DIRECTORY.into(),
+                format!("{path}/sccache"),
+            );
         }
         if let Some(path) = root(DriveRole::Tmp, "plangraph/tmp") {
             env.insert("TMPDIR".into(), path);

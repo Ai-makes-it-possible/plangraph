@@ -2,6 +2,11 @@
 
 ## Build mounts
 
+Fast checks and suites use the shared compiler cache with incremental mode off.
+A leased numbered slot retains its checkout and Cargo target between runs.
+Writers use their own target on the admitted build mount and retain incremental
+state across turns. See [host compiler cache setup](../host-tools.md).
+
 Set `PLANGRAPH_BUILD_MOUNTS=/mnt/work-extra` on a worker with one additional
 filesystem. List separate work mounts in preference order, for example
 `PLANGRAPH_BUILD_MOUNTS=/mnt/work-a:/mnt/work-b`. Each entry must be an absolute,

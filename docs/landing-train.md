@@ -1,4 +1,9 @@
-# Landing train builder
+# Landing train tools and keeper closes
+
+Use the [pull request and merge queue flow](../AGENTS.md#branches-and-landing) for new work.
+The train flow is retired. The builder, publication and recovery sections below document the
+legacy tools for reading existing train artifacts. Continue to use
+[`land-train finish`](#close-a-landed-train) for keeper closes after rollout.
 
 `plangraph land-train build` builds one landing train from the READY parts the registrar hands it
 (rust/plangraph-cli/src/land: `registrar`, `train`, `build`, `git`, `cli`). No model turn is involved.
@@ -229,12 +234,12 @@ a stuck-work alert for a failed child or empty review.
 
 `plangraph land-train finish --pr N --previous-main SHA --data-repo DIR [--repo DIR]
 [--deploy host=H,unit=U[,is_active=active|installed]]... [--note TEXT] [--by TEXT] [--apply]`
-(rust/plangraph-cli/src/land/finish.rs) closes a merged train after its rollout:
+(rust/plangraph-cli/src/land/finish.rs) closes the delivered items from a merged pull request after its rollout:
 
 1. It reads the PR (merged into main), its head, its merge commit and the green `tests.yml` run of
    the head, and the `GO-KEYS`: the delivered `Plan-Item` keys of the head not in the previous main,
    read by the keeper's own `train_trailer_keys`. A legacy bare trailer alongside its qualified
-   twin contributes only the qualified key. A surviving bare key without a twin refuses the train
+   twin contributes only the qualified key. A surviving bare key without a twin refuses the close
    and names the commit to inspect.
 2. It writes the GO row `GO #<pr> GO-HEAD <head> merged as <merge> (CI <run> green[; note])
    GO-KEYS [...]` with the next free `D-<n>` (the highest in the data repository's decisions log
@@ -248,7 +253,7 @@ a stuck-work alert for a failed child or empty review.
    `plangraph merge-close --project <project>` once with the system Keeper credentials.
    The pass reports closed and outstanding items using the standing merge-close decision.
    A failed evidence write is reported and the other writes go on. The close
-   pass waits until every train key has its deployment evidence.
+   pass waits until every delivered key has its deployment evidence.
 
 Run it again after any failure: it resumes and never writes a second row or decision id. A GO row
 for the same PR and head already on the data main is reused (its cell is checked again); a pushed
@@ -406,7 +411,7 @@ label event reflects that result. Applying `ci-full` to an affected-only merge
 candidate makes it eligible for a full run. A PR marked `land-part` keeps the
 affected selection.
 
-### Train closing
+### Legacy train timer
 
 Run `plangraph land-train tick --repo DIR --config FILE` periodically from the landing
 owner's checkout. The JSON configuration sets `mode` to `off`, `shadow`, or `apply`.
@@ -529,8 +534,8 @@ For an inspection of the existing cache, omit `--refresh` or pass
 `--refresh no`. Supply `--hosts FILE` and `--deploy-ledgers DIR` to read a
 specific registry and ledger directory.
 
-See [alpha intake](landing-train/ALPHA-GATHERS-EVERY-WRITER-HEAD-BY-CODE.md) for automatic writer integration.
-See [accepted-only beta candidates](landing-train/TRAIN-LEAVES-A-STUCK-BATCH-BEHIND.md) for writer range replay and the adaptive cap.
+For the retired intake path, see [alpha intake](landing-train/ALPHA-GATHERS-EVERY-WRITER-HEAD-BY-CODE.md) for automatic writer integration.
+For the retired candidate path, see [accepted-only beta candidates](landing-train/TRAIN-LEAVES-A-STUCK-BATCH-BEHIND.md) for writer range replay and the adaptive cap.
 Parallel admission applies the same cap to READY stack prefixes. Red recovery parks the exact failing part head with its receipt, named CI failures and original writer run when that owner is known. The driver retires a red train observation after publishing its replacement candidates.
 The build-host check runs recorded failures before the fixed regression inventory and affected checks.
 See [joined preflight](landing-train/CI-TRAIN-REDS-FOUND-BEFORE-CI.md) for replay selection and host requirements.

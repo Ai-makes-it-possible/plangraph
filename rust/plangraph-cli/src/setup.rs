@@ -8,6 +8,9 @@ use std::{
 
 #[path = "setup_artifact.rs"]
 mod artifact;
+#[cfg(target_os = "linux")]
+#[path = "setup_compiler_cache.rs"]
+mod compiler_cache;
 
 pub const MANIFEST: &str = include_str!("../../../setup/manifest.toml");
 #[derive(Deserialize)]
@@ -97,11 +100,16 @@ pub fn run_selected(
                     entry.component, entry.target, status
                 ));
             }
-            Err(_) => {
+            Err(error) => {
                 failed += 1;
+                let reason = if entry.format == "sccache-client" {
+                    error.as_str()
+                } else {
+                    "invalid target or write failure"
+                };
                 rows.push(format!(
-                    "{} {} refused invalid target or write failure",
-                    entry.component, entry.target
+                    "{} {} refused {reason}",
+                    entry.component, entry.target,
                 ));
             }
         }
@@ -234,6 +242,13 @@ fn apply(home: &Path, path: &Path, entry: &Entry, mode: Mode) -> Result<&'static
             result.into_bytes()
         }
         "text" => entry.content.as_bytes().to_vec(),
+        #[cfg(target_os = "linux")]
+        "sccache-client" => {
+            if path.with_file_name("config").symlink_metadata().is_ok() {
+                return Err("Cargo uses the existing legacy .cargo/config instead".into());
+            }
+            compiler_cache::config(home, old.as_deref())?
+        }
         _ => return Err("unknown format".into()),
     };
     if old.as_deref() == Some(bytes.as_slice()) {

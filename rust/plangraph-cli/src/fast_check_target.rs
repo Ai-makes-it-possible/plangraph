@@ -272,7 +272,13 @@ fn run_step_with_state(
     if tests {
         command.stdout(Stdio::piped());
     }
-    cargo_pool::configure_build_command(command, lease.primary(), cargo_pool::host_cores(), None)?;
+    cargo_pool::configure_build_command(
+        command,
+        lease.primary(),
+        cargo_pool::host_cores(),
+        None,
+        pg_worker_core::rust_build::BuildMode::Suite,
+    )?;
     let started = Instant::now();
     let mut child = spawn_retrying(command.stderr(Stdio::piped()))?;
     let slot = lease.slot_index();
