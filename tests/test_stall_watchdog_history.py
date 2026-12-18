@@ -41,11 +41,6 @@ def test_first_tick_delivers_fresh_attempt_during_historical_backlog(tmp_path, m
                                      ended=now - 60, **completed)))
     delivered = []
 
-    def project(argv, *, input, **kwargs):
-        assert argv == ['fixture-pg-spawnd', 'project-spawn-attempt']
-        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(
-            {'attempt_id': json.loads(input)['run_id']}))
-
     monkeypatch.setenv('PLANGRAPH_SPAWN_STATE', str(tmp_path))
     monkeypatch.setenv('PG_URL', 'http://127.0.0.1:9090')
     monkeypatch.setenv('PG_TOKEN_FILE', str(tmp_path / 'unused-token'))
@@ -53,8 +48,6 @@ def test_first_tick_delivers_fresh_attempt_during_historical_backlog(tmp_path, m
     monkeypatch.delenv('PLANGRAPH_WATCHDOG_DELIVERY', raising=False)
     monkeypatch.setattr(runner, 'spawn_service', lambda **kw: SimpleNamespace(retry_completions=lambda: None))
     monkeypatch.setattr(w, 'read_claims', lambda: [])
-    monkeypatch.setattr('plangraph.fleet_snapshot._projection_binary', lambda: 'fixture-pg-spawnd')
-    monkeypatch.setattr(subprocess, 'run', project)
     monkeypatch.setattr(notify.KeeperSink, 'spawn_attempt',
                         lambda self, attempt: delivered.append(attempt['attempt_id']))
 
