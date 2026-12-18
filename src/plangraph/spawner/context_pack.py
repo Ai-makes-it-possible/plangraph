@@ -403,6 +403,7 @@ def annotate(record: dict, prompt: str, card, cwd) -> Pack:
     if train_delta_document(card, record.get('role')):
         record['review_document'] = 'train_delta'
     pack = build(prompt, card, cwd)
+    with __import__('contextlib').suppress(OSError, RuntimeError, ValueError, TypeError, RecursionError, subprocess.SubprocessError): record.update(metadata) if record.get('role') == 'review' and record.get('status') == 'running' and isinstance(card, dict) and isinstance(effort := card.get('effort'), str) and isinstance(decision := card.get('effort_decision'), str) and (metadata := __import__('json').loads(subprocess.check_output([__import__('plangraph.fleet_snapshot', fromlist=['_projection_binary'])._projection_binary(), 'review-effort-record'], input=__import__('json').dumps({'effort': effort, 'effort_decision': decision}), text=True, stderr=subprocess.DEVNULL, timeout=1))) == {'effort_decision': decision, 'review_requested_effort': effort} else None
     if pack.warnings:
         record['warnings'] = list(pack.warnings)
         record.setdefault('events', []).extend({'event': w.split(':', 1)[0], 'detail': w} for w in pack.warnings)

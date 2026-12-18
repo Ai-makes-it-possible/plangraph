@@ -112,6 +112,50 @@ pub(crate) fn with_head_writers(request: &Value, repos: &RepoMap) -> Result<Valu
     Ok(request)
 }
 
+/// Collect the exclusions a review inherits from its caller, source run and registered head.
+pub(crate) fn review_writers(
+    state: &Path,
+    args: &crate::placement::Args,
+) -> Result<Value, ToolError> {
+    let mut request = serde_json::json!({
+        "role":"review", "card":args["card"],
+        "writer_families":args.get("writer_families").cloned().unwrap_or_else(|| serde_json::json!([])),
+    });
+    if let Some(review_of) = args.get("review_of").filter(|id| !id.is_null()) {
+        let source = crate::records::read_record(state, review_of)?;
+        if source["run_id"] != *review_of {
+            return Err(spawn_refused("review_of record identity mismatch"));
+        }
+        let families = &source["given_writer_families"];
+        let family_values = if families.as_array().is_some_and(|items| !items.is_empty()) {
+            families.clone()
+        } else {
+            serde_json::json!([source["writer_family"]])
+        };
+        let unavailable = || spawn_refused("writer family unavailable for review_of");
+        let writers: Vec<Option<String>> =
+            serde_json::from_value(family_values).map_err(|_| unavailable())?;
+        let writers: Vec<_> = writers
+            .into_iter()
+            .flatten()
+            .filter(|family| !family.trim().is_empty())
+            .collect();
+        if writers.is_empty() {
+            return Err(unavailable());
+        }
+        add_writers(&mut request, writers);
+    }
+    let mut request = with_head_writers(&request, &crate::prompt::repos())?;
+    let diff = &args["card"]["diff_ref"];
+    let legacy = diff["repo"].as_str().zip(diff["head"].as_str());
+    if let Some((repo, revision)) = legacy.filter(|_| diff.get("repo_id").is_none()) {
+        let writers = crate::prompt_git::legacy_head_writers(Path::new(repo), revision)
+            .map_err(|_| spawn_refused("cannot read the reviewed head's Writer trailer"))?;
+        add_writers(&mut request, writers);
+    }
+    Ok(request["writer_families"].clone())
+}
+
 /// Keep the caller's exclusions alongside the writers determined from the pinned head.
 fn add_writers(request: &mut Value, writers: Vec<String>) {
     let mut families = request["writer_families"]

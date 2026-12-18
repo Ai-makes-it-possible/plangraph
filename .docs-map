@@ -432,6 +432,7 @@ rust/plangraph-cli/src/review_outcome.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/src/review_seat_completion.rs -> docs/REVIEW-METHOD.md
 rust/plangraph-cli/tests/review_cmd.rs -> docs/REVIEW-METHOD.md
 rust/worker-core/src/review_split.rs -> docs/REVIEW-METHOD.md
+rust/pg-spawnd/src/selected_review*.rs -> docs/SPAWNER.md
 rust/pg-spawnd/src/review_part_cli.rs -> docs/SPAWNER.md, docs/spawner-reliability.md
 rust/worker-core/src/review_part_client.rs -> docs/REVIEW-METHOD.md
 tools/hooks/pre-push -> docs/rust-hooks.md

@@ -5,7 +5,12 @@ use crate::{
 use pg_worker_core::run::record::{new_run_id, RunRecord, Status};
 use serde_json::{json, Value};
 use std::path::Path;
-fn save(state: &Path, host: &str, base: Value, status: Status) -> Result<Value, ToolError> {
+pub(crate) fn save(
+    state: &Path,
+    host: &str,
+    base: Value,
+    status: Status,
+) -> Result<Value, ToolError> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -217,7 +222,7 @@ fn fallback_seats(
     }
 }
 
-fn push_route_skip(plan: &mut Value, reason: &str, refusal_run: Value) {
+pub(crate) fn push_route_skip(plan: &mut Value, reason: &str, refusal_run: Value) {
     let skip = json!({"leg":plan["first_leg"]["id"],"reason":reason,"refusal_run":refusal_run});
     if !plan["skipped"].is_array() {
         plan["skipped"] = json!([]);
@@ -225,7 +230,7 @@ fn push_route_skip(plan: &mut Value, reason: &str, refusal_run: Value) {
     plan["skipped"].as_array_mut().unwrap().push(skip);
 }
 
-fn review_host_refusal(error: &ToolError) -> Option<&str> {
+pub(crate) fn review_host_refusal(error: &ToolError) -> Option<&str> {
     let ToolError::Refused {
         kind: crate::errors::RefusalKind::Spawn,
         message,
@@ -315,6 +320,7 @@ pub(crate) fn spawn(
     let mut admitted = admitted;
     admitted.remove(crate::seat_admission::TOKEN_FIELD);
     admitted.remove(crate::seat_fallback::FLAG);
+    admitted.remove(crate::seat_fallback::SELECTED_GROUP);
     let args = &admitted;
     let plan: Value = serde_json::from_str(&placement::route(state, args)?)
         .map_err(|_| ToolError::Internal("route adapter returned invalid output".into()))?;
@@ -331,14 +337,14 @@ pub(crate) fn spawn(
         return crate::review_part_families::dispatch(state, args, host, runs, &plan);
     }
     if args.get("seats") == Some(&json!(true)) {
-        return crate::seat_fallback::selected_pair(state, args, &plan, |seat, plan| {
+        return crate::seat_fallback::selected_pair(state, host, args, &plan, |seat, plan| {
             if seat.get("dry_run") == Some(&json!(true)) {
                 return runs.spawn(state, seat, host, role.clone(), plan);
             }
-            let (plan, slot) = crate::seat_admission::admit(
+            let slot = crate::seat_admission::reserve_now(
                 state,
-                plan.clone(),
-                &mut crate::seat_admission::Fixed(plan),
+                &plan["first_leg"],
+                &plan["seat_admission"],
             )?;
             let mut seat = seat.clone();
             if let Some(slot) = &slot {

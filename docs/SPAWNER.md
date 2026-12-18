@@ -309,6 +309,9 @@ Split review requests use the running spawner's seat admission. Reviewers read
 their assigned patch from an ignored file in the review checkout. The spawner
 saves attempt identities before launch and keeps a usable verdict for each part.
 The review client previews the supervisor's route through `pg-spawnd review-route`.
+Paired native launches use the same slot allocator as compatibility launches.
+Each slot owns its spare families and records a refusal if it exhausts its
+launch options. The other slot keeps its own run and outcome.
 The shared split-review client sends its pinned request to `pg-spawnd review-parts`
 on standard input and passes the supervisor diagnostic to the caller.
 It reads patch entries in one Git diff and keeps each rename with both paths.

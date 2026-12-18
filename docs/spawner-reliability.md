@@ -7,9 +7,12 @@
 
 The native spawner and the compatibility record writer preserve the launch card's
 effort decision for review receipts. The compatibility writer obtains the fields
-from `pg-spawnd review-effort-record`. Landing checks that the completed seat
-used the requested effort and that the recorded writer families are distinct
-from the served reviewer family.
+from `pg-spawnd review-effort-record` while preparing the context pack in
+the launch worker. It uses the same installed-binary resolver as fleet
+projection and leaves optional evidence absent when the helper is unavailable
+or returns an invalid result. Landing checks that the completed seat used the
+requested effort and that the recorded writer families, including those of
+any reviewed run, are distinct from the served reviewer family.
 
 The landing gate reads these entries from `_train_part_single_seat` in the review
 route policy. A train manifest records the entry used for each part. An entry can

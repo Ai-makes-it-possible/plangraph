@@ -295,6 +295,34 @@ pub(crate) fn head_writers_with(
     )
 }
 
+/// Resolve a legacy review's symbolic head before reading its Writer trailers.
+pub(crate) fn legacy_head_writers(
+    root: &Path,
+    revision: &str,
+) -> Result<Vec<String>, InlineDiffError> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut command = workspace_resolver::git_command(root);
+    command.args([
+        "--no-replace-objects",
+        "rev-parse",
+        "--verify",
+        "--end-of-options",
+        &format!("{revision}^{{commit}}"),
+    ]);
+    let (status, stdout) = workspace_resolver::git_output_until(&mut command, deadline, 1024)
+        .map_err(|_| InlineDiffError::Git)?;
+    let head = std::str::from_utf8(&stdout)
+        .map_err(|_| InlineDiffError::Git)?
+        .trim();
+    if !status.success()
+        || !matches!(head.len(), 40 | 64)
+        || !head.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(InlineDiffError::Git);
+    }
+    local_head_writers(root, head, deadline)
+}
+
 /// Read Writer trailers from the same pinned commit object used for the patch.
 pub(crate) fn local_head_writers(
     root: &Path,

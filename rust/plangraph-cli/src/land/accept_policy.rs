@@ -156,9 +156,9 @@ impl Rule {
             .is_none_or(|effort| record["chosen_leg"]["effort"] == effort.as_str())
             && self.effort_decision.as_ref().is_none_or(|id| {
                 record["effort_decision"] == id.as_str()
-                    && record["review_requested_effort"]
-                        .as_str()
-                        .is_none_or(|requested| record["chosen_leg"]["effort"] == requested)
+                    && record
+                        .get("review_requested_effort")
+                        .is_none_or(|requested| requested == &record["chosen_leg"]["effort"])
             })
             && (self.family.is_none() && !self.different_writer_family
                 || self.matches_family(&record))
@@ -300,14 +300,17 @@ mod tests {
         };
         let before = gate("2026-12-14T23:59:59Z");
         assert_eq!(before.admitting(leg, run, &head), None);
-        for (effort, decision, accepted) in [
-            ("medium", "D-42", false),
-            ("high", "D-41", false),
-            ("high", "D-42", true),
+        for (effort, decision, requested, accepted) in [
+            ("medium", "D-42", json!("medium"), false),
+            ("high", "D-41", json!("high"), false),
+            ("high", "D-42", json!("xhigh"), false),
+            ("high", "D-42", json!(123), false),
+            ("high", "D-42", json!("high"), true),
         ] {
             let rec = json!({
                 "run_id": run, "role": "review", "status": "completed", "head_sha": head,
-                "chosen_leg": {"id": leg, "effort": effort}, "effort_decision": decision
+                "chosen_leg": {"id": leg, "effort": effort}, "effort_decision": decision,
+                "review_requested_effort": requested
             });
             std::fs::write(path.join("record.json"), rec.to_string()).unwrap();
             assert_eq!(
