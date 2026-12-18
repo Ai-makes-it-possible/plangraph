@@ -14,27 +14,25 @@ mod matrix;
 
 type Entries = BTreeMap<String, String>;
 
-/// The attended beta trains use the ordered merge parents as their independent sources.
+/// Check new beta jobs against the original, frozen reviewed heads.
 pub(super) fn check_beta(repo: &Path, head: &str) -> Result<Vec<String>, String> {
+    with_beta_sources(repo, head, check)
+}
+
+/// Resolve beta's workflow base and exact branch proof sources.
+fn with_beta_sources(
+    repo: &Path,
+    head: &str,
+    check: impl FnOnce(&Path, &str, &str, &[&str]) -> Result<Vec<String>, String>,
+) -> Result<Vec<String>, String> {
     if !full_sha(head) {
         return Err("train head must be a full lowercase SHA".into());
     }
     let base = git::out(repo, &["merge-base", head, super::chain::MAIN_REF])?;
-    let commits = git::out(
-        repo,
-        &[
-            "rev-list",
-            "--first-parent",
-            "--reverse",
-            "--parents",
-            &format!("{base}..{head}"),
-        ],
-    )?;
-    let parents: Vec<_> = commits
-        .lines()
-        .flat_map(|line| line.split_ascii_whitespace().skip(2))
-        .collect();
-    check(repo, &base, head, &parents)
+    let original = super::delivery::source_heads(repo, head)?
+        .ok_or("beta candidate lacks frozen workflow proof sources")?;
+    let sources: Vec<_> = original.iter().map(String::as_str).collect();
+    check(repo, &base, head, &sources)
 }
 
 #[derive(Serialize)]
