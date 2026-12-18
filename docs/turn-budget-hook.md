@@ -391,3 +391,6 @@ paths; separate held-reader checks pin their exact failure and preserve both
 snapshots and directory entries. Writable attributes are asserted; source DELETE
 access and Rust's default READ/WRITE/DELETE sharing were not the defects. The
 refusal seam skips the real refused call, not the next API's Windows restrictions.
+
+The shell parser recognizes full-command-line process waits in the Bash
+runner, including abbreviated forms of the long option.

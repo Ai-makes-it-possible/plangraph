@@ -5,10 +5,10 @@ mod fast_worktrees;
 #[path = "disk_hygiene_plan.rs"]
 mod plan;
 #[cfg(target_os = "linux")]
-pub use crate::disk_finished_runs::sweep_finished_runs;
+pub use crate::disk_finished_runs::{sweep_finished_runs, sweep_finished_runs_in};
 #[cfg(target_os = "linux")]
 pub(crate) use hygiene_report::display_path;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub use hygiene_report::{Device, HygieneReport, KeptPath};
 #[cfg(target_os = "linux")]
 pub use plan::{
@@ -93,7 +93,8 @@ mod inventory {
             self.unreadable_own_processes += row.unreadable_own_processes;
         }
 
-        pub(crate) fn decode(bytes: &[u8]) -> io::Result<Self> {
+        /// Decode and validate the path inventory returned by a process reader.
+        pub fn decode(bytes: &[u8]) -> io::Result<Self> {
             let rows: Self = serde_json::from_slice(bytes).map_err(|_| invalid_inventory())?;
             if rows.version != 1
                 || rows.references().any(|path| {
@@ -174,11 +175,13 @@ pub struct Report {
     pub projected: Projection,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod hygiene_report {
     use super::*;
     use serde::Serializer;
-    use std::{collections::BTreeMap, fmt::Write as _, os::unix::ffi::OsStrExt};
+    use std::collections::BTreeMap;
+    #[cfg(target_os = "linux")]
+    use std::{fmt::Write as _, os::unix::ffi::OsStrExt};
 
     #[derive(Debug, Serialize)]
     pub struct Device {
@@ -222,6 +225,8 @@ mod hygiene_report {
         pub reason: &'static str,
     }
 
+    /// Preserve non-UTF-8 bytes in hygiene diagnostics on Linux.
+    #[cfg(target_os = "linux")]
     pub(crate) fn display_path(path: &Path) -> String {
         let mut display = String::new();
         for chunk in path.as_os_str().as_bytes().utf8_chunks() {
@@ -234,7 +239,11 @@ mod hygiene_report {
     }
 
     fn serialize_path<S: Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&display_path(path))
+        #[cfg(target_os = "linux")]
+        let path = display_path(path);
+        #[cfg(windows)]
+        let path = path.to_string_lossy();
+        serializer.serialize_str(&path)
     }
 
     #[derive(Debug, Default)]
@@ -264,7 +273,8 @@ mod hygiene_report {
             }
         }
 
-        pub(crate) fn report_json(&self) -> io::Result<serde_json::Value> {
+        /// Render the standard hygiene receipt for the device samples available on this host.
+        pub fn report_json(&self) -> io::Result<serde_json::Value> {
             use serde_json::json;
             let mut report = serde_json::to_value(&self.summary)?;
             let mut extra = json!({

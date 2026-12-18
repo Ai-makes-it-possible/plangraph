@@ -524,3 +524,7 @@ with those rules. A card that pins a work base supplies `base_reason`.
 Batch completion reads item dispositions from the same status path published
 in the run record. For an admitted run it uses the lane's recorded membership,
 so headings in the brief body cannot add work to the batch.
+
+The lane publication helper validates a green stamp for the exact head and
+prepares the destination ref and designated receipt ref for an atomic push.
+The caller supplies the remote endpoint and owns the publication attempt.

@@ -139,6 +139,7 @@ fn ci_select_rust_repository_inputs_are_selected() {
     let inputs = repo_inputs(&root());
     for witness in [
         "docs/schemas/examples/hosts.example.json",
+        "catalog/review-leg-limits.json",
         "tests/fixtures/redact_parity.json",
         "tools/check_changelog_docs.py",
         "tools/probe_admission_policy_guard.py",
@@ -184,7 +185,7 @@ fn ci_select_selection_golden() {
         if matches!(
             path.as_str(),
             "deploy/omniroute/clients/models.md"
-                | "deploy/omniroute/README.md"
+                | "deploy/omniroute/README.md" // The central gateway cutover test reads this guide.
                 | "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv"
                 | "AGENTS.md"
                 | "skills/fleet-handoff/SKILL.md"

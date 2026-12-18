@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 const USAGE: &str = "usage: plangraph host-profile (check|env|drift) PROFILE_FILE_OR_HOST";
 
-/// `$HOME/x` and `~/x` stand for the home directory; other values stay as they are.
+/// Expand home-relative profile paths.
 pub fn expand_home(home: &Path, value: &str) -> PathBuf {
     match value.strip_prefix("$HOME/") {
         Some(rest) => home.join(rest),
@@ -30,12 +30,7 @@ pub fn load_for_host(
 }
 
 fn free_gb(home: &Path) -> impl Fn(&Drive) -> Option<u64> + '_ {
-    move |drive| {
-        let path = expand_home(home, &drive.path);
-        pg_worker_core::disk_runtime::disk_usage(&path)
-            .ok()
-            .map(|bytes| bytes >> 30)
-    }
+    move |drive| drive.local_free_gb(home)
 }
 
 pub fn run(home: &Path, cfg: &SiteConfig, args: &[String]) -> Result<i32, String> {
@@ -70,4 +65,21 @@ pub fn run(home: &Path, cfg: &SiteConfig, args: &[String]) -> Result<i32, String
         }
         _ => Err(USAGE.into()),
     }
+}
+
+/// A directory on the parent filesystem cannot stand in for a work drive.
+#[cfg(target_os = "linux")]
+#[test]
+fn round2_profile_free_space_requires_a_mount() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir(home.path().join("drive")).unwrap();
+    let drive = Drive {
+        path: "$HOME/drive".into(),
+        roles: vec![pg_worker_core::host_profile::DriveRole::Worktree],
+        order: 1,
+        min_free_gb: 0,
+        ssd: false,
+        wsl: None,
+    };
+    assert_eq!(free_gb(home.path())(&drive), None);
 }

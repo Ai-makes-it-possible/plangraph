@@ -19,12 +19,14 @@ low_power = false
 [selection]
 build = "round-robin"
 worktree = "ordered"
+tmp = "ordered"
 
 [[drives]]
 path = "/mnt/build-a"
 roles = ["build", "worktree"]
 order = 1
 min_free_gb = 100
+ssd = true
 
 [[drives]]
 path = "/mnt/build-b"
@@ -36,6 +38,16 @@ min_free_gb = 100
 path = "$HOME/.cache"
 roles = ["cache"]
 order = 3
+
+# Attach this backing disk at logon using the named scheduled task.
+[[drives]]
+path = "/mnt/wsl/example-work"
+roles = ["build", "worktree"]
+order = 4
+min_free_gb = 100
+[drives.wsl]
+vhdx = 'Q:\wsl\example-work.vhdx'
+task = "example-work-disk"
 
 # The host's checkout of each repository; host-run picks one by the origin of the local checkout.
 [checkouts]

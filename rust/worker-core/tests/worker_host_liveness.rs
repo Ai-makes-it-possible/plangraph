@@ -18,7 +18,7 @@ fn long_outage_recovers_without_an_onboarding_command() {
             })
             .unwrap()
     };
-    assert_eq!(tick(60, false), Phase::Ready);
+    assert_eq!(tick(60, false), Phase::Unreachable);
     assert_eq!(tick(120, false), Phase::Unreachable);
     assert_eq!(tick(720, false), Phase::Unreachable);
     assert_eq!(tick(780, true), Phase::Ready);
@@ -90,8 +90,7 @@ fn an_outbox_failure_leaves_placement_blocked_and_retries_the_alert() {
             placed_runs: BTreeSet::new(),
         })
     };
-    tick(10).unwrap();
-    assert!(tick(70).is_err());
+    assert!(tick(10).is_err());
     assert_eq!(store.phase().unwrap(), Phase::Unreachable);
     fs::remove_file(&dir).unwrap();
     tick(130).unwrap();

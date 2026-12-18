@@ -35,6 +35,7 @@ pub enum Status {
     DryRun,
     NeedsInput,
     Orphaned,
+    ReviewUnseated,
 }
 
 impl Status {
@@ -53,6 +54,7 @@ impl Status {
             Self::DryRun => "dry_run",
             Self::NeedsInput => "needs_input",
             Self::Orphaned => "orphaned",
+            Self::ReviewUnseated => REVIEW_UNSEATED,
         }
     }
     pub fn parse(value: &str) -> Option<Self> {
@@ -70,6 +72,7 @@ impl Status {
             Self::DryRun,
             Self::NeedsInput,
             Self::Orphaned,
+            Self::ReviewUnseated,
         ]
         .into_iter()
         .find(|s| s.as_str() == value)
@@ -78,6 +81,11 @@ impl Status {
         !matches!(self, Self::Queued | Self::Running)
     }
 }
+
+/// A writer ended with a head that still needs a review seat.
+pub const REVIEW_UNSEATED: &str = "review_unseated";
+/// Exit status used when a native writer or batch parks before review.
+pub const REVIEW_UNSEATED_EXIT: i32 = 12;
 
 /// Whether the persisted status is terminal, including legacy runner spellings.
 pub fn is_terminal_status(status: &str) -> bool {
@@ -95,8 +103,19 @@ pub fn releases_ownership(status: &str) -> bool {
     !matches!(status, "limited" | "needs_input" | "orphaned") && is_terminal_status(status)
 }
 
+#[cfg(test)]
+#[test]
+fn unseated_review_is_terminal_and_releases_ownership() {
+    let status = Status::parse(REVIEW_UNSEATED).expect("persisted native status");
+    assert_eq!(status.as_str(), REVIEW_UNSEATED);
+    assert!(is_terminal_status(REVIEW_UNSEATED));
+    assert!(releases_ownership(REVIEW_UNSEATED));
+}
+
 /// The most item keys one card or run record holds (a batch or a landed part).
 pub const MAX_ITEM_KEYS: usize = 50;
+/// Inherited only by agent commands whose run record can prove helper ownership.
+pub const HELPER_OWNER_ENV: &str = "PLANGRAPH_MCP_OWNER_RECORD";
 
 /// Whether `value` is an item key as run records and cards accept it: a project of
 /// alphanumerics and `._-`, a colon, and an id of at most 180 characters of alphanumerics and
@@ -227,6 +246,7 @@ impl RunRecord {
                         | Timeout
                         | NeedsInput
                         | Orphaned
+                        | ReviewUnseated
                 )
         ) {
             return Err(RecordError::BadTransition);

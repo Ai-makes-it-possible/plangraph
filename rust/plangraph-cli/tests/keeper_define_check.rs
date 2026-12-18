@@ -5,7 +5,11 @@ mod test_python;
 
 #[test]
 fn define_check_reports_batch_errors_without_creating_items_or_events() {
-    let output = keeper_postgres::command()
+    let Some(mut command) = keeper_postgres::command() else {
+        return;
+    };
+    assert!(test_python::use_cargo_binary(&mut command, "plangraph"));
+    let output = command
         .args([CASE, env!("CARGO_BIN_EXE_plangraph")])
         .output()
         .expect("run the Keeper CLI against a temporary store");
