@@ -79,17 +79,20 @@ impl Status {
     }
 }
 
-/// Whether a persisted run status releases its item and worktree ownership.
-pub fn releases_ownership(status: &str) -> bool {
+/// Whether the persisted status is terminal, including legacy runner spellings.
+pub fn is_terminal_status(status: &str) -> bool {
     match Status::parse(status) {
-        // These statuses can end a wait while the worktree stays protected.
-        Some(Status::Limited | Status::NeedsInput | Status::Orphaned) => false,
         Some(status) => status.is_terminal(),
         None => matches!(
             status,
             "timed_out" | "killed" | "succeeded" | "skipped" | "terminated_after_answer"
         ),
     }
+}
+
+/// Whether a persisted run status releases its item and worktree ownership.
+pub fn releases_ownership(status: &str) -> bool {
+    !matches!(status, "limited" | "needs_input" | "orphaned") && is_terminal_status(status)
 }
 
 /// The most item keys one card or run record holds (a batch or a landed part).
