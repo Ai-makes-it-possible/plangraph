@@ -37,6 +37,7 @@ struct Request {
     remote_required: bool,
     local_refusal: Option<String>,
     leg: Option<String>,
+    now: Option<f64>,
     local_host: Option<String>,
     explicit_host: Option<String>,
     profile_checkout: Option<PathBuf>,
@@ -116,40 +117,6 @@ fn memory_refusal(free_mb: u64, role_mb: u64, floor_mb: u64) -> Option<String> {
     .then(|| format!("memory: free {free_mb} MB, floor {floor_mb} MB, role {role_mb} MB"))
 }
 
-/// Keep the existing readiness drive contract, including reports written before drive lists.
-fn disk_refusal(row: &Value) -> Option<String> {
-    let read = |value: &Value| value.as_f64().filter(|free| *free >= 0.0);
-    let floor = |row: &Value| match row.get("disk_floor_gb") {
-        Some(value) => read(value),
-        None => Some(5.0),
-    };
-    if let Some(drives) = row.get("work_drives") {
-        let Some(drives) = drives.as_array().filter(|drives| !drives.is_empty()) else {
-            return Some("malformed readiness".into());
-        };
-        let mut first_low = None;
-        for drive in drives {
-            let free = read(&drive["disk_free_gb"]);
-            let floor = drive.get("disk_floor_gb").map_or_else(|| floor(row), read);
-            match free.zip(floor) {
-                Some((free, floor)) if free >= floor => return None,
-                Some((free, _)) => {
-                    first_low.get_or_insert(free);
-                }
-                None => return Some("malformed readiness".into()),
-            }
-        }
-        return first_low.map(|free| format!("disk_low: free {free} GB"));
-    }
-    if row["disk_free_gb"].is_null() {
-        return None;
-    }
-    match read(&row["disk_free_gb"]).zip(floor(row)) {
-        Some((free, floor)) => (free < floor).then(|| format!("disk_low: free {free} GB")),
-        None => Some("malformed readiness".into()),
-    }
-}
-
 /// Reject unready routes before their CPU measurements enter the ranking.
 fn free_memory(row: &Value, leg: Option<&str>, now: f64) -> Result<u64, String> {
     if let Some(reason) = row["refusal"].as_str().filter(|reason| !reason.is_empty()) {
@@ -178,7 +145,7 @@ fn free_memory(row: &Value, leg: Option<&str>, now: f64) -> Result<u64, String> 
     if row["fresh"] != true {
         return Err("stale readiness".into());
     }
-    if let Some(reason) = disk_refusal(row) {
+    if let Some(reason) = readiness::disk_refusal(row) {
         return Err(reason);
     }
     let free = row["mem_available_mb"]
@@ -258,7 +225,9 @@ fn select(request: &Request) -> Decision<'_> {
             .position(|name| name == host)
             .unwrap_or(usize::MAX)
     });
-    let now = pg_worker_core::run::finalize::now();
+    let now = request
+        .now
+        .unwrap_or_else(pg_worker_core::run::finalize::now);
     for name in names {
         let row = &request.ready_records[name];
         let free_mb = match free_memory(row, request.leg.as_deref(), now) {

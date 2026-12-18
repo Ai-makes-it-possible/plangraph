@@ -247,7 +247,7 @@ def decide(local_mem_mb, role_mb, floor_mb, ready_records, public, *,
     ``last_resort`` records why an orchestrator is running a development role
     itself: the decision names every connected host's refusal.
     """
-    return __import__("plangraph.planner.jev_shadow", fromlist=["guarded"]).guarded(lambda request=dict(locals(), readiness_dir=str(readiness_dir()), profile_checkout=str(Path(__file__).resolve().parents[3])): Decision(**json.loads(subprocess.check_output([__import__("plangraph.spawner.host_ready_source", fromlist=["build_target_binary"]).build_target_binary(), "place", "--overflow-json"], input=json.dumps(json.loads(json.dumps(request), parse_constant=str)).encode(), stderr=subprocess.DEVNULL, timeout=15))), 16)[1] or Decision(None, "placement unavailable")
+    return __import__("plangraph.planner.jev_shadow", fromlist=["guarded"]).guarded(lambda request=dict(locals(), now=time.time(), readiness_dir=str(readiness_dir()), profile_checkout=str(Path(__file__).resolve().parents[3])): Decision(**json.loads(subprocess.check_output([__import__("plangraph.spawner.host_ready_source", fromlist=["build_target_binary"]).build_target_binary(), "place", "--overflow-json"], input=json.dumps(json.loads(json.dumps(request), parse_constant=str)).encode(), stderr=subprocess.DEVNULL, timeout=15))), 16)[1] or Decision(None, "placement unavailable")
 
 
 def readiness_dir():
