@@ -1,6 +1,8 @@
 //! Dispatch a multi-family split review through the running review supervisor.
 use serde_json::{json, Value};
 use std::io::{Read, Write};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::Duration;
 
 /// Preview a review route or dispatch a scoped request through the supervisor.
 pub(crate) fn run(out: &mut dyn Write, route_only: bool) -> Result<(), String> {
@@ -26,16 +28,43 @@ pub(crate) fn effort_decision(card: &Value) -> Option<&str> {
     })
 }
 
-/// Return the authorized request metadata for the compatibility record writer.
-pub(crate) fn effort_record(out: &mut dyn Write) -> Result<(), String> {
-    let request = read_request()?;
-    let card = Value::Object(request);
-    let mut record = json!({});
-    if let Some(decision) = effort_decision(&card) {
-        record["effort_decision"] = json!(decision);
-        record["review_requested_effort"] = card["effort"].clone();
-    }
+/// Return elevated effort evidence, with a bounded diagnostic for compatibility launches.
+pub(crate) fn effort_record(out: &mut dyn Write, compat: bool) -> Result<(), String> {
+    let record = if compat {
+        bounded_effort_record(read_request, Duration::from_secs(30))
+    } else {
+        project_effort(Value::Object(read_request()?)).unwrap_or_else(|| json!({}))
+    };
     writeln!(out, "{record}").map_err(|error| error.to_string())
+}
+
+/// Keep the decision and requested effort together when both fields are valid.
+fn project_effort(card: Value) -> Option<Value> {
+    let decision = effort_decision(&card)?;
+    Some(json!({"effort_decision":decision,"review_requested_effort":card["effort"]}))
+}
+
+/// Bound reading and projecting optional launch metadata, including an unfinished input pipe.
+fn bounded_effort_record(
+    read: impl FnOnce() -> Result<serde_json::Map<String, Value>, String> + Send + 'static,
+    timeout: Duration,
+) -> Value {
+    let missing = |reason: &str| json!({"event":"review_effort_missing","reason":reason});
+    let (reply, result) = mpsc::channel();
+    let worker = std::thread::Builder::new().spawn(move || {
+        let projection = read().map_err(|_| "invalid_request").and_then(|request| {
+            project_effort(Value::Object(request)).ok_or("invalid_launch_metadata")
+        });
+        let _ = reply.send(projection);
+    });
+    if worker.is_err() {
+        return missing("projection_start_failed");
+    }
+    match result.recv_timeout(timeout) {
+        Ok(projection) => projection.unwrap_or_else(missing),
+        Err(RecvTimeoutError::Timeout) => missing("projection_timeout"),
+        Err(RecvTimeoutError::Disconnected) => missing("projection_failed"),
+    }
 }
 
 /// Decode a bounded JSON request from the command's stdin.
@@ -130,6 +159,24 @@ fn request(_tool: &str, _args: serde_json::Map<String, Value>) -> Result<Value, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stalled projection reports absent effort without waiting for its input.
+    #[test]
+    fn bounded_effort_projection_reports_timeout() {
+        let (unblock, wait) = mpsc::channel();
+        let event = bounded_effort_record(
+            move || {
+                wait.recv().unwrap();
+                Ok(serde_json::Map::new())
+            },
+            Duration::from_millis(10),
+        );
+        unblock.send(()).unwrap();
+        assert_eq!(
+            event,
+            json!({"event":"review_effort_missing","reason":"projection_timeout"})
+        );
+    }
 
     /// Dry-run planning uses the requested commits even when the checkout is at the base.
     #[test]

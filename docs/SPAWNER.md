@@ -311,7 +311,9 @@ saves attempt identities before launch and keeps a usable verdict for each part.
 The review client previews the supervisor's route through `pg-spawnd review-route`.
 Paired native launches use the same slot allocator as compatibility launches.
 Each slot owns its spare families and records a refusal if it exhausts its
-launch options. The other slot keeps its own run and outcome.
+launch options. The receipt names the leg and canonical family of the current
+attempt, including after a retry, while retaining the slot's original family
+reservation. The other slot keeps its own run and outcome.
 The shared split-review client sends its pinned request to `pg-spawnd review-parts`
 on standard input and passes the supervisor diagnostic to the caller.
 It reads patch entries in one Git diff and keeps each rename with both paths.

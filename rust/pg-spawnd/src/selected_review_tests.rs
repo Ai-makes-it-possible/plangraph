@@ -55,9 +55,15 @@ fn selected_pair_records_an_exhausted_slot_and_keeps_the_other_seat() {
     );
     assert_eq!(output["status"], "failed");
     assert_eq!(output["seats"][0]["chosen_leg"]["id"], "spare-a");
+    let spare = &output["seats"][0]["plan"]["seat_coverage"][0];
+    assert_eq!(spare["leg"], "spare-a");
+    assert_eq!(spare["family"], "subq");
+    assert_eq!(spare["keeper_family"], "subq");
+    assert_eq!(spare["eligible_families"], json!(["meta", "subq"]));
     let refusal = &output["seats"][1];
     assert_eq!(refusal["status"], "refused");
     assert_eq!(refusal["chosen_leg"]["id"], "primary-b");
+    assert_eq!(refusal["plan"]["seat_coverage"][0]["leg"], "primary-b");
     assert_eq!(
         refusal["plan"]["seat_coverage"][0]["eligible_families"],
         json!(["anthropic", "google"])
