@@ -37,11 +37,16 @@ fn endpoint() -> PathBuf {
 
 /// Settings for clients of the host service, including direct Cargo calls outside the spawner.
 #[cfg(target_os = "linux")]
-pub fn client_env() -> [(&'static str, std::ffi::OsString); 4] {
+pub fn client_env() -> [(&'static str, std::ffi::OsString); 5] {
     [
         (SERVER_SOCKET, endpoint().into_os_string()),
         ("SCCACHE_CLIENT_SIDE", "1".into()),
         ("SCCACHE_ALLOW_INCREMENTAL", "1".into()),
+        // A crate can embed these values through env! and observe the original paths.
+        (
+            "SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS",
+            "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH,OUT_DIR".into(),
+        ),
         // sccache opens the daemon log before serving any request. The path cannot be opened,
         // including when the service stops between rustc invocations.
         (

@@ -443,9 +443,9 @@ its Cargo-reported executable under the gate's Cargo lease before running the
 language and Class-Search checks.
 The writer keeps a private target on the work drive across turns and resumes.
 Its Cargo commands use incremental compilation according to the host's Rust
-build settings. The host compiler cache can still serve non-incremental
-compilations. The policy build probes the compiler afresh and permits the
-wrapper to run incremental compilations locally.
+build settings. The pinned sccache 0.21.0 runs incremental compilations locally
+and can serve non-incremental compilations from the host cache. The policy
+build probes the compiler afresh with the same wrapper settings.
 
 Fast checks run affected Python files and named Rust integration targets or unit
 modules. Shared configuration can request broader coverage. The selector records

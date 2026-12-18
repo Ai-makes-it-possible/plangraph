@@ -127,7 +127,10 @@ impl RustBuild {
 
     /// A suite or fresh checkout uses compiler-cache reuse across targets.
     pub fn configure_suite(command: &mut Command) {
-        command.env("CARGO_INCREMENTAL", "0");
+        command
+            .env("CARGO_INCREMENTAL", "0")
+            // Fast checks capture and parse Cargo's diagnostic lines.
+            .env("CARGO_TERM_COLOR", "never");
         crate::compiler_cache::configure(command);
     }
 

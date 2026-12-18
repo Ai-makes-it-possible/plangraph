@@ -107,6 +107,25 @@ fn managed_host_exports_a_client_that_cannot_start_the_server() {
     assert!(env
         .lines()
         .any(|line| line == format!("SCCACHE_BASEDIRS={}", checkout.display())));
+    assert!(env.lines().any(|line| line
+        == "SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS=CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH,OUT_DIR"));
+}
+
+#[test]
+fn setup_pins_sccache_with_incremental_and_rust_basedir_support() {
+    let manifest: toml::Value = plangraph_cli::setup::MANIFEST.parse().unwrap();
+    let entry = manifest["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|file| file["component"].as_str() == Some("sccache"))
+        .unwrap();
+    let artifact = &entry["artifact"];
+    assert!(artifact["url"].as_str().unwrap().contains("/v0.21.0/"));
+    assert!(artifact["member"]
+        .as_str()
+        .unwrap()
+        .starts_with("sccache-v0.21.0-"));
 }
 
 #[cfg(target_os = "linux")]
@@ -253,90 +272,4 @@ fn sccache_stats_distinguish_an_idle_daemon_from_an_unreachable_one() {
     assert_eq!(idle.errors(), 3);
     let warm = Stats::parse(stats("\"ReadWrite\"", 3).as_bytes()).unwrap();
     assert_eq!(warm.hit_rate(), Some(100.0));
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn managed_ci_archive_uses_the_host_daemon_without_stopping_it() {
-    use pg_worker_core::executable_test_support::write_script;
-    use saphyr::{LoadableYamlNode, SafelyIndex, Yaml};
-    use std::process::Command;
-
-    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let yaml =
-        |name| Yaml::load_from_str(&fs::read_to_string(checkout.join(name)).unwrap()).unwrap();
-    let setup = yaml(".github/actions/setup-rust/action.yml");
-    let configure = setup[0]["runs"]["steps"]
-        .as_vec()
-        .unwrap()
-        .iter()
-        .find(|step| {
-            step.get("name").and_then(Yaml::as_str) == Some("Configure host compiler cache")
-        })
-        .unwrap()["run"]
-        .as_str()
-        .unwrap();
-    let workflow = yaml(".github/workflows/tests.yml");
-    let archive = workflow[0]["jobs"]["rust"]["steps"]
-        .as_vec()
-        .unwrap()
-        .iter()
-        .find(|step| step.get("id").and_then(Yaml::as_str) == Some("archive"))
-        .unwrap()["run"]
-        .as_str()
-        .unwrap();
-
-    let home = tempfile::tempdir().unwrap();
-    let config = home.path().join(".config/plangraph");
-    let bin = home.path().join(".local/bin");
-    fs::create_dir_all(&config).unwrap();
-    fs::create_dir_all(&bin).unwrap();
-    fs::write(config.join("plangraph.env"), "SCCACHE_DIR=/fixture/cache\n").unwrap();
-    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_plangraph"), bin.join("plangraph")).unwrap();
-    write_script(
-        &bin,
-        "sccache",
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$CACHE_CALLS\"\nexit 21\n",
-    );
-    write_script(
-        &bin,
-        "cargo",
-        "#!/bin/sh\ntest \"$SCCACHE_CLIENT_SIDE\" = 1 && test -z \"${RUST_ARCHIVE_CACHE:-}\"\n",
-    );
-    let env_file = home.path().join("github-env");
-    let cache_calls = home.path().join("cache-calls");
-    let run = |script| {
-        let mut command = Command::new("bash");
-        command
-            .args(["-e", "-c", script])
-            .env_clear()
-            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
-            .env("HOME", home.path())
-            .env("CI", "true")
-            .env("CI_SELF_HOSTED_RUN", "1")
-            .env("XDG_RUNTIME_DIR", "/fixture/runtime")
-            .env("GITHUB_ENV", &env_file)
-            .env("GITHUB_WORKSPACE", &checkout)
-            .env("RUNNER_TEMP", home.path())
-            .current_dir(&checkout);
-        command
-    };
-    let output = run(configure).output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let env = fs::read_to_string(&env_file).unwrap();
-    assert!(
-        env.lines()
-            .any(|line| line == "SCCACHE_SERVER_UDS=/fixture/runtime/plangraph-sccache/socket"),
-        "{env}"
-    );
-    assert!(env.lines().any(|line| line == "CARGO_INCREMENTAL=0"));
-    let output = run(archive)
-        .envs(env.lines().map(|line| line.split_once('=').unwrap()))
-        .env("CACHE_CALLS", &cache_calls)
-        .env("RUST_ARCHIVE_NAMESPACE", "/usr/bin/env")
-        .env("RUST_PACKAGES", "pg-spawnd")
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    assert!(!cache_calls.exists());
 }

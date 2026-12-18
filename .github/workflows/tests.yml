@@ -1097,9 +1097,8 @@ jobs:
           packages=(); for p in $RUST_PACKAGES; do packages+=(-p "$p"); done
           archive=(cargo nextest archive --profile ci "${packages[@]}" --archive-file "$RUNNER_TEMP/rust-tests.tar.zst")
           compiler_wrapper="${RUSTC_WRAPPER:-}"
-          if [ "${compiler_wrapper##*/}" = sccache ] &&
-              { [ "${SCCACHE_CLIENT_SIDE:-}" != 1 ] || [ -z "${SCCACHE_SERVER_UDS:-}" ]; }; then
-            # Without the managed client, the daemon must resolve paths inside the namespace.
+          if [ "${compiler_wrapper##*/}" = sccache ]; then
+            # The host compiler daemon cannot resolve the paths in this namespace.
             cache_dir=$(mktemp -d "$RUNNER_TEMP/rust-archive-cache.XXXXXX")
             export RUST_ARCHIVE_CACHE="$cache_dir"
             trap 'rm -rf -- "$cache_dir"' EXIT

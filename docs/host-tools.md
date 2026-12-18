@@ -43,7 +43,7 @@ build process running and a nonblocking exclusive lease on the sibling
 file; cleanup skips a leased root and holds its exclusive lease through scanning
 and deletion. The lock file stays in place after release.
 
-On approved x86-64 Linux and WSL hosts, install the pinned compiler cache with
+On approved x86-64 Linux and WSL hosts, install the pinned sccache 0.21.0 with
 `plangraph setup apply --component sccache`. The installer checks both the
 release archive and the executable before replacing `~/.local/bin/sccache`.
 Inspect the installed binary with `plangraph setup check --component sccache`.
@@ -55,8 +55,8 @@ that directory and stop the previous unmanaged sccache instance before enabling
 the service. Set `SCCACHE_CACHE_SIZE` in that
 file to override the service's `20G` cap, then restart the service.
 The service uses the pinned static binary and requires unprivileged user
-namespaces for the daemon's executable restriction. Writers and managed CI
-use the build account that owns the service socket.
+namespaces for the daemon's executable restriction. Host writers and fast
+checks use the build account that owns the service socket.
 
 After the service starts, run `plangraph setup apply --component sccache-client`
 as the build user. It updates the default Cargo home, backs up the original
@@ -70,8 +70,10 @@ needs the same Cargo client settings.
 Managed clients use the daemon's Unix socket below the systemd user runtime
 directory and run rustc in the client process. A missing service makes Cargo
 fail with a cache connection or startup error. Managed Rust launchers use the
-checkout root to normalize paths in cache keys. `SCCACHE_BASEDIRS` can override
-that root or supply absolute roots for direct Cargo commands.
+checkout root to normalize paths in Rust cache keys. `SCCACHE_BASEDIRS` can
+override that root or supply absolute roots for direct Cargo commands. A crate
+that embeds its Cargo manifest or build output paths keeps those paths in its
+cache key.
 `plangraph oversight run --check cargo.cache` reports hits, misses, hit rate
 and error counters for the local service since it started. A missing connection
 raises `oversight.blind`. An error count above zero opens a cache finding.

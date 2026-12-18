@@ -5,8 +5,8 @@ Description=Plangraph shared Rust compiler cache
 Type=exec
 EnvironmentFile=%h/.config/plangraph/plangraph.env
 Environment=SCCACHE_SERVER_UDS=%t/plangraph-sccache/socket
-Environment=SCCACHE_START_SERVER=1 SCCACHE_NO_DAEMON=1 SCCACHE_IDLE_TIMEOUT=0
-Environment=SCCACHE_CACHE_SIZE=20G
+Environment="SCCACHE_START_SERVER=1" "SCCACHE_NO_DAEMON=1" "SCCACHE_IDLE_TIMEOUT=0"
+Environment="SCCACHE_CACHE_SIZE=20G"
 UnsetEnvironment=SCCACHE_CLIENT_SIDE SCCACHE_ERROR_LOG SCCACHE_IGNORE_SERVER_IO_ERROR SCCACHE_STARTUP_NOTIFY
 RuntimeDirectory=plangraph-sccache
 RuntimeDirectoryMode=0700

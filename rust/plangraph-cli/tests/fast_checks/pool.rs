@@ -252,8 +252,16 @@ fn a_warm_checkout_rechecks_only_the_changed_crate_and_its_dependents() {
     git(&repo, &["commit", "-qm", "base"]);
     let base = git(&repo, &["rev-parse", "HEAD"]);
     refresh_persistent(&repo, &slot, &base).unwrap();
+    // A worktree's stat data can differ from its index even when file contents agree.
+    let unchanged = slot.join("independent/src/lib.rs");
+    let older = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_500_000_000);
+    fs::File::open(&unchanged)
+        .unwrap()
+        .set_modified(older)
+        .unwrap();
     let check = |cwd: &Path| {
         let mut command = Command::new(env!("CARGO"));
+        command.env("CARGO_TERM_COLOR", "always");
         RustBuild::resolve(None, &|_| None).apply_suite(&mut command, 1);
         let output = command
             .args(["check", "--offline", "--verbose", "--workspace"])
@@ -281,6 +289,7 @@ fn a_warm_checkout_rechecks_only_the_changed_crate_and_its_dependents() {
     let registration = fs::read(slot.join(".git")).unwrap();
     refresh_persistent(&repo, &slot, &head).unwrap();
     assert_eq!(fs::read(slot.join(".git")).unwrap(), registration);
+    assert_eq!(fs::metadata(unchanged).unwrap().modified().unwrap(), older);
     let warm = check(&slot);
     assert!(warm.contains("Checking changed"), "{warm}");
     assert!(warm.contains("Checking consumer"), "{warm}");
