@@ -35,7 +35,7 @@ For a delta claim: verify the diff touches only the claimed files.
 For an untrusted writer: the added lines must have no URLs or network calls (`git diff -U0 base..tip | grep -E '^\+' | grep -iE 'https?://|socket|requests\.'`).
 
 ## 4. Decide
-- All good: "ACCEPTED (D-NNN), merge-ready in train order".
+- All good: "ACCEPTED (D-NNN), review evidence accepted for this head".
 - Seat invalid: name the rule, say which seat to rerun on which family.
 - Second family unavailable over 1 h: waiver per D-217: 1 resolved seat + 1 Sonnet, own D-id with `Waives: <key>`, plus an extra empirical condition (for example a canary run) for deploy tier (D-299).
 - A writer that continued after a tool or hook denial: discard that run (D-271).
@@ -46,18 +46,19 @@ For an untrusted writer: the added lines must have no URLs or network calls (`gi
 D-row naming tip sha, seats, evidence shas you sampled.
 
 ## GO-REQ plan block (D-4692, D-4926)
-For a landing train, copy the inline `GO-KEYS [project:A,project:B]` block from
+When recording a head-bound GO, copy the inline `GO-KEYS [project:A,project:B]` block from
 the head-bound GO-REQ into the GO row before the PLAN block. The keeper treats
 that block as the full scope of the GO. Keep its brackets and comma-separated
 full keys when printing or copying the GO row. The list is generated from the
-Plan-Item trailers of the train's commits (resolver commits and extra slices
+Plan-Item trailers of the delivered commits (resolver commits and extra slices
 included); a `GO-DEFERRED [..]` block lists keys trailered only on a checkpoint
 doc, which the row must not name. `pg go-row check --row TEXT --repo PATH --head
-TRAIN-HEAD --exclude origin/main` prints `accept` or `refuse: <code>: <reason>`
+HEAD --exclude BASE` prints `accept` or `refuse: <code>: <reason>`
 with the keeper's own grammar (prefix `(HH:MMZ)` or `(HH:MMZ, date -u)` only,
 no key token ending in punctuation, no delivered key left out).
 
-Trains land on one approval of their head; there is no GO row per pull request and no per-part gate script. A GO-REQ or GO row still ends with `PLAN <item-key> conforms=yes|no deviations=<text, or none>`, the keeper item key:
+GitHub handles landing through its merge queue. When a GO-REQ or GO row is required for
+keeper evidence, end it with `PLAN <item-key> conforms=yes|no deviations=<text, or none>`, the keeper item key:
 - the block appears once and names the item;
 - `conforms=yes` takes deviations exactly `none`;
 - `conforms=no` names the departure (an empty, punctuation-only or `none`-led value describes none).

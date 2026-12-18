@@ -4,64 +4,26 @@ Read before a landing, a close, or a keeper verb.
 
 ## Contents
 
-- Train
-- Phase-1 repairs
+- Pull requests and merge queue
 - Historical reviews and audit
 - Rollout and rollback
 - Keeper
 - Commits and gates
 
-## Train
+## Pull requests and merge queue
 
-- Only the assigned attended session uses standing train authority after all gates pass.
-  Keep separate owner approval for schema changes, keeper restart and the feeder switch.
-- Prepare with `plangraph land-train tick --repo DIR --config FILE` only in `shadow` mode,
-  or use `plangraph land-train drive --repo DIR --request FILE` with `admission.publish` disabled.
-  Run `drive` preparation in an isolated clone so a remerge cannot move a managed train ref.
-  Before cutting beta or publishing, check that merged open PR heads are recorded as folded
-  parts or the push hook can refuse with `open_pr_merged`.
-  Use `plangraph land-train check --repo DIR --base REV --head REV` for the base-pinned train
-  check. Set SHA to the still-current managed candidate and run
-  `plangraph review --gate --repo DIR --head SHA --base origin/main`. Require exit 0 and
-  successful `review-gate` status on that same still-current SHA.
-  Cut or publish only through a deployed path that binds the operation to that exact managed
-  SHA and enforces both gate results before moving the train ref or publishing. Hold the cut
-  if the path cannot enforce that binding. Recheck the gate and status if the candidate changes.
-  Run full CI on beta at that SHA. Keep legacy approvals confined to legacy jobs.
-- Never merge main into individual parts to keep them current. Merge it once at the train head.
-- On red, identify the batch by bisection. Run its last failing tests first until green,
-  then the affected selection. Bind and gate the replacement candidate before its full CI.
+- The assigned attended session admits reviewed pull requests to the GitHub merge queue.
+  Open each against `main` from its own batch branch. Run pull request checks in parallel
+  and require the applicable review coverage and required checks before queueing. Verify
+  the review against the candidate head and keep legacy approvals confined to legacy jobs.
+- Reuse stored passes for unchanged reviewed blobs. Re-review the delta from the last
+  reviewed head after a substantive fix. For a `.docs-map` conflict, merge main into the
+  affected branch and retain the union of mappings from both sides.
+- The queue merges automatically after its required checks pass. Drop a red pull request
+  from the queue and give the writer its failing tests. Verify the corrected head before
+  requeueing and let independent pull requests proceed.
 - After merge, tell routing the main SHA in one line and remove clean idle worktrees owned
   by the completed runs.
-
-## Phase-1 repairs
-
-- In M0, record the repair decision and prove the four hand-seat checks on a dry head
-  before activating R1. Check existing proof before repeating M0. Reconcile attended and
-  pushed alpha, revert bad batches, enumerate findings, inventory historical seats and
-  refresh the keeper map. Publish through hooks or pin a named staging ref if refused.
-  Give code fixes to writers. Check the central call-log correlation fields.
-- Use a repair PR to main only for a phase-1 key. Check its diff against the item's write
-  set and require full-suite evidence on the exact candidate. Require two distinct served
-  families outside all writers. Attach each completed run with its harness proof
-  of serving model and family, writer exclusion, binding to the exact PR head, and explicit
-  PASS. Validate all four checks before merge. Require both passes and dispose of every
-  REQUEST_CHANGES. Keep T2 out of repair admission.
-- Until the deployed tool proves a split-size PASS from two actually served outside families,
-  the attended session launches both seats by hand for every repair. Then switch to the tool.
-  Put the ordinary CLI seat grammar from `skills/review/references/seat-output.md` in each
-  hand-launch brief, including M0's dry run. End with the full `HEAD:` SHA,
-  `TEST-GAMING: no` or `TEST-GAMING: yes`, then `VERDICT: PASS` or
-  `VERDICT: REQUEST_CHANGES`, each on its own line. Require G1 for direct seats from the tool.
-  Manual seats must meet all four hand checks.
-  R1 expiry ends both paths. Follow the alpha catch-up and expiry rules in the operating model.
-- Verify the repair guards' conditions by hand until R1g is deployed. Once deployed, R1g
-  replaces only the manual guard checks. Use the guards and check their bound verdict and
-  full-suite receipt.
-- Put G2a alone in the first repair PR, within 12 files and 400 changed lines. Then do G6a
-  and land LP's spec and model as their own reviewed repair PR. Require LP acceptance before
-  R1g and before dispatching T2, L1, L4, G5 and dependent repair or tranche work. Probe
-  direct transports after G6a before G1.
 
 ## Historical reviews and audit
 
@@ -76,8 +38,9 @@ Read before a landing, a close, or a keeper verb.
   negatives blocking. Fill missing strict votes and seed the normal audit once across
   restarts. Apply the intake exception only to the frozen historical inventory.
 - In force when item T2 lands. Continue while an audit is pending. Record a disposition
-  for a negative before cut. Between cut and landing, hold or withdraw the affected train
-  until disposition. After landing, open a repair item. Apply the stop rule at every stage:
+  for a negative before queue admission. Withdraw the affected pull request from the
+  queue until disposition if it is already queued. After landing, open a repair item. Apply
+  the stop rule at every stage:
   make a normal path class strict on a confirmed HIGH, missed audit deadline or exhausted
   cumulative quota allowance.
 
@@ -110,10 +73,10 @@ Read before a landing, a close, or a keeper verb.
   `plangraph land-train finish --pr N --previous-main SHA --data-repo DIR
   --deploy host=<h>,unit=<u> --note 'rollout done, schema <n>'` with `PG_LAND_KEEPER_ROUTER` and
   `PG_LAND_KEEPER_L1` set to the two keeper CLI wrappers. The dry run prints the GO row (next
-  D-id, GO-KEYS from the train commits) and the `go-row check` answer. Close once per train
-  after rollout without delaying unrelated work. Add `--apply` to open and
+  D-id, GO-KEYS from the delivered commits) and the `go-row check` answer. Close once per
+  merged pull request after rollout without delaying unrelated work. Add `--apply` to open and
   merge the data PR, write the deploy rows and run one `plangraph merge-close` pass as the system
-  keeper principal. See the [landing train guide](../../../docs/landing-train.md#close-a-landed-train).
+  keeper principal. See the [close procedure](../../../docs/landing-train.md#close-a-landed-train).
   Check any `Live:` clause on the live host first. `FLAGGED seats_missing` means the reviewer
   families were not witnessed: close, and record the backfill as a lesson.
 - Wait for CI with `plangraph wait ci --pr <n>`: it ends with the run, also while `gh` fails

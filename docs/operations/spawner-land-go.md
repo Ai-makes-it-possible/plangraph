@@ -1,5 +1,8 @@
 # Land a batch on a GO row
 
+This runbook describes the legacy lander. For new work in this repository, follow
+the [pull request and merge queue rules](../../AGENTS.md#branches-and-landing).
+
 `pg-spawnd land-go --rows FILE --done FILE --repo OWNER/NAME --checkout DIR --post-cmd CMD
 [--keeper-cmd CMD]` is one pass over the router's GO rows; a timer runs it, and the trigger is a
 GO row for an exact batch head. A row is one line with `GO`, `D-<id>`, the batch pull request

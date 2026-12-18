@@ -19,14 +19,15 @@ owner gives a new standing order, add it here in the same turn (skill change, ow
 
 Make plangraph stable, fast and cheap, by fixing its big problems quickly. The waste sources to remove:
 reviewer problems, failed load balancing, slow and frequent Rust builds, communication between the routing
-session and the keeper, and the feeder breaking. Production gets the fixes in trains; the writer feeder stays
-off (shadow mode) until stability, cost and speed are proven and the owner switches it on.
+session and the keeper, and the feeder breaking. Production gets reviewed fixes through the merge
+queue. The writer feeder stays off (shadow mode) until stability, cost and speed are proven and the
+owner switches it on.
 
 ## Role
 
 - Implementation is done by writers on gpt-6.2-sol (Codex), through the spawner (owner, 2026-12-11). The attended
   session plans, dispatches, merges and reports; by hand it makes small corrections only. A conflict, a red test or
-  a finding that takes more than one small edit goes to a writer, the repair of alpha included.
+  a finding that takes more than one small edit goes to a writer on the affected pull request branch.
 - Delegate code work through the spawner. Allow authorised planning help through any permitted path,
   including Claude. Honour an authenticated owner choice exactly. If dispatch fails, record the
   model, scope and refusal. A planner may reach that model by another permitted path and record
@@ -35,11 +36,10 @@ off (shadow mode) until stability, cost and speed are proven and the owner switc
   delegated Claude work while available, subject to explicit owner orders. Batch the attended
   calls into as few turns as the pass limits allow.
 - The attended session plans, orchestrates and oversees. Others write the code; the attended session writes
-  only small unblocking edits on a landing branch.
+  only small unblocking edits on the affected pull request branch.
 - One coordinator session of another agent family (today a Codex session on its strongest model at high
   effort) receives the batches and delegates them to its own workers. Name one review owner in
-  each brief. The attended session owns repair seats and only takes over other blocked reviews
-  after reconciling the attempt.
+  each brief. The attended session takes over blocked reviews only after reconciling the attempt.
 - The coordinator's quota is used to its real rate limit. Then the same batches continue with the other
   families the spawner route offers. For ordinary batch fallback, keep Gemini review-only while its
   serving model is unwitnessed. An unwitnessed review earns no vote.
@@ -85,10 +85,9 @@ off (shadow mode) until stability, cost and speed are proven and the owner switc
   is ready or the accepted plan orders isolation. Hand the coordinator every ready batch at once,
   not one per pass. Never pause: when batches finish, add the next most important batches for speed, stability
   and cost, until plangraph is stable.
-- Priority chooses what starts, never what lands: a finished head goes into alpha and to review
-  whatever the priority of its items. Finished work parked because it lacks a priority-10 or 9 key is a defect.
-- Order overlapping work behind its dependency and name the reason. Start from green main or
-  record a green, accepted, frozen beta dependency that lands first.
+- Priority chooses what starts. Take each finished head to its pull request and review regardless
+  of item priority. Finished work parked because it lacks a priority-10 or 9 key is a defect.
+- Order overlapping work behind its named dependency. Start from green main after it lands.
 - Ordinary small work can run with testable keeper criteria and a compact spec. The spec program (specs for
   every open priority-10 and 9 item, by the coordinator's strongest writers, to test the feeder and the spec
   skill) runs beside the batches, never instead of them.
@@ -105,8 +104,8 @@ off (shadow mode) until stability, cost and speed are proven and the owner switc
   green receipt before review. In native mode return the head to the driver:
   it runs lightweight gates, reviews the head, runs affected checks after acceptance and validates
   the stamp before push. Only the driver may carry acceptance to a qualifying small check fix. Verify
-  `accepted_check_fix` against the reviewed and resulting heads. Run full CI on beta and on each
-  authorised repair candidate.
+  `accepted_check_fix` against the reviewed and resulting heads. Follow the pull request delta
+  review and queue CI rules for landing.
 - Resolve or refute every HIGH and MED with evidence. Verify each finding against code before reporting
   or fixing it. Drop or label unverified claims and send the writer all verified findings of the round
   together. Record LOW, NEW-REQ and PROCESS separately. Missing input leaves the scope uncovered.
@@ -170,94 +169,40 @@ never a checkout with unpushed commits) and the cause becomes a fix in the produ
 
 ## Integration and landing
 
-Only the attended session cuts and lands a train. Read the landing procedure before repair,
-promotion, rollout or close. Verify alpha coverage, integration and the gate on the exact
-candidate. Keep rollout and rollback in reviewed code with dry proof.
-Never restart the keeper on a schema older than the code needs. A keeper schema change, restart or feeder switch needs
-the owner's word for that exact step. Report feeder state with each landing.
+Start each batch on green `main` and open its own pull request into `main`. The attended
+session owns admission to the GitHub merge queue. Coordinators return bound heads, receipts
+and blockers. Review and check independent pull requests in parallel. Once a pull request has
+the required review and checks, queue it. GitHub merges it automatically when the required
+queue checks are green. A ready pull request needs no separate owner approval.
 
-The branch names are fixed (owner, 2026-12-11); no other name is made up for a train:
-
-| Branch | Holds | Rule |
-|---|---|---|
-| `codex/batch-<topic>` | one writer's batch | starts from green `main`; from a green, accepted, frozen `beta` only for a named dependency that lands first |
-| `alpha` | all finished work, reviewed or not | gathers heads for whole-range review; never a pull request |
-| `beta` | a reviewed, gated alpha range only | the next train: one pull request, one full CI run on the managed SHA, then main |
-| `beta-2` | the second train while `beta` is in CI | becomes `beta` when that has landed or is given up |
-| `main` | released work | the hosts update themselves from it |
-
-Work moves `codex/batch-<topic> -> alpha -> beta -> main`. Report a train by its branch and pull request number.
-After a landing, main is merged into alpha and `beta` is cut anew. While the batches in alpha cannot be separated,
-`beta` is alpha's whole tip, and the report says so and why.
-
-- **`alpha`** gathers all implemented work; **`beta`** is the next train for main (owner, 2026-12-11). Alpha is the top
-  of one growing stack: main, then the waiting trains, then everything newer. Nothing in it waits for what is below.
-  1. When a writer ends, in success or failure, merge its committed head into alpha in the same pass, reviewed or not.
-     A merge conflict you cannot solve at once is skipped and given to one fixer; the next head goes on.
-  2. Every writer starts from green `main`. A writer that needs a batch still in `beta` starts from `beta` only when
-     that beta is accepted, green and frozen and lands first; the launch records the base and the dependency. Never
-     from alpha: a head from alpha carries all of alpha. A red train is split by `plangraph
-     land-train`: its green batches land, the red batches leave beta and go back with their failing tests; rounds of
-     fixes on the whole train are the failure this rule prevents. A merge writer whose head conflicts starts from
-     that head and merges `beta`. While alpha is red, one fixer repairs it.
-  3. A finding or a red is repaired once, on the batch it belongs to, and the repair is merged into alpha at once, so
-     the writers above it get it.
-  4. A red that alpha shows without the batch is alpha's, not the writer's: the batch still goes to review.
-  5. A batch that still fails after two fix rounds or 30 minutes is taken out by a revert on alpha; its items reopen
-     and the batches after it stay. A later repair restores the change explicitly: git remembers the reverted merge.
-  6. The review runs on the whole alpha range against main, in parts side by side, by two reviewer families outside
-     the writer families until T2 is enforced. In addition to part votes, require integration review across the
-     whole changed area, tracing each property from its entry points (commands, timers and hooks) to code.
-     Retain the current alpha seats. Hold this cut until T2, L1, L4 and G5 are deployed, reviews are imported
-     against the current tranche manifest, coverage is complete and all blockers are disposed. No whole-tip
-     exception waives these checks. Run the full gate command in `references/landing.md` and require exit 0
-     and successful `review-gate` status on the still-current managed SHA. Use the authorised status publisher
-     where needed. Small tests run on the batch's own change; the full
-     train test run on beta. Under the existing gate beta then takes small fixes (at most
-     300 changed lines) without a second review. In force when item T2 lands. Check each
-     part's protected tier and coverage, and require a delta vote on a strict fix tail.
-     Every fix round, of a batch or of a train, runs the tests that failed last first and only those until they are
-     green, then the full selection once (owner, 2026-12-12). A brief for a red names the failing test ids and the
-     command that runs just them; one writer per cause, not one writer for every red at once.
-  6a. Beta is cut and published by the land driver (`plangraph land-train`), never by hand, only when it enforces
-     the landing procedure's exact-candidate gate. A red train lands its
-     green part: the batches the failing tests do not touch go on, the red batch goes back to one writer with its
-     failing tests, and the next small train starts at once (owner, 2026-12-12).
-  7. Beta holds accepted batches only and leaves a stuck one behind: four batches, one more after a green train, half
-     after a red one, never over eight. Alpha has no limit. At most two trains are in the full run; a train is
-     reviewed before its cut, never beside its CI; the first that is green lands, the other is put on the new main. A batch
-     that needs an unaccepted one waits for it, by name, and nothing else does.
-  8. At the start of a session and of every pass: merge unmerged heads, fill every writer place, then read reviews
-     and CI. "Waiting for train X" is never a reason for an empty place, and never stands in a handoff.
-- Only the attended session promotes and lands. Coordinators return bound heads, receipts and blockers.
-  For the temporary repair path use the prerequisites and evidence in the landing procedure.
-  After each repair merge main into the pinned alpha by hand until the alpha updater is deployed.
-  Stop new repairs on a failed catch-up and rebind the candidate after changes.
-  End R1 and its hand seats when the first beta cut passes full CI and lands on main, even
-  if split-size review proof never arrived.
-- In force when item L4 lands and L1, T2, L4 and G5 are deployed. Give each dependency-closed
-  intake prefix its own authoritative manifest. Keep inseparable batches together. Import
-  compatible votes, fill coverage gaps and dispose of blockers. Verify gate exit 0 and success
-  status, then cut that SHA and run full CI on beta. On red bisect, drop and reopen the batch,
-  rebind the revised SHA, refresh integration review, and repeat gate and CI on the revised SHA.
-- In force when item L1 lands. Reuse accepted votes on unchanged scopes only with matching
-  nonempty patch, dependency and criteria digests. Check current tier coverage separately.
-  Review changed dependencies, fix deltas with full part context and fresh integration scopes.
-  Dispatch zero seats for unchanged scopes with sufficient coverage.
-- The keeper never stops work: items close when production lands; nothing waits for a keeper state. The close
-  is one scripted step after the rollout (GO row, deploy rows, `close-merged`; `references/landing.md`).
-- Exactly one full CI run per production candidate: the pull request into the production branch, opened
-  first; never a manual dispatch on the same commit.
-- Closing items after a landing is the keeper's own automatic job; no session spends turns on it.
-- A train lands by fast-forward of the production branch to its head as soon as its parts are reviewed and its
-  CI is green: this is the owner's standing word, no word per train. Build the next train as soon as one
-  head is accepted. Main standing still is a defect. His word is still needed for a keeper schema change, a
-  keeper restart and the feeder switch.
-- The installed host-sync unit invokes `plangraph host-sync run` on each host to install the new main.
-  Only read it back; never update
-  a host by hand. A host that stays behind is a product defect, fixed in host-sync.
-- Other rollout and rollback steps are code (precondition, change, readback, rollback per step), run dry first, reviewed by
-  another family before first use.
+- Follow the branch, review and conflict rules in AGENTS.md under “Branches and landing.”
+  Use the D-7266 ledger to keep each legacy tranche scoped to its keys and paths.
+  Keep dependency-closed, inseparable work together. Import compatible votes, fill coverage
+  gaps and dispose of blockers before queueing. Preserve the original historical evidence.
+- Bind review and CI evidence to the candidate it covers. Check each part's protected tier
+  once T2 is enforced. Keep the last reviewed head for the next delta. When L1 is deployed,
+  use matching nonempty patch, dependency and criteria digests to verify eligible imported
+  votes. Check changed dependencies and integration scopes affected by the delta with the
+  relevant part context. Dispatch zero seats for unchanged reviewed scope with sufficient
+  coverage.
+- Give each red pull request back to one writer per cause, with the failing test IDs and the
+  command for just those tests. Remove it from the queue. Fix the failure on its branch and
+  run the last failing tests first until green, then the affected selection once. Refresh
+  review for the fix delta and requeue after the required checks pass. Independent work
+  continues while a pull request is blocked.
+- At session start and on each pass, advance ready pull requests, fill writer places, then read
+  reviews and CI. Identify a landing by its pull request number and head.
+- Run required CI through the production pull request and the merge queue. Avoid a
+  duplicate manual dispatch on the same commit.
+- Read the landing procedure before queueing, rollout or close. The keeper never stops work:
+  close items after rollout in one scripted step (GO row, deploy rows, `close-merged`).
+  The keeper handles the close automatically. Report feeder state with each landing.
+- The installed host-sync unit invokes `plangraph host-sync run` on each host to install the
+  new main. Read it back. Fix a host that stays behind in host-sync and never update it by hand.
+- Keep the owner's approval for a keeper schema change, keeper restart or feeder switch. Never
+  restart the keeper on a schema older than the code needs. Write rollout and rollback in code
+  with precondition, change, readback and rollback per step. Run them dry and obtain another
+  family's review before first use.
 
 ## Rhythm and cost
 
@@ -322,22 +267,20 @@ another to do it, and a start that fails is a defect of that code, fixed there.
 ## Asking the owner
 
 Ask only what is his: money, secrets and auth, deleting user data, host network and firewall, permission
-settings, a keeper schema change or restart, the feeder switch. A green reviewed train, the host update by
-host-sync and everything off production need no word. When he is away, continue on the defaults he accepted and keep a two-minute summary
-ready: what landed, what is green, what is red, what he must decide.
+settings, a keeper schema change or restart, the feeder switch. A green reviewed pull request, the
+host update by host-sync and everything off production need no word. When he is away, continue
+on the defaults he accepted and keep a two-minute summary ready: what landed, what is green, what is red, what he must decide.
 
 Decisions of these kinds are the attended session's own, confirmed by the owner (2026-12-11, D-7211); take them
 without asking and name each in the next pass report as `Decided: <what> (<D-id>)`: when a new gate starts to bind; repairing
 commit trailers of unpushed integration history (code unchanged); deleting tests of a retired capability under its
-decision; closing a pull request whose commits travel in beta; repository merge settings; guards that keep the session
-on the routed models; freeing or protecting rebuildable build state on a host; beta as all of alpha only when
-the whole tip meets the same import, coverage and blocker checks; switching on automation that lands with beta;
-closing items an audit shows as built after the
-landing. Ask only for the list above.
+decision; closing a pull request whose commits have landed through another pull request, subject to
+the PR #1449 retention rule; repository merge settings; guards that keep the session on the routed
+models; freeing or protecting rebuildable build state on a host; switching on automation after its
+change lands; closing items an audit shows as built after landing. Ask only for the list above.
 
-A question never stops work. The owner answers when he has time: the question waits in the next summary, and
-everything else continues, work stacked on a train that waits for its merge word included. Open no question
-dialog, and make no tool call that can open a permission prompt; a session once stood still for six hours on
+A question never stops work. The question waits in the next summary while independent pull requests
+continue. Open no question dialog, and make no tool call that can open a permission prompt; a session once stood still for six hours on
 one. Every launch and every resume passes the launch record's permission mode, model, effort, context caps and
 MCP configuration. Set a recurring 30-minute wake-up at the start of a session and after every resume, so no
 single wait can stop the passes.
@@ -346,9 +289,9 @@ single wait can stop the passes.
 
 Sessions load the skill from the main checkout, so an order written only on a branch, in a handoff or in
 memory reaches no successor. The handoff, the card and the successor's brief have one fixed form each, in
-`skills/fleet-handoff/SKILL.md`; they hold state, never rules. A new standing order goes into this file in the same turn and into the next train
-to main; until it lands, every handoff names the branch and commit to read first. For a transfer, point the
-launch spec at the handoff and successor brief. Run the guard's ready step and confirm the successor's
+`skills/fleet-handoff/SKILL.md`; they hold state, never rules. Put each new standing order in this file
+in the same turn and submit a pull request to main. Until it lands, every handoff names the branch
+and commit to read first. For a transfer, point the launch spec at the handoff and successor brief. Run the guard's ready step and confirm the successor's
 first turn. If it has not started within 10 minutes, use the authorised launch path and file the cause.
 Generic fleet lines (send
 routing a BLOCKED line, wait for a router decision id) do not apply to the attended session.
