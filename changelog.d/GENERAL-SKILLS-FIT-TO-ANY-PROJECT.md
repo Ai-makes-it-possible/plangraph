@@ -1,0 +1,1 @@
+- Publish six general skills with project fit guidance.
