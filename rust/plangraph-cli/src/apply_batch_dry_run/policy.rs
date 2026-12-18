@@ -31,6 +31,11 @@ fn validate_in(py: Python<'_>, checkout: &Path, options: &Options) -> PyResult<V
     path.insert(0, checkout.join("tools").to_string_lossy().as_ref())?;
     let live = py.import("apply_batch")?;
     let json = py.import("json")?;
+    let transport = py.import("apply_batch_transport")?;
+    let timeout = match transport.call_method1("timeout_seconds", (&options.timeout,)) {
+        Ok(timeout) => timeout,
+        Err(error) => return Ok(Validation::UsageError(message(py, error)?)),
+    };
     let keeper = KeeperPolicy::load(py)?;
     let file = &options.batch_file;
     let batch = live
@@ -120,7 +125,7 @@ fn validate_in(py: Python<'_>, checkout: &Path, options: &Options) -> PyResult<V
             principal: required(&batch, "principal")?,
             token,
         };
-        preview::run(&live, request, options, required_preview)?
+        preview::run(&live, request, options, &timeout, required_preview)?
     };
     Ok(Validation::Batch(Validated {
         batch: Batch { ops: plan_ops },

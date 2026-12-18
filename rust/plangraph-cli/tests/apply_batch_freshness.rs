@@ -183,3 +183,57 @@ fn reachable_keeper_preview_writes_no_queue_line() {
     let request: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(request["dry_run"], true);
 }
+
+/// A failed grant lookup honors the same atomic identity override as a failed whoami.
+#[test]
+fn grants_lookup_failure_can_continue_with_an_atomic_preview() {
+    let fixture = Fixture::new();
+    for allow in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let worker = std::thread::spawn(move || {
+            exchange(&listener, "200 OK", r#"{"name":"router","role":"l1"}"#);
+            let (request, _) = exchange(
+                &listener,
+                "503 Service Unavailable",
+                r#"{"error":"unavailable","msg":"grants unavailable"}"#,
+            );
+            assert!(request.starts_with("GET /v1/apply_grants "), "{request}");
+            if allow {
+                let (request, _) = exchange(&listener, "200 OK", r#"{"result":{"applied":1}}"#);
+                assert!(request.starts_with("POST /v1/apply_ops "), "{request}");
+            }
+        });
+        let mut args = vec!["--preview"];
+        if allow {
+            args.push("--allow-no-whoami");
+        }
+        let output = fixture.run(&endpoint, &args);
+        assert_eq!(
+            output.status.code(),
+            Some(if allow { 0 } else { 2 }),
+            "{output:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("apply grants lookup failed"),
+            "{output:?}"
+        );
+        worker.join().unwrap();
+    }
+}
+
+/// A bad timeout fails usage validation even when the operation itself is invalid.
+#[test]
+fn invalid_timeout_precedes_operation_validation() {
+    let fixture = Fixture::new();
+    let path = fixture.root.path().join("batch.yaml");
+    let mut batch: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    batch["ops"][0]["op"] = json!("invalid_fixture_verb");
+    std::fs::write(path, batch.to_string()).unwrap();
+    let output = fixture.run("http://127.0.0.1:0", &["--timeout", "nan"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&[output.stdout, output.stderr].concat())
+            .contains("--timeout must be finite positive seconds")
+    );
+}

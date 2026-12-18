@@ -31,7 +31,7 @@ fn flag_name(arg: &str) -> &str {
 
 /// A caller consuming queue diagnostics expects an actionable line on stdout.
 pub(super) fn queue_attempt(args: &[String]) -> bool {
-    args.iter().any(|arg| {
+    args.iter().take_while(|arg| *arg != "--").any(|arg| {
         matches!(
             flag_name(arg.split('=').next().unwrap_or_default()),
             "--queue-file" | "--queue-line"
@@ -69,6 +69,15 @@ impl Options {
         let mut queue_file = None;
         let mut args = args.iter().map(String::as_str);
         while let Some(arg) = args.next() {
+            if arg == "--" {
+                if batch_file.is_none() {
+                    batch_file = Some(PathBuf::from(args.next().ok_or(USAGE)?));
+                }
+                if args.next().is_some() {
+                    return Err(USAGE.into());
+                }
+                break;
+            }
             let (flag, inline) = arg.split_once('=').unwrap_or((arg, ""));
             let mut value = || {
                 if inline.is_empty() && flag == arg {
@@ -81,11 +90,11 @@ impl Options {
                 "--token-file" => token_file = Some(PathBuf::from(value()?)),
                 "--checkout" => checkout = Some(PathBuf::from(value()?)),
                 "--from" => from = value()?.parse().map_err(|_| "--from must be an integer")?,
-                "--per-op" => per_op = true,
-                "--dry-run" => {}
-                "--preview" => preview = true,
-                "--allow-stale" => allow_stale = true,
-                "--allow-no-whoami" => allow_no_whoami = true,
+                "--per-op" if arg == flag => per_op = true,
+                "--dry-run" if arg == flag => {}
+                "--preview" if arg == flag => preview = true,
+                "--allow-stale" if arg == flag => allow_stale = true,
+                "--allow-no-whoami" if arg == flag => allow_no_whoami = true,
                 "--url" => url = Some(value()?.to_owned()),
                 "--timeout" => timeout = value()?.to_owned(),
                 "--queue-line" => queue_line = Some(value()?),
@@ -155,5 +164,36 @@ impl Batch {
             return Err(format!("--from must be between 1 and {}", self.ops.len()));
         }
         Ok(&self.ops[from - 1..])
+    }
+}
+
+/// Boolean flags take no assignment and the separator protects the batch path.
+#[test]
+fn parse_compatibility_flags_and_separator() {
+    let args = [
+        "--token-file",
+        "token",
+        "--url",
+        "https://keeper.invalid",
+        "--",
+        "-batch",
+    ]
+    .map(str::to_owned);
+    assert_eq!(
+        Options::parse(&args).unwrap().batch_file,
+        PathBuf::from("-batch")
+    );
+    assert!(!queue_attempt(&["--".into(), "--queue-line".into()]));
+    for flag in ["--per-op=x", "--preview=", "--allow-stale=no"] {
+        let args = [
+            flag,
+            "--token-file",
+            "token",
+            "--url",
+            "https://keeper.invalid",
+            "batch",
+        ]
+        .map(str::to_owned);
+        assert!(Options::parse(&args).is_err(), "{flag}");
     }
 }
