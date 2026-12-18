@@ -1,6 +1,6 @@
 //! Exact-head evidence for the whole-workspace landing gate.
 
-use super::{fast_check_stamp, object_id, receipt_tree, render, text_is_green, Check};
+use super::{fast_check_stamp, git, object_id, receipt_tree, render, text_is_green, Check};
 use std::path::{Path, PathBuf};
 
 pub mod candidate;
@@ -90,7 +90,7 @@ fn write(stamp: &Path, text: &str) -> Result<(), String> {
 }
 
 /// Require all three successful commands and the literal tree of one commit.
-pub fn require_green(repo: &Path, head: &str) -> Result<(), String> {
+pub fn require_commit_green(repo: &Path, head: &str) -> Result<(), String> {
     let refusal = || {
         format!("landing head {head} requires a green lane gate receipt (run fast-checks --lane --owned-worktree)")
     };
@@ -124,6 +124,45 @@ fn matches_gate(text: &str, head: &str, tree: &str, expected: &[(&str, &[&str])]
     labels == expected_labels && commands == expected_commands
 }
 
+/// List the commits the head would introduce, oldest first, and always include the requested head.
+pub fn branch_commits(repo: &Path, base: &str, head: &str) -> Result<Vec<String>, String> {
+    let base = object_id(repo, &format!("{base}^{{commit}}"))?;
+    let head = object_id(repo, &format!("{head}^{{commit}}"))?;
+    let range = format!("{base}..{head}");
+    let commits = git(
+        repo,
+        &[
+            "--no-replace-objects",
+            "rev-list",
+            "--topo-order",
+            "--reverse",
+            &range,
+        ],
+    )
+    .map_err(|error| error.to_string())?;
+    if commits.is_empty() {
+        return Ok(vec![head]);
+    }
+    Ok(commits.lines().map(str::to_owned).collect())
+}
+
+/// Refuse landing if any commit introduced relative to the supplied main lacks a green gate record.
+pub fn require_branch_green(repo: &Path, base: &str, head: &str) -> Result<(), String> {
+    require_commit_green(repo, head)?;
+    for commit in branch_commits(repo, base, head)?
+        .into_iter()
+        .filter(|commit| commit != head)
+    {
+        require_commit_green(repo, &commit)?;
+    }
+    Ok(())
+}
+
+/// Verify branch evidence against the checkout's current tracking ref before a train push.
+pub fn require_green(repo: &Path, head: &str) -> Result<(), String> {
+    require_branch_green(repo, "refs/remotes/origin/main", head)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,17 +181,17 @@ mod tests {
                 seconds: 0.0,
             })
             .collect();
-        assert!(require_green(root, &head).is_err());
+        assert!(require_commit_green(root, &head).is_err());
         publish(root, &head, &tree, &checks).unwrap();
-        assert!(require_green(root, &head).is_err());
+        assert!(require_commit_green(root, &head).is_err());
         let stamp = std::fs::read_to_string(path(root, &head).unwrap()).unwrap();
         for (label, _) in COMMANDS {
             assert!(stamp.contains(&format!("check {label} rc=1")));
         }
         checks.iter_mut().for_each(|check| check.rc = 0);
         publish(root, &head, &tree, &checks[..2]).unwrap();
-        assert!(require_green(root, &head).is_err());
+        assert!(require_commit_green(root, &head).is_err());
         publish(root, &head, &tree, &checks).unwrap();
-        assert!(require_green(root, &head).is_ok());
+        assert!(require_commit_green(root, &head).is_ok());
     }
 }

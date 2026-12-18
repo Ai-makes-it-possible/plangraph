@@ -325,6 +325,9 @@ fn execute(args: &[String]) -> Result<()> {
         }
         let head = pg_worker_core::git::git(&root, &["rev-parse", "--verify", "HEAD"])
             .map_err(|error| error.to_string())?;
+        if lane {
+            return lane_gate::run_history(&root, args, &base, &head);
+        }
         let merged = candidate
             .then(|| {
                 use stamp::landing_gate::candidate::{tracking_main, Candidate};

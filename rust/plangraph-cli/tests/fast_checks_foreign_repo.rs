@@ -11,6 +11,8 @@ const DECLARATION: &str = ".plangraph/fast-checks";
 const SELECTOR: &str = "tools/ci_select.py";
 const WARNING: &str = "WARNING: no tools/ci_select.py or .plangraph/fast-checks on the base; only git diff --check ran; the repository's CI judges the pull request";
 
+#[path = "fast_checks/lane_history.rs"]
+mod lane_history;
 #[path = "fast_checks/merge_candidate.rs"]
 mod merge_candidate;
 

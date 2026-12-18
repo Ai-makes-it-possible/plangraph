@@ -297,7 +297,7 @@ pub(super) fn run_at(
         } else {
             receipt::landing_gate::publish(root, head, &tree, &checks)?;
             if status.success() {
-                return receipt::landing_gate::require_green(root, head);
+                return receipt::landing_gate::require_commit_green(root, head);
             }
             "lane gate"
         };

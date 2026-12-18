@@ -1,6 +1,6 @@
 //! Run the whole-workspace push gate without selecting or executing test commands.
 
-use super::{step, Result, Step};
+use super::{owned, step, Result, Step};
 use pg_worker_core::fast_check_stamp::landing_gate::{self, candidate};
 use std::path::Path;
 
@@ -22,13 +22,21 @@ fn steps_for(commands: &[(&str, &[&str])]) -> Vec<Step> {
         .collect()
 }
 
+/// Run the lane gate on the exact commits introduced by the writer branch.
+pub(super) fn run_history(root: &Path, args: &[String], base: &str, head: &str) -> Result<()> {
+    for commit in landing_gate::branch_commits(root, base, head)? {
+        owned::run_at(root, args, &commit, None)?;
+    }
+    Ok(())
+}
+
 /// Read main from origin at admission, so an outdated tracking ref cannot admit a pull request.
 pub(super) fn require_candidate(root: &Path, head: &str) -> Result<()> {
     let main = pg_worker_core::lane_delete::remote_sha(root, "origin", "refs/heads/main")
         .map_err(|error| format!("cannot read current origin/main for queue admission: {error}"))?
         .ok_or("origin has no refs/heads/main for queue admission")?;
     candidate::require_green(root, head, &main)?;
-    landing_gate::require_green(root, head)
+    landing_gate::require_branch_green(root, &main, head)
 }
 
 #[cfg(test)]

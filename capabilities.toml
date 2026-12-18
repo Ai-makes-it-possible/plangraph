@@ -46,6 +46,9 @@ documentation = "docs/spawner-ps.md#b16-bundle-replay"
 ["pg-disk-hygiene affected-test scratch"]
 documentation = "docs/host-tools.md"
 
+["plangraph fast-checks --lane"]
+documentation = "CONTRIBUTING.md"
+
 ["plangraph fast-checks --merge-candidate"]
 documentation = "docs/ci-gate.md#merge-candidate-checks-before-queueing"
 

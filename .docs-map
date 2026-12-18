@@ -28,6 +28,7 @@ rust/plangraph-cli/src/fast_check_lane_gate.rs -> CONTRIBUTING.md
 rust/worker-core/src/fast_check_stamp/landing_gate.rs -> CONTRIBUTING.md
 rust/worker-core/src/fast_check_stamp/landing_gate/candidate.rs -> docs/ci-gate.md
 rust/plangraph-cli/tests/fast_checks/merge_candidate.rs -> docs/ci-gate.md
+rust/plangraph-cli/tests/fast_checks/lane_history.rs -> CONTRIBUTING.md
 tools/merge_batch_land.py -> docs/ci-gate.md
 rust/pg-mcp/** -> docs/keeper/mcp-rust.md
 rust/pg-probe/** -> docs/context-probes.md
