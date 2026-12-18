@@ -210,8 +210,22 @@ fn rpc_rejects_error_and_eof_without_model_requests() {
     .is_err());
 }
 #[test]
+/// Exercise write admission with a missing parent and no inherited managed drives.
 fn read_only_mode_skips_the_commit_point_but_writable_modes_probe_it() {
-    let missing = PathBuf::from("/nonexistent/pg-readiness/repo");
+    const CHILD: &str = "PG_MISSING_READINESS_PARENT";
+    let Some(parent) = std::env::var_os(CHILD) else {
+        let temp = tempfile::tempdir().unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "codex_readiness::tests::read_only_mode_skips_the_commit_point_but_writable_modes_probe_it"])
+            .env(CHILD, temp.path().join("absent"))
+            .env_remove(pg_worker_core::work_disks::WORKTREE_MOUNTS)
+            .env_remove(pg_worker_core::host_profile::WORKTREE_POLICY)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    };
+    let missing = PathBuf::from(parent).join("repo");
     let mut host = Host {
         repo: missing.clone(),
         mode: "read-only".into(),

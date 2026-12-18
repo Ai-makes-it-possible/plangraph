@@ -257,6 +257,10 @@ mod replay;
 #[path = "support/fast_check_paths.rs"]
 mod runtime_paths;
 
+#[cfg(unix)]
+#[path = "support/fast_check_remap.rs"]
+mod remap;
+
 #[test]
 fn fast_checks_scrubs_affected_tests_and_refuses_a_passing_base_replay() {
     let fixture = replay::Fixture::new();

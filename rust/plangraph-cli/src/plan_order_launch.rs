@@ -57,7 +57,7 @@ fn launch(args: &[String]) -> Result<i32, String> {
     normalize_part(&mut card)?;
     let seat = role == "review";
     let native = !seat && card["run_kind"] == "native-codex";
-    if let Some(parent) = parent.filter(|_| native) {
+    if let Some(parent) = parent {
         card["parent_session"] = json!(parent);
     }
     if seat {
@@ -93,6 +93,7 @@ fn launch(args: &[String]) -> Result<i32, String> {
     let mut card_arg = std::ffi::OsString::from("@");
     card_arg.push(input.path());
     let mut cmd = spawner_command(repo);
+    cmd.current_dir(repo);
     if let Some(state) = state {
         cmd.args(["--state", state]);
     }
@@ -106,7 +107,16 @@ fn launch(args: &[String]) -> Result<i32, String> {
         cmd.args(["--parent-session", parent]);
     }
     if seat {
+        let base = source["base"].as_str().expect("validated review base");
+        let head = source["head"].as_str().expect("validated review head");
+        let families =
+            pg_worker_core::writer_families::writer_families(repo, base, head, &[], &|| {
+                crate::base_fresh::python_command(Some(repo))
+            })?;
         cmd.arg("--seats");
+        for family in families {
+            cmd.args(["--exclude-family", &family]);
+        }
     } else if !native {
         cmd.arg("--cwd").arg(repo);
     }

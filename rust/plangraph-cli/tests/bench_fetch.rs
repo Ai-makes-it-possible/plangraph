@@ -101,7 +101,7 @@ harness = "agy"
     )
     .unwrap();
     // A recorded response in the Artificial Analysis v2 models shape.
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/aa_models_v2.json");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/aa-models.json");
     // 20 finished runs on one cell (15 ok) and 19 on another: only the first reaches the floor.
     let now = chrono::Utc::now();
     let attempts: Vec<Value> = (0..39)
@@ -367,6 +367,7 @@ fn live_fetch_without_a_private_key_fails_with_one_line_naming_the_key_file() {
             .arg(repo().join("rust/plangraph-cli/benchmark_legs.toml"))
             .env_remove("ARTIFICIALANALYSIS_API_KEY")
             .env("HOME", tmp.path())
+            .env("USERPROFILE", tmp.path())
             .env("PLANGRAPH_ENV_FILE", tmp.path().join("absent.env"))
             .output()
             .unwrap()

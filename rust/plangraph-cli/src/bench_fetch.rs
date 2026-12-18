@@ -281,7 +281,7 @@ fn run(
     let data = &document.data;
     let measured = source::measurements(data, tier);
     let own = if options.own {
-        let (rows, _) = input::attempts(env, options.attempts.as_deref(), since, now)?;
+        let rows = input::raw_attempts(env, options.attempts.as_deref(), since, now)?;
         own_rates(&rows, since)
     } else {
         vec![]

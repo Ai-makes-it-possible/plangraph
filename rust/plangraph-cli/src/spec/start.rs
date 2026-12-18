@@ -50,7 +50,9 @@ pub(super) fn start(key: &str, plan_root: &Path, plan_path: &str) -> Result<Valu
     )?;
     let dir = Path::new("docs/specs");
     std::fs::create_dir_all(dir).map_err(|e| format!("create spec directory: {e}"))?;
-    let root = std::env::current_dir().map_err(|e| format!("spec repository: {e}"))?;
+    let root = std::env::current_dir()
+        .and_then(|path| path.canonicalize())
+        .map_err(|e| format!("spec repository: {e}"))?;
     if !dir.canonicalize().is_ok_and(|dir| dir.starts_with(root)) {
         return Err("spec directory leaves the current repository".into());
     }

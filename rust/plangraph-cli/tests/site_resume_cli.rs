@@ -81,6 +81,8 @@ fn the_role_page_has_keeper_git_and_waits_sections() {
         .to_string(),
     )
     .unwrap();
+    let global_git = p.join("fixture.gitconfig");
+    fs::write(&global_git, "[grep]\npatternType = fixed\n").unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_plangraph"))
         .args(["resume-digest", "--role", "w", "--snapshot"])
         .arg(p.join("snapshot.json"))
@@ -89,6 +91,7 @@ fn the_role_page_has_keeper_git_and_waits_sections() {
         .arg("--job")
         .arg(&job)
         .env("HOME", p)
+        .env("GIT_CONFIG_GLOBAL", global_git)
         .env("XDG_STATE_HOME", p.join("state"))
         .env("PLANGRAPH_SITE_CONFIG", p.join("site.toml"))
         .output()

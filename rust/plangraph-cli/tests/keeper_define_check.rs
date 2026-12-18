@@ -122,6 +122,7 @@ fn native_cli() -> Command {
 fn pg_json_cli() -> Command {
     let mut command = test_python::command();
     assert!(test_python::use_cargo_binary(&mut command, "plangraph"));
+    command.env("PLANGRAPH_KEEPER_PARSER", env!("CARGO_BIN_EXE_plangraph"));
     command.args(["-m", "plangraph.keeper.cli", "define", "--json"]);
     command
 }
@@ -219,6 +220,7 @@ fn define_check_reports_batch_errors_without_creating_items_or_events() {
         return;
     };
     assert!(test_python::use_cargo_binary(&mut command, "plangraph"));
+    command.env("PLANGRAPH_KEEPER_PARSER", env!("CARGO_BIN_EXE_plangraph"));
     let output = command
         .args([CASE, env!("CARGO_BIN_EXE_plangraph")])
         .output()

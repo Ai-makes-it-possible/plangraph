@@ -49,6 +49,11 @@ fn sqlite_import_heuristic_does_not_send_tests_to_postgres() {
     let mut python = test_python::command();
     assert!(test_python::use_cargo_binary(&mut python, "plangraph"));
     let output = python
+        .env(
+            "PLANGRAPH_TEST_FLEET_SPAWND",
+            test_python::cargo_binary("plangraph").unwrap(),
+        )
+        .current_dir(test_python::cargo_manifest::manifest_dir())
         .args([
             "-c",
             r#"

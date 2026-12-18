@@ -27,7 +27,6 @@ struct Agy {
     role: String,
     tool_mode: String,
     model: Option<String>,
-    plan: Option<bool>,
     review_settings: String,
 }
 
@@ -36,10 +35,7 @@ impl Agy {
     fn argv(self) -> Result<Vec<String>, String> {
         let mut argv = vec!["agy".into()];
         if self.role == "review" {
-            if self
-                .plan
-                .unwrap_or_else(|| review_plan_mode(self.model.as_deref()))
-            {
+            if review_plan_mode(self.model.as_deref()) {
                 argv.extend(["--mode".into(), "plan".into()]);
             }
             argv.extend(["--settings".into(), self.review_settings]);
@@ -48,8 +44,10 @@ impl Agy {
         {
             let mut settings: Value =
                 serde_json::from_str(&self.review_settings).map_err(|error| error.to_string())?;
-            let allow = settings["permissions"]["allow"]
-                .as_array_mut()
+            let allow = settings
+                .get_mut("permissions")
+                .and_then(|permissions| permissions.get_mut("allow"))
+                .and_then(Value::as_array_mut)
                 .ok_or("review settings have no permission list")?;
             if self.role != "research" {
                 allow.extend([

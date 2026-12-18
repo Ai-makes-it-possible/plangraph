@@ -9,7 +9,19 @@ pub(super) fn dispatch(args: &[String]) -> Option<i32> {
         ("overflow-fallback-placement", [head, prefix]) => {
             return Some(overflow_fallback_placement(head, prefix));
         }
+        ("overflow-fallback-placement", [head, prefix, registry]) => {
+            if head.is_empty() || registry != "True" {
+                println!("null");
+                return Some(0);
+            }
+            return Some(overflow_fallback_placement(head, prefix));
+        }
         ("overflow-placed-base", [head]) => return Some(overflow_placed_base(head)),
+        ("postgres-keeper-source", []) => {
+            pytest_postgres::read_source("tests/test_fixture.py", std::io::stdin().lock())
+                .map(|selects| selects.to_string())
+                .map_err(|error| format!("{command}: {error}"))
+        }
         ("postgres-test-source", [path]) => {
             pytest_postgres::read_source(path, std::io::stdin().lock())
                 .map(|selects| selects.to_string())

@@ -334,6 +334,8 @@ runs `og-memory snapshot-pull` every fifteen minutes.
 The pull sends `POST changes/baseline` relative to the `plangraph` graph URL
 using Omnigraph HTTP 0.13. The configured bearer needs the graph's export grant.
 The response streams records at a single commit and ends with its commit ID.
+The baseline transfer has a three-minute deadline. Interactive requests retain
+their ten-second deadline.
 The client requires the terminal record and a complete response before
 atomically replacing the 0600 copy under `$XDG_STATE_HOME/og-memory` (default
 `~/.local/state/og-memory`). A failed pull keeps the previous copy. The pull

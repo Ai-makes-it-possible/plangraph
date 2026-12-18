@@ -111,3 +111,37 @@ fn recognizes_general_skill_names_and_refuses_an_unmarked_skill() {
         Some(2)
     );
 }
+
+/// Preserve YAML descriptions as one scalar, including folding and embedded punctuation.
+#[test]
+fn fitted_description_round_trips_multiline_yaml_scalars() {
+    use saphyr::{LoadableYamlNode, Yaml};
+    for (description, expected) in [
+        (
+            "description: >-\n  Use this: safe\n  across checkouts.",
+            "Use this: safe across checkouts.",
+        ),
+        (
+            "description: \"Use this:\n  across checkouts.\"",
+            "Use this: across checkouts.",
+        ),
+    ] {
+        let source = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        write_source(
+            source.path(),
+            "research",
+            &format!(
+                "---\nname: research\n{description}\n---\n\n## Project fit\n\n{GENERAL_MARKER}\n"
+            ),
+        );
+        let output = run("fit", source.path(), project.path(), "research");
+        assert!(output.status.success(), "{output:?}");
+        let fitted =
+            fs::read_to_string(project.path().join(".claude/skills/research/SKILL.md")).unwrap();
+        let (_, content) = fitted.split_once("---\n").unwrap();
+        let (header, _) = content.split_once("\n---\n").unwrap();
+        let yaml = Yaml::load_from_str(header).unwrap();
+        assert_eq!(yaml[0]["description"].as_str(), Some(expected));
+    }
+}

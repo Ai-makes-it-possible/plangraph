@@ -86,8 +86,9 @@ line before writing either projection. Release installation uses the same
 generator and includes the diagnostic in its failure log.
 `plangraph genconfig sources --registry PATH` emits checkout routes by host
 name, alias, and SSH target.
-Overflow uses the transferred checkout ref when one exists and the pinned
-checkout commit when no ref was transferred.
+Overflow uses the transferred checkout ref when one exists. For a registered
+writer checkout that needs no bundle, it creates a worker placement ref at
+the pinned commit. Other launches can keep the original checkout commit.
 The default registry is that directory's `hosts.json`. The projections use
 the current main checkout at `repos.plangraph.root` and route to `ssh_target`
 or the host ID. Add a Linux registry entry with `wsl_distro` for a WSL host

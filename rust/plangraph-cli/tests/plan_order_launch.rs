@@ -19,6 +19,7 @@ fn launch(kind: &str, card: Value, options: &[&str]) -> (String, Value) {
         r#"for arg do
     case "$arg" in @*) cp "${arg#@}" "$CAPTURE.card" ;; esac
 done
+pwd -P > "$CAPTURE.cwd"
 printf '%s\n' "$@" > "$CAPTURE"
 "#,
     )
@@ -32,12 +33,32 @@ printf '%s\n' "$@" > "$CAPTURE"
         .args(options)
         .env("PLANGRAPH_SPAWNER_CMD", format!("sh {}", mock.display()))
         .env("CAPTURE", &capture)
+        .env(
+            "PYTHONPATH",
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../src")
+                .canonicalize()
+                .unwrap(),
+        )
         .output()
         .unwrap();
     assert!(
         out.status.success(),
         "{}",
         String::from_utf8_lossy(&out.stderr)
+    );
+    let expected_cwd = card["diff_ref"]["repo"]
+        .as_str()
+        .or_else(|| card["repo"].as_str())
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(capture.with_extension("cwd"))
+            .unwrap()
+            .trim(),
+        std::path::Path::new(expected_cwd)
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
     );
     let args = fs::read_to_string(&capture).unwrap();
     let sent = fs::read(capture.with_extension("card")).unwrap();
@@ -62,19 +83,41 @@ fn agy_writer_uses_spawner_placement_without_a_host_or_leg_pin() {
 #[test]
 fn a_seat_start_passes_both_part_keys_and_the_exact_head_to_the_spawner() {
     let repo = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = pg_worker_core::git_test_support::command(repo.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "--allow-empty", "-qm", "base"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    git(&["commit", "--allow-empty", "-qm", "first\n\nWriter: gpt-5"]);
+    git(&[
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "second\n\nWriter: claude-opus-4.6",
+    ]);
+    let head = git(&["rev-parse", "HEAD"]);
     let (args, sent) = launch(
         "seat",
         json!({"item":"demo:ONE","item_keys":["demo:ONE","demo:TWO"],
-            "diff_ref":{"repo":repo.path(),"base":"HEAD~1","head":HEAD}}),
-        &[],
+            "diff_ref":{"repo":repo.path(),"base":base,"head":head}}),
+        &["--parent-session", "controller-0001"],
     );
+    assert!(args.contains("\n--exclude-family\nanthropic\n"), "{args}");
+    assert!(args.contains("\n--exclude-family\nopenai\n"), "{args}");
+    assert_eq!(sent["parent_session"], "controller-0001");
     assert!(args.contains("\n--role\nreview\n"));
     assert!(args.contains("\n--seats\n"));
     assert!(!args.contains("--cwd") && !args.contains("--host") && !args.contains("--leg"));
     assert_eq!(sent["item_keys"], json!(["demo:ONE", "demo:TWO"]));
-    assert_eq!(sent["diff_ref"]["head"], HEAD);
+    assert_eq!(sent["diff_ref"]["head"], head);
     assert_eq!(sent["diff_ref"]["repo"], json!(repo.path()));
-    assert_eq!(sent["diff_ref"]["base"], "HEAD~1");
+    assert_eq!(sent["diff_ref"]["base"], base);
     assert_eq!(sent["review_workspace"], true);
     assert_eq!(sent["repository_review_required"], true);
 }

@@ -394,7 +394,7 @@ rust/plangraph-cli/src/host_sync_profile.rs -> docs/host-tools.md
 rust/plangraph-cli/tests/host_sync_env/profile.rs -> docs/host-tools.md
 rust/plangraph-cli/src/bench_fetch.rs -> docs/routing.md
 rust/plangraph-cli/tests/bench_fetch.rs -> docs/routing.md
-rust/plangraph-cli/tests/fixtures/aa_models_v2.json -> docs/routing.md
+rust/plangraph-cli/tests/fixtures/aa-models.json -> docs/routing.md
 rust/plangraph-cli/src/bootstrap_memory_copy.rs -> docs/og-memory-contract.md
 rust/plangraph-cli/tests/bootstrap_omnigraph.rs -> docs/og-memory-contract.md
 rust/plangraph-cli/src/plan_order_launch.rs -> docs/operations/spawner-writer-launch.md

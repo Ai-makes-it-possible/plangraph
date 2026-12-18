@@ -19,5 +19,7 @@ An ambiguous remote acknowledgement keeps its original host and run receipt.
 Run `plangraph launch writer --card FILE --prompt-file FILE` to submit a
 prepared writer part. Use `plangraph launch seat` with the same options for
 review. The seat card names the source checkout, base and exact head in
-`diff_ref`. Both commands forward the part roster to the spawner. The caller
+`diff_ref`. The launch runs from that checkout, and seat selection excludes
+the writer families recorded across the full review range. Both commands
+forward the part roster to the spawner. The caller
 can supply `--state DIR` and `--parent-session NAME`.

@@ -134,3 +134,78 @@ fn page(page: u64, slug: &str, has_more: bool) -> Value {
         "data": [entry(slug, json!(40.0), json!(0.5))]
     })
 }
+
+/// Benchmark ingestion reads telemetry once and never requests the card evidence it does not use.
+#[test]
+fn bench_fetch_keeps_the_source_snapshot_without_reading_card_evidence() {
+    let tmp = tempfile::tempdir().unwrap();
+    let catalog = empty_catalog(tmp.path());
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = listener.local_addr().unwrap();
+    let source = tmp.path().join("source.json");
+    std::fs::write(&source, page(1, "first", false).to_string()).unwrap();
+    let config = tmp.path().join("bench.toml");
+    std::fs::write(
+        &config,
+        "source_url = 'https://example.invalid/models'\n[[cell]]\nmodel = 'first'\nharness = 'codex'\n",
+    )
+    .unwrap();
+    let token = tmp.path().join("token");
+    std::fs::write(&token, "fixture").unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .args(["bench-fetch", "--source"])
+        .arg(source)
+        .arg("--config")
+        .arg(config)
+        .arg("--catalog")
+        .arg(&catalog)
+        .env("PG_URL", format!("http://{address}"))
+        .env("PG_TELEMETRY_TOKEN_FILE", token)
+        .env("PLANGRAPH_ENV_FILE", tmp.path().join("absent.env"))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => panic!("telemetry connection: {error}"),
+        }
+    };
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut request = String::new();
+    std::io::BufRead::read_line(&mut BufReader::new(&stream), &mut request).unwrap();
+    assert!(
+        request.starts_with("GET /v1/attempts?scope=telemetry&since="),
+        "{request}"
+    );
+    let body = json!({"rows":[{
+        "attempt_id":"fixture","card_key":"demo:ONE","role":"review",
+        "task_class":"review","requested_model":"first","harness":"codex",
+        "started_at":chrono::Utc::now(),"exit_class":"ok",
+        "route":{"eligible_n":1,"pin":false,"top5":[],"baselines":{}}
+    }]});
+    let body = body.to_string();
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    drop(stream);
+    // An accidental evidence request hits the closed endpoint and fails the command.
+    drop(listener);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["source_models_stored"], 1);
+}

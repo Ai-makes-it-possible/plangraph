@@ -35,3 +35,19 @@ fn dry_run_plans_the_copy_without_reading_a_checkout_or_writing_units() {
     assert_eq!(home.read_dir().unwrap().count(), 0);
     assert_eq!(cwd.read_dir().unwrap().count(), 0);
 }
+
+/// The launchers seed the catalog, install the watchdog, and run Omnigraph fail-soft.
+#[test]
+fn bootstrap_launchers_keep_the_omnigraph_step_after_installation() {
+    for text in [
+        include_str!("../../../deploy/bootstrap.sh"),
+        include_str!("../../../deploy/bootstrap.ps1"),
+    ] {
+        let seed = text.find("init-and-seed").unwrap();
+        let install = text.find("\"install\"").unwrap();
+        let omnigraph = text.find("omnigraph_step.py").unwrap();
+        assert!(seed < install && install < omnigraph);
+        assert!(omnigraph < text.find("bootstrap completed successfully").unwrap());
+        assert!(text.contains("Omnigraph skipped: helper unavailable"));
+    }
+}

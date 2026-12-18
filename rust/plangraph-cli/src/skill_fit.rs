@@ -65,6 +65,7 @@ fn run_fit(action: &str, source: &Path, project: &Path, name: &str) -> Result<i3
             source_file.display()
         )
     })?;
+    let description = serde_json::to_string(&description).map_err(|error| error.to_string())?;
     let version = format!("sha256:{:x}", Sha256::digest(general.as_bytes()));
     let reference = format!("General skill: `{source_ref}`");
     let destination = project.join(".claude").join(&source_ref);
@@ -87,18 +88,15 @@ fn run_fit(action: &str, source: &Path, project: &Path, name: &str) -> Result<i3
 }
 
 /// Extract the source trigger, requiring a matching name and a portable fit section.
-fn general_description<'a>(general: &'a str, name: &str) -> Option<&'a str> {
-    let (header, body) = general.strip_prefix("---\n")?.split_once("\n---\n")?;
-    let actual_name = header
-        .lines()
-        .find_map(|line| line.strip_prefix("name: "))?;
-    if actual_name != name || !body.lines().any(|line| line == "## Project fit") {
+fn general_description(general: &str, name: &str) -> Option<String> {
+    let (header, body) = plangraph_cli::evidence::yaml_front_matter(general).ok()?;
+    if header["name"].as_str()? != name || !body.lines().any(|line| line == "## Project fit") {
         return None;
     }
-    header
-        .lines()
-        .find_map(|line| line.strip_prefix("description: "))
+    header["description"]
+        .as_str()
         .filter(|description| !description.trim().is_empty())
+        .map(str::to_owned)
 }
 
 /// Read a skill file with a diagnostic that identifies the failed input.

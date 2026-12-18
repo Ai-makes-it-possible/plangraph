@@ -659,7 +659,8 @@ use the guarded Rust request. Keeper reports row errors and
 validates the candidate graph in preview mode. The Rust client interprets
 file-level parents, item attachments, and an
 optional `--tier` before sending the batch. An item-level `parent: null`
-leaves its existing `under` field or the envelope parent in force. Keep the CLI and the Keeper service
+explicitly attaches the item at the root, overriding the envelope parent.
+If the same item contains `under`, it must agree with `parent`. Keep the CLI and the Keeper service
 on the same release. A service that refuses the preview needs a release sync
 before retrying the check. [Keeper API contract](contract/keeper-contract-v1-routes.md#post-v1create_items)
 

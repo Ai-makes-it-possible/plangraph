@@ -118,7 +118,7 @@ pub(super) fn script_with_work_root(
     // The SSH output can vanish before the shell prints the cancelled step's status.
     s += "cleanup_host_run() {\nset +e\ncleanup_rc=0\nif [ -n \"$L\" ]; then rm -f \"$L\"; fi\ncd \"$HOME\"\n";
     s += &format!(
-        "if [ \"$created\" = 1 ]; then plangraph work-root --detach {root} \"$W\" || cleanup_rc=$?; fi\n"
+        "if [ \"$created\" = 1 ]; then PATH=\"{path}$PATH\" plangraph work-root --detach {root} \"$W\" || cleanup_rc=$?; fi\n"
     );
     if let Some(bundle) = plan.bundle {
         s += &format!("git -C {root} update-ref -d {}\n", sh_quote(plan.git_ref));

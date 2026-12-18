@@ -54,7 +54,7 @@ case "$2" in
     *) pid=0 ;;
   esac
   printf 'LoadState=loaded\nMainPID=%s\n' "$pid" ;;
-  try-restart) printf '%s\n' "$3" > "$HOME/restarted" ;;
+  try-restart) printf '%s\n' "$3" > "$HOME/restarted"; printf '%s\n' "$3" >> "$HOME/restart-log" ;;
   daemon-reload) ;;
   *) exit 1 ;;
 esac
@@ -66,25 +66,28 @@ esac
     let config = home.join(".config/plangraph");
     fs::create_dir_all(&config).unwrap();
     fs::write(config.join("plangraph.env"), b"UNRELATED=keep\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_host-sync"))
-        .env_clear()
-        .env("HOME", home)
-        .env("PATH", home)
-        .arg("--install-host-profile")
-        .arg(&profile)
-        .output()
-        .unwrap();
-    for child in [&mut before, &mut after] {
-        child.stdin.take().unwrap().flush().unwrap();
-        child.wait().unwrap();
-    }
+    let xdg = home.join("xdg");
+    let apply = || {
+        Command::new(env!("CARGO_BIN_EXE_host-sync"))
+            .env_clear()
+            .env("HOME", home)
+            .env("XDG_CONFIG_HOME", &xdg)
+            .env("PATH", home)
+            .arg("--install-host-profile")
+            .arg(&profile)
+            .output()
+            .unwrap()
+    };
 
+    let output = apply();
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         fs::read_to_string(home.join("restarted")).unwrap(),
         "pg-spawnd-serve.service\n"
     );
     let env = fs::read_to_string(config.join("plangraph.env")).unwrap();
+    let staged = fs::read_to_string(config.join("host-profile.env")).unwrap();
+    assert!(staged.contains("PLANGRAPH_WRITER_PLACES=\"4\""));
     assert!(env.contains("UNRELATED=keep\n"));
     for key in ["PLANGRAPH_BUILD_MOUNTS", "PLANGRAPH_WORKTREE_MOUNTS"] {
         assert!(env.contains(&format!("{key}=\"{}\"\n", mount.display())));
@@ -100,11 +103,32 @@ esac
         cargo_target.display()
     )));
     for name in ["pg-spawnd-serve", "pg-feeder", "pg-disk-hygiene"] {
-        let drop_in = home.join(format!(
-            ".config/systemd/user/{name}.service.d/90-plangraph-host-profile.conf"
+        let drop_in = xdg.join(format!(
+            "systemd/user/{name}.service.d/90-plangraph-host-profile.conf"
         ));
-        assert!(fs::read_to_string(drop_in)
-            .unwrap()
-            .contains("EnvironmentFile=%h/.config/plangraph/host-profile.env"));
+        let drop_in = fs::read_to_string(drop_in).unwrap();
+        assert!(drop_in.contains("Environment=\"PLANGRAPH_WRITER_PLACES=4\""));
+        assert!(!drop_in.contains("EnvironmentFile="));
     }
+    // A removed profile key can still come from the operator's environment.
+    let mut base = fs::OpenOptions::new()
+        .append(true)
+        .open(config.join("plangraph.env"))
+        .unwrap();
+    writeln!(base, "PLANGRAPH_BUILD_MOUNTS={}", mount.display()).unwrap();
+    fs::write(&profile, "host = \"fixture\"\nwriter_places = 4\n").unwrap();
+    let updated = apply();
+    let next = apply();
+    for child in [&mut before, &mut after] {
+        child.stdin.take().unwrap().flush().unwrap();
+        child.wait().unwrap();
+    }
+    assert!(updated.status.success(), "{updated:?}");
+    assert!(next.status.success(), "{next:?}");
+    let env = fs::read_to_string(config.join("plangraph.env")).unwrap();
+    assert!(env.contains(&format!("PLANGRAPH_BUILD_MOUNTS={}\n", mount.display())));
+    let staged = fs::read_to_string(config.join("host-profile.env")).unwrap();
+    assert!(!staged.contains("PLANGRAPH_BUILD_MOUNTS"));
+    let restarts = fs::read_to_string(home.join("restart-log")).unwrap();
+    assert_eq!(restarts.lines().count(), 2, "{restarts}");
 }

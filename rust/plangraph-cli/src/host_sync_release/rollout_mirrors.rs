@@ -57,13 +57,28 @@ pub(super) fn validate(
     primary: &Path,
     safe_name: impl Fn(&str) -> bool,
 ) -> Result<(), String> {
+    if checkouts.is_empty() {
+        return Ok(());
+    }
+    let primary = primary
+        .canonicalize()
+        .map_err(|error| format!("primary checkout: {error}"))?;
+    let mut roots = std::collections::BTreeSet::from([primary]);
     for (name, checkout) in checkouts {
         if !safe_name(name)
             || !checkout.root.is_absolute()
-            || checkout.root == primary
             || checkout.git.as_ref().is_some_and(|git| !git.is_absolute())
         {
             return Err("checkout_mirrors need safe names, separate absolute roots and absolute Git executables".into());
+        }
+        let root = checkout
+            .root
+            .canonicalize()
+            .map_err(|error| format!("checkout mirror {name}: {error}"))?;
+        if !roots.insert(root) {
+            return Err(format!(
+                "checkout mirror {name}: duplicate canonical checkout root"
+            ));
         }
     }
     Ok(())
@@ -238,4 +253,23 @@ fn report_unlisted(cycle: &Cycle<'_>, checkout: &Checkout) -> Result<(), String>
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         Err(error) => Err(error.to_string()),
     }
+}
+
+/// Compare filesystem identities for the primary and all explicitly registered mirrors.
+#[test]
+fn rejects_alternate_paths_to_the_same_mirror_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let primary = temp.path().join("primary");
+    let mirror = temp.path().join("mirror");
+    std::fs::create_dir(&primary).unwrap();
+    std::fs::create_dir(&mirror).unwrap();
+    let alias = primary.join("../primary");
+    let make_checkout = |root| Checkout { root, git: None };
+    let primary_alias = Checkouts::from([("alias".into(), make_checkout(alias))]);
+    assert!(validate(&primary_alias, &primary, |_| true).is_err());
+    let duplicate = Checkouts::from([
+        ("mirror".into(), make_checkout(mirror.clone())),
+        ("alias".into(), make_checkout(mirror.join("../mirror"))),
+    ]);
+    assert!(validate(&duplicate, &primary, |_| true).is_err());
 }

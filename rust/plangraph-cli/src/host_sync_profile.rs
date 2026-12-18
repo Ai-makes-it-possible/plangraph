@@ -1,7 +1,7 @@
 //! Project the host profile into the environment of each local worker unit.
 use pg_worker_core::{host_profile::HostProfile, run::record_io::atomic_write_private};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
@@ -15,15 +15,27 @@ const UNITS: [&str; 3] = [
     "pg-disk-hygiene.service",
 ];
 const ENV_FILE: &str = ".config/plangraph/host-profile.env";
-const DROP_IN: &str = "[Service]\nEnvironmentFile=%h/.config/plangraph/host-profile.env\n";
 const START: &str = "# BEGIN plangraph host profile";
 const END: &str = "# END plangraph host profile";
 
-/// The service drop-in installed for the profile, after the units' base environment files.
+/// Store the drop-in in the same user unit directory as the release installer.
 fn drop_in(home: &Path, unit: &str) -> PathBuf {
-    home.join(format!(
-        ".config/systemd/user/{unit}.d/90-plangraph-host-profile.conf"
-    ))
+    pg_worker_core::host_projection::config_dir(home)
+        .with_file_name("systemd")
+        .join(format!("user/{unit}.d/90-plangraph-host-profile.conf"))
+}
+
+/// Environment entries are defaults. Systemd applies all EnvironmentFiles afterwards.
+fn drop_in_contents(values: &BTreeMap<String, String>) -> String {
+    let mut service = String::from("[Service]\n");
+    for (key, value) in values {
+        let escaped = value
+            .replace('\\', r"\\")
+            .replace('"', r#"\""#)
+            .replace('%', "%%");
+        service.push_str(&format!("Environment=\"{key}={escaped}\"\n"));
+    }
+    service
 }
 
 /// Read a missing optional configuration file as empty, preserving other IO errors.
@@ -69,7 +81,7 @@ fn write_changed(path: &Path, text: &str) -> io::Result<bool> {
 
 /// Replace the generated block while preserving the operator's other assignments.
 fn projected_env(original: &str, generated: &str) -> io::Result<String> {
-    let mut output = String::new();
+    let mut output = format!("{START}\n{generated}{END}\n");
     let mut inside = false;
     for line in original.split_inclusive('\n') {
         match (line.trim_end_matches(['\n', '\r']), inside) {
@@ -87,10 +99,6 @@ fn projected_env(original: &str, generated: &str) -> io::Result<String> {
             "unterminated host profile environment block",
         ));
     }
-    if !output.is_empty() && !output.ends_with('\n') {
-        output.push('\n');
-    }
-    output.push_str(&format!("{START}\n{generated}{END}\n"));
     Ok(output)
 }
 
@@ -120,7 +128,7 @@ fn main_pid(unit: &str) -> io::Result<Option<u32>> {
 fn changed_keys(
     unit: &str,
     expected: &BTreeMap<String, String>,
-    owned: &BTreeSet<String>,
+    overridden: &std::collections::BTreeSet<String>,
 ) -> io::Result<Vec<String>> {
     let Some(pid) = main_pid(unit)? else {
         return Ok(Vec::new());
@@ -139,12 +147,36 @@ fn changed_keys(
         };
         actual.insert(&entry[..index], &entry[index + 1..]);
     }
-    Ok(owned
+    Ok(expected
         .iter()
-        .filter(|key| {
-            actual.get(key.as_bytes()).copied() != expected.get(*key).map(String::as_bytes)
+        .filter(|(key, value)| {
+            !overridden.contains(*key)
+                && actual.get(key.as_bytes()).copied() != Some(value.as_bytes())
         })
-        .cloned()
+        .map(|(key, _)| key.clone())
+        .collect())
+}
+
+/// Exclude profile defaults overridden by the installed unit's operator environment files.
+fn operator_keys(home: &Path, unit: &str) -> io::Result<std::collections::BTreeSet<String>> {
+    let config = home.join(".config/plangraph");
+    let base = projected_env(&read_optional(&config.join("plangraph.env"))?, "")?;
+    let mut text = base;
+    if unit == "pg-disk-hygiene.service" {
+        for file in [
+            "host-link.env",
+            "disk-hygiene.env",
+            "disk-hygiene-service.env",
+        ] {
+            text.push('\n');
+            text.push_str(&read_optional(&config.join(file))?);
+        }
+    }
+    Ok(text
+        .lines()
+        .filter(|line| !line.trim_start().starts_with(['#', ';']))
+        .filter_map(|line| line.split_once('='))
+        .map(|(key, _)| key.trim().to_owned())
         .collect())
 }
 
@@ -163,43 +195,35 @@ fn apply(
     let free = crate::site::host_profile::free_gb(home);
     let expected = profile.env(&home.to_string_lossy(), 0, &free);
     let generated = HostProfile::render_env(&expected);
-    let mut owned: BTreeSet<_> = expected.keys().cloned().collect();
-    owned.extend(
-        read_optional(&env_path)?
-            .lines()
-            .filter_map(|line| line.split_once('='))
-            .map(|(key, _)| key.to_owned()),
-    );
     let pending = env_path.with_extension("pending");
     let recovering = pending.try_exists()?;
-    owned.extend(read_optional(&pending)?.lines().map(str::to_owned));
-    let pending_keys: Vec<_> = owned.iter().map(String::as_str).collect();
     let base = home.join(".config/plangraph/plangraph.env");
     let projected = projected_env(&read_optional(&base)?, &generated)?;
+    let drop_in_text = drop_in_contents(&expected);
     let checks: Vec<_> = UNITS
         .into_iter()
         .map(|unit| {
-            changed_keys(unit, &expected, &owned)
-                .map(|keys| (unit, keys))
+            let overrides = operator_keys(home, unit)?;
+            changed_keys(unit, &expected, &overrides)
+                .map(|keys| (unit, keys, overrides))
                 .map_err(|error| io::Error::other(format!("{unit}: {error}")))
         })
         .collect::<io::Result<_>>()?;
     capture(&projection_paths(home))?;
-    write_changed(&pending, &pending_keys.join("\n"))?;
-    write_changed(&base, &projected)?;
-
-    let mut updated = write_changed(&env_path, &generated)?;
+    write_changed(&pending, "profile rollout pending\n")?;
+    let mut updated = write_changed(&base, &projected)?;
+    updated |= write_changed(&env_path, &generated)?;
     for unit in UNITS {
-        updated |= write_changed(&drop_in(home, unit), DROP_IN)?;
+        updated |= write_changed(&drop_in(home, unit), &drop_in_text)?;
     }
-    if updated || recovering || checks.iter().any(|(_, keys)| !keys.is_empty()) {
+    if updated || recovering || checks.iter().any(|(_, keys, _)| !keys.is_empty()) {
         systemctl(&["daemon-reload"])?;
     }
-    for (unit, keys) in checks {
-        if !keys.is_empty() {
+    for (unit, keys, overrides) in checks {
+        if !keys.is_empty() || ((updated || recovering) && main_pid(unit)?.is_some()) {
             systemctl(&["try-restart", unit])?;
         }
-        let remaining = changed_keys(unit, &expected, &owned)?;
+        let remaining = changed_keys(unit, &expected, &overrides)?;
         if !remaining.is_empty() {
             return Err(io::Error::other(format!(
                 "{unit}: effective environment drift for {}",
@@ -268,12 +292,13 @@ pub(crate) fn observe_local_release(
     home: &Path,
     mut capture: impl FnMut(&[PathBuf]) -> io::Result<()>,
 ) -> io::Result<()> {
-    let path = home.join(".config/plangraph/hosts.json");
+    let path = pg_worker_core::host_projection::config_dir(home).join("hosts.json");
     if path.try_exists()? {
         let registry =
             pg_worker_core::hosts::HostRegistry::load(&path).map_err(io::Error::other)?;
+        let host = &registry.self_host().id;
         let mut journal_error = None;
-        let result = apply_for_host_with(repo, home, &registry.self_host, |paths| {
+        let result = apply_for_host_with(repo, home, host, |paths| {
             capture(paths).inspect_err(|error| {
                 journal_error = Some(error.to_string());
             })
@@ -281,7 +306,7 @@ pub(crate) fn observe_local_release(
         if let Some(error) = journal_error {
             return Err(io::Error::other(error));
         }
-        report(home, &registry.self_host, result);
+        report(home, host, result);
     }
     Ok(())
 }
@@ -301,19 +326,13 @@ pub(crate) fn drift(home: &Path, profile: &HostProfile) -> io::Result<Vec<String
     if projected_env(&base, &generated)? != base {
         findings.push("generated block in plangraph.env differs from the profile".into());
     }
-    let mut owned: BTreeSet<_> = expected.keys().cloned().collect();
-    owned.extend(
-        staged
-            .lines()
-            .filter_map(|line| line.split_once('='))
-            .map(|(key, _)| key.to_owned()),
-    );
+    let drop_in_text = drop_in_contents(&expected);
     for unit in UNITS {
-        if read_optional(&drop_in(home, unit))? != DROP_IN {
+        if read_optional(&drop_in(home, unit))? != drop_in_text {
             findings.push(format!("{unit}: profile drop-in missing or changed"));
             continue;
         }
-        match changed_keys(unit, &expected, &owned) {
+        match changed_keys(unit, &expected, &operator_keys(home, unit)?) {
             Ok(keys) if keys.is_empty() => {}
             Ok(keys) => findings.push(format!("{unit}: environment drift for {}", keys.join(", "))),
             Err(error) => findings.push(format!("{unit}: environment readback failed ({error})")),

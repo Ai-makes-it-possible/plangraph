@@ -28,3 +28,23 @@ pub(super) fn check(test: &str, child_check: impl FnOnce(PathBuf)) {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+use super::test_python::cargo_manifest;
+
+/// The extracted fixture uses both the relocated binary and the relocated manifest.
+#[test]
+fn relocated_fast_check_uses_the_runner_paths() {
+    check(
+        "remap::relocated_fast_check_uses_the_runner_paths",
+        |root| {
+            assert_eq!(
+                super::runtime_paths::plangraph_binary(),
+                root.join("archive-plangraph")
+            );
+            assert_eq!(
+                cargo_manifest::manifest_dir(),
+                root.join("rust/plangraph-cli")
+            );
+        },
+    );
+}

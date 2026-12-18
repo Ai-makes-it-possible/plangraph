@@ -24,7 +24,9 @@ fn git(tree: &Path, args: &[&str]) -> Option<String> {
 
 /// Count lines in committed Python files, including a final line without a newline.
 fn python_lines(tree: &Path, revision: &str) -> Option<u64> {
-    let args = ["grep", "-I", "-c", "-z", "-e", "^", revision, "--", "*.py"];
+    let args = [
+        "grep", "-G", "-I", "-c", "-z", "-e", "^", revision, "--", "*.py",
+    ];
     let out = git_output(tree, &args).ok()?;
     if out.status.code() == Some(1) && out.stderr.is_empty() {
         return Some(0);

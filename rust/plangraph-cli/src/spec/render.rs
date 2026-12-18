@@ -22,7 +22,9 @@ pub(super) fn render(key: &str, args: &[String]) -> Result<Value, String> {
     let root = Path::new("docs/specs")
         .canonicalize()
         .map_err(|e| format!("docs/specs: {e}"))?;
-    let checkout = std::env::current_dir().map_err(|e| format!("spec checkout: {e}"))?;
+    let checkout = std::env::current_dir()
+        .and_then(|path| path.canonicalize())
+        .map_err(|e| format!("spec checkout: {e}"))?;
     if !root.starts_with(checkout) {
         return Err("spec directory leaves the current repository".into());
     }

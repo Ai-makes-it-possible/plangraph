@@ -6,14 +6,20 @@ mod test_python;
 fn remote_spawn_pins_the_checkout_head_without_a_placement_ref() {
     let mut python = test_python::command();
     assert!(test_python::use_cargo_binary(&mut python, "plangraph"));
+    python.env(
+        "PG_FIXTURE_PLACEMENT_CLI",
+        test_python::cargo_binary("plangraph").unwrap(),
+    );
     let output = python
         .args([
             "-c",
             r#"
 import json
+import os
 import shlex
 import subprocess
 from unittest.mock import patch
+from plangraph import fleet_snapshot
 from plangraph.spawner import overflow, prompt_input
 
 head = 'a' * 40
@@ -42,7 +48,8 @@ for diff, placement, expected in [
         return subprocess.CompletedProcess(argv, 0, head)
 
     card = {'repo': '/fixture/source', **({'diff_ref': diff} if diff else {})}
-    with patch.object(overflow, 'native_placement', return_value=placement), \
+    with patch.object(fleet_snapshot, '_projection_binary', return_value=os.environ['PG_FIXTURE_PLACEMENT_CLI']), \
+         patch.object(overflow, 'native_placement', return_value=placement), \
          patch.object(prompt_input, 'review_transfer_steps', return_value=([], [])), \
          patch.object(prompt_input, 'placement_transfer_steps', return_value=([], [])), \
          patch.object(subprocess, 'run', transport):
@@ -118,6 +125,10 @@ fn registered_writer_checkout_round_trips_the_pinned_commit() {
 
         let mut python = test_python::command();
         assert!(test_python::use_cargo_binary(&mut python, "plangraph"));
+        python.env(
+            "PG_FIXTURE_PLACEMENT_CLI",
+            test_python::cargo_binary("plangraph").unwrap(),
+        );
         pg_worker_core::git_test_support::configure(&mut python, fixture.path());
         let result = python
             .args(["-c", REGISTERED_CHECKOUT, case])
@@ -218,6 +229,8 @@ with ExitStack() as patches:
     patches.enter_context(patch.object(host_ready, 'worktree_disk_root', return_value=tmp_path / 'attempts'))
     if case == 'fallback':
         patches.enter_context(patch.object(o, 'native_placement', return_value=None))
+    from plangraph import fleet_snapshot
+    patches.enter_context(patch.object(fleet_snapshot, '_projection_binary', return_value=os.environ['PG_FIXTURE_PLACEMENT_CLI']))
     patches.enter_context(patch.object(subprocess, 'run', transport))
     service = SimpleNamespace(runner=SimpleNamespace())
     card = {'cwd': str(work)}
@@ -276,3 +289,32 @@ with ExitStack() as patches:
         assert refreshed['head_sha'] == head
         assert shlex.split(refreshed['fetch_cmd'])[-1] == head
 "#;
+
+/// A registered placement without a transfer bundle still needs a worker ref.
+#[test]
+fn fallback_worker_ref_is_generated_only_for_registered_checkouts() {
+    let run = |registry| {
+        let output = std::process::Command::new(test_python::cargo_binary("plangraph").unwrap())
+            .args([
+                "overflow-fallback-placement",
+                &"a".repeat(40),
+                "refs/heads/placement/",
+                registry,
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    assert!(run("False").is_null());
+    let placement = run("True");
+    assert_eq!(placement["sha"], "a".repeat(40));
+    assert!(placement["staged"].is_null());
+    let suffix = placement["ref"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("refs/heads/placement/")
+        .unwrap();
+    assert_eq!(suffix.len(), 32);
+    assert!(suffix.bytes().all(|byte| byte.is_ascii_hexdigit()));
+}

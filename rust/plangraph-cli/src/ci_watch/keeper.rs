@@ -61,6 +61,8 @@ impl Http {
             .agent
             .post(format!("{}/v1/create_items?fmt=json", self.base))
             .header("Authorization", format!("Bearer {}", self.token))
+            // Pre-preview releases reject keys on create_items before performing any write.
+            .header("Idempotency-Key", "plangraph-definition-preview")
             .config()
             .http_status_as_error(false)
             .build()
@@ -73,6 +75,10 @@ impl Http {
             .map_err(|_| format!("invalid keeper define check response (HTTP {status})"))?;
         if !status.is_success() {
             return Err(match (answer["error"].as_str(), answer["msg"].as_str()) {
+                (
+                    Some("validation"),
+                    Some("idempotency key is unsupported for this write verb"),
+                ) => "keeper does not support definition previews".to_owned(),
                 (Some(code), Some(message)) => format!("{code}: {message}"),
                 _ => format!("keeper define check returned HTTP {status}"),
             });

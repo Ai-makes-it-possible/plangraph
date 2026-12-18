@@ -106,7 +106,8 @@ function Invoke-PlangraphBootstrap {
 
     $checkout = Split-Path -Parent $PSScriptRoot
     $pythonPath = (Get-Command $pythonCommand -CommandType Application).Source
-    $watchdogArgs = @("windows-watchdog-install", $checkout, $pythonPath)
+    $watchdogAction = "install"
+    $watchdogArgs = @("windows-watchdog-$watchdogAction", $checkout, $pythonPath)
     if ($DryRun) { Write-Host "[DRY-RUN] Would install the Windows watchdog from $checkout" }
     else {
         $watchdogCommand = $env:PLANGRAPH_BIN

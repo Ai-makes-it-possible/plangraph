@@ -318,3 +318,53 @@ fn required_seats_use_route_order_and_canonical_families() {
         );
     }
 }
+
+/// Reject malformed permission shapes through the public JSON command.
+#[test]
+fn agy_rejects_invalid_permission_shapes_without_panicking() {
+    for settings in ["[]", "1", "\"x\"", r#"{"permissions":[]}"#, "{}"] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .args(["routing-policy", "agy-argv"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(
+            child.stdin.take().unwrap(),
+            "{}",
+            serde_json::json!({
+                "role": "implement", "tool_mode": "tools", "review_settings": settings
+            })
+        )
+        .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{settings}: {output:?}");
+        assert!(output.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).starts_with("routing-policy: invalid input")
+        );
+    }
+}
+
+/// The Python adapter must scrub even oversized prompt carriers before native exec.
+#[test]
+fn agy_native_bridge_does_not_inherit_large_prompt_variables() {
+    let result = caller(
+        r#"
+import json, os, tempfile
+from plangraph.routing_support.clients import build_standalone_fallback_command, launch_stdin_payload
+
+prompt = 'review payload\né\n' + 'x' * (200 * 1024)
+with tempfile.TemporaryDirectory() as empty:
+    os.environ['PATH'] = empty
+    for name in ('PrOmPt', 'PROMPT_TEXT', 'PLANGRAPH_TASK_PROMPT', 'prompt_suffix'):
+        os.environ[name] = prompt
+    argv = build_standalone_fallback_command('agy', prompt, 'gemini-4-hydrogen-medium', role='review')
+    assert prompt not in argv
+    assert json.loads(launch_stdin_payload(argv, prompt, 'agy'))['message']['content'] == prompt
+    print(json.dumps(argv[:3]))
+"#,
+    );
+    assert_eq!(result, serde_json::json!(["agy", "--mode", "plan"]));
+}

@@ -1,15 +1,15 @@
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
-/// Landing validates the workflow in Rust without launching a projection helper.
+/// Replay exercises the linked Rust parser through the archive-pinned bridge.
 #[test]
 fn windows_replay_uses_the_linked_parser_and_reports_landing_errors() {
     let mut python = test_python::command();
     assert!(test_python::use_cargo_binary(&mut python, "plangraph"));
-    let fixture = tempfile::tempdir().unwrap();
-    let missing = fixture.path().join("missing-helper");
+    let parser = test_python::cargo_binary("plangraph").unwrap();
     let result = python
-        .env("PLANGRAPH_TEST_FLEET_SPAWND", missing)
+        .env("PLANGRAPH_TEST_FLEET_SPAWND", parser)
+        .current_dir(test_python::cargo_manifest::manifest_dir())
         .args([
             "-c",
             r#"

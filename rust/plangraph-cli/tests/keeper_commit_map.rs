@@ -4,6 +4,7 @@
 mod runtime_paths;
 
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Command;
@@ -31,6 +32,20 @@ fn rejects_a_malformed_filter_repo_map_before_connecting() {
     );
 }
 
+/// Remove the private schema even if a command or assertion fails.
+struct Schema {
+    db: postgres::Client,
+    name: String,
+}
+
+impl Drop for Schema {
+    fn drop(&mut self) {
+        let _ = self
+            .db
+            .batch_execute(&format!("DROP SCHEMA IF EXISTS {} CASCADE", self.name));
+    }
+}
+
 /// Load a map in an isolated keeper schema and retain the original evidence.
 #[test]
 fn imports_a_digest_and_audits_unmapped_evidence_without_rewriting_rows() {
@@ -39,8 +54,17 @@ fn imports_a_digest_and_audits_unmapped_evidence_without_rewriting_rows() {
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let schema = format!("commit_map_{}", std::process::id());
-    let mut db = postgres::Client::connect(dsn.to_str().unwrap(), postgres::NoTls).unwrap();
+    let identity = format!(
+        "{:x}",
+        Sha256::digest(dir.path().as_os_str().as_encoded_bytes())
+    );
+    let schema = format!("commit_map_{}", &identity[..20]);
+    let db = postgres::Client::connect(dsn.to_str().unwrap(), postgres::NoTls).unwrap();
+    let mut cleanup = Schema {
+        db,
+        name: schema.clone(),
+    };
+    let db = &mut cleanup.db;
     let mut fixture = db.transaction().unwrap();
     fixture
         .batch_execute(&format!(
@@ -92,7 +116,6 @@ fn imports_a_digest_and_audits_unmapped_evidence_without_rewriting_rows() {
         .unwrap()
         .get::<_, Option<String>>(0)
         .is_none());
-    use sha2::{Digest, Sha256};
     let digest = format!("{:x}", Sha256::digest(bytes.as_bytes()));
     let report = load(false);
     assert_eq!(report["mapped_evidence_rows"], 1);
@@ -117,9 +140,7 @@ fn imports_a_digest_and_audits_unmapped_evidence_without_rewriting_rows() {
         serde_json::from_str::<Value>(&evidence).unwrap()["commit"],
         OLD
     );
-    check_rewritten_history(dir.path(), &dsn, &schema, &mut db);
-    db.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
-        .unwrap();
+    check_rewritten_history(dir.path(), &dsn, &schema, db);
 }
 
 /// Rehearse a parent rewrite and compare both former object names after GC.
@@ -144,7 +165,8 @@ fn check_rewritten_history(root: &Path, dsn: &OsStr, schema: &str, db: &mut post
         &["commit-tree", &tree, "-p", &new_base, "-m", "item evidence"],
     );
     git(&repo, &["update-ref", "refs/heads/main", &new_head]);
-    git(&repo, &["gc", "--prune=now"]);
+    git(&repo, &["repack", "-ad", "--no-write-bitmap-index"]);
+    git(&repo, &["prune", "--expire=2100-01-01T00:00:00Z"]);
     assert!(!git_command(&repo)
         .args(["cat-file", "-e", &old_head])
         .output()
@@ -216,7 +238,14 @@ fn check_rewritten_history(root: &Path, dsn: &OsStr, schema: &str, db: &mut post
         .env("PG_SCHEMA", schema)
         .args(["land-train", "keeper-schema", "--repo"])
         .arg(&repo)
-        .args(["--base", &old_base, "--head", &old_head])
+        .args([
+            "--project",
+            "example",
+            "--base",
+            &old_base,
+            "--head",
+            &old_head,
+        ])
         .args(["--pr", "5", "--slug", "owner/example", "--go-statement"])
         .arg(format!("GO #5 GO-HEAD {old_head}; MIGRATION 3"))
         .output()
@@ -297,4 +326,15 @@ fn postgres_archive_carries_both_commit_evidence_test_binaries() {
         assert!(archive.contains(&format!("--test {binary}")), "{binary}");
     }
     assert!(archive.contains("cargo nextest archive"));
+    let run = workflow
+        .split_once("- name: Keeper integration fixture on PostgreSQL")
+        .unwrap()
+        .1
+        .split_once("- name: Spawner integration fixture on PostgreSQL")
+        .unwrap()
+        .0;
+    assert!(run.contains("PLANGRAPH_TEST_PG_DSN="));
+    assert!(
+        run.contains("kind(test) & (package(plangraph-cli) | binary(=keeper_placement_report))")
+    );
 }
