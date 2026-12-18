@@ -2310,6 +2310,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "ureq",
 ]
 
@@ -2643,6 +2644,7 @@ dependencies = [
  "gix",
  "libc",
  "pg-ctx",
+ "pg-session-resume",
  "pg-worker-core",
  "postgres",
  "protobuf",

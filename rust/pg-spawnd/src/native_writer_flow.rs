@@ -347,8 +347,12 @@ pub(super) fn writer_attempt(
                     && record["check_fix_from"].is_string())
             .then(|| record["review"].clone());
             let started = stage::now();
+            record["review_wait_started"] = json!(started as f64 / 1000.0);
+            driver.save(record).map_err(|error| (6, error))?;
             let review = review_round(driver, &head, previous.as_ref());
+            record["review_wait_started"] = Value::Null;
             stage::record(record, "review", &head, started);
+            driver.save(record).map_err(|error| (6, error))?;
             let review = review?;
             if review["status"] == "base_stale" {
                 base_retries += 1;

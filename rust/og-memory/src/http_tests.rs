@@ -270,15 +270,17 @@ fn malformed_status_is_unknown_without_retry() {
 
 #[test]
 fn non_success_statuses_never_succeed() {
-    for status in ["302 Found", "401 Unauthorized", "500 Internal Server Error"] {
+    for (status, expected) in [
+        ("302 Found", Error::Unavailable),
+        ("401 Unauthorized", Error::Unavailable),
+        ("403 Forbidden", Error::Unavailable),
+        ("500 Internal Server Error", Error::Outage),
+    ] {
         assert!(matches!(
             exercise(status, "{}", false, true),
             Err(Error::Unknown)
         ));
-        assert!(matches!(
-            exercise(status, "{}", false, false),
-            Err(Error::Outage)
-        ));
+        assert_eq!(exercise(status, "{}", false, false), Err(expected));
     }
 }
 

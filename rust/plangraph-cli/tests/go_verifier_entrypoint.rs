@@ -73,6 +73,37 @@ fn keeper_go_statement_fails_closed_when_the_native_parser_is_unavailable() {
     }
 }
 
+/// A large log of ordinary decisions should only start the parser for possible GO rows.
+#[test]
+fn keeper_go_statement_only_launches_for_possible_go_rows() {
+    let binary = env!("CARGO_BIN_EXE_plangraph");
+    let answer = test_python::command()
+        .args([
+            "-c",
+            r#"
+import json, subprocess
+from unittest.mock import patch
+from plangraph.keeper.store_waiver import _go_statement
+cells = ['premise changed'] * 7000 + ['GO #7', '(18:30Z) GO #8', 'RULINGS (1) GO #9']
+with patch.object(subprocess, 'run', wraps=subprocess.run) as parse:
+    rows = list(map(_go_statement, cells))
+    print(json.dumps([parse.call_count, [row for row in rows if row is not None]]))
+"#,
+        ])
+        .env("PG_KEEPER_POLICY_BIN", binary)
+        .output()
+        .unwrap();
+    assert!(
+        answer.status.success(),
+        "{}",
+        String::from_utf8_lossy(&answer.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&answer.stdout).unwrap(),
+        serde_json::json!([3, ["GO #7", "GO #8", "GO #9"]])
+    );
+}
+
 /// Exercise the keeper invocation and the explicit JSON flag against the same cases.
 fn assert_go_statement_json(flags: &[&str]) {
     for (input, expected) in [

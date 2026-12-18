@@ -10,7 +10,9 @@ use std::{
 
 fn recall(fault: &str) -> Result<crate::io::Snapshot, Error> {
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let base = format!("http://{}/graphs/local", listener.local_addr().unwrap());
+    let writer = fault == "private";
+    let graph = if writer { "plangraph-writers" } else { "local" };
+    let base = format!("http://{}/graphs/{graph}", listener.local_addr().unwrap());
     let path = std::env::temp_dir().join(format!(
         "og-recall-{}-{:?}",
         std::process::id(),
@@ -24,15 +26,20 @@ fn recall(fault: &str) -> Result<crate::io::Snapshot, Error> {
         .unwrap();
     file.write_all(format!("local-{}", std::process::id()).as_bytes())
         .unwrap();
-    let mut client = Http::new(&base, &path, Duration::from_secs(2)).unwrap();
+    let timeout = Duration::from_secs(20);
+    let mut client = if writer {
+        let terms = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(terms.path(), "fictional-workspace\n").unwrap();
+        Http::new_writer(&base, &path, terms.path(), timeout).unwrap()
+    } else {
+        Http::new(&base, &path, timeout).unwrap()
+    };
     std::fs::remove_file(path).unwrap();
     let fault = fault.to_owned();
     let server = thread::spawn(move || {
         for index in 0..3 {
             let (mut stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(2)))
-                .unwrap();
+            stream.set_read_timeout(Some(timeout)).unwrap();
             let mut bytes = Vec::new();
             while !bytes.ends_with(b"\r\n\r\n") {
                 let mut byte = [0];
@@ -40,7 +47,7 @@ fn recall(fault: &str) -> Result<crate::io::Snapshot, Error> {
                 bytes.push(byte[0]);
             }
             let headers = String::from_utf8(bytes).unwrap().to_lowercase();
-            assert!(headers.starts_with("post /graphs/local/query "));
+            assert!(headers.starts_with(&format!("post /graphs/{graph}/query ")));
             assert!(!headers.contains("omnigraph-if-graph-commit:"));
             let length = headers
                 .lines()
@@ -85,6 +92,9 @@ fn recall(fault: &str) -> Result<crate::io::Snapshot, Error> {
             };
             if index == 1 && fault == "metadata" {
                 row["actor"] = Value::Null;
+            }
+            if index == 1 && fault == "private" {
+                row["sourcePath"] = json!("docs/fictional-workspace/notes.md");
             }
             if index == 2 && fault == "key" {
                 row["project"] = json!("other");
@@ -199,4 +209,12 @@ fn unavailable_publication_is_terminal_without_readback_or_retry() {
     );
     assert_eq!((memory.transport.reads, memory.transport.writes), (1, 1));
     assert_eq!(crate::adapters::exit_code(&Err("Unavailable".into())), 1);
+}
+
+#[test]
+fn writer_recall_refuses_private_metadata_in_decoded_records() {
+    assert!(matches!(
+        recall("private"),
+        Err(Error::Refused(crate::Refusal::Private))
+    ));
 }

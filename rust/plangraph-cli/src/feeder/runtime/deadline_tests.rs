@@ -12,7 +12,11 @@ impl DeadlineFixture<'_> {
     fn arm(&mut self, launch_seconds: u64, hard_seconds: u64) -> Instant {
         assert!(self.phase.is_none(), "{} armed twice", self.scenario);
         let now = Instant::now();
-        let work = now + Duration::from_secs(2);
+        let work = if self.scenario == "between" {
+            now
+        } else {
+            now + Duration::from_secs(2)
+        };
         self.phase = Some(
             Deadlines {
                 work,
@@ -33,9 +37,15 @@ impl Launch for DeadlineFixture<'_> {
     fn claim(&mut self, key: &str) -> Result<u64, ClaimError> {
         if matches!(
             (self.scenario, key),
-            ("claim", "plangraph:AAA-2") | ("next_claim", "plangraph:BBB-2")
+            ("claim", "plangraph:AAA-2")
+                | ("next_claim", "plangraph:BBB-2")
+                | ("between", "plangraph:AAA-1")
         ) {
-            self.arm(4, 8);
+            if self.scenario == "between" {
+                self.arm(60, 90);
+            } else {
+                self.arm(4, 8);
+            }
         }
         self.adapter.claim(key)
     }
@@ -74,7 +84,7 @@ impl Launch for DeadlineFixture<'_> {
     ) -> Result<Value, (String, bool)> {
         let work = match self.scenario {
             "launch" | "lookup" => Some(self.arm(4, 8)),
-            "between" => Some(self.arm(12, 16)),
+            "between" => super::super::deadline::work_deadline(),
             _ => None,
         };
         let result = self.adapter.start_with_ownership(card, brief, claims);
@@ -144,13 +154,9 @@ fn deadline_compensates_before_launch_and_retains_after_spawn() {
     case "$verb" in
       'snapshot?fmt=json')
         [ -z "$data" ] || exit 1
-        if [ "$SCENARIO" = between ] && [ ! -f "$FIXTURE/reservation-started" ]; then
-          : > "$FIXTURE/reservation-started"
-          /bin/sleep 1.2
-        fi
         if [ "$SCENARIO" = fair ] && [ -f "$FIXTURE/held-6" ]; then
           printf '202\n' > "$FIXTURE/held-2"
-          /bin/sleep 20
+          exit 28
         fi
         printf '{"items":[]}\n200' ;;
       'claim?fmt=json'|'release?fmt=json')
@@ -161,7 +167,7 @@ fn deadline_compensates_before_launch_and_retains_after_spawn() {
           epoch=${expected##*-}
           held="$FIXTURE/held-$epoch"
           if [ "$action" = claim ]; then
-            if [ "$epoch" = 2 ] && { [ "$SCENARIO" = claim ] || [ "$SCENARIO" = next_claim ]; }; then /bin/sleep 8; fi
+            if [ "$epoch" = 2 ] && { [ "$SCENARIO" = claim ] || [ "$SCENARIO" = next_claim ]; }; then exit 28; fi
             printf '%s\n' "$epoch" > "$held" || exit 1
             printf '{"epoch":%s}\n200' "$epoch"
           else
@@ -197,8 +203,7 @@ fn deadline_compensates_before_launch_and_retains_after_spawn() {
       launch) /bin/sleep 8; exit 1 ;;
       malformed) printf 'truncated receipt'; exit 0 ;;
       lookup) /bin/sleep 1.2; printf 'truncated receipt'; exit 0 ;;
-      between) /bin/sleep 2.2 ;;
-      fair|next_claim) ;;
+      between|fair|next_claim) ;;
       *) exit 1 ;;
     esac
     printf '%131072s{"status":"running","run_id":"fixture-run"}' ''
@@ -307,7 +312,14 @@ fn deadline_compensates_before_launch_and_retains_after_spawn() {
             assert_eq!(row["slots"], 1, "{row}");
             if scenario != "between" {
                 assert!(
-                    row["stopped"].as_str().unwrap().contains("tick_deadline"),
+                    row["stopped"]
+                        .as_str()
+                        .unwrap()
+                        .contains(if scenario == "fair" {
+                            "tick_deadline"
+                        } else {
+                            KEEPER_TIMEOUT
+                        }),
                     "{row}"
                 );
             }
@@ -318,6 +330,8 @@ fn deadline_compensates_before_launch_and_retains_after_spawn() {
             assert!(
                 reason.contains(if matches!(scenario, "malformed" | "lookup") {
                     "without a JSON run receipt"
+                } else if scenario == "claim" {
+                    KEEPER_TIMEOUT
                 } else {
                     "tick_deadline"
                 }),
@@ -357,7 +371,7 @@ fn deadline_compensates_before_launch_and_retains_after_spawn() {
                 (6, "tick_deadline"),
             ] {
                 assert!(event["skipped"].as_array().unwrap().contains(&json!({
-                        "item_key":format!("plangraph:AAA-{epoch}"),"reason":format!("release failed: {error}")
+                        "item_key":format!("plangraph:AAA-{epoch}"),"reason":format!("release failed: {error}; claim left to keeper lease")
                     })), "{event}");
             }
             for epoch in [1, 6] {

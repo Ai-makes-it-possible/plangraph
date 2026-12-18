@@ -112,6 +112,11 @@ fn overlapping_feeder_launches_pass_distinct_status_paths_to_the_card_and_brief(
         assert_eq!(card, brief);
     }
     assert_ne!(paths[0].0, paths[1].0);
+    assert!(registry
+        .review_dirs
+        .iter()
+        .all(|path| path.starts_with("/reviews/")));
+    assert_ne!(registry.review_dirs[0], registry.review_dirs[1]);
 }
 #[test]
 fn related_items_share_one_batch_in_priority_order() {
@@ -352,6 +357,8 @@ fn an_active_batch_run_excludes_open_items_of_every_family_it_holds() {
         role: "implement".into(),
         leg_id: String::new(),
         files: vec!["src/a.rs".into()],
+        writer_place_released: false,
+        capacity_wait: Value::Null,
     };
     let picked = pick(&ready(items), &[run], &Policy::default()).unwrap();
     assert_eq!(picked.key, "plangraph:GAMMA-1");
@@ -548,7 +555,17 @@ fn a_failed_launch_and_a_yielded_member_release_by_their_own_epochs() {
         "{row}"
     );
     let registry = registry.lock().unwrap();
-    assert_released_with_own_epochs(&registry, &["plangraph:ALPHA-1", "plangraph:ALPHA-2"]);
+    let first = "plangraph:ALPHA-1";
+    let yielded = "plangraph:ALPHA-2";
+    assert_eq!(
+        registry.releases,
+        [
+            (yielded.into(), 101),
+            (first.into(), 100),
+            (first.into(), registry.epochs[first])
+        ]
+    );
+    assert_ne!(registry.epochs[first], 100);
     assert!(registry.claimed.contains_key("plangraph:OTHER"));
 }
 

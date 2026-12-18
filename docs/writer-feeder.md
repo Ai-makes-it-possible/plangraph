@@ -1,9 +1,9 @@
 # Writer feeder
 
-`plangraph feed --once` fills available native Codex writer slots on the current
-host. Run the supplied `deploy/systemd/pg-feeder.service` and `.timer` every two
-minutes after configuring the host; these units are examples and are not installed
-by the CLI. `KillMode=process` lets detached supervisors and writers outlive the
+The shipped `deploy/systemd/pg-feeder.service` and `.timer` run
+`plangraph feed --once` in dry-run mode every two minutes after host setup.
+The CLI does not install these example units. For hosts approved for live
+operation, `KillMode=process` lets detached supervisors and writers outlive the
 oneshot tick. Launches disable cross-host overflow so admission and writer caps
 apply to the host that will execute them. The spawner can still queue/refuse if its
 local checks are stricter than the feeder policy. The service runs from the main
@@ -14,8 +14,9 @@ checkout contains `src/plangraph`, that source is prepended to the child module
 path so an older editable installation cannot silently change adapter contracts;
 additional caller module paths are preserved.
 
-`--dry-run` prints one JSON decision and never claims, spawns, writes a prompt,
-creates feeder state, or appends an event. Normal ticks append one JSON line to
+`--dry-run` prints one JSON decision without claiming work, spawning writers,
+writing prompts or appending live events. `--record-shadow` persists the
+shadow decision. Live ticks append one JSON line to
 `~/.local/state/plangraph/feeder/events.jsonl`, including refusals and adapter
 errors. Decisions are `idle`, `refused`, `would_spawn`, `pending` or `spawned`.
 Each row lists admission refusals in check order in `refusals`. A tick that
@@ -160,9 +161,18 @@ read has a 15-second limit. After a failed read, the feeder uses a cached value
 for at most one facts window (300 seconds by default). Without a fresh value it
 refuses as `windows_ram_unreadable`. Dry runs can read the cache.
 
-Live hosts admit by free RAM (D-5122). Free RAM above `ram_floor_bytes`, divided by
-`ram_per_run_bytes`, is `slots_by_ram`; the host's writer limit is its running writers
-plus `new_writers_allowed`. CPU pressure above `cpu_pressure_max_percent` (50% by
+Live hosts admit by free RAM above `ram_floor_bytes`, divided by
+`ram_per_run_bytes` to measure `slots_by_ram`. The host profile's
+`writer_places` or `max_writers` caps the resulting writer limit, with the
+feeder's configured limit as the fallback. Low work disk or a build queue with
+at least one waiting writer per pool slot pauses new writers. Active builds
+consume pool slots. Parked writers count toward the queue while their run
+is still active and their writer place has been released for the build lease.
+The native writer supervisor publishes the affected build host and the start
+of the wait during backoff, then clears the wait before retrying.
+The decision records the queue depth and limit, writer ceiling and the
+binding `no_writer_place` reason.
+CPU pressure above `cpu_pressure_max_percent` (50% by
 default) refuses new writers and reports the measured `some avg300` and the threshold.
 Facts files can supply `cpu_pressure_avg300`. Where the kernel has no
 `/proc/pressure/cpu` file (only a missing file counts; an unreadable or malformed one
@@ -338,3 +348,53 @@ pace and implementation or unseated review work is ready, oversight reports
 the alert even on ticks with zero admitted runs.
 The feeder fills those places through its usual admission policy. A successful
 Codex quota probe can clear unscoped 429 bookings captured before that call.
+
+## Scheduled shadow decisions
+
+For shadow rollout, install the shipped feeder service with its timer and clear
+any earlier command override. The unit runs with `--dry-run --record-shadow`.
+A dry tick evaluates capacity and work with the kill switch bypassed and marks
+its decision with `kill_switch_ignored` while the hold is present. It never claims
+or launches work. Hosts whose registry entry has explicit roles without
+`implement` return `non_writer_host` before a capacity or Keeper read.
+
+The scheduled tick atomically retains a 30-minute history in
+`~/.local/state/plangraph/feeder/shadow.json`. Each sample records the batches,
+host, idle slot count, stop reason and refusal list. The
+`plangraph oversight run --check feeder.shadow` report emits a `FEEDER-SHADOW`
+line with matching batches, shadow-only batches, actual-only placements and idle
+slots. Run the check on each feeder host. The report covers the local spawner's
+recorded placements and names a coverage gap when recent shadow samples are absent
+or some native run records are unreadable.
+
+See [Switching a feeder from shadow to live](../deploy/systemd/README.md#switching-a-feeder-from-shadow-to-live) for the service drop-in.
+
+## Windows task samples
+
+Schedule the native Windows executable to run
+`plangraph feed windows-ram-sample PATH` every two minutes. Use a file on a
+Windows volume readable from WSL under the service account. Set
+`PLANGRAPH_WINDOWS_RAM_SAMPLE` in the service environment to the WSL path of
+that file. This makes the service read the Windows task sample directly. A
+missing, stale or future sample refuses writer admission.
+
+## Independent admission limits
+
+The configured per-host writer cap bounds live RAM and CPU-based slots. The
+capacity line reports the effective limit and the decision's `limits` object
+reports the configured cap, provider quota reading and floor, and landing backlog.
+
+The CLI checks native batch scope through `pg-spawnd native-writer-policy
+duplicate-batch` before placement. The read-only check refuses a batch with
+an item or push ref already held by a native writer in the configured state.
+
+Set `landing_backlog_max` to enforce a backlog bound. The feeder uses
+`plangraph land-train waiting --repo PATH --format count` under the tick's discovery
+budget. This is the existing exact-head landing projection, with the same
+acceptance records and forge observations. The count excludes heads whose
+acceptance has invalidated under the current seat policy. The feeder refuses
+when the count exceeds the configured maximum or the projection cannot be read.
+
+The feeder also skips a family after `barren_family_pause_runs` failed ended
+implement attempts across hosts, among its recent attempts in the last day.
+The skip names the family and observed failure count.
