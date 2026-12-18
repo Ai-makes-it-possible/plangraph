@@ -33,6 +33,8 @@ For a same-repository pull request targeting the default branch, `select` first 
 
 Skill text (`skills/**/*.md` and `skills/<name>/evals/evals.json`) selects only `pytest`, whose affected run picks the skill tests; the skills that Rust embeds keep their Rust jobs, and a skill eval file beside any non-text path runs the full suite. A push to `main` of a merge commit whose first-parent diff (renames split into delete and add) is only skill text and Markdown that no Rust, worker, unit or CI check reads runs the fast jobs only and reports `tested=true` with evidence `text-only merge`; any other path runs the affected selection (D-7122).
 
+Changes to `.mcp.json` or the batch-writer procedures select Rust CI. The `pg-policy` configuration tests read both files.
+
 A rerun replaces the general Python shard telemetry and PostgreSQL fixture
 artifacts so downstream jobs can download them by the published names.
 

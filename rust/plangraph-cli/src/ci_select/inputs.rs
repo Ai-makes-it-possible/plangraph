@@ -173,6 +173,9 @@ const RUST_INPUTS: &[&str] = &[
     "deploy/omniroute/clients/*.jsonc",
     "deploy/omniroute/clients/models.md",
     "deploy/omniroute/README.md", // The gateway cutover tests read the deployed contract.
+    // Inputs for the pg-policy repository configuration tests.
+    ".mcp.json",
+    "skills/batch-writer/references/procedures.md",
 ];
 
 /// Match explicit Rust inputs, including glob stars that span directory separators.

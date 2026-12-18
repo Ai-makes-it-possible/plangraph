@@ -189,6 +189,7 @@ fn ci_select_selection_golden() {
                 | "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv"
                 | "AGENTS.md"
                 | "skills/fleet-handoff/SKILL.md"
+                | "skills/batch-writer/references/procedures.md"
                 | "tools/affected_tests.py"
                 | "tools/merge_batch_plan.py"
                 | ".github/actions/fleet-helper/action.yml"
@@ -209,8 +210,7 @@ fn ci_select_selection_golden() {
                 | "tests/test_fleet_snapshot.py"
                 | "tools/sync-openhands-profiles.py"
         ) {
-            // Checkout-relative test assets gain Rust coverage.
-            expected[2] = true;
+            expected[2] = true; // Checkout-relative test inputs gain Rust coverage.
         }
         assert_eq!(select(std::slice::from_ref(&path)), expected, "{path}");
     }
