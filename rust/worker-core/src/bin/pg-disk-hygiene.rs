@@ -197,12 +197,8 @@ fn execute_with(
                         .get()
                         .max(rows.unreadable_own_processes),
                 );
-                if let Some(fault) = &rows.degraded {
-                    reader_fault
-                        .borrow_mut()
-                        .get_or_insert_with(|| fault.clone());
-                }
             })
+            .and_then(HygieneInventory::require_complete)
             .inspect_err(|error| {
                 *reader_fault.borrow_mut() = Some(error.to_string());
             })
@@ -333,7 +329,7 @@ fn execute_with(
             }
         }
     }
-    if (budget.clock)() < end {
+    if usable.get() && (budget.clock)() < end {
         let (maintenance, by_device) = disk_hygiene::sweep_finished_runs_in(
             state,
             &pins,
@@ -344,9 +340,11 @@ fn execute_with(
             inventory,
             |tree| {
                 let (_, units) = load()?;
-                Ok(units
-                    .iter()
-                    .any(|path| path.starts_with(tree) || tree.starts_with(path)))
+                Ok(Guards {
+                    pinned: units,
+                    live: vec![],
+                }
+                .pin_protects(tree))
             },
         )?;
         if maintenance.freed_bytes != 0 {

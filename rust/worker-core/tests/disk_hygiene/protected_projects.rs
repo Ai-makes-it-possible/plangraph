@@ -109,7 +109,7 @@ fn run_checkout(repo: &Path, state: &Path, id: &str) -> std::path::PathBuf {
     tree
 }
 
-/// Reader failure leaves only locally owned, clean worktrees with a merged tip eligible.
+/// A reader outage stops the sweep. With complete evidence, only the idle merged tip is removed.
 #[test]
 fn unavailable_process_reader_keeps_live_and_unmerged_runs_but_sweeps_merged_runs() {
     let (tmp, repo, _) = fixture();
@@ -150,22 +150,44 @@ fn unavailable_process_reader_keeps_live_and_unmerged_runs_but_sweeps_merged_run
     }
     let pins = tmp.path().join("pins.json");
     fs::write(&pins, serde_json::json!([pinned]).to_string()).unwrap();
-    let mut child = Command::new("cat")
-        .current_dir(&busy)
-        .stdin(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let report = pg_worker_core::disk_hygiene::sweep_finished_runs(
-        &state,
-        &pins,
-        now,
-        std::time::Instant::now() + Duration::from_secs(20),
-        true,
-        |_| Err(std::io::Error::other("process reader incompatible")),
-    );
-    child.stdin.take();
-    child.wait().unwrap();
-    let report = report.unwrap();
+    let sweep = |inventory: &dyn Fn(
+        std::time::Instant,
+    ) -> std::io::Result<
+        pg_worker_core::disk_hygiene::HygieneInventory,
+    >| {
+        pg_worker_core::disk_hygiene::sweep_finished_runs(
+            &state,
+            &pins,
+            now,
+            std::time::Instant::now() + Duration::from_secs(20),
+            true,
+            inventory,
+        )
+        .unwrap()
+    };
+    let calls = std::cell::Cell::new(0);
+    let report = sweep(&|_| {
+        calls.set(calls.get() + 1);
+        if calls.get() == 1 {
+            Err(std::io::Error::other("process reader incompatible"))
+        } else {
+            Ok(Default::default())
+        }
+    });
+    assert_eq!(calls.get(), 1);
+    assert!(merged.exists() && busy.exists(), "{report:?}");
+    let report = sweep(&|_| {
+        let mut rows = pg_worker_core::disk_hygiene::HygieneInventory::default();
+        rows.degraded = Some("process reader incomplete".into());
+        Ok(rows)
+    });
+    assert!(merged.exists() && busy.exists(), "{report:?}");
+
+    let report = sweep(&|_| {
+        let rows = serde_json::json!({"version": 1, "cwds": [busy.as_os_str().as_encoded_bytes()],
+            "open_paths": [], "cargo_targets": []});
+        pg_worker_core::disk_hygiene::HygieneInventory::decode(rows.to_string().as_bytes())
+    });
     assert!(!merged.exists(), "{report:?}");
     assert!(live.exists());
     assert!(unmerged.exists());

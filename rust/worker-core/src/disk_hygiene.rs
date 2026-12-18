@@ -121,6 +121,14 @@ mod inventory {
             paths(&self.cargo_targets)
         }
 
+        /// Require complete process evidence before scheduled removal.
+        pub fn require_complete(self) -> io::Result<Self> {
+            match &self.degraded {
+                Some(reason) => Err(io::Error::other(reason.clone())),
+                None => Ok(self),
+            }
+        }
+
         /// Keep a scope with a known reference or unresolved foreign access.
         pub fn blocks(&self, scope: &Path) -> bool {
             self.blocking_reason(scope, Path::new(""), &[]).is_some()

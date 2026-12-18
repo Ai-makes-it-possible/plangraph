@@ -100,12 +100,10 @@ replaces the installed reader. Hosts with a privileged copy refresh it during
 after checking the artifact, ownership, mode, capability and versioned inventory
 response. Verify both legacy modes and the new mode before enabling hygiene. The helper
 serves as the fallback after denied direct access and is authoritative in
-reader mode. If direct access and the reader fail, hygiene can still use readable
-process evidence for owner-private paths when all unreadable processes lack
-the ability to bypass that privacy. The fallback counts unreadable processes
-owned by the hygiene user in `skipped`. Cleanup still checks readable
-references, leases, run ownership, and age. An incomplete inventory that cannot prove
-a path idle keeps the path. Apply reports a reader fault as a failed invocation
+reader mode. If both direct access and the reader fail, the fallback can count
+unreadable processes owned by the hygiene user in `skipped`. Scheduled cleanup
+requires a complete inventory. It also checks references, leases, run ownership
+and age. Apply reports a reader fault as a failed invocation
 and includes the named cause in the report and any associated pressure alert.
 Inspect the dry run after installing the bridge and binary, then enable apply.
 
@@ -143,11 +141,12 @@ configured worktree mounts. An ended run's clean checkout is eligible as soon
 as its recorded tip is an ancestor of the repository's local
 `refs/remotes/origin/main`. A detached checkout needs a recorded final tip
 different from its starting base. Older records can still use the three-day
-idle sweep with usable process inventory. If the privileged reader fails,
-the ended run must also have a writer supervisor lock, and readable process
-references, active run records, unit references, nested mounts and pins still
-veto removal. Hygiene reports the reader fault even when it removes a merged
-checkout. Run records and refs remain available for the separate approved reaper.
+idle sweep with complete process inventory. A failed or incomplete inventory
+stops further cleanup in that invocation. A complete direct inventory can
+authorize cleanup when the privileged reader is unavailable. Process and unit
+references, active run records, nested mounts and pins veto removal. Unit paths
+are resolved before checking aliases of the checkout. Run records and refs
+remain available for the separate approved reaper.
 
 Install the service and 30-minute timer under `~/.config/systemd/user/` and the
 binary under `~/.local/bin`. Set `PG_REPO`, `PG_WORKTREES`, `PG_PINS` in

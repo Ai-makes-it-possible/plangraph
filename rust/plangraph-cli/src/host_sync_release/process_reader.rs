@@ -26,17 +26,24 @@ fn require_landed(repo: &Path, head: &str) -> io::Result<()> {
     })
 }
 
-/// Report the installed helper's identity and inventory protocol in release readback.
-pub(super) fn current(home: &Path, receipt: &ReleaseReceipt) -> io::Result<Option<bool>> {
+/// Verify the installed reader's identity, with a live protocol probe for explicit checks.
+pub(super) fn current(
+    home: &Path,
+    receipt: &ReleaseReceipt,
+    check_reader: bool,
+) -> io::Result<Option<bool>> {
     if RealSys.home() != home || !receipt.binaries.contains_key(BINARY) {
         return Ok(None);
     }
     if !Path::new(READER).try_exists()? {
         return Ok(Some(false));
     }
-    deploy_process_reader::current(&RealSys)
-        .map(Some)
-        .map_err(io::Error::other)
+    let check = if check_reader {
+        deploy_process_reader::current
+    } else {
+        deploy_process_reader::artifact_current
+    };
+    check(&RealSys).map(Some).map_err(io::Error::other)
 }
 
 /// Refresh the privileged copy on each host already enrolled by the operator.
@@ -69,7 +76,7 @@ pub(super) fn refresh(repo: &Path, home: &Path, receipt: &ReleaseReceipt) -> io:
 pub(super) fn promote(repo: &Path, home: &Path) -> io::Result<()> {
     let lock = fs::File::open(state_path(home).join("release-install.lock"))?;
     lock.try_lock_shared().map_err(io::Error::other)?;
-    let receipt = current_readback(repo, home, false)?;
+    let receipt = current_readback(repo, home, false, false)?;
     let head = receipt["head"]
         .as_str()
         .ok_or_else(|| io::Error::other("release head missing"))?;

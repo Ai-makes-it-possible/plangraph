@@ -21,6 +21,7 @@ pub(super) struct BuildConfig {
 pub(super) struct BuildPolicy {
     profile: HostProfile,
     home: String,
+    state: PathBuf,
 }
 
 /// Read one local JSON configuration file, distinguishing a missing file from a bad one.
@@ -113,7 +114,16 @@ impl BuildConfig {
                 }
                 if let Some(mounts) = profile.env(&home, 0, &|_| None).remove(BUILD_MOUNTS) {
                     result.mounts = Some(mounts.into());
-                    result.policy = Some(BuildPolicy { profile, home });
+                    let state = env::var_os("XDG_STATE_HOME")
+                        .filter(|path| !path.is_empty())
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| Path::new(&home).join(".local/state"))
+                        .join("plangraph");
+                    result.policy = Some(BuildPolicy {
+                        profile,
+                        home,
+                        state,
+                    });
                 }
             }
         }
@@ -121,7 +131,7 @@ impl BuildConfig {
     }
 
     /// Resolve one placement with the configured drives and reject unmanaged cache fallback on workers.
-    pub(super) fn resolve(&self, pin: Option<&Placement>) -> io::Result<Placement> {
+    pub(super) fn resolve(&self, pin: Option<&Placement>, advance: bool) -> io::Result<Placement> {
         resolve_configured(
             self.mounts.as_deref(),
             env::var_os(FREE_PERCENT).as_deref(),
@@ -137,7 +147,15 @@ impl BuildConfig {
             },
             &BuildMountProbe,
             self.policy.as_ref(),
+            advance,
         )
+    }
+
+    /// A round-robin writer selects at admission even when readiness provided a tentative pin.
+    pub(super) fn round_robin(&self) -> bool {
+        self.policy
+            .as_ref()
+            .is_some_and(|policy| policy.profile.rule(DriveRole::Build) == Selection::RoundRobin)
     }
 }
 
@@ -148,7 +166,7 @@ impl BuildPolicy {
     }
     /// Match the same spelling that the host profile exports into its unit environment.
     fn path(&self, drive: &Drive) -> String {
-        expand_home(drive.path.trim_end_matches('/'), &self.home)
+        drive.expanded_path(&self.home)
     }
 
     /// Apply the per-drive floor at admission and on resume.
@@ -160,7 +178,11 @@ impl BuildPolicy {
     }
 
     /// Select from verified eligible samples by the profile rule.
-    pub(super) fn pick<'a>(&self, samples: &'a [Sample]) -> io::Result<(&'a Path, DiskSpace)> {
+    pub(super) fn pick<'a>(
+        &self,
+        samples: &'a [Sample],
+        advance: bool,
+    ) -> io::Result<(&'a Path, DiskSpace)> {
         let find = |drive: &Drive| {
             let path = self.path(drive);
             samples
@@ -168,15 +190,10 @@ impl BuildPolicy {
                 .find(|sample| sample.eligible == Some(true) && sample.mount == Path::new(&path))
         };
         let role = DriveRole::Build;
-        let cursor = if self.profile.rule(role) == Selection::RoundRobin {
-            let state = env::var_os("XDG_STATE_HOME")
-                .filter(|path| !path.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| Path::new(&self.home).join(".local/state"))
-                .join("plangraph");
-            self.profile.next_cursor(&state, role)?
-        } else {
-            0
+        let cursor = match self.profile.rule(role) {
+            Selection::RoundRobin if advance => self.profile.next_cursor(&self.state, role)?,
+            Selection::RoundRobin => self.profile.cursor(&self.state, role)?,
+            _ => 0,
         };
         let row = self
             .profile
@@ -196,4 +213,166 @@ impl BuildPolicy {
             },
         ))
     }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::cargo_build_target::MountProbe;
+    use std::{cell::Cell, ffi::OsStr};
+
+    const GIB: u64 = 1 << 30;
+
+    struct Drives {
+        paths: [PathBuf; 2],
+        free: Cell<[u64; 2]>,
+    }
+
+    impl MountProbe for Drives {
+        fn mount_points(&self) -> io::Result<Vec<PathBuf>> {
+            Ok(self.paths.to_vec())
+        }
+
+        fn identity(&self, path: &Path) -> io::Result<(u64, u64)> {
+            Ok((u64::from(self.paths.iter().any(|mount| mount == path)), 7))
+        }
+
+        fn writable(&self, _: &Path, _: bool) -> bool {
+            true
+        }
+
+        fn sample(&self, path: &Path) -> io::Result<DiskSpace> {
+            Ok(DiskSpace {
+                free: self.free.get()[usize::from(path == self.paths[1])] * GIB,
+                total: 100 * GIB,
+            })
+        }
+    }
+
+    fn fixture(home: &Path, first: &str, rule: &str) -> (BuildPolicy, Drives) {
+        let paths = [home.to_owned(), home.with_extension("other")];
+        fs::create_dir_all(&paths[1]).unwrap();
+        let profile = HostProfile::parse(&format!(
+            "host = 'fixture'\n[selection]\nbuild = '{rule}'\n[[drives]]\npath = '{first}'\nroles = ['build']\norder = 1\nmin_free_gb = 15\n[[drives]]\npath = '{}'\nroles = ['build']\norder = 2\nmin_free_gb = 1",
+            paths[1].display(),
+        )).unwrap();
+        (
+            BuildPolicy {
+                profile,
+                home: home.to_str().unwrap().into(),
+                state: home.join(".local/state/plangraph"),
+            },
+            Drives {
+                paths,
+                free: Cell::new([20, 30]),
+            },
+        )
+    }
+
+    fn resolve_profile(
+        policy: &BuildPolicy,
+        drives: &Drives,
+        advance: bool,
+    ) -> io::Result<PathBuf> {
+        let env = policy.profile.env(&policy.home, 0, &|_| None);
+        let chosen = resolve_configured(
+            env.get(BUILD_MOUNTS).map(OsStr::new),
+            Some(OsStr::new("10")),
+            None,
+            || panic!("profile cannot fall back"),
+            drives,
+            Some(policy),
+            advance,
+        )?;
+        Ok(chosen.mount.unwrap())
+    }
+
+    #[test]
+    fn home_root_drive_paths_expand_before_trimming() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap().join("home");
+        fs::create_dir(&home).unwrap();
+        for alias in ["~/", "$HOME/"] {
+            let (policy, drives) = fixture(&home, alias, "ordered");
+            assert_eq!(resolve_profile(&policy, &drives, false).unwrap(), home);
+        }
+    }
+
+    #[test]
+    fn profile_probes_preserve_round_robin_and_resolve_all_rules() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap().join("home");
+        fs::create_dir(&home).unwrap();
+        for (rule, expected) in [
+            ("most-free", 1),
+            ("ordered", 0),
+            ("pinned", 0),
+            ("round-robin", 0),
+        ] {
+            let (policy, drives) = fixture(&home, home.to_str().unwrap(), rule);
+            assert_eq!(
+                resolve_profile(&policy, &drives, false).unwrap(),
+                drives.paths[expected]
+            );
+            assert_eq!(
+                resolve_profile(&policy, &drives, false).unwrap(),
+                drives.paths[expected]
+            );
+            assert!(!home
+                .join(".local/state/plangraph/host-profile-cursor")
+                .exists());
+            drives.free.set([14, 30]);
+            if rule == "pinned" {
+                assert!(resolve_profile(&policy, &drives, false).is_err());
+            } else {
+                assert_eq!(
+                    resolve_profile(&policy, &drives, false).unwrap(),
+                    drives.paths[1]
+                );
+            }
+            drives.free.set([20, 9]);
+            assert_eq!(
+                resolve_profile(&policy, &drives, false).unwrap(),
+                drives.paths[0]
+            );
+            if rule == "round-robin" {
+                drives.free.set([20, 30]);
+                for (advance, selected) in [(true, 0), (false, 1), (false, 1), (true, 1), (true, 0)]
+                {
+                    assert_eq!(
+                        resolve_profile(&policy, &drives, advance).unwrap(),
+                        drives.paths[selected]
+                    );
+                }
+                drives.free.set([20, 9]);
+                assert_eq!(
+                    resolve_profile(&policy, &drives, true).unwrap(),
+                    drives.paths[0]
+                );
+            }
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn inventory_preserves_environment_mounts_with_malformed_registry() {
+    const FIXTURE: &str = "PG_TEST_INVENTORY_MOUNT";
+    if let Some(path) = env::var_os(FIXTURE).map(PathBuf::from) {
+        assert!(super::inventory().1.iter().any(|entry| entry.mount == path));
+        return;
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let config = temp.path().join("plangraph");
+    fs::create_dir(&config).unwrap();
+    fs::write(config.join("hosts.json"), "{").unwrap();
+    let offline = temp.path().join("offline");
+    let output = std::process::Command::new(env::current_exe().unwrap())
+        .args(["--exact", "cargo_build_target::profile::inventory_preserves_environment_mounts_with_malformed_registry"])
+        .env("XDG_CONFIG_HOME", temp.path())
+        .env(FIXTURE, &offline)
+        .env(BUILD_MOUNTS, &offline)
+        .output().unwrap();
+    assert!(output.status.success(), "{output:?}");
 }

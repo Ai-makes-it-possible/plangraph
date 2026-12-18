@@ -6,7 +6,7 @@ pub(crate) const READER: &str = "/usr/local/libexec/pg-process-cwds";
 const STAGING: &str = "/usr/local/libexec/.pg-process-cwds.";
 
 /// Require the landed release artifact, root ownership, executable mode and the required capability.
-pub(crate) fn current(sys: &dyn Sys) -> Result<bool, String> {
+pub(crate) fn artifact_current(sys: &dyn Sys) -> Result<bool, String> {
     let staged = sys.home().join(".local/bin/pg-process-cwds");
     let staged = staged
         .to_str()
@@ -17,14 +17,15 @@ pub(crate) fn current(sys: &dyn Sys) -> Result<bool, String> {
     }
     let (status, mode) = sys.run(&["stat", "-c", "%u:%g:%a", READER])?;
     let (capable, capabilities) = sys.run(&["getcap", READER])?;
-    if !status
-        || mode.trim() != "0:0:755"
-        || !capable
-        || capabilities.split_whitespace().last() != Some("cap_sys_ptrace=ep")
-    {
-        return Ok(false);
-    }
-    Ok(probe(sys, READER))
+    Ok(status
+        && mode.trim() == "0:0:755"
+        && capable
+        && capabilities.split_whitespace().last() == Some("cap_sys_ptrace=ep"))
+}
+
+/// Verify the installed artifact and its live inventory protocol.
+pub(crate) fn current(sys: &dyn Sys) -> Result<bool, String> {
+    Ok(artifact_current(sys)? && probe(sys, READER))
 }
 
 /// Verify the inventory protocol of a capability-bearing reader.
@@ -172,6 +173,13 @@ mod tests {
             old_protocol: true,
             ..Host::default()
         };
+        assert!(artifact_current(&host).unwrap());
+        assert!(host
+            .calls
+            .borrow()
+            .iter()
+            .flatten()
+            .all(|arg| arg != "--hygiene-references"));
         assert!(!current(&host).unwrap());
         assert_eq!(
             install_from_release(&host, &"a".repeat(64)).unwrap_err(),

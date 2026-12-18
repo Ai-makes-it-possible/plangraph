@@ -189,9 +189,10 @@ impl Cycle<'_> {
         let local_receipt = receipt_path(&shared, &self.sha, &config.host);
         if base == self.sha && receipt(&shared, &self.sha, &config.host)? {
             self.step = "readback";
-            if let Ok(release) = readback(repo, &self.sha, self.home, config.with_keeper_backup)
-                .map_err(|error| error.to_string())
-                .and_then(|value| tree(&value))
+            if let Ok(release) =
+                readback(repo, &self.sha, self.home, config.with_keeper_backup, true)
+                    .map_err(|error| error.to_string())
+                    .and_then(|value| tree(&value))
             {
                 return self.finish_cycle(release);
             }
@@ -258,7 +259,7 @@ impl Cycle<'_> {
         self.step = "install-units";
         snapshot.install_units(config, self.home)?;
         self.step = "readback";
-        let release = readback(repo, &self.sha, self.home, config.with_keeper_backup)
+        let release = readback(repo, &self.sha, self.home, config.with_keeper_backup, true)
             .map_err(|e| e.to_string())?;
         self.step = "binary-health";
         binary_health(repo, bin, &names)?;

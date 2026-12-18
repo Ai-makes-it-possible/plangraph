@@ -182,25 +182,46 @@ pub(crate) fn expand_home(value: &str, home: &str) -> String {
         .join(":")
 }
 
+impl Drive {
+    /// Expand the host home before normalizing the trailing slash on a mount path.
+    pub(crate) fn expanded_path(&self, home: &str) -> String {
+        let expanded = expand_home(&self.path, home);
+        expanded.trim_end_matches('/').to_owned()
+    }
+}
+
 impl HostProfile {
+    /// Read the next round-robin pick without creating or locking the cursor file.
+    pub(crate) fn cursor(&self, state: &Path, role: DriveRole) -> std::io::Result<u64> {
+        use std::{fs, io};
+        match fs::read_to_string(self.cursor_path(state, role)) {
+            Ok(text) => text.trim().parse::<u64>().map_err(io::Error::other),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Name the state file for one host and drive role.
+    fn cursor_path(&self, state: &Path, role: DriveRole) -> PathBuf {
+        state
+            .join("host-profile-cursor")
+            .join(format!("{}-{}", self.host, role.name()))
+    }
+
     /// Advance the persisted pick count for a round-robin role in the local state directory.
     pub fn next_cursor(&self, state: &Path, role: DriveRole) -> std::io::Result<u64> {
         use std::{fs, io, io::Write};
-        let dir = state.join("host-profile-cursor");
-        fs::create_dir_all(&dir)?;
-        let file = dir.join(format!("{}-{}", self.host, role.name()));
+        let file = self.cursor_path(state, role);
+        let dir = file.parent().unwrap();
+        fs::create_dir_all(dir)?;
         let _lock = crate::lockfile::lock_with_retry(
             &file.with_extension("lock"),
             std::time::Duration::from_secs(2),
             &mut rand::rng(),
         )
         .map_err(io::Error::other)?;
-        let current = match fs::read_to_string(&file) {
-            Ok(text) => text.trim().parse::<u64>().map_err(io::Error::other)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
-            Err(error) => return Err(error),
-        };
-        let mut pending = tempfile::NamedTempFile::new_in(&dir)?;
+        let current = self.cursor(state, role)?;
+        let mut pending = tempfile::NamedTempFile::new_in(dir)?;
         writeln!(pending, "{}", current.wrapping_add(1))?;
         pending.persist(file).map_err(|error| error.error)?;
         Ok(current)
@@ -397,7 +418,7 @@ impl HostProfile {
         let list = |role: DriveRole| {
             self.drives_for(role)
                 .iter()
-                .map(|d| d.path.trim_end_matches('/').to_owned())
+                .map(|d| d.expanded_path(home))
                 .collect::<Vec<_>>()
         };
         for (key, role) in [
@@ -411,7 +432,7 @@ impl HostProfile {
         }
         let root = |role, tail: &str| {
             self.pick(role, cursor, free_gb)
-                .map(|d| format!("{}/{tail}", d.path.trim_end_matches('/')))
+                .map(|d| format!("{}/{tail}", d.expanded_path(home)))
         };
         if let Some(path) = root(DriveRole::Build, "plangraph/cargo-target") {
             env.insert("PLANGRAPH_CARGO_TARGET_DIR".into(), path);

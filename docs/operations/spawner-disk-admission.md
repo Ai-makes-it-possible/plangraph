@@ -271,3 +271,8 @@ environment. A native writer requires a configured build mount, including when
 it resumes a run that previously used an unmounted Cargo target. A missing
 setting produces a `disk_low` refusal naming the host. The ordinary host probe
 also reads the profile so CLI, MCP and service launches see the same drives.
+
+Readiness probes leave the round-robin cursor unchanged. The receiving native
+writer advances it when admitting a new build mount. Maintenance inventory
+uses the configured environment mount list if the registry or profile is
+unreadable.

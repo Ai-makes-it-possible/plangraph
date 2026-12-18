@@ -38,7 +38,7 @@ impl Snapshot {
     ) -> Result<Self, String> {
         #[cfg(target_os = "linux")]
         let restore_process_reader =
-            super::super::readback(&config.repo, base, home, config.with_keeper_backup)
+            super::super::readback(&config.repo, base, home, config.with_keeper_backup, true)
                 .is_ok_and(|receipt| receipt["process_reader_current"] == true);
         #[cfg(not(target_os = "linux"))]
         let restore_process_reader = false;

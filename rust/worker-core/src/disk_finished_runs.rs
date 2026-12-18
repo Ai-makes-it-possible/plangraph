@@ -2,7 +2,7 @@
 use crate::{
     cleanup_policy::{self, Policy},
     disk_hygiene::{git, scan_until, Guards, HygieneInventory, Report},
-    disk_runtime, merged_sweep, reap_journal, reap_run_dirs, sweep_runs, worktree,
+    merged_sweep, reap_journal, reap_run_dirs, sweep_runs, worktree,
 };
 use serde_json::Value;
 use std::{
@@ -53,6 +53,7 @@ pub fn sweep_finished_runs_in(
     };
     reap_journal::directory(&root)?;
     let guards = Guards::load(pins, state)?;
+    let mut reader_failed = false;
     for entry in entries {
         if Instant::now() >= end {
             report
@@ -125,10 +126,13 @@ pub fn sweep_finished_runs_in(
             if !merged_run_tip && now.duration_since(newest).unwrap_or_default() <= IDLE {
                 return Ok(None);
             }
-            if referenced_by_unit(&worktree)?
-                || in_use(&worktree, &run, merged_run_tip, inventory(end), end)?
-                || Instant::now() >= end
-            {
+            if referenced_by_unit(&worktree)? {
+                return Err(io::Error::other("unit references run worktree"));
+            }
+            let processes = inventory(end)
+                .and_then(HygieneInventory::require_complete)
+                .inspect_err(|_| reader_failed = true)?;
+            if processes.blocks(&worktree) || Instant::now() >= end {
                 return Err(io::Error::other(
                     "process inventory or cleanup budget protects run",
                 ));
@@ -167,6 +171,9 @@ pub fn sweep_finished_runs_in(
             Err(error) => report
                 .skipped
                 .push(format!("{}: {error}", worktree.display())),
+        }
+        if reader_failed {
+            break;
         }
     }
     Ok((report, by_device))
@@ -237,38 +244,4 @@ fn ended_locally(row: &Value) -> bool {
             (unsafe { libc::kill(pid, 0) == -1 })
                 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
         })
-}
-
-/// A failed inventory only permits the narrow terminal-writer proof. Preserve readable vetoes.
-fn in_use(
-    worktree: &Path,
-    run: &Path,
-    ended: bool,
-    inventory: io::Result<HygieneInventory>,
-    end: Instant,
-) -> io::Result<bool> {
-    match inventory {
-        Ok(rows)
-            if rows.blocking_reason(worktree, Path::new(""), &[]) != Some("probe_unavailable") =>
-        {
-            Ok(rows.blocks(worktree))
-        }
-        result
-            if ended
-                && run
-                    .join("writer-supervisor.lock")
-                    .symlink_metadata()
-                    .is_ok_and(|meta| meta.is_file()) =>
-        {
-            if result
-                .as_ref()
-                .err()
-                .is_some_and(|error| error.kind() == io::ErrorKind::TimedOut)
-            {
-                return Err(io::ErrorKind::TimedOut.into());
-            }
-            Ok(disk_runtime::run_worktree_references(end)?.blocks(worktree))
-        }
-        result => result.map(|rows| rows.blocks(worktree)),
-    }
 }

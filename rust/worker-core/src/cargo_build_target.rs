@@ -57,10 +57,12 @@ pub struct BuildRoot {
     pub writable: bool,
 }
 
+/// Discover approved build roots. A bad profile cannot hide environment-configured mounts.
 pub fn inventory() -> (Vec<BuildRoot>, Vec<Sample>) {
-    let mounts = profile::BuildConfig::local()
-        .ok()
-        .and_then(|config| config.mounts);
+    let mounts = match profile::BuildConfig::local() {
+        Ok(config) => config.mounts,
+        Err(_) => env::var_os(BUILD_MOUNTS),
+    };
     disks::build_inventory_with(mounts.as_deref(), &BuildMountProbe)
 }
 pub trait MountProbe {
@@ -72,9 +74,14 @@ pub trait MountProbe {
     }
 }
 
-/// Resolve a new admission or revalidate the headroom on a saved run's mount.
+/// Admit a build or revalidate the headroom of an admitted mount.
 pub fn resolve(pin: Option<&Placement>) -> io::Result<Placement> {
-    profile::BuildConfig::local()?.resolve(pin)
+    profile::BuildConfig::local()?.resolve(pin, true)
+}
+
+/// Read placement for a readiness probe without advancing the selection cursor.
+pub fn preview() -> io::Result<Placement> {
+    profile::BuildConfig::local()?.resolve(None, false)
 }
 
 /// Admit a writer on the receiving host and replace old unmounted pins using its build drives.
@@ -94,7 +101,9 @@ pub fn resolve_native(pin: Option<&Placement>, resume: bool, host: &str) -> io::
         }
         if !resume {
             pin.revalidate()?;
-            return Ok(pin.clone());
+            if !config.round_robin() {
+                return Ok(pin.clone());
+            }
         }
     }
     if config.mounts.is_none() {
@@ -103,17 +112,28 @@ pub fn resolve_native(pin: Option<&Placement>, resume: bool, host: &str) -> io::
             config.host.as_deref().unwrap_or(host)
         )));
     }
-    config.resolve(mounted.map(|(pin, _)| pin))
+    let saved = mounted.map(|(pin, _)| pin).filter(|_| resume);
+    config.resolve(saved, true)
 }
 
 /// Resolve a trusted child invocation. An explicit pin is checked without sampling headroom.
 pub fn resolve_child() -> io::Result<Placement> {
+    resolve_child_with(|| resolve(None))
+}
+
+/// Check a trusted child's pin or preview its target without advancing placement.
+pub fn preview_child() -> io::Result<Placement> {
+    resolve_child_with(preview)
+}
+
+/// Revalidate an inherited pin or ask the caller to select a build target.
+fn resolve_child_with(select: impl FnOnce() -> io::Result<Placement>) -> io::Result<Placement> {
     match inherited_pin()? {
         Some(pin) => {
             pin.revalidate()?;
             Ok(pin)
         }
-        None => resolve(None),
+        None => select(),
     }
 }
 
@@ -193,7 +213,7 @@ pub fn resolve_with(
     legacy: impl FnOnce() -> io::Result<PathBuf>,
     probe: &impl MountProbe,
 ) -> io::Result<Placement> {
-    resolve_configured(list, percent, pin, legacy, probe, None)
+    resolve_configured(list, percent, pin, legacy, probe, None, false)
 }
 
 /// Apply profile selection to the same filesystem samples used by admission.
@@ -204,6 +224,7 @@ fn resolve_configured(
     legacy: impl FnOnce() -> io::Result<PathBuf>,
     probe: &impl MountProbe,
     policy: Option<&profile::BuildPolicy>,
+    advance: bool,
 ) -> io::Result<Placement> {
     if let Some(pin) = pin {
         pin.validate_with(probe)?;
@@ -270,7 +291,7 @@ fn resolve_configured(
         result
     })?;
     let (mount, space) = match policy.filter(|policy| policy.selects_by_rule()) {
-        Some(policy) => policy.pick(&samples)?,
+        Some(policy) => policy.pick(&samples, advance)?,
         None => (mount, space),
     };
     let (device, inode) = identities[mount];

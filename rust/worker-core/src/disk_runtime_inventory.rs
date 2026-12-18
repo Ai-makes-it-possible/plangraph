@@ -297,26 +297,7 @@ pub(super) fn scan_degraded_processes(
     let mut rows = HygieneInventory::default();
     for pid in process_dirs(root)? {
         remaining(deadline)?;
-        if let Some(row) = scan_pid(&pid?, deadline, Some(Partial::Degraded(uid)))? {
-            rows.merge(row);
-        }
-    }
-    remaining(deadline)?;
-    Ok(rows)
-}
-
-#[derive(Clone, Copy)]
-enum Partial {
-    Degraded(u32),
-    RunWorktree,
-}
-
-/// Collect readable process references as a veto for a separately locked, ended run.
-pub(crate) fn run_worktree_references(deadline: Instant) -> io::Result<HygieneInventory> {
-    let mut rows = HygieneInventory::default();
-    for pid in process_dirs(Path::new("/proc"))? {
-        remaining(deadline)?;
-        if let Some(row) = scan_pid(&pid?, deadline, Some(Partial::RunWorktree))? {
+        if let Some(row) = scan_pid(&pid?, deadline, Some(uid))? {
             rows.merge(row);
         }
     }
@@ -329,13 +310,13 @@ pub(crate) fn run_worktree_references(deadline: Instant) -> io::Result<HygieneIn
 fn scan_pid(
     pid: &Path,
     deadline: Instant,
-    partial: Option<Partial>,
+    degraded_uid: Option<u32>,
 ) -> io::Result<Option<HygieneInventory>> {
     let mut row = HygieneInventory::default();
     let start = match start_time(pid) {
         Ok(Some(start)) => start,
         Ok(None) => return Ok(None),
-        Err(error) => return partial_process(pid, partial, row, error),
+        Err(error) => return partial_process(pid, degraded_uid, row, error),
     };
     let scanned = (|| {
         let foreign = foreign_mounts(pid)?;
@@ -370,7 +351,7 @@ fn scan_pid(
     })();
     match (start_time(pid), scanned) {
         (Ok(time), _) if time != Some(start) => Ok(None),
-        (_, Err(error)) | (Err(error), _) => partial_process(pid, partial, row, error),
+        (_, Err(error)) | (Err(error), _) => partial_process(pid, degraded_uid, row, error),
         (Ok(_), Ok(())) => Ok(Some(row)),
     }
 }
@@ -378,7 +359,7 @@ fn scan_pid(
 /// Keep any readable references when the fallback cannot inspect the whole process.
 fn partial_process(
     pid: &Path,
-    partial: Option<Partial>,
+    degraded_uid: Option<u32>,
     mut row: HygieneInventory,
     error: io::Error,
 ) -> io::Result<Option<HygieneInventory>> {
@@ -388,10 +369,8 @@ fn partial_process(
     if error.kind() != io::ErrorKind::PermissionDenied {
         return Err(error);
     }
-    let uid = match partial {
-        Some(Partial::Degraded(uid)) => uid,
-        Some(Partial::RunWorktree) => return Ok(Some(row)),
-        None => return Err(error),
+    let Some(uid) = degraded_uid else {
+        return Err(error);
     };
     match process_access(pid, uid)? {
         Some(ProcessAccess::OwnUser) => {

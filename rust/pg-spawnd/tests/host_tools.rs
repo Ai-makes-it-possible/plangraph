@@ -262,3 +262,52 @@ fn native_admission_consults_target_profile_without_service_environment() {
     assert!(!run.join("worktree").exists());
     assert!(!root.join("legacy").exists());
 }
+
+/// Both host readiness commands leave the physical host's round-robin cursor untouched.
+#[cfg(target_os = "linux")]
+#[test]
+fn host_readiness_commands_do_not_advance_build_placement() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let mount = root.join("build");
+    let config = root.join("config/plangraph");
+    let profiles = root.join("configuration/hosts");
+    let state = root.join("state");
+    for dir in [&mount, &config, &profiles] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(
+        config.join("hosts.json"),
+        serde_json::json!({
+            "self": "fixture", "hosts": [{"id": "fixture", "repos": {"plangraph": {"root": root}}}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(profiles.join("fixture.toml"), format!(
+        "host = 'fixture'\n[selection]\nbuild = 'round-robin'\n[[drives]]\npath = '{}'\nroles = ['build']\norder = 1\n",
+        mount.display()
+    )).unwrap();
+    for verb in ["build-target", "startup-writability"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+            .args(["host", verb])
+            .env("HOME", &root)
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_STATE_HOME", &state)
+            .env("PG_TEST_BUILD_MOUNT", &mount)
+            .env("PLANGRAPH_SPAWN_STATE", &state)
+            .env_remove("PLANGRAPH_BUILD_MOUNTS")
+            .env_remove("PLANGRAPH_ADMITTED_CARGO_TARGET")
+            .env_remove("PLANGRAPH_DISK_MIN_FREE_PERCENT")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        if verb == "build-target" {
+            assert_eq!(report["mount"], serde_json::json!(mount));
+        } else {
+            assert_eq!(report["target_dir_ok"], true);
+        }
+        assert!(!state.join("plangraph/host-profile-cursor").exists());
+    }
+}
