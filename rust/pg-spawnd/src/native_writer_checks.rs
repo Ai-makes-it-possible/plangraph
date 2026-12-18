@@ -118,10 +118,7 @@ fn fast_checks_through_infra(
             // on the writer's host, where checks can allocate an isolated target.
             let no_slot = failure.contains("none is reserved for checks; nothing to wait for");
             let waited = failure.contains(&format!("nothing checked; no receipt for {head}"));
-            if let Some(remote) = placement["remote"]
-                .as_str()
-                .filter(|_| (no_slot || waited) && placement["host_busy_retry_from"].is_null())
-            {
+            if let Some(remote) = placement["remote"].as_str().filter(|_| no_slot || waited) {
                 placement = json!({
                     "host": record["host"].as_str().unwrap_or("local"),
                     "remote": null,
@@ -131,6 +128,7 @@ fn fast_checks_through_infra(
                         "remote check slot wait expired"
                     },
                     "fallback_from": remote,
+                    "host_busy_retry_from": placement["host_busy_retry_from"],
                 });
                 record["fast_check_placements"][head] = placement.clone();
                 driver.save(record).map_err(|error| (6, error))?;

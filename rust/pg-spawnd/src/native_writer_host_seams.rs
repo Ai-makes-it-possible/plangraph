@@ -16,6 +16,8 @@ thread_local! {
 pub(super) fn install(turn: Option<Vec<String>>, review: Option<Vec<String>>) {
     TURN.with(|slot| *slot.borrow_mut() = turn);
     REVIEW.with(|slot| *slot.borrow_mut() = review);
+    DISK.with(|slot| *slot.borrow_mut() = None);
+    DISK_LOCK_RECORD.with(|slot| *slot.borrow_mut() = None);
 }
 
 pub(super) fn turn() -> Option<Vec<String>> {
