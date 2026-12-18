@@ -196,7 +196,18 @@ pub(crate) fn plan(
             reference["head"] = json!(reference["head_sha"].as_str().unwrap_or("HEAD"));
         }
     }
-    let range = resolve(&reference)?;
+    let range = resolve(&reference);
+    // The ordinary CLI review validates its own checkout and references.
+    if range.is_err()
+        && repository_tools
+        && !inline
+        && args["card"]["review_parts"] != true
+        && reference["repo_id"].is_null()
+        && reference["paths"].is_null()
+    {
+        return Ok(None);
+    }
+    let range = range?;
     let scope = scoped_paths(&reference)?;
     let files =
         core::measure_review_patches(&range.root, &range.base, &range.head, scope.as_deref())
@@ -383,20 +394,5 @@ fn write_patch(root: &Path, relative: &str, bytes: &[u8]) -> Result<(), ToolErro
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A raw Git binary patch requires repository tools even without an omission flag.
-    #[test]
-    fn review_regression_split_inline_refuses_unmarked_binary_patch() {
-        let file = core::MeasuredPatch {
-            paths: vec!["blob.bin".into()],
-            bytes: b"diff --git a/blob.bin b/blob.bin\nGIT binary patch\nliteral 1\n".to_vec(),
-            item: None,
-            generated: false,
-            omitted: false,
-        };
-        let error = require_inline_safe(Path::new("."), &[file]).unwrap_err();
-        assert!(error.into_error_data().message.contains("binary patch"));
-    }
-}
+#[path = "review_part_scope_tests.rs"]
+mod tests;
