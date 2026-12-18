@@ -30,16 +30,13 @@ section's pre-work reading without fetching keeper data.
 2. Test first: write the test, see it fail for the right reason, then make the smallest
    change that passes. New code is Rust with Rust tests; no new Python, shell or Node
    source file and no new line in `tools/new_code_allowlist.txt` without an operator
-   D-id. Python is frozen (owner D-7207): when an item or a failing test needs a Python
-   change, port the capability and its tests to Rust in this batch (Rust code and Rust
-   tests, callers switched, the Python module and its tests deleted once nothing imports
-   them). Never write notes, logs or workarounds in place of the port.
-   For this repair, you may rewrite your own unpushed batch commits.
+   D-id. Python is frozen (D-7207). For a Python fix, port the capability and its tests to Rust in this batch,
+   switch callers, and delete the old implementation and tests once unused. Never write notes, logs or
+   workarounds in place of the port. For this repair, you may rewrite your own unpushed batch commits.
 3. Stay inside the item's files. Extend the existing implementation of each capability.
    Add no second copy.
-   Failing tests first: when a check, CI job or finding names failing tests, run only
-   those tests, fix them and rerun only them until green; then run the affected suite
-   once. Never start a fix round with the full suite.
+   Apply [test-coverage](../test-coverage/SKILL.md) in a fix round. Run only the named
+   failing tests until green, then run the affected suite once.
    For a failing test or review finding, commit a regression test for the whole class and record the search in the commit body as `Class-Search: <pattern> -> <n> hits, <m> changed`.
 4. Before the commit run the pre-commit checks in the procedures and fix until green.
    A Rust file under `tests/` or with `#[test]` never starts Python bare
@@ -90,6 +87,8 @@ section's pre-work reading without fetching keeper data.
   authorised owner for PRs, integration and landing under AGENTS.md.
 - Never change git config and never bypass a hook (`--no-verify`, `core.hooksPath`).
   Never work around a refusal of a tool, hook or guard: quote it verbatim in STATUS_FILE.
+- Complete the port before you rewrite your own unpushed batch commits after a language
+  refusal. Follow the brief's authority for any commit amend.
 - Never run `git push --dry-run` or the push gate yourself. The hook runs on every real
   push. A gate refusal comes back as its own short round.
 - Never weaken or delete a test to make it pass. Never run the full test suite. Never

@@ -161,7 +161,25 @@ fn windows_codex_sandbox_commits_in_writer_clone() {
 
 #[test]
 fn failed_dirty_writer_retains_a_patch_and_recovers_only_tracked_edits() {
-    let directory = tempfile::tempdir().unwrap();
+    const FIXTURE: &str = "PG_NATIVE_RECOVERY_FIXTURE";
+    let Some(root) = std::env::var_os(FIXTURE) else {
+        let root = tempfile::tempdir().unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        pg_worker_core::git_test_support::configure(&mut child, root.path());
+        let output = child
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(FIXTURE, root.path())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed; 0 failed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    };
+    let directory = tempfile::tempdir_in(root).unwrap();
     let (mut host, repo, _) = super::sandbox_tests::fixture_host(&directory);
     let state = directory.path().join("state");
     host.record_path = state.join("runs/run-recover/record.json");

@@ -61,14 +61,29 @@ fn declare_source_limit(root: &Path) {
     .unwrap();
 }
 
+/// Run the real hook with the workspace CLI and an isolated open-PR snapshot.
 fn hook(root: &Path, heads: &[&str], preflight: bool) -> Output {
+    let bin = tempfile::tempdir().unwrap();
+    let plangraph = test_python::cargo_binary("plangraph")
+        .expect("build plangraph-cli --bin plangraph in the test target");
+    std::os::unix::fs::symlink(plangraph, bin.path().join("plangraph")).unwrap();
+    pg_worker_core::executable_test_support::write_ready_script(
+        bin.path(),
+        "gh",
+        "#!/bin/sh\nprintf '%s\\n' '[]'\n",
+    );
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(
+        std::iter::once(bin.path().to_owned()).chain(std::env::split_paths(&inherited)),
+    )
+    .unwrap();
     let mut command = test_python::command();
     command
         .arg(source().join("tools/hooks/pre-push"))
         .arg("origin")
         .current_dir(root)
         .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("PATH", path)
         .env("HOME", root)
         .env("GIT_DIR", fixture_path(root, ".git"))
         .env("GIT_WORK_TREE", root)

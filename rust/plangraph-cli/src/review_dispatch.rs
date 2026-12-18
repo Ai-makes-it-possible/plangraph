@@ -3,7 +3,7 @@ use super::{
     completion, fallback, no_verdict, outcome::evaluate_seat_record, spawner_command, ReviewArgs,
     SeatOutcome, SeatVerdict,
 };
-use crate::review_git::ResolvedRange;
+use crate::review_git::{review_python, ResolvedRange};
 use crate::routing_policy::selected_seats;
 use pg_worker_core::run::record::run_dir;
 use serde_json::Value;
@@ -213,7 +213,7 @@ fn evaluate_seats(
                     .map(|seat| seat.family.clone())
                     .collect::<Vec<_>>(),
                 families,
-                Some(source_root),
+                &|| review_python(source_root),
             )?
             .is_empty())
     {

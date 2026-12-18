@@ -241,6 +241,10 @@ resume the same session.
 
 ## Pre-push tree isolation
 
+The pushed-tree fixtures exercise the real hook and the Cargo-built open-PR checker
+with an empty forge snapshot. When running `pg-hook` on its own, build
+`plangraph-cli --bin plangraph` into the same Cargo target first.
+
 The pre-push hook checks whitespace from the merge base of `origin/main` to
 each proposed branch head, using attributes from that head. An inherited
 whitespace error in that range refuses the push even when the invoking

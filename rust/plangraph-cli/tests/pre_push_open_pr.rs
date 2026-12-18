@@ -145,11 +145,19 @@ fn pre_push_open_train_head_depends_on_destination() {
         let output = diagnostics(&output);
         let allowed = target == "alpha";
         assert_eq!(accepted, allowed, "{target}: {output}");
-        if !allowed {
-            assert!(
+        match target {
+            "alpha" => assert!(!output.contains("open_pr_merged"), "{output}"),
+            "beta" | "beta-2" => assert!(
+                output.contains(&format!(
+                    "beta candidate {} lacks frozen train admission",
+                    fixture.head
+                )),
+                "{output}"
+            ),
+            _ => assert!(
                 output.contains(&format!("open_pr_merged {}", fixture.part)),
                 "{output}"
-            );
+            ),
         }
     }
 }

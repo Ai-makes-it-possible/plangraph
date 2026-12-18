@@ -169,6 +169,10 @@ fn test_workflow_gate_needs_every_always_job() {
         .unwrap()
         .strip_suffix(']')
         .unwrap();
+    let fast_suites = concat!(
+        "    if: &run-fast-suites ${{ !cancelled() ",
+        "&& needs.select.result != 'skipped' }}"
+    );
     for name in always.split(", ").map(|name| name.trim_matches('"')) {
         assert!(dependencies.split(", ").any(|item| item == name), "{name}");
         let job = workflow_job(name);
@@ -176,12 +180,14 @@ fn test_workflow_gate_needs_every_always_job() {
             job.lines().any(|line| line == "    needs: select"),
             "{name}"
         );
-        assert!(
-            job.lines().any(|line| line
-                == concat!(
-                    "    if: ${{ !cancelled() && needs.select.outputs.duplicate == '' ",
-                    "&& needs.select.result != 'skipped' }}"
-                )),
+        let condition = if name == "scrub" {
+            fast_suites
+        } else {
+            "    if: *run-fast-suites"
+        };
+        assert_eq!(
+            job.lines().find(|line| line.starts_with("    if: ")),
+            Some(condition),
             "{name}"
         );
     }
