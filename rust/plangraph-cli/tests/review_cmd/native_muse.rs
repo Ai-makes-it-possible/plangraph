@@ -12,7 +12,7 @@ struct ReviewFixture {
 }
 
 /// Configure the frontend with both native and legacy transports in an isolated checkout.
-fn review_fixture() -> ReviewFixture {
+fn review_fixture(pair: bool) -> ReviewFixture {
     let (tmp, work, _, base) = init_repo_with_origin();
     fs::write(work.join("caller.rs"), "pub fn caller() {}\n").unwrap();
     git(&work, &["add", "caller.rs"]);
@@ -26,11 +26,13 @@ fn review_fixture() -> ReviewFixture {
         bin.join("pg-spawnd"),
         r#"#!/bin/sh
 printf 'supervisor:%s\n' "$1" >> "$MUSE_FIXTURE_LOG"
-cat >/dev/null
+case "$1" in
+  review-route|review-parts) cat >/dev/null;;
+  *) exit 2;;
+esac
 case "$1" in
   review-route) printf '%s\n' "$MUSE_FIXTURE_ROUTE";;
   review-parts) printf '%s\n' "$MUSE_FIXTURE_SEATS";;
-  *) exit 2;;
 esac
 "#,
     );
@@ -73,7 +75,6 @@ fi
             approval.to_str().unwrap(),
             "--state",
             state.to_str().unwrap(),
-            "--seats",
             "--no-fetch",
         ])
         .env_remove("PLANGRAPH_SPAWNER_CMD")
@@ -83,6 +84,9 @@ fi
         .env("MUSE_FIXTURE_LOG", &log)
         .env("PYTHONPATH", repo_root().join("src"))
         .env("XDG_STATE_HOME", tmp.path().join("site-state"));
+    if pair {
+        command.arg("--seats");
+    }
     ReviewFixture {
         _tmp: tmp,
         command,
@@ -123,7 +127,7 @@ fn passing_seat(id: &str, leg: &Value, head: &str) -> Value {
 /// Exercise the native transport and the legacy route when its supervisor is absent.
 #[test]
 fn review_uses_muse_seats_or_falls_back_when_the_supervisor_is_unavailable() {
-    let mut fixture = review_fixture();
+    let mut fixture = review_fixture(true);
     fixture.command.arg("--dry-run");
     let muse = muse_leg();
     let opencode = opencode_leg();
@@ -167,7 +171,7 @@ fn review_uses_muse_seats_or_falls_back_when_the_supervisor_is_unavailable() {
         );
         assert_eq!(
             fs::read_to_string(&fixture.log).unwrap(),
-            format!("{ROUTE_PREVIEW}{dispatch}")
+            format!("{ROUTE_PREVIEW}{dispatch}supervisor:render-review-order\n")
         );
     }
 }
@@ -175,13 +179,12 @@ fn review_uses_muse_seats_or_falls_back_when_the_supervisor_is_unavailable() {
 /// A legacy route can select Muse as a replacement without changing transport.
 #[test]
 fn review_keeps_a_legacy_muse_replacement_on_the_legacy_transport() {
-    let mut fixture = review_fixture();
+    let mut fixture = review_fixture(false);
     let (first, muse, second) = (opencode_leg(), muse_leg(), second_leg());
     let mut legacy_route = route(&first, &second);
     legacy_route["legs"] = json!([first, muse, second]);
     let original = json!({"seats":[
-        {"run_id":"run-first","status":"failed","exit_code":1,"chosen_leg":first},
-        passing_seat("run-second", &second, &fixture.head)
+        {"run_id":"run-first","status":"failed","exit_code":1,"chosen_leg":first}
     ]});
     let replacement = passing_seat("run-replacement", &muse, &fixture.head);
     let result = fixture
@@ -207,7 +210,7 @@ fn review_keeps_a_legacy_muse_replacement_on_the_legacy_transport() {
 /// Passing individual verdicts cannot approve a group that requires complete joined evidence.
 #[test]
 fn review_refuses_incomplete_or_unjoined_native_seats_before_evaluation() {
-    let mut fixture = review_fixture();
+    let mut fixture = review_fixture(true);
     let (muse, second) = (muse_leg(), second_leg());
     fixture
         .command
@@ -248,5 +251,28 @@ fn review_refuses_incomplete_or_unjoined_native_seats_before_evaluation() {
             !fixture.approval.exists(),
             "{field} receipt approved the head"
         );
+    }
+}
+
+/// An ordinary dispatch must return exactly one record before it can approve.
+#[test]
+fn review_rejects_zero_or_multiple_records_for_an_ordinary_slot() {
+    let mut fixture = review_fixture(false);
+    let muse = muse_leg();
+    let second = second_leg();
+    let first = passing_seat("run-first", &muse, &fixture.head);
+    let extra = passing_seat("run-extra", &second, &fixture.head);
+    fixture
+        .command
+        .env("MUSE_FIXTURE_ROUTE", route(&muse, &second).to_string());
+    for rows in [vec![], vec![first.clone(), extra]] {
+        let result = fixture
+            .command
+            .env("MUSE_FIXTURE_SEATS", json!({"seats": rows}).to_string())
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2), "{result:?}");
+        assert!(String::from_utf8_lossy(&result.stderr).contains("expected 1 run record"));
+        assert!(!fixture.approval.exists());
     }
 }

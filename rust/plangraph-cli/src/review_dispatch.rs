@@ -174,6 +174,17 @@ fn evaluate_seats(
     args: &ReviewArgs,
     alternate: Option<&str>,
 ) -> Result<Vec<SeatOutcome>, String> {
+    let pair = requires_distinct_families(args.seats, alternate);
+    let missing_pair = || format!("SEAT {slot}/{total} verdict=MISSING second family");
+    if pair && records.len() != 2 {
+        return Err(missing_pair());
+    }
+    if !pair && records.len() != 1 {
+        return Err(format!(
+            "SEAT {slot}/{total}: expected 1 run record, received {}",
+            records.len()
+        ));
+    }
     let outcomes: Vec<SeatOutcome> = records
         .into_iter()
         .map(|rec| {
@@ -205,19 +216,18 @@ fn evaluate_seats(
             Ok(seat)
         })
         .collect::<Result<_, String>>()?;
-    if requires_distinct_families(args.seats, alternate)
-        && (outcomes.len() != 2
-            || selected_seats(
-                &outcomes
-                    .iter()
-                    .map(|seat| seat.family.clone())
-                    .collect::<Vec<_>>(),
-                families,
-                Some(source_root),
-            )?
-            .is_empty())
+    if pair
+        && selected_seats(
+            &outcomes
+                .iter()
+                .map(|seat| seat.family.clone())
+                .collect::<Vec<_>>(),
+            families,
+            Some(source_root),
+        )?
+        .is_empty()
     {
-        return Err(format!("SEAT {slot}/{total} verdict=MISSING second family"));
+        return Err(missing_pair());
     }
     Ok(outcomes)
 }
