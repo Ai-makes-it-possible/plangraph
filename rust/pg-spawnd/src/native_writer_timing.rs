@@ -111,9 +111,9 @@ fn execute_one_turn(
         record["resumes"] = json!(0);
     }
     let language_refusal = if result.is_ok() {
-        driver.language_refusal().map_err(|error| (6, error))?
+        driver.language_refusal()
     } else {
-        None
+        Ok(None)
     };
     if let Some(head) = record["gitconfig_gate_failure"]
         .is_null()
@@ -130,7 +130,7 @@ fn execute_one_turn(
             record["writer_slice_keys"] = json!(owned);
         }
         driver.save(record).map_err(|e| (6, e))?;
-        if result.is_ok() && language_refusal.is_none() {
+        if result.is_ok() && matches!(&language_refusal, Ok(None)) {
             require_committed_worktree(driver)?;
             let receipt = match driver.define_writer_slices(record, &head) {
                 Ok(Some(report)) => {
@@ -154,7 +154,6 @@ fn execute_one_turn(
     }
     driver.save(record).map_err(|e| (6, e))?;
     result
-        .map(|session| (session, language_refusal))
         .map_err(|e| {
             let code = if e.starts_with(pg_worker_core::host_readiness::SANDBOX_UNAVAILABLE) {
                 2
@@ -172,6 +171,7 @@ fn execute_one_turn(
             };
             (code, e)
         })
+        .and_then(|session| Ok((session, language_refusal.map_err(|error| (6, error))?)))
 }
 
 /// Require a clean index and tracked worktree at a writer boundary.
