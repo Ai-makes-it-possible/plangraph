@@ -20,8 +20,9 @@ The CI dependency test checks that both Linux Rust jobs use the shared hashed lo
 running the fast-check integration tests.
 The hermetic landing fixture uses `plangraph ci executable --spawnd` to find the
 dispatcher staged beside its fixture CLI, so the test can keep its stub-only `PATH`.
-The remote prompt fixture uses the selected test CLI or builds it from the checkout
-before passing its path to the isolated worker.
+The remote prompt test uses the shared `train_cli` fixture during setup. The fixture
+gives a cold checkout build its own deadline and shares one build across xdist workers
+before the test passes the CLI path to its isolated worker.
 
 The selector's optional PostgreSQL pass needs both the server binaries and
 `psycopg` in the test interpreter to start a throwaway cluster. It reports a
