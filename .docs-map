@@ -309,3 +309,7 @@ rust/pg-train-model/tests/protocol*.rs -> rust/pg-train-model/README.md
 rust/plangraph-cli/src/evidence.rs -> docs/operations/windows-popup-diagnostics.md
 rust/plangraph-cli/src/evidence/popup.rs -> docs/operations/windows-popup-diagnostics.md
 rust/plangraph-cli/tests/popup_evidence.rs -> docs/operations/windows-popup-diagnostics.md
+rust/worker-core/src/compiler_cache.rs -> docs/host-tools.md
+rust/plangraph-cli/src/setup_compiler_cache.rs -> docs/host-tools.md
+deploy/systemd/plangraph-sccache.service -> docs/host-tools.md
+deploy/systemd/plangraph-sccache-check.* -> docs/host-tools.md

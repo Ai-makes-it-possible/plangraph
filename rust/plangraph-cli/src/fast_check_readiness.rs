@@ -73,6 +73,7 @@ pub(super) fn compile(
         slot.primary(),
         pg_worker_core::cargo_pool::host_cores(),
         None,
+        pg_worker_core::rust_build::BuildMode::Suite,
     )?;
     let mut stdout = tempfile::tempfile()?;
     prepare.stdout(stdout.try_clone()?);

@@ -77,3 +77,13 @@ hosts = ["keeper"]
 dedup = "retirement.overdue:<host>:<subject>"
 to = ["attended-impl"]
 clear_after = 1
+
+[[check]]
+id = "cargo.cache"
+signal = "shared compiler cache connection and server hit and error counters"
+algorithm = "threshold"
+period = 120
+hosts = ["worker", "keeper", "wsl"]
+dedup = "cargo.cache:<host>:<normalized reason>"
+to = ["orchestrator", "overseer"]
+clear_after = 1
