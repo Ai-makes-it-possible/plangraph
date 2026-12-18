@@ -57,7 +57,7 @@ fn exit_0_with_repeating_warning_fires() {
         .collect::<Vec<_>>()
         .join("\n");
     probe.commands.insert(
-        "journalctl --user -u fixture.service --since -60min -p warning --output=json --no-pager"
+        "journalctl --user -u fixture.service --since -60min -p warning --output=json --output-fields=MESSAGE --no-pager"
             .into(),
         (0, rows),
     );
@@ -76,4 +76,29 @@ fn baseline_unit_is_silent_until_new_one() {
     let signals = new_failed("fixture", &current, &accepted);
     assert_eq!(signals.len(), 1);
     assert_eq!(signals[0].subject, "system/new.service");
+}
+
+/// Every deployed timer has a period, including dynamically installed templates.
+#[test]
+fn every_deployed_timer_has_an_oversight_period() {
+    use crate::oversight::config::{Config, BUILTIN};
+    let config = Config::parse(BUILTIN).unwrap();
+    let periods = config.timer_periods();
+    let manifest = crate::deploy_manifest::Manifest::parse(super::units::MANIFEST).unwrap();
+    let missing: Vec<_> = manifest
+        .unit
+        .iter()
+        .filter(|family| family.not_deployed.is_none())
+        .flat_map(|family| {
+            family
+                .installer
+                .as_ref()
+                .map_or(&family.files, |installer| &installer.renders)
+        })
+        .filter(|name| name.ends_with(".timer") && !periods.contains_key(name.as_str()))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "missing configured periods: {missing:?}"
+    );
 }

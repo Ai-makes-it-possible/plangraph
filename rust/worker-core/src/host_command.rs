@@ -89,7 +89,26 @@ pub fn output_before(
     timeout: Duration,
     work: Option<Instant>,
 ) -> io::Result<Vec<u8>> {
-    let stdout = tempfile::tempfile()?;
+    output_file_before(command, timeout, work, read_bounded)
+}
+
+/// Consume successful file-backed output without loading the whole payload in memory.
+pub fn output_file(
+    command: &mut Command,
+    timeout: Duration,
+    decode: impl FnOnce(File) -> io::Result<()>,
+) -> io::Result<()> {
+    output_file_before(command, timeout, None, decode)
+}
+
+/// Apply the deadline before reading the captured output.
+fn output_file_before<T>(
+    command: &mut Command,
+    timeout: Duration,
+    work: Option<Instant>,
+    decode: impl FnOnce(File) -> io::Result<T>,
+) -> io::Result<T> {
+    let mut stdout = tempfile::tempfile()?;
     isolate_git(command);
     command.stdout(stdout.try_clone()?).stderr(Stdio::null());
     let window = work.map(|end| {
@@ -104,7 +123,8 @@ pub fn output_before(
         false,
         |status| {
             if status.success() {
-                read_bounded(stdout)
+                stdout.rewind()?;
+                decode(stdout)
             } else {
                 Err(io::Error::other("command failed"))
             }
@@ -114,19 +134,28 @@ pub fn output_before(
 
 /// Run one command within the supplied deadline and preserve its exit status.
 pub fn capture(command: &mut Command, timeout: Duration) -> io::Result<Output> {
+    capture_with_stdout_limit(command, timeout, 1024 * 1024)
+}
+
+/// Use a command-specific stdout budget while retaining the default stderr budget.
+pub fn capture_with_stdout_limit(
+    command: &mut Command,
+    timeout: Duration,
+    stdout_limit: usize,
+) -> io::Result<Output> {
     isolate_git(command);
-    capture_output(command, timeout, true)
+    capture_output(command, timeout, Some(stdout_limit))
 }
 
 /// Run a bounded tool step with its prepared environment and report complete output.
 pub fn capture_task(command: &mut Command, timeout: Duration) -> io::Result<Output> {
-    capture_output(command, timeout, false)
+    capture_output(command, timeout, None)
 }
 
 fn capture_output(
     command: &mut Command,
     timeout: Duration,
-    bounded_output: bool,
+    stdout_limit: Option<usize>,
 ) -> io::Result<Output> {
     let stdout = tempfile::tempfile()?;
     let stderr = tempfile::tempfile()?;
@@ -136,19 +165,25 @@ fn capture_output(
     run_bounded(command, Some(timeout), None, &mut false, false, |status| {
         Ok(Output {
             status,
-            stdout: read_output(stdout, bounded_output)?,
-            stderr: read_output(stderr, bounded_output)?,
+            stdout: read_output(stdout, stdout_limit)?,
+            stderr: read_output(stderr, stdout_limit.map(|_| 1024 * 1024))?,
         })
     })
 }
 
-fn read_output(mut file: File, bounded: bool) -> io::Result<Vec<u8>> {
-    if bounded {
-        return read_bounded(file);
-    }
+/// Read the command output up to its declared limit, if any.
+fn read_output(mut file: File, limit: Option<usize>) -> io::Result<Vec<u8>> {
     file.rewind()?;
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
+    if let Some(limit) = limit {
+        file.take((limit as u64).saturating_add(1))
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > limit {
+            return Err(io::Error::other("command output too large"));
+        }
+    } else {
+        file.read_to_end(&mut bytes)?;
+    }
     Ok(bytes)
 }
 
@@ -263,14 +298,8 @@ fn poll_child(
     child.try_wait().map(|status| status.map(Some))
 }
 
-fn read_bounded(mut file: File) -> io::Result<Vec<u8>> {
-    file.rewind()?;
-    let mut bytes = Vec::new();
-    file.take(1024 * 1024 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > 1024 * 1024 {
-        return Err(io::Error::other("command output too large"));
-    }
-    Ok(bytes)
+fn read_bounded(file: File) -> io::Result<Vec<u8>> {
+    read_output(file, Some(1024 * 1024))
 }
 
 #[cfg(test)]

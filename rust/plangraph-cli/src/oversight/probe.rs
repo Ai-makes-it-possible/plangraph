@@ -54,6 +54,22 @@ pub(super) trait Probe: Send + Sync {
     fn list_dir(&self, path: &Path) -> Result<Vec<PathBuf>, String>;
     /// Capture a bounded read-only observation command.
     fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, String>;
+    /// Read line-oriented command output without enforcing the small capture budget.
+    fn lines(
+        &self,
+        program: &str,
+        args: &[&str],
+        visit: &mut dyn FnMut(&str) -> io::Result<()>,
+    ) -> Result<(), String> {
+        let output = self.run(program, args)?;
+        if output.code != Some(0) {
+            return Err(format!("{program} failed"));
+        }
+        for line in output.stdout.lines() {
+            visit(line).map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
     /// Read free and total filesystem bytes.
     fn statvfs(&self, path: &Path) -> Result<Disk, String>;
     /// Read a bounded keeper response.
@@ -168,6 +184,29 @@ impl Probe for SystemProbe {
             code: out.status.code(),
             stdout,
         })
+    }
+
+    /// Read completed command output line by line from its bounded-time spool.
+    fn lines(
+        &self,
+        program: &str,
+        args: &[&str],
+        visit: &mut dyn FnMut(&str) -> io::Result<()>,
+    ) -> Result<(), String> {
+        use std::io::{BufRead, BufReader};
+        let mut command = Command::new(program);
+        command
+            .args(args)
+            .envs(&self.env)
+            .env("LC_ALL", "C")
+            .env("TZ", "UTC");
+        pg_worker_core::host_command::output_file(&mut command, COMMAND_TIMEOUT, |file| {
+            for line in BufReader::new(file).lines() {
+                visit(&line?)?;
+            }
+            Ok(())
+        })
+        .map_err(|error| format!("{program}: {error}"))
     }
 
     /// Read free and total filesystem bytes.

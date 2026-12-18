@@ -91,6 +91,28 @@ pub(super) fn parse_pages(raw: &str, field: Option<&str>) -> Result<Vec<Value>, 
     Ok(result)
 }
 
+/// Read the larger failed-step excerpt within the forge request deadline.
+fn read_failed_log(command: &mut Command) -> Result<String, String> {
+    let output = pg_worker_core::host_command::capture_with_stdout_limit(
+        command,
+        std::time::Duration::from_secs(60),
+        8 * LOG_CAP,
+    )
+    .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err("failed step log unavailable".into());
+    }
+    String::from_utf8(output.stdout).map_err(|_| "non-UTF8 failed step log".into())
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_step_log_uses_the_larger_capture_budget() {
+    let mut command = Command::new("head");
+    command.args(["-c", "1500000", "/dev/zero"]);
+    assert_eq!(read_failed_log(&mut command).unwrap().len(), 1_500_000);
+}
+
 impl Github for Gh {
     fn pages(&mut self, endpoint: &str, field: Option<&str>) -> Result<Vec<Value>, String> {
         let raw = command(
@@ -144,13 +166,7 @@ impl Github for Gh {
             "--repo",
             &self.repo,
         ]);
-        let output =
-            pg_worker_core::host_command::capture(&mut command, std::time::Duration::from_secs(60))
-                .map_err(|error| error.to_string())?;
-        if !output.status.success() || output.stdout.len() > 8 * LOG_CAP {
-            return Err("failed step log unavailable".into());
-        }
-        String::from_utf8(output.stdout).map_err(|_| "non-UTF8 failed step log".into())
+        read_failed_log(&mut command)
     }
     fn flake_artifacts(&mut self, run: u64) -> Result<Vec<Value>, String> {
         self.pages(
