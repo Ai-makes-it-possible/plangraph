@@ -256,6 +256,10 @@ chosen leg, served model/family with witness kind (a structured claude `system/i
 attempts with provider stop details, job id, pid, and stdout tail. The watchdog recovers the host lifecycle journal before delivering one Keeper attempt per terminal run ID, including runs without a routed leg. Fleet sessions and hand-run harnesses register with the same journal. See [daily attempt coverage](stall-watchdog.md#daily-attempt-coverage) for fleet-wide reporting. Rust review seat evidence exports `tested` from the standalone `TESTS:` report.
 These records are the only source for `--review-of`; unknown ids refuse. Supervisors start in their own systemd user scope (`cli.scope_argv`; `PLANGRAPH_SUPERVISOR_SCOPE=0` opts out) so a caller's handoff does not end the run, and record `supervisor_pid`; a gone supervisor whose record holds the child's exit keeps that real exit instead of `orphaned`; a route refusal keeps its skip list in `skipped`, not `error`. A run is settled when its saved record has `ended`; `spawn --wait` and `wait RUN_ID` both exit by that record (completed 0; failed, refused, stopped and cancelled the nonzero `exit_code`, else 1) and a bounded spawn returns the running acknowledgement only for `--wait 0` or when the bound ends first. The supervisor reloads the exact saved run (the `run_id` the refusal exception carries), logs one `SPAWN <run> <STATUS>` line (`ALERT` when refused) and sends no second notification: a forwarded native refusal (`origin_receipt`) is announced by the target host only. Linux supervisors record their process start-time token; non-Linux supervisor startup skips the `/proc` import and lookup. POSIX orphan checks attempt the `/proc` lookup when a recorded start-time token is present, even on non-Linux hosts. A reused supervisor pid ends the run as `orphaned` before signaling; matching or unreadable start-time evidence retains the POSIX missing-process check (permission denied means alive). Windows orphan checks return before importing process-stat helpers or signaling.
 
+The local supervisor scan also settles Linux `affected-tests` records using
+the runner PID and its recorded start tick. These records do not represent
+writer or reviewer seats.
+
 A dry run records its plan or refusal without publishing a completion.
 A Keeper seat admission refusal includes the HTTP status and masked error.
 Use `plangraph review` without `--item` for a train review that has no single Keeper binding.
@@ -284,6 +288,10 @@ returns a value error with exit 1. Native and checkout MCP spawns validate the
 adapter duration before admission and use the requested budget after admission.
 
 Native writer records also carry the owning Rust process as `pid` and `pid_start`. Reconciliation uses that pair when available so records written by earlier resume commands follow the current supervisor even if they still carry the launch supervisor's fields.
+
+Legacy dispatchers that recorded a supervisor stderr PID sidecar without a
+child start tick settle once that supervisor is gone. A verified live child
+continues to retain the running record.
 Writing run roles (implement/fix) guard shared .git/config against in-place mutations (e.g. core.autocrlf), restoring original bytes and failing the run if changed. The spawner kills only the process tree it started: the root is proven ours at spawn (direct child, own group; or Job Object member), a snapshot of its descendants is taken before any signal, and a kill is verified (up to 10 s). Survivors fail the run with reason `kill_incomplete` (event `kill_incomplete`, `survivors` pids): no fall-through leg, no second writer. Runs use argv exec only (no shell wrapper), enforced by a static guard test.
 
 Slice 1 cancellation with survivors ends the run as `failed` with reason `kill_incomplete` and never publishes `cancelled`; already-terminal cancellation results keep their status and exit code. Leg probes track spawned job IDs (not shared working directories), wait at most five seconds per launch/cancel/monitor cleanup operation, and attempt every owned job even after an error. Incomplete cleanup retains the temporary directory and reports the error. A canceled probe propagates cancellation after cleanup, with any cleanup error as the cause. `setsid` containment and periodic reaping are not implemented yet.

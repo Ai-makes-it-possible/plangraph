@@ -2,6 +2,8 @@
 
 The keeper uses PostgreSQL. The contract, storage, and migration tests exercise
 that backend, with its own PostgreSQL service in CI.
+The Rust storage-schema fixture can also use the test runner's disposable
+PostgreSQL cluster for a local run.
 
 ## Selecting the backend
 

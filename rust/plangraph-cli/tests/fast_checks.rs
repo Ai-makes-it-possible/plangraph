@@ -1,12 +1,26 @@
+#[path = "fast_checks/paths.rs"]
+mod paths;
+#[path = "fast_checks/plan.rs"]
+mod plan;
+#[path = "support/fast_check_paths.rs"]
+mod runtime_paths;
 #[cfg(test)]
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
-use pg_worker_core::{
-    cargo_build_target::{BUILD_MOUNTS, PIN_ENV},
-    fast_check_stamp::{self as stamp, Check},
+use paths::fast_checks_with_fixture_target;
+use pg_worker_core::fast_check_stamp::{self as stamp, Check};
+use plan::{guard_runs, plan_line};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
 };
-use std::{fs, path::Path, process::Command};
+
+/// Resolve the checkout relative to the manifest supplied by the test runner.
+fn repo_root() -> PathBuf {
+    test_python::cargo_manifest::manifest_dir().join("../..")
+}
 
 fn git(root: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -46,54 +60,22 @@ fn publish_green_receipt(writer: &Path, head: &str) {
     .unwrap();
 }
 
-/// How often a plan runs the bare-Python guard: as its own step, plus once inside the affected
-/// tests when their selection holds it.
-fn guard_runs(root: &std::path::Path, plan: &str, changed: &str) -> usize {
-    let own =
-        plan.contains("rust-test-env: python3 -m pytest -q tests/test_spawner_import_guard.py");
-    let selection = test_python::command()
-        .current_dir(root)
-        .args([
-            "tools/affected_tests.py",
-            "--base",
-            "origin/main",
-            "--local",
-            "--files-only",
-        ])
-        .args(["--changed", changed])
-        .output()
-        .unwrap();
-    let selected = String::from_utf8_lossy(&selection.stdout)
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .contains("\"tests/test_spawner_import_guard.py\"");
-    usize::from(own) + usize::from(plan.contains("affected-tests:") && selected)
-}
-
-/// The command of the plan step `label`.
-fn plan_line<'a>(plan: &'a str, label: &str) -> &'a str {
-    plan.lines()
-        .find_map(|line| line.strip_prefix(&format!("{label}: ")))
-        .unwrap_or_else(|| panic!("no {label} step: {plan}"))
-}
-
 #[test]
 fn fast_checks_matches_ci_for_three_fixture_diffs() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = repo_root();
     let text_only_doc = "docs/fixture.md";
     for path in [
         text_only_doc,
         "rust/worker/src/lib.rs",
         "rust/pg-spawnd/src/lib.rs",
     ] {
-        let expected = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        let expected = Command::new(runtime_paths::plangraph_binary())
             .current_dir(&root)
             .args(["ci", "select", "--files", path])
             .output()
             .unwrap();
         assert!(expected.status.success());
-        let actual = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        let actual = Command::new(runtime_paths::plangraph_binary())
             .current_dir(&root)
             .args(["fast-checks", "--plan", "--files", path])
             .output()
@@ -130,8 +112,8 @@ fn fast_checks_matches_ci_for_three_fixture_diffs() {
 
 #[test]
 fn fast_checks_includes_reverse_dependents_and_rust_test_preflight() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let result = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+    let root = repo_root();
+    let result = Command::new(runtime_paths::plangraph_binary())
         .current_dir(&root)
         .args([
             "fast-checks",
@@ -170,8 +152,8 @@ fn fast_checks_includes_reverse_dependents_and_rust_test_preflight() {
 #[test]
 fn fast_checks_plan_for_a_rust_test_file_runs_the_bare_python_guard_and_affected_tests() {
     // Cargo alone does not run test_no_bare_python_subprocesses; the plan must.
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let result = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+    let root = repo_root();
+    let result = Command::new(runtime_paths::plangraph_binary())
         .current_dir(&root)
         .args([
             "fast-checks",
@@ -198,8 +180,8 @@ fn fast_checks_plan_for_a_rust_test_file_runs_the_bare_python_guard_and_affected
 
 #[test]
 fn fast_checks_keeps_external_rust_inputs_in_a_mixed_diff() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+    let root = repo_root();
+    let output = Command::new(runtime_paths::plangraph_binary())
         .current_dir(root)
         .args([
             "fast-checks",
@@ -278,6 +260,9 @@ printf '%s\n' 'test result: ok. 1 passed; 0 failed; 0 ignored'
 
 #[path = "support/fast_check_pytest.rs"]
 mod fixture_pytest;
+#[cfg(unix)]
+#[path = "fast_checks/nextest.rs"]
+mod nextest;
 #[path = "support/fast_check_replay.rs"]
 mod replay;
 
@@ -356,8 +341,8 @@ fn fast_checks_scrubs_affected_tests_and_refuses_a_passing_base_replay() {
 
 #[test]
 fn fast_checks_builds_spawnd_before_affected_tests() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+    let root = repo_root();
+    let output = Command::new(runtime_paths::plangraph_binary())
         .current_dir(root)
         .args([
             "fast-checks",
@@ -384,20 +369,6 @@ fn fast_checks_builds_spawnd_before_affected_tests() {
         "{plan}"
     );
     assert!(plan.contains("--fleet-spawnd-prebuilt"), "{plan}");
-}
-
-fn fast_checks_with_fixture_target(target: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
-    // The outer gate's placement would bypass the pool the fixture owns.
-    command
-        .env_remove(PIN_ENV)
-        .env_remove(BUILD_MOUNTS)
-        .env(
-            "FIXTURE_POLICY_PYTHON",
-            test_python::command().get_program(),
-        )
-        .env("PLANGRAPH_CARGO_TARGET_DIR", target);
-    command
 }
 
 #[test]
@@ -502,7 +473,7 @@ fn stamp_green_accepts_only_a_green_receipt_of_that_head() {
     git(root, &["commit", "--allow-empty", "-qm", "base"]);
     let head = git(root, &["rev-parse", "HEAD"]);
     let ask = |head: &str| {
-        Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        Command::new(runtime_paths::plangraph_binary())
             .current_dir(root)
             .args(["fast-checks", "--stamp-green", head])
             .output()
@@ -549,7 +520,7 @@ fn a_receipt_pushed_with_the_lane_head_is_read_green_from_a_second_clone() {
     publish_green_receipt(&writer, &head);
     let lane = "refs/heads/lane/x";
     // The designated receipt ref of the lane comes from the one mapping.
-    let designated = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+    let designated = Command::new(runtime_paths::plangraph_binary())
         .current_dir(&writer)
         .args(["fast-checks", "--receipt-ref", lane])
         .output()
@@ -559,7 +530,7 @@ fn a_receipt_pushed_with_the_lane_head_is_read_green_from_a_second_clone() {
         .trim()
         .to_owned();
     assert_eq!(designated, "refs/notes/plangraph-fast-checks-lane%2fx");
-    let pushed = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+    let pushed = Command::new(runtime_paths::plangraph_binary())
         .current_dir(&writer)
         .args(["fast-checks", "--push-lane", &head, lane])
         .output()
@@ -581,7 +552,7 @@ fn a_receipt_pushed_with_the_lane_head_is_read_green_from_a_second_clone() {
         ],
     );
     let ask = |extra: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        Command::new(runtime_paths::plangraph_binary())
             .current_dir(&orchestrator)
             .args(["fast-checks", "--stamp-green", &head])
             .args(extra)
@@ -666,7 +637,7 @@ fn an_atomic_push_moves_both_refs_or_neither_and_a_split_lane_has_no_green_recei
             clone.to_str().unwrap(),
         ],
     );
-    let green = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+    let green = Command::new(runtime_paths::plangraph_binary())
         .current_dir(&clone)
         .args(["fast-checks", "--stamp-green", &head, "--fetch-lane", lane])
         .status()
@@ -684,12 +655,12 @@ fn an_atomic_push_moves_both_refs_or_neither_and_a_split_lane_has_no_green_recei
 
 #[test]
 fn fast_checks_plan_for_a_spawner_python_change_tests_pg_spawnd() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = repo_root();
     for path in [
         "src/plangraph/spawner/target.py",
         "src/plangraph/planner/legs.py",
     ] {
-        let result = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        let result = Command::new(runtime_paths::plangraph_binary())
             .current_dir(&root)
             .args(["fast-checks", "--plan", "--files", path])
             .output()
@@ -723,7 +694,7 @@ fn shared_input_defers_full_until_a_train_ref() {
     )
     .unwrap();
     let plan = |train| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+        let mut command = Command::new(runtime_paths::plangraph_binary());
         command.current_dir(root).args(["fast-checks", "--plan"]);
         if train {
             command.arg("--train");
@@ -738,8 +709,8 @@ fn shared_input_defers_full_until_a_train_ref() {
         String::from_utf8_lossy(&refused.stderr).contains("full_run_only_for_a_train"),
         "{refused:?}"
     );
-    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let local = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+    let checkout = repo_root();
+    let local = Command::new(runtime_paths::plangraph_binary())
         .current_dir(checkout)
         .args(["fast-checks", "--plan", "--files", "pyproject.toml"])
         .output()
@@ -809,6 +780,8 @@ esac
         "cargo",
         r#"#!/bin/sh
 case "$1" in
+nextest) echo '{"rust-suites":{}}';;
+metadata) printf '{"packages":[{"name":"case","manifest_path":"%s/case/Cargo.toml"}]}\n' "$PWD";;
 clippy) test -z "$FAIL_CLIPPY";;
 test)
     case " $* " in *' --no-fail-fast '*) ;; *) exit 4;; esac
@@ -861,8 +834,8 @@ esac
 /// A changed test source included by a unit module still selects its Rust tests.
 #[test]
 fn fast_checks_selects_unit_tests_included_from_a_support_file() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+    let root = repo_root();
+    let output = Command::new(runtime_paths::plangraph_binary())
         .current_dir(root)
         .args([
             "fast-checks",
@@ -926,8 +899,17 @@ fn cargo_preparation_reports_cache_before_a_harness_can_run() {
         bin.path(),
         "cargo",
         r#"#!/bin/sh
+if [ "$1" = nextest ]; then
+    echo '{"rust-suites":{}}'
+    exit 0
+fi
+if [ "$1" = metadata ]; then
+    printf '{"packages":[{"name":"demo","manifest_path":"%s/demo/Cargo.toml"}]}\n' "$PWD"
+    exit 0
+fi
 case " $* " in
   *" test "*" --no-run "*)
+    if test "${FIXTURE_COMPILE_HANG:-}" = 1; then exec sleep 30; fi
     if test "${FIXTURE_COMPILE_FAIL:-}" = 1; then
       printf '%s\n' "$*" >> "$FIXTURE_EVENTS"
       printf '%s\n' '{"reason":"compiler-message","package_id":"path+file:///fixture/demo#demo@0.1.0","message":{"level":"error","code":{"code":"E0061"},"message":"fixture compiler error","spans":[]}}'
@@ -995,4 +977,20 @@ esac
     assert_eq!(rows[0]["base"], base, "{text}");
     assert_eq!(rows[0]["diagnostics"][0]["package"], "demo@0.1.0");
     assert_eq!(rows[0]["diagnostics"][0]["code"], "E0061");
+
+    let timeout = launch
+        .env_remove("FIXTURE_COMPILE_FAIL")
+        .env("FIXTURE_COMPILE_HANG", "1")
+        .env("PG_FAST_CHECK_SLOT_WAIT_S", "2")
+        .output()
+        .unwrap();
+    assert_eq!(timeout.status.code(), Some(75), "{timeout:?}");
+    let stderr = String::from_utf8_lossy(&timeout.stderr);
+    let reason = stderr
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|row| row["reason"] == "host_busy")
+        .expect("preparation supplied no busy reason");
+    assert_eq!(reason["stage"], "cargo_prepare");
+    assert_eq!(reason["tests_started"], 0);
 }
