@@ -6,6 +6,7 @@ rust/og-memory/src/local_copy*.rs -> docs/og-memory-contract.md
 skills/profiling/** -> docs/TESTING.md
 rust/pg-ctx/** -> docs/repo-mirror.md
 rust/pg-hook/** -> docs/rust-hooks.md
+rust/pg-hook/src/shell_directory.rs -> docs/rust-hooks.md
 rust/pg-spawnd/src/context_usage.rs -> docs/rust-hooks.md
 rust/pg-spawnd/tests/context_guard.rs -> docs/rust-hooks.md
 tools/hooks/context_guard.py -> docs/rust-hooks.md
@@ -130,8 +131,19 @@ rust/plangraph-cli/src/land/combine.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/cut*.rs -> docs/landing-train.md
 rust/plangraph-cli/tests/deploy_guard_core/** -> docs/landing-train.md
 rust/pg-policy/src/main.rs -> docs/ci-gate.md
+rust/pg-policy/src/known_plan_item_keys.rs -> docs/ci-gate.md
+rust/pg-policy/tests/known_plan_item_keys.rs -> docs/ci-gate.md
+rust/pg-policy/tests/repository_configuration.rs -> skills/batch-writer/references/procedures.md
+rust/pg-policy/src/lib.rs -> docs/ci-gate.md
 rust/pg-policy/src/line_policy.rs -> docs/ci-gate.md
+rust/pg-policy/src/line_policy/port_invocation.rs -> docs/ci-gate.md
+rust/pg-policy/src/python_ports.rs -> docs/ci-gate.md
+rust/pg-policy/src/python_ports/** -> docs/ci-gate.md
+rust/pg-policy/tests/python_ports.rs -> docs/ci-gate.md
+rust/pg-policy/tests/python_ports/import_references.rs -> docs/ci-gate.md
+rust/pg-policy/python-port-inventory.tsv -> docs/ci-gate.md
 rust/pg-policy/tests/language_gate.rs -> docs/ci-gate.md
+rust/pg-policy/tests/language_gate/repaired_history.rs -> docs/ci-gate.md
 rust/plangraph-cli/src/throughput/weekly* -> docs/weekly-five-numbers.md
 rust/plangraph-cli/tests/weekly_numbers.rs -> docs/weekly-five-numbers.md
 rust/pg-spawnd/src/lab*.rs -> docs/site-config.md
@@ -233,6 +245,7 @@ rust/plangraph-cli/src/ci_watch/train_reds*.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/delivery.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/reseat*.rs -> docs/landing-train.md
 rust/plangraph-cli/src/host_sync_release/rollout*.rs -> deploy/systemd/README.md
+rust/plangraph-cli/src/host_sync_release/readback.rs -> deploy/systemd/README.md
 rust/plangraph-cli/tests/host_sync_rollout.rs -> deploy/systemd/README.md
 rust/plangraph-cli/src/land/deploy_sequence_landed*.rs -> docs/landing-train.md
 rust/worker-core/src/retired.rs -> docs/ci-gate.md

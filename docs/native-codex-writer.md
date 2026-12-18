@@ -467,12 +467,12 @@ the claiming commit and test. Fast checks still report their selected head
 tests, and a green result requires both the verification and the head checks
 to pass.
 
-The native writer unit tests share a simulated driver fixture. The fixture is
-included in the test module so check plans can keep using the existing test names.
+The native writer unit tests include a simulated driver in the test module to preserve test names.
+It can simulate Python freeze refusals for a set number of turns to verify that the same session
+receives the Rust port brief and that repeated refusals end the run after two retries.
 The lifecycle integration fixture supplies its cards from Rust and gives a reason
-for testing bases on the fixture's pushed and host-local refs.
-Its sequential writer cases use one place from a private host registry, so
-admission follows the fixture's capacity on smaller CI runners.
+for testing bases on the fixture's pushed and host-local refs. Its sequential writer cases use
+one place from a private host registry, so admission follows the fixture's capacity on smaller CI runners.
 Batch completion requires a disposition for each admitted item key. Headings in
 item descriptions do not add assignments to an admitted batch. The supervisor
 checks the same status path it publishes in the writer record. When items

@@ -44,6 +44,10 @@ pub(crate) trait Driver {
         Ok(())
     }
     fn execute(&mut self, session: Option<&str>, prompt: &str) -> Result<String, String>;
+    /// Read the commit hook's Python policy refusal for the turn just completed.
+    fn language_refusal(&self) -> Result<Option<String>, String> {
+        Ok(None)
+    }
     fn head(&mut self) -> Result<String, String>;
     /// Report staged or unstaged tracked changes in the writer worktree.
     fn tracked_changes(&mut self) -> Result<bool, String> {
