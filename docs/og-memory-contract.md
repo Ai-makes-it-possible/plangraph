@@ -357,11 +357,17 @@ permissions are limited to that graph. Set `OG_MEMORY_WRITER_BASE_URL`,
 `OG_MEMORY_WRITER_TOKEN_FILE` and `OG_MEMORY_WRITER_PRIVATE_TERMS_FILE` in
 `og-memory-writer.env` in the per-user Plangraph config directory. The terms
 file lists private project slugs, paths, and host names, one case-insensitive
-literal per line. A leading UTF-8 byte-order mark is allowed. Use a regular
-file with mode `0600` or `0400` under the launcher or operator account. Keep the
-private graph credential, outage copy, and unsynced inputs in the attended
-account. Writer graph operations accept the `plangraph` and `global` projects
-and reject configured private terms in every envelope field.
+literal per line. A leading UTF-8 byte-order mark is allowed. On Unix, bearer
+tokens and writer terms share a regular-file check that refuses any group or
+other permission bits and owner execute permission. Use mode `0600` or `0400`
+under the launcher or operator account. Keep the private graph credential,
+outage copy, and unsynced inputs in the attended account. Writer graph operations
+accept the `plangraph` and `global` projects and reject configured private terms
+in every envelope field.
+
+The Unix token and writer terms tests use the shared
+`executable_test_support::write_private_executable` writer to publish `0700`
+rejection fixtures atomically. They also check owner-only and shared data modes.
 
 For promotion, the operator recalls the public fact using writer graph access
 for the read, reviews the whole envelope and records the source graph commit,
