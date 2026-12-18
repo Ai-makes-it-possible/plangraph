@@ -5,6 +5,7 @@ mod batch_admission;
 pub use batch_admission::run as admit_batch;
 mod attempts;
 pub use attempts::Fleet;
+mod backlog;
 mod capacity;
 mod deadline;
 mod form;
@@ -13,9 +14,11 @@ mod lanes;
 pub(crate) mod pool;
 pub(crate) mod quota;
 mod receipts;
+mod run;
 mod runtime;
 mod scope;
 mod selection;
+pub(crate) mod shadow;
 mod sources;
 mod specs;
 mod windows_ram;
@@ -25,6 +28,7 @@ pub(crate) use adapters::{KEEPER_TIMEOUT, MERGE_INDEX_EXPIRED};
 pub(crate) use deadline::request_limit;
 pub use form::run as form_batches;
 pub use quota::run_status as quota_status;
+pub use run::Run;
 pub use runtime::run;
 pub use selection::{decode_task, pick, pick_batch, prepare_ready, validate_ready};
 use serde::{Deserialize, Serialize};
@@ -74,10 +78,14 @@ pub struct Policy {
     pub cpu_pressure_max_percent: f64,
     pub facts_max_age_seconds: i64,
     pub estimate_tokens: u64,
+    /// How long a tick may start new batches after service entry.
+    pub tick_budget_seconds: u64,
     /// Related ready items one writer batch may hold; 1 keeps one item per run.
     pub batch_max_items: usize,
     pub barren_window_runs: usize,
     pub barren_pause_runs: usize,
+    pub barren_family_pause_runs: usize,
+    pub landing_backlog_max: Option<usize>,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -94,51 +102,13 @@ impl Default for Policy {
             cpu_pressure_max_percent: 50.0,
             facts_max_age_seconds: 300,
             estimate_tokens: 100_000,
+            tick_budget_seconds: TICK_WORK_SECS,
             batch_max_items: 6,
             barren_window_runs: 6,
             barren_pause_runs: 4,
+            barren_family_pause_runs: 3,
+            landing_backlog_max: None,
         }
-    }
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-pub struct Run {
-    #[serde(default, deserialize_with = "null_default")]
-    pub run_id: String,
-    #[serde(default)]
-    pub started: Option<f64>,
-    #[serde(default, deserialize_with = "null_default")]
-    pub item_key: String,
-    #[serde(default, deserialize_with = "null_default")]
-    pub host: String,
-    #[serde(default, deserialize_with = "null_default")]
-    pub status: String,
-    #[serde(default, deserialize_with = "null_default")]
-    pub role: String,
-    #[serde(default, deserialize_with = "null_default")]
-    pub leg_id: String,
-    #[serde(default, deserialize_with = "null_default")]
-    pub files: Vec<String>,
-    /// Every item of a batch run; empty for a run of one item.
-    #[serde(default, deserialize_with = "null_default")]
-    pub item_keys: Vec<String>,
-}
-impl Run {
-    /// Whether this run works on `key`, as its item or as a member of its batch.
-    pub fn holds(&self, key: &str) -> bool {
-        self.item_key == key || self.item_keys.iter().any(|k| k == key)
-    }
-    pub fn active(&self) -> bool {
-        !pg_worker_core::run::record::releases_ownership(&self.status)
-    }
-    pub fn diagnostic(&self) -> bool {
-        self.run_id.is_empty()
-            && self.item_key.is_empty()
-            && self.role.is_empty()
-            && self.status == "unknown"
-    }
-    pub fn writer(&self) -> bool {
-        !self.diagnostic() && self.active() && self.role != "review" && self.role != "research"
     }
 }
 
@@ -213,6 +183,7 @@ fn refusals_with_ram(
         || !(1..=MAX_BATCH_ITEMS).contains(&p.batch_max_items)
         || !(1..=50).contains(&p.barren_window_runs)
         || !(1..=p.barren_window_runs).contains(&p.barren_pause_runs)
+        || !(1..=50).contains(&p.barren_family_pause_runs)
     {
         reasons.push("invalid_policy".into());
     }
@@ -313,7 +284,7 @@ pub fn brief(item: &Task, house_rules: &str) -> String {
 }
 
 pub fn card(item: &Task, repo: &str, review_dir: &str, policy: &Policy) -> Value {
-    json!({"run_kind":"native-codex", "repo":repo, "base_ref":"refs/heads/alpha-good",
+    json!({"run_kind":"native-codex", "repo":repo,
         "item_key":item.key, "review_dir":review_dir, "estimate_tokens":policy.estimate_tokens, "files":item.files})
 }
 

@@ -47,6 +47,26 @@ pub(super) fn registry_policy(home: &Path, p: &mut Policy) -> Result<Option<Stri
         .filter(|host| !host.trim().is_empty())
         .map(str::to_owned))
 }
+
+/// Explicit registry roles exclude a host before any Keeper or capacity reads.
+pub(super) fn non_writer_host(home: &Path, name: &str, policy: &Policy) -> Result<bool, String> {
+    let path = home.join(".config/plangraph/hosts.json");
+    if !path.exists() {
+        return Ok(false);
+    }
+    let registry = read_json(&path)?;
+    let hosts = registry["hosts"]
+        .as_array()
+        .ok_or("invalid host registry")?;
+    Ok(hosts.iter().any(|host| {
+        host["id"]
+            .as_str()
+            .is_some_and(|id| same_host(id, name, policy))
+            && host["roles"]
+                .as_array()
+                .is_some_and(|roles| !roles.iter().any(|role| role == "implement"))
+    }))
+}
 // Older run producers stored the identity only in the launch card.
 fn read_runs(data: &Value) -> Result<Vec<Run>, String> {
     let rows = data.get("runs").ok_or("ps missing runs")?;
@@ -195,6 +215,7 @@ pub(super) fn runs(
     read_only: bool,
 ) -> Result<Vec<Run>, String> {
     let mut data = output(spawner_listing(env, repo))?;
+    pg_worker_core::run::roster::deduplicate(data["runs"].as_array_mut().ok_or("ps missing runs")?);
     merge_hand_lanes(&mut data, home, env)?;
     // Snapshot is the existing API with full persisted notes, including claimed
     // items. Show omits note; brief only includes its final line and truncates it.
@@ -232,17 +253,12 @@ fn apply_facts(
     }
     f.now = now;
     f.kill_switch = off;
-    f.running_writers = runs
+    let occupying = runs
         .iter()
-        .filter(|r| r.writer() && same_host(&r.host, &f.host, p))
-        .count();
-    let unmeasured = runs
-        .iter()
-        .filter(|r| {
-            r.writer()
-                && same_host(&r.host, &f.host, p)
-                && r.started.is_none_or(|at| at >= f.observed_at as f64)
-        })
+        .filter(|r| r.writer() && !r.writer_place_released && same_host(&r.host, &f.host, p));
+    f.running_writers = occupying.clone().count();
+    let unmeasured = occupying
+        .filter(|r| r.started.is_none_or(|at| at >= f.observed_at as f64))
         .count() as u64;
     f.free_ram_bytes = f
         .free_ram_bytes
@@ -268,9 +284,11 @@ pub(super) fn facts(
     read_quota: LocalQuota,
 ) -> Result<(FactsOutcome, Vec<Value>), String> {
     check_work()?;
-    let mounts = work_disks::worktree_disk_with(
+    let mounts = work_disks::placement_disk_with_policy(
         env.get(work_disks::WORKTREE_MOUNTS).map(OsStr::new),
         env.get("PLANGRAPH_DISK_MIN_FREE_PERCENT").map(OsStr::new),
+        env.get(pg_worker_core::host_profile::WORKTREE_POLICY)
+            .map(OsStr::new),
         |mount| {
             work_disks::mounted_space_before(
                 mount,
@@ -758,6 +776,16 @@ mod tests {
         .unwrap();
         assert_eq!(two.free_ram_bytes, 0);
         assert_eq!(admit(&two, &p), Admission::Refuse("ram".into()));
+        let parked = serde_json::from_value::<Run>(json!({
+            "run_id":"run-parked", "host": f.host, "item_key": "p:A",
+            "role": "implement", "status": "waiting", "writer_place_released": true,
+            "started":1121.0
+        }))
+        .unwrap();
+        assert!(parked.holds("p:A") && parked.writer());
+        let available = apply_facts(f.clone(), &[parked], &p, 1240, false, None, None).unwrap();
+        assert_eq!(available.running_writers, 0);
+        assert_eq!(available.free_ram_bytes, f.free_ram_bytes);
         let refreshed = HostFacts {
             observed_at: 1240,
             free_ram_bytes: 4000000000,
