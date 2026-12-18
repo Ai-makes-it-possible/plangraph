@@ -146,10 +146,48 @@ fn verify_disposable(row: &WorkCopy, roots: &[PathBuf]) -> io::Result<()> {
     cleanup_policy::Policy::load()?.check(path, Some(repo))?;
     #[cfg(target_os = "linux")]
     crate::reap_journal::check_mounts(path)?;
-    let base = row
-        .creation_head
-        .as_deref()
-        .ok_or_else(|| io::Error::other("checkout creation head unknown"))?;
+    match row.creation_head.as_deref() {
+        Some(base) => verify_published_clone(repo, path, base)?,
+        None => verify_empty_clone(path)?,
+    }
+    if !git(path, &["status", "--porcelain=v1", "--untracked-files=all"])
+        .map_err(io::Error::other)?
+        .is_empty()
+    {
+        return Err(io::Error::other("checkout has working changes"));
+    }
+    Ok(())
+}
+
+/// Refuse a partial clone that has acquired any commits or local objects.
+fn verify_empty_clone(path: &Path) -> io::Result<()> {
+    git(path, &["symbolic-ref", "HEAD"]).map_err(io::Error::other)?;
+    let refs = git(
+        path,
+        &[
+            "--no-replace-objects",
+            "rev-list",
+            "--max-count=1",
+            "--all",
+            "--reflog",
+        ],
+    )
+    .map_err(io::Error::other)?;
+    let objects = git(path, &["count-objects", "-v"]).map_err(io::Error::other)?;
+    if !refs.is_empty()
+        || !["count: 0", "in-pack: 0"]
+            .iter()
+            .all(|expected| objects.lines().any(|line| line == *expected))
+    {
+        return Err(io::Error::other(
+            "checkout creation head unknown and Git data exists",
+        ));
+    }
+    Ok(())
+}
+
+/// Require the source to retain any commits created after the checkout was registered.
+fn verify_published_clone(repo: &Path, path: &Path, base: &str) -> io::Result<()> {
     crate::git::check_rev(base).map_err(io::Error::other)?;
     let unique = git(
         path,
@@ -167,12 +205,6 @@ fn verify_disposable(row: &WorkCopy, roots: &[PathBuf]) -> io::Result<()> {
     .map_err(io::Error::other)?;
     if !unique.is_empty() && !source_retains_refs(repo, path, base)? {
         return Err(io::Error::other("checkout contains unpushed commits"));
-    }
-    if !git(path, &["status", "--porcelain=v1", "--untracked-files=all"])
-        .map_err(io::Error::other)?
-        .is_empty()
-    {
-        return Err(io::Error::other("checkout has working changes"));
     }
     Ok(())
 }

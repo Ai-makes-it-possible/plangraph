@@ -2,6 +2,39 @@ use super::super::checkout_path;
 use super::{verify_disposable, CopyState, WorkCopy};
 use crate::{git::git, testutil, work_disks::CheckoutKind, workspace_launch::git_worktree_path};
 
+/// Owner-ended partial clones can be recovered only if they contain no unique data.
+#[test]
+fn round2_reaps_only_empty_ended_unborn_clones() {
+    let (source, _) = testutil::repo();
+    let layout = tempfile::tempdir().unwrap();
+    let root = git_worktree_path(&layout.path().canonicalize().unwrap());
+    let tree = root.join("sample/review/partial");
+    std::fs::create_dir_all(&tree).unwrap();
+    git(&tree, &["init", "--quiet"]).unwrap();
+    let mut row = WorkCopy {
+        host: "fixture".into(),
+        project: "sample".into(),
+        path: checkout_path(&tree).unwrap(),
+        repository: Some(source.path().into()),
+        kind: CheckoutKind::Review,
+        run_id: None,
+        item_keys: vec![],
+        head: None,
+        creation_head: None,
+        state: CopyState::Orphan,
+        size_bytes: 0,
+        last_use: 0,
+        present: true,
+    };
+    assert!(verify_disposable(&row, std::slice::from_ref(&root)).is_err());
+    row.state = CopyState::Ended;
+    verify_disposable(&row, std::slice::from_ref(&root)).unwrap();
+    testutil::write(&tree, "local.txt", "keep this");
+    assert!(verify_disposable(&row, std::slice::from_ref(&root)).is_err());
+    git(&tree, &["add", "local.txt"]).unwrap();
+    assert!(verify_disposable(&row, &[root]).is_err());
+}
+
 /// A registered clone can be reaped only after it ends and has no unique commits.
 #[test]
 fn reap_checks_live_state_and_refuses_an_unpushed_commit() {

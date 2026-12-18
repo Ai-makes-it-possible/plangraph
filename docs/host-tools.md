@@ -483,15 +483,21 @@ days and items with a verified operator decision and no recorded start after
 
 Host profiles can order build, worktree and temporary drives separately. Drive
 admission checks the configured byte floors. On Linux it checks that configured
-mounts are present. On Windows it checks writable fixed volumes. Readiness
-reports drive drift separately from failures that prevent a worker from running.
+mounts are present. On Windows it checks writable fixed volumes. The profile
+commands and readiness probe verify mounts before sampling free space. Both
+readiness output formats report a host with drive drift as unready.
 
 Configure the work-copy library with `PLANGRAPH_WORK_COPY_DSN` and the
 registered host ID in `PLANGRAPH_WORK_COPY_HOST` or `HOST_LINK_ID`. Use a
 local PostgreSQL socket or protected tunnel. Disk hygiene uses registry entries,
 Git publication and process inventory to decide which terminal copies it can
-reap. A clone with incomplete process evidence stays in place.
+reap. Native review clones record completion when their owner releases them.
+Hygiene checks both flat native run paths and project-specific run paths. A
+terminal run with a stale live registry row still needs the normal idle,
+ownership, publication and process checks. A clone with incomplete process
+evidence stays in place.
 
 Disk hygiene records complete directory measurements in `disk-growth.json`.
 It raises a growth alarm when a device gains more than 10 GiB per hour across
 the measured directories. The alarm includes the five largest increases.
+A malformed sample is replaced by the next complete measurement.

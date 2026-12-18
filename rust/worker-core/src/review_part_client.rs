@@ -98,15 +98,6 @@ pub fn dispatch_review_parts_typed(
     dispatch(&args)
 }
 
-/// Preview the supervisor route, or return no preview when no supervisor is listening.
-pub fn supervisor_review_route(card: &Value, writers: &[String]) -> Result<Option<Value>, String> {
-    let response = request(
-        "review-route",
-        &json!({"role":"review","card":card,"writer_families":writers}),
-    )?;
-    Ok((response["supervisor_unavailable"] != true).then_some(response))
-}
-
 /// Submit ordinary seats over the same transport as split seats.
 pub fn dispatch_review_seats(
     card: &Value,
@@ -132,7 +123,7 @@ pub fn dispatch_review_seats(
 
 /// Return a recognizable refusal when no seat request reached the supervisor.
 fn dispatch(args: &Value) -> Result<Value, ReviewPartsError> {
-    let response = request("review-parts", args)?;
+    let response = request(args)?;
     if response["supervisor_unavailable"] == true {
         return Err(ReviewPartsError::Command(
             "split review supervisor: review prelaunch: supervisor unavailable".into(),
@@ -148,10 +139,10 @@ pub fn dispatch_prelaunch(error: &str) -> bool {
 }
 
 /// Use the installed client to preserve the local supervisor's ownership of seats.
-fn request(verb: &str, args: &Value) -> Result<Value, ReviewPartsError> {
+fn request(args: &Value) -> Result<Value, ReviewPartsError> {
     let command = ReviewPartsError::Command;
     let mut child = Command::new("pg-spawnd")
-        .arg(verb)
+        .arg("review-parts")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

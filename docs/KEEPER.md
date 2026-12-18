@@ -924,4 +924,5 @@ principal. The median rounds down to a whole character and p90 uses the
 nearest rank. With no open items both sizes are zero.
 
 The Rust fixtures for define-check and the event contract hold a disposable
-PostgreSQL database for the duration of each fixture command.
+PostgreSQL database for the duration of each fixture command. They set
+`PG_KEEPER_POLICY_BIN` when selecting the checkout-built Keeper policy CLI.

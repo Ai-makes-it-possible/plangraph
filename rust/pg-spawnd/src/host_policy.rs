@@ -125,7 +125,9 @@ pub fn named_spawn_refusal(host: &str) -> Option<String> {
     let excepted = policy["host_exceptions"].as_array().is_some_and(|rows| {
         rows.iter().any(|row| {
             row["host"].as_str() == Some(host)
-                && row["decision"].as_str().is_some_and(valid_decision)
+                && row["decision"]
+                    .as_str()
+                    .is_some_and(pg_worker_core::review_run::valid_decision)
                 && row["until"]
                     .as_str()
                     .and_then(policy_date)
@@ -135,12 +137,6 @@ pub fn named_spawn_refusal(host: &str) -> Option<String> {
     (!excepted).then(|| {
         let host = pg_worker_core::redact::redact(host);
         format!("refused: placement is on. Omit the spawn host or ask routing to record an unexpired host_exceptions row for {host:?}")
-    })
-}
-
-fn valid_decision(id: &str) -> bool {
-    id.strip_prefix("D-").is_some_and(|number| {
-        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
     })
 }
 

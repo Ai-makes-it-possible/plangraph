@@ -277,8 +277,13 @@ pub fn generate(registry: &Value) -> Result<Value, ProjectionError> {
     let mut ps = Vec::new();
     let mut overflow = Map::new();
     let mut paths = Map::new();
+    let mut seen = BTreeSet::new();
     for (index, host) in hosts.iter().enumerate() {
-        let name = string_field(&host["id"], &format!("hosts[{index}].id"))?;
+        let field = format!("hosts[{index}].id");
+        let name = string_field(&host["id"], &field)?;
+        if !seen.insert(name.to_ascii_lowercase()) {
+            return Err(rejected(field, &host["id"]));
+        }
         if local.is_some_and(|local| {
             name.to_lowercase() == local.to_lowercase()
                 || host["aliases"]

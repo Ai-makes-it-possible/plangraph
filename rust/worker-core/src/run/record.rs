@@ -93,11 +93,7 @@ pub fn is_terminal_status(status: &str) -> bool {
         Some(status) => status.is_terminal(),
         None => matches!(
             status,
-            "timed_out"
-                | "killed"
-                | "succeeded"
-                | "skipped"
-                | "terminated_after_answer"
+            "timed_out" | "killed" | "succeeded" | "skipped" | "terminated_after_answer"
         ),
     }
 }
