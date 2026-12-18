@@ -105,6 +105,7 @@ impl Fixture {
         self.dir.path()
     }
 
+    /// Run fast checks with the fixture interpreter and a checkout-specific Cargo pool.
     pub(super) fn run(&self, base: &str) -> Output {
         let pytest = install_pytest_fixture(self.cargo_cache.path());
         fast_checks_with_fixture_target(&self.cargo_cache.path().join("target"))
@@ -364,7 +365,7 @@ fn previous_failure_runs_before_suite_and_stops_it_if_still_red() {
     write_script(
         root,
         "python3",
-        "#!/bin/sh\n[ \"$1\" != '-I' ] || exit 0\n[ \"$*\" = '-m pytest -q -- test_sample.py::test_failure' ] || exit 3\nprintf 'replay\\n' >> order\n[ -e fixed ] && exit 0\nprintf 'FAILED test_sample.py::test_failure - fixture\\n'; exit 1\n",
+        "#!/bin/sh\n[ \"$1\" != '-I' ] || exit 0\n[ \"$*\" = '-m pytest -q --color=no -rfEp -- test_sample.py::test_failure' ] || exit 3\nprintf 'replay\\n' >> order\nif [ -e fixed ]; then printf 'PASSED test_sample.py::test_failure\\n'; exit 0; fi\nprintf 'FAILED test_sample.py::test_failure - fixture\\n'; exit 1\n",
     );
     fs::write(root.join("test_sample.py"), "").unwrap();
     git(root, &["add", "."]);
@@ -375,9 +376,10 @@ fn previous_failure_runs_before_suite_and_stops_it_if_still_red() {
     )
     .unwrap();
     let run = || {
-        std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        std::process::Command::new(super::runtime_paths::plangraph_binary())
             .current_dir(root)
             .env("PATH", &path)
+            .env("PLANGRAPH_PYTHON", root.join("python3"))
             .env(
                 "PG_FAST_CHECK_PREVIOUS_RED",
                 r#"["pytest test_sample.py::test_failure"]"#,

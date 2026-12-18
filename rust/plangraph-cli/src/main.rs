@@ -4,12 +4,19 @@ use plangraph_cli::{base_fresh, env, feeder, setup};
 use std::path::PathBuf;
 
 mod keeper_restart;
+mod port_commands;
 
 fn main() {
     std::process::exit(run());
 }
 fn run() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "affected-test-run") {
+        return plangraph_cli::affected_test_run::run();
+    }
+    if let Some(code) = port_commands::dispatch(&args) {
+        return code;
+    }
     if args.first().map(String::as_str) == Some("brief-tests") {
         return plangraph_cli::brief_tests::run(&args[1..]);
     }
@@ -180,6 +187,10 @@ fn run() -> i32 {
     }
     if args.first().is_some_and(|s| s == "codex-host-readiness") {
         return plangraph_cli::codex_readiness::run(&args[1..]);
+    }
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    if args.first().is_some_and(|arg| arg == "orphan-keepalives") {
+        return pg_worker_core::orphan_keepalives::cli(&args[1..]);
     }
     if let [command, repo] = args.as_slice() {
         if command == "base-fresh" {

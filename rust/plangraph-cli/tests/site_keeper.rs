@@ -100,6 +100,40 @@ fn a_profile_sets_url_token_file_pythonpath_and_timeout() {
         .contains(&("PG_URL".into(), "http://other.invalid:2".into())));
 }
 
+/// Role-scoped previews resolve caller-relative files and run the native client with profile credentials.
+#[test]
+fn role_scoped_preview_routes_abbreviations_and_global_options() {
+    let (dir, cfg) = world(true);
+    let cwd = dir.path().join("caller");
+    let args = strings(&[
+        "--conf=fixture",
+        "--js",
+        "define",
+        "--ch",
+        "--file=items.json",
+    ]);
+    let invocation = plan(dir.path(), &cfg, "plan-order", &args, &cwd).unwrap();
+    assert_eq!(
+        invocation.program,
+        std::env::current_exe().unwrap().to_string_lossy()
+    );
+    assert_eq!(invocation.cwd, cwd);
+    assert_eq!(
+        invocation.args,
+        [
+            "keeper".into(),
+            "define".into(),
+            "--check".into(),
+            format!("--file={}", cwd.join("items.json").display()),
+            "--json".into()
+        ]
+    );
+    assert!(invocation
+        .env
+        .contains(&("PG_URL".into(), "http://keeper.invalid:1".into())));
+    assert_eq!(invocation.timeout.as_secs(), 120);
+}
+
 #[test]
 fn refusals_name_the_missing_key_never_a_value() {
     let (dir, cfg) = world(true);
