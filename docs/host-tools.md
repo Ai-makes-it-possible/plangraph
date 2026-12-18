@@ -30,6 +30,10 @@ The main checkout, locked trees, pinned paths, `plangraph-md-sync`, keeper
 The mandatory pins file is a JSON array of absolute paths exported by md-sync;
 missing or malformed protection data fails closed. Unknown run state fails closed.
 
+On Windows the command processes registered disposable clones and accepts
+`--state PATH`, `--apply`, and `--dry-run`. It writes the same hygiene
+report and journal to the specified state directory. Device pressure
+samples are unavailable in that report.
 An apply pass also resets failed transient user units with generated run-scope or
 watcher-service names after they have stayed failed for over a day. It verifies
 the unit identity and transient property before resetting it. The report lists
@@ -130,10 +134,13 @@ replaces the installed reader. Hosts with a privileged copy refresh it during
 after checking the artifact, ownership, mode, capability and versioned inventory
 response. Verify both legacy modes and the new mode before enabling hygiene. The helper
 serves as the fallback after denied direct access and is authoritative in
-reader mode. If both direct access and the reader fail, the fallback can count
-unreadable processes owned by the hygiene user in `skipped`. Scheduled cleanup
-requires a complete inventory. It also checks references, leases, run ownership
-and age. Apply reports a reader fault as a failed invocation
+reader mode. If direct access and the reader fail, hygiene can still use readable
+process evidence for owner-private paths when all unreadable processes lack
+the ability to bypass that privacy. The fallback counts unreadable processes
+owned by the hygiene user in `skipped`. The inventory ignores exited
+processes whose parent has yet to reap their PID. Cleanup still checks readable
+references, leases, run ownership, and age. An incomplete inventory that cannot
+prove a path idle keeps the path. Apply reports a reader fault as a failed invocation
 and includes the named cause in the report and any associated pressure alert.
 Inspect the dry run after installing the bridge and binary, then enable apply.
 
@@ -167,16 +174,22 @@ for unassigned shared caches), `rule`, `time`, and `event`. A
 interrupted or unconfirmed removal.
 
 The disk hygiene timer checks terminal native worktrees in run state and on
-configured worktree mounts. An ended run's clean checkout is eligible as soon
-as its recorded tip is an ancestor of the repository's local
-`refs/remotes/origin/main`. A detached checkout needs a recorded final tip
-different from its starting base. Older records can still use the three-day
-idle sweep with complete process inventory. A failed or incomplete inventory
-stops further cleanup in that invocation. A complete direct inventory can
-authorize cleanup when the privileged reader is unavailable. Process and unit
-references, active run records, nested mounts and pins veto removal. Unit paths
-are resolved before checking aliases of the checkout. Run records and refs
-remain available for the separate approved reaper.
+configured worktree mounts. A clean checkout registered to its recorded
+repository can be removed after three idle days if its HEAD is reachable
+from a local origin tracking branch, including a pushed lane. A recorded
+ended or merged work copy can skip the idle window. So can an ended native
+run with no live recorded processes and a tip contained in local
+`origin/main`. A detached native checkout needs a recorded final tip that
+differs from its starting base.
+
+The sweep checks publication and HEAD again before removal. Process and unit
+references, writer locks, nested mounts and pins protect the checkout. It
+resolves unit paths before checking checkout aliases. A failed or incomplete
+process inventory stops the run-worktree sweep. During a work-copy registry
+outage, the sweep reports the error and checks idle legacy run directories
+using local Git, ownership and complete process evidence. Run records and
+refs remain for the approved reaper. Retire the old site-local scheduled reaper
+after verifying the Rust dry run.
 
 Install the service and 30-minute timer under `~/.config/systemd/user/` and the
 binary under `~/.local/bin`. Set `PG_REPO`, `PG_WORKTREES`, `PG_PINS` in
@@ -309,10 +322,19 @@ Run `pg-host-readiness --project PATH --registry FILE --state DIR` on each
 candidate. The registry's `self` entry sets the recorded host. The default
 sandbox is `workspace-write`, matching the native Codex writer. The tool
 checks configuration trust, login, CLI version, and sandbox startup in a
-temporary directory. After startup succeeds, it checks commit access in a
-temporary linked Git worktree with both Git directories named as writable
-roots. The probes make no model call. Use `--scratch-root` for a
-filesystem matching the intended worktree. Readiness accepts configured hooks
+temporary directory. After startup succeeds, it commits in both a linked Git
+worktree and a packed local clone. For pinned Rust checkouts it also checks
+[Cargo toolchain readiness](TESTING.md#fast-writer-l2-and-pr-checks). The probe gives the sandbox writable access
+to the Git directories for each checkout and fails admission if either commit
+fails. For writers launched in a standalone local clone, prepare the checkout
+with `pg-host-readiness --clone-writer SOURCE DESTINATION` before running
+readiness. This transfers objects into the destination without hard links or
+alternates, including when the source itself is a local clone. The probes make
+no model call. Use `--scratch-root` for a
+filesystem matching the intended worktree. The default is the process's
+temporary directory. A scratch filesystem with less than 10 GiB available
+reports `tmp_low` before running the sandbox probes.
+Readiness accepts configured hooks
 with an entry in the user's Codex `[hooks.state]` for the existing source file
 and handler. The configured and canonical project paths identify the same
 source file. Path comparisons use platform separators. On Windows, native and
@@ -399,7 +421,7 @@ worker and workstation SSH entries in the fleet registry. Set
 differs from the SSH hostname. The SSH result governs placement because
 launch uses SSH. The recorded Tailscale result helps diagnose a link failure.
 
-After two misses the worker is refused and `pg alerts` lists an open
+The first missed SSH probe outside maintenance blocks placement and `pg alerts` lists an open
 finding with the affected run IDs. The probe combines the coordinator's
 placed run records with the last available remote inventory. Recovery clears
 the finding and records which runs to check. Placement continues to apply its
@@ -491,3 +513,36 @@ a `By` column, and the same `PG_URL` and `PG_TOKEN_FILE` used for keeper reads.
 and source are inspected. The check reports remaining matches after seven UTC
 days and items with a verified operator decision and no recorded start after
 48 hours. If either source fails, the other source still contributes its findings.
+
+### Managed worker checkouts
+
+Host profiles can order build, worktree and temporary drives separately. Drive
+admission checks the configured byte floors. On Linux it checks that configured
+mounts are present. On Windows it checks writable fixed volumes. The profile
+commands and readiness probe verify mounts before sampling free space. Both
+readiness output formats report a host with drive drift as unready.
+
+Configure the work-copy library with `PLANGRAPH_WORK_COPY_DSN` and the
+registered host ID in `PLANGRAPH_WORK_COPY_HOST` or `HOST_LINK_ID`. Use a
+local PostgreSQL socket or protected tunnel. Disk hygiene uses registry entries,
+Git publication and process inventory to decide which terminal copies it can
+reap. Native review clones record completion when their owner releases them.
+Hygiene checks both flat native run paths and project-specific run paths. A
+terminal run with a stale live registry row still needs the normal idle,
+ownership, publication and process checks. A clone with incomplete process
+evidence stays in place.
+
+Disposable reaper dry runs and removals both require current checkout pins,
+run ownership and process inventory. If inventory exhausts the cleanup budget,
+the reaper leaves the checkout in place. An unavailable registry leaves the
+rest of the maintenance pass and its disk diagnostics available.
+
+Disk hygiene records complete directory measurements in `disk-growth.json`.
+It raises a growth alarm when a device gains more than 10 GiB per hour across
+the measured directories. The alarm includes the five largest increases.
+A malformed sample is replaced by the next complete measurement.
+When a watermark scan cannot measure every root on a device, it updates the
+capacity counters and keeps the last complete directory sample and its time.
+
+Host comparison uses the larger of one-minute CPU load per core and CPU pressure
+expressed as a fraction. Equal scores are ordered by load, then pressure.

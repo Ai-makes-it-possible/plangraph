@@ -4,9 +4,10 @@
 use crate::git::git_bytes;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
-use std::io::Write;
+use std::io::{Seek, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 type GitLogReader<'a> = dyn Fn(&[&str]) -> Result<Vec<u8>, String> + 'a;
 
@@ -41,29 +42,42 @@ fn run_python(
     payload: Vec<u8>,
     what: &str,
 ) -> Result<Vec<u8>, String> {
-    let mut child = python()
-        .args(["-c", code])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("refused: {what} unavailable: {e}"))?;
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| format!("refused: {what} has no stdin"))?;
-    let writer = std::thread::spawn(move || stdin.write_all(&payload));
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("refused: {what} failed: {e}"))?;
-    let _ = writer.join();
+    let mut stdin =
+        tempfile::tempfile().map_err(|error| format!("refused: {what} stdin: {error}"))?;
+    stdin
+        .write_all(&payload)
+        .and_then(|_| stdin.rewind())
+        .map_err(|error| format!("refused: {what} stdin: {error}"))?;
+    let mut command = python();
+    command.args(["-c", code]).stdin(Stdio::from(stdin));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let out = crate::host_command::capture_with_stdin(&mut command, deadline)
+        .map_err(|error| format!("refused: {what} failed: {error}"))?;
     if !out.status.success() {
+        let diagnostic = crate::redact::redact(String::from_utf8_lossy(&out.stderr).trim());
         return Err(format!(
-            "refused: {what} failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
+            "refused: {what} failed ({}): {diagnostic}",
+            out.status
         ));
     }
     Ok(out.stdout)
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_review_helper_retains_redacted_stderr() {
+    let helper = || {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "echo 'ImportError: missing fixture module' >&2; echo 'API_TOKEN=fixture_token_value' >&2; exit 2"]);
+        command
+    };
+    let error = run_python(&helper, "", Vec::new(), "family table").unwrap_err();
+    assert!(
+        error.contains("ImportError: missing fixture module"),
+        "{error}"
+    );
+    assert!(error.contains("API_TOKEN=[REDACTED]"), "{error}");
+    assert!(!error.contains("fixture_token_value"), "{error}");
 }
 
 /// The versioned review brief (`plangraph.review.prompt.render_brief("review", context,

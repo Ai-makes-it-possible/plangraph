@@ -46,6 +46,30 @@ fn read(s: &Supervisor, n: usize) -> serde_json::Value {
         .unwrap()
         .to_value()
 }
+
+/// Supervised seats receive either a finite prompt or immediate EOF.
+#[test]
+fn review_seat_stdin_reaches_eof() {
+    let directory = tempfile::tempdir().unwrap();
+    let supervisor = Supervisor::new(config(directory.path(), 1, 4)).unwrap();
+    for (id, input) in [None, Some(b"prompt payload\n".to_vec())]
+        .into_iter()
+        .enumerate()
+    {
+        let mut seat = spec(directory.path(), id, "cat");
+        seat.base.insert("role".into(), serde_json::json!("review"));
+        seat.stdin = input.clone();
+        supervisor.start(seat).unwrap();
+        assert!(supervisor.wait_finished(&format!("run-{id}"), Duration::from_secs(2)));
+        let record = read(&supervisor, id);
+        assert_eq!(record["status"], "completed");
+        let expected = String::from_utf8(input.unwrap_or_default()).unwrap();
+        assert_eq!(
+            record["stdout_tail"].as_str().unwrap_or_default().trim(),
+            expected.trim()
+        );
+    }
+}
 #[test]
 fn cap_and_fifo() {
     let d = tempfile::tempdir().unwrap();

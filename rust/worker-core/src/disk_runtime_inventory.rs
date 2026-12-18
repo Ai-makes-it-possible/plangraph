@@ -125,6 +125,7 @@ fn hygiene_reader_exit(output: &std::process::Output) -> io::Error {
     ))
 }
 
+/// Identify the live process, treating exited tasks that still have a PID as gone.
 fn start_time(pid: &Path) -> io::Result<Option<u64>> {
     let stat = match fs::read(pid.join("stat")) {
         Ok(stat) => stat,
@@ -132,9 +133,16 @@ fn start_time(pid: &Path) -> io::Result<Option<u64>> {
         Err(error) => return Err(error),
     };
     let field = stat.rsplit(|b| *b == b')').next().unwrap();
-    std::str::from_utf8(field)
-        .ok()
-        .and_then(|rest| rest.split_ascii_whitespace().nth(19)?.parse().ok())
+    let mut fields = std::str::from_utf8(field)
+        .map_err(|_| invalid_inventory())?
+        .split_ascii_whitespace();
+    // An unreaped zombie has no cwd, descriptors or environment to protect.
+    if matches!(fields.next(), Some("Z" | "X" | "x")) {
+        return Ok(None);
+    }
+    fields
+        .nth(18)
+        .and_then(|field| field.parse().ok())
         .map(Some)
         .ok_or_else(invalid_inventory)
 }

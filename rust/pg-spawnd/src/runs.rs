@@ -221,7 +221,12 @@ impl Runs {
             review.apply(&mut base);
         }
         let pre_isolate_cwd = launch.cwd.clone();
-        let checkout = crate::cli_review::isolate(&mut launch, leg, base["head_sha"].as_str())?;
+        let checkout = crate::cli_review::isolate(
+            &mut launch,
+            leg,
+            base["head_sha"].as_str(),
+            (!dry).then_some(run_id),
+        )?;
         if checkout.is_some() {
             base["review_checkout"] = json!(launch.cwd);
         }
@@ -237,7 +242,9 @@ impl Runs {
                 requested,
                 previous: None,
                 head: base["head_sha"].as_str(),
-                checkout: checkout.as_ref().map(tempfile::TempDir::path),
+                checkout: checkout
+                    .as_ref()
+                    .map(pg_worker_core::work_copies::Disposable::path),
                 dry_run: dry,
             }
             .admit()?;

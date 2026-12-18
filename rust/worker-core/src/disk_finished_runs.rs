@@ -2,12 +2,12 @@
 use crate::{
     cleanup_policy::{self, Policy},
     disk_hygiene::{git, scan_until, Guards, HygieneInventory, Report},
-    merged_sweep, reap_journal, reap_run_dirs, sweep_runs, worktree,
+    merged_sweep, reap_journal, reap_run_dirs, sweep_runs, work_copies, worktree,
 };
-use serde_json::Value;
 use std::{
     collections::BTreeMap,
     fs, io,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
 };
@@ -24,35 +24,60 @@ pub fn sweep_finished_runs(
     apply: bool,
     inventory: impl Fn(Instant) -> io::Result<HygieneInventory>,
 ) -> io::Result<Report> {
-    sweep_finished_runs_in(state, pins, &[], now, end, apply, inventory, |_| Ok(false))
-        .map(|(report, _)| report)
+    sweep_finished_runs_in(state, pins, now, end, apply, inventory, &[]).map(|(report, _)| report)
 }
 
-/// Sweep locally owned run worktrees in state and on managed worktree drives.
-#[allow(clippy::too_many_arguments)]
+/// Reap configured work-root checkouts and report the released bytes per filesystem.
 pub fn sweep_finished_runs_in(
     state: &Path,
     pins: &Path,
-    worktree_roots: &[PathBuf],
     now: SystemTime,
     end: Instant,
     apply: bool,
     inventory: impl Fn(Instant) -> io::Result<HygieneInventory>,
+    managed: &[PathBuf],
+) -> io::Result<(Report, BTreeMap<u64, u64>)> {
+    sweep_finished_runs_with_units(state, pins, now, end, apply, inventory, managed, |_| {
+        Ok(false)
+    })
+}
+
+/// Sweep terminal run checkouts after rechecking unit references and checkout ownership.
+#[allow(clippy::too_many_arguments)]
+pub fn sweep_finished_runs_with_units(
+    state: &Path,
+    pins: &Path,
+    now: SystemTime,
+    end: Instant,
+    apply: bool,
+    inventory: impl Fn(Instant) -> io::Result<HygieneInventory>,
+    managed: &[PathBuf],
     referenced_by_unit: impl Fn(&Path) -> io::Result<bool>,
 ) -> io::Result<(Report, BTreeMap<u64, u64>)> {
+    let mut freed = BTreeMap::<u64, u64>::new();
     let mut report = Report {
         dry_run: !apply,
         ..Report::default()
     };
-    let mut by_device = BTreeMap::<u64, u64>::new();
     let root = state.join("runs");
     let entries = match fs::read_dir(&root) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((report, by_device)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((report, freed)),
         Err(error) => return Err(error),
     };
     reap_journal::directory(&root)?;
     let guards = Guards::load(pins, state)?;
+    let mut registry_unavailable = false;
+    let mut registry = match registered_copies() {
+        Ok(registry) => registry,
+        Err(error) => {
+            registry_unavailable = true;
+            report
+                .skipped
+                .push(format!("work-copy registry unavailable: {error}"));
+            None
+        }
+    };
     let mut reader_failed = false;
     for entry in entries {
         if Instant::now() >= end {
@@ -61,29 +86,42 @@ pub fn sweep_finished_runs_in(
                 .push("finished run worktrees: discovery budget exhausted".into());
             break;
         }
-        let entry = entry?;
-        let run = entry.path();
-        let Some(worktree) = std::iter::once(run.join("worktree"))
-            .chain(
-                worktree_roots
-                    .iter()
-                    .map(|root| root.join(entry.file_name())),
-            )
-            .find(|tree| {
-                tree.join(".git")
-                    .symlink_metadata()
-                    .is_ok_and(|meta| meta.is_file())
-            })
-        else {
+        let run = entry?.path();
+        let worktree = checkout(&run, managed);
+        if registry_unavailable && worktree != run.join("worktree") {
             continue;
-        };
+        }
+        if !worktree
+            .join(".git")
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_file())
+        {
+            continue;
+        }
         let result = (|| -> io::Result<Option<(u64, u64)>> {
+            use work_copies::CopyState;
+            let finished = match registry
+                .as_ref()
+                .and_then(|registry| registry.states.get(&worktree))
+            {
+                Some(CopyState::Ended | CopyState::Merged) => true,
+                Some(CopyState::Orphan) => {
+                    return Err(io::Error::other("registry has no verified end state"));
+                }
+                // Main's native writers do not update the registry. The run record,
+                // the idle window, and the ownership locks still prove eligibility.
+                Some(CopyState::Live) | None => false,
+            };
             reap_journal::directory(&run)?;
             let meta = reap_journal::directory(&worktree)?;
-            let Some((repo, record)) = owner(&run, &worktree)? else {
+            let Some((repo, row)) = owner(&run, &worktree)? else {
                 return Ok(None);
             };
-            let ended = ended_locally(&record);
+            let ended = !registry_unavailable && ended_locally(&row);
+            let old_enough = now.duration_since(meta.modified()?).unwrap_or_default() > IDLE;
+            if !finished && !ended && !old_enough {
+                return Ok(None);
+            }
             Policy::load()?.check(&worktree, Some(&repo))?;
             if guards.protects(&worktree) {
                 return Err(io::Error::other("pinned or in use"));
@@ -93,8 +131,7 @@ pub fn sweep_finished_runs_in(
             if apply {
                 _creation = worktree::mutation_lock(&repo).map_err(io::Error::other)?;
                 _writer = reap_run_dirs::lock_writer(&run)?;
-                if !owner(&run, &worktree)?
-                    .is_some_and(|fresh| fresh.0 == repo && fresh.1 == record)
+                if !owner(&run, &worktree)?.is_some_and(|fresh| fresh.0 == repo && fresh.1 == row)
                     || Guards::load(pins, state)?.protects(&worktree)
                     || !reap_journal::directory(&worktree).is_ok_and(|fresh| {
                         crate::disk_hygiene::file_identity(&fresh)
@@ -110,22 +147,25 @@ pub fn sweep_finished_runs_in(
                     !tree.is_main && tree.protection.is_none() && Path::new(&tree.path) == worktree
                 })
                 .ok_or_else(|| io::Error::other("linked worktree unavailable or locked"))?;
-            let merged_run_tip = ended
+            let merged_tip = ended
                 && (registration.branch.is_some()
-                    || (record["final_head"] == registration.head
-                        && record["base_sha"]
+                    || (row["final_head"] == registration.head
+                        && row["base_sha"]
                             .as_str()
-                            .is_some_and(|base| base != registration.head)));
-            if !merged_run_tip && now.duration_since(meta.modified()?).unwrap_or_default() <= IDLE {
+                            .is_some_and(|base| base != registration.head)))
+                && require_merged_main(&repo, &registration.head).is_ok();
+            let bypass_idle = finished || merged_tip;
+            if !bypass_idle && !old_enough {
                 return Ok(None);
             }
             reap_journal::check_mounts(&worktree)?;
             merged_sweep::verify_checkout(&registration)?;
-            require_merged(&repo, &registration.head)?;
+            verify_published_head(&repo, &registration.head)?;
             let (bytes, newest) = scan_until(&worktree, &mut |_| Instant::now() < end)?;
-            if !merged_run_tip && now.duration_since(newest).unwrap_or_default() <= IDLE {
+            if !bypass_idle && now.duration_since(newest).unwrap_or_default() <= IDLE {
                 return Ok(None);
             }
+            reap_journal::verify_restore_objects(&repo, &registration.head, Some(end))?;
             if referenced_by_unit(&worktree)? {
                 return Err(io::Error::other("unit references run worktree"));
             }
@@ -138,21 +178,42 @@ pub fn sweep_finished_runs_in(
                 ));
             }
             if apply {
-                merged_sweep::verify_checkout(&registration)?;
-                require_merged(&repo, &registration.head)?;
-                cleanup_policy::remove(
-                    &worktree,
-                    Some(&repo),
-                    Some(state),
-                    "finished-run-worktree",
-                    || {
-                        crate::git::git(&repo, &["worktree", "remove", "--", &registration.path])
+                verify_published_head(&repo, &registration.head)?;
+                if merged_tip && !finished {
+                    require_merged_main(&repo, &registration.head)?;
+                }
+                let remove = || {
+                    cleanup_policy::remove(
+                        &worktree,
+                        Some(&repo),
+                        Some(state),
+                        "finished-run-worktree",
+                        || {
+                            if git(&worktree, &["rev-parse", "HEAD"])?.trim() != registration.head {
+                                return Err(io::Error::other("run worktree HEAD changed"));
+                            }
+                            merged_sweep::verify_checkout(&registration)?;
+                            crate::git::git(
+                                &repo,
+                                &["worktree", "remove", "--", &registration.path],
+                            )
                             .map(drop)
                             .map_err(io::Error::other)
-                    },
-                )?;
+                        },
+                    )
+                };
+                if let Some(registry) = &mut registry {
+                    work_copies::remove_registered(
+                        &mut registry.connection,
+                        &registry.host,
+                        &worktree,
+                        remove,
+                    )?;
+                } else {
+                    remove()?;
+                }
             }
-            Ok(Some((crate::disk_hygiene::file_identity(&meta).0, bytes)))
+            Ok(Some((meta.dev(), bytes)))
         })();
         match result {
             Ok(Some((device, bytes))) => {
@@ -163,7 +224,7 @@ pub fn sweep_finished_runs_in(
                 ));
                 if apply {
                     report.freed_bytes = report.freed_bytes.saturating_add(bytes);
-                    let total = by_device.entry(device).or_default();
+                    let total = freed.entry(device).or_default();
                     *total = total.saturating_add(bytes);
                 }
             }
@@ -176,14 +237,65 @@ pub fn sweep_finished_runs_in(
             break;
         }
     }
-    Ok((report, by_device))
+    Ok((report, freed))
 }
 
-/// Require the checked-out tip to be reachable from the repository's local origin/main ref.
-fn require_merged(repo: &Path, head: &str) -> io::Result<()> {
+struct RegisteredCopies {
+    connection: work_copies::Registry,
+    host: String,
+    states: BTreeMap<PathBuf, work_copies::CopyState>,
+}
+
+/// Load local registry evidence once and retain the connection for committed removals.
+fn registered_copies() -> io::Result<Option<RegisteredCopies>> {
+    let Some(mut connection) = work_copies::Registry::configured()? else {
+        return Ok(None);
+    };
+    let host = work_copies::local_host()?;
+    let states = connection
+        .local_copies(&host)?
+        .into_iter()
+        .filter(|row| row.present)
+        .map(|row| (row.path, row.state))
+        .collect();
+    Ok(Some(RegisteredCopies {
+        connection,
+        host,
+        states,
+    }))
+}
+
+/// Require local evidence of publication to origin, including a pushed lane awaiting merge.
+fn verify_published_head(repo: &Path, head: &str) -> io::Result<()> {
+    // Ignore origin's default-branch alias. Ask for one extra match in case it appears first.
+    let references = git(
+        repo,
+        &[
+            "--no-replace-objects",
+            "for-each-ref",
+            "--count=2",
+            "--format=%(refname)",
+            &format!("--contains={head}"),
+            "refs/remotes/origin/",
+        ],
+    )?;
+    if !references
+        .lines()
+        .any(|reference| reference != "refs/remotes/origin/HEAD")
+    {
+        return Err(io::Error::other(
+            "run worktree HEAD has no origin tracking ref",
+        ));
+    }
+    Ok(())
+}
+
+/// Require the saved tip to be contained in the repository's local main tracking branch.
+fn require_merged_main(repo: &Path, head: &str) -> io::Result<()> {
     git(
         repo,
         &[
+            "--no-replace-objects",
             "merge-base",
             "--is-ancestor",
             head,
@@ -195,7 +307,7 @@ fn require_merged(repo: &Path, head: &str) -> io::Result<()> {
 }
 
 /// Read the terminal run and its recorded checkout and repository identity.
-fn owner(run: &Path, checkout: &Path) -> io::Result<Option<(PathBuf, Value)>> {
+fn owner(run: &Path, checkout: &Path) -> io::Result<Option<(PathBuf, serde_json::Value)>> {
     let path = run.join("record.json");
     if !path.symlink_metadata()?.is_file() {
         return Err(io::Error::other("run record is not a regular file"));
@@ -217,7 +329,7 @@ fn owner(run: &Path, checkout: &Path) -> io::Result<Option<(PathBuf, Value)>> {
 }
 
 /// Confirm a terminal native run with a recorded end and no live recorded processes.
-fn ended_locally(row: &Value) -> bool {
+fn ended_locally(row: &serde_json::Value) -> bool {
     row["run_kind"] == "native-codex"
         && row["ended"].as_f64().is_some_and(|time| time > 0.0)
         && ["pid", "supervisor_pid"].into_iter().all(|key| {
@@ -244,4 +356,42 @@ fn ended_locally(row: &Value) -> bool {
             (unsafe { libc::kill(pid, 0) == -1 })
                 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
         })
+}
+
+/// Resolve a run's recorded checkout in either managed layout or its state directory.
+fn checkout(run: &Path, managed: &[PathBuf]) -> PathBuf {
+    let legacy = run.join("worktree");
+    if managed.is_empty() || legacy.exists() {
+        return legacy;
+    }
+    let recorded = (|| {
+        let id = run.file_name()?.to_str()?;
+        if !crate::run::record::valid_run_id(id) {
+            return None;
+        }
+        let path = run.join("record.json");
+        if !path.symlink_metadata().ok()?.is_file() {
+            return None;
+        }
+        let row: serde_json::Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+        let tree = PathBuf::from(row["cwd"].as_str()?);
+        if tree.canonicalize().ok()? != tree {
+            return None;
+        }
+        managed.iter().find_map(|root| {
+            let relative = tree.strip_prefix(root).ok()?;
+            if relative == Path::new(id) {
+                return Some(tree.clone());
+            }
+            let project = relative.iter().next()?.to_str()?;
+            let runs = crate::work_disks::project_root(
+                root,
+                project,
+                crate::work_disks::CheckoutKind::Runs,
+            )
+            .ok()?;
+            (runs.join(id) == tree).then(|| tree.clone())
+        })
+    })();
+    recorded.unwrap_or(legacy)
 }

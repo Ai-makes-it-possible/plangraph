@@ -11,6 +11,7 @@ const REGISTRY: &str = include_str!("../../../docs/schemas/examples/hosts.exampl
 
 struct Fixture {
     root: tempfile::TempDir,
+    config: tempfile::TempDir,
     head: String,
     tree: String,
 }
@@ -29,8 +30,14 @@ impl Fixture {
         git(root.path(), &["commit", "-qm", "fixture"]);
         let head = git(root.path(), &["rev-parse", "HEAD"]);
         let tree = git(root.path(), &["rev-parse", "HEAD^{tree}"]);
-        fs::write(root.path().join("hosts.json"), REGISTRY).unwrap();
-        Self { root, head, tree }
+        let config = tempfile::tempdir().unwrap();
+        fs::write(config.path().join("hosts.json"), REGISTRY).unwrap();
+        Self {
+            root,
+            config,
+            head,
+            tree,
+        }
     }
 
     fn receipt(&self) -> Value {
@@ -55,7 +62,7 @@ impl Fixture {
     fn command(&self, action: &str, digest: &str, host: &str) -> Command {
         let mut cli = Command::new(env!("CARGO_BIN_EXE_plangraph"));
         pg_worker_core::git_test_support::configure(&mut cli, self.root.path());
-        cli.env("PG_LANDING_HOSTS", self.root.path().join("hosts.json"));
+        cli.env("PG_LANDING_HOSTS", self.config.path().join("hosts.json"));
         cli.args([
             "fast-checks",
             action,
@@ -251,7 +258,7 @@ fn land_train_requires_the_full_stamp_for_the_head() {
     let land = |digest: &str| {
         let mut cli = Command::new(env!("CARGO_BIN_EXE_plangraph"));
         pg_worker_core::git_test_support::configure(&mut cli, fixture.root.path());
-        cli.env("PG_LANDING_HOSTS", fixture.root.path().join("hosts.json"));
+        cli.env("PG_LANDING_HOSTS", fixture.config.path().join("hosts.json"));
         cli.args([
             "land-train",
             "require-full-stamp",

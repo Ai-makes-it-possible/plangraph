@@ -6,6 +6,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Bind a finite input source or give the child immediate EOF.
+pub fn child_stdin(command: &mut Command, input: Option<Stdio>) -> &mut Command {
+    command.stdin(input.unwrap_or_else(Stdio::null))
+}
+
 /// Build a bounded SSH route from an ASCII host/alias or IP, optionally prefixed by a user.
 pub fn ssh(destination: &str) -> io::Result<Command> {
     fn name(value: &str) -> bool {
@@ -58,17 +63,22 @@ pub fn wsl_exec(distro: &str, path: Option<&str>) -> io::Result<Vec<String>> {
     let mut args = Vec::from(["wsl.exe", "--distribution", distro, "--exec"].map(str::to_owned));
     if let Some(path) = path {
         // SSH joins the arguments for the Windows shell. Accept only plain absolute guest paths.
-        if !path.split(':').all(|dir| {
-            dir.starts_with('/')
-                && dir
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"_./+-".contains(&byte))
-        }) {
+        if !valid_wsl_path(path) {
             return Err(io::Error::other("invalid WSL PATH"));
         }
         args.extend(["/usr/bin/env".into(), format!("PATH={path}")]);
     }
     Ok(args)
+}
+
+/// Check the absolute guest paths accepted by the WSL shell transport.
+pub(crate) fn valid_wsl_path(path: &str) -> bool {
+    path.split(':').all(|dir| {
+        dir.starts_with('/')
+            && dir
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"_./+-".contains(&byte))
+    })
 }
 
 pub fn isolate_git(command: &mut Command) {
@@ -77,7 +87,7 @@ pub fn isolate_git(command: &mut Command) {
             command.env_remove(key);
         }
     }
-    command.env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null());
+    child_stdin(command.env("GIT_TERMINAL_PROMPT", "0"), None);
 }
 pub fn output(command: &mut Command, timeout: Duration) -> io::Result<Vec<u8>> {
     output_before(command, timeout, None)
@@ -89,7 +99,26 @@ pub fn output_before(
     timeout: Duration,
     work: Option<Instant>,
 ) -> io::Result<Vec<u8>> {
-    let stdout = tempfile::tempfile()?;
+    output_file_before(command, timeout, work, read_bounded)
+}
+
+/// Consume successful file-backed output without loading the whole payload in memory.
+pub fn output_file(
+    command: &mut Command,
+    timeout: Duration,
+    decode: impl FnOnce(File) -> io::Result<()>,
+) -> io::Result<()> {
+    output_file_before(command, timeout, None, decode)
+}
+
+/// Apply the deadline before reading the captured output.
+fn output_file_before<T>(
+    command: &mut Command,
+    timeout: Duration,
+    work: Option<Instant>,
+    decode: impl FnOnce(File) -> io::Result<T>,
+) -> io::Result<T> {
+    let mut stdout = tempfile::tempfile()?;
     isolate_git(command);
     command.stdout(stdout.try_clone()?).stderr(Stdio::null());
     let window = work.map(|end| {
@@ -104,7 +133,8 @@ pub fn output_before(
         false,
         |status| {
             if status.success() {
-                read_bounded(stdout)
+                stdout.rewind()?;
+                decode(stdout)
             } else {
                 Err(io::Error::other("command failed"))
             }
@@ -118,30 +148,74 @@ pub fn capture(command: &mut Command, timeout: Duration) -> io::Result<Output> {
     capture_with_environment_until(command, Instant::now() + timeout)
 }
 
+/// Capture an adapter command within its deadline, preserving caller environment and stdin.
+pub fn capture_with_environment(command: &mut Command, timeout: Duration) -> io::Result<Output> {
+    capture_output(command, Some(timeout), None, Some(1024 * 1024))
+}
+
+/// Use a command-specific stdout budget while retaining the default stderr budget.
+pub fn capture_with_stdout_limit(
+    command: &mut Command,
+    timeout: Duration,
+    stdout_limit: usize,
+) -> io::Result<Output> {
+    isolate_git(command);
+    capture_output(command, Some(timeout), None, Some(stdout_limit))
+}
+
+/// Run a bounded tool step with its prepared environment and report complete output.
+pub fn capture_task(command: &mut Command, timeout: Duration) -> io::Result<Output> {
+    capture_output(command, Some(timeout), None, None)
+}
+
+/// Capture bounded streams before an absolute deadline, retaining caller stdin.
+pub fn capture_with_stdin(command: &mut Command, deadline: Instant) -> io::Result<Output> {
+    capture_with_environment_until(command, deadline)
+}
+
 /// Preserve caller environment and stdin, with one deadline for process start and exit.
 pub fn capture_with_environment_until(
     command: &mut Command,
     deadline: Instant,
+) -> io::Result<Output> {
+    capture_output(command, None, Some((deadline, deadline)), Some(1024 * 1024))
+}
+
+/// Capture both streams using the caller's timeout and output budget.
+fn capture_output(
+    command: &mut Command,
+    timeout: Option<Duration>,
+    window: Option<(Instant, Instant)>,
+    stdout_limit: Option<usize>,
 ) -> io::Result<Output> {
     let stdout = tempfile::tempfile()?;
     let stderr = tempfile::tempfile()?;
     command
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?);
-    run_bounded(
-        command,
-        None,
-        Some((deadline, deadline)),
-        &mut false,
-        false,
-        |status| {
-            Ok(Output {
-                status,
-                stdout: read_bounded(stdout)?,
-                stderr: read_bounded(stderr)?,
-            })
-        },
-    )
+    run_bounded(command, timeout, window, &mut false, false, |status| {
+        Ok(Output {
+            status,
+            stdout: read_output(stdout, stdout_limit)?,
+            stderr: read_output(stderr, stdout_limit.map(|_| 1024 * 1024))?,
+        })
+    })
+}
+
+/// Read the command output up to its declared limit, if any.
+fn read_output(mut file: File, limit: Option<usize>) -> io::Result<Vec<u8>> {
+    file.rewind()?;
+    let mut bytes = Vec::new();
+    if let Some(limit) = limit {
+        file.take((limit as u64).saturating_add(1))
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > limit {
+            return Err(io::Error::other("command output too large"));
+        }
+    } else {
+        file.read_to_end(&mut bytes)?;
+    }
+    Ok(bytes)
 }
 
 /// Keep caller stdin. The window gives the latest spawn and completion instants.
@@ -209,7 +283,7 @@ fn run_bounded<T>(
             if window.is_some() && Instant::now() >= end {
                 break Err(expired());
             }
-            match child.try_wait() {
+            match poll_child(&mut child, preserve_group) {
                 Ok(None) if Instant::now() < end => std::thread::sleep(
                     Duration::from_millis(25).min(end.saturating_duration_since(Instant::now())),
                 ),
@@ -219,7 +293,7 @@ fn run_bounded<T>(
             }
         }
     } else {
-        child.wait()
+        child.wait().map(Some)
     };
     let kill_group = |child: &mut std::process::Child| {
         #[cfg(unix)]
@@ -233,21 +307,30 @@ fn run_bounded<T>(
     if !preserve_group || status.is_err() {
         kill_group(&mut child);
     }
-    let result = finish(status?);
+    let result = finish(match status? {
+        Some(status) => status,
+        None => child.wait()?,
+    });
     if preserve_group && result.is_err() {
         kill_group(&mut child);
     }
     result
 }
 
-fn read_bounded(mut file: File) -> io::Result<Vec<u8>> {
-    file.rewind()?;
-    let mut bytes = Vec::new();
-    file.take(1024 * 1024 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > 1024 * 1024 {
-        return Err(io::Error::other("command output too large"));
+/// Preserve the Linux leader until the caller has cleaned its isolated process group.
+fn poll_child(
+    child: &mut std::process::Child,
+    _preserve_group: bool,
+) -> io::Result<Option<Option<std::process::ExitStatus>>> {
+    #[cfg(target_os = "linux")]
+    if !_preserve_group {
+        return crate::run::group_unix::leader_exited(child).map(|done| done.then_some(None));
     }
-    Ok(bytes)
+    child.try_wait().map(|status| status.map(Some))
+}
+
+fn read_bounded(file: File) -> io::Result<Vec<u8>> {
+    read_output(file, Some(1024 * 1024))
 }
 
 #[cfg(test)]

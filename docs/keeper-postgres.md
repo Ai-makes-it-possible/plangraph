@@ -229,3 +229,7 @@ Native PostgreSQL schema tests cover locked-row upserts, runtime DDL denial, adv
 
 The PostgreSQL storage contract checks that the retired administrative
 scaffolding table is absent.
+
+The Rust fixture checks interpreter and database availability before running
+schema and locking cases. An explicitly authorized test DSN requires the
+interpreter's PostgreSQL client dependency.

@@ -18,6 +18,27 @@ fn reading(host: &str, total_gib: u64, free_gib: u64, cpus: usize, load: f64) ->
 }
 
 #[test]
+fn unwritable_target_excludes_builds_and_unwritable_run_root_excludes_all_runs() {
+    let host = reading("fixture", 32, 24, 8, 0.0);
+    let mut request: Request = serde_json::from_value(json!({
+        "now":1000, "class":"cargo_test", "demand":{"mem_mb":1024,"cores":1.0},
+        "hosts":[host]
+    }))
+    .unwrap();
+    assert_eq!(decide(&request).unwrap().host.as_deref(), Some("fixture"));
+    request.hosts[0]
+        .capabilities
+        .as_mut()
+        .unwrap()
+        .target_dir_ok = Some(false);
+    assert!(decide(&request).unwrap().host.is_none());
+    request.class = RunClass::Reviewer;
+    assert_eq!(decide(&request).unwrap().host.as_deref(), Some("fixture"));
+    request.hosts[0].capabilities.as_mut().unwrap().run_root_ok = Some(false);
+    assert!(decide(&request).unwrap().host.is_none());
+}
+
+#[test]
 fn recorded_headroom_replay() {
     let mut ctl = reading("ctl", 16, 4, 6, 3.0);
     ctl["controller"] = json!(true);

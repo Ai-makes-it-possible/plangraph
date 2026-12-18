@@ -6,19 +6,7 @@
 //! stable function of the binary, with an explicit runtime override so a
 //! locally built binary can join a named deployment.
 
-/// Whether `id` is a build id Temporal will accept: 1..=63 characters from
-/// `[A-Za-z0-9._-]`, starting with an alphanumeric. Temporal rejects anything
-/// else, so we check before handing an id to the server.
-pub fn validate(id: &str) -> bool {
-    match id.chars().next() {
-        Some(c) if c.is_ascii_alphanumeric() => {}
-        _ => return false,
-    }
-    id.len() <= 63
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-}
+pub use pg_worker_core::buildid::validate;
 
 /// Require explicit, valid deployment/build identity before starting a worker.
 pub fn from_env() -> Result<(String, String), String> {

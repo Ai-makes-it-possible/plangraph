@@ -14,13 +14,15 @@ canonical Linux mount point on a different device from its parent. Spaces in
 names are preserved. The launcher skips missing, read-only and unsafe mounts.
 It never creates the mount directory.
 
-Admission chooses the verified filesystem with the most free bytes. The first
-listed mount wins a tie. An eligible filesystem must have at least 5 GiB free
-and meet `PLANGRAPH_DISK_MIN_FREE_PERCENT`, which defaults to 10 and accepts
-percentages from 1 through 99. A nonempty list with no eligible mounts refuses
-with `disk_low` and lists the bytes or rejection reason for each configured
-path. Unset or empty lists use `PLANGRAPH_CARGO_TARGET_DIR` or the conventional
-`~/.cache/plangraph/cargo-target` cache. Worktree placement is independent.
+Legacy mount lists default to the verified filesystem with the most free bytes.
+The first listed mount wins a tie. An eligible legacy filesystem needs at least
+5 GiB and 10 percent free by default. Host profiles supply their build selection
+rule and each drive's `min_free_gb`. Set `PLANGRAPH_DISK_MIN_FREE_PERCENT` to
+apply a percentage floor from 1 through 99. A nonempty list with no eligible
+mounts refuses with `disk_low` and reports the bytes or rejection reason.
+Invocations that allow legacy placement use `PLANGRAPH_CARGO_TARGET_DIR` or
+`~/.cache/plangraph/cargo-target` when the list is empty. Worktree placement
+is independent.
 
 Each run keeps its admitted primary at `<mount>/plangraph/cargo-target`. Ordinary
 and review slots use the sibling `cargo-target-pool`. A later run may choose a
@@ -277,7 +279,15 @@ it resumes a run that previously used an unmounted Cargo target. A missing
 setting produces a `disk_low` refusal naming the host. The ordinary host probe
 also reads the profile so CLI, MCP and service launches see the same drives.
 
-Readiness probes leave the round-robin cursor unchanged. The receiving native
+Build readiness probes leave the round-robin cursor unchanged. The receiving native
 writer advances it when admitting a new build mount. Maintenance inventory
 uses the configured environment mount list if the registry or profile is
 unreadable.
+
+Seeding a run uses a shared lease on the primary target while Cargo's own
+locks protect active build output. The copy is capped at 4 GiB and admission
+also checks the space above the writer's start floor.
+
+Checks that do not invoke Cargo can record a legacy placement without
+allocating a target directory. Relocated pool directories still require
+ownership, mount, and write-access checks.

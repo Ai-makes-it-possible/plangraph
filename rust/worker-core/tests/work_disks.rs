@@ -70,6 +70,19 @@ mod builds {
         build::resolve_with(list, percent.map(OsStr::new), pin, legacy, probe)
     }
 
+    /// Checks without Cargo can keep a legacy placement whose ancestor is a regular file.
+    #[test]
+    fn legacy_placement_accepts_a_cache_below_a_non_directory_ancestor() {
+        let (temp, probe) = fixture();
+        let ancestor = temp.path().join("no-cargo");
+        fs::write(&ancestor, "regular file").unwrap();
+        let target = ancestor.join("target");
+        let placement = build::resolve_with(None, None, None, || Ok(target.clone()), &probe)
+            .expect("legacy placement can be recorded without allocating a Cargo directory");
+        assert_eq!(placement, build::Placement::legacy(target));
+        assert_eq!(probe.samples.get(), 0);
+    }
+
     #[test]
     fn build_target_chooses_greatest_free_bytes_and_pins_choice() {
         let (_temp, probe) = fixture();
@@ -251,3 +264,106 @@ fn chooses_largest_eligible_mount_and_names_failures() {
         "{error}"
     );
 }
+
+#[test]
+fn project_work_root_has_one_directory_per_checkout_kind() {
+    use pg_worker_core::work_disks::{project_root, CheckoutKind};
+    let host = Path::new("/fixture/plangraph/worktrees");
+    for (kind, expected) in [
+        (CheckoutKind::Runs, "runs"),
+        (CheckoutKind::Clones, "clones"),
+        (CheckoutKind::Trains, "trains"),
+        (CheckoutKind::Review, "review"),
+    ] {
+        assert_eq!(
+            project_root(host, "example-project", kind).unwrap(),
+            host.join("example-project").join(expected)
+        );
+    }
+    for project in ["", "..", "/escape", "a/b", "a\\b", "C:escape"] {
+        assert!(project_root(host, project, CheckoutKind::Runs).is_err());
+    }
+}
+
+#[test]
+fn outside_inventory_includes_clones_and_linked_checkouts() {
+    use pg_worker_core::{
+        git::git,
+        work_disks::{outside_work_root, outside_work_roots},
+    };
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().join("managed");
+    let inside = root.join("test-project/clones/inside");
+    let clone = fixture.path().join("legacy/clone");
+    let linked = fixture.path().join("legacy/linked");
+    for path in [&inside, &clone] {
+        std::fs::create_dir_all(path).unwrap();
+        git(path, &["init", "-q"]).unwrap();
+    }
+    git(
+        &clone,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "fixture",
+            "--allow-empty",
+        ],
+    )
+    .unwrap();
+    git(
+        &clone,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            linked.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+
+    assert_eq!(
+        outside_work_root(&root, &[fixture.path().to_path_buf()]).unwrap(),
+        [
+            clone.canonicalize().unwrap(),
+            linked.canonicalize().unwrap()
+        ]
+    );
+    assert_eq!(
+        outside_work_roots(&[root, linked.clone()], &[fixture.path().to_path_buf()]).unwrap(),
+        [clone.canonicalize().unwrap()]
+    );
+}
+
+#[test]
+fn a_registered_project_with_dots_uses_a_single_work_root_component() {
+    use pg_worker_core::work_disks::{project_root, CheckoutKind};
+    let root = Path::new("/fixture/worktrees");
+    let profile = pg_worker_core::host_profile::HostProfile::parse(
+        r#"host = "fixture-worker"
+[checkouts]
+"example.project" = "/fixture/checkout"
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        profile.checkout_for_origin("https://example.invalid/fixture/example.project.git"),
+        Some(("example.project", "/fixture/checkout"))
+    );
+    assert_eq!(
+        project_root(root, "Example.Project", CheckoutKind::Review).unwrap(),
+        root.join("example.project/review")
+    );
+    for project in [".", "..", "project.", "a/../outside", "a\\b"] {
+        assert!(
+            project_root(root, project, CheckoutKind::Review).is_err(),
+            "{project}"
+        );
+    }
+}
+
+include!("work_disks/admission.rs");

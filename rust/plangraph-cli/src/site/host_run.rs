@@ -9,7 +9,7 @@ use super::config::{expand, SiteConfig};
 
 mod script;
 use pg_worker_core::host_profile::{
-    home_form, Drive,
+    home_form, reserve_drive_cursor, Drive,
     DriveRole::{Build, Worktree},
     Selection,
 };
@@ -220,6 +220,14 @@ fn remote_free_gb(prefix: &[String], path: &str) -> Option<u64> {
     Some(kib >> 20)
 }
 
+/// The running pick count of a host's role, kept in the state directory so round-robin rotates
+/// across runs; it is advanced by this call.
+fn next_cursor(home: &Path, host: &str, role: &str) -> Result<u64, String> {
+    let dir = crate::paths::state(home).join("host-profile-cursor");
+    let file = dir.join(format!("{host}-{role}"));
+    reserve_drive_cursor(&file).map_err(|error| format!("{host} {role} drive cursor: {error}"))
+}
+
 pub struct Outcome {
     pub host: String,
     pub head: String,
@@ -277,9 +285,7 @@ pub fn run(home: &Path, cfg: &SiteConfig, req: &Request) -> Result<Outcome, Stri
                 continue;
             }
             let cursor = if profile.rule(role) == Selection::RoundRobin {
-                profile
-                    .next_cursor(&crate::paths::state(home), role)
-                    .map_err(|error| error.to_string())?
+                next_cursor(home, &host.id, role.name())?
             } else {
                 0
             };

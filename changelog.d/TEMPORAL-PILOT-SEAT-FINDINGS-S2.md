@@ -1,0 +1,1 @@
+Run pilot setup and verification with the Rust `pg-pilot-preflight` command. Setup serializes publishers, stages the repository, and can retry an interrupted publication that left the generated allowlist.

@@ -1,44 +1,126 @@
-//! Run an embedded Python keeper fixture against a disposable PostgreSQL schema.
-use std::{path::Path, process::Command};
+//! Run existing Python Keeper fixtures against a Rust-owned test database.
+use pg_worker_core::{
+    test_postgres::{self, Fixture, PSYCOPG_PROBE},
+    test_process::{self, Streams},
+};
+use std::{
+    env,
+    ffi::OsStr,
+    ops::{Deref, DerefMut},
+    process::Command,
+    time::{Duration, Instant},
+};
 
-// Keep cluster creation and its cleanup in the same process as the existing pytest fixture.
-const RUN: &str = r#"
-import contextlib, os, sys
-sys.path.insert(0, sys.argv[1])
-for path in filter(None, os.environ.get('PLANGRAPH_TEST_PG_PYTHONPATH', '').split(os.pathsep)):
-    sys.path.insert(0, path)
-from pgtest import disposable_postgres, postgres_bin, POSTGRES_REFERENCE_REQUEST
+/// Keep the local database alive while callers configure and run the fixture.
+pub struct KeeperCommand {
+    python: Command,
+    _fixture: Option<Fixture>,
+}
 
-supplied = os.environ.get('PLANGRAPH_TEST_PG_DSN')
-env = {k: v for k, v in os.environ.items() if not k.startswith('PG') or k == 'PG_BIN'}
-directory = postgres_bin(env) if not supplied and os.name == 'posix' else None
-if not supplied and directory is None:
-    print('SKIP keeper fixture: no local PostgreSQL server tools or test DSN', file=sys.stderr)
-    raise SystemExit(77)
-try:
-    import psycopg
-except ImportError:
-    if supplied:
-        raise
-    print('SKIP keeper fixture: psycopg is unavailable', file=sys.stderr)
-    raise SystemExit(77)
+impl Deref for KeeperCommand {
+    type Target = Command;
 
-source, *argv = sys.argv[2:]
-with contextlib.nullcontext(supplied) if supplied else disposable_postgres(directory, env) as dsn:
-    for key in list(os.environ):
-        if (key.startswith('PG') and not key.startswith('PG_')) or key in ('PG_DSN', 'PG_SCHEMA', 'PG_KEEPER_BACKEND'):
-            del os.environ[key]
-    os.environ.update(PG_DSN=dsn, PG_KEEPER_BACKEND='postgres')
-    exec(POSTGRES_REFERENCE_REQUEST, {})
-    sys.argv = ['keeper-fixture', *argv]
-    exec(compile(source, '<keeper-fixture>', 'exec'), {'__name__': '__main__'})
-"#;
+    fn deref(&self) -> &Command {
+        &self.python
+    }
+}
 
-/// The first argument is Python source, followed by that fixture's argv.
-pub fn command() -> Command {
-    let mut command = crate::test_python::command();
+impl DerefMut for KeeperCommand {
+    fn deref_mut(&mut self) -> &mut Command {
+        &mut self.python
+    }
+}
+
+/// Prepare the Python fixture command, or skip when local test dependencies are absent.
+pub fn command() -> Option<KeeperCommand> {
+    let authorized = test_postgres::authorized_dsn();
+    let mut python = crate::test_python::command();
+    let setting = |name| {
+        python
+            .get_envs()
+            .find_map(|(key, value)| (key == name).then_some(value).flatten())
+    };
+    let tools = if authorized.is_none() && cfg!(unix) {
+        test_postgres::tools(setting("PATH").unwrap_or(OsStr::new("")))
+    } else {
+        None
+    };
+    if authorized.is_none() && tools.is_none() {
+        eprintln!("SKIP keeper fixture: no local PostgreSQL server tools or test DSN");
+        return None;
+    }
+    let python_path = env::join_paths(
+        env::var_os("PLANGRAPH_TEST_PG_PYTHONPATH")
+            .iter()
+            .flat_map(env::split_paths)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .chain(setting("PYTHONPATH").into_iter().flat_map(env::split_paths)),
+    )
+    .expect("valid Keeper fixture module search path");
+    prepare(&mut python, &python_path);
+    let mut probe = crate::test_python::command();
+    prepare(&mut probe, &python_path);
+    probe.args(["-c", PSYCOPG_PROBE]);
+    let capture = |command: &Command| {
+        test_process::execute(
+            command,
+            Instant::now() + Duration::from_secs(15),
+            Streams::Capture,
+        )
+        .expect("run Keeper fixture preflight")
+    };
+    if !capture(&probe).status.success() {
+        assert!(authorized.is_none(), "psycopg is required for the test DSN");
+        eprintln!("SKIP keeper fixture: psycopg is unavailable");
+        return None;
+    }
+    let fixture = tools.map(|directory| {
+        Fixture::start(
+            &directory,
+            Instant::now() + Duration::from_secs(120),
+            |path| Command::new(path),
+        )
+        .expect("start disposable Keeper database")
+    });
+    let dsn = authorized
+        .as_deref()
+        .or_else(|| fixture.as_ref().map(Fixture::dsn))
+        .expect("authorized database or disposable fixture");
+    let (_, reference) = include_str!("../../tools/pgtest.py")
+        .split_once("POSTGRES_REFERENCE_REQUEST = \"\"\"")
+        .expect("affected-test PostgreSQL reference request");
+    let (reference, _) = reference
+        .split_once("\"\"\"")
+        .expect("end of reference request");
+    let mut probe = crate::test_python::command();
+    prepare(&mut probe, &python_path);
+    database(&mut probe, dsn);
+    probe.args(["-c", reference]);
+    assert!(
+        capture(&probe).status.success(),
+        "Keeper test database preflight failed"
+    );
+    database(&mut python, dsn);
+    python.arg("-c");
+    Some(KeeperCommand {
+        python,
+        _fixture: fixture,
+    })
+}
+
+/// Build a clean interpreter environment for the reference request and the fixture.
+fn prepare(command: &mut Command, python_path: &OsStr) {
+    test_postgres::sanitize(command);
     command
-        .args(["-c", RUN])
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools"));
+        .env("PYTHONPATH", python_path)
+        .env_remove("PG_SCHEMA");
+}
+
+/// Connect only to the explicitly selected or disposable database.
+fn database(command: &mut Command, dsn: &str) {
     command
+        .env("PG_DSN", dsn)
+        .env("PG_KEEPER_BACKEND", "postgres");
 }

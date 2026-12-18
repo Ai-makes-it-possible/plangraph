@@ -930,3 +930,9 @@ The local merged-close contract permits the Cargo-built GO parser and fences off
 median and p90 rendered brief size of open items visible to the authenticated
 principal. The median rounds down to a whole character and p90 uses the
 nearest rank. With no open items both sizes are zero.
+
+The Rust fixtures for define-check and the event contract hold a disposable
+PostgreSQL database for the duration of each fixture command. They set
+`PG_KEEPER_POLICY_BIN` when selecting the checkout-built Keeper policy CLI.
+The [local check evidence fixture](keeper-operations.md#local-check-evidence)
+exercises binary selection independently of PostgreSQL.

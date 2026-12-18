@@ -122,7 +122,6 @@ mod tools;
 mod transport_unix;
 #[cfg(windows)]
 mod transport_windows;
-mod windows_ci_commands;
 mod work_mode_config;
 mod work_mode_settings;
 mod worker_liveness;
@@ -157,7 +156,7 @@ fn main() {
         ));
     }
     if std::env::args_os().skip(1).eq(["windows-ci-commands"]) {
-        match windows_ci_commands::run() {
+        match pg_worker_core::windows_ci_commands::run() {
             Ok(commands) => println!("{commands}"),
             Err(error) => {
                 eprintln!("{error}");

@@ -489,3 +489,8 @@ Use a result reference from `keeper`, `telemetry`, `ci` or `ledger`. Values must
 numbers. Set `PLANGRAPH_OWN_REPOS` to a comma-separated list of any additional project
 repositories besides the checkout's origin. The check accepts a completed citation to one
 of those repositories. A missing or invalid citation exits 2.
+
+The shared review supervisor records quota and silence separately. A quota
+refusal is available to the router for fallback. Three consecutive terminal
+reviews without a verdict suppress a leg for 24 hours when another eligible
+leg remains.

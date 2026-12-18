@@ -14,6 +14,10 @@ pub use lane::{fetch_lane_receipt, is_lane_target, push_with_receipt};
 
 /// Temporary Cargo pool contention prevented the fast checks from running.
 pub const BUSY_EXIT: i32 = 75;
+/// A timed-out check on a loaded host can be retried elsewhere.
+pub const HOST_BUSY_EXIT: i32 = 76;
+/// Machine-readable reason associated with a loaded-host timeout.
+pub const HOST_BUSY: &str = "host_busy";
 
 /// Prefix of every published receipt ref: the local one and the per-lane refs a push creates.
 const RECEIPT_REF_PREFIX: &str = "refs/notes/plangraph-fast-checks";

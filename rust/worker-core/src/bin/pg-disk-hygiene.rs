@@ -18,6 +18,17 @@ use std::{
 mod transient_units;
 
 #[cfg(target_os = "linux")]
+#[path = "pg_disk_hygiene/copies.rs"]
+mod copies;
+
+#[cfg(any(windows, test))]
+#[path = "pg_disk_hygiene/windows.rs"]
+mod windows_hygiene;
+
+#[cfg(windows)]
+use windows_hygiene::run;
+
+#[cfg(target_os = "linux")]
 fn execute(
     args: &[String],
     state: &Path,
@@ -129,11 +140,11 @@ fn execute_with(
         report.summary.skipped.push(format!("{name}: {reason}"));
         report.keep_boundary(row.mount.clone(), "root_unavailable");
     }
-    let mut run_worktree_roots = Vec::new();
+    let mut managed = Vec::new();
     for mount in mounts {
         let root = work_disks::worktree_root(&mount);
         if work_disks::mounted_space(&mount).is_ok() {
-            run_worktree_roots.push(root.clone());
+            managed.push(root.clone());
             roots.push(root);
         } else {
             report.keep_boundary(root, "root_unavailable");
@@ -197,8 +208,12 @@ fn execute_with(
                         .get()
                         .max(rows.unreadable_own_processes),
                 );
+                if let Some(fault) = &rows.degraded {
+                    reader_fault
+                        .borrow_mut()
+                        .get_or_insert_with(|| fault.clone());
+                }
             })
-            .and_then(HygieneInventory::require_complete)
             .inspect_err(|error| {
                 *reader_fault.borrow_mut() = Some(error.to_string());
             })
@@ -330,14 +345,14 @@ fn execute_with(
         }
     }
     if usable.get() && (budget.clock)() < end {
-        let (maintenance, by_device) = disk_hygiene::sweep_finished_runs_in(
+        let (maintenance, freed) = disk_hygiene::sweep_finished_runs_with_units(
             state,
             &pins,
-            &run_worktree_roots,
             SystemTime::now(),
             end,
             apply,
             inventory,
+            &managed,
             |tree| {
                 let (_, units) = load()?;
                 Ok(Guards {
@@ -348,7 +363,7 @@ fn execute_with(
             },
         )?;
         if maintenance.freed_bytes != 0 {
-            for (id, bytes) in by_device {
+            for (id, bytes) in freed {
                 if let Some(device) = report.devices.get_mut(&id) {
                     device.freed_bytes = device.freed_bytes.saturating_add(bytes);
                 }
@@ -357,6 +372,38 @@ fn execute_with(
         }
         report.summary.actions.extend(maintenance.actions);
         report.summary.skipped.extend(maintenance.skipped);
+    }
+    if usable.get() && (budget.clock)() < end {
+        use std::os::unix::fs::MetadataExt as _;
+        let mut removed = false;
+        let copies = pg_worker_core::work_copies::reap_disposable(
+            Some(state),
+            end,
+            apply,
+            copies::guard(end, budget.clock, &pins, state, inventory),
+            |path, bytes| {
+                removed = true;
+                let device = path.parent().and_then(|parent| parent.metadata().ok());
+                if let Some(row) = device.and_then(|meta| report.devices.get_mut(&meta.dev())) {
+                    row.freed_bytes = row.freed_bytes.saturating_add(bytes);
+                } else {
+                    report.summary.freed_bytes = report.summary.freed_bytes.saturating_add(bytes);
+                }
+            },
+        );
+        if removed {
+            report.sample_devices(free);
+        }
+        match copies {
+            Ok(copies) => {
+                report.summary.actions.extend(copies.actions);
+                report.summary.skipped.extend(copies.skipped);
+            }
+            Err(error) => report
+                .summary
+                .skipped
+                .push(format!("disposable work-copy cleanup unavailable: {error}")),
+        }
     }
     report.sync_timing(budget);
     let unreadable_own_processes = unreadable_own_processes.get();
@@ -435,7 +482,7 @@ fn run() -> io::Result<()> {
         .map_or(Ok(()), |error| Err(io::Error::other(error)))
 }
 fn main() -> std::process::ExitCode {
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", windows)))]
     fn run() -> std::io::Result<()> {
         Err(std::io::Error::other("disk hygiene requires Linux"))
     }
