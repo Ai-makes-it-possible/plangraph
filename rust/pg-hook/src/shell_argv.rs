@@ -1,5 +1,6 @@
 //! Shared parsing of verbs and shell-command arguments in hook input.
 use crate::shell_words::{base, is_assignment};
+use std::path::{Component, Path, PathBuf};
 const WRAPPERS: &[&str] = &[
     "sudo", "env", "command", "builtin", "exec", "time", "nice", "nohup", "timeout", "xargs",
     "stdbuf", "setsid", "ionice",
@@ -9,10 +10,10 @@ fn wrapper_short_value(wrapper: &str, flag: char) -> bool {
     match wrapper {
         "sudo" => "ughpCDRTUrt".contains(flag),
         "env" => "uCS".contains(flag),
-        "xargs" => "IJnPLsEdal".contains(flag),
+        "xargs" => "IJnPLsEda".contains(flag),
         "timeout" => "sk".contains(flag),
         "nice" => flag == 'n',
-        "ionice" => "cnp".contains(flag),
+        "ionice" => "cnpPu".contains(flag),
         "stdbuf" => "ioe".contains(flag),
         "time" => "fo".contains(flag),
         "exec" => flag == 'a',
@@ -36,23 +37,45 @@ fn wrapper_long_value(wrapper: &str, name: &str) -> bool {
                     | "--delimiter"
                     | "--arg-file"
                     | "--max-chars"
-                    | "--eof"
+                    | "--process-slot-var"
             )
             | ("timeout", "--signal" | "--kill-after")
             | ("nice", "--adjustment")
             | ("time", "--format" | "--output")
+            | ("stdbuf", "--input" | "--output" | "--error")
+            | (
+                "ionice",
+                "--class" | "--classdata" | "--pid" | "--pgid" | "--uid"
+            )
     )
 }
 
 /// The index of the word after a wrapper's options, their values, assignments and, for
 /// `timeout`, its duration.
-fn skip_wrapper_options(words: &[String], mut at: usize, wrapper: &str) -> usize {
+fn skip_wrapper_options<'a>(
+    words: &'a [String],
+    mut at: usize,
+    wrapper: &str,
+) -> (usize, Option<&'a str>) {
+    let mut directory = None;
     while let Some(word) = words.get(at) {
-        if let Some(long) = word.strip_prefix("--").filter(|l| !l.is_empty()) {
+        if word == "--" {
             at += 1;
-            let name = format!("--{}", long.split('=').next().unwrap_or_default());
-            if !long.contains('=') && wrapper_long_value(wrapper, &name) {
-                at += 1;
+            break;
+        }
+        if word.starts_with("--") {
+            at += 1;
+            let (name, attached) = word
+                .split_once('=')
+                .map_or((word.as_str(), None), |(name, value)| (name, Some(value)));
+            if wrapper_long_value(wrapper, name) {
+                let value = attached.or_else(|| {
+                    at += 1;
+                    words.get(at - 1).map(String::as_str)
+                });
+                if name == "--chdir" {
+                    directory = value;
+                }
             }
         } else if word.len() > 1 && word.starts_with('-') {
             at += 1;
@@ -60,13 +83,23 @@ fn skip_wrapper_options(words: &[String], mut at: usize, wrapper: &str) -> usize
             let mut cluster = word[1..].chars();
             while let Some(flag) = cluster.next() {
                 if wrapper_short_value(wrapper, flag) {
-                    if cluster.as_str().is_empty() {
+                    let value = if cluster.as_str().is_empty() {
                         at += 1;
+                        words.get(at - 1).map(String::as_str)
+                    } else {
+                        Some(cluster.as_str())
+                    };
+                    if matches!((wrapper, flag), ("env", 'C') | ("sudo", 'D')) {
+                        directory = value;
                     }
+                    break;
+                }
+                if wrapper == "xargs" && matches!(flag, 'e' | 'i' | 'l') {
                     break;
                 }
             }
         } else if is_assignment(word)
+            || (wrapper == "env" && word == "-")
             || (wrapper != "timeout" && word.chars().all(|c| c.is_ascii_digit()))
         {
             at += 1;
@@ -77,7 +110,7 @@ fn skip_wrapper_options(words: &[String], mut at: usize, wrapper: &str) -> usize
     if wrapper == "timeout" && words.get(at).is_some() {
         at += 1;
     }
-    at
+    (at, directory)
 }
 
 /// Words that start a command without being it.
@@ -87,8 +120,15 @@ pub(crate) const RESERVED: &[&str] = &["if", "then", "do", "elif", "else", "whil
 /// wrappers with their options. A bare digits word is the descriptor of `2>&1`, whose operator
 /// the splitter drops.
 pub fn verb_index(words: &[String]) -> (usize, bool) {
+    let (at, local, _) = invocation(words);
+    (at, local)
+}
+
+/// Find the verb, whether it runs in the current shell, and command-local directory overrides.
+pub fn invocation(words: &[String]) -> (usize, bool, Vec<&str>) {
     let mut at = 0;
     let mut local_command = true;
+    let mut directories = Vec::new();
     while let Some(word) = words.get(at) {
         if is_assignment(word)
             || RESERVED.contains(&word.as_str())
@@ -99,12 +139,49 @@ pub fn verb_index(words: &[String]) -> (usize, bool) {
             at += 2;
         } else if let Some(wrapper) = Some(base(word)).filter(|w| WRAPPERS.contains(w)) {
             local_command &= matches!(wrapper, "command" | "builtin");
-            at = skip_wrapper_options(words, at + 1, wrapper);
+            let (next, directory) = skip_wrapper_options(words, at + 1, wrapper);
+            at = next;
+            directories.extend(directory);
         } else {
             break;
         }
     }
-    (at.min(words.len()), local_command)
+    (at.min(words.len()), local_command, directories)
+}
+
+/// Read cd's literal destination and whether the last directory mode is physical.
+pub fn cd_arguments(args: &[String]) -> Option<(&str, bool)> {
+    let mut args = args.iter().peekable();
+    let mut physical = false;
+    while let Some(option) = args.next_if(|arg| {
+        arg.strip_prefix('-').is_some_and(|flags| {
+            !flags.is_empty() && flags.bytes().all(|flag| matches!(flag, b'L' | b'P'))
+        })
+    }) {
+        physical = option.ends_with('P');
+    }
+    let word = match args.next().map(String::as_str) {
+        Some("--") => args.next().map_or("~", String::as_str),
+        Some(word) if word == "-" || !word.starts_with('-') => word,
+        None => "~",
+        _ => return None,
+    };
+    args.next().is_none().then_some((word, physical))
+}
+
+/// Normalize a logical directory path without following symlinks.
+pub fn normalize_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
 }
 
 /// Candidate scripts of a shell's arguments, read as a shell reads them: a `c` anywhere in a

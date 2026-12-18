@@ -132,6 +132,40 @@ fn skip_heredocs(
 /// Split a command into simple commands of words. Operators and substitutions start a new
 /// command; a bare `<` is kept as its own word so the redirect target can be checked.
 pub fn simple_commands(text: &str) -> Vec<Vec<String>> {
+    let mut commands = split_commands(text, None);
+    commands.retain(|command| !command.is_empty());
+    commands
+}
+
+/// Keep shell list boundaries for consumers that track effects between commands.
+pub(crate) fn command_steps(text: &str) -> Vec<CommandStep> {
+    let mut separators = Vec::new();
+    let commands = split_commands(text, Some(&mut separators));
+    let mut steps = Vec::with_capacity(commands.len() + separators.len());
+    let mut separators = separators.into_iter().peekable();
+    for (index, words) in commands.into_iter().enumerate() {
+        while separators.peek().is_some_and(|(at, _)| *at == index) {
+            steps.push(separators.next().unwrap().1);
+        }
+        if !words.is_empty() {
+            steps.push(CommandStep::Words(words));
+        }
+    }
+    steps
+}
+
+pub(crate) enum CommandStep {
+    Words(Vec<String>),
+    OnSuccess,
+    Sequence,
+    Pipeline,
+    Branch,
+}
+
+fn split_commands(
+    text: &str,
+    mut separators: Option<&mut Vec<(usize, CommandStep)>>,
+) -> Vec<Vec<String>> {
     struct Substitution {
         end: char,
         outer_double: bool,
@@ -256,10 +290,35 @@ pub fn simple_commands(text: &str) -> Vec<Vec<String>> {
                 continue;
             }
             boundary!();
-            if c == ';' && matches!(next, Some(';' | '&')) && cases.next_arm(substitutions.len()) {
+            let case_arm =
+                c == ';' && matches!(next, Some(';' | '&')) && cases.next_arm(substitutions.len());
+            if case_arm {
                 index += 1;
                 if next == Some(';') && chars.get(index) == Some(&'&') {
                     index += 1;
+                }
+            }
+            if let Some(separators) = separators.as_deref_mut() {
+                let step = match c {
+                    '&' if next == Some('&') => {
+                        index += 1;
+                        Some(CommandStep::OnSuccess)
+                    }
+                    '|' if next == Some('|') => {
+                        index += 1;
+                        Some(CommandStep::Branch)
+                    }
+                    '|' => {
+                        index += usize::from(next == Some('&'));
+                        Some(CommandStep::Pipeline)
+                    }
+                    '\n' => Some(CommandStep::Sequence),
+                    ';' if !case_arm => Some(CommandStep::Sequence),
+                    ';' | '&' | '{' | '}' => Some(CommandStep::Branch),
+                    _ => None,
+                };
+                if let Some(step) = step {
+                    separators.push((commands.len() - 1, step));
                 }
             }
             if matches!(c, '(' | ')') {
@@ -332,7 +391,6 @@ pub fn simple_commands(text: &str) -> Vec<Vec<String>> {
     if in_word {
         commands.last_mut().unwrap().push(word);
     }
-    commands.retain(|command| !command.is_empty());
     commands
 }
 

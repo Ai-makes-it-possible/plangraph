@@ -1,6 +1,7 @@
 //! Resolve file operands against the shared credential-path policy.
+use pg_hook::shell_argv::{cd_arguments, normalize_path};
 use serde::Deserialize;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 #[derive(Deserialize)]
 struct SecretPaths {
@@ -98,20 +99,8 @@ impl Context {
 
     /// Follow a successful literal directory change and retain its previous directory for `cd -`.
     pub(super) fn chdir(&mut self, args: &[String]) {
-        let mut args = args.iter().peekable();
-        let mut physical = false;
-        while let Some(option) = args.next_if(|arg| {
-            arg.strip_prefix('-').is_some_and(|flags| {
-                !flags.is_empty() && flags.bytes().all(|flag| matches!(flag, b'L' | b'P'))
-            })
-        }) {
-            physical = option.ends_with('P');
-        }
-        let word = match args.next().map(String::as_str) {
-            Some("--") => args.next().map_or("~", String::as_str),
-            Some(word) if word == "-" || !word.starts_with('-') => word,
-            None => "~",
-            _ => return,
+        let Some((word, physical)) = cd_arguments(args) else {
+            return;
         };
         let path = if word == "-" {
             let Some(previous) = &self.previous_cwd else {
@@ -124,11 +113,21 @@ impl Context {
         let destination = if physical {
             std::fs::canonicalize(&path).ok()
         } else {
-            Some(normalize(&path))
+            Some(normalize_path(&path))
         };
-        if let Some(destination) = destination.filter(|dir| args.next().is_none() && dir.is_dir()) {
+        if let Some(destination) = destination.filter(|dir| dir.is_dir()) {
             self.previous_cwd = Some(std::mem::replace(&mut self.cwd, destination));
         }
+    }
+
+    /// Resolve wrapper directories for the child while leaving the invoking shell in place.
+    pub(super) fn in_directories(&self, directories: &[&str]) -> Self {
+        let mut child = self.clone();
+        for directory in directories {
+            let path = child.cwd.join(child.expand(directory));
+            child.cwd = path.canonicalize().unwrap_or(path);
+        }
+        child
     }
 
     /// Match a pathname as written or through a symlink to a protected location.
@@ -140,7 +139,7 @@ impl Context {
         {
             return false;
         }
-        let lexical = normalize(path);
+        let lexical = normalize_path(path);
         self.deny.iter().any(|denied| {
             lexical.starts_with(denied)
                 || resolved
@@ -297,21 +296,6 @@ fn brace_range(group: &str) -> Option<Vec<String>> {
 
 fn has_glob(text: &str) -> bool {
     text.contains(['*', '?', '['])
-}
-
-/// Remove `.` and resolve `..` lexically.
-fn normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
 }
 
 #[cfg(all(test, unix))]

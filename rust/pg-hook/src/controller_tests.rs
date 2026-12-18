@@ -1,6 +1,121 @@
 use super::*;
 use serde_json::json;
 
+/// Values consumed by uv belong to its launcher, including with an explicit separator.
+#[test]
+fn fix3_uv_run_consumes_package_and_group_options() {
+    for (flag, value) in [
+        ("--no-editable-package", "fixture"),
+        ("--upgrade-group", "dev"),
+        ("--prerelease-package", "fixture"),
+        ("--no-sources-package", "fixture"),
+    ] {
+        for command in [
+            format!("uv run {flag} {value} pytest"),
+            format!("uv run {flag} {value} -- python3 -m pytest"),
+            format!("uv run {flag}={value} pytest"),
+        ] {
+            assert_eq!(
+                whole_suite(&command, 0),
+                Some("python3 -m pytest"),
+                "{command}"
+            );
+        }
+        let command = format!("uv run {flag} {value} pytest -k one");
+        assert!(whole_suite(&command, 0).is_none(), "{command}");
+    }
+}
+
+/// Later tests use a successful local directory change within the same shell scope.
+#[test]
+fn fix3_pytest_uses_the_directory_at_the_command() {
+    let checkout = tempfile::tempdir().unwrap();
+    let root = checkout.path();
+    let unit = root.join("tests/unit");
+    std::fs::create_dir_all(&unit).unwrap();
+    std::fs::write(root.join(".git"), "").unwrap();
+    for (cwd, command, broad) in [
+        (unit.as_path(), "cd .. && pytest .", true),
+        (unit.as_path(), "cd ..; python -m pytest .", true),
+        (unit.as_path(), "cd .. &&\npytest .", true),
+        (unit.as_path(), "bash -c 'cd .. && pytest .'", true),
+        (
+            unit.as_path(),
+            "command cd -- ../.. && uv run --directory tests pytest .",
+            true,
+        ),
+        (unit.as_path(), "(cd ..); pytest .", false),
+        (root, "cd tests/unit && pytest .", false),
+        (root, "cd tests/unit && pytest . | cat", false),
+        (root, "false && cd tests/unit; pytest .", true),
+        (root, "cd tests/unit | pytest .", true),
+    ] {
+        let payload = json!({"cwd": cwd, "tool_name": "Bash", "tool_input": {"command": command}});
+        assert_eq!(
+            refusal(payload.to_string().as_bytes(), "worker-a").is_some(),
+            broad,
+            "{command}"
+        );
+    }
+}
+
+/// Values of pytest's configuration and logging options cannot act as path selectors.
+#[test]
+fn fix3_pytest_consumes_option_values_and_short_clusters() {
+    for command in [
+        "pytest --log-file-format tests/test_example.py",
+        "pytest --config-file tests/test_example.py",
+        "pytest -qc tests/test_example.py",
+    ] {
+        assert_eq!(
+            whole_suite(command, 0),
+            Some("python3 -m pytest"),
+            "{command}"
+        );
+    }
+    for command in [
+        "pytest --log-file-format tests/test_example.py tests/test_queue.py",
+        "pytest -qkcontract",
+    ] {
+        assert!(whole_suite(command, 0).is_none(), "{command}");
+    }
+}
+
+/// Wrapper options take only their own operands and pass their working directory to the test.
+#[test]
+fn fix3_shell_wrapper_options_and_working_directory() {
+    for command in [
+        "stdbuf --output L pytest",
+        "xargs --process-slot-var FIXTURE pytest",
+        "xargs --eof pytest",
+        "ionice --class 2 pytest",
+    ] {
+        assert_eq!(
+            whole_suite(command, 0),
+            Some("python3 -m pytest"),
+            "{command}"
+        );
+    }
+    let checkout = tempfile::tempdir().unwrap();
+    let suite = checkout.path().join("tests");
+    let unit = suite.join("unit");
+    std::fs::create_dir_all(&unit).unwrap();
+    std::fs::write(checkout.path().join(".git"), "").unwrap();
+    for (cwd, command, broad) in [
+        (unit.as_path(), "env -C .. pytest .", true),
+        (unit.as_path(), "env --chdir=.. python -m pytest .", true),
+        (suite.as_path(), "env --chdir unit pytest .", false),
+        (suite.as_path(), "env --chdir unit pytest .; pytest .", true),
+    ] {
+        let payload = json!({"cwd": cwd, "tool_name": "Bash", "tool_input": {"command": command}});
+        assert_eq!(
+            refusal(payload.to_string().as_bytes(), "worker-a").is_some(),
+            broad,
+            "{command}"
+        );
+    }
+}
+
 #[test]
 fn fix2_uv_run_routes_whole_suites() {
     for command in [

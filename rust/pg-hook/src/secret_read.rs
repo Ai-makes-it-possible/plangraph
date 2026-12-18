@@ -15,7 +15,7 @@ mod paths;
 
 use paths::Context;
 use pg_hook::{
-    shell_argv::{shell_scripts, verb_index},
+    shell_argv::{invocation, shell_scripts},
     shell_words::{base, simple_commands},
 };
 use serde_json::Value;
@@ -53,7 +53,7 @@ fn short_takes_value(verb: &str, flag: char) -> bool {
     let set = if verb.ends_with("grep") {
         "efmABCdD"
     } else {
-        "efmABCgtTjMEr"
+        "efmABCgtTjMErd"
     };
     set.contains(flag)
 }
@@ -86,11 +86,39 @@ const LONG_WITH_VALUE: &[&str] = &[
     "--exclude-dir",
     "--exclude-from",
     "--label",
+    "--group-separator",
     "--glob",
     "--type",
     "--type-not",
     "--replace",
     "--threads",
+];
+
+const RG_LONG_WITH_VALUE: &[&str] = &[
+    "--pre",
+    "--pre-glob",
+    "--dfa-size-limit",
+    "--encoding",
+    "--engine",
+    "--regex-size-limit",
+    "--iglob",
+    "--ignore-file",
+    "--max-depth",
+    "--max-filesize",
+    "--type-add",
+    "--type-clear",
+    "--color",
+    "--colors",
+    "--context-separator",
+    "--field-context-separator",
+    "--field-match-separator",
+    "--hostname-bin",
+    "--hyperlink-format",
+    "--max-columns",
+    "--path-separator",
+    "--sort",
+    "--sortr",
+    "--generate",
 ];
 
 /// A grep that prints no line: it lists names or counts. Option values (`-e PATTERN`, an attached
@@ -115,7 +143,10 @@ fn grep_is_quiet(verb: &str, args: &[String]) -> bool {
                     | "--silent"
             ) {
                 quiet = true;
-            } else if LONG_WITH_VALUE.contains(&name.as_str()) && !arg.contains('=') {
+            } else if !arg.contains('=')
+                && (LONG_WITH_VALUE.contains(&name.as_str())
+                    || verb == "rg" && RG_LONG_WITH_VALUE.contains(&name.as_str()))
+            {
                 index += 1;
             }
         } else if arg.len() > 1 && arg.starts_with('-') {
@@ -181,7 +212,7 @@ fn check_depth(command: &str, ctx: &Context, depth: usize) -> Option<String> {
             }
         }
         let words = operands;
-        let (at, local_command) = verb_index(&words);
+        let (at, local_command, overrides) = invocation(&words);
         // `< file` before the verb, as in `< file cat`, or alone as in `$(< file)`.
         for (index, word) in words[..at].iter().enumerate() {
             if word == "<" {
@@ -194,15 +225,17 @@ fn check_depth(command: &str, ctx: &Context, depth: usize) -> Option<String> {
             continue;
         };
         let args = &words[at + 1..];
+        let command_ctx = (!overrides.is_empty()).then(|| ctx.in_directories(&overrides));
+        let command_ctx = command_ctx.as_ref().unwrap_or(&ctx);
         if depth < MAX_DEPTH && matches!(verb, "bash" | "sh" | "zsh" | "dash" | "ksh") {
             for script in shell_scripts(args) {
-                if let Some(reason) = check_depth(script, &ctx, depth + 1) {
+                if let Some(reason) = check_depth(script, command_ctx, depth + 1) {
                     return Some(reason);
                 }
             }
         }
         if depth < MAX_DEPTH && verb == "eval" {
-            if let Some(reason) = check_depth(&args.join(" "), &ctx, depth + 1) {
+            if let Some(reason) = check_depth(&args.join(" "), command_ctx, depth + 1) {
                 return Some(reason);
             }
         }
@@ -230,8 +263,9 @@ fn check_depth(command: &str, ctx: &Context, depth: usize) -> Option<String> {
                 prints || find_exec
             };
             if reads {
-                if let Some(file) = ctx.secret_in(target) {
-                    return Some(refusal(verb, &file, &ctx));
+                let reader_ctx = if redirect { &ctx } else { command_ctx };
+                if let Some(file) = reader_ctx.secret_in(target) {
+                    return Some(refusal(verb, &file, reader_ctx));
                 }
             }
         }
