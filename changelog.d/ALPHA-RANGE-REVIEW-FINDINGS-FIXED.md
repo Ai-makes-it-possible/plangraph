@@ -1,0 +1,1 @@
+- Correct native writer and review admission, persisted round and deadline state, and the terminal receipts used by the train candidate.
