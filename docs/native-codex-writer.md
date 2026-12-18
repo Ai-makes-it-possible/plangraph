@@ -727,6 +727,12 @@ retries the same head once on a different eligible host and records the original
 host in `host_busy_retry_from`. If no replacement qualifies or the retry also
 reports `host_busy`, the run ends blocked with the failure output in its record.
 
+When build capacity forces a retry, the writer records the affected build host
+and the start of the backoff, releasing its writer place while it waits. Its
+item keys remain held. The supervisor clears the wait before retrying and
+clears stale wait markers when a new supervisor takes over. It records the
+review wait separately while a review is in flight.
+
 ## Resume a fix round
 
 `plangraph-spawn resume RUN_ID --prompt-file PATH` routes a fix round to the native

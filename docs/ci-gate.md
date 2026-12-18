@@ -63,6 +63,10 @@ context and the scrubbed exception text.
 Run `plangraph ci select --files PATH...` from the repository root to inspect the Rust
 selector. Its Rust tests check the input registry against the live tree and compare
 the selector against a saved Python decision for each path in the pre-port tree.
+The workflow test that audits Python inputs uses the `plangraph` binary from its Cargo
+build or nextest archive, keeping the audit independent of any Cargo build at runtime.
+Changes to the remote prompt test, its shared CLI fixture, or the pytest deadline hooks
+select Rust CI for the entry test that checks build sharing during pytest setup.
 A change to `catalog/review-leg-limits.json` selects Rust checks because
 `pg-worker-core` embeds that catalog.
 Changes to `deploy/omniroute/README.md` and

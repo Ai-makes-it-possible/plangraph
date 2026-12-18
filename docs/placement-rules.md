@@ -5,6 +5,9 @@
 Default CLI/MCP admission and SSH target selection use the registry role RAM
 reservation above `caps.mem_floor_mb`. Native writer admission also checks the
 host's writer places.
+Feeder batch preflight checks the configured spawner state for an existing
+native writer holding any requested item key or the same push ref. A queued
+writer can hold its scope before it receives a writer place.
 A shared placement fixture fixes local worker hardware at one writer place when
 checking disk refusals, so the result is independent of CI runner capacity.
 Healthy, fresh targets are ranked by available RAM above their floor, then name.
@@ -48,8 +51,8 @@ The occupancy scan reconciles local supervisor records before it counts them.
 Result requests for active remote runs follow the receipt to the owning host.
 Waiting native writers retain their own lane keys. Unrelated lanes can start
 when the host has another place.
-Active checks and fix rounds within that run keep its place.
-When a writer waits for check capacity or an in-flight review, its run record
+Active checks and fix rounds within that run keep its place. During build
+backoff, a check capacity wait, or an in-flight review, its run record
 sets `writer_place_released` and admission excludes it from occupancy. The run
 stays active and retains its lane keys. When the wait clears, the run counts
 toward occupancy again.

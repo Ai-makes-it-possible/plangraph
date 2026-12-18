@@ -13,6 +13,8 @@ struct Fake {
     stamped: Vec<String>,
     waits: Vec<u32>,
     saved_busy: Vec<Value>,
+    last_saved: Value,
+    parked: Vec<Value>,
     placements: usize,
     selected_hosts: Vec<String>,
     reclaims: Vec<bool>,
@@ -20,7 +22,6 @@ struct Fake {
     shared_build: Option<(std::sync::Arc<std::sync::atomic::AtomicUsize>, usize)>,
     shared_review: Option<(std::sync::Arc<std::sync::atomic::AtomicUsize>, usize)>,
     review_busy: usize,
-    parked: Vec<Value>,
     pre_review_failure: Option<&'static str>,
     park_checks_until: usize,
 }
@@ -34,6 +35,8 @@ fn fake(checks: Vec<&'static str>) -> Fake {
         stamped: vec![],
         waits: vec![],
         saved_busy: vec![],
+        last_saved: Value::Null,
+        parked: vec![],
         placements: 0,
         selected_hosts: vec![],
         reclaims: vec![],
@@ -41,7 +44,6 @@ fn fake(checks: Vec<&'static str>) -> Fake {
         shared_build: None,
         shared_review: None,
         review_busy: 0,
-        parked: Vec::new(),
         pre_review_failure: None,
         park_checks_until: 0,
     }
@@ -112,6 +114,7 @@ impl Driver for Fake {
             .then(|| json!({"host":"alternate","remote":"alternate","reason":"spare capacity"}))
     }
     fn fast_checks_at(&mut self, head: &str, placement: &Value) -> Result<(), String> {
+        assert_ne!(self.last_saved["writer_place_released"], true);
         self.selected_hosts
             .push(placement["host"].as_str().unwrap().into());
         self.fast_checks(head)
@@ -120,6 +123,7 @@ impl Driver for Fake {
         self.stamped.iter().any(|h| h == head)
     }
     fn review(&mut self, head: &str, _: Option<&Value>) -> Result<Value, String> {
+        assert!(self.last_saved["review_wait_started"].is_number());
         if self.review_busy > 0 {
             self.review_busy -= 1;
             return Err("seat_queue_timeout: fixture review seat is busy".into());
@@ -163,6 +167,7 @@ impl Driver for Fake {
         {
             self.parked.push(record.clone());
         }
+        self.last_saved = record.clone();
         if record["fast_checks"]["status"] == "busy" && record["ended"].is_null() {
             self.saved_busy.push(record["fast_checks"].clone());
         }
@@ -301,6 +306,15 @@ fn busy_fast_checks_rerun_without_a_writer_turn() {
     assert_eq!(driver.turns, 1);
     assert_eq!(driver.checked, ["head-1", "head-1"]);
     assert_eq!(record["review"]["verdict"], "ACCEPT");
+    assert!(record["review_wait_started"].is_null());
+    assert_eq!(driver.parked[0]["writer_place_released"], true);
+    let waiting = &driver.parked[0]["capacity_wait"];
+    assert_eq!(waiting["phase"], "fast-checks");
+    assert_eq!(waiting["host"], "idle");
+    assert_eq!(waiting["reason"], BUSY);
+    assert!(waiting["since"].is_number());
+    assert!(record["capacity_wait"].is_null());
+    assert_ne!(record["writer_place_released"], true);
     assert_eq!(
         driver.saved_busy,
         [json!({"head":"head-1", "status":"busy", "output":BUSY})]

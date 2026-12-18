@@ -231,15 +231,36 @@ fn deploy_manifest_stall_watchdog_without_its_installer_fails_the_installer_chec
 /// A failure in the new observer leaves the Keeper's scheduled check running.
 #[test]
 fn oversight_service_continues_to_keeper_after_an_observer_failure() {
-    let unit =
-        std::fs::read_to_string(repo().join("deploy/systemd/plangraph-oversight-check.service"))
-            .unwrap();
-    let mut commands = unit
+    let read = |name| std::fs::read_to_string(repo().join("deploy/systemd").join(name)).unwrap();
+    let unit = read("plangraph-oversight-check.service");
+    let observer = read("pg-oversight.service");
+    let links = |line: &str| {
+        line.split_once('=').is_some_and(|(_, units)| {
+            units
+                .split_whitespace()
+                .any(|unit| unit == "pg-oversight.service")
+        })
+    };
+    assert!(unit
         .lines()
-        .filter_map(|line| line.strip_prefix("ExecStart="));
+        .any(|line| line.starts_with("Wants=") && links(line)));
+    assert!(unit
+        .lines()
+        .any(|line| line.starts_with("After=") && links(line)));
+    assert!(!unit.lines().any(|line| {
+        matches!(
+            line.split('=').next(),
+            Some("Requires" | "Requisite" | "BindsTo")
+        ) && links(line)
+    }));
     assert_eq!(
-        commands.next(),
-        Some("-%h/.local/bin/plangraph oversight run --due")
+        observer.lines().find(|line| line.starts_with("ExecStart=")),
+        Some("ExecStart=%h/.local/bin/plangraph oversight run --due")
     );
-    assert!(commands.next().unwrap().contains("plangraph.keeper.cli"));
+    let commands: Vec<_> = unit
+        .lines()
+        .filter(|line| line.starts_with("ExecStart="))
+        .collect();
+    assert_eq!(commands.len(), 1);
+    assert!(commands[0].contains("plangraph.keeper.cli"));
 }

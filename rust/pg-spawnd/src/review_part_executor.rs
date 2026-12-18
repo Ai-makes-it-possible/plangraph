@@ -75,7 +75,7 @@ pub(crate) fn run(
     cwd: &Path,
     dry: bool,
     scopes: &ScopePlan,
-    launch: &mut impl FnMut(&Path, &Value) -> Result<LaunchSpec, ToolError>,
+    launch: &mut impl FnMut(&Path, &mut Value) -> Result<LaunchSpec, ToolError>,
 ) -> Result<Value, ToolError> {
     let manifest = &scopes.plan.manifest;
     let manifest_digest = manifest.digest();

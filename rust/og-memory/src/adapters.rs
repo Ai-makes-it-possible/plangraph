@@ -22,6 +22,7 @@ pub struct Input {
     /// Recall only: also return superseded earlier versions.
     pub history: Option<bool>,
 }
+/// Bind a typed operation to the caller's scope and serialize the verified result.
 pub fn dispatch<T: Transport>(
     m: &mut Memory<T>,
     c: &Capabilities,
@@ -62,6 +63,9 @@ pub fn dispatch<T: Transport>(
                 .collect();
             let mut out = json!({"saved":saved,"retained_blocked":blocked,"stale":r.stale,
                 "graph_commit":r.graph_commit});
+            if let Some(age) = r.stale_age_seconds {
+                out["stale_age_seconds"] = json!(age);
+            }
             if input.history == Some(true) {
                 out["superseded"] = json!(r.superseded);
             }
@@ -80,6 +84,14 @@ pub fn cli<T: Transport>(
     let mut fields = serde_json::Map::new();
     let (pairs, remainder) = args[1..].as_chunks::<2>();
     for pair in pairs {
+        if pair[0] == "--full" && op == "recall" {
+            if !matches!(pair[1].as_str(), "true" | "false")
+                || fields.insert("full".into(), Value::Null).is_some()
+            {
+                return Err("InvalidFlag".into());
+            }
+            continue;
+        }
         let key = match pair[0].as_str() {
             "--scope" => "scope",
             "--project" => "project",
@@ -104,6 +116,7 @@ pub fn cli<T: Transport>(
         let e: Envelope = serde_json::from_str(body).map_err(|_| "InvalidEnvelope")?;
         fields.insert("envelope".into(), json!(e));
     }
+    fields.remove("full");
     let input = serde_json::from_value(Value::Object(fields)).map_err(|_| "InvalidInput")?;
     dispatch(m, c, op, input)
 }

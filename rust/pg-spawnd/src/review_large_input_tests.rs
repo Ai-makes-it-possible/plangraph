@@ -72,7 +72,7 @@ fn large_review_moves_a_silent_part_to_the_next_leg() {
         work.path(),
         false,
         &scopes,
-        &mut |_: &Path, request: &Value| {
+        &mut |_: &Path, request: &mut Value| {
             requests.push(request.clone());
             let script = if request["leg"] == first {
                 "exec sleep 120"

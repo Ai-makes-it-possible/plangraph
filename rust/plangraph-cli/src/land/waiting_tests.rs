@@ -1,5 +1,26 @@
 use super::*;
 
+/// A partial inventory lists confirmed rows and cannot produce an authoritative count.
+#[test]
+fn incomplete_waiting_reports_are_visible_and_have_no_count() {
+    let rows = [Waiting::new(
+        "fixture-head".into(),
+        100,
+        160,
+        Status::Ready(5),
+    )];
+    let blind = Some("ancestry unresolved for 1 accepted heads");
+    assert!(render_report(&rows, blind, true)
+        .unwrap_err()
+        .contains("incomplete"));
+    let lines = render_report(&rows, blind, false).unwrap();
+    assert_eq!(
+        lines[0],
+        "INCOMPLETE ancestry unresolved for 1 accepted heads"
+    );
+    assert_eq!(lines[1], rows[0].line());
+}
+
 #[test]
 fn lists_wait_reasons_and_alarms_after_the_hour_outside_a_train() {
     for (state, reason) in [

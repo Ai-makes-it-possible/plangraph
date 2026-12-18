@@ -5,9 +5,14 @@ use pg_worker_core::run::record::{run_dir, valid_run_id};
 use serde_json::{json, Value};
 use std::path::Path;
 
+#[path = "records_inventory.rs"]
+mod inventory;
 #[path = "records_reap.rs"]
 pub(crate) mod reap;
-
+use inventory::record_paths;
+pub(crate) use inventory::{
+    checked_runs, list_runs, local_writer_records, reconcile_supervisors, run_record_paths,
+};
 #[path = "reconcile_supervisors.rs"]
 mod supervisors;
 
@@ -327,88 +332,6 @@ pub(crate) fn read_local_record_at(state: &Path, path: &Path) -> Result<Value, T
 /// Probe a queued supervisor without changing its status or claiming its queue.
 pub(crate) fn supervisor_gone(record: &Value) -> bool {
     supervisors::gone(record).is_some()
-}
-
-/// Iterate durable run record paths without materializing the run inventory.
-pub(crate) fn run_record_paths(state: &Path) -> impl Iterator<Item = std::path::PathBuf> {
-    std::fs::read_dir(state.join("runs"))
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .filter(|e| e.file_name().to_string_lossy().starts_with("run-"))
-        .map(|e| e.path().join("record.json"))
-}
-
-/// Find on-disk run records in a stable order.
-fn record_paths(state: &Path) -> Vec<std::path::PathBuf> {
-    let mut paths: Vec<_> = run_record_paths(state).collect();
-    paths.sort();
-    paths
-}
-
-/// Settle abandoned local supervisors before the daemon starts taking requests.
-pub(crate) fn reconcile_supervisors(state: &Path) {
-    for path in record_paths(state) {
-        let _ = read_local_record_at(state, &path);
-    }
-}
-
-/// Refresh local records and project display-only completion metadata.
-pub(crate) fn list_runs(state: &Path) -> Vec<Value> {
-    list_runs_matching(state, |_| true, |_, _| true)
-}
-
-/// Count live local writers after reconciling detached supervisors.
-pub(crate) fn local_writer_records(state: &Path) -> Vec<Value> {
-    list_runs_matching(
-        state,
-        crate::native_writer_policy::live_writer,
-        |record, dir| crate::native_writer_policy::live_writer(record) && !reap::dead(record, dir),
-    )
-}
-
-/// Filter records around supervisor reconciliation before projecting display metadata.
-fn list_runs_matching(
-    state: &Path,
-    inspect: impl Fn(&Value) -> bool,
-    keep: impl Fn(&Value, &Path) -> bool,
-) -> Vec<Value> {
-    let mut runs = Vec::new();
-    for path in record_paths(state) {
-        let Ok(record) = read_record_file(&path) else {
-            continue;
-        };
-        let dir = path.parent().expect("record path has a run directory");
-        if !record.is_object() || !record["run_id"].is_string() || !inspect(&record) {
-            continue;
-        }
-        let mut record = supervisors::refresh(state, &path, record);
-        if !keep(&record, dir) {
-            continue;
-        }
-        for (source, dest) in [("parent_session", "parent_session"), ("item", "item_key")] {
-            if (dest == "item_key" && record[dest].is_null())
-                || (dest != "item_key" && record.get(dest).is_none())
-            {
-                if let Some(value) = record["completion"].get(source).cloned() {
-                    if dest != "item_key" || value.as_str().is_some_and(valid_item) {
-                        record[dest] = value;
-                    }
-                }
-            }
-        }
-        if dir.join("parent.delivered").exists() {
-            record["_completion_acknowledged"] = true.into();
-        }
-        runs.push(record);
-    }
-    runs.sort_by(|a, b| {
-        b["started"]
-            .as_f64()
-            .unwrap_or(0.0)
-            .total_cmp(&a["started"].as_f64().unwrap_or(0.0))
-    });
-    runs
 }
 
 #[cfg(test)]

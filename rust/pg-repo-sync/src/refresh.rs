@@ -1,8 +1,10 @@
 //! One conflict probe after a main update: each `batch-ready` head is merged with main in a disposable
 //! worktree; a conflict labels it `needs-update`, a clean merge is dropped and nothing is pushed.
 //! Hooks and the repository's merge attributes stay active.
+use pg_worker_core::cleanup_policy::{self, Policy};
 use serde::Deserialize;
 use std::{
+    io,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -68,6 +70,11 @@ fn refresh(repo: &Path, github: &str, pr: &Pr, main: &str) -> Result<(), String>
     if pr.is_cross_repository || pr.head_ref_name == "main" {
         return Err("unsupported fork or main head".into());
     }
+    let source = repo.canonicalize().map_err(|error| error.to_string())?;
+    let repo = source.as_path();
+    Policy::load()
+        .and_then(|policy| policy.check(repo, Some(repo)))
+        .map_err(|error| error.to_string())?;
     output(git(
         repo,
         &[
@@ -88,11 +95,26 @@ fn refresh(repo: &Path, github: &str, pr: &Pr, main: &str) -> Result<(), String>
     if head != pr.head_ref_oid {
         return Err("PR head moved since listing".into());
     }
-    let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let scratch = pg_worker_core::work_disks::checkout_tempdir(
+        repo,
+        pg_worker_core::work_disks::CheckoutKind::Review,
+        "pr-conflict-probe-",
+    )
+    .map_err(|error| error.to_string())?;
     let path = scratch.path().join("checkout");
     let wt = path.to_str().ok_or("non-UTF8 scratch path")?;
-    output(git(repo, &["worktree", "add", "--detach", wt, &head]))?;
-    // Always unregister the worktree, including merge-hook and push-hook refusals.
+    if let Err(error) = output(git(repo, &["worktree", "add", "--detach", wt, &head])) {
+        if matches!(path.symlink_metadata(), Err(error) if error.kind() == io::ErrorKind::NotFound)
+        {
+            return Err(error);
+        }
+        // A partial Git add can leave a checkout. Preserve it if ownership is uncertain.
+        return Err(format!(
+            "{error}; retained checkout container {}",
+            scratch.keep().display()
+        ));
+    }
+    // Retire only the checkout created above, including after a merge-hook refusal.
     let result = (|| {
         let merged = git(&path, &["merge", "--no-edit", "--no-ff", main])
             .output()
@@ -125,10 +147,22 @@ fn refresh(repo: &Path, github: &str, pr: &Pr, main: &str) -> Result<(), String>
         // that takes the part merges main once, right before its full run.
         Ok(())
     })();
-    let removed = output(git(repo, &["worktree", "remove", "--force", wt]));
+    let removed = cleanup_policy::remove(&path, Some(repo), None, "pr-refresh-checkout", || {
+        output(git(repo, &["worktree", "remove", "--force", wt]))
+            .map(drop)
+            .map_err(io::Error::other)
+    });
+    // A refused cleanup leaves its registered checkout intact.
+    let removed = removed.map_err(|error| {
+        format!(
+            "{error}; retained checkout container {}",
+            scratch.keep().display()
+        )
+    });
     match (result, removed) {
         (Err(error), Err(cleanup)) => Err(format!("{error}; cleanup failed: {cleanup}")),
-        (Err(error), _) | (_, Err(error)) => Err(error),
+        (Err(error), _) => Err(error),
+        (_, Err(error)) => Err(error),
         _ => Ok(()),
     }
 }

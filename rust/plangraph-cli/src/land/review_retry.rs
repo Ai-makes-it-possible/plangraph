@@ -1,5 +1,5 @@
 //! Durable requests for an exact accepted head that stopped counting under a seat policy.
-use super::accept::{AcceptGate, DEFAULT_SINGLE_SEAT};
+use super::accept::AcceptGate;
 use super::waiting::{Status, Waiting};
 use super::{chain, git};
 use crate::atomic;
@@ -132,7 +132,7 @@ pub(super) fn run(
     }
     let origin = git::out(&repo, &["remote", "get-url", "origin"])?;
     let repository = crate::ci_watch::github::repository(&origin)?;
-    let gate = AcceptGate::new(accept_dir.to_owned(), single.unwrap_or(DEFAULT_SINGLE_SEAT));
+    let gate = AcceptGate::configured(accept_dir.to_owned(), single)?;
     let path = ticket_path(home, &repository, &head, &gate);
     let state = dispatch(
         &path,
@@ -140,20 +140,14 @@ pub(super) fn run(
             if ticket.head != head || !ticket.repository.eq_ignore_ascii_case(&repository) {
                 return Err("review queue ticket does not bind this repository and head".into());
             }
-            let rows = crate::oversight::landing_waiting(
+            let (rows, blind) = crate::oversight::landing_waiting(
                 home,
                 &repo,
                 chrono::Utc::now().timestamp(),
                 Some(accept_dir),
                 single,
             )?;
-            if !rows.iter().any(|row| {
-                row.head == head
-                    && matches!(row.status, Status::ReviewUncounted)
-                    && row.recheck.is_none()
-            }) {
-                return Err("review queue: the head no longer needs this review".into());
-            }
+            still_needs_review(&rows, &head, blind.as_deref())?;
             let base = git::out(&repo, &["merge-base", "refs/remotes/origin/main", &head])?;
             Ok(ReviewArgs {
                 repo,
@@ -177,6 +171,21 @@ pub(super) fn run(
     Ok(vec![
         serde_json::json!({"head":head, "review_queue":state}).to_string()
     ])
+}
+
+/// A missing row proves nothing when the forge could only classify part of the inventory.
+fn still_needs_review(rows: &[Waiting], head: &str, blind: Option<&str>) -> Result<(), String> {
+    if rows.iter().any(|row| {
+        row.head == head && matches!(row.status, Status::ReviewUncounted) && row.recheck.is_none()
+    }) {
+        return Ok(());
+    }
+    if let Some(reason) = blind.filter(|_| !rows.iter().any(|row| row.head == head)) {
+        return Err(format!(
+            "review queue: landing observation incomplete: {reason}"
+        ));
+    }
+    Err("review queue: the head no longer needs this review".into())
 }
 
 #[cfg(test)]

@@ -40,7 +40,9 @@ fn reopened_writer_is_live_until_the_current_supervisor_exits() {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let ended = json!({"run_id":"run-resumed", "run_kind":"native-codex", "status":"failed",
         "started":1, "ended":2, "exit_code":1, "reason":"orphaned", "error":"old supervisor exited",
-        "supervisor_pid":previous_pid, "supervisor_pid_start":previous_start});
+        "supervisor_pid":previous_pid, "supervisor_pid_start":previous_start,
+        "writer_place_released":true, "capacity_wait":{"phase":"fast-checks"},
+        "review_wait_started":1});
     lifecycle::publish(state, &path, &ended).unwrap();
 
     let mut supervisor = Command::new(std::env::current_exe().unwrap())
@@ -79,6 +81,13 @@ fn reopened_writer_is_live_until_the_current_supervisor_exits() {
     assert_eq!(resumed["supervisor_pid"], pid);
     assert_eq!(resumed["supervisor_pid_start"], start);
     assert!(resumed["ended"].is_null() && resumed["error"].is_null());
+    for field in [
+        "capacity_wait",
+        "writer_place_released",
+        "review_wait_started",
+    ] {
+        assert!(resumed.get(field).is_none(), "{field}: {resumed}");
+    }
 
     assert!(supervisor.wait().unwrap().success());
     let settled = crate::records::list_runs(state);

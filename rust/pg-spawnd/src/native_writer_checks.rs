@@ -79,7 +79,20 @@ fn fast_checks_through_infra(
     let mut attempt = 0;
     let mut busy_runs = 0_u32;
     loop {
+        let waiting = if record["capacity_wait"]["phase"] == "fast-checks" {
+            // Keep the wait history for a failed retry while reporting active checks as occupied.
+            let waiting = record.as_object_mut().unwrap().remove("capacity_wait");
+            stage::writer_place(record);
+            record["fast_checks"] = json!({"head":head,"status":"running"});
+            driver.save(record).map_err(|e| (6, e))?;
+            waiting
+        } else {
+            None
+        };
         let result = driver.fast_checks_at(head, &placement);
+        if let Some(waiting) = waiting {
+            record["capacity_wait"] = waiting;
+        }
         if let Some(waits) = driver.cargo_check_waits() {
             record["cargo_check_waits"] = waits;
         }
@@ -113,7 +126,7 @@ fn fast_checks_through_infra(
                 json!({"head":head, "status":"unavailable", "cause":HOST_BUSY, "output":failure});
             return Err((4, failure));
         }
-        if failure.starts_with(FAST_CHECKS_BUSY) {
+        let wait_reason = if failure.starts_with(FAST_CHECKS_BUSY) {
             // Older workers can still return a busy outcome. Retry the same head
             // on the writer's host, where checks can allocate an isolated target.
             let no_slot = failure.contains("none is reserved for checks; nothing to wait for");
@@ -136,14 +149,18 @@ fn fast_checks_through_infra(
             }
             busy_runs = busy_runs.saturating_add(1);
             record["fast_checks"] = json!({"head":head, "status":"busy", "output":failure});
-            driver.save(record).map_err(|e| (6, e))?;
             if wait::park(driver, record, "fast-checks", &failure).map_err(wait::driver_error)? {
                 continue;
             }
             if busy_runs >= FAST_CHECK_BUSY_TRIES {
-                wait::clear(driver, record).map_err(wait::driver_error)?;
+                if record["capacity_wait"].is_object() {
+                    wait::clear(driver, record).map_err(wait::driver_error)?;
+                } else {
+                    driver.save(record).map_err(|e| (6, e))?;
+                }
                 return Err((7, failure));
             }
+            Some(failure.as_str())
         } else {
             if wait::check_capacity(&failure)
                 && wait::park(driver, record, "fast-checks", &failure)
@@ -165,10 +182,19 @@ fn fast_checks_through_infra(
                     ),
                 ));
             }
-        }
+            (cause != "disk_low").then_some(cause)
+        };
         attempt += 1;
         record["fast_check_infra_reruns"] =
             json!(record["fast_check_infra_reruns"].as_u64().unwrap_or(0) + 1);
+        if let Some(reason) = wait_reason {
+            record["capacity_wait"] = json!({
+                "phase":"fast-checks", "reason":reason, "host":placement["host"],
+                "since":pg_worker_core::run::finalize::now(), "attempt":attempt,
+            });
+            stage::writer_place(record);
+            driver.save(record).map_err(|e| (6, e))?;
+        }
         driver.infra_wait(attempt);
     }
 }

@@ -27,6 +27,7 @@ takes precedence over the seat file.
 Every native or legacy harness command uses stdin for task content, and child
 environments discard known inherited or overlaid legacy task-prompt carriers before
 launch-spec serialization, while retaining unrelated prompt-template/theme settings; they also drop the parent-only gateway management token variables.
+The Antigravity argv builder receives the same prompt-carrier filtering before it calls the Rust routing helper.
 The [v1 registry](prompt-transport-v1.md) stages shared transport/reason data
 and preserves the existing imports; S01 changes no launch behavior.
 

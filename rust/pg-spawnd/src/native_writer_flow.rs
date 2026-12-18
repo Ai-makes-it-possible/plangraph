@@ -259,6 +259,7 @@ pub(super) fn writer_attempt(
             let review = review_round(driver, record, &head, previous.as_ref(), deadline);
             stage::review_finished(record);
             stage::record(record, "review", &head, started);
+            driver.save(record).map_err(|error| (6, error))?;
             let review = match review? {
                 ReviewRound::Report(review) => review,
                 ReviewRound::Exhausted(causes) => json!({
