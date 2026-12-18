@@ -1,3 +1,21 @@
+["og-memory brief"]
+documentation = "docs/og-memory-contract.md#writer-graph"
+
+["og-memory submit"]
+documentation = "docs/og-memory-contract.md#writer-graph"
+
+["og-memory recall --full true"]
+documentation = "docs/og-memory-contract.md#local-cli-configuration-and-recall"
+
+["og-memory snapshot-pull"]
+documentation = "docs/og-memory-contract.md#read-only-outage-copy"
+
+["og-memory doctor"]
+documentation = "docs/og-memory-contract.md#read-only-outage-copy"
+
+["pg-repo-sync refresh-prs"]
+documentation = "docs/host-tools.md"
+
 ["plangraph-spawn --version"]
 documentation = "docs/SPAWNER.md#installed-run-queries"
 
