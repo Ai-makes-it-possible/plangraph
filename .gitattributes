@@ -1,3 +1,5 @@
 tools/fleet-msg text eol=lf
 # Historical append-only ledger; ordinary PRs use changelog.d/<ITEM>.md.
 CHANGELOG.md merge=union
+# .docs-map lines are independent mappings; parallel PRs append at the same place (owner D-7267: union merges).
+.docs-map merge=union

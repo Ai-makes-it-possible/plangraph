@@ -1,0 +1,1 @@
+- `.docs-map` merges as a union, so two pull requests that both add mappings at the same place no longer conflict (owner order D-7267).
