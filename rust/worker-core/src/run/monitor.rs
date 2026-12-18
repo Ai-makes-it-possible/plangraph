@@ -315,10 +315,13 @@ fn attempt(
         (1, false, stop)
     });
     let held = matches!(stop, StopOutcome::Survivors(_));
-    let survivor_cleanup = spec
-        .finish
-        .as_mut()
-        .and_then(FinishHook::take_survivor_cleanup);
+    let survivor_cleanup = if held {
+        spec.finish
+            .as_mut()
+            .and_then(FinishHook::take_survivor_cleanup)
+    } else {
+        None
+    };
     // Cancellation can arrive while stopping the group or draining readers.
     let cancelled =
         cancelled || cancel.load(Ordering::SeqCst) || record_dir_cancelled(&rt, &spec.run_id);

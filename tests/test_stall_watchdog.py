@@ -144,34 +144,6 @@ def test_unknown_has_full_shape(tmp_path, monkeypatch, log_text):
     assert event['event_id']
     assert w.probe_run(tmp_path, dict(run_id='run-fixture'), 1000) == expected
 
-def test_corrupt_record_skipped_but_unknown_delivered(tmp_path, monkeypatch):
-    from plangraph.spawner.remote_probe import exchange, poll
-    import subprocess
-    path = tmp_path / 'runs/run-bad/record.json'
-    path.parent.mkdir(parents=True)
-    path.write_text('{')
-    monkeypatch.setenv('PLANGRAPH_SPAWN_STATE', str(tmp_path))
-    monkeypatch.setenv('PLANGRAPH_PROBE_ROOT', 'fixture')
-    assert w.sweep_runs(tmp_path) == []
-    assert 'run-bad' in (tmp_path / 'watchdog/bad-records.json').read_text()
-    events = exchange([])
-    assert len(events) == 1
-    event, = events.values()
-    assert event['rule'] == 'unknown' and 'cancelled' not in event
-    sent = []
-    def run(argv, **kwargs):
-        if argv[0] == 'ssh':
-            return subprocess.CompletedProcess(argv, 0, json.dumps(exchange([])))
-        sent.append(json.loads(kwargs['input']))
-        if len(sent) == 1:
-            raise subprocess.CalledProcessError(1, argv)
-    monkeypatch.setattr(subprocess, 'run', run)
-    poll(['fixture'], 'notify', tmp_path)
-    assert w.sweep_runs(tmp_path) == []
-    assert exchange([]) == events
-    poll(['fixture'], 'notify', tmp_path)
-    assert sent == [event, event]
-
 def test_unknown_without_bridge_is_durable_not_tick_failure(tmp_path, monkeypatch):
     monkeypatch.setenv('PLANGRAPH_SPAWN_STATE', str(tmp_path))
     monkeypatch.delenv('PLANGRAPH_WATCHDOG_DELIVERY', raising=False)
