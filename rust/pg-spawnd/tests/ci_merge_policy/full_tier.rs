@@ -99,7 +99,7 @@ fn python_fixtures_use_the_staged_checkout_cli() {
     std::fs::create_dir(&staged).unwrap();
     for name in ["plangraph", "pg-spawnd"] {
         pg_worker_core::executable_test_support::write_private_executable(
-            &staged.join(name),
+            staged.join(name),
             "#!/bin/sh\nexit 0\n",
         );
     }
