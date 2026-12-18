@@ -114,8 +114,8 @@ from the worker-core hosts registry (`$XDG_CONFIG_HOME/plangraph/hosts.json`,
 or `~/.config/plangraph/hosts.json`), the same location used by fleet-sync.
 Local identity is `PLANGRAPH_HOST_NAME` when set, otherwise registry `self`;
 IDs and aliases resolve case-insensitively. The registry also supplies SSH
-routes, eligible roles, and the `public_repos` list of approved repository
-IDs (default `plangraph`). A public repository is matched by its Git common
+routes, eligible roles, and the `public_repos` list of approved repository IDs (default `plangraph`).
+The spawner derives routes through the Rust registry projection. A public repository is matched by its Git common
 directory, so a linked worktree at any depth counts as the registered
 checkout it belongs to. A host takes remote work only with `remote_placement: true`. Missing registry caps exclude a host from overflow. Local admission uses
 conservative defaults of floor 3000 MB and role 2048 MB when the registry is

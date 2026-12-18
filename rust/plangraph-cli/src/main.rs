@@ -21,6 +21,11 @@ fn run() -> i32 {
         return pg_worker_core::host_projection_cli::run(native_args);
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [keeper, define, compat, flags @ ..] = args.as_slice() {
+        if keeper == "keeper" && define == "define" && compat == "--compat-preview" {
+            return plangraph_cli::keeper_define::run_compat(flags);
+        }
+    }
     if args.first().is_some_and(|arg| arg == "launch") {
         return plangraph_cli::plan_order_launch::run(&args[1..]);
     }

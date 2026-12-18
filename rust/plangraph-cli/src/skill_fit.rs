@@ -90,10 +90,13 @@ fn run_fit(action: &str, source: &Path, project: &Path, name: &str) -> Result<i3
 /// Extract the source trigger, requiring a matching name and a portable fit section.
 fn general_description(general: &str, name: &str) -> Option<String> {
     let (header, body) = plangraph_cli::evidence::yaml_front_matter(general).ok()?;
-    if header["name"].as_str()? != name || !body.lines().any(|line| line == "## Project fit") {
+    if header.as_mapping_get("name")?.as_str()? != name
+        || !body.lines().any(|line| line == "## Project fit")
+    {
         return None;
     }
-    header["description"]
+    header
+        .as_mapping_get("description")?
         .as_str()
         .filter(|description| !description.trim().is_empty())
         .map(str::to_owned)

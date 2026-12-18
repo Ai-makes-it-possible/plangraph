@@ -166,7 +166,8 @@ fn check_rewritten_history(root: &Path, dsn: &OsStr, schema: &str, db: &mut post
     );
     git(&repo, &["update-ref", "refs/heads/main", &new_head]);
     git(&repo, &["repack", "-ad", "--no-write-bitmap-index"]);
-    git(&repo, &["prune", "--expire=2100-01-01T00:00:00Z"]);
+    // Git 2.43 does not reliably parse calendar years beyond 2099 here.
+    git(&repo, &["prune", "--expire=@4102444800"]);
     assert!(!git_command(&repo)
         .args(["cat-file", "-e", &old_head])
         .output()

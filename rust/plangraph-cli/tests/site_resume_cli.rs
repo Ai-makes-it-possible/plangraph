@@ -5,6 +5,7 @@ use serde_json::json;
 use std::fs;
 use std::process::Command;
 
+/// Render the role page while Git reads fixed-pattern defaults from the fixture home.
 #[test]
 fn the_role_page_has_keeper_git_and_waits_sections() {
     let dir = tempfile::tempdir().unwrap();
@@ -81,8 +82,7 @@ fn the_role_page_has_keeper_git_and_waits_sections() {
         .to_string(),
     )
     .unwrap();
-    let global_git = p.join("fixture.gitconfig");
-    fs::write(&global_git, "[grep]\npatternType = fixed\n").unwrap();
+    fs::write(p.join(".gitconfig"), "[grep]\npatternType = fixed\n").unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_plangraph"))
         .args(["resume-digest", "--role", "w", "--snapshot"])
         .arg(p.join("snapshot.json"))
@@ -91,7 +91,6 @@ fn the_role_page_has_keeper_git_and_waits_sections() {
         .arg("--job")
         .arg(&job)
         .env("HOME", p)
-        .env("GIT_CONFIG_GLOBAL", global_git)
         .env("XDG_STATE_HOME", p.join("state"))
         .env("PLANGRAPH_SITE_CONFIG", p.join("site.toml"))
         .output()

@@ -78,11 +78,11 @@ fn pg_define_check_uses_the_guarded_preview() {
     assert_eq!(checked.stdout, b"{\"checked\":[\"demo:VALID\"]}\n");
 }
 
-/// The compatibility entry calls the configured native executable with a finite deadline.
+/// The compatibility entry forwards its options through the installed native supervisor.
 #[test]
 fn pg_define_check_bypasses_path_wrappers() {
     let output = test_python::command()
-        .env("PLANGRAPH_KEEPER_PARSER", env!("CARGO_BIN_EXE_plangraph"))
+        .env("PLANGRAPH_BIN", env!("CARGO_BIN_EXE_plangraph"))
         .args([
             "-c",
             r#"
@@ -97,9 +97,8 @@ session = SimpleNamespace(_url='http://127.0.0.1:1', json_mode=True)
 with patch.object(subprocess, 'run', return_value=SimpleNamespace(returncode=2)) as run:
     assert cmd_define(args, session) == 2
 argv, = run.call_args.args
-assert argv == [os.environ['PLANGRAPH_KEEPER_PARSER'], 'keeper', 'define', '--check',
-                '--file', 'fixture.json', '--tier', 'high', '--url', session._url, '--json']
-assert 0 < run.call_args.kwargs['timeout'] <= 30
+assert argv == [os.environ['PLANGRAPH_BIN'], 'keeper', 'define', '--compat-preview',
+                '--file=fixture.json', '--tier=high', '--url=' + session._url, '--json']
 "#,
         ])
         .output()
@@ -109,6 +108,35 @@ assert 0 < run.call_args.kwargs['timeout'] <= 30
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// A missing or relative parser is a usage refusal at the Python compatibility entry point.
+#[test]
+fn pg_define_check_refuses_unavailable_parser() {
+    let home = tempfile::tempdir().unwrap();
+    let missing = home.path().join("missing-parser");
+    for parser in [
+        None,
+        Some(missing.as_path()),
+        Some(std::path::Path::new("relative-parser")),
+    ] {
+        let mut cli = pg_json_cli();
+        cli.env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .args(["--check", "--file", "unused.json"]);
+        match parser {
+            Some(path) => cli.env("PLANGRAPH_KEEPER_PARSER", path),
+            None => cli
+                .env_remove("PLANGRAPH_KEEPER_PARSER")
+                .env_remove("PLANGRAPH_BIN"),
+        };
+        let output = cli.output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+        assert!(stderr.contains("keeper preview"), "{stderr}");
+        assert!(output.stdout.is_empty());
+    }
 }
 
 /// Invoke the compiled standalone definition check.
@@ -122,6 +150,7 @@ fn native_cli() -> Command {
 fn pg_json_cli() -> Command {
     let mut command = test_python::command();
     assert!(test_python::use_cargo_binary(&mut command, "plangraph"));
+    command.env("PLANGRAPH_BIN", env!("CARGO_BIN_EXE_plangraph"));
     command.env("PLANGRAPH_KEEPER_PARSER", env!("CARGO_BIN_EXE_plangraph"));
     command.args(["-m", "plangraph.keeper.cli", "define", "--json"]);
     command
@@ -220,6 +249,7 @@ fn define_check_reports_batch_errors_without_creating_items_or_events() {
         return;
     };
     assert!(test_python::use_cargo_binary(&mut command, "plangraph"));
+    command.env("PLANGRAPH_BIN", env!("CARGO_BIN_EXE_plangraph"));
     command.env("PLANGRAPH_KEEPER_PARSER", env!("CARGO_BIN_EXE_plangraph"));
     let output = command
         .args([CASE, env!("CARGO_BIN_EXE_plangraph")])

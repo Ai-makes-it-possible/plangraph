@@ -49,6 +49,9 @@ documentation = "docs/setup.md#keeper-oversight-timer"
 ["plangraph genconfig"]
 documentation = "docs/fleet-sync.md"
 
+["pg-spawnd genconfig"]
+documentation = "docs/fleet-sync.md"
+
 ["plangraph bench-fetch"]
 documentation = "docs/routing.md#benchmark-cells-and-the-utility-shadow"
 
@@ -66,6 +69,9 @@ documentation = "docs/general-skills.md"
 
 ["plangraph keeper commit-map"]
 documentation = "docs/KEEPER.md#audit-a-git-history-rewrite"
+
+["pg define --check"]
+documentation = "docs/setup.md#keeper-oversight-timer"
 
 ["plangraph keeper commit-remap"]
 documentation = "docs/keeper-postgres.md#rehearse-a-history-rewrite"

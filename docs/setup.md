@@ -80,3 +80,6 @@ the independent `pg-oversight.timer`, which runs the due checks every minute.
 
 The `pg define --check` compatibility entry uses the absolute native binary
 from `PLANGRAPH_KEEPER_PARSER` or the local installation, with a 30-second deadline.
+The local installation supervises the preview. Set `PLANGRAPH_BIN` to the absolute
+path to the supervising CLI when it is installed elsewhere. A parser launch failure
+or expired deadline returns a single diagnostic and exit 2.

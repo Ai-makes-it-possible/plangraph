@@ -144,6 +144,8 @@ fn ci_select_rust_repository_inputs_are_selected() {
         "tools/check_changelog_docs.py",
         "tools/probe_admission_policy_guard.py",
         "tests/test_fleet_snapshot.py",
+        "deploy/bootstrap.ps1",
+        "deploy/bootstrap.sh",
         "deploy/omniroute/lib/invoke-go-gate.ps1",
         "deploy/omniroute/clients/models.md",
         "AGENTS.md",
@@ -183,6 +185,7 @@ fn ci_select_selection_golden() {
         if matches!(
             path.as_str(),
             "deploy/omniroute/clients/models.md"
+                | "deploy/omniroute/README.md" // The central gateway cutover test reads this guide.
                 | "AGENTS.md"
                 | "skills/fleet-handoff/SKILL.md"
                 | "tools/affected_tests.py"
@@ -193,7 +196,6 @@ fn ci_select_selection_golden() {
                 | "catalog/ai-registry.schema.json"
                 | "deploy/omniroute/clients/litellm/config.yaml"
                 | "deploy/omniroute/combos.json"
-                | "deploy/omniroute/README.md"
                 | "deploy/watchdog/watchdog.xml"
                 | "docs/ci-gate.md"
                 | "docs/contract/keeper-contract-v1-routes.md"
