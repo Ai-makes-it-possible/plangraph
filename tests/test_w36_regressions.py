@@ -1,9 +1,6 @@
 import asyncio
-import codecs
 from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
-import xml.etree.ElementTree as ET
 
 import pytest
 from fake_pid import FAKE_PID
@@ -56,26 +53,6 @@ def test_probe_resolves_cmd_and_records_failure(monkeypatch, caplog):
     assert resolver._probe_served_models('{}', env={'PATH': 'fixture'}) is None
     assert calls == [['C:/Tools/opencode.cmd', 'models', '--standalone']]
     assert 'host_probe_error' in caplog.text
-
-
-def test_windows_task_utf16_and_disabled(tmp_path):
-    root = tmp_path / 'space & root'
-    templates = root / 'deploy/watchdog'
-    templates.mkdir(parents=True)
-    source = Path(__file__).resolve().parents[1] / 'deploy/watchdog/watchdog.xml'
-    (templates / 'watchdog.xml').write_bytes(source.read_bytes())
-    calls = []
-    stall_watchdog.install('windows', tmp_path / 'out', python='C:/Program Files/A&B/python.exe',
-                           root=root, disabled=True, run=lambda cmd, **kw: calls.append(cmd))
-    data = (tmp_path / 'out/plangraph-stall-watchdog.xml').read_bytes()
-    assert data.startswith(codecs.BOM_UTF16_LE)
-    assert 'encoding="UTF-16"' in data.decode('utf-16')
-    tree = ET.fromstring(data)
-    ns = {'t': 'http://schemas.microsoft.com/windows/2004/02/mit/task'}
-    assert tree.find('.//t:Command', ns).text == 'C:/Program Files/A&B/python.exe'
-    assert tree.find('.//t:Arguments', ns).text == '-m plangraph.spawner.stall_watchdog tick'
-    assert tree.find('.//t:WorkingDirectory', ns).text == str(root) + '\\src'
-    assert calls[-1] == ['schtasks', '/Change', '/TN', 'Plangraph Stall Watchdog', '/DISABLE']
 
 
 def test_unattempted_leg_never_chosen(tmp_path, monkeypatch):

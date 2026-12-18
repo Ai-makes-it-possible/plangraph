@@ -16,6 +16,9 @@ fn root() -> PathBuf {
 fn python(source: &str) {
     let fixture = tempfile::tempdir().unwrap();
     let mut command = test_python::command();
+    let cli = test_python::cargo_binary("plangraph")
+        .expect("the workspace fixture build must include plangraph");
+    command.env("PLANGRAPH_CI_BIN", cli);
     pg_worker_core::git_test_support::configure(&mut command, fixture.path());
     let output = command
         .args(["-c", source])

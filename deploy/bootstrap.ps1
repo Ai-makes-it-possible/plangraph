@@ -104,10 +104,43 @@ function Invoke-PlangraphBootstrap {
         }
     }
 
+    $checkout = Split-Path -Parent $PSScriptRoot
+    $pythonPath = (Get-Command $pythonCommand -CommandType Application).Source
     $watchdogArgs = @("-m", "plangraph.spawner.stall_watchdog", "install", "--host", "windows")
+    $nativeWatchdogArgs = @("windows-watchdog-install", $checkout, $pythonPath)
     if ($DryRun) { Write-Host "[DRY-RUN] Would execute: $pythonCommand $($watchdogArgs -join ' ')" }
     else {
-        & $pythonCommand @watchdogArgs
+        $watchdogName = if ($env:PLANGRAPH_BIN) { $env:PLANGRAPH_BIN } else { "plangraph.exe" }
+        $installed = Get-Command $watchdogName -CommandType Application -ErrorAction SilentlyContinue
+        $watchdogCommand = if ($installed) { $installed.Source }
+        $supported = $false
+        if ($watchdogCommand -and (Test-Path -LiteralPath $watchdogCommand -PathType Leaf)) {
+            $previousPreference = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                & $watchdogCommand windows-watchdog-install --help *> $null
+                $supported = $LASTEXITCODE -eq 0
+            } finally {
+                $ErrorActionPreference = $previousPreference
+            }
+        }
+        if ($supported -and -not $env:PLANGRAPH_BIN) {
+            & $pythonCommand @watchdogArgs
+        } elseif ($supported) {
+            & $watchdogCommand @nativeWatchdogArgs
+        } else {
+            $cargo = Get-Command cargo.exe -CommandType Application -ErrorAction SilentlyContinue
+            if (-not $cargo) { throw "Watchdog installation needs the current plangraph or Cargo" }
+            $previousBin = $env:PLANGRAPH_BIN
+            try {
+                Remove-Item Env:PLANGRAPH_BIN -ErrorAction SilentlyContinue
+                Push-Location (Join-Path $checkout "rust")
+                try { & $cargo.Source run --locked -p plangraph-cli --bin plangraph -- @nativeWatchdogArgs }
+                finally { Pop-Location }
+            } finally {
+                $env:PLANGRAPH_BIN = $previousBin
+            }
+        }
         if ($LASTEXITCODE -ne 0) { throw "Watchdog installation failed" }
     }
 
