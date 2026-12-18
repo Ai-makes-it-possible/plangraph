@@ -225,7 +225,7 @@ fn merge_refresh_keeps_scanning_when_ordering_policy_is_unusable() {
         if let Some(stub) = stub {
             pg_worker_core::executable_test_support::write_executable(
                 &binary,
-                &format!("#!/bin/sh\n{stub}\n"),
+                format!("#!/bin/sh\n{stub}\n"),
             );
         }
         let output = test_python::command()
