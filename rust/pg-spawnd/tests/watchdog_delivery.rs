@@ -2,14 +2,14 @@
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
-use pg_worker_core::host_command::capture_with_environment;
+use pg_worker_core::host_command::capture_with_environment_until;
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     env, fs,
     path::Path,
     process::{Command, Output},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Run the actual Python caller with the checkout's Rust reconciliation helper.
@@ -51,11 +51,11 @@ fn watchdog_command(state: &Path) -> Command {
 /// Complete one watchdog tick and retain its output for failure diagnostics.
 fn tick(state: &Path) {
     assert_success(
-        capture_with_environment(
+        capture_with_environment_until(
             watchdog_command(state)
                 .args(["-m", "plangraph.spawner.stall_watchdog", "tick"])
                 .env("PLANGRAPH_PROBE_MAX_PER_TICK", "bad"),
-            Duration::from_secs(30),
+            Instant::now() + Duration::from_secs(30),
         )
         .unwrap(),
     );
@@ -170,7 +170,7 @@ fn corrupt_record_notification_retries_with_the_same_event() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let poll = || {
         assert_success(
-            capture_with_environment(
+            capture_with_environment_until(
                 watchdog_command(state)
                     .args([
                         "-m",
@@ -181,7 +181,7 @@ fn corrupt_record_notification_retries_with_the_same_event() {
                         "notify",
                     ])
                     .env("PLANGRAPH_PROBE_ROOT", &root),
-                Duration::from_secs(30),
+                Instant::now() + Duration::from_secs(30),
             )
             .unwrap(),
         )
