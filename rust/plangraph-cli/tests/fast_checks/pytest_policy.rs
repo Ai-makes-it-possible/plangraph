@@ -1,10 +1,11 @@
 use super::{fast_checks_with_fixture_target, git, Fixture};
+use crate::{repo_root, runtime_paths};
 use std::fs;
 
 #[test]
 fn affected_merge_build_tests_plan_the_spawner_launcher() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"))
+    let root = repo_root();
+    let output = std::process::Command::new(runtime_paths::plangraph_binary())
         .current_dir(root)
         .args([
             "fast-checks",
