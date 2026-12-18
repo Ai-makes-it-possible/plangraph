@@ -103,6 +103,15 @@ refusal. `host-profile check` validates a profile (a file or a host id), `env` p
 environment file with `$HOME` substituted, and `drift` lists drives that are missing or below
 `min_free_gb` (exit 1).
 
+`host-run` advances the persisted cursor for a role when its selection rule is
+`round-robin`. For native writer launches and resumes, the receiving host uses
+its registry `self` entry to locate the product checkout and read the build
+drives in `configuration/hosts/<id>.toml`. When the profile supplies no build
+drives, admission uses `PLANGRAPH_BUILD_MOUNTS` from the host registry or the
+launch environment. The Cargo target is `<mount>/plangraph/cargo-target`.
+Native writer admission refuses the home-cache fallback. A missing build mount
+setting produces a `disk_low` refusal that names the receiving host.
+
 `keeper --as` runs the keeper client of `paths.checkout` in that checkout with `PG_URL`,
 `PG_TOKEN_FILE` and `PYTHONPATH` from the profile; a relative `--file` argument is made
 absolute from the caller's directory first. Exit 124 on timeout.
