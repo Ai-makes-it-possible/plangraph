@@ -11,7 +11,7 @@ impl Model {
     }
 
     /// The paths main's moves changed since version `since`.
-    pub(crate) fn moved_since(&self, since: u8) -> u16 {
+    pub(crate) fn moved_since(&self, since: u32) -> u16 {
         // A candidate's base is the version after its predecessor: nothing has moved past it yet.
         self.moves
             .get(since as usize..)
@@ -20,10 +20,10 @@ impl Model {
 
     /// A recorded reason can stop being true without any event on its train (a part became due, a parent's
     /// outcome was verified): the verification of every open train is taken back then.
-    fn revalidate_open(&mut self) {
+    pub(crate) fn revalidate_open(&mut self) {
         for i in 0..self.trains.len() {
             let t = &self.trains[i];
-            if !t.closed && !t.sealed && t.checked && self.verify_train(i as TrainId).is_err() {
+            if !t.closed && t.checked && self.verify_train(i as TrainId).is_err() {
                 self.trains[i].checked = false;
             }
         }
@@ -55,6 +55,7 @@ impl Model {
         let paths = self.paths_of(&parts);
         self.moves.push(paths);
         self.main += 1;
+        self.revalidate_open();
     }
 
     fn settle(&mut self, train: TrainId, verified: bool) -> Result<Outcome, Denied> {
@@ -98,7 +99,7 @@ impl Model {
     fn ci_result(
         &mut self,
         train: TrainId,
-        run: u8,
+        run: u32,
         green: bool,
         culprit: Option<PartId>,
     ) -> Result<Outcome, Denied> {
@@ -139,7 +140,7 @@ impl Model {
             Event::Tick => {
                 let cap = self.policy.bound.max(self.policy.cut_after);
                 for p in self.parts.iter_mut().filter(|p| p.status == Status::Ready) {
-                    p.waited = (p.waited + 1).min(cap);
+                    p.waited = p.waited.saturating_add(1).min(cap);
                 }
                 self.revalidate_open();
                 Ok(Outcome::Applied)
@@ -148,12 +149,10 @@ impl Model {
             Event::Join { part, train } => {
                 let riding = self.trains.get(train as usize).map(|t| t.parts.clone());
                 let riding = riding.ok_or(Denied::Phase)?;
+                let ready =
+                    self.parts.get(part as usize).ok_or(Denied::Phase)?.status == Status::Ready;
                 self.parent_ok(part, &riding)
                     .map_err(|_| Denied::Dependency)?;
-                let ready = self
-                    .parts
-                    .get(part as usize)
-                    .is_some_and(|p| p.status == Status::Ready);
                 let (rule, ids) = (
                     self.rule(),
                     riding.iter().map(|&p| p as usize).collect::<Vec<_>>(),
@@ -276,14 +275,7 @@ impl Model {
                 parts
                     .iter()
                     .for_each(|&p| self.parts[p as usize].verified = true);
-                // A CI seal freezes membership. It cannot keep a false dependency reason valid.
-                for train in self.trains.iter_mut().filter(|train| !train.closed) {
-                    if train.left_out.iter().any(|(_, reason)| {
-                        matches!(reason, Disposition::ParentNotLanded { parent } if parts.contains(parent))
-                    }) {
-                        train.checked = false;
-                    }
-                }
+                self.revalidate_open();
                 Ok(Outcome::Applied)
             }
             Event::Rebuild { train } => {
@@ -315,7 +307,7 @@ impl Model {
                     {
                         return Err(Denied::StaleBound);
                     }
-                    t.rebuilds += 1;
+                    t.rebuilds = t.rebuilds.saturating_add(1);
                 }
                 t.base = main;
                 t.bound = false;

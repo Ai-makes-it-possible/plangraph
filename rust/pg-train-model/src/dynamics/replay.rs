@@ -104,7 +104,7 @@ impl Pool for Sim<'_> {
     }
     fn overlaps(&self, a: usize, b: usize) -> bool {
         let (a, b) = (&self.batches[a].paths, &self.batches[b].paths);
-        a.iter().any(|p| b.binary_search(p).is_ok())
+        a.iter().any(|p| b.contains(p))
     }
     fn parent(&self, _: usize) -> Option<usize> {
         None
@@ -114,6 +114,7 @@ impl Pool for Sim<'_> {
     }
 }
 
+/// Replay all batches the rule can take. A rule with no available slots produces no trains.
 pub fn replay(h: &History, c: &Config) -> Report {
     let mut order: Vec<usize> = (0..h.batches.len()).collect();
     order.sort_by_key(|&i| h.batches[i].ready);
@@ -152,6 +153,9 @@ pub fn replay(h: &History, c: &Config) -> Report {
         }
         sim.now = now;
         let (riding, left) = choose(&sim, &ready, c.rule);
+        if riding.is_empty() {
+            break;
+        }
         for (p, l) in left {
             if matches!(l, Left::Overlap { .. } | Left::Target) {
                 sim.deferrals[p] += 1;

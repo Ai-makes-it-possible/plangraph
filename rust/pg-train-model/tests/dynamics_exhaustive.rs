@@ -11,7 +11,7 @@ const PARTS: PartId = 4;
 const TRAINS: TrainId = 3;
 
 /// The run in flight and the one before it: a result of the older run arrives late.
-fn runs(m: &Model, train: TrainId) -> Vec<u8> {
+fn runs(m: &Model, train: TrainId) -> Vec<u32> {
     if (train as usize) >= m.train_count() {
         return vec![0];
     }
@@ -255,10 +255,10 @@ fn every_interleaving_keeps_the_invariants_under_each_policy() {
     for p in policies {
         let (states, reached) = explore(p);
         assert!(states > 10_000, "only {states} states");
-        // Each landing mode can prove the predecessor's exact tested tree (D-7187).
+        // A speculative candidate is landable only in tested fast-forward mode.
         assert_eq!(
             reached,
-            [true, true, true, true, true],
+            [true, true, true, true, p.landing == Landing::TestedFf],
             "a state class was reached or missed under {p:?}"
         );
     }

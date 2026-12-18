@@ -147,6 +147,7 @@ rust/pg-policy/src/lib.rs -> docs/ci-gate.md
 rust/pg-policy/src/line_policy.rs -> docs/ci-gate.md
 rust/pg-policy/src/line_policy/port_invocation.rs -> docs/ci-gate.md
 rust/pg-policy/src/python_ports.rs -> docs/ci-gate.md
+rust/pg-policy/src/python_ports/** -> docs/ci-gate.md
 rust/pg-policy/tests/python_ports.rs -> docs/ci-gate.md
 rust/pg-policy/python-port-inventory.tsv -> docs/ci-gate.md
 rust/pg-policy/tests/language_gate.rs -> docs/ci-gate.md
@@ -277,6 +278,7 @@ rust/plangraph-cli/src/land/join_check/entry_set.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/join-regressions.toml -> docs/landing-train.md
 rust/worker-core/src/windows_ci_commands.rs -> docs/landing-train.md
 rust/plangraph-cli/tests/windows_replay_bridge.rs -> docs/landing-train.md
+rust/worker-core/src/pytest_postgres.rs -> docs/TESTING.md
 rust/plangraph-cli/tests/postgres_test_classification.rs -> docs/TESTING.md
 rust/worker-core/tests/keeper_placement_report.rs -> docs/placement-rules.md
 rust/plangraph-cli/tests/agy_standalone.rs -> docs/lean-review-harness.md
@@ -384,8 +386,7 @@ rust/worker-core/src/work_disks/placement.rs -> docs/host-tools.md
 rust/worker-core/src/redact_token_tests.rs -> docs/plan/rtp1-live-run.md
 rust/worker-core/src/bin/pg-pilot-preflight.rs -> docs/plan/rtp1-live-run.md
 rust/worker-core/src/bin/pilot_preflight/** -> docs/plan/rtp1-live-run.md
-rust/worker-core/tests/pilot_preflight.rs -> docs/plan/rtp1-live-run.md
-rust/worker-core/tests/pilot_preflight.rs -> docs/setup.md
+rust/worker-core/tests/pilot_preflight.rs -> docs/plan/rtp1-live-run.md, docs/setup.md
 rust/worker-core/src/remote_steps_env.rs -> docs/operations/spawner-check-role.md
 rust/pg-spawnd/src/batch_writer_inputs.rs -> docs/operations/spawner-prompt-rules.md
 rust/pg-spawnd/src/gitconfig_guard_turn.rs -> docs/native-codex-writer.md
@@ -408,7 +409,7 @@ rust/pg-spawnd/src/records_ps.rs -> docs/spawner-ps.md
 rust/pg-spawnd/tests/native_writer_control.rs -> docs/spawner-ps.md
 rust/worker-core/src/run/roster.rs -> docs/spawner-ps.md
 rust/pg-spawnd/src/native_writer_checks.rs -> docs/operations/spawner-disk-admission.md
-rust/pg-spawnd/src/native_writer_cargo_tests.rs -> docs/operations/spawner-disk-admission.md, docs/native-codex-writer.md
+rust/pg-spawnd/src/native_writer_cargo_tests.rs -> docs/operations/spawner-disk-admission.md, docs/native-codex-writer.md, docs/host-tools.md
 rust/pg-spawnd/src/native_writer_host_seams.rs -> docs/operations/spawner-disk-admission.md
 rust/pg-spawnd/src/native_batch_steps_tests.rs -> docs/operations/spawner-disk-admission.md
 rust/pg-spawnd/src/native_batch_steps_lifecycle_tests.rs -> docs/operations/spawner-disk-admission.md
@@ -450,15 +451,12 @@ rust/plangraph-cli/tests/apply_batch_freshness.rs -> docs/BATCH.md
 rust/plangraph-cli/tests/apply_batch_support/** -> docs/BATCH.md
 rust/pg-spawnd/src/package_probe* -> docs/SPAWNER.md
 rust/plangraph-cli/tests/ci_workflow_rules/tree_reuse.rs -> docs/ci-gate.md
-rust/plangraph-cli/src/review_join.rs -> docs/SPAWNER.md
 rust/plangraph-cli/src/host_sync_profile.rs -> docs/host-tools.md
 rust/worker-core/src/cargo_target_links.rs -> docs/host-tools.md
 rust/plangraph-cli/src/oversight/checks/writer_balance.rs -> docs/host-tools.md
 rust/worker-core/src/host_profile/drive_drift.rs -> docs/host-tools.md
-rust/pg-spawnd/src/native_writer_cargo_tests.rs -> docs/host-tools.md
 rust/plangraph-cli/tests/host_sync_env/profile.rs -> docs/host-tools.md
-rust/plangraph-cli/src/port_commands.rs -> docs/ci-gate.md
-rust/plangraph-cli/src/port_commands.rs -> docs/stall-watchdog.md
+rust/plangraph-cli/src/port_commands.rs -> docs/ci-gate.md, docs/stall-watchdog.md
 rust/plangraph-cli/tests/port_commands.rs -> docs/spawner-sessions.md
 rust/worker-core/tests/work_disks/** -> docs/host-tools.md
 rust/plangraph-cli/src/affected_test_run.rs -> docs/TESTING.md
@@ -519,3 +517,5 @@ rust/plangraph-cli/tests/keeper_events/close_local.rs -> docs/KEEPER.md
 rust/plangraph-cli/tests/handoff_ready_fixture.rs -> docs/rust-hooks.md
 rust/plangraph-cli/tests/keeper_events/postgres_regressions.rs -> docs/keeper-postgres.md
 rust/plangraph-cli/src/keeper_events/brief_stats.rs -> docs/KEEPER.md
+rust/worker-core/src/host_projection_cli.rs -> docs/fleet-sync.md
+rust/worker-core/tests/python_port_failures.rs -> docs/TESTING.md

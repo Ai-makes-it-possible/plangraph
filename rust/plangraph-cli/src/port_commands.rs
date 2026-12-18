@@ -30,6 +30,30 @@ pub(super) fn dispatch(args: &[String]) -> Option<i32> {
             Ok(owner.to_string())
         }
         ("windows-ci-commands", []) => pg_worker_core::windows_ci_commands::run(),
+        ("windows-watchdog-install", [flag]) if flag == "--help" => {
+            println!(
+                "plangraph windows-watchdog-install CHECKOUT PYTHON [DESTINATION enabled|disabled]"
+            );
+            return Some(0);
+        }
+        ("windows-watchdog-install", [root, python] | [root, python, _, _]) => {
+            let result = match rest {
+                [_, _, directory, mode] if matches!(mode.as_str(), "enabled" | "disabled") => {
+                    install_watchdog(root, python, directory.as_ref(), mode == "disabled")
+                }
+                [_, _] => pg_worker_core::cleanup_policy::site_state().and_then(|state| {
+                    install_watchdog(root, python, &state.join("watchdog/task"), false)
+                }),
+                _ => Err(std::io::Error::other("expected enabled or disabled")),
+            };
+            return Some(match result {
+                Ok(()) => 0,
+                Err(error) => {
+                    eprintln!("{command}: {error}");
+                    2
+                }
+            });
+        }
         ("windows-watchdog-render", [root, python, destination]) => {
             return Some(match windows_watchdog_render(root, python, destination) {
                 Ok(()) => 0,
@@ -55,7 +79,81 @@ pub(super) fn dispatch(args: &[String]) -> Option<i32> {
 
 /// Write a Task Scheduler definition tied to the executable found at install time.
 fn windows_watchdog_render(root: &str, python: &str, destination: &str) -> std::io::Result<()> {
-    let plangraph = std::env::current_exe()?;
+    write_watchdog(
+        root,
+        python,
+        &std::env::current_exe()?,
+        destination.as_ref(),
+    )
+}
+
+/// Resolve the task's Plangraph executable and run the platform registration command.
+fn install_watchdog(
+    root: &str,
+    python: &str,
+    directory: &std::path::Path,
+    disabled: bool,
+) -> std::io::Result<()> {
+    let plangraph = std::env::var_os("PLANGRAPH_BIN")
+        .filter(|path| !path.is_empty())
+        .map_or_else(std::env::current_exe, std::fs::canonicalize)?;
+    register_watchdog(root, python, &plangraph, directory, disabled, |args| {
+        let mut command = std::process::Command::new("schtasks");
+        command.args(args);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let output = pg_worker_core::host_command::capture_until(
+            &mut command,
+            Some((deadline, deadline)),
+            &mut false,
+            false,
+            Ok,
+        )?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(format!(
+                "schtasks returned {}",
+                output.status
+            )))
+        }
+    })
+}
+
+/// Render the checkout's template and register it before applying the disabled option.
+fn register_watchdog(
+    root: &str,
+    python: &str,
+    plangraph: &std::path::Path,
+    directory: &std::path::Path,
+    disabled: bool,
+    mut schedule: impl FnMut(&[&std::ffi::OsStr]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let name = std::ffi::OsStr::new("Plangraph Stall Watchdog");
+    let arg = std::ffi::OsStr::new;
+    std::fs::create_dir_all(directory)?;
+    let xml = directory.join("plangraph-stall-watchdog.xml");
+    write_watchdog(root, python, plangraph, &xml)?;
+    schedule(&[
+        arg("/Create"),
+        arg("/TN"),
+        name,
+        arg("/XML"),
+        xml.as_os_str(),
+        arg("/F"),
+    ])?;
+    if disabled {
+        schedule(&[arg("/Change"), arg("/TN"), name, arg("/DISABLE")])?;
+    }
+    Ok(())
+}
+
+/// Encode the checkout template as Task Scheduler's UTF-16 XML.
+fn write_watchdog(
+    root: &str,
+    python: &str,
+    plangraph: &std::path::Path,
+    destination: &std::path::Path,
+) -> std::io::Result<()> {
     let template =
         std::fs::read_to_string(std::path::Path::new(root).join("deploy/watchdog/watchdog.xml"))?;
     let xml = render_watchdog(&template, root, python, &plangraph.to_string_lossy());
@@ -116,6 +214,84 @@ fn overflow_fallback_placement(head: &str, prefix: &str) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    /// Installation writes escaped UTF-16 XML before registration and disables the requested task.
+    #[test]
+    fn windows_watchdog_installs_the_checkout_template_and_can_disable_the_task() {
+        let tree = tempfile::tempdir().unwrap();
+        let root = tree.path().join("space & root");
+        let deploy = root.join("deploy/watchdog");
+        std::fs::create_dir_all(&deploy).unwrap();
+        std::fs::write(
+            deploy.join("watchdog.xml"),
+            include_str!("../../../deploy/watchdog/watchdog.xml"),
+        )
+        .unwrap();
+        let destination = tree.path().join("tasks");
+        let file = destination.join("plangraph-stall-watchdog.xml");
+        let mut calls = Vec::new();
+        super::register_watchdog(
+            root.to_str().unwrap(),
+            "C:/Program Files/A&B/python.exe",
+            std::path::Path::new("C:/Tools/current-plangraph.exe"),
+            &destination,
+            true,
+            |args| {
+                assert!(file.is_file());
+                calls.push(
+                    args.iter()
+                        .map(|arg| arg.to_os_string())
+                        .collect::<Vec<_>>(),
+                );
+                Ok(())
+            },
+        )
+        .unwrap();
+        let bytes = std::fs::read(&file).unwrap();
+        assert_eq!(&bytes[..2], &[0xff, 0xfe]);
+        let wide = bytes[2..]
+            .chunks_exact(2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+            .collect::<Vec<_>>();
+        let xml = String::from_utf16(&wide).unwrap();
+        let mut reader = quick_xml::Reader::from_str(&xml);
+        let mut depth = 0usize;
+        loop {
+            match reader.read_event().expect("well-formed Task Scheduler XML") {
+                quick_xml::events::Event::Start(element) => {
+                    if depth == 0 {
+                        assert_eq!(element.name().as_ref(), b"Task");
+                    }
+                    depth += 1;
+                }
+                quick_xml::events::Event::End(_) => depth -= 1,
+                quick_xml::events::Event::Eof => break,
+                _ => {}
+            }
+        }
+        assert_eq!(depth, 0, "all task elements are closed");
+        assert!(xml.contains(r#"encoding="UTF-16""#));
+        assert!(xml.contains("<Command>C:/Program Files/A&amp;B/python.exe</Command>"));
+        assert!(xml.contains("<Arguments>-m plangraph.spawner.stall_watchdog tick</Arguments>"));
+        assert!(xml.contains(r"space &amp; root\src</WorkingDirectory>"));
+        assert!(xml.contains("<Command>C:/Tools/current-plangraph.exe</Command>"));
+        assert_eq!(calls.len(), 2);
+        assert_eq!(
+            calls[0],
+            [
+                "/Create".into(),
+                "/TN".into(),
+                "Plangraph Stall Watchdog".into(),
+                "/XML".into(),
+                file.into_os_string(),
+                "/F".into()
+            ]
+        );
+        assert_eq!(
+            calls[1],
+            ["/Change", "/TN", "Plangraph Stall Watchdog", "/DISABLE"]
+        );
+    }
+
     /// Both watchdog actions bind a command and a working directory at install time.
     #[test]
     fn windows_watchdog_actions_have_install_time_paths_and_a_two_minute_budget() {

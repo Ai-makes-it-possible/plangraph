@@ -2,6 +2,8 @@
 
 #[path = "affected_test_run/owner.rs"]
 mod owner;
+#[path = "affected_test_run/selector.rs"]
+mod selector;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
@@ -314,39 +316,6 @@ fn postgres_uses_only_the_explicit_test_dsn_and_keeps_the_first_batch_failure() 
     assert_eq!(rejected.status.code(), Some(1));
     assert!(stdout.contains("test DSN requires explicit host and database"));
     assert!(stdout.ends_with("AFFECTED rc=1 batches=2 failed=1\n"));
-}
-
-#[test]
-fn python_compatibility_entry_runs_full_and_collection_only_plans() {
-    let fixture = Fixture::new();
-    fs::create_dir(fixture.root.join("src")).unwrap();
-    fs::write(
-        fixture.root.join("src/pytest.py"),
-        "import json, os\nif __name__ == '__main__' and os.environ.get('AFFECTED_OUTCOMES'):\n    with open(os.environ['AFFECTED_OUTCOMES'], 'w') as output:\n        json.dump({'workers': False, 'outcomes': {'test::fixture': 'passed'}}, output)\n",
-    ).unwrap();
-    let selector = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/affected_tests.py");
-    for (extra, final_line) in [
-        (vec![], "AFFECTED rc=0 batches=1 failed=0\n"),
-        (vec!["--base", ""], "AFFECTED rc=0 batches=1 failed=0\n"),
-        (vec!["--collect-only"], "AFFECTED rc=0 batches=0 failed=0\n"),
-    ] {
-        let output = test_python::command()
-            .arg(&selector)
-            .arg("--root")
-            .arg(&fixture.root)
-            .args(["--full", "--run", "-n", "0"])
-            .args(extra)
-            .env("PG_AFFECTED_RUNNER", CLI)
-            .env("PLANGRAPH_SPAWN_STATE", fixture.home.path().join("state"))
-            .env_remove("PLANGRAPH_MCP_OWNER_RECORD")
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(output.status.success(), "{output:?}");
-        assert!(stdout.starts_with("{\"tests\": [\"tests\"],"));
-        assert!(stdout.ends_with(final_line), "{stdout}");
-        assert_eq!(stdout.matches("AFFECTED rc=").count(), 1);
-    }
 }
 
 #[test]

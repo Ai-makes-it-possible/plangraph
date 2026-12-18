@@ -157,7 +157,8 @@ its recorded repository. Its HEAD must be reachable from a locally recorded
 The timer uses local Git evidence. After scanning files and processes, it
 checks publication and HEAD again before removing the checkout. Mounts, pins,
 process references and writer locks protect it. Run records and refs stay
-available for the separate approved reaper. When rolling out this version,
+available for the separate approved reaper. During a work-copy registry outage it reports the
+error and continues to check idle legacy run directories using local Git, ownership and process evidence. When rolling out this version,
 retire the old site-local scheduled run-worktree reaper after verifying the
 Rust dry run.
 
@@ -527,7 +528,8 @@ by host and project using the registry samples. Disk hygiene considers terminal
 registered writer checkouts and disposable clones, records what it removes,
 and keeps work copies whose publication, ownership or process checks fail.
 Before each disposable clone removal, it refreshes process evidence within
-the hygiene pass deadline.
+the hygiene pass deadline. On Windows it checks process working directories and keeps
+a candidate when its session inventory is incomplete.
 A managed Windows checkout can restore inherited permissions on its pytest cache
 when its worker finishes or its clone is removed.
 

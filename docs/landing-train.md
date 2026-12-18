@@ -53,7 +53,7 @@ recomputed), `--open`, `--freeze` and `--result`.
 Pass `build --accept-dir DIR` the launcher's review answers. The build requires a completed
 `VERDICT: ACCEPT` with `FILES READ:` and one full `HEAD:` for each receipt. A run belongs to exactly
 one answer across the directory, including answers on older heads. Unreadable answers refuse the
-check. Single seats use the [train part rules](SPAWNER.md#train-part-single-seat-rules) in the
+check. Single seats use the [train part rules](spawner-reliability.md#train-part-single-seat-rules) in the
 review route policy. Set `PLANGRAPH_ROUTE_POLICY` to load a replacement policy at runtime.
 The gate refuses a missing file or a policy without `_train_part_single_seat`. Use
 `--single-seat LEGS` with an approved list of exact leg IDs to override the policy.
@@ -340,6 +340,9 @@ write. The keeper commands come from `--keeper-router` / `--keeper-l1` or `PG_LA
 
 `merge_batch.py push` labels a new train PR into main `ci-full` through the REST labels endpoint
 when it opens it (`gh pr edit --add-label` fails on repositories with classic project cards).
+The base workflow dispatches full CI for the labeled legacy batch head. To request it
+manually, run `gh workflow run tests.yml --ref BRANCH` on that branch. The legacy landing
+command requires successful full-run evidence on the exact head.
 GitHub's merge queue selects the automatic full run through its `merge_group` event.
 The batch commands use the installed `plangraph` on PATH for Keeper and rollout commands, with
 `PLANGRAPH_BIN` as a fallback. A push can record the branch and PR when the journal CLI is

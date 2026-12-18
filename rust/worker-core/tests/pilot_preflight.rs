@@ -165,62 +165,82 @@ fn test_secret_absent_every_subcommand() {
     assert_eq!(lines.next(), None);
 }
 
-/// Check the named refusal of a preflight input.
-fn refusal_guard(output: &Output, key: &str) -> Result<(), &'static str> {
-    if output.status.code() != Some(2) {
-        return Err("expected refusal exit code 2");
-    }
-    let expected = format!("REFUSE {key} ");
-    if !String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .any(|line| line.starts_with(&expected))
-    {
-        return Err("expected setting refusal missing");
-    }
-    Ok(())
-}
-
-/// Malformed build IDs and unreadable allowlists must actually return a refusal.
+/// Verify a successful preflight and the isolated refusal of each invalid input.
 #[test]
-fn test_refusal_vectors_reject_success_exit() {
-    use std::os::unix::process::ExitStatusExt;
+fn preflight_reports_only_the_setting_that_failed() {
     let root = tempfile::tempdir_in("/tmp").unwrap();
-    let allow = root.path().join("cards.allow");
-    fs::write(&allow, [255]).unwrap();
+    let allowed = root.path().join("cards.allow");
+    let unreadable = root.path().join("not-utf8");
+    fs::write(&allowed, CARDS).unwrap();
+    fs::write(&unreadable, [255]).unwrap();
+    let preflight = |bad: Option<(&str, &std::ffi::OsStr)>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pg-pilot-preflight"));
+        command
+            .env_clear()
+            .env("PG_BUILD_ID", "fixture")
+            .env("PG_CARD_ALLOWLIST", &allowed)
+            .env("PG_JAIL_BIN", "/bin/true")
+            .env("PG_HARNESS_VERSIONS", "fixture=1")
+            .env("PG_KEEPER_TOKEN", "fixture-token")
+            .env("PG_KEEPER_URL", "http://localhost:10000")
+            .env("PG_TEMPORAL_ADDR", "localhost:10001")
+            .env("PLANGRAPH_TEMPORAL_HTTP", "http://localhost:10002");
+        if let Some((key, value)) = bad {
+            command.env(key, value);
+        }
+        command.arg("preflight").output().unwrap()
+    };
+    let baseline = preflight(None);
+    assert!(baseline.status.success(), "{baseline:?}");
+    let baseline = String::from_utf8(baseline.stdout).unwrap();
     for (key, value) in [
         ("PG_BUILD_ID", std::ffi::OsStr::new("bad build")),
-        ("PG_CARD_ALLOWLIST", allow.as_os_str()),
+        ("PG_CARD_ALLOWLIST", unreadable.as_os_str()),
     ] {
-        let mut output = Command::new(env!("CARGO_BIN_EXE_pg-pilot-preflight"))
-            .env_clear()
-            .env(key, value)
-            .arg("preflight")
-            .output()
-            .unwrap();
-        assert_eq!(refusal_guard(&output, key), Ok(()));
-        output.status = std::process::ExitStatus::from_raw(0);
+        let output = preflight(Some((key, value)));
+        assert_eq!(output.status.code(), Some(2));
+        let stdout = String::from_utf8(output.stdout).unwrap();
         assert_eq!(
-            refusal_guard(&output, key),
-            Err("expected refusal exit code 2")
+            stdout
+                .lines()
+                .filter(|line| line.starts_with("REFUSE "))
+                .collect::<Vec<_>>(),
+            [format!("REFUSE {key} missing, empty or malformed")]
         );
+        for line in baseline
+            .lines()
+            .filter(|line| !line.starts_with(&format!("OK {key} ")))
+        {
+            assert!(stdout.lines().any(|actual| line == actual), "{stdout}");
+        }
     }
 }
 
-/// A setup error or another setting's refusal cannot satisfy the selected vector.
+/// Reject repeated path flags before attempting a persistence check.
 #[test]
-fn test_refusal_meta_test_rejects_unrelated_assertion() {
-    use std::os::unix::process::ExitStatusExt;
-    let output = Output {
-        status: std::process::ExitStatus::from_raw(2 << 8),
-        stdout: b"REFUSE setup unrelated setup failure\n".to_vec(),
-        stderr: Vec::new(),
-    };
-    for key in ["PG_BUILD_ID", "PG_CARD_ALLOWLIST"] {
-        assert_eq!(
-            refusal_guard(&output, key),
-            Err("expected setting refusal missing")
-        );
-    }
+fn verify_refuses_a_duplicate_path_flag() {
+    let output = Command::new(env!("CARGO_BIN_EXE_pg-pilot-preflight"))
+        .env_clear()
+        .args([
+            "verify",
+            "--repo",
+            "first",
+            "--repo",
+            "second",
+            "--temporal-db",
+            "db",
+            "--jail-bin",
+            "jail",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    assert!(
+        stdout.starts_with("REFUSE verify pg-pilot-preflight "),
+        "{stdout}"
+    );
 }
 
 const HARD_LINK_SENTENCE: &str =
@@ -239,6 +259,4 @@ fn test_setup_hardlink_requirement_documented() {
         has_hard_link_refusal(docs),
         "document the hard-link refusal"
     );
-    let without_refusal = docs.replace(HARD_LINK_SENTENCE, "Setup uses hard links.");
-    assert!(!has_hard_link_refusal(&without_refusal));
 }

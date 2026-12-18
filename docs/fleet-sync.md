@@ -78,7 +78,9 @@ timestamp, not API response order; equal-time conflicting results fail closed.
 `plangraph genconfig write --registry PATH` derives ps-hosts.json and overflow-hosts.json
 under `$XDG_CONFIG_HOME/plangraph` (default `~/.config/plangraph`). Each file is
 atomically replaced; the pair is not a transaction. `plangraph genconfig check` exits 1
-on semantic drift, including hand edits. Both print a one-line summary.
+on semantic drift, including hand edits. Both print a one-line summary. The legacy
+fleet-sync command forwards to the installed `plangraph` on PATH. In-memory callers
+can pass `--registry - --status-json` to read a JSON exit code on standard output.
 The native command generates both projections. For a rejected
 registry field, the command prints its path and bounded value on one error
 line before writing either projection. Release installation uses the same

@@ -1,5 +1,16 @@
 use super::*;
 
+/// Publication diagnostics distinguish a collision and permissions from missing hard-link support.
+#[test]
+fn hard_link_refusals_name_the_operation_that_failed() {
+    assert_eq!(
+        link_refusal(io::ErrorKind::AlreadyExists.into()),
+        "allowlist already exists"
+    );
+    assert_eq!(link_refusal(io::ErrorKind::PermissionDenied.into()), FAILED);
+    assert_eq!(link_refusal(io::ErrorKind::Unsupported.into()), LINK_FAILED);
+}
+
 /// A stop after the hard link models a publisher that dies before exposing the repo.
 #[test]
 fn interruption_after_allowlist_link_is_retryable() {

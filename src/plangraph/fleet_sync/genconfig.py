@@ -31,4 +31,4 @@ def generate(registry, *, _run=__import__("subprocess").run):
 def sources(registry, *, _run=__import__("subprocess").run): return json.loads(_run([__import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "genconfig", "sources", "--registry", str(registry)], text=True, capture_output=True, check=True, timeout=30).stdout)
 
 def sync(registry, write=False, directory=None):
-    return __import__("subprocess").run([__import__("plangraph.fleet_snapshot", fromlist=["_projection_binary"])._projection_binary(), "genconfig", "write" if write else "check", "--directory", str(directory or config_dir()), "--registry", "-"], input=json.dumps(registry), text=True, timeout=30).returncode
+    return json.loads(__import__("subprocess").run(["plangraph", "genconfig", ("check", "write")[write], "--directory", directory or "", "--registry", "-", "--status-json"], input=json.dumps(registry, default=str), capture_output=True, text=True, check=True, timeout=30).stdout)

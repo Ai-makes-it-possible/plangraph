@@ -57,7 +57,7 @@ pub(super) fn run() -> u8 {
 fn verify_paths(flags: &[OsString]) -> Option<[&Path; 3]> {
     let mut paths = [None; 3];
     let (pairs, remainder) = flags.as_chunks::<2>();
-    if !remainder.is_empty() {
+    if !remainder.is_empty() || pairs.len() != paths.len() {
         return None;
     }
     for pair in pairs {

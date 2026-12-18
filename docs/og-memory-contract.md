@@ -342,8 +342,9 @@ alternate graph outage is reported to the caller. A contract mismatch
 reported during `snapshot-pull` also queues a routing alert.
 
 Memory validation refuses recognizable credentials and high-entropy unlabeled
-tokens. Operational paths, keeper keys, slugs and ordinary configuration prose
-can be stored. The scanner rechecks old secret refusals under the current policy
+tokens. Credential assignments with literal values are refused even when the field name
+ends in a configuration-like suffix. Operational paths, keeper keys, slugs and configuration
+prose can be stored. The scanner rechecks old secret refusals under the current policy
 with a fresh retry budget. It continues to advance checkpoints only after verification.
 
 ## Writer graph

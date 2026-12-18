@@ -82,7 +82,7 @@ impl Model {
                 Kind::Speculative { pred } => {
                     let p = &self.trains[pred as usize];
                     let pred_ok = p.kind == Kind::Ordinary && (!p.closed || p.landed);
-                    pred_ok && t.sealed && t.base == self.main + u8::from(!p.landed)
+                    pred_ok && t.sealed && t.base == self.main + u32::from(!p.landed)
                 }
                 _ => true,
             })

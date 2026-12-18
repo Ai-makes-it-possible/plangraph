@@ -255,3 +255,70 @@ fn round_two_package_init_tracks_imports_of_the_package() {
     );
     assert!(!success && report.contains(TEST), "{report}");
 }
+
+/// The range check catches parent-relative and literal dynamic imports of deleted modules.
+#[test]
+fn retired_modules_detect_parent_relative_and_dynamic_callers() {
+    let (tmp, _) = fixture();
+    let root = tmp.path();
+    let module = "src/plangraph/pkg/deep/fixture.py";
+    let callers = [
+        (
+            "src/plangraph/pkg/deep/child/sibling.py",
+            "from .. import fixture",
+        ),
+        (
+            "src/plangraph/pkg/child/qualified.py",
+            "from ..deep.fixture import member",
+        ),
+        (
+            "src/plangraph/dynamic.py",
+            r#"module = __import__("plangraph.pkg.deep.fixture")"#,
+        ),
+    ];
+    let unrelated = "src/plangraph/other/child/unrelated.py";
+    for (path, source) in callers.into_iter().chain([
+        (module, "member = None"),
+        (unrelated, "from .. import fixture"),
+    ]) {
+        fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        fs::write(root.join(path), format!("{source}\n")).unwrap();
+    }
+    // The existing conventional-name fixture is unrelated to the nested module.
+    fs::remove_file(root.join(TEST)).unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "Prepare nested callers"]);
+    let base = git(root, &["rev-parse", "HEAD"]);
+    fs::remove_file(root.join(module)).unwrap();
+    let (success, diagnostics) = check(
+        root,
+        &base,
+        &format!("Port nested module\n\nPorted-From: {module}"),
+    );
+    assert!(!success, "{diagnostics}");
+    for (path, _) in callers {
+        assert!(
+            diagnostics.contains(&format!("{path} still imports ported module {module}")),
+            "{diagnostics}"
+        );
+    }
+    assert!(!diagnostics.contains(unrelated), "{diagnostics}");
+}
+
+/// A deletion-only port declaration still runs inferred verification at the tip.
+#[test]
+fn inferred_ports_accept_bare_decision_and_case_variants() {
+    for authority in ["PORT example", "D-7215"] {
+        let (tmp, base) = fixture();
+        fs::remove_file(tmp.path().join(MODULE)).unwrap();
+        let (success, diagnostics) = check(
+            tmp.path(),
+            &base,
+            &format!("Delete module\n\nPython-Edit: {authority}"),
+        );
+        assert!(
+            !success && diagnostics.contains("still imports ported module"),
+            "{authority}: {diagnostics}"
+        );
+    }
+}

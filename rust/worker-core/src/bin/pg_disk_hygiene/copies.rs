@@ -42,7 +42,7 @@ fn follow_up_work_copy_cleanup_protects_new_process_references() {
 
 /// The reaper checks each candidate and stops collecting evidence at the deadline.
 #[test]
-fn alpha_regression_work_copy_cleanup_reuses_one_snapshot() {
+fn work_copy_cleanup_refreshes_the_snapshot_for_each_removal() {
     let now = Instant::now();
     let end = now + std::time::Duration::from_secs(1);
     let clock = std::cell::Cell::new(now);

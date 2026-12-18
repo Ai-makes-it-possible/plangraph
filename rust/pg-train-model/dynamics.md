@@ -35,7 +35,7 @@ from that train. A legacy settled train (no included list) verifies nothing on s
 waits for `VerifyOutcome`. After two red rounds the builder stops fixing in place; a landing whose tree is
 not the tested tree is refused; a speculative candidate is discarded by any change to its predecessor or to
 main. It lands only when main is at the predecessor's verified merge and that merge has the tested
-predecessor tree.
+predecessor tree, in tested fast-forward mode.
 
 ## Tests
 
@@ -45,7 +45,7 @@ predecessor tree.
   the verified outcome, the child of a reverted part refused at registration and at build, a stack of three
   or more dropped or reverted while held, a restart that keeps deferral age and red rounds.
 - `tests/dynamics_exhaustive.rs` runs every ordering of the alphabet to depth 7 from three starting points (a fresh model, a train under test with a part waiting, two parts under test) over four parts (a stack of three with
-  an overlap, and an independent part), under policy (a), policy (b) and the default.
+  an overlap, and an independent part), under policy (a), policy (b), the default, and the stale-rebuild policies for tested fast-forward and pull request merge.
 - `tests/dynamics_replay.rs` replays trains 9 to 16 (`fixtures/trains_9_16.json`, 52 batches from git history;
   ready = committer time of the batch head, paths = indices of the files of its own diff). The ignored test
   prints the table below.
@@ -134,21 +134,21 @@ return to the plain per-group bound.
 ## Plan-row cases and their tests
 
 TRAIN-PARTS-DISJOINT-WITH-BOUNDED-DEFERRAL: nine parts on one path as 1, 1, 7 under policy (a), and 1 each under
-(b): `tests/selection.rs`; 101 due parts give 100 and one Cap: `tests/selection.rs`; a part without a reason
-fails verification: `tests/selection.rs`, `tests/dispositions.rs`; a restart keeps the deferral age:
-`tests/selection.rs`; the child of a reverted part refused at registration and at build: `tests/selection.rs`;
-every disposition with an accepting and a refusing case: `tests/dispositions.rs`.
+(b): `tests/dynamics_selection.rs`; 101 due parts give 100 and one Cap: `tests/dynamics_selection.rs`; a part without a reason
+fails verification: `tests/dynamics_selection.rs`, `tests/dynamics_dispositions.rs`; a restart keeps the deferral age:
+`tests/dynamics_selection.rs`; the child of a reverted part refused at registration and at build: `tests/dynamics_selection.rs`;
+every disposition with an accepting and a refusing case: `tests/dynamics_dispositions.rs`.
 TRAIN-RED-ESCALATION-AFTER-TWO-ROUNDS: after two red rounds no fix in place, drop or split; blocked descendants
 leave with the part; a restart keeps the round count; a fresh CI run on the exact tree; a landing whose tree
-differs from the tested tree is refused: `tests/builder.rs`.
+differs from the tested tree is refused: `tests/dynamics_builder.rs`.
 TRAIN-SPECULATIVE-NEXT: a candidate built and tested on the unlanded train; promoted only in tested
 fast-forward on its exact predecessor; discarded when the predecessor or main changes; refused in pull request
-merge mode; a replay over trains 9 to 16 keeps main advancing one train at a time: `tests/speculative.rs`,
-`tests/replay.rs`.
+merge mode; a replay over trains 9 to 16 keeps main advancing one train at a time: `tests/dynamics_speculative.rs`,
+`tests/dynamics_replay.rs`.
 The two further cases of TRAIN-SELECTION-MODEL: a red train of 14 parts whose retry group of seven runs with
-no ordinary part due (`tests/red_trains.rs`); a settled legacy train with no included list whose dependent
-child waits for the parent's verified outcome (`tests/dispositions.rs`, `tests/red_trains.rs`). The invariants
-hold over every ordering to depth 7 (`tests/exhaustive.rs`).
+no ordinary part due (`tests/dynamics_red_trains.rs`); a settled legacy train with no included list whose dependent
+child waits for the parent's verified outcome (`tests/dynamics_dispositions.rs`, `tests/dynamics_red_trains.rs`). The invariants
+hold over every ordering to depth 7 (`tests/dynamics_exhaustive.rs`).
 
 ## What is still unbounded
 

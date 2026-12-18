@@ -205,3 +205,14 @@ fn writer_credential_reads_public_graph_and_is_refused_on_private_graph() {
     assert_eq!(private.status.code(), Some(1));
     assert_eq!(private.stderr, b"Forbidden\n");
 }
+/// Missing config directories still produce the writer-specific provisioning error.
+#[test]
+fn writer_brief_names_the_missing_transport_without_a_home() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_og-memory"))
+        .env_clear()
+        .args(["brief", "--project", "plangraph"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.stderr, b"WriterHttpUnconfigured\n");
+}

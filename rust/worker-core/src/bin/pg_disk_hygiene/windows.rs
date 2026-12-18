@@ -1,6 +1,22 @@
 //! Windows maintenance of registered disposable work copies.
 use std::{io, path::PathBuf};
 
+/// Require fresh working-directory evidence within the removal budget.
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn can_remove(path: &std::path::Path, deadline: std::time::Instant) -> io::Result<bool> {
+    let busy = pg_worker_core::orphan_keepalives::checkout_in_use(path, deadline)?;
+    Ok(!busy && std::time::Instant::now() < deadline)
+}
+
+/// Keep checkouts when this target cannot observe Windows process parameters.
+#[cfg(all(windows, not(target_arch = "x86_64")))]
+fn can_remove(_: &std::path::Path, _: std::time::Instant) -> io::Result<bool> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "Windows process working-directory inventory unavailable on this architecture",
+    ))
+}
+
 /// Read the Windows maintenance options.
 fn options(args: &[String]) -> io::Result<(bool, Option<PathBuf>)> {
     let (mut apply, mut dry_run, mut state) = (false, false, None);
@@ -37,7 +53,13 @@ pub(super) fn run() -> io::Result<()> {
     let (apply, state) = options(&std::env::args().skip(1).collect::<Vec<_>>())?;
     let state = state.map_or_else(cleanup_policy::site_state, Ok)?;
     let mut report = HygieneReport::new(started, !apply);
-    match work_copies::reap_disposable(Some(&state), deadline, apply, |_| Ok(true), |_, _| {}) {
+    match work_copies::reap_disposable(
+        Some(&state),
+        deadline,
+        apply,
+        |path| can_remove(path, deadline),
+        |_, _| {},
+    ) {
         Ok(summary) => report.summary = summary,
         Err(error) => {
             report.summary.alarm = true;
@@ -50,6 +72,33 @@ pub(super) fn run() -> io::Result<()> {
         .summary
         .error
         .map_or(Ok(()), |error| Err(io::Error::other(error)))
+}
+
+/// A running process with a nested Windows cwd keeps the checkout ineligible.
+#[cfg(all(test, windows, target_arch = "x86_64"))]
+#[test]
+fn windows_hygiene_keeps_a_process_working_directory() {
+    const CHILD: &str = "PLANGRAPH_TEST_HYGIENE_CWD_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let cwd = std::env::current_dir().unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        assert!(!can_remove(cwd.parent().unwrap(), end).unwrap());
+        return;
+    }
+    let checkout = tempfile::tempdir().unwrap();
+    let nested = checkout.path().join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "windows_hygiene::windows_hygiene_keeps_a_process_working_directory",
+        ])
+        .env(CHILD, "1")
+        .current_dir(nested)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stdout).contains("1 passed"));
 }
 
 /// Explicit state is retained and unknown or contradictory options refuse maintenance.

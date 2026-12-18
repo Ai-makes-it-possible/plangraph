@@ -62,6 +62,9 @@ impl Model {
         if t.closed {
             return Err(Denied::Phase);
         }
+        if self.policy.landing != Landing::TestedFf {
+            return Err(Denied::Mode);
+        }
         // Main's next version represents the predecessor's verified merge. Settlement
         // advances it only after proving the landed tree is the tested predecessor tree.
         if !self.trains[pred as usize].landed {

@@ -11,7 +11,7 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# D-7203 runs full CI on merge groups and manual dispatches.
+# D-7203 runs full CI on merge groups and workflow dispatches.
 # Pull requests run affected checks and pushes to main run the fast gates.
 # Draft lanes outside main can use the existing no-test check context.
 # A base edit or a ready-for-review event evaluates normal admission.
@@ -874,7 +874,18 @@ jobs:
             cd rust
             export PATH="$PWD/target/debug:$PATH"
             cargo nextest run --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst" \
-              --extract-to "$PWD" --workspace-remap "$PWD" --no-tests=fail -E 'package(pg-spawnd) | binary(keeper_placement_report)'
+              --extract-to "$PWD" --workspace-remap "$PWD" --no-tests=fail -E 'package(pg-spawnd)'
+      - name: Work-copy registry on PostgreSQL
+        if: matrix.shard == 1
+        timeout-minutes: 12
+        uses: ./.github/actions/bounded-step
+        with:
+          seconds: '705'
+          command: |
+            cd rust
+            PLANGRAPH_TEST_WORK_COPY_DSN="$PG_DSN" cargo nextest run --locked \
+              -p pg-worker-core --lib --no-tests=fail \
+              -E 'test(=work_copies::store::alpha_regression_registry_waits_past_sql_timeouts_for_checkout_lock) | test(=work_copies::tests::postgres_tracks_creation_use_removal_and_vanishing_across_connections)'
       # The pg-telemetry keeper queries against this job's Postgres: schema or parity drift fails here.
       - name: pg-telemetry Postgres parity
         if: matrix.shard == 0

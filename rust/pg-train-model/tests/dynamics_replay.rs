@@ -161,7 +161,7 @@ fn a_speculative_pipeline_lands_every_batch_once_in_order_and_never_slower() {
     }
 }
 
-/// `cargo test -p pg-train-model --test replay -- --ignored --nocapture` prints the comparison table.
+/// `cargo test -p pg-train-model --test dynamics_replay -- --ignored --nocapture` prints the comparison table.
 #[test]
 #[ignore]
 fn print_the_comparison_over_trains_nine_to_sixteen() {
@@ -228,4 +228,29 @@ fn the_conflicts_git_observed_between_the_recorded_heads_are_reported_beside_the
         replay(&none, &Config::every_ready_rides(COSTS)).observed_conflicts,
         0
     );
+}
+
+/// A zero capacity leaves every part waiting and produces no empty trains.
+#[test]
+fn replay_stops_when_the_rule_cannot_take_a_part() {
+    let h = tiny(vec![batch("first", 0, &[1])]);
+    for (target, cap) in [(0, 5), (5, 0)] {
+        let mut config = rule(target, 0, Order::Oldest);
+        config.rule.cap = cap;
+        // This cost is never evaluated for a successful cut. It trips debug overflow if
+        // an empty cut slips through, so a failing regression run ends before the loop.
+        config.costs.base_secs = i64::MIN;
+        config.costs.per_part_secs = 1;
+        assert!(replay(&h, &config).trains.is_empty());
+    }
+}
+
+/// A path overlap counts even when the input lists the paths out of order.
+#[test]
+fn replay_counts_overlaps_with_unsorted_batch_paths() {
+    let h = tiny(vec![
+        batch("first", 0, &[1]),
+        batch("second", 0, &[3, 2, 1]),
+    ]);
+    assert_eq!(replay(&h, &Config::every_ready_rides(COSTS)).conflicts, 1);
 }

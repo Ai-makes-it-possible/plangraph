@@ -83,6 +83,9 @@ fn full_command_line_waits_require_file_markers() {
     };
     for command in [
         "while pgrep -f '[c]odex exec'; do :; done",
+        "while pgrep --f writer; do :; done",
+        "while pgrep --fu writer; do :; done",
+        "while pgrep --ful writer; do :; done",
         "until test -s done.json; do env /usr/bin/pgrep --full 'writer'; echo pending; done",
         "while true; do echo \"$(timeout 1 pgrep -af 'writer')\"; done",
         "while true; do sh -c 'pgrep -f writer || echo done'; done",
@@ -100,6 +103,8 @@ fn full_command_line_waits_require_file_markers() {
         "plangraph wait files --result done.json --deadline 3600",
         "until test -s done.json; do inotifywait -q -e close_write,moved_to .; done",
         "pgrep -f writer",
+        "while pgrep -- --fu; do :; done",
+        "while pgrep --filter fixture; do :; done",
         "while true; do echo 'pgrep -f writer'; break; done",
     ] {
         let result = run(command);

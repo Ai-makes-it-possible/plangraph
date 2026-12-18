@@ -137,8 +137,6 @@ A pre-review timeout ends the round as `gate_unavailable` and preserves the
 saved head for recheck without opening a writer fix turn.
 The native language-gate wrapper runs the checkout's `pg-policy --fast-check`
 for the pinned range, so bootstrapping the policy needs no installed CI CLI.
-Fast-check replay tests run their fixture scripts through a fixture interpreter
-that answers the pytest availability probe itself, so the Rust tests need no pytest.
 Previous-failure replay skips packages removed from the current checkout and
 continues with the remaining selectors.
 The writer records the exact candidate head and review basis before launching a review.

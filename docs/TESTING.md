@@ -366,7 +366,7 @@ untracked worktree files (including worktree files named with a `.lock` suffix).
 ## Rust keeper fixtures on PostgreSQL
 
 The landing and keeper CLI integration tests use the same disposable PostgreSQL fixture
-as Python affected checks. The PostgreSQL CI job supplies its disposable
+as Python affected checks. The standalone affected runner classifies its local selection in-process using the same criteria as CI. The PostgreSQL CI job supplies its disposable
 service through `PLANGRAPH_TEST_PG_DSN`. A local run can discover PostgreSQL
 server tools through `PG_BIN` or use an explicitly designated test database
 through that variable. When the test interpreter needs a separate directory
@@ -397,12 +397,12 @@ It reports a definitive result only when the original failing test repeats on
 the candidate and that package, binary, and test also ran on the base.
 Compiler failures and missing Keeper transport leave the comparison
 inconclusive. The separate stdout and stderr files retain the diagnostics.
-the candidate and the base supplies usable evidence. Inspect the separate
-stdout and stderr files if the result is inconclusive.
 
 Keeper journal tests use `plangraph ci check-pg-fixture` to detect an absent
 `PG_DSN` before opening the journal. The landing-mode fixture passes the
 checkout-built train CLI to both the test harness and that check.
 The Rust PostgreSQL archive exercises
 cache integrity, anchoring, CLI administration, and the other migrated keeper
-contracts against disposable schemas. The outbox tests run on PostgreSQL.
+contracts against disposable schemas. The keeper placement fixture runs in the keeper
+shard. The spawner shard also runs the work-copy lock and lifecycle regressions using
+the disposable service through `PLANGRAPH_TEST_WORK_COPY_DSN`. The outbox tests run on PostgreSQL.

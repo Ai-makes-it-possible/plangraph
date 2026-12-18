@@ -20,22 +20,22 @@ fn credential_assignment(name: &str, separator: &str, value: &str) -> bool {
     let first = value.split_ascii_whitespace().next().unwrap_or_default();
     let tail = value[first.len()..].trim();
     let explanation = explanatory_tail(tail);
-    let simple = !first.is_empty()
-        && first
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-');
-    let setting = [
-        "_BUDGET", "_COUNT", "_LIMIT", "_MODE", "_TYPE", "_LENGTH", "_FILE", "_PATH",
-    ]
-    .iter()
-    .any(|suffix| name.ends_with(suffix));
+    let quantitative = separator == "="
+        && explanation
+        && match name.as_str() {
+            "TOKEN_COUNT" => first.parse::<u32>().is_ok(),
+            "TOKEN_BUDGET" => {
+                matches!(first, "bounded" | "unbounded") || first.parse::<u32>().is_ok()
+            }
+            _ => false,
+        };
     let prose = separator == ":"
         && matches!(
             first,
             "configured" | "provided" | "required" | "stored" | "loaded"
         )
         && explanation;
-    !(prose || (setting && simple && (tail.is_empty() || explanation)))
+    !(prose || quantitative)
 }
 
 /// A prose suffix names what a setting applies to or how a credential is handled.

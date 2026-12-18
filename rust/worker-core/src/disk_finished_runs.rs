@@ -2,7 +2,7 @@
 use crate::{
     cleanup_policy::{self, Policy},
     disk_hygiene::{git, scan_until, Guards, HygieneInventory, Report},
-    merged_sweep, reap_journal, reap_run_dirs, sweep_runs, worktree,
+    merged_sweep, reap_journal, reap_run_dirs, sweep_runs, work_copies, worktree,
 };
 use std::{
     collections::BTreeMap,
@@ -50,17 +50,17 @@ pub fn sweep_finished_runs_in(
     };
     reap_journal::directory(&root)?;
     let guards = Guards::load(pins, state)?;
-    let registered: BTreeMap<_, _> =
-        if let Some(mut registry) = crate::work_copies::Registry::configured()? {
-            registry
-                .local_copies(&crate::work_copies::local_host()?)?
-                .into_iter()
-                .filter(|row| row.present)
-                .map(|row| (row.path, row.state))
-                .collect()
-        } else {
-            BTreeMap::new()
-        };
+    let mut registry_unavailable = false;
+    let mut registry = match registered_copies() {
+        Ok(registry) => registry,
+        Err(error) => {
+            registry_unavailable = true;
+            report
+                .skipped
+                .push(format!("work-copy registry unavailable: {error}"));
+            None
+        }
+    };
     for entry in entries {
         if Instant::now() >= end {
             report
@@ -70,6 +70,9 @@ pub fn sweep_finished_runs_in(
         }
         let run = entry?.path();
         let worktree = checkout(&run, managed);
+        if registry_unavailable && worktree != run.join("worktree") {
+            continue;
+        }
         if !worktree
             .join(".git")
             .symlink_metadata()
@@ -78,8 +81,11 @@ pub fn sweep_finished_runs_in(
             continue;
         }
         let result = (|| -> io::Result<Option<(u64, u64)>> {
-            use crate::work_copies::CopyState;
-            let finished = match registered.get(&worktree) {
+            use work_copies::CopyState;
+            let finished = match registry
+                .as_ref()
+                .and_then(|registry| registry.states.get(&worktree))
+            {
                 Some(CopyState::Ended | CopyState::Merged) => true,
                 Some(_) => return Err(io::Error::other("registry has no verified end state")),
                 None => false,
@@ -132,7 +138,7 @@ pub fn sweep_finished_runs_in(
             }
             if apply {
                 verify_published_head(&repo, &registration.head)?;
-                crate::work_copies::remove(&worktree, || {
+                let remove = || {
                     cleanup_policy::remove(
                         &worktree,
                         Some(&repo),
@@ -150,7 +156,17 @@ pub fn sweep_finished_runs_in(
                             .map_err(io::Error::other)
                         },
                     )
-                })?;
+                };
+                if let Some(registry) = &mut registry {
+                    work_copies::remove_registered(
+                        &mut registry.connection,
+                        &registry.host,
+                        &worktree,
+                        remove,
+                    )?;
+                } else {
+                    remove()?;
+                }
             }
             Ok(Some((meta.dev(), bytes)))
         })();
@@ -174,6 +190,31 @@ pub fn sweep_finished_runs_in(
         }
     }
     Ok((report, freed))
+}
+
+struct RegisteredCopies {
+    connection: work_copies::Registry,
+    host: String,
+    states: BTreeMap<PathBuf, work_copies::CopyState>,
+}
+
+/// Load local registry evidence once and retain the connection for committed removals.
+fn registered_copies() -> io::Result<Option<RegisteredCopies>> {
+    let Some(mut connection) = work_copies::Registry::configured()? else {
+        return Ok(None);
+    };
+    let host = work_copies::local_host()?;
+    let states = connection
+        .local_copies(&host)?
+        .into_iter()
+        .filter(|row| row.present)
+        .map(|row| (row.path, row.state))
+        .collect();
+    Ok(Some(RegisteredCopies {
+        connection,
+        host,
+        states,
+    }))
 }
 
 /// Require local evidence of publication to origin, including a pushed lane awaiting merge.

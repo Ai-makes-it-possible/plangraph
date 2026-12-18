@@ -1,9 +1,10 @@
 //! Verify declared Python retirements against the batch tip and list known leftovers.
 
 use super::{blob, blocked_language, enter_repository_root, git, BlockedLanguage};
-use pg_worker_core::git::{git_bytes, GitError};
 use std::collections::BTreeSet;
-use std::path::Path;
+
+mod references;
+use references::references;
 
 const MARKER: &str = "rust/pg-policy/src/python_ports.rs";
 const INVENTORY: &str = "rust/pg-policy/python-port-inventory.tsv";
@@ -21,65 +22,6 @@ fn paths(rev: &str) -> Result<BTreeSet<String>, String> {
 /// Check whether the prior tree already carries this policy.
 fn active(rev: &str) -> Result<bool, String> {
     Ok(!git(&["ls-tree", "--name-only", rev, "--", MARKER])?.is_empty())
-}
-
-/// Infer the regular test names and locate absolute and same-package Python imports.
-fn references(rev: &str, path: &str) -> Result<BTreeSet<String>, String> {
-    let module = path
-        .strip_prefix("src/")
-        .unwrap_or(path)
-        .trim_end_matches(".py")
-        .replace('/', ".");
-    let module = module.strip_suffix(".__init__").unwrap_or(&module);
-    let (package, name) = module.rsplit_once('.').unwrap_or(("", module));
-    let qualified = regex::escape(module);
-    let name = regex::escape(name);
-    let mut absolute = format!(
-        r"^[[:space:]]*(from|import)[[:space:]]+{qualified}([[:space:],;.]|$)|^[[:space:]]*import[[:space:]]+[^#]+,[[:space:]]*{qualified}([[:space:],;.]|$)"
-    );
-    if !package.is_empty() {
-        let package = regex::escape(package);
-        absolute.push_str(&format!(
-            r"|^[[:space:]]*from[[:space:]]+{package}[[:space:]]+import[[:space:]]+.*\b{name}\b"
-        ));
-    }
-    let relative = format!(
-        r"^[[:space:]]*from[[:space:]]+\.[[:space:]]+import[[:space:]]+.*\b{name}\b|^[[:space:]]*from[[:space:]]+\.?{name}[[:space:]]+import\b|^[[:space:]]*import[[:space:]]+{name}([[:space:],;.]|$)"
-    );
-    let pattern = format!("{absolute}|{relative}");
-    let absolute = regex::Regex::new(&format!("(?m){absolute}")).map_err(|err| err.to_string())?;
-    let result = git_bytes(
-        Path::new("."),
-        &[
-            "grep", "-z", "-l", "-I", "-E", "-e", &pattern, rev, "--", "*.py",
-        ],
-    );
-    let candidates = match result {
-        Ok(out) => String::from_utf8(out).map_err(|err| err.to_string())?,
-        Err(GitError::Failed {
-            code: Some(1),
-            stderr,
-            ..
-        }) if stderr.is_empty() => String::new(),
-        Err(err) => return Err(err.to_string()),
-    };
-    let mut found = BTreeSet::new();
-    for candidate in candidates.split_terminator('\0') {
-        let candidate = candidate
-            .strip_prefix(&format!("{rev}:"))
-            .ok_or("malformed Python reference path")?;
-        if candidate == path {
-            continue;
-        }
-        // A sibling import identifies this module only within its own package.
-        if Path::new(candidate).parent() != Path::new(path).parent()
-            && !absolute.is_match(&blob(rev, candidate)?)
-        {
-            continue;
-        }
-        found.insert(candidate.to_owned());
-    }
-    Ok(found)
 }
 
 /// Identify Python test support and conventional pytest files.
@@ -180,10 +122,11 @@ fn check_port(
     let mut declared_tests = values(trailers, "Ported-Test");
     let caller_exceptions = values(trailers, "Port-Caller");
     let inferred;
-    if values(trailers, "Python-Edit")
-        .iter()
-        .any(|value| matches!(value.split_whitespace().next(), Some("port" | "D-7215")))
-        && (batch.policy_at_base || active(parent)?)
+    if values(trailers, "Python-Edit").iter().any(|value| {
+        value.split_whitespace().next().is_some_and(|authority| {
+            authority.eq_ignore_ascii_case("port") || authority.eq_ignore_ascii_case("D-7215")
+        })
+    }) && (batch.policy_at_base || active(parent)?)
     {
         inferred = changed_python(commit, parent)?;
         for path in &inferred {
@@ -277,7 +220,7 @@ pub(super) fn check(base: &str, head: &str) -> Result<Vec<String>, String> {
         "--format=%H %P",
         "--regexp-ignore-case",
         "--extended-regexp",
-        "--grep=^(Ported-From|Ported-Test|Port-Caller):|^Python-Edit: (port|D-7215) ",
+        "--grep=^(Ported-From|Ported-Test|Port-Caller):|^Python-Edit:[[:space:]]*(port|D-7215)([[:space:]]|$)",
         &range,
         "--",
     ])?;

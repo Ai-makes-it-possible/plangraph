@@ -1,5 +1,45 @@
 use super::*;
 
+/// A broken registry leaves an old, published local run eligible for removal.
+#[test]
+fn registry_outage_preserves_legacy_run_cleanup() {
+    const OUTAGE: &str = "PLANGRAPH_TEST_REGISTRY_OUTAGE_CHILD";
+    if std::env::var_os(OUTAGE).is_none() {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "protected_projects::registry_outage_preserves_legacy_run_cleanup",
+            ])
+            .env(OUTAGE, "1")
+            .env("PLANGRAPH_WORK_COPY_DSN", "invalid-key=fixture")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert!(String::from_utf8_lossy(&result.stdout).contains("1 passed"));
+        return;
+    }
+    let (tmp, repo, _) = fixture();
+    let state = tmp.path().join("state");
+    let checkout = run_checkout(&repo, &state, "run-disposable");
+    let pins = tmp.path().join("pins.json");
+    fs::write(&pins, "[]").unwrap();
+    let now = SystemTime::now() + Duration::from_secs(4 * 86_400);
+    let report = pg_worker_core::disk_hygiene::sweep_finished_runs(
+        &state,
+        &pins,
+        now,
+        std::time::Instant::now() + Duration::from_secs(20),
+        true,
+        |_| Ok(Default::default()),
+    )
+    .unwrap();
+    assert!(!checkout.exists(), "{report:?}");
+    assert!(report
+        .skipped
+        .iter()
+        .any(|line| line.contains("registry unavailable")));
+}
+
 /// A linked checkout located outside its protected repository keeps its caches.
 #[test]
 fn disk_hygiene_keeps_external_worktree_of_protected_project() {

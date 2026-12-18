@@ -677,7 +677,6 @@ def _main(root=None):
         runner = os.environ.get("PG_AFFECTED_RUNNER") or os.environ.get("PLANGRAPH_TEST_CLI")
         command = [runner] if runner else ["cargo", "run", "--quiet", "--locked", "-p", "plangraph-cli", "--"]
         request = {**vars(args), "root": str(root), "python": sys.executable, "tests": plan["tests"],
-                   "postgres_tests": keeper_postgres_files(root, plan["tests"]) if args.local else [],
                    "outcome_plugin": OUTCOME_PLUGIN, "postgres_probe": POSTGRES_REFERENCE_REQUEST,
                    "xdist": importlib.util.find_spec("xdist") is not None}
         completed = subprocess.run([*command, "affected-test-run"], input=json.dumps(request), cwd=workspace, text=True)

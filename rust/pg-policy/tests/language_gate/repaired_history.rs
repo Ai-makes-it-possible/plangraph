@@ -1,5 +1,57 @@
 use super::*;
 
+/// A later approval for a binary-classified file cannot authorize earlier surviving lines.
+#[test]
+fn binary_python_checks_all_surviving_line_origins() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    git(root, &["init", "-q"]);
+    fs::create_dir(root.join("tools")).unwrap();
+    fs::write(root.join("tools/new_code_allowlist.txt"), "").unwrap();
+    fs::write(
+        root.join("tools/new_code_decisions_index.txt"),
+        "D-5912 | OPERATOR\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("rust/pg-policy/src")).unwrap();
+    fs::write(
+        root.join("rust/pg-policy/src/line_policy.rs"),
+        "// activation\n",
+    )
+    .unwrap();
+    fs::write(root.join(".gitattributes"), "*.py -diff\n").unwrap();
+    let file = root.join("existing.py");
+    fs::write(&file, "# base\n").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "base"]);
+    let base = git(root, &["rev-parse", "HEAD"]);
+    fs::write(&file, "# base\n# unauthorized\n").unwrap();
+    git(root, &["commit", "-qam", "add frozen line"]);
+    fs::write(&file, "# base\n# unauthorized\n# approved\n").unwrap();
+    git(
+        root,
+        &[
+            "commit",
+            "-qam",
+            "approve a separate line\n\nPython-Edit: D-5912 fixture",
+        ],
+    );
+    let check = || {
+        Command::new(env!("CARGO_BIN_EXE_pg-policy"))
+            .current_dir(root)
+            .args(["--base", &base])
+            .output()
+            .unwrap()
+    };
+    let result = check();
+    assert!(!result.status.success(), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stdout).contains("Python lines are frozen"));
+    fs::write(file, "# base\n# approved\n").unwrap();
+    git(root, &["commit", "-qam", "delete unauthorized line"]);
+    let repaired = check();
+    assert!(repaired.status.success(), "{repaired:?}");
+}
+
 /// A repaired head is checked as a net diff, while surviving Python still needs authorization.
 #[test]
 fn repaired_python_history_passes_language_policy_and_native_fast_checks() {
