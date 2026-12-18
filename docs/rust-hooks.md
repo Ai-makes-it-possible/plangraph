@@ -77,9 +77,10 @@ and interpreter discovery are deferred: there is no verified `pg-hook` Windows t
 result at the reviewed head, so the `rust-windows` job does not run `cargo test -p pg-hook`.
 
 The file-size boundary fixtures in `rust/pg-hook/tests/pushed_tree.rs` run the real
-pre-push hook with a committed source cap of 1,000 lines in the temporary
-repository. The hook accepts a 1,000-line source file and refuses a 1,001-line
-source file at that cap, even when the pushing checkout exempts the larger file.
+pre-push hook with the package's linked open-PR checker and a committed source
+cap of 1,000 lines in the temporary repository. The hook accepts a 1,000-line
+source file and refuses a 1,001-line source file at that cap, even when the
+pushing checkout exempts the larger file.
 
 Only `rust/pg-hook/**` maps to this doc; the shared workspace manifest and lock
 file remain unmapped, as required by `.docs-map`'s shared-file policy.
