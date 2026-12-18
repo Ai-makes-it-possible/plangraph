@@ -9,6 +9,9 @@ use std::{
 };
 
 pub const DIRECTORY: &str = "SCCACHE_DIR";
+/// Unopenable log used to refuse fallback daemon startup on managed builds.
+#[cfg(target_os = "linux")]
+pub const SERVICE_REQUIRED_LOG: &str = "/dev/null/plangraph-sccache-service-required";
 #[cfg(target_os = "linux")]
 const SERVER_SOCKET: &str = "SCCACHE_SERVER_UDS";
 const HOST_ENV: &str = ".config/plangraph/plangraph.env";
@@ -35,9 +38,9 @@ fn endpoint() -> PathBuf {
     runtime.join("plangraph-sccache/socket")
 }
 
-/// Settings for clients of the host service, including direct Cargo calls outside the spawner.
+/// Client defaults safe to persist in Cargo configuration, including for callers with private sockets.
 #[cfg(target_os = "linux")]
-pub fn client_env() -> [(&'static str, std::ffi::OsString); 5] {
+pub fn client_env() -> [(&'static str, std::ffi::OsString); 4] {
     [
         (SERVER_SOCKET, endpoint().into_os_string()),
         ("SCCACHE_CLIENT_SIDE", "1".into()),
@@ -47,16 +50,10 @@ pub fn client_env() -> [(&'static str, std::ffi::OsString); 5] {
             "SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS",
             "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH,OUT_DIR".into(),
         ),
-        // sccache opens the daemon log before serving any request. The path cannot be opened,
-        // including when the service stops between rustc invocations.
-        (
-            "SCCACHE_ERROR_LOG",
-            "/dev/null/plangraph-sccache-service-required".into(),
-        ),
     ]
 }
 
-/// Point Cargo at the managed service when the host profile configures one.
+/// Point managed Cargo commands at the host service and refuse daemon startup.
 pub fn configure(command: &mut Command) {
     #[cfg(target_os = "linux")]
     if let Some(home) = std::env::var_os("HOME")
@@ -66,6 +63,9 @@ pub fn configure(command: &mut Command) {
         command
             .env("RUSTC_WRAPPER", home.join(".local/bin/sccache"))
             .envs(client_env())
+            // sccache requires an open log to start a daemon. Keep this guard on
+            // managed commands so a private socket selected by raw Cargo can start.
+            .env("SCCACHE_ERROR_LOG", SERVICE_REQUIRED_LOG)
             .env("SCCACHE_IGNORE_SERVER_IO_ERROR", "0")
             .env_remove("SCCACHE_LOG")
             .env_remove("SCCACHE_START_SERVER");

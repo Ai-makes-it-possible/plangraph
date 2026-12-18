@@ -61,15 +61,18 @@ checks use the build account that owns the service socket.
 After the service starts, run `plangraph setup apply --component sccache-client`
 as the build user. It updates the default Cargo home, backs up the original
 config, and removes the old cache directory, size and error suppression from
-Cargo's `[env]`. `plangraph setup check --component sccache-client` verifies
-the migration. Remove any exported `SCCACHE_IGNORE_SERVER_IO_ERROR` and
-`SCCACHE_LOG` from the build environment. Retire the temporary Cargo launcher
-if it overrides `CARGO_INCREMENTAL` for pool slots. A separate `CARGO_HOME`
-needs the same Cargo client settings.
+Cargo's `[env]`. It also removes the old managed startup guard from Cargo's
+`SCCACHE_ERROR_LOG` setting so a tool that supplies a private socket and cache
+directory can start its own daemon. Verify the migration with
+`plangraph setup check --component sccache-client`. Remove any exported
+`SCCACHE_IGNORE_SERVER_IO_ERROR` and `SCCACHE_LOG` from the build environment.
+Retire the temporary Cargo launcher if it overrides `CARGO_INCREMENTAL` for
+pool slots. A separate `CARGO_HOME` needs the same Cargo client settings.
 
 Managed clients use the daemon's Unix socket below the systemd user runtime
-directory and run rustc in the client process. A missing service makes Cargo
-fail with a cache connection or startup error. Managed Rust launchers use the
+directory and run rustc in the client process. Managed Rust launchers set the
+startup guard on their Cargo commands. If the service is unavailable, those
+commands fail with a cache connection or startup error. The launchers use the
 checkout root to normalize paths in Rust cache keys. `SCCACHE_BASEDIRS` can
 override that root or supply absolute roots for direct Cargo commands. A crate
 that embeds its Cargo manifest or build output paths keeps those paths in its

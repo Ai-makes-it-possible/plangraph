@@ -142,7 +142,15 @@ fn host_setup_replaces_the_old_cache_env_and_preserves_other_cargo_settings() {
     )
     .unwrap();
     let config = cargo_home.join("config.toml");
-    fs::write(&config, "[build]\njobs = 3\n[env]\nSCCACHE_DIR = 'old-cache'\nSCCACHE_IGNORE_SERVER_IO_ERROR = '1'\n").unwrap();
+    fs::write(
+        &config,
+        concat!(
+            "[build]\njobs = 3\n[env]\nSCCACHE_DIR = 'old-cache'\n",
+            "SCCACHE_IGNORE_SERVER_IO_ERROR = '1'\n",
+            "SCCACHE_ERROR_LOG = '/dev/null/plangraph-sccache-service-required'\n",
+        ),
+    )
+    .unwrap();
     let setup = |mode| {
         std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"))
             .args(["setup", mode, "--component", "sccache-client"])
@@ -162,6 +170,54 @@ fn host_setup_replaces_the_old_cache_env_and_preserves_other_cargo_settings() {
     assert!(parsed["env"]
         .get("SCCACHE_IGNORE_SERVER_IO_ERROR")
         .is_none());
+
+    let bin = home.path().join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    pg_worker_core::executable_test_support::write_script(
+        &bin,
+        "sccache",
+        r#"#!/bin/sh
+test "$SCCACHE_SERVER_UDS" = "${SCCACHE_DIR%/*}/server.sock" || exit 3
+if [ -n "${SCCACHE_ERROR_LOG:-}" ]; then
+    echo "private sccache inherited SCCACHE_ERROR_LOG=$SCCACHE_ERROR_LOG" >&2
+    exit 2
+fi
+touch "$SCCACHE_DIR/wrapper-called" || exit 4
+exec "$@"
+"#,
+    );
+    let project = home.path().join("archive-project");
+    fs::create_dir_all(project.join("src")).unwrap();
+    fs::write(
+        project.join("Cargo.toml"),
+        "[package]\nname = 'archive-project'\nversion = '0.0.0'\nedition = '2024'\n",
+    )
+    .unwrap();
+    fs::write(project.join("src/lib.rs"), "pub fn fixture() {}\n").unwrap();
+    let cache = home.path().join("archive-cache/data");
+    fs::create_dir_all(&cache).unwrap();
+    let cargo = Path::new(env!("CARGO"));
+    let result = std::process::Command::new(cargo)
+        .current_dir(project)
+        .args(["check", "--offline"])
+        .env("HOME", home.path())
+        .env("CARGO_HOME", &cargo_home)
+        .env("RUSTC", cargo.with_file_name("rustc"))
+        .env("RUSTC_WRAPPER", bin.join("sccache"))
+        .env("SCCACHE_DIR", &cache)
+        .env("SCCACHE_SERVER_UDS", cache.with_file_name("server.sock"))
+        .env_remove("RUSTC_WORKSPACE_WRAPPER")
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_BUILD_BUILD_DIR")
+        .env_remove("SCCACHE_ERROR_LOG")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(cache.join("wrapper-called").is_file());
 }
 
 /// Measure one clean build per checkout after installing the service on the measurement host.

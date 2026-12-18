@@ -2,7 +2,7 @@ use pg_worker_core::compiler_cache;
 use std::path::Path;
 use toml::{map::Map, Value};
 
-/// Merge the managed wrapper and remove the temporary host settings superseded by the service.
+/// Merge the host cache defaults and migrate obsolete settings out of Cargo's global environment.
 pub(super) fn config(home: &Path, old: Option<&[u8]>) -> Result<Vec<u8>, String> {
     if compiler_cache::directory(home).is_none() {
         return Err("host profile has no SCCACHE_DIR".into());
@@ -46,6 +46,11 @@ pub(super) fn config(home: &Path, old: Option<&[u8]>) -> Result<Vec<u8>, String>
         "SCCACHE_LOG",
     ] {
         env.remove(key);
+    }
+    if env.get("SCCACHE_ERROR_LOG").and_then(Value::as_str)
+        == Some(compiler_cache::SERVICE_REQUIRED_LOG)
+    {
+        env.remove("SCCACHE_ERROR_LOG");
     }
     for (key, value) in compiler_cache::client_env() {
         env.insert(
