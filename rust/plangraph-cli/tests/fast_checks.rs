@@ -1,9 +1,11 @@
+#[path = "../../test_support/build_host.rs"]
+mod build_host;
 #[cfg(test)]
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
 use pg_worker_core::{
-    cargo_build_target::{BUILD_MOUNTS, PIN_ENV},
+    cargo_build_target::{Placement, PIN_ENV},
     fast_check_stamp::{self as stamp, Check},
 };
 use std::{fs, path::Path, process::Command};
@@ -388,10 +390,15 @@ fn fast_checks_builds_spawnd_before_affected_tests() {
 
 fn fast_checks_with_fixture_target(target: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
-    // The outer gate's placement would bypass the pool the fixture owns.
+    let host = target.with_extension("fixture-host");
+    build_host::configure(&mut command, &host, "fast-check-fixture", None);
+    // Pin the fixture pool for this invocation, as an admitted parent would.
+    let pin = Placement::legacy(target.to_path_buf());
     command
-        .env_remove(PIN_ENV)
-        .env_remove(BUILD_MOUNTS)
+        .env(PIN_ENV, serde_json::to_string(&pin).unwrap())
+        .env("PLANGRAPH_STATE_DIR", host.join("state"))
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("PG_FAST_CHECK_LEASED_SLOT")
         .env(
             "FIXTURE_POLICY_PYTHON",
             test_python::command().get_program(),

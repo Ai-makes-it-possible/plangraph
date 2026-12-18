@@ -96,7 +96,7 @@ fn native_request_saves_explicit_writer_artifact_paths() {
     )
     .unwrap();
     // Missing tools stop execution before Codex starts, after the run is recorded.
-    execute(vec![request.to_string_lossy().into_owned()]).unwrap();
+    super::request_fixture::execute(&request);
     let record = crate::records::read_record_file(&record_path)
         .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
     assert_eq!(record["writer_status_path"], json!(status));
@@ -586,7 +586,7 @@ fn reviews_rendered_from_saved_writer_records_quote_only_their_own_done_lines() 
     fs::create_dir_all(&review).unwrap();
     let launches: Vec<Value> = serde_json::from_str(FEEDER_LAUNCHES).unwrap();
     assert_eq!(launches.len(), 2);
-    let prepared: Vec<(String, PathBuf, Value)> = launches
+    let prepared: Vec<(PathBuf, PathBuf, Value)> = launches
         .iter()
         .enumerate()
         .map(|(n, launch)| {
@@ -625,12 +625,12 @@ fn reviews_rendered_from_saved_writer_records_quote_only_their_own_done_lines() 
                 .to_string(),
             )
             .unwrap();
-            (request.to_string_lossy().into_owned(), record_path, card)
+            (request, record_path, card)
         })
         .collect();
     std::thread::scope(|scope| {
         for (request, _, _) in &prepared {
-            scope.spawn(move || execute(vec![request.clone()]).unwrap());
+            scope.spawn(move || super::request_fixture::execute(request));
         }
     });
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");

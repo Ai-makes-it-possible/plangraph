@@ -19,6 +19,10 @@ mod queue;
 use queue::{acquire_slot_with_wait, refuse_without_check_slot, resolve_with_cap, slot_wait};
 pub(super) use queue::{configured_slot_wait, resolve_cargo_target};
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../test_support/build_host.rs"]
+mod build_host;
+
 #[cfg(target_os = "linux")]
 #[test]
 fn build_target_refusal_precedes_slot_acquisition() {
@@ -34,15 +38,15 @@ fn build_target_refusal_precedes_slot_acquisition() {
         return;
     }
     let temp = tempfile::tempdir().unwrap();
-    let output = Command::new(std::env::current_exe().unwrap())
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    build_host::configure(&mut command, temp.path(), "refusal-fixture", None);
+    let output = command
         .args([
             "--exact",
             "fast_checks::target::build_target_refusal_precedes_slot_acquisition",
         ])
         .env(ROOT, temp.path())
         .env("PLANGRAPH_BUILD_MOUNTS", temp.path().join("missing"))
-        .env_remove("PLANGRAPH_DISK_MIN_FREE_PERCENT")
-        .env_remove("PLANGRAPH_ADMITTED_CARGO_TARGET")
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");

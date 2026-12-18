@@ -930,6 +930,9 @@ use review::{review_run_text, review_verdict};
 #[cfg(test)]
 #[path = "native_writer_base_tests.rs"]
 mod base_tests;
+#[cfg(all(test, unix))]
+#[path = "native_writer_host_request_fixture.rs"]
+mod request_fixture;
 #[cfg(test)]
 #[path = "native_writer_review_range_tests.rs"]
 mod review_range_tests;

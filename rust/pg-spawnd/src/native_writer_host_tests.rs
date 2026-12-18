@@ -665,7 +665,7 @@ fn card_refusals_exit_five_before_codex_starts() {
             .to_string(),
         )
         .unwrap();
-        execute(vec![request.to_string_lossy().into_owned()]).unwrap();
+        super::request_fixture::execute(&request);
         let record: Value = serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
         assert_eq!(record["exit_code"], 5, "{record}");
         assert_eq!(record["status"], "failed", "{record}");
