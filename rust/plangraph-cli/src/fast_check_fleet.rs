@@ -80,7 +80,7 @@ fn read_probe(mut command: Command, timeout: Duration, cutoff: Instant) -> Optio
     serde_json::from_slice(&bytes).ok()
 }
 
-/// Use the same local or routed capacity probe for placement and fleet findings.
+/// Use the same capacity probe for placement and oversight.
 fn probe_capacity(host: &Candidate, cutoff: Instant) -> Option<HostProbe> {
     let probe = match &host.route {
         None => host_probe::probe(&host.name).ok()?,
@@ -188,11 +188,16 @@ pub(super) fn check_capacity(checkout: &Path) -> Result<(), String> {
     disk(&target.primary)
 }
 
-/// Resolve a registered host's probe and command route with its configured WSL guest PATH.
-fn candidate(host: &HostEntry, local: &str, cwd: String, checkout: &Path) -> Option<Candidate> {
+/// Resolve a registered host's route and guest PATH, reading its CPU profile for placement.
+fn candidate(
+    host: &HostEntry,
+    local: &HostEntry,
+    cwd: String,
+    checkout: Option<&Path>,
+) -> Option<Candidate> {
     Some(Candidate {
         name: host.id.clone(),
-        route: if host.id == local {
+        route: if host.id == local.id {
             None
         } else {
             Some(host.ssh_route()?)
@@ -201,7 +206,9 @@ fn candidate(host: &HostEntry, local: &str, cwd: String, checkout: &Path) -> Opt
         wsl_path: host.env.get("PATH").cloned(),
         cwd,
         mem_floor_mb: host.caps.mem_floor_mb,
-        cpu_load_threshold: HostProfile::placement_cpu_threshold(checkout, &host.id, None),
+        cpu_load_threshold: checkout.map_or(host_probe::DEFAULT_CPU_LOAD_THRESHOLD, |checkout| {
+            HostProfile::placement_cpu_threshold(checkout, &host.id, None)
+        }),
     })
 }
 
@@ -211,15 +218,15 @@ fn candidates(
     repo: &str,
     only: &[String],
 ) -> Result<Vec<Candidate>, String> {
-    let me = registry.self_host();
-    let checkout = me
+    let local = registry.self_host();
+    let checkout = local
         .repo("plangraph")
         .map_or(Path::new("."), |repo| Path::new(&repo.root));
     let found: Vec<Candidate> = registry
         .hosts
         .iter()
         .filter(|h| !h.inventory_only() && (only.is_empty() || only.contains(&h.id)))
-        .filter_map(|host| candidate(host, &me.id, host.repo(repo)?.root.clone(), checkout))
+        .filter_map(|host| candidate(host, local, host.repo(repo)?.root.clone(), Some(checkout)))
         .collect();
     if found.is_empty() {
         return Err(format!("no registry host carries repo {repo}"));
@@ -356,3 +363,36 @@ fn verdict_error(verdict: Verdict, code: i32) -> String {
 #[cfg(test)]
 #[path = "fast_check_fleet_tests.rs"]
 mod tests;
+
+/// Read the capacity of configured fleet hosts with one shared deadline.
+pub(crate) fn registry_capacity(
+    registry: &HostRegistry,
+) -> Result<Vec<(String, Option<HostProbe>)>, String> {
+    let local = registry.self_host();
+    let hosts: Vec<_> = registry
+        .hosts
+        .iter()
+        .filter(|host| !host.inventory_only())
+        .collect();
+    if hosts.is_empty() {
+        return Err("registry has no work hosts to sample".into());
+    }
+    let cutoff = Instant::now() + PROBE_TIMEOUT;
+    Ok(std::thread::scope(|scope| {
+        let reads: Vec<_> = hosts
+            .iter()
+            .map(|host| {
+                candidate(host, local, String::new(), None)
+                    .map(|route| scope.spawn(move || probe_capacity(&route, cutoff)))
+            })
+            .collect();
+        hosts
+            .iter()
+            .zip(reads)
+            .map(|(host, task)| {
+                let sample = task.and_then(|task| task.join().ok().flatten());
+                (host.id.clone(), sample)
+            })
+            .collect()
+    }))
+}

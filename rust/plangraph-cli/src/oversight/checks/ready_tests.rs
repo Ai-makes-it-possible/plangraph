@@ -6,6 +6,7 @@ struct Fixture {
     train: String,
     conclusion: &'static str,
     mergeable: Value,
+    unavailable: Option<String>,
 }
 
 impl Github for Fixture {
@@ -45,6 +46,13 @@ impl Github for Fixture {
                 json!({"head":{"sha":self.train},"state":"open","mergeable":null,"draft":false})
             }
             path if path.starts_with("compare/") => {
+                if self
+                    .unavailable
+                    .as_ref()
+                    .is_some_and(|head| path.starts_with(&format!("compare/{head}...")))
+                {
+                    return Err("comparison unavailable".into());
+                }
                 // Every other accepted head diverged from main and the train.
                 assert!(path.ends_with(&self.main) || path.ends_with(&self.train));
                 json!({"status":"diverged"})
@@ -68,8 +76,9 @@ fn the_projection_uses_exact_heads_and_keeps_missing_prs_in_the_overdue_list() {
         train: train.clone(),
         conclusion: "failure",
         mergeable: json!(true),
+        unavailable: None,
     };
-    let receipts = [
+    let receipts: BTreeMap<_, _> = [
         main,
         draft.clone(),
         red.clone(),
@@ -95,19 +104,20 @@ fn the_projection_uses_exact_heads_and_keeps_missing_prs_in_the_overdue_list() {
             "sha":train,"repo":{"full_name":"owner/repo"}}}),
     ];
     let dir = tempfile::tempdir().unwrap();
-    let rows = project(
+    let (rows, blind) = project(
         dir.path(),
         "owner/repo",
         &mut source,
-        pulls,
+        pulls.clone(),
         Projection {
-            receipts,
-            uncounted: &BTreeSet::from([expired]),
+            receipts: receipts.clone(),
+            uncounted: &BTreeSet::from([expired.clone()]),
             frozen: &BTreeMap::new(),
         },
         3760,
     )
     .unwrap();
+    assert!(blind.is_none());
     assert_eq!(rows.len(), 5);
     assert_eq!(rows.iter().filter(|row| row.alarm()).count(), 5);
     assert!(rows
@@ -125,6 +135,26 @@ fn the_projection_uses_exact_heads_and_keeps_missing_prs_in_the_overdue_list() {
     assert!(rows
         .iter()
         .any(|row| matches!(row.status, Status::ReviewUncounted)));
+
+    source.unavailable = Some(draft);
+    let (rows, blind) = project(
+        dir.path(),
+        "owner/repo",
+        &mut source,
+        pulls,
+        Projection {
+            receipts,
+            uncounted: &BTreeSet::from([expired]),
+            frozen: &BTreeMap::new(),
+        },
+        3760,
+    )
+    .unwrap();
+    assert!(blind.is_some());
+    assert_eq!(rows.len(), 4);
+    assert!(rows
+        .iter()
+        .any(|row| matches!(&row.status, Status::Red(2, _))));
 }
 
 #[test]
@@ -138,9 +168,10 @@ fn a_landed_train_delivers_its_frozen_part_even_after_the_part_pr_moves() {
         train: merged_train.clone(),
         conclusion: "failure",
         mergeable: json!(true),
+        unavailable: None,
     };
     let dir = tempfile::tempdir().unwrap();
-    let rows = project(
+    let (rows, blind) = project(
         dir.path(),
         "owner/repo",
         &mut source,
@@ -160,6 +191,7 @@ fn a_landed_train_delivers_its_frozen_part_even_after_the_part_pr_moves() {
     )
     .unwrap();
     assert!(rows.is_empty());
+    assert!(blind.is_none());
 }
 
 #[test]
@@ -209,6 +241,7 @@ fn a_green_gate_is_ready_when_the_pull_is_mergeable_and_pending_while_unknown() 
         train: "b".repeat(40),
         conclusion: "success",
         mergeable: json!(true),
+        unavailable: None,
     };
     let repo = tempfile::tempdir().unwrap();
     let pull = json!({"number":2,"draft":false,"head":{"sha":head}});

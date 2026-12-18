@@ -48,6 +48,12 @@ already includes the bare-Python subprocess guard.
 For an owned checkout with a CI selector, a refused build mount leaves no check
 state or slot lease.
 
+The hermetic landing fixture uses `plangraph ci executable --spawnd` to find the
+dispatcher staged beside its fixture CLI, so the test can keep its stub-only `PATH`.
+The remote prompt test uses the shared `train_cli` fixture during setup. The fixture
+gives a cold checkout build its own deadline and shares one build across xdist workers
+before the test passes the CLI path to its isolated worker.
+
 `pg-host-readiness --project PATH` checks that Cargo starts for both the
 checkout's `rust-toolchain.toml` pin and `stable`. A broken stable Cargo
 component appears in its errors with the rustup repair commands. Fast-check
@@ -286,6 +292,8 @@ answer one real failure.
    for writing makes the exec fail with "Text file busy" (ETXTBSY). Examples:
    plangraph-cli/src/fast_check_target.rs:252 and pg-repo-sync/tests/sync.rs:295.
    `executable_fixtures_use_the_shared_writer` fails the head that forgets it.
+   Keep directory-mode exceptions tied to the fixture's current source path and
+   the exact mode operations that the fixture needs.
 5. Compare paths in canonical form on Windows. `canonicalize` returns `\\?\C:\...`
    there; compare canonicalized to canonicalized or strip the prefix. One
    head failed only on the Windows job (run 46090538048).

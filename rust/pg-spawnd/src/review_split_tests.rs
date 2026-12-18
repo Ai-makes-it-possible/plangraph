@@ -210,7 +210,7 @@ fn a_refused_later_group_keeps_the_started_run_ids_and_never_reads_as_a_pass() {
         .clone();
     let groups = fixture_scopes();
     let mut launched = 0;
-    let mut launch = |_: &Path, _: &Value| {
+    let mut launch = |_: &Path, _: &mut Value| {
         launched += 1;
         if launched == 2 {
             return Err(ToolError::Refused {
@@ -278,7 +278,7 @@ fn a_fallback_seat_gets_one_transition_and_fails_its_group_with_its_started_ids(
     args.insert(crate::seat_fallback::FLAG.into(), json!(true));
     let groups = fixture_scopes();
     let mut launched = 0;
-    let mut launch = |_: &Path, _: &Value| {
+    let mut launch = |_: &Path, _: &mut Value| {
         launched += 1;
         if launched == 2 {
             return Err(ToolError::Refused {

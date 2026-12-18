@@ -13,7 +13,7 @@ pub(super) struct Landing {
     pub mode: Option<String>,
 }
 
-const SCHEMA: &str = "
+pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS throughput_hourly (
     repo TEXT NOT NULL, bucket INTEGER NOT NULL, through INTEGER NOT NULL,
     commits INTEGER NOT NULL, items_closed INTEGER NOT NULL, PRIMARY KEY(repo,bucket)

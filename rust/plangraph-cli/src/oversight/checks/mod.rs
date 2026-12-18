@@ -1,29 +1,85 @@
-use super::config::{Check, RUNNER_PERIOD};
+use super::config::{Check, Config, RUNNER_PERIOD};
 use super::finding::{Severity, Signal};
 use super::probe::Probe;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
 
 mod alpha;
+mod bus;
+#[cfg(test)]
+mod bus_tests;
 mod cargo_cache;
 mod cargo_queue;
 #[cfg(test)]
 mod cargo_queue_tests;
+mod ci_variables;
+mod disk;
+#[cfg(test)]
+mod disk_tests;
 mod feeder;
+#[cfg(test)]
+mod feeder_schedule_tests;
+pub(super) mod feeder_shadow;
 #[cfg(test)]
 mod feeder_tests;
 pub(super) mod friction;
+mod keeper;
+#[cfg(test)]
+mod keeper_tests;
+mod memory;
+mod operational;
+mod quota;
+#[cfg(test)]
+mod quota_tests;
 pub(crate) mod ready;
+mod repo;
+#[cfg(test)]
+mod repo_tests;
 mod retirement;
+mod sessions;
+#[cfg(test)]
+mod sessions_tests;
+pub(super) mod units;
+#[cfg(test)]
+mod units_tests;
 pub(super) use alpha::ID as ALPHA_ID;
 
 pub(super) const CHECK_IDS: &[&str] = &[
     "feeder.error",
+    "feeder.refusal",
+    "feeder.stuck",
+    "feeder.silent",
+    feeder_shadow::ID,
+    "hold.unowned",
+    "timer.failed",
+    "timer.late",
+    "timer.noisy",
+    "units.failed",
+    "disk.free",
+    "disk.growth",
+    "session.silent",
+    "session.expected",
+    "session.ctx",
+    "bus.unanswered",
+    "bus.spool",
+    "ci.main-red",
+    "integration.unproven",
+    "quota.runway",
+    "keeper.health",
     "oversight.stale",
+    "oversight.unit",
+    operational::TRAIN_AGE,
+    operational::HAND_CUT,
+    operational::WRITER_EARLY,
+    operational::REVIEW_HOLD,
+    operational::CI_PRESSURE,
+    operational::CLOSE_AGE,
     friction::ID,
     ready::ID,
     cargo_queue::ID,
     cargo_cache::ID,
+    memory::ID,
+    ci_variables::ID,
     alpha::ID,
     retirement::ID,
 ];
@@ -38,9 +94,12 @@ pub(super) fn heartbeat_is_stale(age: Option<i64>) -> bool {
 
 pub(super) struct Context<'a> {
     pub check: &'a Check,
+    pub config: &'a Config,
     pub probe: &'a dyn Probe,
     pub env: &'a BTreeMap<String, String>,
     pub home: &'a Path,
+    pub host: &'a str,
+    pub roles: &'a std::collections::BTreeSet<String>,
     pub prior: Value,
     pub now: i64,
     pub heartbeat_age: Option<i64>,
@@ -53,15 +112,35 @@ pub(super) struct Observation {
     pub blind: Option<String>,
 }
 
+/// Run the registered evaluator for the check in the supplied context.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     match ctx.check.id.as_str() {
         friction::ID => friction::evaluate(ctx),
         ready::ID => ready::evaluate(ctx),
         cargo_queue::ID => cargo_queue::evaluate(ctx),
         cargo_cache::ID => cargo_cache::evaluate(ctx),
+        memory::ID => memory::evaluate(ctx),
+        ci_variables::ID => ci_variables::evaluate(ctx),
         alpha::ID => alpha::evaluate(ctx),
         retirement::ID => retirement::evaluate(ctx),
-        "feeder.error" => feeder::evaluate(ctx),
+        feeder_shadow::ID => feeder_shadow::evaluate(ctx),
+        "feeder.error" | "feeder.refusal" | "feeder.stuck" | "feeder.silent" | "hold.unowned" => {
+            feeder::evaluate(ctx)
+        }
+        "timer.failed" | "timer.late" | "timer.noisy" | "units.failed" => units::evaluate(ctx),
+        "disk.free" | "disk.growth" => disk::evaluate(ctx),
+        "keeper.health" => keeper::evaluate(ctx),
+        "quota.runway" => quota::evaluate(ctx),
+        "session.silent" | "session.expected" | "session.ctx" => sessions::evaluate(ctx),
+        "bus.unanswered" | "bus.spool" => bus::evaluate(ctx),
+        "ci.main-red" | "integration.unproven" => repo::evaluate(ctx),
+        operational::TRAIN_AGE
+        | operational::HAND_CUT
+        | operational::WRITER_EARLY
+        | operational::REVIEW_HOLD
+        | operational::CI_PRESSURE
+        | operational::CLOSE_AGE => operational::evaluate(ctx),
+        "oversight.unit" => units::oversight_health(ctx),
         "oversight.stale" => Ok(stale(ctx.heartbeat_age)),
         id => Err(format!("{id} has no evaluator")),
     }

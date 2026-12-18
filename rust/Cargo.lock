@@ -2643,6 +2643,7 @@ dependencies = [
  "getrandom 0.3.4",
  "libc",
  "pg-ctx",
+ "pg-session-resume",
  "pg-worker-core",
  "postgres",
  "protobuf",

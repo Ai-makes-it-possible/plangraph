@@ -11,6 +11,10 @@ labels; targets and transport stderr never appear in replies.
 The installed view uses the bounded `runs --changed-since` transport. Each
 owner needs `pg-spawnd` available to its SSH shell.
 
+The local listing skips unreadable records. Native batch admission requires a
+readable ownership inventory and refuses if a run record or its relevant
+private launch request is malformed.
+
 The explicit Python compatibility collector needs `python3` and plangraph
 available to the SSH shell on each POSIX host.
 Windows entries use `win_src`, for example `C:/source space/plangraph/src`;
