@@ -160,11 +160,11 @@ fn corrupt_record_notification_retries_with_the_same_event() {
     fs::create_dir(&bin).unwrap();
     std::os::unix::fs::symlink(test_python::command().get_program(), bin.join("python3")).unwrap();
     pg_worker_core::executable_test_support::write_private_executable(
-        &bin.join("ssh"),
+        bin.join("ssh"),
         "#!/bin/sh\nfor command in \"$@\"; do :; done\nexec /bin/sh -c \"$command\"\n",
     );
     pg_worker_core::executable_test_support::write_private_executable(
-        &bin.join("notify"),
+        bin.join("notify"),
         "#!/bin/sh\nset -eu\nif [ ! -e sent ]; then /bin/cat >sent; exit 1; fi\n/bin/cat >>sent\n",
     );
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
