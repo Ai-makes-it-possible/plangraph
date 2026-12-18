@@ -29,6 +29,12 @@ pub(super) fn dispatch(args: &[String]) -> Option<i32> {
             );
             Ok(owner.to_string())
         }
+        ("review-effort-annotation", [role, decision]) => {
+            let Some(decision) = pg_worker_core::review_run::effort_decision(role, decision) else {
+                return Some(1);
+            };
+            Ok(decision.to_owned())
+        }
         ("windows-ci-commands", []) => pg_worker_core::windows_ci_commands::run(),
         ("windows-watchdog-install", [flag]) if flag == "--help" => {
             println!(
@@ -249,8 +255,11 @@ mod tests {
         let bytes = std::fs::read(&file).unwrap();
         assert_eq!(&bytes[..2], &[0xff, 0xfe]);
         let wide = bytes[2..]
-            .chunks_exact(2)
-            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes)
             .collect::<Vec<_>>();
         let xml = String::from_utf16(&wide).unwrap();
         let mut reader = quick_xml::Reader::from_str(&xml);

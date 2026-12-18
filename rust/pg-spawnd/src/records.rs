@@ -63,10 +63,11 @@ pub(crate) fn annotate_item(base: &mut Value, card: &Value, events: &mut Vec<Val
     if let Some(members) = batch_members(card) {
         base["item_keys"] = Value::Array(members);
     }
-    if base["role"] == "review" {
-        base.as_object_mut()
-            .unwrap()
-            .extend(review_effort_fields(card));
+    if let Some(id) = pg_worker_core::review_run::effort_decision(
+        base["role"].as_str().unwrap_or_default(),
+        card["effort_decision"].as_str().unwrap_or_default(),
+    ) {
+        base["effort_decision"] = json!(id);
     }
     let missing = json!({"event":"seat_item_missing","level":"warning"});
     if base["item_key"].is_null()
@@ -445,34 +446,13 @@ mod receipt_budget_tests {
     }
 }
 
-/// Return only a validated effort decision from the launch card.
-fn review_effort_fields(card: &Value) -> serde_json::Map<String, Value> {
-    card["effort_decision"]
-        .as_str()
-        .filter(|id| pg_spawnd::host_policy::valid_decision(id))
-        .map(|id| ("effort_decision".into(), json!(id)))
-        .into_iter()
-        .collect()
-}
-
-/// Expose the native review-effort annotation to the legacy spawner.
-pub(crate) fn annotate_legacy_effort(
-    input: impl std::io::Read,
-    out: &mut dyn std::io::Write,
-) -> Result<(), String> {
-    let card: Value = serde_json::from_reader(input.take(4096))
-        .map_err(|error| format!("invalid review effort annotation: {error}"))?;
-    serde_json::to_writer(out, &review_effort_fields(&card)).map_err(|error| error.to_string())
-}
-
-/// The legacy launcher receives the exact validated decision needed by landing.
+/// Native reviews persist the exact validated decision needed by landing.
 #[test]
-fn alpha_regression_legacy_review_keeps_effort_decision() {
+fn native_review_keeps_effort_decision() {
     for (provided, expected) in [("D-6804", json!("D-6804")), ("invalid", Value::Null)] {
-        let input = json!({"effort_decision":provided}).to_string();
-        let mut output = Vec::new();
-        annotate_legacy_effort(input.as_bytes(), &mut output).unwrap();
-        let fields: Value = serde_json::from_slice(&output).unwrap();
-        assert_eq!(fields["effort_decision"], expected);
+        let card = json!({"item_key":"demo:FIXTURE", "effort_decision":provided});
+        let mut record = json!({"role":"review"});
+        annotate_item(&mut record, &card, &mut vec![]);
+        assert_eq!(record["effort_decision"], expected);
     }
 }
