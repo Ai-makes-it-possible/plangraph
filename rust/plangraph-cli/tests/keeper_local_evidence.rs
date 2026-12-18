@@ -101,9 +101,14 @@ fn fixture(root: &Path) -> Value {
 fn local_evidence_rejects_claimed_results_and_binds_the_check_record() {
     let tmp = tempfile::tempdir().unwrap();
     let input = fixture(tmp.path());
-    let mut child = test_python::command()
+    let mut command = test_python::command();
+    assert!(test_python::use_cargo_binary(&mut command, "plangraph"));
+    let mut child = command
         .args(["-c", VERIFY])
-        .env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
+        .current_dir(tmp.path())
+        .env("PATH", "")
+        .env("HOME", tmp.path())
+        .env("USERPROFILE", tmp.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -147,7 +152,10 @@ fn local_check_proof_satisfies_the_keeper_review_gate() {
     let tmp = tempfile::tempdir().unwrap();
     let case = tmp.path().join("case.json");
     fs::write(&case, fixture(tmp.path()).to_string()).unwrap();
-    let output = keeper_postgres::command()
+    let Some(mut command) = keeper_postgres::command() else {
+        return;
+    };
+    let output = command
         .arg(STORE)
         .arg(&case)
         .env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))

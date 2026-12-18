@@ -9,7 +9,7 @@
 //! keeps the loop portable.
 
 use std::io::{self, Read};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -112,8 +112,8 @@ pub fn supervise(cmd: Command, opts: &Opts) -> io::Result<Supervised> {
 /// path (SIGTERM then SIGKILL after `grace` on Unix; terminating the job object
 /// on Windows), so a cancelling caller never leaves a supervised child running.
 ///
-/// The command's stdio and process setup are owned here: stdin/stdout/stderr
-/// become the shared output pipe, and on Windows caller-set creation flags are
+/// The child gets EOF on stdin and a shared pipe for stdout and stderr.
+/// On Windows caller-set creation flags are
 /// replaced by `CREATE_SUSPENDED | CREATE_NO_WINDOW` (the child is never
 /// interactive).
 pub fn supervise_with_cancel(
@@ -122,7 +122,7 @@ pub fn supervise_with_cancel(
     cancelled: &dyn Fn() -> bool,
 ) -> io::Result<Supervised> {
     let (reader, writer) = io::pipe()?;
-    cmd.stdin(Stdio::null())
+    crate::host_command::child_stdin(&mut cmd, None)
         .stdout(writer.try_clone()?)
         .stderr(writer);
     let (group, mut child) = platform::Group::spawn(&mut cmd)?;
@@ -253,6 +253,7 @@ mod redact_tests;
 #[cfg(unix)]
 mod tests {
     use super::*;
+    use std::process::Stdio;
     use std::sync::atomic::AtomicBool;
 
     #[test]

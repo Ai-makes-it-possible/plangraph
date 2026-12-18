@@ -24,16 +24,32 @@ type SurvivorCleanup = Box<dyn FnOnce(&mut RunRecord) + Send>;
 pub struct FinishHook {
     terminal: TerminalHook,
     survivor_cleanup: Option<SurvivorCleanup>,
+    group_cleanup: Option<SurvivorCleanup>,
 }
 
 impl FinishHook {
+    /// Construct a terminal hook that can select a replacement attempt.
     pub fn new(
         terminal: impl FnOnce(&mut RunRecord, Status) -> Option<RunSpec> + Send + 'static,
     ) -> Self {
         Self {
             terminal: Box::new(terminal),
             survivor_cleanup: None,
+            group_cleanup: None,
         }
+    }
+
+    /// Run preparation before the terminal hook while preserving its cleanup callbacks.
+    pub fn before_terminal(
+        mut self,
+        prepare: impl FnOnce(&mut RunRecord) + Send + 'static,
+    ) -> Self {
+        let terminal = self.terminal;
+        self.terminal = Box::new(move |record, status| {
+            prepare(record);
+            terminal(record, status)
+        });
+        self
     }
 
     /// Attach resource cleanup that runs only after a group reported as surviving is empty.
@@ -45,12 +61,33 @@ impl FinishHook {
         self
     }
 
-    pub(super) fn take_survivor_cleanup(&mut self) -> Option<SurvivorCleanup> {
-        self.survivor_cleanup.take()
+    /// Release an attempt resource after terminal processing and after all its processes exit.
+    pub fn with_group_cleanup(
+        mut self,
+        cleanup: impl FnOnce(&mut RunRecord) + Send + 'static,
+    ) -> Self {
+        self.group_cleanup = Some(Box::new(cleanup));
+        self
     }
 
+    /// Transfer both cleanup callbacks to the monitor while a process group is still live.
+    pub(super) fn take_survivor_cleanup(&mut self) -> Option<SurvivorCleanup> {
+        match (self.survivor_cleanup.take(), self.group_cleanup.take()) {
+            (Some(survivor), Some(group)) => Some(Box::new(move |record| {
+                survivor(record);
+                group(record);
+            })),
+            (survivor, group) => survivor.or(group),
+        }
+    }
+
+    /// Finish the attempt and run any cleanup the monitor did not defer to a group drain.
     pub fn run(self, record: &mut RunRecord, status: Status) -> Option<RunSpec> {
-        (self.terminal)(record, status)
+        let next = (self.terminal)(record, status);
+        if let Some(cleanup) = self.group_cleanup {
+            cleanup(record);
+        }
+        next
     }
 }
 
@@ -206,6 +243,7 @@ const RESERVED: &[&str] = &[
     "job_object",
     "job_id",
     "proc",
+    "first_heartbeat_at",
     "last_activity_ts",
     "stdout_tail",
     "stderr_tail",

@@ -159,7 +159,9 @@ fn committed_scrub_checks_private_words_in_gitlink_paths() {
         .unwrap();
     let head = String::from_utf8(head.stdout).unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut hook = test_python::command()
+    let mut python = test_python::command();
+    test_python::use_cargo_binary(&mut python, "plangraph");
+    let mut hook = python
         .arg(root.join("tools/hooks/pre-push"))
         .arg("origin")
         .current_dir(repo.path())

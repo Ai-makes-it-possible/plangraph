@@ -1,9 +1,7 @@
 //! Backend check for Python tests already identified by their Keeper imports.
 use std::io::{Read, Write};
 
-fn supports_postgres(source: &str) -> bool {
-    !source.contains("sqlite3")
-}
+use pg_worker_core::pytest_postgres::supports_postgres;
 
 pub(crate) fn execute(mut input: impl Read, out: &mut dyn Write) -> Result<(), String> {
     let mut source = String::new();

@@ -136,3 +136,10 @@ Repeated ticks preserve the same alert until a new episode or cancellation escal
 Completed runs without an item still deliver to the parent Inbox; their
 `keeper.delivered` marker records `not-applicable: no item` because the item-event
 API has no target. This holds whether keeper transport is configured or absent.
+
+### Windows watchdog scope
+
+The scheduled Windows watchdog action runs the stall tick. The Windows
+work-copy reaper requires readable working directories for processes in its
+session. When that evidence is incomplete, the reaper retains the checkout
+and records the reason.
