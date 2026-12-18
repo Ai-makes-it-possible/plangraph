@@ -6,12 +6,21 @@ use std::{
     path::PathBuf,
 };
 
-const ROLE_HEADERS: &str = include_str!("../../../src/plangraph/config/role_headers.json");
+use pg_worker_core::writer_prompt::{leading_skill, PREFACE_LINES, ROLE_HEADERS};
 
 /// Recognize an explicit implementer role or the standard writer header at the prompt start.
 fn writer_prompt(prompt: &str) -> bool {
-    let mut lines = prompt.trim_start().lines();
-    let first = lines.next().unwrap_or("").trim();
+    matches!(leading_skill(prompt), Some("implement" | "batch-writer"))
+        || prompt
+            .trim_start()
+            .lines()
+            .take(PREFACE_LINES)
+            .map(str::trim)
+            .any(writer_header)
+}
+
+/// Match the shared implementer template or an explicit writer role line.
+fn writer_header(first: &str) -> bool {
     let label = first.trim_start_matches('#').trim_start();
     let role = label
         .strip_prefix("Role:")
@@ -21,12 +30,6 @@ fn writer_prompt(prompt: &str) -> bool {
         .next();
     if matches!(role, Some("implement" | "implementer" | "batch-writer")) {
         return true;
-    }
-    if first == "---" {
-        return matches!(
-            lines.next().map(str::trim),
-            Some("name: implement" | "name: batch-writer")
-        );
     }
     let headers: Value = serde_json::from_str(ROLE_HEADERS).expect("valid role headers");
     let template = headers["roles"]["implement"]

@@ -2,7 +2,7 @@
 //! Python spawner reads too (src/plangraph/config/role_headers.json).
 use serde_json::Value;
 
-const TABLE: &str = include_str!("../../../src/plangraph/config/role_headers.json");
+use pg_worker_core::writer_prompt::{leading_skill, ROLE_HEADERS};
 const MERGE_MODE: &str = "MERGE WRITER";
 /// Instructions for writer turns managed by the native driver.
 pub const NATIVE_RULES: &str = concat!(
@@ -16,7 +16,7 @@ const PORT_RULE: &str = "port the capability and its tests to Rust";
 
 /// Render the configured header for an agent and role.
 pub fn header(agent: &str, role: &str) -> String {
-    let table: Value = serde_json::from_str(TABLE).expect("role_headers.json is valid");
+    let table: Value = serde_json::from_str(ROLE_HEADERS).expect("role_headers.json is valid");
     let name = table["agents"][agent]
         .as_str()
         .map_or_else(|| format!("the {agent} agent"), str::to_owned);
@@ -34,11 +34,7 @@ pub(crate) fn merge_writer_body(brief: &str) -> Option<&str> {
 /// Recognize a leading batch skill, merge mode or the sections of a generated batch brief.
 pub(crate) fn is_batch(brief: &str) -> bool {
     merge_writer_body(brief).is_some()
-        || brief
-            .lines()
-            .zip(brief.lines().skip(1))
-            .take(11)
-            .any(|(opening, name)| opening.trim() == "---" && name.trim() == "name: batch-writer")
+        || leading_skill(brief) == Some("batch-writer")
         || (brief.lines().any(|line| line == "# Items") && brief.contains("\n# Run values"))
 }
 
