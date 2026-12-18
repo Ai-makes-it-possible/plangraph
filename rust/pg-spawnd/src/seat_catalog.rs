@@ -2,7 +2,11 @@
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, sync::OnceLock, time::Duration};
+use std::{
+    collections::BTreeMap,
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
 
 #[derive(Deserialize)]
 pub(super) struct Catalog {
@@ -110,7 +114,11 @@ impl Policy {
             .filter_map(|(leg, n)| Some((leg.clone(), usize::try_from(n.as_u64()?).ok()?.max(1))))
             .collect();
         let seconds = |key: &str, default: f64| {
-            Duration::from_secs_f64(doc[key].as_f64().filter(|s| *s >= 0.0).unwrap_or(default))
+            doc[key]
+                .as_f64()
+                .and_then(|value| Duration::try_from_secs_f64(value).ok())
+                .filter(|duration| Instant::now().checked_add(*duration).is_some())
+                .unwrap_or_else(|| Duration::from_secs_f64(default))
         };
         Self {
             limits,
@@ -119,16 +127,22 @@ impl Policy {
         }
     }
 
-    /// Apply a catalog plan first, retaining explicit per-leg limits elsewhere.
+    /// Retain the catalog bucket identity and honor any tighter explicit bound.
     pub(super) fn bucket(&self, leg: &Value) -> Option<Bucket> {
-        catalog_bucket(leg).or_else(|| {
-            let id = leg["id"].as_str()?;
+        let id = leg["id"].as_str()?;
+        let explicit = self.limits.get(id).copied();
+        if let Some(mut bucket) = catalog_bucket(leg) {
+            if let Some(limit) = explicit {
+                bucket.limit = bucket.limit.min(limit);
+            }
+            Some(bucket)
+        } else {
             Some(Bucket {
                 key: id.into(),
-                limit: *self.limits.get(id)?,
+                limit: explicit?,
                 provider: None,
             })
-        })
+        }
     }
 }
 
@@ -158,4 +172,18 @@ pub(super) fn provider(leg: &Value) -> Option<&str> {
         .as_str()
         .and_then(|model| model.split_once('/').map(|(namespace, _)| namespace))
         .or_else(|| leg["harness"].as_str())
+}
+
+/// Explicit split-review bounds keep the shared quota bucket and can only tighten it.
+#[test]
+fn alpha_regression_catalog_bound_applies_to_pinned_part() {
+    let leg = &serde_json::json!({"id":"opencode-go-muse-ember","harness":"opencode","tier":"subscription","model":"opencode-go/muse-ember"});
+    let id = leg["id"].as_str().unwrap();
+    let catalog = catalog_bucket(leg).unwrap();
+    let plan = serde_json::json!({"seat_admission":{"legs":{(id):1},"queue_wait_seconds":1e100}});
+    let policy = Policy::from_plan(&plan);
+    let bounded = policy.bucket(leg).unwrap();
+    assert_eq!(bounded.key, catalog.key);
+    assert_eq!(bounded.limit, 1);
+    assert_eq!(policy.wait, Duration::from_secs(900));
 }

@@ -188,7 +188,7 @@ pub(crate) fn prepare(
 mod checkout;
 pub(crate) use checkout::{isolate, pinned_clone, verify_completion};
 
-fn read_log(record: &RunRecord) -> std::io::Result<String> {
+pub(crate) fn read_log(record: &RunRecord) -> std::io::Result<String> {
     let path = record.path().with_file_name("live.log");
     if std::fs::metadata(&path)?.len() > 8 * 1024 * 1024 {
         return Err(std::io::Error::other("review log too large"));

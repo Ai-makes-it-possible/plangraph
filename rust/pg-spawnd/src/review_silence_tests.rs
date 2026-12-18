@@ -93,3 +93,23 @@ fn review_silence_accepts_integer_attempts() {
         newest,
     ]));
 }
+
+/// Muse terminal failures enter the same streak as other seats without verdicts.
+#[test]
+fn alpha_regression_muse_terminal_failures_suppress_the_leg() {
+    let records = [
+        ("timeout", "muse_timeout"),
+        ("failed", "muse_exit"),
+        ("failed", "muse_no_terminal_answer"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (status, reason))| {
+        let mut record = silent(&format!("run-{index}"), index as f64 + 1.0, "a");
+        record["status"] = json!(status);
+        record["reason"] = json!(reason);
+        record
+    })
+    .collect::<Vec<_>>();
+    assert!(blocked(&records));
+}
