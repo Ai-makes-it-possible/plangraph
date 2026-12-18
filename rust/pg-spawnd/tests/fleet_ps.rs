@@ -306,3 +306,32 @@ fn owner_only_run_stays_visible_on_outage() {
     fleet.respond(json!({"error":"host lifecycle query failed"}));
     assert_eq!(status(fleet.query(&["ps", "--active"], 0)), "unknown");
 }
+
+/// A bad page from one owner cannot hide another owner's valid live run.
+#[test]
+fn rust_mcp_ps_keeps_healthy_remote_rows_with_transport_failures() {
+    let fleet = Fleet::new();
+    publish(
+        &fleet.owner,
+        &json!({"run_id":"run-healthy","status":"running","started":1}),
+    );
+    let page = lifecycle::page(&fleet.owner, 0).unwrap();
+    let response = json!({"hosts":{
+        "owner-fixture": page,
+        "missing": {"error":"host src missing"},
+        "slow": {"error":"host query failed"}
+    }});
+    fs::write(&fleet.response, response.to_string()).unwrap();
+
+    let (_daemon, mut shim) = fleet.mcp();
+    let listing = shim.run_tool("plangraph_agent_ps", json!({}));
+    let rows = listing["runs"].as_array().unwrap();
+    assert!(rows.iter().any(|row| row["host"] == "owner-fixture"
+        && row["run_id"] == "run-healthy"
+        && row["status"] == "running"));
+    for host in ["missing", "slow"] {
+        assert!(rows.iter().any(|row| row["host"] == host
+            && row["status"] == "unknown"
+            && row["reason"] == "host query failed"));
+    }
+}

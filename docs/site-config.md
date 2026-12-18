@@ -20,6 +20,11 @@ Host facts (SSH route, WSL distribution, checkout roots per repo) stay in the ho
 registry `hosts.json` (`pg_worker_core::hosts`); the site config points at it with
 `paths.hosts` and selects a host by registry id or alias.
 
+Native writer lab admission uses the destination host's lab profile on launch
+and resume. A card that sets `lab_required` needs an enabled profile there.
+The held-out gate must live outside the writer's readable roots. A private lab
+writer uses the registered non-training review route.
+
 ## Schema
 
 ```toml

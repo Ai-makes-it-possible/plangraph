@@ -1,5 +1,9 @@
 # CI gate
 
+Rust selection includes the native writer templates, effort ladder, and review
+order projection. The repository-input test verifies that changing each input
+selects its Rust consumers.
+
 `tests.yml` runs on every pull request to `main`, every push to `main`, a merge queue event and manual dispatch; there is no scheduled run.
 
 An edit confined to the title or description runs the base-pinned commit policy as

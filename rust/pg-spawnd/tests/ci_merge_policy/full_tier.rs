@@ -37,6 +37,7 @@ fn fixround_python_artifact_uploads_can_be_retried() {
     }
 }
 
+/// Read the committed backend inputs and ignore dirty and untracked files in the checkout.
 #[test]
 fn fixround_postgres_entry_selection_excludes_sqlite_only_imports() {
     let temp = tempfile::tempdir().unwrap();
@@ -59,15 +60,15 @@ fn fixround_postgres_entry_selection_excludes_sqlite_only_imports() {
     git(&["init", "-q"]);
     git(&["add", "."]);
     git(&["commit", "-qm", "test inputs"]);
-    let script = super::root().join("tools/merge_batch_plan.py");
-    let output = super::test_python::command()
-        .arg(&script)
+    std::fs::write(root.join("tests/test_postgres.py"), "import sqlite3\n").unwrap();
+    std::fs::write(
+        root.join("tests/test_untracked.py"),
+        "import plangraph.keeper\n",
+    )
+    .unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
         .args(["postgres-tests", &git(&["rev-parse", "HEAD"])])
         .current_dir(root)
-        .env(
-            "PLANGRAPH_TEST_FLEET_SPAWND",
-            env!("CARGO_BIN_EXE_pg-spawnd"),
-        )
         .output()
         .unwrap();
     assert!(

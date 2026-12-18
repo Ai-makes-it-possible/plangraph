@@ -106,7 +106,7 @@ fn retry_cargo_target_lives_until_the_supervisor_proves_the_group_empty() {
             state.path(),
             &run_id,
             "fixture",
-            json!({"role":"review", "cwd":state.path(),
+            json!({"role":"review", "cwd":state.path(), "reviewer":"previous-gpt",
                   "attempts":[{"leg":previous,"status":"failed"}]}),
             Status::Running,
         )
@@ -139,6 +139,7 @@ fn retry_cargo_target_lives_until_the_supervisor_proves_the_group_empty() {
             &mut None,
         )
         .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        assert!(record.to_value()["reviewer"].is_null());
         // The public supervisor starter initializes a record. Carry forward the
         // attempt rows that advance normally hands to the running supervisor.
         spec.base.insert("role".into(), json!("review"));

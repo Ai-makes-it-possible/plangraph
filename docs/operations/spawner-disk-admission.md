@@ -136,6 +136,15 @@ two hours without writes, including on disks above the cleanup threshold.
 It checks process references again before removing a tree and requires its
 commit to remain reachable from a Git ref.
 
+### Native writer disk-floor watchdog
+
+The supervisor rechecks a low reading on the named path before stopping the writer.
+After a recovered reading it samples the writer's filesystems again and confirms
+any new low reading on its named path. A confirmation above 20 GB counts toward
+the host's one-hour watchdog window, at most once per floor check. On the third
+such observation, the supervisor emits `DISK-LOW-CONTRADICTION` with the run ID,
+limiting path and both byte counts.
+
 ### Fast-checks Cargo pool admission
 
 `plangraph fast-checks` leases an idle secondary slot and uses its persistent
@@ -263,10 +272,24 @@ effective CPU count divided by the busy slots, with a floor of two for both
 `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS`. Explicit environment values win.
 On Linux the build runs at niceness 10 or lower scheduling priority.
 
-Seeding a run uses a shared lease on the primary target while Cargo's own
-locks protect active build output. The copy is capped at 4 GiB and admission
-also checks the space above the writer's start floor.
+Fast-check dispatch ranks eligible hosts with the same CPU headroom readings as
+writer and review placement. The host profile sets `cpu_load_threshold`,
+which defaults to 0.8 load per available processor. Each dispatch attempt's
+log row includes the CPU load and pressure that led to its placement.
 
-Checks that do not invoke Cargo can record a legacy placement without
-allocating a target directory. Relocated pool directories still require
-ownership, mount, and write-access checks.
+## Native writer capacity waits
+
+Native writer turns and local Cargo checks share the existing host build slots.
+Slot count follows the configured CPU, RAM and measured work-drive capacity.
+The run keeps its private Cargo target between turns and releases its build
+slot when the active command finishes. The batch runner saves the terminal
+record before reclaiming the target. A failed final worktree check is saved
+with the diagnostic and the run still releases its target.
+
+When a slot, target lease, review seat or exact-head CI result is pending, the
+supervisor keeps the current head and waits. The run record's `capacity_wait`
+contains the phase, reason, start time and retry number. The feeder and local
+admission omit these runs from writer-place occupancy while retaining their
+item claims. The owner remains running and cancellable during the wait. A
+successful admission records the finished wait. A cooperative
+writer stop interrupts the next retry boundary.

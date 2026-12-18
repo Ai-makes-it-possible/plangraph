@@ -54,3 +54,54 @@ existing exact base/head bundle path.
 Unreadable receipts or receipts without a nonblank remote run ID produce a
 local tracking ID, `acknowledged_unknown=true` and `status=unknown` on the
 selected host; they are never refused or retried.
+
+### CPU headroom
+
+Writer and review placement uses CPU load divided by available processors and
+the CPU pressure `some avg10` reading. Readiness and the memory and disk floors
+determine which hosts can enter placement. The host profile's
+`cpu_load_threshold` overrides the existing host placement setting when
+present. Without either setting, the threshold is 0.8. A card can request an
+eligible host with `host`. Equally loaded hosts are selected in registry order.
+Placement records include `load_per_core`, `psi_avg10`, and `free_mb`.
+
+The Python launch adapter submits readiness and routing constraints as JSON on
+stdin to `pg-spawnd place --overflow-json`. The command responds with a host and
+a reason. A null host identifies either a local decision or a refusal, as
+indicated by its reason.
+
+`pg-spawnd place --overflow-compare` selects comparison for eligible registry
+requests before the launch adapter reads host capacity. The ranking reads CPU
+from the same fresh readiness record as the admitted memory and disk readings.
+Older readiness records retain their established placement behavior until the
+next CPU-capable readiness sweep.
+
+The launch adapter bounds both Rust calls. An unavailable placement command
+returns a fixed refusal reason and keeps subprocess diagnostics private.
+During rollout an unavailable comparison command
+preserves the native-writer and review-diff comparison policy. Readiness
+reports CPU transport and response failures under `placement-cpu`, separately
+from the processor count. The CPU probe requires a positive processor count
+to normalize load. An empty successful probe reply records
+`placement-cpu: missing_response`.
+
+## Start a writer or review seats
+
+Run the launcher from the dispatch host with a JSON spawn card and a UTF-8
+prompt file.
+
+```sh
+pg-spawnd writer start writer-card.json brief.md
+pg-spawnd seat start part-card.json review-prompt.md
+```
+
+Set `cwd` to the writer checkout, or use a native writer card with `repo` and
+`run_kind: "native-codex"`. For a seat, set `diff_ref` to the repository and
+base plus the full commit SHA in `head` (`head_sha` with a registered
+`repo_id`). Include every item assigned to that part in `item_keys`. If
+`item_key` is absent, the launcher uses the first key as the primary identity.
+The seat launcher requires a green fast-checks receipt for that commit.
+
+The spawner selects the writer route or review seats and applies its host
+admission policy. Use the returned JSON receipt to track a writer run or a
+group of review seats.

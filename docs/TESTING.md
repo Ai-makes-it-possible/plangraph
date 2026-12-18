@@ -1,5 +1,9 @@
 # Fast writer, L2 and PR checks
 
+`pg-spawnd postgres-tests HEAD` reads the committed Postgres test inventory.
+The Rust fixture modifies a tracked test and adds an untracked one after
+committing the test inputs to verify that selection follows the named revision.
+
 Install `requirements-ci.txt` in a virtual environment (includes pytest-xdist),
 activate it, then use bounded selection for writer and L2 checks:
 

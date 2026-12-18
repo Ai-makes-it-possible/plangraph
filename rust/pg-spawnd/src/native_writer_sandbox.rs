@@ -12,6 +12,40 @@ use std::{
     process::Command,
 };
 
+/// Carry the turn's sandbox settings into its no-model probes.
+pub(super) fn sandbox_options(writer: &Command) -> impl Iterator<Item = &OsStr> {
+    writer
+        .get_args()
+        .filter(|arg| arg.to_string_lossy().starts_with("sandbox_"))
+}
+
+/// Exercise the mounted directories without taking any Git or Cargo lock.
+pub(crate) fn probe_write_paths(args: &[String]) -> Result<(), String> {
+    let [common, worktree, target] = args else {
+        return Err("preflight_write: expected Git directories and Cargo target".into());
+    };
+    write_probe_targets([
+        ("Git common directory", Path::new(common)),
+        ("Git worktree directory", Path::new(worktree)),
+        ("Cargo target", Path::new(target)),
+        ("temporary directory", &std::env::temp_dir()),
+    ])
+}
+
+/// Exercise a create and removal under the current sandbox for each directory.
+pub(super) fn write_probe_targets<'a>(
+    targets: impl IntoIterator<Item = (&'a str, &'a Path)>,
+) -> Result<(), String> {
+    for (label, path) in targets {
+        tempfile::Builder::new()
+            .prefix(".pg-write-probe-")
+            .tempfile_in(path)
+            .and_then(tempfile::NamedTempFile::close)
+            .map_err(|error| format!("preflight_write: {label}: {error}"))?;
+    }
+    Ok(())
+}
+
 /// Exact variable names the writer child receives (no prefix match). `PATH` is set separately from the admitted tool path.
 /// Harness auth stays (`CODEX_HOME`, `OPENAI_*`); git, ssh, proxy and TLS settings stay because the
 /// writer fetches; build variables stay because it builds.
@@ -45,8 +79,6 @@ pub(crate) const ENV_ALLOW: &[&str] = &[
     "CODEX_HOME",
     "OPENAI_API_KEY",
     "OPENAI_BASE_URL",
-    "OG_MEMORY_BASE_URL",
-    "OG_MEMORY_TOKEN_FILE",
     "CARGO_HOME",
     "RUSTUP_HOME",
     "RUSTUP_TOOLCHAIN",
@@ -71,7 +103,36 @@ pub(crate) const ENV_ALLOW: &[&str] = &[
 ];
 
 fn allowed(name: &OsStr) -> bool {
-    name.to_str().is_some_and(|n| ENV_ALLOW.contains(&n))
+    name.to_str().is_some_and(|n| {
+        ENV_ALLOW.contains(&n)
+            || (cfg!(windows)
+                && ["SystemRoot", "COMSPEC", "PATHEXT", "USERPROFILE"]
+                    .iter()
+                    .any(|key| key.eq_ignore_ascii_case(n)))
+    })
+}
+
+/// Keep Windows uv cache and managed interpreter writes under the admitted run directory.
+pub(super) fn windows_uv(command: &mut Command, run: &Path) -> Result<(), String> {
+    for (variables, name) in [
+        (&["UV_CACHE_DIR"][..], "uv-cache"),
+        (&["UV_PYTHON_INSTALL_DIR"][..], "uv-python"),
+        (&["TEMP", "TMP"][..], "temp"),
+    ] {
+        let directory = run.join(name);
+        let prepare = || -> std::io::Result<()> {
+            std::fs::create_dir_all(&directory)?;
+            if !std::fs::symlink_metadata(&directory)?.is_dir() {
+                return Err(std::io::Error::other("expected a directory"));
+            }
+            tempfile::NamedTempFile::new_in(&directory)?.close()
+        };
+        prepare().map_err(|error| format!("preflight_uv: {}: {error}", variables[0]))?;
+        for variable in variables {
+            command.env(variable, &directory);
+        }
+    }
+    Ok(())
 }
 
 /// The inherited variables the writer child may keep.

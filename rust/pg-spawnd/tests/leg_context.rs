@@ -277,6 +277,7 @@ print(json.dumps({
             remaining[3],
             remaining[4],
             "opencode-meta-muse-ember",
+            "opencode-go-kimi-k3.1-pro",
             "deepseek",
         ]
     );
@@ -302,6 +303,7 @@ print(json.dumps({
                 "mimo-v2.6-pro",
                 "omniroute-deepseek-flash",
                 "omniroute-muse-spark",
+                "opencode-go-kimi-k3.1-pro",
                 "deepseek",
             ]
         ]

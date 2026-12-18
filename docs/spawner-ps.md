@@ -61,6 +61,14 @@ an owner start after the recorded end can establish a resumed round. A
 dispatcher cancellation remains visible during an owner outage. Wait and
 active PS recognize ended runs with legacy terminal status names.
 
+On Linux, `plangraph_agent_ps` and `pg-spawnd record-recover` reconcile local
+running records when recorded process identities prove the child and supervisor
+have gone. They publish `stalled` with reason `dead_pid` through the lifecycle
+journal. Before reconciliation, MCP status reports `exited` with reason
+`pid_gone` for the same local record. Local admission uses this evidence to
+count available writer places. Remote owners, confinement scopes, and recorded
+survivors keep their own reconciliation authority.
+
 ### B16 bundle replay
 
 Replay an extracted bundle with the daemon from the release under test.
