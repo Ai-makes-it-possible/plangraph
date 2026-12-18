@@ -89,19 +89,6 @@ pub fn dispatch_review_parts_typed(
     wait_seconds: u64,
     dry: bool,
 ) -> Result<Value, ReviewPartsError> {
-    dispatch(checkout, &mut card, prompt, writers, wait_seconds, dry)
-}
-
-/// Invoke the existing split CLI transport and distinguish policy from command failure.
-fn dispatch(
-    checkout: &Path,
-    card: &mut Value,
-    prompt: &str,
-    writers: &[String],
-    wait_seconds: u64,
-    dry: bool,
-) -> Result<Value, ReviewPartsError> {
-    let command = ReviewPartsError::Command;
     card["review_parts"] = json!(true);
     card["review_checkout"] = json!(checkout);
     let args = json!({
@@ -140,14 +127,16 @@ pub fn dispatch_review_seats(
         args["leg"] = json!(leg);
         args["no_fallthrough"] = json!(true);
     }
-    dispatch(&args)
+    dispatch(&args).map_err(String::from)
 }
 
 /// Return a recognizable refusal when no seat request reached the supervisor.
-fn dispatch(args: &Value) -> Result<Value, String> {
+fn dispatch(args: &Value) -> Result<Value, ReviewPartsError> {
     let response = request("review-parts", args)?;
     if response["supervisor_unavailable"] == true {
-        return Err("split review supervisor: review prelaunch: supervisor unavailable".into());
+        return Err(ReviewPartsError::Command(
+            "split review supervisor: review prelaunch: supervisor unavailable".into(),
+        ));
     }
     Ok(response)
 }
@@ -159,9 +148,10 @@ pub fn dispatch_prelaunch(error: &str) -> bool {
 }
 
 /// Use the installed client to preserve the local supervisor's ownership of seats.
-fn request(command: &str, args: &Value) -> Result<Value, String> {
+fn request(verb: &str, args: &Value) -> Result<Value, ReviewPartsError> {
+    let command = ReviewPartsError::Command;
     let mut child = Command::new("pg-spawnd")
-        .arg(command)
+        .arg(verb)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

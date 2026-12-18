@@ -680,7 +680,7 @@ impl Host {
                 head,
                 &paths,
                 &families,
-                &trusted_python,
+                &|| self.helper_python(python.as_ref()),
             )?;
             review["split_review"] = json!(true);
             review["exhausted_parts"] = json!(group["family_groups"]
@@ -906,7 +906,7 @@ impl Host {
                 head,
                 &paths,
                 &families,
-                &trusted_python,
+                &|| self.helper_python(python.as_ref()),
             )?,
             None => review_record_verdict(&self.state, &record, head, &paths, expected_leg)?,
         };

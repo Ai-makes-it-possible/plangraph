@@ -1,7 +1,6 @@
 //! Shell-backed worktree and fast checks, plus draft lookup for a verified publication.
 
 use crate::step_runner::{StageSink, StepActions};
-use pg_worker_core::batch_steps::BatchSteps;
 use pg_worker_core::batch_steps::{
     BatchSteps, CiClass, Claim, FastChecks, Fix, Push, Review, ReviewOutcome, ReviewRouteCause,
     TrainJoin, Worktree, Write,

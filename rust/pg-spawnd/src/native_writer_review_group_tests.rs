@@ -26,7 +26,14 @@ fn native_writer_reload_preserves_join_requirement_and_refuses_standalone_verdic
 
     let saved = json!({"seat_group":group_id,"seats":[{"run_id":run_id}]});
     let deadline = pg_worker_core::run::finalize::now() + 60.0;
-    let reloaded = reload(state.path(), &saved, &head, None, deadline).unwrap();
+    let reloaded = reload(
+        state.path(),
+        &saved,
+        &head,
+        &crate::test_python::command,
+        deadline,
+    )
+    .unwrap();
     assert_eq!(reloaded["joined_review_required"], true);
     assert_eq!(
         verdict(state.path(), &reloaded, &head, &[], &[], None).unwrap_err(),

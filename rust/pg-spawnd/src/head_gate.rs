@@ -299,52 +299,6 @@ pub fn run_with_commit_floor(
     Ok((log, ran))
 }
 
-/// Resolve the advertised destination, fetching its commit if it is missing locally.
-fn remote_head(
-    cwd: &Path,
-    target: &str,
-    command: &impl Fn(&str) -> Command,
-) -> Result<Option<String>, String> {
-    let remote_git = |args: &[&str]| {
-        command("git")
-            .current_dir(cwd)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .args(args)
-            .output()
-            .map_err(|error| error.to_string())
-    };
-    let result = remote_git(&["ls-remote", "--exit-code", "--refs", "origin", target])?;
-    match result.status.code() {
-        Some(2) => return Ok(None),
-        Some(0) => {}
-        _ => {
-            return Err(format!(
-                "git ls-remote {target}: {}",
-                String::from_utf8_lossy(&result.stderr).trim()
-            ))
-        }
-    }
-    let heads = String::from_utf8_lossy(&result.stdout);
-    let Some(head) = heads
-        .lines()
-        .filter_map(|line| line.split_once('\t'))
-        .find_map(|(head, name)| (name == target).then_some(head))
-    else {
-        return Ok(None);
-    };
-    if git(cwd, &["cat-file", "-e", &format!("{head}^{{commit}}")]).is_ok() {
-        return Ok(Some(head.to_owned()));
-    }
-    let fetched = remote_git(&["fetch", "--no-tags", "origin", target])?;
-    if !fetched.status.success() {
-        return Err(format!(
-            "git fetch {target}: {}",
-            String::from_utf8_lossy(&fetched.stderr).trim()
-        ));
-    }
-    git(cwd, &["rev-parse", "--verify", "FETCH_HEAD^{commit}"]).map(Some)
-}
-
 /// Bind all writer-owned commits to admitted keys, excluding upstream refresh imports.
 fn check_item_trailers(gate: &Gate<'_>, base: &str) -> Result<(), String> {
     let range = format!("{base}..{}", gate.head);

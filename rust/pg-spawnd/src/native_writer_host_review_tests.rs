@@ -221,7 +221,7 @@ fn same_head_re_review_diffs_against_the_batch_base() {
 fn tool_dependent_review_instructions_sit_inside_the_tools_only_block() {
     use super::review::{TOOLS_ONLY_CLOSE, TOOLS_ONLY_OPEN};
     let dir = tempfile::tempdir().unwrap();
-    let host = Host {
+    let mut host = Host {
         cargo_slot: Default::default(),
         fixture_build: Default::default(),
         lab: Default::default(),
