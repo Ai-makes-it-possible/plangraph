@@ -19,6 +19,8 @@ A new `rust/pg-hook/tests/*.rs` file starts with `#![cfg(unix)]` unless `tests/p
 The Rust test `tests/unix_header.rs` names files that lack the line. The native Windows CI
 job targets the spawner and worker core packages.
 The guard-hook tests give a guard that must finish a 20 s budget, so a loaded host reports "crashed", not "timed out".
+The deployed Bash runner checks for full-command-line process waits before
+passing the original payload to Python. See the [PreToolUse guard](guard-hooks.md).
 Python's exit code, stdout and stderr remain authoritative; Rust errors, unwind panics
 and log-write failures cannot change that result. Logs append JSONL `{entry, same, py, rust}`;
 successful outputs use the existing parity fields `exit`, `stdout`, `stderr`.
@@ -170,6 +172,11 @@ the same entries in the fleet launch settings of the data repository
 (slice `plangraph:LE-SENDMESSAGE-HOOKS-REGISTERED-ON-FLEET-HOSTS`). `rust/pg-hook/tests/settings_registration.rs` runs the registered commands. The
 fleet client and `fleet_msg_send` check the text themselves.
 
+The `Bash|Read|Grep` hook blocks on failure. If its executable is absent,
+the hook prints its path and the recovery command
+`tools/hooks/install_hooks.sh --session-rust` on stderr. Run the recovery
+command from the checkout with the host's shared Cargo target configured.
+
 Read git times as UTC: `git log --date=iso-strict` or `TZ=UTC git log --date=format-local:%H:%MZ`.
 A bare `--date=format:` prints the committer's offset (`+01:00`), which is not `Z`.
 
@@ -216,12 +223,18 @@ cannot hide malformed attribution or skip reasons.
 
 Rust hook tests construct Git commands through `pg_worker_core::git_test_support` so pre-push repository redirects cannot affect fixture init, config or commits. Fixture commands refuse the source repository and its linked worktrees.
 
-For a native writer, the hook installer supplies a pre-commit whitespace
-check and a commit-message gate. The writer passes its assigned item keys in
+The hook installer supplies a pre-commit public scrub and a commit-message gate.
+The installed pre-commit checks staged files against the site word list described
+in [Public repository](PUBLIC.md). Native writers also get a staged whitespace
+check. The writer passes its assigned item keys in
 `PG_WRITER_PLAN_ITEMS`. The message hook validates the proposed index and
 message with the shared trailer, test-removal, documentation, and private-word
-checks, and checks formatting on the staged Rust tree. An existing pre-commit
-hook is kept. The commit-message gate also checks staged whitespace.
+checks, and checks formatting on the staged Rust tree. Setup refreshes its
+previous hook and keeps custom pre-commit hooks. The commit-message gate also
+checks staged whitespace. It checks the staged candidate with the shared
+language policy and the worker's pinned base. A Python freeze refusal names
+the affected file, gives the Rust port instructions, and records the diagnostic
+for the worker.
 
 ## Pre-push tree isolation
 
@@ -281,6 +294,15 @@ The scanner reports an unreadable credential by basename on stderr and
 continues matching readable files. Use zero for the initial scan or after
 transcript rotation.
 
+## Agent implementer route guard
+
+`pg-hook agent-writer-route` runs on `PreToolUse` for `Agent` in this
+checkout. An implementer role header requires a `Route-Run: <run-id>` line
+in the opening paragraph. The hook reads that run from the spawner state
+directory and admits the prompt when the implement route recorded a no-leg
+refusal. A missing or ineligible record produces an exit-2 diagnostic.
+The registration blocks when the hook binary is unavailable.
+
 ## Session credential read guard
 
 The project Claude settings register `pg-hook secret-read` as a blocking
@@ -316,3 +338,30 @@ The ready test fixture generates its handoff with the checkout-built Rust CLI. P
 Writer prompt parsing looks for skill frontmatter in the first 12 lines of
 the opening brief and allows a title before it. The Bash wait parser also
 recognizes flags for matching the full process command line.
+
+On the controller, set `PLANGRAPH_CONTROLLER_TEST_HOST` to the registry ID of
+the remote test host. The Bash guard refuses whole-suite Cargo and pytest
+commands and prints the corresponding `plangraph host-run` invocation. It
+recognizes explicit pytest test paths and attached or separate `-k` and `-m`
+selectors, and consumes configuration, exclusion, and report option values.
+Workspace-wide `cargo test` and `cargo nextest run` use the same controller
+rule. A standalone nextest name expression such as `-E 'test(=checks::one_case)'`
+qualifies as a targeted run.
+
+## Pre-push open PR check
+
+The Rust checker in `pg_hook::pre_push` checks incoming merge parents.
+The exact destination `refs/heads/alpha` skips the check without querying
+GitHub. Writer refs may merge history reachable from their recorded launch
+base or published `origin/main`. The native writer can supply the immutable
+launch SHA in `PLANGRAPH_WRITER_LAUNCH_BASE`. The rule covers the first push,
+including before any PR exists or when GitHub is unavailable.
+
+Other branches use the live open-PR snapshot and exact folds from their
+recognized PR plan or local batch record. An advanced foreign PR still counts
+when it contains the merged parent. A malformed snapshot refuses the push.
+The checker accepts `--snapshot BASE HEAD OPEN_HEADS FOLDED_HEADS CWD` to
+evaluate the same ancestry policy with files. An empty folded-heads or
+working-directory argument uses no folded parts or the current directory.
+The `run_with_prior_ci` entry point lets the caller check CI evidence for the
+exact head of an existing same-repository PR.
