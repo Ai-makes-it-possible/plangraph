@@ -267,6 +267,7 @@ pub(crate) fn cover(
 
 #[path = "selected_review.rs"]
 mod selected;
+pub(crate) use selected::bind_coverage;
 pub(crate) use selected::dispatch as selected_pair;
 
 /// Private request metadata set only after the paired dispatch owns its seat group.

@@ -255,12 +255,30 @@ fn review_route_cli_previews_through_the_supervisor() {
     );
 }
 
-/// The compatibility launch records admit only valid elevated decision metadata.
-#[test]
-fn review_effort_record_cli_preserves_launch_decision() {
+/// Project effort through the shipped CLI using the requested wire mode.
+fn project_effort(request: &str, compat: bool) -> Value {
     use std::io::Write;
     use std::process::{Command, Stdio};
 
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        .arg("review-effort-record")
+        .args(compat.then_some("--compat"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(request.as_bytes()).unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+/// The compatibility launch records admit only valid elevated decision metadata.
+#[test]
+fn review_effort_record_cli_preserves_launch_decision() {
     for (effort, decision, expected) in [
         (
             "high",
@@ -270,33 +288,31 @@ fn review_effort_record_cli_preserves_launch_decision() {
         ("medium", "D-6804", json!({})),
         ("high", "unapproved", json!({})),
     ] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
-            .arg("review-effort-record")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        write!(
-            child.stdin.take().unwrap(),
-            "{}",
-            json!({
-                "effort":effort,"effort_decision":decision
-            })
-        )
-        .unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(output.status.success(), "{output:?}");
+        let request = json!({"effort":effort,"effort_decision":decision}).to_string();
+        assert_eq!(project_effort(&request, false), expected);
+    }
+}
+
+/// Compatibility launches receive a durable diagnostic for rejected metadata.
+#[test]
+fn review_effort_record_reports_projection_failure() {
+    for (request, reason) in [
+        (
+            r#"{"effort":"high","effort_decision":"unapproved"}"#,
+            "invalid_launch_metadata",
+        ),
+        ("invalid JSON", "invalid_request"),
+    ] {
         assert_eq!(
-            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
-            expected
+            project_effort(request, true),
+            json!({"event":"review_effort_missing","reason":reason})
         );
     }
 }
 
 /// Both compatibility spawns use context-pack annotation in their launch worker.
 #[test]
-fn compatibility_review_effort_uses_the_installed_helper_and_ignores_optional_failures() {
+fn compatibility_review_effort_uses_the_installed_helper_and_records_optional_failures() {
     let fixture = tempfile::tempdir().unwrap();
     let install = fixture.path().join(".local/bin");
     std::fs::create_dir_all(&install).unwrap();
@@ -316,9 +332,13 @@ root = Path(sys.argv[1])
 card = {'effort': 'high', 'effort_decision': 'D-6804'}
 
 def projected(request):
-    record = {'role': 'review', 'status': 'running'}
+    record = {'role': 'review', 'status': 'running', 'events': [{'event': 'existing'}]}
     annotate(record, '', request, root)
-    return {k: v for k, v in record.items() if k.startswith(('effort_', 'review_requested_'))}
+    assert record['events'][0] == {'event': 'existing'}
+    return [
+        {k: v for k, v in record.items() if k.startswith(('effort_', 'review_requested_'))},
+        [event['reason'] for event in record['events'] if event['event'] == 'review_effort_missing'],
+    ]
 
 real_which = shutil.which
 def without_spawner(name, *args, **kwargs):
@@ -326,6 +346,10 @@ def without_spawner(name, *args, **kwargs):
 
 with patch('shutil.which', side_effect=without_spawner), patch('pathlib.Path.home', return_value=root):
     valid = projected(card)
+    absent = projected({'effort': 'high'})
+    invalid_card = projected({'effort': 'high', 'effort_decision': 'unapproved'})
+    with patch('subprocess.check_output', return_value='{"event":"review_effort_missing","reason":"projection_timeout"}'):
+        timeout = projected(card)
     invalid = [
         projected({'effort': object(), 'effort_decision': 'D-6804'}),
         projected({'effort': 'high', 'effort_decision': object()}),
@@ -345,7 +369,8 @@ with patch('shutil.which', side_effect=without_spawner), patch('pathlib.Path.hom
     with patch('plangraph.fleet_snapshot._projection_binary', side_effect=AssertionError('identity starts a process')), \
          patch('shutil.which', side_effect=AssertionError('identity searches PATH')):
         annotate_item(identity, card)
-print(json.dumps({'valid': valid, 'invalid': invalid, 'identity': identity}))
+print(json.dumps(dict(valid=valid, absent=absent, invalid_card=invalid_card, timeout=timeout,
+                      invalid=invalid, identity=identity)))
 "#,
         ])
         .arg(fixture.path())
@@ -355,9 +380,18 @@ print(json.dumps({'valid': valid, 'invalid': invalid, 'identity': identity}))
     let output: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         output["valid"],
-        json!({"effort_decision":"D-6804","review_requested_effort":"high"})
+        json!([{"effort_decision":"D-6804","review_requested_effort":"high"}, []])
     );
-    assert_eq!(output["invalid"], json!(vec![json!({}); 12]));
+    assert_eq!(output["absent"], json!([{}, []]));
+    assert_eq!(
+        output["invalid_card"],
+        json!([{}, ["invalid_launch_metadata"]])
+    );
+    assert_eq!(output["timeout"], json!([{}, ["projection_timeout"]]));
+    assert_eq!(
+        output["invalid"],
+        json!(vec![json!([{}, ["helper_call_failed"]]); 12])
+    );
     assert!(output["identity"].get("effort_decision").is_none());
     assert_eq!(output["identity"]["status"], "running");
 }

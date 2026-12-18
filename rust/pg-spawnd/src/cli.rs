@@ -351,10 +351,13 @@ pub(crate) fn execute(
         return Ok(());
     }
     if verb.as_deref() == Some("review-effort-record") {
-        if !rest.is_empty() {
-            return Err("review-effort-record reads the launch card from standard input".into());
+        match rest.as_slice() {
+            [] => return crate::review_part_cli::effort_record(out, false),
+            [flag] if flag == "--compat" => {
+                return crate::review_part_cli::effort_record(out, true)
+            }
+            _ => return Err("review-effort-record [--compat] reads its card from stdin".into()),
         }
-        return crate::review_part_cli::effort_record(out);
     }
     if let Some(verb @ ("review-route" | "review-parts")) = verb.as_deref() {
         if !rest.is_empty() {

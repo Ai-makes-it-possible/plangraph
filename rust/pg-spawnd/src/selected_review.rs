@@ -11,7 +11,7 @@ use std::{collections::BTreeMap, path::Path, process::Command, time::Duration};
 struct Allocation {
     spares: Vec<Vec<Value>>,
     owners: BTreeMap<String, usize>,
-    families: Vec<String>,
+    families: BTreeMap<String, String>,
 }
 
 /// Ask the compatibility allocator for the canonical family ownership of this route.
@@ -32,7 +32,8 @@ plan = SimpleNamespace(legs=list(map(lambda leg: SimpleNamespace(**leg), route['
                        reasons=route.get('reasons', ()))
 spares, owners = reserve_seat_families(plan, request['writers'])
 print(json.dumps(dict(spares=[[vars(leg) for leg in slot] for slot in spares],
-                      owners=owners, families=[seat_family(leg.family) for leg in plan.review_seats])))
+                      owners=owners, families={leg.id: seat_family(leg.family)
+                                               for leg in [*plan.legs, *plan.review_seats]})))
 "#,
     ]);
     let (code, bytes, reason) =
@@ -76,7 +77,7 @@ fn dispatch_using(
     };
     let writers = crate::launch::review_writers(state, args)?;
     let allocation = allocate(python, route, &writers)?;
-    if allocation.spares.len() != 2 || allocation.families.len() != 2 {
+    if allocation.spares.len() != 2 {
         return Err(ToolError::Internal(
             "invalid paired review allocation".into(),
         ));
@@ -110,15 +111,21 @@ fn dispatch_using(
             .iter()
             .filter_map(|(family, &owner)| (owner == slot).then_some(family))
             .collect();
-        coverage["seat_group"] = json!(group);
-        coverage["family"] = primary["family"].clone();
-        coverage["keeper_family"] = json!(allocation.families[slot]);
-        coverage["eligible_families"] = json!(families);
-        plan["seat_coverage"] = json!([coverage]);
         let mut legs = vec![primary.clone()];
         if !no_fallthrough {
             legs.extend(spares);
         }
+        let leg_families = legs
+            .iter()
+            .filter_map(|leg| {
+                let id = leg["id"].as_str()?;
+                Some((id, allocation.families.get(id)?))
+            })
+            .collect::<BTreeMap<_, _>>();
+        coverage["seat_group"] = json!(group);
+        coverage["eligible_families"] = json!(families);
+        coverage["eligible_leg_families"] = json!(leg_families);
+        plan["seat_coverage"] = json!([coverage]);
         let result = launch_slot(state, host, &seat, plan, &legs, &mut start)?;
         receipts.push(result);
     }
@@ -138,6 +145,37 @@ fn dispatch_using(
     crate::review_split::finish_group_seats(state, &group, &ids, args.get("wait_seconds"), false)
 }
 
+/// Bind the current attempt to its slot without changing the slot's original family ownership.
+pub(crate) fn bind_coverage(
+    plan: &mut Value,
+    group: &Value,
+    leg: &Value,
+) -> Result<bool, ToolError> {
+    let Some(slot) = plan["seat_coverage"].as_array_mut().and_then(|rows| {
+        rows.iter_mut().find(|row| {
+            group.is_string()
+                && row["seat_group"] == *group
+                && row["eligible_leg_families"].is_object()
+        })
+    }) else {
+        return Ok(false);
+    };
+    let family = leg["id"]
+        .as_str()
+        .and_then(|id| slot["eligible_leg_families"].get(id))
+        .filter(|family| {
+            slot["eligible_families"]
+                .as_array()
+                .is_some_and(|families| families.contains(family))
+        })
+        .cloned()
+        .ok_or_else(|| refused("review leg is outside its assigned family reservation".into()))?;
+    slot["leg"] = leg["id"].clone();
+    slot["family"] = leg["family"].clone();
+    slot["keeper_family"] = family;
+    Ok(true)
+}
+
 /// Advance an unlaunched slot on a named capacity or host refusal and retain its audit.
 fn launch_slot(
     state: &Path,
@@ -150,6 +188,7 @@ fn launch_slot(
     for (index, leg) in legs.iter().enumerate() {
         plan["first_leg"] = leg.clone();
         plan["legs"] = json!(legs[index..]);
+        bind_coverage(&mut plan, &args[SELECTED_GROUP], leg)?;
         let error = match start(args, plan.clone()) {
             Ok(receipt) => return Ok(receipt),
             Err(error) => error,
@@ -161,6 +200,7 @@ fn launch_slot(
         if !can_advance || index + 1 == legs.len() {
             plan["first_leg"] = legs[0].clone();
             plan["legs"] = json!(legs);
+            bind_coverage(&mut plan, &args[SELECTED_GROUP], &legs[0])?;
             let diff = &args["card"]["diff_ref"];
             return crate::spawn::save(
                 state,

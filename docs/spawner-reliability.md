@@ -7,10 +7,12 @@
 
 The native spawner and the compatibility record writer preserve the launch card's
 effort decision for review receipts. The compatibility writer obtains the fields
-from `pg-spawnd review-effort-record` while preparing the context pack in
+from `pg-spawnd review-effort-record --compat` while preparing the context pack in
 the launch worker. It uses the same installed-binary resolver as fleet
-projection and leaves optional evidence absent when the helper is unavailable
-or returns an invalid result. Landing checks that the completed seat used the
+projection. The Rust helper gives the projection 30 seconds and reports a
+`review_effort_missing` event with the reason if it cannot produce evidence.
+The caller records the same event with `helper_call_failed` if it cannot obtain
+a valid reply. Landing checks that the completed seat used the
 requested effort and that the recorded writer families, including those of
 any reviewed run, are distinct from the served reviewer family.
 
