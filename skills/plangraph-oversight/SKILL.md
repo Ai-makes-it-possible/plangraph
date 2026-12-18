@@ -29,10 +29,9 @@ lapsing claims, quota runway, duplicate work, stale waits and changes on the sam
 
 1. **Landing pace.** The objective is real work merged per time: items and batches merged
    on main per hour, today and over seven days, against the milestone in force (rule 3.74).
-   Trains are the method, not the measure: they merge many ready parts at once so that fewer
-   CI runs are needed. Every ready part rides; a part that fails is dropped from the train and
-   fixed outside it. Report train attempts, CI runs per merged item, and how many attempts
-   failed on a part defect. A train's duration is not the measure.
+   Report merge queue attempts, CI runs per merged item, and how many attempts failed
+   on a pull request defect. Track red pull requests removed from the queue and fixed on
+   their own branches.
 2. **Fix rounds.** Rounds per open batch by cause (review finding, red CI, rebase, fast
    check). Every fix round counts. After 3 rounds without fewer failures plus HIGH and MED
    findings, the batch is replanned on a stronger model while the writer and the review seat
@@ -113,8 +112,8 @@ as the check: a silent alarm is itself a line-7 finding.
 - Send the orchestrator concrete batches: 5 to 8 related items, one area each, disjoint
   paths, unclaimed keys only.
 - A part that changes how all tests run lands alone.
-- A batch joins a train after its fast checks. The ordinary full run is on the train head (rule 3.39);
-  only a part that changes shared tests runs full CI on its own head.
+- Each batch gets its own pull request and required CI. A change to shared tests still lands
+  on its own pull request.
 
 ## Own writer lanes and landing
 
@@ -122,14 +121,11 @@ as the check: a silent alarm is itself a line-7 finding.
   paths): one writer brief carries every item of the batch, and each distinct batch head
   gets one fast-checks run, one review round under the seat policy and one fix round
   for all findings. Never one writer, brief or review per item when the items belong to one batch.
-- A ready head (review ACCEPT, fast gates green) goes to the orchestrator's landing train with
-  its head sha, item keys and evidence (rule 3.39). The overseer sends no GO-REQ and merges
-  nothing itself while the orchestrator runs trains.
-- A single item merges alone only when no other item or batch is ready to merge at that moment;
-  it then takes one GO-REQ for its exact head. A head that turns ready before that merge rides
-  the same train.
-- Never re-merge one head per main move. A head that falls behind waits for the next train,
-  which merges main once for all its parts.
+- Send a ready head (review ACCEPT, fast gates green) to the orchestrator with its
+  pull request, head SHA, item keys and evidence. The overseer sends no GO-REQ and
+  leaves queue admission to the landing owner. Independent ready pull requests can
+  queue immediately. Merge main into a pull request branch when needed for conflicts
+  or queue admission.
 - Each new head (fix round or re-merge) costs a full fast-checks run (25 to 40 minutes on the
   workstation) and model tokens. Report them per merged item every beat and stop a pattern that
   repeats.
@@ -139,7 +135,7 @@ as the check: a silent alarm is itself a line-7 finding.
 Act without being asked; the operator expects the overseer to see a bottleneck first.
 
 - Question every wait. Any step that takes more than twice its usual time, or more than
-  15 minutes (fast-checks, CI, a review seat, a GO, a train), gets measured the same beat:
+  15 minutes (fast-checks, CI, a review seat, a GO, a queued pull request), gets measured the same beat:
   where the time goes, from logs and run records, with numbers.
 - Ask why the work runs at all before asking how to run it faster: a check that cannot fail
   for this change (a full suite for skill text, a re-merge of disjoint files, a review of an

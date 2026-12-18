@@ -81,7 +81,7 @@ pub fn use_cargo_binary(command: &mut Command, name: &str) -> bool {
         return false;
     };
     if name == "plangraph" {
-        command.env("PLANGRAPH_KEEPER_PARSER", &binary);
+        command.env("PG_KEEPER_POLICY_BIN", &binary);
     }
     let path = command
         .get_envs()

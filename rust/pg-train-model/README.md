@@ -26,10 +26,14 @@ main tip in that same step. Main then needs a full green run for the new tip
 before another freeze. The test permutations exercise arrivals, publication,
 consumption, a new run attempt and main going red in every order.
 
-The crate is a dependency-free workspace member so affected Rust checks run
-the model and its fixtures. The GO row is an in-memory value. Publishing or
+The crate is a workspace member so affected Rust checks run the model and its
+fixtures. The GO row is an in-memory value. Publishing or
 consuming a live GO, the separate human authorization, actual timestamps and
 rollout wiring are outside this model.
+
+The [selection dynamics model](dynamics.md) exercises the scheduling actors
+with deferral, overlapping paths, retry groups, and speculative candidates.
+Its saved replay compares policies over trains 9 to 16.
 
 ## Campaign mode
 
@@ -49,7 +53,8 @@ parents. If the publication hook refuses, the reconciled tip remains on the
 staging pin and can support further repairs. Deployed split-size PASS closes the
 hand path. The first successful beta landing expires campaign repair authority.
 
-Both modes use `freeze`, `push`, `observe_attempt`, `publish_go` and `land`.
+The generic and campaign modes of `Model` use `freeze`, `push`,
+`observe_attempt`, `publish_go` and `land`.
 Campaign push also requires the current published pin, authoritative manifest,
 and successful exact-head review gate. GO and settlement recheck that authority,
 the latest full attempt, and linked audit findings. Dependency digests use canonical

@@ -10,19 +10,12 @@ For a fails-at-base note, quote the replay command, full base SHA, failing pytes
 and the scrubbed fast-check output. Use a `Fails-at-Base: <base-sha> <pytest-node-id>`
 trailer for each claimed failure unless the Run values say otherwise.
 
-## Train resolver
+## Pull request conflict resolution
 
-A train resolver brief
-must name `python3 tools/affected_tests.py --base <range-base> --head HEAD --local --files-only --run -n 2`
-for local tests and `python3 tools/preflight.py --base <range-base> --head HEAD --lane` for the
-push checks. Full-tree pytest runs in CI. The brief must require `Dropped-Part: <key>` for each removed key and `This reverts commit <sha>`
-in the body for the reverted commit. Drop commits carry no `Plan-Item` trailers.
-The resolver brief must require both `Writer: <writer identity>` and
-`Harness: <harness>` on every resolve and drop commit.
-The resolver brief also requires a `Class-Search: <pattern> -> <n> hits, <m> changed` line
-in every resolution commit body.
-A merge of main into
-your lane that resolves a conflict in `.github/workflows/*` or another gate file needs
+Resolve conflicts on the affected pull request branch. Take the union of both sides for
+`.docs-map`. For code resolutions, run the affected checks from the brief and record
+`Class-Search: <pattern> -> <n> hits, <m> changed` in the resolution commit body.
+A merge of main into your lane that resolves a conflict in `.github/workflows/*` or another gate file needs
 the item's `Gate-Edit: D-id` trailer in the merge message, or the pre-push gate refuses it.
 
 ## Scripted stamp and per-round push

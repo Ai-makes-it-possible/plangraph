@@ -155,10 +155,7 @@ fn hop(host: &Value, windows: bool, path: &str) -> Result<Map<String, Value>, Pr
         if let Some(raw) = host["env"].get("PATH") {
             let key = format!("{path}.env.PATH");
             let value = string_field(raw, &key)?;
-            if value
-                .bytes()
-                .any(|byte| !byte.is_ascii_alphanumeric() && !b" _./:+-".contains(&byte))
-            {
+            if !crate::host_command::valid_wsl_path(value) {
                 return Err(rejected(key, raw));
             }
             hop.insert("env".into(), json!({"PATH": value}));
@@ -277,8 +274,13 @@ pub fn generate(registry: &Value) -> Result<Value, ProjectionError> {
     let mut ps = Vec::new();
     let mut overflow = Map::new();
     let mut paths = Map::new();
+    let mut seen = BTreeSet::new();
     for (index, host) in hosts.iter().enumerate() {
-        let name = string_field(&host["id"], &format!("hosts[{index}].id"))?;
+        let field = format!("hosts[{index}].id");
+        let name = string_field(&host["id"], &field)?;
+        if !seen.insert(name.to_ascii_lowercase()) {
+            return Err(rejected(field, &host["id"]));
+        }
         if local.is_some_and(|local| {
             name.to_lowercase() == local.to_lowercase()
                 || host["aliases"]

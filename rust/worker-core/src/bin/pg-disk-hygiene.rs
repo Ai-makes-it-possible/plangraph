@@ -367,31 +367,35 @@ fn execute_with(
     }
     if usable.get() && (budget.clock)() < end {
         use std::os::unix::fs::MetadataExt as _;
-        let mut attributed = 0_u64;
         let mut removed = false;
         let copies = pg_worker_core::work_copies::reap_disposable(
             Some(state),
             end,
             apply,
-            copies::guard(end, budget.clock, inventory),
+            copies::guard(end, budget.clock, &pins, state, inventory),
             |path, bytes| {
                 removed = true;
                 let device = path.parent().and_then(|parent| parent.metadata().ok());
                 if let Some(row) = device.and_then(|meta| report.devices.get_mut(&meta.dev())) {
                     row.freed_bytes = row.freed_bytes.saturating_add(bytes);
-                    attributed = attributed.saturating_add(bytes);
+                } else {
+                    report.summary.freed_bytes = report.summary.freed_bytes.saturating_add(bytes);
                 }
             },
-        )?;
-        report.summary.freed_bytes = report
-            .summary
-            .freed_bytes
-            .saturating_add(copies.freed_bytes.saturating_sub(attributed));
+        );
         if removed {
             report.sample_devices(free);
         }
-        report.summary.actions.extend(copies.actions);
-        report.summary.skipped.extend(copies.skipped);
+        match copies {
+            Ok(copies) => {
+                report.summary.actions.extend(copies.actions);
+                report.summary.skipped.extend(copies.skipped);
+            }
+            Err(error) => report
+                .summary
+                .skipped
+                .push(format!("disposable work-copy cleanup unavailable: {error}")),
+        }
     }
     report.sync_timing(budget);
     let unreadable_own_processes = unreadable_own_processes.get();

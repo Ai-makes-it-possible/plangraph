@@ -41,6 +41,7 @@ impl Fixture {
             ("PG_KEEPER_TOKEN", OsStr::new(FIXTURE_SECRET)),
             ("PG_JAIL_BIN", jail.as_os_str()),
             ("PG_HARNESS_VERSIONS", OsStr::new("helper=1.0")),
+            ("PG_DEPLOYMENT", OsStr::new("pilot")),
             ("PG_BUILD_ID", OsStr::new("pilot-build")),
             ("PG_CARD_ALLOWLIST", allow.as_os_str()),
             (
@@ -67,6 +68,27 @@ impl Fixture {
     /// Update one setting without mutating process-global state.
     fn set(&mut self, key: &str, value: impl Into<OsString>) {
         self.settings.insert(key.into(), value.into());
+    }
+}
+
+/// Match both identity checks performed by the worker before it starts.
+#[test]
+fn round2_preflight_requires_temporal_identity() {
+    assert!(validation::REQUIRED.contains(&"PG_DEPLOYMENT"));
+}
+
+/// Reject identities which the Temporal worker rejects before connecting.
+#[test]
+fn round2_preflight_rejects_leading_punctuation() {
+    let mut fixture = Fixture::new();
+    for key in ["PG_DEPLOYMENT", "PG_BUILD_ID"] {
+        let previous = fixture.settings.remove(OsStr::new(key)).unwrap();
+        assert!(!validation::valid_setting(&fixture.settings, key));
+        for bad in [".build", "_build", "-build"] {
+            fixture.set(key, bad);
+            assert!(!validation::valid_setting(&fixture.settings, key), "{key}");
+        }
+        fixture.set(key, previous);
     }
 }
 

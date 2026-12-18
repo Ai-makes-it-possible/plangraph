@@ -1,0 +1,1 @@
+- Land reviewed batches in parallel through pull requests to main and the GitHub merge queue. Retire alpha and beta intake, preserve review passes for unchanged blobs, and resolve .docs-map conflicts by union on the pull request branch.

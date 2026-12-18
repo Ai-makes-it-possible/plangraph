@@ -8,3 +8,10 @@ The generated ps host entry now carries the registry's `state_dir`, and the remo
 query (ps, lifecycle and coverage forms, POSIX, WSL and Windows) runs with
 `PLANGRAPH_SPAWN_STATE` set to it, so runs launched into a nondefault state directory
 are no longer omitted.
+
+The installed spawner and MCP refresh remote run metadata from the owner's
+lifecycle journal. A transport outage or page gap keeps the last persisted
+cursor and shows origin receipts as unknown until the owner answers.
+
+`pg-spawnd replay-b16` applies captured owner journal pages to paired dispatcher
+receipts offline and records the projected states in a TSV report.

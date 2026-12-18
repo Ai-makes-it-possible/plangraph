@@ -284,13 +284,23 @@ fn age_checkout(tree: &Path) {
 /// A terminal record can own a managed checkout on a different filesystem from the record.
 #[test]
 fn scheduled_run_reaper_removes_a_managed_checkout_and_counts_its_device() {
+    managed_checkout_reap("fixture/runs/run-managed");
+}
+
+/// Existing native writers place runs directly under the configured worktree root.
+#[test]
+fn round2_scheduled_run_reaper_accepts_flat_native_layout() {
+    managed_checkout_reap("run-managed");
+}
+
+fn managed_checkout_reap(relative: &str) {
     use std::os::unix::fs::MetadataExt;
 
     let (tmp, repo, _) = fixture();
     let state = tmp.path().join("state");
     let old = run_checkout(&repo, &state, "run-managed");
     let root = tmp.path().join("managed");
-    let tree = root.join("fixture/runs/run-managed");
+    let tree = root.join(relative);
     fs::create_dir_all(tree.parent().unwrap()).unwrap();
     git(
         &repo,

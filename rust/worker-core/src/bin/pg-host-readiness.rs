@@ -184,17 +184,14 @@ fn run() -> io::Result<bool> {
         .save(&state)?;
     }
     if json {
-        let mut payload = serde_json::to_value(&report)?;
-        let ready = report.errors.is_empty() && report.sandbox_status.refusal().is_none();
-        payload["ok"] = serde_json::Value::Bool(ready);
-        println!("{payload}");
+        println!("{}", json_report(&report)?);
         return Ok(true);
     }
     for finding in &report.profile_drift {
         println!("DRIFT {finding}");
     }
     let sandbox_refusal = report.sandbox_status.refusal();
-    let ready = text_ready(&report);
+    let ready = readiness_ok(&report);
     if ready {
         println!("READY");
     }
@@ -215,8 +212,15 @@ fn main() -> std::process::ExitCode {
     .into()
 }
 
-/// Report readiness using the text-mode readiness criteria.
-fn text_ready(report: &Report) -> bool {
+/// Encode readiness and all its diagnostics for machine consumers.
+fn json_report(report: &Report) -> serde_json::Result<serde_json::Value> {
+    let mut payload = serde_json::to_value(report)?;
+    payload["ok"] = serde_json::Value::Bool(readiness_ok(report));
+    Ok(payload)
+}
+
+/// Apply the same readiness criteria to both output formats.
+fn readiness_ok(report: &Report) -> bool {
     report.errors.is_empty()
         && report.profile_drift.is_empty()
         && report.sandbox_status.refusal().is_none()
@@ -251,11 +255,12 @@ mod tests {
 
 #[cfg(test)]
 #[test]
-fn round_two_text_readiness_refuses_drive_drift() {
+fn round2_json_and_text_readiness_refuse_drive_drift() {
     let report = Report {
         profile_drift: vec!["drive missing".into()],
         sandbox_status: host_readiness::SandboxStatus::from_probe(Ok(())),
         ..Default::default()
     };
-    assert!(!text_ready(&report));
+    assert!(!readiness_ok(&report));
+    assert_eq!(json_report(&report).unwrap()["ok"], false);
 }

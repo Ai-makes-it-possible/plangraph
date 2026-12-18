@@ -291,4 +291,14 @@ fn postgres_keeper_integration_builds_both_packages_in_one_cargo_invocation() {
             assert!(command.contains(argument), "{argument}: {command}");
         }
     }
+    assert!(command.contains("--lib"));
+    let spawner =
+        &fields["pytest-postgres/steps/Spawner integration fixture on PostgreSQL/with/command"];
+    for regression in [
+        "postgres_tracks_creation",
+        "registry_waits_past_sql_timeouts",
+        "postgres_ends_a_checkout",
+    ] {
+        assert!(spawner.contains(regression), "{regression}: {spawner}");
+    }
 }

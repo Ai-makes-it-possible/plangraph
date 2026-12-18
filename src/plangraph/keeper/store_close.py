@@ -735,7 +735,7 @@ class CloseMixin:
                 hinted = None if (hinted, revision) == (item["project"], None) else hinted
                 if hinted and callable(scan) and hinted not in repos:
                     raise Refused("evidence_unverified", f"merge_repo_not_scanned: {hinted}")
-                projects = [hinted] if hinted else self._scan_projects(item)
+                projects = [hinted] if hinted else __import__("json").loads(__import__("subprocess").run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "close-scan-projects"], input=__import__("json").dumps(dict(home=item["project"], projects=self._scan_projects(item), scan_errors=scan_errors)), encoding="utf-8", capture_output=True, check=True, timeout=5, env={}).stdout) if "merged_default_ref_refresh_failed" in scan_errors.values() else self._scan_projects(item)
                 found = [p for p in projects if (index := index_of(p)) is not None
                          and (revision or context_sources.indexed_work(index, key)["commits"])]
                 if not found:

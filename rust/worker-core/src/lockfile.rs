@@ -79,6 +79,11 @@ pub fn lock_with_retry(
     }
 }
 
+/// Take a lock within the budget using a thread-local source of retry jitter.
+pub fn lock_for(path: &Path, budget: Duration) -> Result<LockGuard, LockError> {
+    lock_with_retry(path, budget, &mut rand::rng())
+}
+
 /// Exclusive, non-blocking lock. `Ok(false)` = held by somebody else.
 #[cfg(unix)]
 fn lock_exclusive_nb(file: &File) -> Result<bool, std::io::Error> {
