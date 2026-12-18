@@ -23,6 +23,8 @@ pub(in crate::host_sync::release) struct Snapshot {
     sha: String,
     files: Vec<FileBackup>,
     reload: bool,
+    #[serde(default)]
+    restore_profile: bool,
 }
 
 impl Snapshot {
@@ -62,6 +64,7 @@ impl Snapshot {
             sha: sha.into(),
             files: Vec::new(),
             reload: !units.is_empty(),
+            restore_profile: false,
         };
         let dir = snapshot.directory();
         if dir.exists() {
@@ -133,6 +136,15 @@ impl Snapshot {
         self.save()
     }
 
+    /// Mark a profile projection before writing files or restarting workers.
+    pub(in crate::host_sync::release) fn capture_profile(
+        &mut self,
+        paths: &[PathBuf],
+    ) -> Result<(), String> {
+        self.restore_profile = true;
+        self.capture_paths(paths)
+    }
+
     /// Publish tracked unit files through same-directory replacement.
     pub(super) fn install_units(&self, config: &Config, home: &Path) -> Result<(), String> {
         if config.units.is_empty() {
@@ -162,6 +174,20 @@ impl Snapshot {
         repo: &Path,
         home: &Path,
     ) -> Result<(), String> {
+        self.restore_with(
+            repo,
+            home,
+            crate::host_sync::host_profile::restore_projection,
+        )
+    }
+
+    /// Restore the captured files before refreshing any active unit environment.
+    fn restore_with(
+        &self,
+        repo: &Path,
+        home: &Path,
+        restore_profile: impl FnOnce() -> io::Result<()>,
+    ) -> Result<(), String> {
         if repo.canonicalize().map_err(|e| e.to_string())? != self.repo {
             return Err("restore journal belongs to a different checkout".into());
         }
@@ -178,7 +204,9 @@ impl Snapshot {
                 remove(&backup.target)?;
             }
         }
-        if self.reload {
+        if self.restore_profile {
+            restore_profile().map_err(|error| error.to_string())?;
+        } else if self.reload {
             reload(&self.repo)?;
         }
         super::super::projections::refresh(home).map_err(|e| e.to_string())?;
@@ -245,4 +273,49 @@ fn remove(path: &Path) -> Result<(), String> {
 /// Reload unit definitions without restarting a user service.
 fn reload(repo: &Path) -> Result<(), String> {
     command(repo, OsStr::new("systemctl"), &["--user", "daemon-reload"]).map(|_| ())
+}
+
+/// An interrupted activation restores the old environment before reloading active units.
+#[test]
+fn profile_rollback_restores_generated_files_before_restarting_units() {
+    use crate::host_sync::host_profile::projection_paths;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let run = |args: &[&str]| {
+        let out = pg_worker_core::git_test_support::command(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    run(&["init", "-q"]);
+    run(&["commit", "--allow-empty", "-qm", "before"]);
+    let before = git(root, &["rev-parse", "HEAD"]).unwrap();
+    run(&["commit", "--allow-empty", "-qm", "after"]);
+    let after = git(root, &["rev-parse", "HEAD"]).unwrap();
+    let journal = root.join("journal.json");
+    let paths = projection_paths(root);
+    let previous = &paths[0];
+    fs::create_dir_all(previous.parent().unwrap()).unwrap();
+    fs::write(previous, "old").unwrap();
+    let mut snapshot =
+        Snapshot::start_release(&journal, root, root, false, &before, &after, &[]).unwrap();
+    snapshot.capture_profile(&paths).unwrap();
+    for path in &paths {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "new").unwrap();
+    }
+    let restored = Snapshot::load(&journal).unwrap().unwrap();
+    let checked = std::cell::Cell::new(false);
+    restored
+        .restore_with(root, root, || {
+            checked.set(true);
+            assert_eq!(fs::read_to_string(previous).unwrap(), "old");
+            assert!(paths.iter().skip(1).all(|path| !path.exists()));
+            assert_eq!(git(root, &["rev-parse", "HEAD"]).unwrap(), before);
+            Ok(())
+        })
+        .unwrap();
+    assert!(checked.get());
 }

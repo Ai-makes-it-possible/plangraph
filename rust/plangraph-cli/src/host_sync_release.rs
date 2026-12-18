@@ -77,7 +77,7 @@ pub(crate) fn binary_dir(home: &Path) -> PathBuf {
 
 fn install(repo: &Path, home: &Path, keeper: bool) -> io::Result<()> {
     install_with(repo, home, keeper, plan::plan, |_| Ok(()))?;
-    super::host_profile::observe_local_release(repo, home)
+    super::host_profile::observe_local_release(repo, home, |_| Ok(()))
 }
 
 fn release_inputs_clean(repo: &Path) -> io::Result<bool> {

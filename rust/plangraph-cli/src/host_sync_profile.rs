@@ -34,6 +34,30 @@ fn read_optional(path: &Path) -> io::Result<String> {
     }
 }
 
+/// Every file mutated by applying a profile, including an interrupted rollout marker.
+pub(crate) fn projection_paths(home: &Path) -> Vec<PathBuf> {
+    let env = home.join(ENV_FILE);
+    [
+        home.join(".config/plangraph/plangraph.env"),
+        env.with_extension("pending"),
+        env,
+    ]
+    .into_iter()
+    .chain(UNITS.map(|unit| drop_in(home, unit)))
+    .collect()
+}
+
+/// Restore the environment of running units after their profile files are rolled back.
+pub(crate) fn restore_projection() -> io::Result<()> {
+    systemctl(&["daemon-reload"])?;
+    for unit in UNITS {
+        if main_pid(unit)?.is_some() {
+            systemctl(&["try-restart", unit])?;
+        }
+    }
+    Ok(())
+}
+
 /// Publish a file only when the contents changed.
 fn write_changed(path: &Path, text: &str) -> io::Result<bool> {
     if read_optional(path)? == text && path.is_file() {
@@ -125,7 +149,11 @@ fn changed_keys(
 }
 
 /// Apply and read back the profile for the installed worker units.
-fn apply(home: &Path, profile: &HostProfile) -> io::Result<()> {
+fn apply(
+    home: &Path,
+    profile: &HostProfile,
+    mut capture: impl FnMut(&[PathBuf]) -> io::Result<()>,
+) -> io::Result<()> {
     let env_path = home.join(ENV_FILE);
     let lock_path = home.join(".config/plangraph/host-profile-apply");
     pg_worker_core::run::record_io::ensure_private_dir(lock_path.parent().unwrap())?;
@@ -148,13 +176,6 @@ fn apply(home: &Path, profile: &HostProfile) -> io::Result<()> {
     let pending_keys: Vec<_> = owned.iter().map(String::as_str).collect();
     let base = home.join(".config/plangraph/plangraph.env");
     let projected = projected_env(&read_optional(&base)?, &generated)?;
-    write_changed(&pending, &pending_keys.join("\n"))?;
-    write_changed(&base, &projected)?;
-
-    let mut updated = write_changed(&env_path, &generated)?;
-    for unit in UNITS {
-        updated |= write_changed(&drop_in(home, unit), DROP_IN)?;
-    }
     let checks: Vec<_> = UNITS
         .into_iter()
         .map(|unit| {
@@ -163,6 +184,14 @@ fn apply(home: &Path, profile: &HostProfile) -> io::Result<()> {
                 .map_err(|error| io::Error::other(format!("{unit}: {error}")))
         })
         .collect::<io::Result<_>>()?;
+    capture(&projection_paths(home))?;
+    write_changed(&pending, &pending_keys.join("\n"))?;
+    write_changed(&base, &projected)?;
+
+    let mut updated = write_changed(&env_path, &generated)?;
+    for unit in UNITS {
+        updated |= write_changed(&drop_in(home, unit), DROP_IN)?;
+    }
     if updated || recovering || checks.iter().any(|(_, keys)| !keys.is_empty()) {
         systemctl(&["daemon-reload"])?;
     }
@@ -187,6 +216,16 @@ pub(crate) fn apply_for_host(
     home: &Path,
     host: &str,
 ) -> io::Result<Option<Vec<String>>> {
+    apply_for_host_with(repo, home, host, |_| Ok(()))
+}
+
+/// Apply the profile after offering its projection destinations to the release transaction.
+fn apply_for_host_with(
+    repo: &Path,
+    home: &Path,
+    host: &str,
+    capture: impl FnMut(&[PathBuf]) -> io::Result<()>,
+) -> io::Result<Option<Vec<String>>> {
     if !pg_worker_core::fleet_series::valid_host(host) {
         return Err(io::Error::other("invalid host profile id"));
     }
@@ -198,7 +237,7 @@ pub(crate) fn apply_for_host(
                 "host profile id does not match its filename",
             ));
         }
-        apply(home, &profile)?;
+        apply(home, &profile, capture)?;
         let drift = profile.drift(&crate::site::host_profile::free_gb(home));
         return Ok(Some(drift.iter().map(ToString::to_string).collect()));
     }
@@ -206,25 +245,43 @@ pub(crate) fn apply_for_host(
 }
 
 /// Apply local profile changes every rollout cycle and report drift in the oversight inbox.
-pub(crate) fn observe_rollout(repo: &Path, home: &Path, host: &str) -> Result<(), String> {
-    let findings =
-        apply_for_host(repo, home, host).unwrap_or_else(|error| Some(vec![error.to_string()]));
+pub(crate) fn observe_rollout(repo: &Path, home: &Path, host: &str) {
+    report(home, host, apply_for_host(repo, home, host));
+}
+
+/// Report profile drift even when the observation inbox is temporarily unavailable.
+fn report(home: &Path, host: &str, result: io::Result<Option<Vec<String>>>) {
+    let findings = result.unwrap_or_else(|error| Some(vec![error.to_string()]));
     if let Some(findings) = findings {
         for finding in &findings {
             eprintln!("DRIFT {finding}");
         }
-        crate::oversight::host_profile_observation(home, host, findings)?;
+        if let Err(error) = crate::oversight::host_profile_observation(home, host, findings) {
+            eprintln!("DRIFT cannot record host profile observation: {error}");
+        }
     }
-    Ok(())
 }
 
-/// Apply the local worker's profile during an explicit release installation.
-pub(crate) fn observe_local_release(repo: &Path, home: &Path) -> io::Result<()> {
+/// Apply the local profile and include its projection in the release rollback journal.
+pub(crate) fn observe_local_release(
+    repo: &Path,
+    home: &Path,
+    mut capture: impl FnMut(&[PathBuf]) -> io::Result<()>,
+) -> io::Result<()> {
     let path = home.join(".config/plangraph/hosts.json");
     if path.try_exists()? {
         let registry =
             pg_worker_core::hosts::HostRegistry::load(&path).map_err(io::Error::other)?;
-        observe_rollout(repo, home, &registry.self_host).map_err(io::Error::other)?;
+        let mut journal_error = None;
+        let result = apply_for_host_with(repo, home, &registry.self_host, |paths| {
+            capture(paths).inspect_err(|error| {
+                journal_error = Some(error.to_string());
+            })
+        });
+        if let Some(error) = journal_error {
+            return Err(io::Error::other(error));
+        }
+        report(home, &registry.self_host, result);
     }
     Ok(())
 }
@@ -276,7 +333,7 @@ pub(super) fn run(args: &[OsString]) -> i32 {
         .ok_or_else(|| io::Error::other("HOME is not set"))
         .and_then(|home| {
             let profile = HostProfile::load(Path::new(profile)).map_err(io::Error::other)?;
-            apply(&home, &profile)?;
+            apply(&home, &profile, |_| Ok(()))?;
             let drift = profile.drift(&crate::site::host_profile::free_gb(&home));
             for finding in &drift {
                 eprintln!("DRIFT {finding}");
@@ -287,4 +344,18 @@ pub(super) fn run(args: &[OsString]) -> i32 {
         eprintln!("FAIL host profile: {error}");
         1
     })
+}
+
+/// A locked or corrupt observation store cannot fence host profile processing.
+#[test]
+fn profile_report_does_not_propagate_a_broken_inbox() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let inbox = home.join(".local/state/plangraph/oversight/inbox/attended-impl/open/fixture.json");
+    fs::create_dir_all(inbox.parent().unwrap()).unwrap();
+    fs::write(&inbox, "{").unwrap();
+    let findings = vec!["fixture drift".into()];
+    assert!(crate::oversight::host_profile_observation(home, "fixture", findings.clone()).is_err());
+    report(home, "fixture", Ok(Some(findings)));
+    assert_eq!(fs::read_to_string(inbox).unwrap(), "{");
 }

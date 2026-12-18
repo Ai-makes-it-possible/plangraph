@@ -77,7 +77,7 @@ impl Cycle<'_> {
         let pending = state.join("rollout-restore.json");
         self.recover(&pending, &shared)?;
         self.step = "host-profile";
-        crate::host_sync::host_profile::observe_rollout(repo, self.home, &config.host)?;
+        crate::host_sync::host_profile::observe_rollout(repo, self.home, &config.host);
         self.step = "fetch";
         self.sha = fetch_main(repo).map_err(|e| e.to_string())?;
         if !super::object_id(&self.sha) {
