@@ -22,7 +22,13 @@ pub(super) fn gone(record: &Value) -> Option<u32> {
         }
     }
     let child = record["pid"].as_u64().and_then(valid_pid);
-    if child.is_some_and(|pid| !pid_gone(pid, record["pid_start"].as_u64())) {
+    let child_start = record["pid_start"].as_u64();
+    let legacy_sidecar =
+        record["supervisor_pid"].is_null() && record["supervisor_stderr_path"].is_string();
+    // A bare child PID in a sidecar-era record cannot establish live ownership.
+    if (!legacy_sidecar || child_start.is_some())
+        && child.is_some_and(|pid| !pid_gone(pid, child_start))
+    {
         return None;
     }
     let pid = if record["supervisor_pid"].is_null() {

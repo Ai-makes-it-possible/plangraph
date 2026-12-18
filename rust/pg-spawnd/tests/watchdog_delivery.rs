@@ -9,7 +9,7 @@ use std::{
     env, fs,
     path::Path,
     process::{Command, Output},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 /// Run the actual Python caller with the checkout's Rust reconciliation helper.
@@ -136,6 +136,64 @@ fn invalid_cap_keeps_findings_and_resumes_after_restart() {
     for (id, event) in saved {
         assert_eq!(resumed.get(&id), Some(&event));
     }
+}
+
+/// The first tick spends one delivery batch on the newest run even with an older backlog.
+#[test]
+fn first_tick_delivers_fresh_attempt_during_historical_backlog() {
+    let fixture = tempfile::tempdir().unwrap();
+    let state = fixture.path();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let old_ended = now - 7 * 86_400;
+    let fresh_id = "run-fresh";
+    for (id, ended) in (0..26)
+        .map(|number| (format!("run-{number}"), old_ended))
+        .chain([(fresh_id.to_owned(), now - 60)])
+    {
+        let record = json!({
+            "run_id": id, "started": ended - 60, "ended": ended,
+            "status": "completed", "role": "implement", "exit_code": 0
+        });
+        write_run(state, &id, &record.to_string());
+    }
+
+    let spawnd = test_python::cargo_binary("pg-spawnd").unwrap();
+    let output = capture_with_environment_until(
+        watchdog_command(state)
+            .env("PATH", spawnd.parent().unwrap())
+            .env("PG_URL", "fixture")
+            .env("PG_TOKEN_FILE", state.join("unused-token"))
+            .args([
+                "-c",
+                r#"
+import json, sys
+from contextlib import redirect_stdout
+from unittest.mock import patch
+from plangraph.spawner import stall_watchdog
+
+with (patch('plangraph.spawner.runner.spawn_service'),
+      patch.object(stall_watchdog, 'read_claims', return_value=[]),
+      patch('plangraph.spawner.notify.KeeperSink.spawn_attempt') as delivered,
+      redirect_stdout(sys.stderr)):
+    status = stall_watchdog.main(['tick'])
+print(json.dumps([call.args[0]['attempt_id'] for call in delivered.call_args_list]))
+raise SystemExit(status)
+"#,
+            ]),
+        Instant::now() + Duration::from_secs(30),
+    )
+    .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let delivered: Vec<String> = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(delivered.len(), 25, "{output:?}");
+    assert_eq!(delivered.first().map(String::as_str), Some(fresh_id));
+    assert_eq!(
+        fs::read_to_string(state.join("runs").join(fresh_id).join("attempt.delivered")).unwrap(),
+        "delivered\n"
+    );
 }
 
 /// A corrupt record produces one durable, retryable notification across reconciliation.

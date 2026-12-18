@@ -5,6 +5,26 @@ use std::process::Command;
 #[cfg(unix)]
 #[test]
 fn ci_select_landing_modes_share_one_fixture_build() {
+    assert_shared_cli_build(&[
+        "tests/test_landing_modes.py::test_an_unknown_mode_is_refused_before_anything_is_asked_of_github",
+        "tests/test_landing_modes.py::test_single_pr_refuses_a_train_of_several_parts",
+    ]);
+}
+
+/// Both workers acquire the remote prompt CLI during pytest setup through the session fixture.
+#[cfg(unix)]
+#[test]
+fn remote_prompt_setup_shares_one_fixture_build() {
+    assert_shared_cli_build(&[
+        "--dist=each",
+        "--setup-only",
+        "tests/test_spawner_overflow.py::test_remote_prompt_bytes[newline]",
+    ]);
+}
+
+/// Run pytest against a Cargo double and count calls to build the checkout CLI.
+#[cfg(unix)]
+fn assert_shared_cli_build(args: &[&str]) {
     use std::{env, fs, path::Path};
 
     let temp = tempfile::tempdir().unwrap();
@@ -39,13 +59,15 @@ esac
         .env_remove("PYTEST_SHARD")
         .args(["-m", "pytest", "-q", "-n", "2", "--basetemp"])
         .arg(root.join("workers"))
-        .args([
-            "tests/test_landing_modes.py::test_an_unknown_mode_is_refused_before_anything_is_asked_of_github",
-            "tests/test_landing_modes.py::test_single_pr_refuses_a_train_of_several_parts",
-        ])
-        .output().unwrap();
+        .args(args)
+        .output()
+        .unwrap();
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(fs::read_to_string(calls).unwrap(), "build\n");
+    assert_eq!(
+        fs::read_to_string(calls).unwrap_or_default(),
+        "build\n",
+        "{output:?}"
+    );
 }
 
 /// The matrix gate reaches the Rust CLI when pytest runs the module in isolation.
@@ -111,6 +133,33 @@ fn ci_select_entry_preserves_landing_fixture_cli_precedence() {
             std::fs::canonicalize(expected).unwrap()
         );
     }
+}
+
+/// Find the same-build spawner even when the fixture's PATH excludes it.
+#[test]
+fn ci_select_entry_reports_the_fixture_spawner_beside_the_bridge() {
+    let temp = tempfile::tempdir().unwrap();
+    let bridge = temp.path().join("fixture bridge");
+    let spawner = bridge.with_file_name(format!("pg-spawnd{}", std::env::consts::EXE_SUFFIX));
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .args(["ci", "executable", "--spawnd"])
+            .env("PLANGRAPH_CI_BIN", &bridge)
+            .env_remove("PLANGRAPH_TEST_CLI")
+            .env_remove("PATH")
+            .output()
+            .unwrap()
+    };
+    let absent = run();
+    assert!(absent.status.success(), "{absent:?}");
+    assert!(absent.stdout.is_empty(), "{absent:?}");
+    std::fs::write(&spawner, "fixture").unwrap();
+    let present = run();
+    assert!(present.status.success(), "{present:?}");
+    assert_eq!(
+        String::from_utf8(present.stdout).unwrap().trim(),
+        spawner.to_str().unwrap()
+    );
 }
 
 /// Ask Cargo for the checkout CLI, even when an older binary occupies its target directory.
