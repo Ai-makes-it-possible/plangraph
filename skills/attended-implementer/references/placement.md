@@ -11,7 +11,7 @@ Read before you start a job that needs memory, CPU or disk, and at each oversigh
 
 ## Measure
 
-Collect these readings on each host with a short remote command.
+Collect these readings from each host through `pg-spawnd health` or a short remote command.
 
 - available memory: `free -m`, the `available` column;
 - swap in use: `free -m`, the swap row; any swap use on a host is a warning;
@@ -37,9 +37,10 @@ fix the authorised host state after backup. Fill the places that remain availabl
   The launcher assigns the per-run `CARGO_TARGET_DIR` and owns its cleanup. Inherit it and
   build one package at a time. Leave the target and its cleanup to the launcher. Remove the
   run's scratch checkout when it reports. Never run in a live checkout.
-- On the assigned host, start the run with `tools/plangraph-spawn spawn` or launch a
-  coordinator session as described in the coordination reference. Keep those processes
-  outside your own session.
+- Start runs on their assigned host through `tools/plangraph-spawn spawn`. For sessions
+  that need a checkout and tests, set the host in their launch configuration.
+- Launch coordinator sessions as described in the coordination reference. Keep spawned runs
+  and coordinator sessions outside your own session.
 - On the controller no in-process Claude subagent runs; the attended session only reads, thinks and edits.
 
 ## Spread finding

@@ -8,7 +8,10 @@ use std::path::{Path, PathBuf};
 const TAIL: u64 = 256 * 1024;
 
 /// Read live tracked sessions and their most recent activity.
-pub(super) fn read(ctx: &Context<'_>, include_usage: bool) -> Result<Vec<Session>, String> {
+pub(super) fn read(
+    ctx: &Context<'_>,
+    include_usage: bool,
+) -> Result<(Vec<Session>, usize), String> {
     let routing = ctx
         .probe
         .setting("ROUTING_STATE_DIR")
@@ -22,89 +25,104 @@ pub(super) fn read(ctx: &Context<'_>, include_usage: bool) -> Result<Vec<Session
         log_failed: false,
     };
     let mut sessions = Vec::new();
+    let mut unreadable = 0;
     for path in ctx.probe.list_dir(&records)? {
         if path.extension().is_none_or(|ext| ext != "json") {
             continue;
         }
-        let Some(bytes) = ctx.probe.read_file(&path)? else {
-            continue;
-        };
-        let value = serde_json::from_slice(&bytes).map_err(|_| "invalid launch session record")?;
-        let record = Record { path, value };
-        let Some(pid) = record.u64("pid").and_then(|pid| u32::try_from(pid).ok()) else {
-            continue;
-        };
-        if record.stopped() {
-            continue;
+        match read_one(ctx, &host, path, include_usage) {
+            Ok(Some(session)) => sessions.push(session),
+            Ok(None) => (),
+            Err(_) => unreadable += 1,
         }
-        match host.process(pid) {
-            Process::Live(start) if record.u64("pid_start") == Some(start) => (),
-            Process::Live(_) | Process::Gone => continue,
-            Process::Unknown => return Err("cannot read launcher process identity".into()),
+    }
+    Ok((sessions, unreadable))
+}
+
+/// Read one launch record so an unreadable file or process cannot hide other sessions.
+fn read_one(
+    ctx: &Context<'_>,
+    host: &System,
+    path: PathBuf,
+    include_usage: bool,
+) -> Result<Option<Session>, String> {
+    let Some(bytes) = ctx.probe.read_file(&path)? else {
+        return Ok(None);
+    };
+    let value = serde_json::from_slice(&bytes).map_err(|_| "invalid launch session record")?;
+    let record = Record { path, value };
+    let Some(pid) = record.u64("pid").and_then(|pid| u32::try_from(pid).ok()) else {
+        return Ok(None);
+    };
+    if record.stopped() {
+        return Ok(None);
+    }
+    match host.process(pid) {
+        Process::Live(start) if record.u64("pid_start") == Some(start) => (),
+        Process::Live(_) | Process::Gone => return Ok(None),
+        Process::Unknown => return Err("cannot read launcher process identity".into()),
+    }
+    let id = record
+        .handle()
+        .map(str::to_owned)
+        .unwrap_or_else(|| record.label());
+    let role = record.str("role").unwrap_or("unknown").to_owned();
+    let transcript = source(ctx, &record)?;
+    let activity = transcript
+        .as_ref()
+        .map(|path| ctx.probe.stat(path))
+        .transpose()?
+        .flatten()
+        .map(|meta| meta.modified)
+        .or_else(|| {
+            host.activity_ts(&record)
+                .and_then(|at| i64::try_from(at).ok())
+        });
+    let open = if ctx.check.id != "session.silent" {
+        None
+    } else if record.agent() == Agent::Claude {
+        host.job_state(&record).and_then(|job| {
+            if job.state == "working" {
+                Some(true)
+            } else {
+                job.tasks.map(|tasks| tasks > 0)
+            }
+        })
+    } else {
+        let from_record = record
+            .value
+            .get("open_task")
+            .and_then(Value::as_bool)
+            .or_else(|| {
+                record
+                    .value
+                    .get("tasks")
+                    .and_then(Value::as_u64)
+                    .map(|tasks| tasks > 0)
+            });
+        match (from_record, transcript.as_deref()) {
+            (Some(open), _) => Some(open),
+            (None, Some(path)) => tail_rows(ctx, path)?.iter().find_map(task_marker),
+            (None, None) => None,
         }
-        let id = record
-            .handle()
-            .map(str::to_owned)
-            .unwrap_or_else(|| record.label());
-        let role = record.str("role").unwrap_or("unknown").to_owned();
-        let transcript = source(ctx, &record)?;
-        let activity = transcript
+    };
+    let usage = if include_usage {
+        transcript
             .as_ref()
-            .map(|path| ctx.probe.stat(path))
+            .map(|path| usage(ctx, &record, path))
             .transpose()?
             .flatten()
-            .map(|meta| meta.modified)
-            .or_else(|| {
-                host.activity_ts(&record)
-                    .and_then(|at| i64::try_from(at).ok())
-            });
-        let open = if ctx.check.id != "session.silent" {
-            None
-        } else if record.agent() == Agent::Claude {
-            host.job_state(&record).and_then(|job| {
-                if job.state == "working" {
-                    Some(true)
-                } else {
-                    job.tasks.map(|tasks| tasks > 0)
-                }
-            })
-        } else {
-            let from_record = record
-                .value
-                .get("open_task")
-                .and_then(Value::as_bool)
-                .or_else(|| {
-                    record
-                        .value
-                        .get("tasks")
-                        .and_then(Value::as_u64)
-                        .map(|tasks| tasks > 0)
-                });
-            match (from_record, transcript.as_deref()) {
-                (Some(open), _) => Some(open),
-                (None, Some(path)) => tail_rows(ctx, path)?.iter().find_map(task_marker),
-                (None, None) => None,
-            }
-        };
-        let usage = if include_usage {
-            transcript
-                .as_ref()
-                .map(|path| usage(ctx, &record, path))
-                .transpose()?
-                .flatten()
-        } else {
-            None
-        };
-        sessions.push(Session {
-            id,
-            role,
-            activity,
-            open,
-            children: host.has_children(pid),
-            usage,
-        });
-    }
-    Ok(sessions)
+    } else {
+        None
+    };
+    Ok(Some(Session {
+        id,
+        role,
+        activity,
+        open,
+        children: host.has_children(pid),
+        usage,
+    }))
 }
 
 /// Resolve the transcript location for a tracked session.
@@ -225,16 +243,35 @@ fn registry_window(ctx: &Context<'_>, model: Option<&str>) -> Result<Option<u64>
         return Ok(None);
     };
     let registry: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid model registry")?;
+    Ok(model_window(&registry, model))
+}
+
+/// Resolve a window from canonical and older registry layouts.
+fn model_window(registry: &Value, model: &str) -> Option<u64> {
     let models = &registry["models"];
     let row = models
         .as_array()
         .and_then(|models| models.iter().find(|row| row["id"] == model))
         .or_else(|| models.get(model));
-    Ok(row.and_then(|row| {
-        row["context_window"]
+    row.and_then(|row| {
+        row["context_advertised"]
             .as_u64()
+            .or_else(|| row["context_usable"]["tokens"].as_u64())
+            .or_else(|| row["context_window"].as_u64())
             .or_else(|| row["context_tokens"].as_u64())
-    }))
+    })
+}
+
+/// A transcript without a window can use either canonical context field.
+#[test]
+fn session_uses_canonical_registry_context_fields() {
+    let registry = serde_json::json!({"models": {
+        "advertised": {"context_advertised": 200000, "context_usable": {"tokens": 120000}},
+        "usable": {"context_usable": {"tokens": 32000}}
+    }});
+    assert_eq!(model_window(&registry, "advertised"), Some(200000));
+    assert_eq!(model_window(&registry, "usable"), Some(32000));
+    assert_eq!(model_window(&registry, "unknown"), None);
 }
 
 #[cfg(test)]
@@ -296,7 +333,8 @@ fn reads_only_the_live_launch_and_its_transcript_tail() {
             "last_token_usage":{"input_tokens":80},"model_context_window":100}}})
     );
     probe.file(transcript, 2, 100, tail);
-    let rows = read(
+    probe.file(records.join("corrupt.json"), 3, 100, "{");
+    let (rows, missing) = read(
         &Context {
             check: &config::Check::test("session.silent", 60),
             config: &config::Config::parse(config::BUILTIN).unwrap(),
@@ -312,6 +350,7 @@ fn reads_only_the_live_launch_and_its_transcript_tail() {
         true,
     )
     .unwrap();
+    assert_eq!(missing, 1);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, "live");
     assert_eq!(rows[0].activity, Some(100));

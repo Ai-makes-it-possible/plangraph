@@ -35,8 +35,9 @@ section's pre-work reading without fetching keeper data.
    workarounds in place of the port. For this repair, you may rewrite your own unpushed batch commits.
 3. Stay inside the item's files. Extend the existing implementation of each capability.
    Add no second copy.
-   Apply [test-coverage](../test-coverage/SKILL.md) in a fix round. Run only the named
-   failing tests until green, then run the affected suite once.
+   Apply [test coverage](../test-coverage/SKILL.md) in a fix round. When a check, CI job or
+   finding names failing tests, run only those tests. Fix and rerun them until green, then
+   run the affected suite once. Never start a fix round with the full suite.
    For a failing test or review finding, commit a regression test for the whole class and record the search in the commit body as `Class-Search: <pattern> -> <n> hits, <m> changed`.
 4. Before the commit run the pre-commit checks in the procedures and fix until green.
    A Rust file under `tests/` or with `#[test]` never starts Python bare

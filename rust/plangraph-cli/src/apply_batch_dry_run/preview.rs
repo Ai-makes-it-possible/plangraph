@@ -34,6 +34,7 @@ pub(super) fn run<'py>(
     live: &Bound<'py, PyModule>,
     request: Request<'py>,
     options: &Options,
+    timeout: &Bound<'py, PyAny>,
     required: bool,
 ) -> PyResult<Option<Report>> {
     let py = live.py();
@@ -41,31 +42,27 @@ pub(super) fn run<'py>(
         .getattr("Session")?
         .call1((&options.url, &request.token))?;
     let transport = py.import("apply_batch_transport")?;
-    let timeout = transport.call_method1("timeout_seconds", (&options.timeout,))?;
     session.setattr("mutation_timeout", timeout)?;
     let mut lines = Vec::new();
-    match session.call_method1("get", ("whoami",)) {
-        Ok(identity) => {
+    let lookup = session
+        .call_method1("get", ("whoami",))
+        .and_then(|identity| {
             let identity = identity.cast_into::<PyDict>()?;
             let name: String = identity.call_method1("get", ("name", ""))?.extract()?;
             let role: String = identity.call_method1("get", ("role", ""))?.extract()?;
             lines.push(format!("acting as {name} ({role})"));
             let granted = if role == "l1" {
-                match session.call_method1("get", ("apply_grants",)) {
-                    Ok(value) => value.call_method1("get", ("grants",))?.is_truthy()?,
-                    Err(error) => {
-                        return Ok(Report::refuse(
-                            2,
-                            format!(
-                                "error: apply grants lookup failed: {}",
-                                error.value(py).str()?
-                            ),
-                        ))
-                    }
-                }
+                session
+                    .call_method1("get", ("apply_grants",))?
+                    .call_method1("get", ("grants",))?
+                    .is_truthy()?
             } else {
                 role == "router"
             };
+            Ok((name, role, granted))
+        });
+    match lookup {
+        Ok((name, role, granted)) => {
             let principal: String = request.principal.extract()?;
             if name != principal || !granted {
                 return Ok(Report::refuse(1, format!("error: principal mismatch: batch wants {principal:?} (router or granted l1), token acts as {name:?} ({role})")));
@@ -78,20 +75,27 @@ pub(super) fn run<'py>(
             }
         }
         Err(error) => {
+            let identity_read = !lines.is_empty();
             let error = error.value(py);
             let code: String = error.getattr("code")?.extract()?;
             let msg: String = error.getattr("msg")?.extract()?;
-            if code == "unreachable" && !required && !msg.contains("whoami reply") {
+            if !identity_read && code == "unreachable" && !required && !msg.contains("whoami reply")
+            {
                 return Ok(None);
             }
+            let lookup = if identity_read {
+                "apply grants lookup"
+            } else {
+                "whoami"
+            };
             if !options.allow_no_whoami || options.per_op {
                 return Ok(Report::refuse(
                     2,
-                    format!("error: whoami failed: {code} {msg}"),
+                    format!("error: {lookup} failed: {code} {msg}"),
                 ));
             }
             lines.push(format!(
-                "warning: whoami failed ({code}) {msg}, continuing due to --allow-no-whoami"
+                "warning: {lookup} failed ({code}) {msg}, continuing due to --allow-no-whoami"
             ));
         }
     }

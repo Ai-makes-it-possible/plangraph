@@ -108,15 +108,24 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
             }
         }
     }
-    let idle = writer_balance::observe(
+    let idle = match writer_balance::observe(
         ctx.home,
         repo,
         &state.join("host-ready"),
         &starts,
         &ctx.prior["idle_hosts"],
         ctx.now,
-    )?;
-    signals.extend(idle.values().filter_map(|row| idle_alarm(row, ctx.now)));
+    ) {
+        Ok((idle, missing)) => {
+            invalid += missing;
+            signals.extend(idle.values().filter_map(|row| idle_alarm(row, ctx.now)));
+            json!(idle)
+        }
+        Err(_) => {
+            invalid += 1;
+            ctx.prior["idle_hosts"].clone()
+        }
+    };
     Ok(Observation {
         data: json!({"signals":signals.len(),"idle_hosts":idle}),
         signals,

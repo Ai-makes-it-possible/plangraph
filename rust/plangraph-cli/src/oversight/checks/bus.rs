@@ -7,11 +7,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 const PAGE_LIMIT: usize = 1000;
+const ASK_RETENTION_SECONDS: i64 = 7 * 24 * 60 * 60;
 
 #[derive(Default, Deserialize, Serialize)]
 pub(super) struct Cursor {
     seq: u64,
     asks: BTreeMap<String, Ask>,
+}
+
+impl Cursor {
+    /// Discard asks after the response tracking window ends.
+    pub(super) fn expire(&mut self, now: i64) {
+        self.asks
+            .retain(|_, ask| now.saturating_sub(ask.at) <= ASK_RETENTION_SECONDS);
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -55,6 +64,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let document: Value =
         serde_json::from_slice(&bytes).map_err(|_| "invalid keeper messages response")?;
     let count = read_page(&mut cursor, &document["rows"])?;
+    cursor.expire(ctx.now);
     if count == PAGE_LIMIT {
         // A later page may contain a reply, so publish no conclusion until caught up.
         return Ok(Observation {
@@ -64,16 +74,14 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
             complete: false,
         });
     }
-    let known_live: BTreeSet<_> = sessions::read_sessions(ctx, false)?
-        .into_iter()
-        .map(|session| session.role)
-        .collect();
+    let (sessions, unreadable) = sessions::read_sessions(ctx, false)?;
+    let known_live: BTreeSet<_> = sessions.into_iter().map(|session| session.role).collect();
     let signals = pending(&cursor, &known_live, ctx.now, ctx.check.limit);
     Ok(Observation {
-        blind: None,
+        blind: (unreadable > 0).then(|| format!("{unreadable} session records are unreadable")),
         signals,
         data: json!(cursor),
-        complete: true,
+        complete: unreadable == 0,
     })
 }
 
@@ -92,7 +100,10 @@ pub(super) fn read_page(cursor: &mut Cursor, page: &Value) -> Result<usize, Stri
         }
         let recipient = row["to"].as_str().ok_or("message has no recipient")?;
         let body = &row["body"];
-        let text = body["text"].as_str().unwrap_or_default();
+        let text = body
+            .as_str()
+            .or_else(|| body["text"].as_str())
+            .unwrap_or_default();
         let structured = serde_json::from_str::<Value>(text).ok();
         let body = structured.as_ref().unwrap_or(body);
         let mut words = text.split_whitespace();

@@ -27,8 +27,17 @@ fn schema_mismatch_fires() {
 
 #[test]
 fn keeper_down_still_writes_the_finding() {
-    use crate::oversight::inbox::{Reading, Store};
+    use crate::oversight::{
+        config::{Config, BUILTIN},
+        inbox::{Reading, Store},
+    };
 
+    let config = Config::parse(BUILTIN).unwrap();
+    let check = config
+        .check
+        .iter()
+        .find(|check| check.id == "keeper.health")
+        .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path());
     let (signals, streak) = health(Err("offline".into()), 0, 2, || Ok(1)).unwrap();
@@ -41,7 +50,7 @@ fn keeper_down_still_writes_the_finding() {
                     host: "fixture",
                     check: "keeper.health",
                     probe: None,
-                    dedup: "keeper.health:<host>:<subject>",
+                    dedup: &check.dedup,
                     to: &["overseer".into()],
                     now: 10_000,
                     period: 120,
@@ -53,7 +62,9 @@ fn keeper_down_still_writes_the_finding() {
         })
         .unwrap();
     let inbox = store.read().unwrap();
-    assert_eq!(inbox.list("overseer", 10_000)[0].severity, Severity::Urgent);
+    let finding = inbox.list("overseer", 10_000)[0];
+    assert_eq!(finding.severity, Severity::Urgent);
+    assert_eq!(finding.key, "keeper.health:fixture:unreachable");
 }
 
 #[test]

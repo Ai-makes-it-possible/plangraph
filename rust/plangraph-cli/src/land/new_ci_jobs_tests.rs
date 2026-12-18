@@ -196,3 +196,39 @@ fn matrix_job_identity_is_exact_and_rejects_unknown_overrides() {
         "dynamic_matrix_axis"
     );
 }
+
+/// Beta checks the reviewed source even when the builder replays it on a new parent.
+#[test]
+fn beta_checks_new_jobs_on_the_original_reviewed_part() {
+    let fixture = Fx::new();
+    let repo = fixture.path();
+    let base = fixture.base();
+    g(repo, &["update-ref", "refs/remotes/origin/main", &base]);
+    let path = ".github/workflows/new.yml";
+    std::fs::create_dir_all(repo.join(".github/workflows")).unwrap();
+    let source = fixture.commit(&base, path, "jobs:\n  added: {}\n");
+    let first = fixture.commit(&base, "prefix", "prefix");
+    let mut native = crate::land::build_tests::part(2, &source, None);
+    native.own_base = Some(base.clone());
+    let manifest = crate::land::build::build(&fixture.input(
+        vec![crate::land::build_tests::part(1, &first, None), native],
+        "",
+        None,
+    ))
+    .unwrap()
+    .manifest
+    .unwrap();
+    assert_ne!(
+        g(repo, &["rev-parse", &format!("{}^2", manifest.train_sha)]),
+        source
+    );
+    crate::land::delivery::record(repo, &manifest).unwrap();
+    let proof = with_beta_sources(repo, &manifest.train_sha, |repo, base, head, sources| {
+        check_with(repo, base, head, sources, |job_path, key, _, sha| {
+            assert_eq!((job_path, key, sha), (path, "added", source.as_str()));
+            Ok("proof".into())
+        })
+    })
+    .unwrap();
+    assert_eq!(proof, ["proof"]);
+}

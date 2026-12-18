@@ -347,13 +347,6 @@ fn verify_published(home: &Path, repo: &Path, row: &Intake) -> Result<Value, Str
 
 /// Advance alpha-good only to a newer green alpha ancestor that includes current main.
 fn advance_good(repo: &Path, head: &str) -> Result<(), String> {
-    let Some(alpha) = refresh_published_alpha(repo)? else {
-        return Ok(());
-    };
-    let main = cut_gate::resolve("alpha", repo, ORIGIN_MAIN)?;
-    if !git::is_ancestor(repo, &main, head)? || !git::is_ancestor(repo, head, &alpha)? {
-        return Ok(());
-    }
     let common = git::out(
         repo,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -363,6 +356,13 @@ fn advance_good(repo: &Path, head: &str) -> Result<(), String> {
         Duration::from_secs(60),
     )
     .map_err(|error| error.to_string())?;
+    let Some(alpha) = refresh_published_alpha(repo)? else {
+        return Ok(());
+    };
+    let main = cut_gate::resolve("alpha", repo, ORIGIN_MAIN)?;
+    if !git::is_ancestor(repo, &main, head)? || !git::is_ancestor(repo, head, &alpha)? {
+        return Ok(());
+    }
     let current = cut_gate::resolve("alpha", repo, GOOD).ok();
     if let Some(old) = current.as_deref() {
         if !git::is_ancestor(repo, old, head)? {

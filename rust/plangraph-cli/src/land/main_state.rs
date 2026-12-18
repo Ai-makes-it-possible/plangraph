@@ -175,17 +175,33 @@ fn skip_allowed(matrix: &Matrix, attempt: &Attempt, suite: &str) -> bool {
         })
 }
 
-fn expected_ok(matrix: &Matrix, attempt: &Attempt) -> bool {
-    let Some(expected) = matrix.tiers.get(&attempt.tier) else {
-        return false;
-    };
-    expected.iter().all(|(name, suite)| {
-        let skips = skip_allowed(matrix, attempt, suite);
-        attempt
-            .jobs
+/// Report every required job's satisfaction and conclusion, including absent jobs.
+pub(crate) fn expected_jobs<'a>(
+    matrix: &'a Matrix,
+    attempt: &'a Attempt,
+) -> Option<impl Iterator<Item = (&'a str, bool, &'a str)>> {
+    Some(
+        matrix
+            .tiers
+            .get(&attempt.tier)?
             .iter()
-            .any(|j| &j.name == name && job_ok(j, skips))
-    })
+            .map(|(name, suite)| {
+                let skips = skip_allowed(matrix, attempt, suite);
+                let mut jobs = attempt.jobs.iter().filter(|job| &job.name == name);
+                let first = jobs.next();
+                let ok = first.is_some_and(|job| job_ok(job, skips))
+                    || jobs.any(|job| job_ok(job, skips));
+                let conclusion = first
+                    .and_then(|job| job.conclusion.as_deref())
+                    .unwrap_or("missing");
+                (name.as_str(), ok, conclusion)
+            }),
+    )
+}
+
+/// Require every configured job for this attempt's suite selection.
+fn expected_ok(matrix: &Matrix, attempt: &Attempt) -> bool {
+    expected_jobs(matrix, attempt).is_some_and(|mut jobs| jobs.all(|(_, ok, _)| ok))
 }
 
 fn complete_green(matrix: &Matrix, attempt: &Attempt) -> bool {

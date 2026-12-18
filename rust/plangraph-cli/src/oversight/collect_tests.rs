@@ -102,3 +102,39 @@ fn cached_remote_finding_retains_the_host_for_acknowledgement() {
         .unwrap();
     assert_eq!(target.id, "fixture");
 }
+
+/// A corrupt or unwritable per-host cache leaves the rest of the collection available.
+#[test]
+fn one_cache_failure_does_not_abort_collection() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path());
+    let target = |id: &str| Target {
+        id: id.into(),
+        route: None,
+    };
+    let targets = [
+        target("broken-read"),
+        target("broken-write"),
+        target("healthy"),
+    ];
+    let cache = dir.path().join("collect/overseer");
+    std::fs::create_dir_all(cache.join("broken-write.json")).unwrap();
+    std::fs::write(cache.join("broken-read.json"), "{").unwrap();
+    let rows = collect(&store, "overseer", 1000, &targets, |target, _| {
+        if target.id == "broken-read" {
+            Err("offline".into())
+        } else {
+            Ok(format!("RUNNER OK {} 0s\n[]", target.id))
+        }
+    })
+    .unwrap();
+    assert_eq!(
+        rows.iter().map(|row| row.line.as_str()).collect::<Vec<_>>(),
+        [
+            "RUNNER STALE broken-read unknown",
+            "RUNNER STALE broken-write unknown",
+            "RUNNER OK healthy 0s"
+        ]
+    );
+    assert_eq!(store.read().unwrap().list("overseer", 1000).len(), 2);
+}

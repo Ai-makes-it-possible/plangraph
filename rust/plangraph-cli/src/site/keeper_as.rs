@@ -87,7 +87,12 @@ fn preview_args(mut args: &[String]) -> Option<Vec<String>> {
     let [verb, flags @ ..] = args else {
         return None;
     };
-    if verb != "define" || !flags.iter().any(|flag| matches("--check", flag)) {
+    if verb != "define"
+        || !flags.iter().take_while(|flag| *flag != "--").any(|flag| {
+            let option = flag.split('=').next().unwrap_or_default();
+            crate::keeper_define::preview_flag(option) == "--check"
+        })
+    {
         return None;
     }
     let mut native = vec!["keeper".into(), verb.clone()];
@@ -99,7 +104,11 @@ fn preview_args(mut args: &[String]) -> Option<Vec<String>> {
         }
     }));
     if json && !flags.iter().any(|flag| flag == "--json") {
-        native.push("--json".into());
+        let end = native
+            .iter()
+            .position(|flag| flag == "--")
+            .unwrap_or(native.len());
+        native.insert(end, "--json".into());
     }
     Some(native)
 }

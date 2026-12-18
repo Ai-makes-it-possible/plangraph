@@ -79,29 +79,36 @@ fn beta_regression_disk_growth_with_unreadable_scratch_subtree() {
         "free:/fixture": [{"at": 0, "bytes": 16 * GIB}],
         "root:/tmp": [{"at": 0, "bytes": 100}],
     });
-    let result = super::disk::evaluate(&super::Context {
-        check: config
-            .check
+    for command_error in [false, true] {
+        if command_error {
+            probe
+                .commands
+                .remove("du --summarize --one-file-system --block-size=1 -- /tmp");
+        }
+        let result = super::disk::evaluate(&super::Context {
+            check: config
+                .check
+                .iter()
+                .find(|check| check.id == "disk.growth")
+                .unwrap(),
+            config: &config,
+            probe: &probe,
+            env: &Default::default(),
+            home: Path::new("/fixture"),
+            host: "fixture",
+            roles: &Default::default(),
+            prior: history.clone(),
+            now: 3600,
+            heartbeat_age: None,
+        })
+        .unwrap();
+        assert!(!result.complete && result.blind.is_some());
+        assert!(result
+            .signals
             .iter()
-            .find(|check| check.id == "disk.growth")
-            .unwrap(),
-        config: &config,
-        probe: &probe,
-        env: &Default::default(),
-        home: Path::new("/fixture"),
-        host: "fixture",
-        roles: &Default::default(),
-        prior: history.clone(),
-        now: 3600,
-        heartbeat_age: None,
-    })
-    .unwrap();
-    assert!(!result.complete && result.blind.is_some());
-    assert!(result
-        .signals
-        .iter()
-        .any(|signal| signal.subject == "/fixture"));
-    assert_eq!(result.data["free:/fixture"].as_array().unwrap().len(), 2);
-    assert_eq!(result.data["root:/tmp"], history["root:/tmp"]);
-    assert_eq!(result.data["root:/dev/shm"][0]["bytes"], 30);
+            .any(|signal| signal.subject == "/fixture"));
+        assert_eq!(result.data["free:/fixture"].as_array().unwrap().len(), 2);
+        assert_eq!(result.data["root:/tmp"], history["root:/tmp"]);
+        assert_eq!(result.data["root:/dev/shm"][0]["bytes"], 30);
+    }
 }

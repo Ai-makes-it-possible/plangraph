@@ -114,9 +114,14 @@ pub(super) fn cancel_stale_recovery_base(
     journal: &Path,
     plan: &Plan,
     tip: &str,
+    forge: &mut impl LandingForge,
 ) -> Result<Option<Vec<String>>, String> {
-    if plan.recovery.is_none() || plan.base == tip {
+    let Some(recovery) = plan.recovery.as_ref().filter(|_| plan.base != tip) else {
         return Ok(None);
+    };
+    let source = plan.sources.first().ok_or("tick: missing red source")?;
+    if forge.recovery_retired(source, recovery)? {
+        record_recovery(journal, source, recovery)?;
     }
     std::fs::remove_file(journal)
         .map_err(|error| format!("tick: cancel stale recovery: {error}"))?;
@@ -137,7 +142,7 @@ pub(super) fn finish_plan(
     beta_only: bool,
 ) -> Result<Vec<String>, String> {
     cli::require_base_is_tip(&main.tip, &plan.base)?;
-    let accept = if plan.cap.is_some() {
+    let accept = if beta_only {
         accept.for_promotion()
     } else {
         accept
@@ -197,10 +202,12 @@ pub(super) fn finish_plan(
         for part in &manifest.parts {
             forge.require_part(part.pr, &part.head)?;
         }
-        git::out(
-            repo,
-            &["update-ref", "refs/heads/beta", &manifest.train_sha],
-        )?;
+        if beta_only {
+            git::out(
+                repo,
+                &["update-ref", "refs/heads/beta", &manifest.train_sha],
+            )?;
+        }
     }
     let waiting = dependency_waiting(&plan, &manifest.left_out);
     if beta_only {
@@ -270,6 +277,13 @@ fn settle_recovery(
     let recovery = plan.recovery.as_ref().ok_or("tick: missing recovery")?;
     let source = plan.sources.first().ok_or("tick: missing red source")?;
     forge.retire_red(source, replacement, recovery)?;
+    record_recovery(journal, source, recovery)?;
+    std::fs::remove_file(journal).map_err(|e| format!("tick: finish recovery: {e}"))?;
+    Ok(vec![tick_recovery::report(source, replacement, recovery)])
+}
+
+/// Persist the exact retirement and parked batches, including when resuming after a base change.
+fn record_recovery(journal: &Path, source: &Pull, recovery: &Recovery) -> Result<(), String> {
     let pace_path = journal.with_file_name("train-pace.json");
     let mut pace = train_pace::Pace::read(&pace_path)?;
     pace.record(&source.head, false);
@@ -277,9 +291,7 @@ fn settle_recovery(
         pace.park_part(part.clone());
     }
     pace.record_recovery(source.head.clone());
-    pace.save(&pace_path)?;
-    std::fs::remove_file(journal).map_err(|e| format!("tick: finish recovery: {e}"))?;
-    Ok(vec![tick_recovery::report(source, replacement, recovery)])
+    pace.save(&pace_path)
 }
 
 /// Report the original heads a replay could not apply, with their pinned dependencies.
@@ -300,91 +312,5 @@ fn dependency_waiting(plan: &Plan, left_out: &[train::LeftOut]) -> Vec<serde_jso
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::land::main_state::State;
-
-    /// An all-dropped recovery plan can be previewed without retiring its source or saving pace.
-    #[test]
-    fn shadow_does_not_settle_a_saved_empty_recovery() {
-        let home = tempfile::tempdir().unwrap();
-        let base = "a".repeat(40);
-        let root = home.path();
-        let journal = root.join("pending.json");
-        let source = Pull {
-            number: 1,
-            branch: "land/train-fixture".into(),
-            head: "b".repeat(40),
-        };
-        let mut plan = Plan::new(&base, Vec::new(), vec![source], None).unwrap();
-        plan.recovery = Some(Recovery {
-            run: 4,
-            attempt: 1,
-            tests: ["fixture".into()].into(),
-            dropped: Vec::new(),
-        });
-        save_plan(&journal, &plan).unwrap();
-        let before = std::fs::read(&journal).unwrap();
-        let config = Config {
-            computed_go_request: None,
-            mode: Mode::Shadow,
-            parts: root.join("ready.json"),
-            accept_dir: root.join("answers"),
-            single_seat: None,
-            out: root.join("trains"),
-            grant_digest: "fixture".into(),
-            snapshot_position: 1,
-            attributes: String::new(),
-            protected: Vec::new(),
-        };
-        let accept = AcceptGate::new(config.accept_dir.clone(), accept::DEFAULT_SINGLE_SEAT);
-        let main = Answer {
-            tip: base,
-            state: State::Green,
-            runs: Vec::new(),
-            bound_t: 0,
-            at: 4000,
-        };
-        let mut forge = super::super::tests::FakeForge::default();
-        let rows = finish_plan(
-            root,
-            &config,
-            &journal,
-            &main,
-            &mut forge,
-            accept,
-            plan,
-            &[],
-            false,
-        )
-        .unwrap();
-        assert!(rows[0].contains(r#""tick":"close""#));
-        assert!(forge.closed.is_empty());
-        assert!(!root.join("train-pace.json").exists());
-        assert_eq!(std::fs::read(&journal).unwrap(), before);
-    }
-
-    /// A saved recovery tied to an obsolete base releases the journal without replaying it.
-    #[test]
-    fn pending_recovery_clears_after_main_advances() {
-        let fixture = tempfile::tempdir().unwrap();
-        let journal = fixture.path().join("pending.json");
-        let base = "a".repeat(40);
-        let mut plan = Plan::new(&base, Vec::new(), Vec::new(), None).unwrap();
-        plan.recovery = Some(Recovery {
-            run: 1,
-            attempt: 1,
-            tests: Default::default(),
-            dropped: Vec::new(),
-        });
-        save_plan(&journal, &plan).unwrap();
-        assert!(cancel_stale_recovery_base(&journal, &plan, &base)
-            .unwrap()
-            .is_none());
-        let status = cancel_stale_recovery_base(&journal, &plan, &"b".repeat(40))
-            .unwrap()
-            .unwrap();
-        assert!(status[0].contains("recovery_base_changed"));
-        assert!(!journal.exists());
-    }
-}
+#[path = "tick_plan_tests.rs"]
+mod tests;

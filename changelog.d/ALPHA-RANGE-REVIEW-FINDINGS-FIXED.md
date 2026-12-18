@@ -1,1 +1,2 @@
 - Correct native writer and review admission, persisted round and deadline state, and the terminal receipts used by the train candidate.
+- Fix alpha train review findings in CLI validation, landing proof and recovery, host rollout rollback, oversight observations, and affected test coverage.

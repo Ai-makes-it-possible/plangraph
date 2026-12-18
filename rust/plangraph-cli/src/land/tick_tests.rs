@@ -186,6 +186,12 @@ pub(super) struct FakeForge {
 }
 
 impl LandingForge for FakeForge {
+    fn recovery_current(&mut self, _: &Pull, _: &Recovery) -> Result<bool, String> {
+        Ok(true)
+    }
+    fn recovery_retired(&mut self, source: &Pull, _: &Recovery) -> Result<bool, String> {
+        Ok(self.closed.iter().any(|(pr, _)| *pr == source.number))
+    }
     fn red_recovery(
         &mut self,
         _: &Path,

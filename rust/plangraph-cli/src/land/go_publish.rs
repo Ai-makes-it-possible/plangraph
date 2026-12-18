@@ -7,6 +7,7 @@ use super::tick_forge::{Forge, LandingForge};
 use super::train::{Manifest, PartIn};
 use super::{chain, finish_cli, git, go_collect_cli, go_statement};
 use crate::ci_watch::github::{self, Gh, Github};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -120,8 +121,8 @@ pub(super) fn run(
             ));
         }
         let decision = rows::next_decision(&[&text]);
-        let branch = format!("land/computed-d{decision}-go-{}", evidence.pr);
         let table_row = rows::table_row(decision, project, &cell);
+        let branch = row_branch(decision, evidence.pr, &tip, &table_row);
         let mut revalidate = |host: &mut dyn Host| {
             if decision_tip(&f.data_repo)? != tip {
                 return Err("decisions main moved".into());
@@ -135,17 +136,21 @@ pub(super) fn run(
             }
             gate(host, &fresh)
         };
-        let result = publish_row(
-            &f,
-            &mut host,
-            &data_slug,
-            &branch,
-            decision,
-            &tip,
-            &text,
-            &table_row,
-            &mut revalidate,
-        );
+        let result = revalidate(&mut host)
+            .and_then(|()| stale_rows::close(&f, &mut host, &data_slug, &branch, &tip, &evidence))
+            .and_then(|()| {
+                publish_row(
+                    &f,
+                    &mut host,
+                    &data_slug,
+                    &branch,
+                    decision,
+                    &tip,
+                    &text,
+                    &table_row,
+                    &mut revalidate,
+                )
+            });
         let (_, latest) = decision_snapshot(&f.data_repo)?;
         if let Some(found) = readback(&latest, project, &cell, &evidence)? {
             return Ok(format!(
@@ -319,6 +324,15 @@ fn readback(text: &str, project: &str, cell: &str, e: &Evidence) -> Result<Optio
     }
     Ok(found)
 }
+
+/// Bind the publication branch to the snapshot and exact row it introduces.
+fn row_branch(decision: u64, pr: u64, tip: &str, row: &str) -> String {
+    let digest = format!("{:x}", Sha256::digest(format!("{tip}\n{row}")));
+    format!("land/computed-d{decision}-go-{pr}-{}", &digest[..16])
+}
+
+#[path = "go_publish_stale.rs"]
+mod stale_rows;
 
 /// Reuse an outstanding row PR only if its commit adds exactly the intended row.
 #[allow(clippy::too_many_arguments)]

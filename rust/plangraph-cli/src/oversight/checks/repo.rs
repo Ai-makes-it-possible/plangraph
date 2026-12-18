@@ -21,7 +21,7 @@ pub(super) struct Candidate {
 /// Collect current GitHub evidence and evaluate the requested repository check.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let repo = checkout(ctx);
-    let mut source = source(&repo, "main")?;
+    let mut source = source(&repo, "main", ctx.env)?;
     let (signals, data) = if ctx.check.id == "ci.main-red" {
         let initial = source.tip()?;
         let runs = source.runs(&initial)?;
@@ -73,13 +73,9 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
             );
         }
         let rows: Vec<_> = current.values().cloned().collect();
-        let signals = candidates(
-            &repo,
-            &rows,
-            ctx.now,
-            ctx.check.limit,
-            full::verify_recorded,
-        );
+        let signals = candidates(&repo, &rows, ctx.now, ctx.check.limit, |repo, head, now| {
+            verify_full(ctx.env, repo, head, now)
+        });
         (signals, json!(current))
     };
     Ok(Observation {
@@ -88,6 +84,20 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         data,
         complete: true,
     })
+}
+
+/// Use the service's merged settings for the landing-host receipt registry.
+pub(super) fn verify_full(
+    env: &BTreeMap<String, String>,
+    repo: &Path,
+    head: &str,
+    now: i64,
+) -> Result<full::FullStamp, String> {
+    let registry = env
+        .get(full::REGISTRY_ENV)
+        .filter(|v| !v.is_empty())
+        .ok_or("PG_LANDING_HOSTS is required for full host-suite proof")?;
+    full::verify_recorded_with_registry(repo, head, now, Path::new(registry))
 }
 
 /// Resolve the same checkout for forge and local evidence reads from any service cwd.
@@ -104,6 +114,21 @@ fn load_prior<T: serde::de::DeserializeOwned + Default>(value: &Value) -> Result
     serde_json::from_value(value.clone()).map_err(|_| "invalid repo check checkpoint".into())
 }
 
+struct JobEvidence<'a> {
+    conclusion: &'a str,
+    finished: i64,
+    run: u64,
+    attempt: u32,
+    ok: bool,
+}
+
+impl JobEvidence<'_> {
+    /// Order completed evidence by its forge completion and attempt identity.
+    fn order(&self) -> (i64, u64, u32) {
+        (self.finished, self.run, self.attempt)
+    }
+}
+
 /// Report required jobs that have stayed red past the threshold.
 pub(super) fn red_signals(
     runs: &[Run],
@@ -115,7 +140,7 @@ pub(super) fn red_signals(
     let fast_tip = runs
         .iter()
         .any(|run| run.on_ref("main") && run.event == "push" && run.fast);
-    let mut latest: BTreeMap<(bool, &str), (&str, i64, u64)> = BTreeMap::new();
+    let mut latest: BTreeMap<(bool, &str), JobEvidence<'_>> = BTreeMap::new();
     for run in runs
         .iter()
         .filter(|run| run.on_ref("main") || fast_tip && !run.fast)
@@ -125,41 +150,53 @@ pub(super) fn red_signals(
             .iter()
             .filter(|attempt| attempt.status == "completed")
         {
-            let Some(required) = matrix.tiers.get(&attempt.tier) else {
+            let Some(required) = crate::land::main_state::expected_jobs(matrix, attempt) else {
                 continue;
             };
-            for job in &attempt.jobs {
-                let Some(conclusion) = job.conclusion.as_deref() else {
-                    continue;
-                };
-                if !required.contains_key(&job.name) || attempt.concluded <= 0 {
-                    continue;
-                }
-                let done = latest.entry((run.fast, &job.name)).or_insert((
+            if attempt.concluded <= 0 {
+                continue;
+            }
+            for (name, ok, conclusion) in required {
+                let evidence = JobEvidence {
                     conclusion,
-                    attempt.concluded,
-                    run.id,
-                ));
-                if (attempt.concluded, run.id) >= (done.1, done.2) {
-                    *done = (conclusion, attempt.concluded, run.id);
+                    finished: attempt.concluded,
+                    run: run.id,
+                    attempt: attempt.number,
+                    ok,
+                };
+                let key = (run.fast, name);
+                if latest
+                    .get(&key)
+                    .is_none_or(|prior| prior.order() <= evidence.order())
+                {
+                    latest.insert(key, evidence);
                 }
             }
         }
     }
-    let mut red = BTreeMap::new();
-    for ((_, job), (conclusion, finished, run)) in latest {
-        if matches!(conclusion, "success" | "neutral" | "skipped") {
-            continue;
-        }
-        // Tested fast-forwards need both generations. For a shared job name report the older failure.
-        let oldest = red.entry(job).or_insert((conclusion, finished, run));
-        if (finished, run) < (oldest.1, oldest.2) {
-            *oldest = (conclusion, finished, run);
+    let mut red: BTreeMap<&str, JobEvidence<'_>> = BTreeMap::new();
+    for ((_, job), evidence) in latest {
+        // Tested fast-forwards need both generations. Report the older failure for a shared name.
+        if !evidence.ok
+            && red
+                .get(job)
+                .is_none_or(|prior| evidence.order() < prior.order())
+        {
+            red.insert(job, evidence);
         }
     }
     let mut signals = vec![];
     let mut since = BTreeMap::new();
-    for (job, (conclusion, finished, run)) in red {
+    for (
+        job,
+        JobEvidence {
+            conclusion,
+            finished,
+            run,
+            ..
+        },
+    ) in red
+    {
         let red_since = prior.get(job).copied().unwrap_or(finished).min(finished);
         since.insert(job.to_owned(), red_since);
         if now.saturating_sub(red_since) < limit {
@@ -222,7 +259,11 @@ fn verify_candidate(row: &Candidate, stamp: Result<full::FullStamp, String>) -> 
 }
 
 /// Build a GitHub source for the checkout's origin and branch.
-pub(super) fn source(repo: &Path, branch: &str) -> Result<GhSource<Gh>, String> {
+pub(super) fn source(
+    repo: &Path,
+    branch: &str,
+    env: &BTreeMap<String, String>,
+) -> Result<GhSource<Gh>, String> {
     let origin = pg_worker_core::git::git(repo, &["remote", "get-url", "origin"])
         .map_err(|e| e.to_string())?;
     let repo = github::repository(&origin)?;
@@ -230,7 +271,9 @@ pub(super) fn source(repo: &Path, branch: &str) -> Result<GhSource<Gh>, String> 
         gh: Gh { repo },
         branch: branch.into(),
         now: || chrono::Utc::now().timestamp(),
-        land_app: main_gh::land_app_from_env(),
+        land_app: env
+            .get("PLANGRAPH_LAND_APP_ID")
+            .and_then(|value| main_gh::land_app_id(value)),
     })
 }
 

@@ -190,7 +190,7 @@ rust/pg-train-model/tests/dynamics* -> rust/pg-train-model/dynamics.md
 rust/plangraph-cli/src/land/push.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/remerge.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/tick.rs -> docs/landing-train.md
-rust/plangraph-cli/src/land/tick_plan.rs -> docs/landing-train.md
+rust/plangraph-cli/src/land/tick_plan*.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/tick_push.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/tick_recovery.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/tick_forge.rs -> docs/landing-train.md
@@ -225,7 +225,7 @@ rust/pg-spawnd/src/session/restart/stalled.rs -> docs/spawner-sessions.md
 rust/pg-spawnd/src/session/resume_contract.rs -> docs/spawner-sessions.md
 rust/pg-spawnd/src/session/process.rs -> docs/spawner-sessions.md
 rust/pg-spawnd/src/session/restart/lifecycle_recovery_tests.rs -> docs/spawner-sessions.md
-rust/plangraph-cli/src/land/failure_attribution.rs -> docs/landing-train.md
+rust/plangraph-cli/src/land/failure_attribution*.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/deploy_guard*.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/alpha*.rs -> docs/landing-train.md
 rust/plangraph-cli/src/oversight/checks/alpha*.rs -> docs/landing-train.md
@@ -320,6 +320,7 @@ rust/plangraph-cli/tests/site_host_run/e2e.rs -> docs/site-config.md
 rust/plangraph-cli/src/land/ci_full.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/go_collect*.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/go_publish.rs -> docs/landing-train.md
+rust/plangraph-cli/src/land/go_publish_stale.rs -> docs/landing-train.md
 rust/plangraph-cli/src/land/go_land.rs -> docs/computed-go-landing.md
 rust/plangraph-cli/src/land/go_land_tests.rs -> docs/computed-go-landing.md
 rust/plangraph-cli/src/land/go_publish_tests.rs -> docs/landing-train.md

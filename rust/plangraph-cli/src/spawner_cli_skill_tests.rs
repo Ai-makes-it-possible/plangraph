@@ -5,7 +5,28 @@ use std::{fs, path::Path};
 fn project_skills_use_the_spawner_cli() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let read = |path: &str| fs::read_to_string(root.join(path)).unwrap();
-    assert!(!read(".mcp.json").contains("\"plangraph-spawner\""));
+    let source = read(".mcp.json");
+    let config: serde_json::Value = serde_json::from_str(&source).unwrap();
+    let servers = config["mcpServers"].as_object().unwrap();
+    assert_eq!(
+        servers.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["omnigraph"]
+    );
+
+    let token = regex::Regex::new(r"[A-Za-z0-9+/_-]{32,}").unwrap();
+    assert!(!source.to_ascii_lowercase().contains("bearer"));
+    assert!(!token.is_match(&source));
+    assert_eq!(
+        servers["omnigraph"]["env"]["OMNIGRAPH_TOKEN"],
+        "${OMNIGRAPH_TOKEN}"
+    );
+
+    let fragment = read("changelog.d/MCP-SPAWNER-PROJECT-SERVER.md");
+    assert_eq!(fragment.lines().count(), 1);
+    assert!(fragment.starts_with("- "));
+    let port = regex::Regex::new(r#"://[^\s"]+:\d+"#).unwrap();
+    assert!(!port.is_match(&source));
+    assert!(!port.is_match(&fragment));
 
     let mut paths = vec![root.join("skills")];
     while let Some(path) = paths.pop() {

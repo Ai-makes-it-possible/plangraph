@@ -1,4 +1,4 @@
-use super::sessions::{evaluate_sessions, expected, session_context, silent, Session, Usage};
+use super::sessions::{evaluate_census, expected, session_context, silent, Session, Usage};
 use crate::oversight::finding::Severity;
 use crate::oversight::{config, probe_fake::FakeProbe};
 
@@ -130,7 +130,7 @@ fn unknown_session_state_keeps_silent_peer_signals() {
 
 /// Evaluate a fixture census under a controlled check and clock.
 fn fixture_observation(check: &config::Check, now: i64, rows: Vec<Session>) -> super::Observation {
-    evaluate_sessions(
+    evaluate_census(
         &super::Context {
             check,
             config: &config::Config::parse(config::BUILTIN).unwrap(),
@@ -144,6 +144,7 @@ fn fixture_observation(check: &config::Check, now: i64, rows: Vec<Session>) -> s
             heartbeat_age: None,
         },
         rows,
+        0,
     )
     .unwrap()
 }
@@ -174,4 +175,32 @@ fn unmeasured_session_keeps_context_peer_signals() {
     assert_eq!(observation.data["measured"][0]["used"], 960);
     assert!(!observation.complete);
     assert!(observation.blind.is_some());
+}
+
+/// A live role with an unreadable activity source is unknown rather than absent.
+#[test]
+fn expected_role_with_unknown_activity_is_incomplete() {
+    let mut row = session();
+    row.activity = None;
+    let mut config = config::Config::parse(config::BUILTIN).unwrap();
+    config.expected_roles = vec!["orchestrator".into()];
+    let result = evaluate_census(
+        &super::Context {
+            check: &config::Check::test("session.expected", 60),
+            config: &config,
+            probe: &FakeProbe::default(),
+            env: &Default::default(),
+            home: std::path::Path::new("/fixture"),
+            host: "fixture",
+            roles: &Default::default(),
+            prior: serde_json::Value::Null,
+            now: 1000,
+            heartbeat_age: None,
+        },
+        vec![row],
+        0,
+    )
+    .unwrap();
+    assert!(!result.complete && result.blind.is_some());
+    assert!(result.signals.is_empty());
 }

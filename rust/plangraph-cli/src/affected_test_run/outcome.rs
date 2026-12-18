@@ -107,31 +107,53 @@ pub(super) fn labels(
         .collect()
 }
 
+/// Hash the checkout without imposing the host probe payload limit on Git.
 pub(super) fn tree_hash(root: &Path) -> Option<[u8; 32]> {
+    use std::io::{BufRead, BufReader, Read};
+
     let git = |args: &[&str]| {
-        let output = pg_worker_core::host_command::capture(
-            Command::new("git").current_dir(root).args(args),
-            Duration::from_secs(10),
-        )
-        .ok()?;
-        output.status.success().then_some(output.stdout)
+        let mut command = Command::new("git");
+        command.current_dir(root).args(args);
+        command
     };
+    let timeout = Duration::from_secs(10);
     let mut digest = Sha256::new();
-    digest.update(git(&["rev-parse", "HEAD"])?);
-    digest.update(git(&["diff", "--binary", "HEAD"])?);
-    let listed = git(&["ls-files", "-z", "-o", "--exclude-standard"])?;
-    let mut files: Vec<_> = listed
-        .split(|byte| *byte == 0)
-        .filter(|name| !name.is_empty())
-        .collect();
+    for args in [&["rev-parse", "HEAD"][..], &["diff", "--binary", "HEAD"]] {
+        pg_worker_core::host_command::output_file(&mut git(args), timeout, |mut file| {
+            let mut buffer = [0; 8192];
+            loop {
+                let len = file.read(&mut buffer)?;
+                if len == 0 {
+                    return Ok(());
+                }
+                digest.update(&buffer[..len]);
+            }
+        })
+        .ok()?;
+    }
+    let mut files = Vec::new();
+    pg_worker_core::host_command::output_file(
+        &mut git(&["ls-files", "-z", "-o", "--exclude-standard"]),
+        timeout,
+        |file| {
+            for name in BufReader::new(file).split(0) {
+                let name = name?;
+                if !name.is_empty() {
+                    files.push(name);
+                }
+            }
+            Ok(())
+        },
+    )
+    .ok()?;
     files.sort_unstable();
     for name in files {
-        digest.update(name);
+        digest.update(&name);
         digest.update(b"\0");
         #[cfg(unix)]
-        let path = std::ffi::OsStr::from_bytes(name);
+        let path = std::ffi::OsStr::from_bytes(&name);
         #[cfg(not(unix))]
-        let path = std::str::from_utf8(name).ok()?;
+        let path = std::str::from_utf8(&name).ok()?;
         match fs::read(root.join(path)) {
             Ok(bytes) => digest.update(bytes),
             Err(_) => digest.update(b"<unreadable>"),
@@ -146,6 +168,30 @@ use std::os::unix::ffi::OsStrExt;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Large changes still supply a stable, content-sensitive working tree identity.
+    #[test]
+    fn tree_hash_covers_git_diffs_larger_than_the_probe_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let git = |args: &[&str]| {
+            let output = pg_worker_core::git_test_support::command(root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+        };
+        git(&["init", "-q"]);
+        let path = root.join("fixture.txt");
+        fs::write(&path, "old\n").unwrap();
+        git(&["add", "fixture.txt"]);
+        git(&["commit", "-qm", "fixture"]);
+        fs::write(&path, "fixture content\n".repeat(100_000)).unwrap();
+        let first = tree_hash(root).unwrap();
+        assert_eq!(tree_hash(root), Some(first));
+        fs::write(path, "modified content\n".repeat(100_000)).unwrap();
+        assert_ne!(tree_hash(root).unwrap(), first);
+    }
 
     #[test]
     fn recorder_uses_timeout_evidence_instead_of_replaying_a_hang() {

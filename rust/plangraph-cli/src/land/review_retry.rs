@@ -107,8 +107,10 @@ fn dispatch<T>(
     match result {
         Ok(exit) => ticket.status = QueueState::Submitted { exit },
         Err(error) => {
-            if error.starts_with("refused: base_stale: ") {
-                // The standard review entry point performs this guard before any seat launch.
+            if error.starts_with("refused: base_stale: ")
+                || pg_worker_core::review_split::dispatch_prelaunch(&error)
+            {
+                // Both refusals prove that the request did not launch a seat.
                 ticket.status = QueueState::Queued;
                 write(path, &ticket)?;
             }

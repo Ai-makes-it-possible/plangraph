@@ -28,7 +28,7 @@ pub(super) fn source_commits(repo: &Path, base: &str, head: &str) -> Result<Vec<
 pub(super) struct NativeBatch {
     pub(super) base: String,
     pub(super) writer: Option<String>,
-    seats: BTreeSet<String>,
+    pub(super) seats: BTreeSet<String>,
     pub(super) checked_at: Option<i64>,
 }
 

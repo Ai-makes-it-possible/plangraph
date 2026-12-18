@@ -157,3 +157,38 @@ checks = ["timer.failed", "timer.late"]
 unit = "plangraph-stall-watchdog.timer"
 period = 120
 checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "og-memory-copy.timer"
+period = 900
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "og-memory-sync.timer"
+period = 900
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "pg-five-numbers.timer"
+period = 604800
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "pg-land-train-tick.timer"
+period = 60
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "pg-route-shadow.timer"
+period = 86400
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "pg-throughput-ready.timer"
+period = 60
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "plangraph-host-sync.timer"
+period = 600
+checks = ["timer.failed", "timer.late"]

@@ -289,7 +289,7 @@ signal = "keeper health response, reachability and expected schema version"
 algorithm = "threshold"
 period = 120
 hosts = ["keeper"]
-dedup = "keeper.health:<host>:<kind>"
+dedup = "keeper.health:<host>:<subject>"
 to = ["overseer"]
 limit = 2
 

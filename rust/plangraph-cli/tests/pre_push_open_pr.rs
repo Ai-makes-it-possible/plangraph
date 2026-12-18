@@ -111,9 +111,9 @@ impl Fixture {
         let bin = repo.join("bin");
         fs::write(repo.join("prs.json"), response).unwrap();
         write_ready_script(&bin, "gh", gh);
-        let path = std::env::join_paths(
-            std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-        )
+        let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        )))
         .unwrap();
         test_python::command()
             .current_dir(repo)

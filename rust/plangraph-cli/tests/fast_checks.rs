@@ -69,7 +69,7 @@ fn fast_checks_matches_ci_for_three_fixture_diffs() {
         "rust/worker/src/lib.rs",
         "rust/pg-spawnd/src/lib.rs",
     ] {
-        let expected = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        let expected = Command::new(runtime_paths::plangraph_binary())
             .current_dir(&root)
             .args(["ci", "select", "--files", path])
             .output()

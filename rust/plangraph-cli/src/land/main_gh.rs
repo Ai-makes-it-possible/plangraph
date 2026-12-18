@@ -86,11 +86,12 @@ pub fn ci_publisher() -> u64 {
 
 /// `PLANGRAPH_LAND_APP_ID`: the trusted creator of `land-auth` statuses.
 pub fn land_app_from_env() -> Option<u64> {
-    std::env::var("PLANGRAPH_LAND_APP_ID")
-        .ok()?
-        .trim()
-        .parse()
-        .ok()
+    land_app_id(&std::env::var("PLANGRAPH_LAND_APP_ID").ok()?)
+}
+
+/// Parse the trusted landing app identity from the configured value.
+pub(crate) fn land_app_id(value: &str) -> Option<u64> {
+    value.trim().parse().ok()
 }
 
 impl<G: Github> GhSource<G> {

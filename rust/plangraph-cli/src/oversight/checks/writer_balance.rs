@@ -22,13 +22,14 @@ pub(super) fn observe(
     starts: &BTreeMap<String, i64>,
     prior: &Value,
     now: i64,
-) -> Result<BTreeMap<String, Value>, String> {
+) -> Result<(BTreeMap<String, Value>, usize), String> {
     let registry = home.join(".config/plangraph/hosts.json");
     if !registry.try_exists().map_err(|error| error.to_string())? {
-        return Ok(BTreeMap::new());
+        return Ok((BTreeMap::new(), 0));
     }
     let registry = HostRegistry::load(&registry).map_err(|error| error.to_string())?;
     let mut samples = Vec::new();
+    let mut invalid = 0;
     for path in entries(host_ready, false)? {
         if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
             continue;
@@ -42,8 +43,13 @@ pub(super) fn observe(
         if entry.orchestration_only || !(entry.remote_placement || entry.id == registry.self_host) {
             continue;
         }
-        let Some(row) = read_json::<Value>(&path)? else {
-            continue;
+        let row = match read_json::<Value>(&path) {
+            Ok(Some(row)) => row,
+            Ok(None) => continue,
+            Err(_) => {
+                invalid += 1;
+                continue;
+            }
         };
         let Some(at) = row["checked_at"]
             .as_str()
@@ -67,10 +73,21 @@ pub(super) fn observe(
             continue;
         };
         let profile = HostProfile::path_in(repo, host);
-        let places = if profile.try_exists().map_err(|error| error.to_string())? {
-            HostProfile::load(&profile)?.writer_limit().map(u64::from)
-        } else {
-            None
+        let places = match profile
+            .try_exists()
+            .map_err(|error| error.to_string())
+            .and_then(|exists| {
+                if exists {
+                    HostProfile::load(&profile).map(Some)
+                } else {
+                    Ok(None)
+                }
+            }) {
+            Ok(profile) => profile.and_then(|profile| profile.writer_limit().map(u64::from)),
+            Err(_) => {
+                invalid += 1;
+                continue;
+            }
         };
         if let Some(places) = places.or(entry.writer_places).filter(|places| *places > 0) {
             samples.push(Sample {
@@ -87,9 +104,9 @@ pub(super) fn observe(
         .filter(|row| row.writers >= row.places)
         .min_by_key(|row| &row.host)
     else {
-        return Ok(BTreeMap::new());
+        return Ok((BTreeMap::new(), invalid));
     };
-    Ok(samples.iter().filter(|row| row.live_runs == 0 && row.writers == 0).map(|row| {
+    Ok((samples.iter().filter(|row| row.live_runs == 0 && row.writers == 0).map(|row| {
         let old = &prior[&row.host];
         let since = old["at"].as_i64()
             .filter(|at| (0..=READY_MAX_AGE).contains(&row.at.saturating_sub(*at)))
@@ -97,7 +114,7 @@ pub(super) fn observe(
             .unwrap_or(row.at)
             .max(starts.get(&row.host).copied().unwrap_or_default());
         (row.host.clone(), json!({"at":row.at,"since":since,"ready":true,"free":row.places,"host":row.host,"loaded_host":loaded.host}))
-    }).collect())
+    }).collect(), invalid))
 }
 
 #[cfg(test)]
@@ -144,16 +161,24 @@ mod tests {
         write_ready(hosts[1], 1, &["run-one"]);
         let mut starts = BTreeMap::new();
         let prior = json!({(hosts[0]):{"since":1000,"at":now - 60}});
-        let observed = observe(root, root, &ready, &starts, &prior, now).unwrap();
+        let (observed, invalid) = observe(root, root, &ready, &starts, &prior, now).unwrap();
+        assert_eq!(invalid, 0);
         assert_eq!(observed.len(), 1);
         assert_eq!(observed[hosts[0]]["since"], 1000);
         assert_eq!(observed[hosts[0]]["loaded_host"], hosts[1]);
         starts.insert(hosts[0].into(), 1500);
-        let observed = observe(root, root, &ready, &starts, &prior, now).unwrap();
+        let (observed, invalid) = observe(root, root, &ready, &starts, &prior, now).unwrap();
+        assert_eq!(invalid, 0);
         assert_eq!(observed[hosts[0]]["since"], 1500);
         write_ready(hosts[1], 0, &[]);
         assert!(observe(root, root, &ready, &starts, &prior, now)
             .unwrap()
+            .0
             .is_empty());
+        fs::write(&profile, "broken profile").unwrap();
+        write_ready(hosts[1], 1, &["run-one"]);
+        let (observed, invalid) = observe(root, root, &ready, &starts, &prior, now).unwrap();
+        assert!(observed.is_empty());
+        assert_eq!(invalid, 1);
     }
 }

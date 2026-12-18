@@ -13,7 +13,7 @@ pub(in crate::oversight) use manager::{failed_in_scope, failed_units};
 use manager::{installed_units, scope_label, systemctl};
 pub(super) use oversight::oversight_health;
 
-const MANIFEST: &str = include_str!("../../../../../deploy/manifest.toml");
+pub(super) const MANIFEST: &str = include_str!("../../../../../deploy/manifest.toml");
 pub(in crate::oversight) const BASELINE: &str = ".local/state/plangraph/oversight/baseline.json";
 
 pub(super) struct Unit {
@@ -60,10 +60,17 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     };
     let mut counters = previous.clone();
     let units = monitored(ctx)?;
+    let mut missing_periods = Vec::new();
     for unit in &units {
-        if (ctx.check.id == "timer.late" && unit.period.is_none())
-            || (ctx.check.id == "timer.noisy" && !unit.name.ends_with(".service"))
-        {
+        if ctx.check.id == "timer.late" {
+            if !unit.name.ends_with(".timer") {
+                continue;
+            }
+            if unit.period.is_none() {
+                missing_periods.push(unit.key());
+                continue;
+            }
+        } else if ctx.check.id == "timer.noisy" && !unit.name.ends_with(".service") {
             continue;
         }
         let snapshot = show(ctx.probe, unit)?;
@@ -79,10 +86,11 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let active: BTreeSet<_> = units.iter().map(Unit::key).collect();
     counters.retain(|unit, _| active.contains(unit));
     Ok(Observation {
-        blind: None,
+        blind: (!missing_periods.is_empty())
+            .then(|| format!("timer periods missing for {}", missing_periods.join(", "))),
         signals,
         data: json!(counters),
-        complete: true,
+        complete: missing_periods.is_empty(),
     })
 }
 
@@ -196,7 +204,7 @@ pub(super) fn failed(
         severity,
         &format!("{} reports a failed result", unit.name),
     );
-    signal.key = Some(format!("timer.failed:{}:{host}", unit.name));
+    signal.key = Some(format!("timer.failed:{}:{host}", unit.key()));
     signal.evidence = json!({"unit": unit.name, "scope": scope_label(unit.scope), "consecutive": *consecutive,
         "result": snapshot.get("Result"), "exec_main_status": snapshot.get("ExecMainStatus")});
     Ok(vec![signal])
@@ -251,7 +259,7 @@ pub(super) fn late(
         Severity::Warn,
         &format!("{} is disabled or has not triggered on schedule", unit.name),
     );
-    signal.key = Some(format!("timer.late:{}:{host}", unit.name));
+    signal.key = Some(format!("timer.late:{}:{host}", unit.key()));
     signal.evidence = json!({"unit": unit.name, "last_trigger": last, "enabled_state": enabled, "period_seconds": period});
     Ok(vec![signal])
 }
@@ -276,7 +284,8 @@ pub(super) fn noisy(
         Scope::User => "--user",
         Scope::System => "--system",
     };
-    let output = probe.run(
+    let mut counts = BTreeMap::<String, i64>::new();
+    probe.lines(
         "journalctl",
         &[
             scope,
@@ -287,22 +296,20 @@ pub(super) fn noisy(
             "-p",
             "warning",
             "--output=json",
+            "--output-fields=MESSAGE",
             "--no-pager",
         ],
-    )?;
-    if output.code != Some(0) {
-        return Err("cannot read unit warning journal".into());
-    }
-    let mut counts = BTreeMap::<String, i64>::new();
-    for row in output.stdout.lines() {
-        let row: Value = serde_json::from_str(row).map_err(|_| "invalid unit journal JSON")?;
-        if let Some(message) = row["MESSAGE"].as_str() {
-            let normalized = normalize(message);
-            if !normalized.is_empty() {
-                *counts.entry(normalized).or_default() += 1;
+        &mut |row| {
+            let row: Value = serde_json::from_str(row).map_err(std::io::Error::other)?;
+            if let Some(message) = row["MESSAGE"].as_str() {
+                let normalized = normalize(message);
+                if !normalized.is_empty() {
+                    *counts.entry(normalized).or_default() += 1;
+                }
             }
-        }
-    }
+            Ok(())
+        },
+    )?;
     Ok(counts
         .into_iter()
         .filter(|(_, count)| *count >= limit)
@@ -317,7 +324,7 @@ pub(super) fn noisy(
                 ),
             );
             signal.subject = format!("{}:{}", unit.name, &hash[..12]);
-            signal.key = Some(format!("timer.noisy:{}", signal.subject));
+            signal.key = Some(format!("timer.noisy:{}:{}", unit.key(), &hash[..12]));
             signal.evidence = json!({"unit": unit.name, "count": count, "normalized": text});
             signal
         })

@@ -60,7 +60,7 @@ pub fn dispatch_review_parts(
         "role":"review", "verbose":true, "card":card, "prompt":prompt,
         "writer_families":writers, "wait_seconds":wait_seconds, "dry_run":dry
     });
-    request("review-parts", &args)
+    dispatch(&args)
 }
 
 /// Preview the supervisor route, or return no preview when no supervisor is listening.
@@ -92,7 +92,22 @@ pub fn dispatch_review_seats(
         args["leg"] = json!(leg);
         args["no_fallthrough"] = json!(true);
     }
-    request("review-parts", &args)
+    dispatch(&args)
+}
+
+/// Return a recognizable refusal when no seat request reached the supervisor.
+fn dispatch(args: &Value) -> Result<Value, String> {
+    let response = request("review-parts", args)?;
+    if response["supervisor_unavailable"] == true {
+        return Err("split review supervisor: review prelaunch: supervisor unavailable".into());
+    }
+    Ok(response)
+}
+
+/// Check whether dispatch failed before a request could reach the supervisor.
+pub fn dispatch_prelaunch(error: &str) -> bool {
+    error.starts_with("split review supervisor: review prelaunch: ")
+        || error.starts_with("could not reach split review supervisor: ")
 }
 
 /// Use the installed client to preserve the local supervisor's ownership of seats.

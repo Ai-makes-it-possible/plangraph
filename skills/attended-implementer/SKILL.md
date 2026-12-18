@@ -54,6 +54,8 @@ resource-heavy work and at each oversight pass. Read the site settings from
   planning paths. Pin only an authenticated owner choice. Read its quota first and never
   infer quota from an HTTP 200 probe response. Use `--leg LEG --leg-only --override-reason REASON`
   with at least ten audited characters in the reason.
+- Start the selected run with `tools/plangraph-spawn spawn`. Read its returned run ID with
+  `tools/plangraph-spawn status`, `tools/plangraph-spawn wait` or `tools/plangraph-spawn result`.
 - Give each spawned run one bounded wait or the required persistent watcher. Read the wait and watcher
   procedure in `skills/plangraph-spawn/SKILL.md`. Register the persistent watcher when completion
   triggers a named later action. Investigate any wait that returns within one minute before proceeding.
@@ -120,3 +122,5 @@ resource-heavy work and at each oversight pass. Read the site settings from
   `skills/fleet-handoff/SKILL.md` and the operating model. Check the effective skill on main.
 - Queue each pending skill change for the next train and tell the owner it awaits main.
   Until effective, have successors read the branch and commit named in the handoff first.
+
+Use [test coverage](../test-coverage/SKILL.md) to select and verify affected checks.
