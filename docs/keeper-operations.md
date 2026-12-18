@@ -365,8 +365,8 @@ the Keeper config relies on those variables. Include `PG_DSN`, `PG_SCHEMA`,
 `PG_KEEPER_BACKEND`, and `PG_LANDING_HOSTS` when the unit sets them.
 
 ```sh
-KEEPER_PYTHON=$(tr '\0' '\n' < "/proc/$(systemctl --user show plangraph-keeper.service --property=MainPID --value)/cmdline" | head -n 1)
-PYTHONPATH="$PWD/src" plangraph keeper-policy merge-refresh --dry-run --project plangraph --store "$HOME/.local/share/plangraph/keeper.json" --python "$KEEPER_PYTHON"
+export PYTHONPATH=src
+plangraph keeper-policy merge-refresh --dry-run --project plangraph
 ```
 
 `--store` takes a local Keeper JSON config with mode 0600 and defaults to the
@@ -406,6 +406,11 @@ keys stay in the retry set until Keeper reports them inactive. This option
 writes only local cursor state. A preview without it leaves no persistent
 state.
 
+`plangraph keeper-policy merge-scope` reads JSON planning facts from stdin.
+Supply `repo`, `reference`, `cursor`, and `active_keys`. An optional
+`unresolved` list carries retry keys. The command returns the pinned
+`tip`, original `cursor`, and scoped `keys` without changing Git or Keeper.
+
 The report prints the refresh outcome, elapsed and budget seconds, then one
 line per journal stage. The stage seconds sum worker time and may overlap.
 Each `would_close` line names a PR, its merge commit, and the eligible item
@@ -418,3 +423,30 @@ generation exits 1 and reports `within_budget=false`. A completed `--full`
 diagnostic reports whether the same run would have fit 180 seconds. Python
 import and scan failures include the reason and traceback on stderr, with
 credential-shaped text redacted.
+
+## Scheduled Keeper merge close
+
+The Keeper service starts the original daemon through `plangraph keeper-policy
+serve-merge-refresh`. Set `PG_KEEPER_PYTHON` in the service environment when
+Keeper uses a virtualenv. Existing unit overrides that invoke Python directly
+need the new launcher. Keep the daemon's existing PostgreSQL, forge and
+`PG_LANDING_HOSTS` settings.
+
+`pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the
+Keeper system credential. It warms the cursor range outside the writer lock
+and closes through Keeper in individual pages. A complete apply advances the
+per-repository cursor and retains keys that still need evidence. Failed
+repositories keep their preceding cursors. The cursor file is private to the
+Keeper service's state directory.
+
+Run `plangraph merge-close --keeper-scope --full` once to rebuild the historical
+index, apply eligible items, and seed the cursors. The same explicit command
+repairs a rewritten cursor and adds a newly registered repository. The full
+generation runs outside the usual 180-second budget.
+
+For a read-only controller check use `plangraph merge-close --keeper-scope
+--dry-run`. To check an unseeded repository, add `--since` followed by its
+registered name and full commit ID joined with an equals sign. Keeper fetches
+the preview into disposable refs and returns the refresh elapsed time and
+close dispositions. The journal records its refresh stages. Preview calls
+leave the cursor and item state untouched.

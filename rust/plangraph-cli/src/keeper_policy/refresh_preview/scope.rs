@@ -38,20 +38,21 @@ impl Selection {
         let fetch = scan.attr("_refresh_merged_default_ref")?;
         let fetched = py.dict()?;
         let mut pins = BTreeMap::new();
-        let mut cached = BTreeSet::new();
+        let mut cached: BTreeMap<(PathBuf, String), Object<'_>> = BTreeMap::new();
         let mut fetch_time = Duration::ZERO;
         let mut keys = BTreeSet::new();
         for project in order_projects(options.cursors.keys().cloned().collect()) {
             if !registered.contains(&project) {
-                return Err(format!(
-                    "merge scope repository {project} is absent from the Keeper scan"
-                ));
+                eprintln!("merge scope repository {project} is absent from the Keeper scan");
+                continue;
             }
             let name = py.text(&project)?;
             let repo = PathBuf::from(py.decode(&git.method("repo_path", &[&name])?)?);
             let reference = py.decode(&git.method("repo_ref", &[&name])?)?;
             let identity = (repo.clone(), reference.clone());
-            if cached.insert(identity) {
+            let fetched_ref = if let Some(result) = cached.get(&identity) {
+                result.owned()
+            } else {
                 let fetch_started = Instant::now();
                 let remaining = deadline.saturating_duration_since(fetch_started);
                 let budget = py
@@ -60,15 +61,16 @@ impl Selection {
                 budget.method("__enter__", &[])?;
                 let result = fetch.call(&[&git, &name], &[]);
                 budget.method("__exit__", &[&session.none, &session.none, &session.none])?;
-                if !result?.truth()? {
-                    return Err(format!(
-                        "merge scope default ref refresh failed for {project}"
-                    ));
-                }
                 fetch_time += fetch_started.elapsed();
+                let result = result?;
+                cached.insert(identity, result.owned());
+                result
+            };
+            fetched.method("__setitem__", &[&name, &fetched_ref])?;
+            if !fetched_ref.truth()? {
+                eprintln!("merge scope default ref refresh failed for {project}");
+                continue;
             }
-            let yes = py.module("builtins")?.attr("True")?;
-            fetched.method("__setitem__", &[&name, &yes])?;
             let mut unresolved = options.retry_keys.clone();
             if let Some(saved) = ledger.and_then(|state| state.repositories().get(&project)) {
                 unresolved.extend(saved.unresolved.iter().cloned());
@@ -80,9 +82,19 @@ impl Selection {
                 active_keys: active_keys.clone(),
                 unresolved,
             };
-            let scope = request.plan(deadline)?;
+            let scope = match py.native(|| request.plan(deadline)) {
+                Ok(scope) => scope,
+                Err(error) => {
+                    eprintln!("merge scope {project}: {error}");
+                    // Its freshly fetched index still participates in cross-repo ambiguity checks.
+                    continue;
+                }
+            };
             keys.extend(scope.keys.iter().cloned());
             pins.insert(project, (repo, reference, scope));
+        }
+        if pins.is_empty() {
+            return Err("merge scope could not verify any configured repository cursor".into());
         }
         scan.set(
             "_refresh_merged_default_ref",
@@ -116,22 +128,55 @@ impl Selection {
 
     /// Require each selected history to match the default tip the finished builder indexed.
     pub(super) fn verify(&self, session: &Session<'_>) -> Result<()> {
+        let valid = self.ready_projects(session)?;
+        if let Some(project) = self.pins.keys().find(|project| !valid.contains(*project)) {
+            return Err(format!(
+                "merge scope tip for {project} differs from the completed index"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Keep independent repos eligible after a peer could not finish indexing.
+    pub(super) fn retain_ready(&mut self, session: &Session<'_>) -> Result<()> {
+        let projects = self.ready_projects(session)?;
+        self.pins.retain(|project, _| projects.contains(project));
+        if self.pins.is_empty() {
+            return Err("no scoped repositories finished with a verified tip".into());
+        }
+        self.keys = self
+            .pins
+            .values()
+            .flat_map(|(_, _, scope)| scope.keys.iter().cloned())
+            .collect();
+        Ok(())
+    }
+
+    fn ready_projects(&self, session: &Session<'_>) -> Result<BTreeSet<String>> {
         let py = session.py;
         let bundle = session.refresh.attr("_bundle")?;
         let warmed = bundle.method("get", &[&py.text("_warmed")?])?;
+        let mut ready = BTreeSet::new();
         for (project, (repo, reference, scope)) in &self.pins {
             let index = warmed.method("get", &[&py.text(project)?])?;
-            if !index.truth()?
-                || py.decode(&index.method("get", &[&py.text("target")?])?)? != scope.tip
-                || merge_scope::pin(repo, reference, Instant::now() + Duration::from_secs(5))?
-                    != scope.tip
+            if index.truth()?
+                && index
+                    .method("get", &[&py.text("target")?])?
+                    .decode_json::<Option<String>>()?
+                    .as_deref()
+                    == Some(&scope.tip)
+                && py
+                    .native(|| {
+                        merge_scope::pin(repo, reference, Instant::now() + Duration::from_secs(5))
+                    })
+                    .is_ok_and(|tip| tip == scope.tip)
             {
-                return Err(format!(
-                    "merge scope tip for {project} differs from the completed index"
-                ));
+                ready.insert(project.clone());
+            } else {
+                eprintln!("merge scope candidate index or tip unavailable for {project}");
             }
         }
-        Ok(())
+        Ok(ready)
     }
 
     /// Announce the verified candidate interval and retained work for every repository.
@@ -154,6 +199,24 @@ impl Selection {
         )
     }
 
+    /// Commit only scopes the pass verified and retain keys without a successful close receipt.
+    pub(super) fn settle_applied(
+        self,
+        ledger: &Ledger,
+        path: &Path,
+        closed: &BTreeSet<String>,
+    ) -> Result<()> {
+        let mut pins = self.pins;
+        for (_, _, scope) in pins.values_mut() {
+            scope.keys.retain(|key| !closed.contains(key));
+        }
+        ledger.commit(
+            path,
+            pins.iter()
+                .map(|(project, (_, _, scope))| (project.as_str(), scope)),
+        )
+    }
+
     /// Read only the selected active keys in this committed preview transaction.
     pub(super) fn bind_page<'py>(
         &self,
@@ -163,7 +226,7 @@ impl Selection {
         after: &Object<'py>,
     ) -> Result<()> {
         let py = session.py;
-        let selected_project = py.decode(project)?;
+        let selected_project: Option<String> = project.decode_json()?;
         let after: Option<String> = after.decode_json()?;
         let lower = after.as_ref().map_or(Unbounded, Excluded);
         let states = view.attr("AUTO_STATES")?;
@@ -171,7 +234,7 @@ impl Selection {
         let mut count = 0;
         for key in self.keys.range::<String, _>((lower, Unbounded)) {
             let row = view.method("_item", &[&py.text(key)?])?;
-            if row.truth()? && eligible(py, &row, &states, &selected_project)? {
+            if row.truth()? && eligible(py, &row, &states, selected_project.as_deref())? {
                 rows.method("append", &[&row])?;
                 count += 1;
                 if count > PAGE_SIZE {
@@ -187,145 +250,94 @@ fn eligible<'py>(
     py: &'py super::Python,
     row: &Object<'py>,
     states: &Object<'py>,
-    project: &str,
+    project: Option<&str>,
 ) -> Result<bool> {
     let field = |name| row.method("__getitem__", &[&py.text(name)?]);
     let kind = py.decode(&field("kind")?)?;
     let state = field("state")?;
     let selected = py.decode(&field("project")?)?;
-    Ok(selected == project
+    Ok(project.is_none_or(|project| selected == project)
         && !matches!(kind.as_str(), "goal" | "operator_task")
         && states.method("__contains__", &[&state])?.truth()?)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::keeper_policy::refresh_preview::{shared_library, Python};
-
-    #[test]
-    fn scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch() {
-        let command = crate::test_python::command();
-        let interpreter = PathBuf::from(command.get_program());
-        let py = Python::new(&shared_library(&interpreter).unwrap(), &interpreter).unwrap();
-        let builtins = py.module("builtins").unwrap();
-        let none = builtins.attr("None").unwrap();
-        let yes = builtins.attr("True").unwrap();
-        let no = builtins.attr("False").unwrap();
-        let namespace = py.module("types").unwrap().attr("SimpleNamespace").unwrap();
-        let session = Session {
-            py: &py,
-            server: namespace.call(&[], &[]).unwrap(),
-            refresh: namespace.call(&[], &[]).unwrap(),
-            none,
-            no,
-        };
-        let view = namespace.call(&[], &[]).unwrap();
-        let mut scope = Selection {
-            keys: (0..28).map(|n| format!("demo:{n:02}")).collect(),
-            pins: BTreeMap::new(),
-            candidate_ms: 0,
-            fetch_ms: 0,
-        };
-        let rows = py.dict().unwrap();
-        let json_module = py.module("json").unwrap();
-        for key in scope
-            .keys
-            .iter()
-            .chain(["demo:UNRELATED".to_owned()].iter())
-        {
-            let mut row = json!({"key": key, "kind": "lane", "project": "demo", "state": "open"});
-            if key == "demo:27" {
-                row["state"] = json!("done");
-            }
-            let row = json_module
-                .method("loads", &[&py.text(&row.to_string()).unwrap()])
-                .unwrap();
-            rows.method("__setitem__", &[&py.text(key).unwrap(), &row])
-                .unwrap();
-        }
-        scope.keys.insert("demo:DELETED".into());
-        view.set("_item", &rows.attr("get").unwrap()).unwrap();
-        view.set(
-            "AUTO_STATES",
-            &json_module
-                .method("loads", &[&py.text("[\"open\"]").unwrap()])
-                .unwrap(),
-        )
-        .unwrap();
-        let project = py.text("demo").unwrap();
-        let get = |after| {
-            scope.bind_page(&session, &view, &project, after).unwrap();
-            let page = view
-                .method(
-                    "_auto_merge_candidates",
-                    &[&project, after, &py.int(25).unwrap()],
-                )
-                .unwrap();
-            page.decode_json::<Vec<serde_json::Value>>().unwrap()
-        };
-        assert_eq!(get(&session.none).len(), PAGE_SIZE + 1);
-        let remaining = get(&py.text("demo:24").unwrap());
-        assert_eq!(
-            remaining
-                .iter()
-                .map(|row| row["key"].as_str().unwrap())
-                .collect::<Vec<_>>(),
-            ["demo:25", "demo:26"]
-        );
-
-        let observed = py.dict().unwrap();
-        observed.method("__setitem__", &[&project, &yes]).unwrap();
-        let fallback = py.select_page(&session.no).unwrap();
-        let callback = py.cached_fetch(&fallback, &observed).unwrap();
-        assert!(callback
-            .call(&[&session.none, &project], &[])
-            .unwrap()
-            .truth()
-            .unwrap());
-        assert!(!callback
-            .call(&[&session.none, &py.text("peer").unwrap()], &[])
-            .unwrap()
-            .truth()
-            .unwrap());
-
-        let sha = py.text("commit").unwrap();
-        let reference = py.text("origin/main").unwrap();
-        let identity = py.arguments(&[&project, &sha, &reference]).unwrap();
-        observed.method("__setitem__", &[&identity, &yes]).unwrap();
-        let callback = py.batch_lookup(&fallback, &observed).unwrap();
-        assert!(callback
-            .call(&[&project, &sha, &reference], &[])
-            .unwrap()
-            .truth()
-            .unwrap());
-        assert!(!callback
-            .call(&[&project, &sha, &py.text("origin/other").unwrap()], &[])
-            .unwrap()
-            .truth()
-            .unwrap());
-
-        let scan = namespace.call(&[], &[]).unwrap();
-        scan.set("_warm_merge_candidates", &fallback).unwrap();
-        let empty = builtins.method("list", &[]).unwrap();
-        let snapshot = py.snapshot(&[&empty, &scan]).unwrap();
-        let batch = py
-            .batch_snapshot(&snapshot)
-            .unwrap()
-            .call(&[], &[])
-            .unwrap();
-        let warm = batch
-            .tuple_at(1)
-            .unwrap()
-            .attr("_warm_merge_candidates")
-            .unwrap();
-        assert!(!warm
-            .call(
-                &[&session.none, &project, &session.none, &empty, &observed],
-                &[]
+/// Seed or repair cursors from the actual repos a full completed pass has pinned.
+pub(super) fn settle_full(
+    session: &Session<'_>,
+    bundle: &Object<'_>,
+    ledger: &Ledger,
+    path: &Path,
+    pending: &BTreeSet<String>,
+    proven_pending: &BTreeSet<String>,
+) -> Result<()> {
+    let py = session.py;
+    let git = session
+        .server
+        .attr("store")?
+        .method("_adapter", &[&py.text("git")?])?;
+    let warmed = bundle.method("get", &[&py.text("_warmed")?])?;
+    let projects: Vec<String> = py
+        .module("builtins")?
+        .method("list", &[&warmed.method("keys", &[])?])?
+        .decode_json()?;
+    let mut scopes = BTreeMap::new();
+    for project in projects {
+        let name = py.text(&project)?;
+        let index = warmed.method("get", &[&name])?;
+        let tip: Option<String> = index.method("get", &[&py.text("target")?])?.decode_json()?;
+        let Some(tip) = tip else { continue };
+        let repository = PathBuf::from(py.decode(&git.method("repo_path", &[&name])?)?);
+        let reference = py.decode(&git.method("repo_ref", &[&name])?)?;
+        let current = py.native(|| {
+            merge_scope::pin(
+                &repository,
+                &reference,
+                Instant::now() + Duration::from_secs(5),
             )
-            .unwrap()
-            .truth()
-            .unwrap());
+        })?;
+        if current != tip {
+            return Err(format!("merge scope full rebuild tip moved for {project}"));
+        }
+        let before = ledger
+            .repositories()
+            .get(&project)
+            .map_or(tip.as_str(), |cursor| &cursor.tip);
+        let commits = index.method("get", &[&py.text("commits")?])?;
+        let names: BTreeSet<String> = py
+            .module("builtins")?
+            .method("list", &[&commits.method("keys", &[])?])?
+            .decode_json()?;
+        let already_pending = ledger.repositories().get(&project);
+        let unresolved = pending
+            .iter()
+            .filter(|key| {
+                let bare = key.split_once(':').map_or(key.as_str(), |(_, bare)| bare);
+                names.contains(*key)
+                    || names.contains(bare)
+                    || proven_pending.contains(*key)
+                    || already_pending.is_some_and(|repo| repo.unresolved.contains(*key))
+            })
+            .cloned()
+            .collect();
+        scopes.insert(
+            project,
+            merge_scope::Scope {
+                cursor: before.to_owned(),
+                tip,
+                keys: unresolved,
+            },
+        );
     }
+    if scopes.is_empty() {
+        return Err("full merge refresh has no verified repository tips".into());
+    }
+    ledger.commit(
+        path,
+        scopes
+            .iter()
+            .map(|(project, scope)| (project.as_str(), scope)),
+    )
 }
+
+#[cfg(test)]
+mod tests;

@@ -76,7 +76,7 @@ fn deployment<'py>(
         "previous": pairs(py, previous)?,
         "timeout_seconds": timeout(py, 180)?,
     }))?;
-    let result = request.read();
+    let result = py.native(|| request.read());
     if let Some(ancestry) = result["ancestry"]
         .as_object()
         .filter(|answers| !answers.is_empty())
@@ -145,7 +145,7 @@ fn pull_requests<'py>(
         "miss_seconds": scan.attr("_LANDING_MISS_S")?.decode_json::<Value>()?,
         "timeout_seconds": timeout(py, 30)?,
     }))?;
-    let report = request.read();
+    let report = py.native(|| request.read());
     let Some(observations) = report["observations"]
         .as_object()
         .filter(|answers| !answers.is_empty())

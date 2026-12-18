@@ -11,7 +11,7 @@ thread_local! {
 #[derive(Clone, Copy)]
 struct Trace {
     api: *const Api,
-    codes: [Raw; 2],
+    codes: [Raw; 4],
 }
 
 struct Reset<'py>(&'py Api);
@@ -28,15 +28,18 @@ impl Python {
     pub(in super::super) fn trace_refresh<T>(
         &self,
         build: &Object<'_>,
-        scan: &Object<'_>,
+        store: &Object<'_>,
         run: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
         let build = build.attr("__code__")?;
-        let scan = scan.attr("__code__")?;
+        let scan = store.attr("warm_merge_scan")?.attr("__code__")?;
+        let decisions = store.attr("_decision_snapshot")?.attr("__code__")?;
+        // Future.result propagates the worker traceback to this owner-thread frame.
+        let deploy = store.attr("_finish_unnamed_deploy")?.attr("__code__")?;
         TRACE.with(|slot| {
             slot.set(Some(Trace {
                 api: &self.0,
-                codes: [build.value, scan.value],
+                codes: [build.value, scan.value, decisions.value, deploy.value],
             }));
         });
         let _reset = Reset(&self.0);

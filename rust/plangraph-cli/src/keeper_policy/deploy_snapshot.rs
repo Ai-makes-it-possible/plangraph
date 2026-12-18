@@ -280,7 +280,13 @@ impl<'a> Scan<'a> {
                 let [first, tip] = parents.as_slice() else {
                     continue;
                 };
-                let subject = &meta.as_ref().ok_or("unreadable train part")?.subject;
+                let raw;
+                let subject = if let Some(meta) = meta {
+                    meta.subject.as_str()
+                } else {
+                    raw = objects.message(sha)?;
+                    raw.lines().next().unwrap_or_default()
+                };
                 if let Some(sync) = SYNC.captures(subject) {
                     if sync[1].eq_ignore_ascii_case("train") {
                         pending.push((first, tip));

@@ -91,7 +91,10 @@ fn keeper_merge_scope_reads_seven_merges_including_side_commits() {
                 "merge",
                 "--no-ff",
                 "-qm",
-                &format!("Merge (#{})", number + 1),
+                &format!(
+                    "Merge (#{})\n\nPlan-Item: demo:MERGE-BODY\n\nDelivery explanation.",
+                    number + 1
+                ),
                 &branch,
             ],
         );
@@ -116,7 +119,7 @@ fn keeper_merge_scope_reads_seven_merges_including_side_commits() {
             json!({
                 "repo": repo, "reference": reference, "cursor": cursor, "project": "demo",
                 "active_keys": ["demo:A", "demo:B", "demo:D", "demo:CANCELLED", "demo:BODY",
-                                "demo:PARTIAL", "demo:BACKLOG", "demo:DELAYED"],
+                                "demo:MERGE-BODY", "demo:PARTIAL", "demo:BACKLOG", "demo:DELAYED"],
                 "unresolved": ["demo:DELAYED", "demo:CLOSED"],
             }),
         )
@@ -128,7 +131,13 @@ fn keeper_merge_scope_reads_seven_merges_including_side_commits() {
     assert_eq!(output["tip"], git(repo, &["rev-parse", "HEAD"]));
     assert_eq!(
         output["keys"],
-        json!(["demo:A", "demo:B", "demo:D", "demo:DELAYED"])
+        json!([
+            "demo:A",
+            "demo:B",
+            "demo:D",
+            "demo:DELAYED",
+            "demo:MERGE-BODY"
+        ])
     );
     git(repo, &["checkout", "-q", "--orphan", "rewritten"]);
     git(

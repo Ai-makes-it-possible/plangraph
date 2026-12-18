@@ -1,6 +1,8 @@
 //! Bind the installed Keeper interpreter only when running the offline preview.
 //! Calls go to existing Python objects. The regular CLI has no libpython dependency.
 mod batch;
+mod daemon;
+mod release;
 mod trace;
 
 use libc::{c_char, c_int, c_long, c_void, wchar_t};
@@ -62,6 +64,8 @@ macro_rules! python_api {
 
 python_api! {
     initialize: "Py_InitializeEx" => unsafe extern "C" fn(c_int),
+    release_gil: "PyEval_SaveThread" => unsafe extern "C" fn() -> Raw,
+    restore_gil: "PyEval_RestoreThread" => unsafe extern "C" fn(Raw),
     decode_locale: "Py_DecodeLocale" => unsafe extern "C" fn(*const c_char, *mut usize) -> *mut wchar_t,
     set_program: "Py_SetProgramName" => unsafe extern "C" fn(*const wchar_t),
     import: "PyImport_ImportModule" => unsafe extern "C" fn(*const c_char) -> Raw,
@@ -233,6 +237,13 @@ impl Python {
 }
 
 impl<'py> Object<'py> {
+    pub(super) fn owned(&self) -> Self {
+        unsafe { (self.python.0.incref)(self.value) };
+        Self {
+            python: self.python,
+            value: self.value,
+        }
+    }
     pub(super) fn decode_json<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
         let encoded = self.python.module("json")?.method("dumps", &[self])?;
         serde_json::from_str(&self.python.decode(&encoded)?)

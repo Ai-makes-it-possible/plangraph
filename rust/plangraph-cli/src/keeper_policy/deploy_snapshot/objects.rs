@@ -178,7 +178,7 @@ impl Objects {
     }
 
     /// Read the exact commit message from the opened object store.
-    fn message(&self, sha: &str) -> Read<String> {
+    pub(super) fn message(&self, sha: &str) -> Read<String> {
         let id = ObjectId::from_hex(sha.as_bytes()).map_err(|_| "invalid deploy commit")?;
         let commit = self
             .repo

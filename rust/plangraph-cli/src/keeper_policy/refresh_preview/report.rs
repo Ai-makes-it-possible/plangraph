@@ -3,6 +3,15 @@ use super::python::Result;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Attach the same PR and refusal rows to the daemon's read-only response.
+pub(super) fn attach_dispositions(session: &super::Session<'_>, report: &mut Value) -> Result<()> {
+    let mut proposals = Proposals::default();
+    proposals.add(report)?;
+    let landings = session.indexed_landings(&proposals)?;
+    report["dispositions"] = json!(proposals.rows(&landings));
+    Ok(())
+}
+
 const STAGES: &[&str] = &[
     "candidate_snapshot",
     "decision_snapshot",
@@ -124,9 +133,9 @@ impl Proposals {
                     .or_default()
                     .insert(key.to_owned());
                 self.dispositions.push(json!({
-                    "key": key, "project": proof["project"], "pr": proof["pr"],
+                    "key": key, "project": null, "pr": proof["pr"],
                     "merge_sha": sha, "disposition": "would_close", "gate": null,
-                    "landing_flags": item["landing_flags"], "seats_missing": item["seats_missing"]
+                    "landing_flags": item["landing_flags"], "seats_missing": item["flags"]["seats_missing"]
                 }));
             }
         }
@@ -161,7 +170,7 @@ impl Proposals {
     pub(super) fn refusal_keys(&self) -> BTreeSet<&str> {
         self.dispositions
             .iter()
-            .filter(|row| row["merge_sha"].is_null())
+            .filter(|row| row["project"].is_null())
             .filter_map(|row| row["key"].as_str())
             .collect()
     }
@@ -169,21 +178,32 @@ impl Proposals {
     /// Annotate refused rows using the same pinned index the policy evaluated.
     /// A refusal can have multiple candidate repositories, so report all associations.
     fn with_landings(row: &Value, landings: Option<&BTreeSet<IndexedLanding>>) -> Vec<Value> {
-        let Some(landings) = landings.filter(|set| row["merge_sha"].is_null() && !set.is_empty())
-        else {
+        let Some(landings) = landings.filter(|_| row["project"].is_null()) else {
             return vec![row.clone()];
         };
-        landings
+        let matches: Vec<_> = landings
             .iter()
+            .filter(|landing| {
+                row["merge_sha"]
+                    .as_str()
+                    .is_none_or(|sha| landing.sha == sha)
+            })
             .map(|landing| {
                 let mut row = row.clone();
                 row["project"] = json!(landing.project);
-                row["pr"] = json!(landing.pr);
+                if row["pr"].is_null() {
+                    row["pr"] = json!(landing.pr);
+                }
                 row["merge_sha"] = json!(landing.sha);
                 row["association"] = json!("pinned_index");
                 row
             })
-            .collect()
+            .collect();
+        if matches.is_empty() {
+            vec![row.clone()]
+        } else {
+            matches
+        }
     }
 
     /// Print both the policy dispositions and the summary of proposed closes.
@@ -195,11 +215,8 @@ impl Proposals {
                 items.iter().cloned().collect::<Vec<_>>().join(",")
             );
         }
-        for row in &self.dispositions {
-            let matches = row["key"].as_str().and_then(|key| landings.get(key));
-            for row in Self::with_landings(row, matches) {
-                println!("disposition {row}");
-            }
+        for row in self.rows(landings) {
+            println!("disposition {row}");
         }
         for (project, error) in &self.errors {
             println!(
@@ -209,6 +226,17 @@ impl Proposals {
             );
         }
         println!("would_close_prs={}", self.groups.len());
+    }
+
+    /// Retain named refusals even when the pinned index cannot associate them with a PR.
+    fn rows(&self, landings: &BTreeMap<String, BTreeSet<IndexedLanding>>) -> Vec<Value> {
+        self.dispositions
+            .iter()
+            .flat_map(|row| {
+                let matches = row["key"].as_str().and_then(|key| landings.get(key));
+                Self::with_landings(row, matches)
+            })
+            .collect()
     }
 }
 
@@ -325,5 +353,33 @@ mod tests {
             .dispositions
             .iter()
             .any(|row| row["key"] == "demo:F" && row["pr"] == 27));
+    }
+
+    #[test]
+    fn would_close_keeps_the_verified_pr_and_nested_seat_flag() {
+        let mut report = Proposals::default();
+        report
+            .add(&json!({"would_close":[{"key":"demo:A",
+                "prs":[{"pr":9,"merge_sha":"actual"}],
+                "flags":{"seats_missing":{"reason":"NO-WITNESS"}}
+            }]}))
+            .unwrap();
+        let candidates = BTreeSet::from([
+            IndexedLanding {
+                project: "actual-repo".into(),
+                pr: Some(4),
+                sha: "actual".into(),
+            },
+            IndexedLanding {
+                project: "other-repo".into(),
+                pr: Some(9),
+                sha: "other".into(),
+            },
+        ]);
+        let rows = Proposals::with_landings(&report.dispositions[0], Some(&candidates));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["project"], "actual-repo");
+        assert_eq!(rows[0]["pr"], 9);
+        assert_eq!(rows[0]["seats_missing"]["reason"], "NO-WITNESS");
     }
 }

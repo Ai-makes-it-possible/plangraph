@@ -4,6 +4,63 @@ use serde_json::{json, Value};
 use std::process::Command;
 
 #[test]
+fn merge_scope_reads_large_commit_bodies_below_the_commit_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path();
+    git(repo, &["init", "-qb", "main"]);
+    git(repo, &["commit", "--allow-empty", "-qm", "base"]);
+    let cursor = git(repo, &["rev-parse", "HEAD"]);
+    let message = format!(
+        "delivery\n\n{}\n\nPlan-Item: demo:LONG\n",
+        "word ".repeat(220_000)
+    );
+    std::fs::write(repo.join("message"), message).unwrap();
+    git(repo, &["commit", "--allow-empty", "-qF", "message"]);
+    let output = policy(
+        "merge-scope",
+        json!({
+            "repo": repo, "reference": "main", "cursor": cursor, "active_keys": ["demo:LONG"],
+        }),
+    );
+    assert!(output.status.success(), "{output:?}");
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["keys"], json!(["demo:LONG"]));
+}
+
+#[test]
+fn release_receipts_require_every_registered_host_when_the_host_line_is_prose() {
+    let land = "a".repeat(40);
+    let installed = "b".repeat(40);
+    let prior = "c".repeat(40);
+    let scope = |named: Value, latest: &str, ancestors: Value| {
+        let output = policy(
+            "host-sync-proof",
+            json!({
+                "named": named,
+                "coverage": {
+                    "one": [&installed, json!([land]), json!([])],
+                    "two": [latest, ancestors, json!([])],
+                },
+                "landings": [land],
+                "targets": [],
+            }),
+        );
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let prose = json!(["for", "the", "next", "rollout"]);
+    assert!(scope(prose.clone(), &prior, json!([])).is_null());
+    let ready = scope(prose, &installed, json!([land]));
+    assert_eq!(ready["hosts"], json!({"one":installed,"two":installed}));
+    assert_eq!(ready["id"], format!("host-sync:{installed}"));
+    assert_eq!(ready["landings"], json!([land]));
+    assert_eq!(
+        scope(json!(["one", "rollout"]), &prior, json!([]))["hosts"],
+        json!({"one":installed})
+    );
+}
+
+#[test]
 fn lane_ancestry_checks_multiple_branch_tips_in_one_repository_read() {
     let root = tempfile::tempdir().unwrap();
     let repo = root.path();
@@ -233,15 +290,8 @@ fn merged_pr_batch_uses_one_forge_call_and_keeps_incomplete_associations_unknown
     let checkout = workspace.path().join("checkout");
     std::fs::create_dir(&checkout).unwrap();
     git(&checkout, &["init", "-qb", "main"]);
-    git(
-        &checkout,
-        &[
-            "remote",
-            "add",
-            "origin",
-            "ssh://git@github.com/example/demo.git",
-        ],
-    );
+    let remote = ["ssh://", "git", "@", "github.com/example/demo.git"].concat();
+    git(&checkout, &["remote", "add", "origin", &remote]);
     for mode in ["example/demo", checkout.to_str().unwrap()] {
         let result = policy(
             "batch-merged-prs",

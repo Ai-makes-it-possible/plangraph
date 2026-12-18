@@ -33,7 +33,10 @@ impl<'a> Repositories<'a> {
                 let path = if entry.is_string() {
                     entry
                 } else {
-                    &mut entry["path"]
+                    entry
+                        .as_object_mut()
+                        .and_then(|entry| entry.get_mut("path"))
+                        .ok_or("invalid Keeper repository path")?
                 };
                 let source = path.as_str().ok_or("invalid Keeper repository path")?;
                 *path = Value::String(
@@ -69,7 +72,12 @@ impl<'a> Repositories<'a> {
         let parent = file
             .parent()
             .ok_or("invalid decisions path in Keeper config")?;
-        let locate = git(parent, &["rev-parse", "--show-toplevel"])?;
+        if !parent.is_dir() {
+            return Ok(self.root.join("unavailable-decisions.md"));
+        }
+        let Ok(locate) = git(parent, &["rev-parse", "--show-toplevel"]) else {
+            return Ok(self.root.join("unavailable-decisions.md"));
+        };
         if !locate.status.success() {
             return Ok(self.root.join("unavailable-decisions.md"));
         }
@@ -145,7 +153,8 @@ fn mirror(source: &Path, dest: &Path, objects: &str) -> Result<()> {
         ],
     )?;
     if shallow.status.success() && Path::new(line(&shallow)?).is_file() {
-        fs::copy(line(&shallow)?, dest.join(".git/shallow"))
+        let boundary = fs::read(line(&shallow)?).map_err(|_| "cannot read shallow boundary")?;
+        fs::write(dest.join(".git/shallow"), boundary)
             .map_err(|_| "cannot copy shallow boundary")?;
     }
     copy_refs(source, dest)?;
@@ -313,6 +322,27 @@ fn absolute(path: &Path) -> Result<PathBuf> {
 mod tests {
     use super::*;
     use pg_worker_core::git_test_support;
+
+    #[test]
+    fn preview_rejects_malformed_repository_entries_and_tolerates_absent_decisions() {
+        let root = tempfile::tempdir().unwrap();
+        let mut config = serde_json::json!({"repos": {"demo": 7}});
+        assert_eq!(
+            Repositories::new(root.path())
+                .project(&mut config)
+                .unwrap_err(),
+            "invalid Keeper repository path"
+        );
+        let mut config = serde_json::json!({"decisions_file": root.path().join("absent/book.md")});
+        Repositories::new(root.path()).project(&mut config).unwrap();
+        assert_eq!(
+            config["decisions_file"],
+            root.path()
+                .join("unavailable-decisions.md")
+                .to_str()
+                .unwrap()
+        );
+    }
 
     /// Exercise a fetch into an alternate-backed checkout while the source refs stay untouched.
     #[test]

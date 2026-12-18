@@ -39,3 +39,12 @@ documentation = "docs/keeper-operations.md#merge-refresh-readback"
 
 ["plangraph keeper-policy merge-refresh --dry-run"]
 documentation = "docs/keeper-operations.md#read-only-keeper-merge-refresh"
+
+["plangraph keeper-policy merge-scope"]
+documentation = "docs/keeper-operations.md#read-only-keeper-merge-refresh"
+
+["plangraph keeper-policy serve-merge-refresh"]
+documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
+
+["plangraph merge-close --keeper-scope"]
+documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"

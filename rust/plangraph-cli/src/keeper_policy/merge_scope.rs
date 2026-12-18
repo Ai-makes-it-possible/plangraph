@@ -27,9 +27,9 @@ pub(super) struct Request {
     pub(super) unresolved: BTreeSet<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub(super) struct Scope {
-    cursor: String,
+    pub(super) cursor: String,
     pub(super) tip: String,
     pub(super) keys: BTreeSet<String>,
 }
@@ -85,32 +85,28 @@ impl Request {
         let output = git(
             &self.repo,
             &[
-                "log",
-                "-z",
+                "rev-list",
                 "--topo-order",
-                "--no-show-signature",
                 &max,
-                "--format=%H%x00%P%x00%B",
                 "--end-of-options",
                 &tip,
                 &hidden,
             ],
             deadline,
         )?;
-        let deliveries = commit_records(&output)?;
+        let deliveries = commit_records(&repo, &output, deadline)?;
         let mut cancelled = HashSet::new();
         let mut keys = BTreeSet::new();
         // Topological order guarantees that cancellation precedes the delivery it targets.
         for record in &deliveries {
-            if cancelled.contains(record.id) {
+            if cancelled.contains(&record.id) {
                 continue;
             }
-            let names = trailer_values(record.message, "Plan-Item");
-            if let Some(revert) = Revert::from_message(record.message, &names) {
-                self.cancel(&revert, record.id, &deliveries, &mut cancelled, deadline)?;
+            if let Some(revert) = &record.revert {
+                self.cancel(revert, &record.id, &deliveries, &mut cancelled, deadline)?;
                 continue;
             }
-            keys.extend(names.into_iter().filter(|name| valid_key(name)));
+            keys.extend(record.names.iter().cloned());
         }
         Ok(Scope {
             cursor: base.to_string(),
@@ -123,7 +119,7 @@ impl Request {
         &self,
         revert: &Revert,
         source: &str,
-        deliveries: &[Commit<'_>],
+        deliveries: &[Commit],
         cancelled: &mut HashSet<String>,
         deadline: Instant,
     ) -> Result<()> {
@@ -157,7 +153,8 @@ impl Request {
         if !revert.names.is_empty() {
             for candidate in deliveries {
                 if candidate.id != source
-                    && trailer_values(candidate.message, "Plan-Item")
+                    && candidate
+                        .names
                         .iter()
                         .any(|name| revert.names.contains(name))
                     && git_optional(
@@ -166,14 +163,14 @@ impl Request {
                             "merge-base",
                             "--is-ancestor",
                             "--end-of-options",
-                            candidate.id,
+                            &candidate.id,
                             source,
                         ],
                         deadline,
                     )?
                     .is_some()
                 {
-                    cancelled.insert(candidate.id.to_owned());
+                    cancelled.insert(candidate.id.clone());
                 }
             }
         }
@@ -222,26 +219,52 @@ pub(super) fn pin(repo: &Path, reference: &str, deadline: Instant) -> Result<Str
         .map_err(|_| "invalid pinned tip".into())
 }
 
-struct Commit<'a> {
-    id: &'a str,
-    message: &'a str,
+struct Commit {
+    id: String,
+    names: Vec<String>,
+    revert: Option<Revert>,
 }
 
-fn commit_records(output: &str) -> Result<Vec<Commit<'_>>> {
-    let parts: Vec<_> = output.split_terminator('\0').collect();
-    let (rows, remainder) = parts.as_chunks::<3>();
-    if !remainder.is_empty() || rows.len() > MAX_COMMITS {
+/// Read commit messages individually so subprocess output stays bounded by the ID count.
+fn commit_records(repo: &gix::Repository, output: &str, deadline: Instant) -> Result<Vec<Commit>> {
+    if output.lines().count() > MAX_COMMITS {
         return Err("invalid or oversized merge scope history".into());
     }
-    rows.iter()
-        .map(|row| {
-            ObjectId::from_hex(row[0].as_bytes()).map_err(|_| "invalid scope commit id")?;
+    output
+        .lines()
+        .map(|sha| {
+            if Instant::now() >= deadline {
+                return Err("merge scope deadline elapsed".into());
+            }
+            let id = ObjectId::from_hex(sha.as_bytes()).map_err(|_| "invalid scope commit id")?;
+            let commit = repo
+                .find_commit(id)
+                .map_err(|_| "merge scope history is incomplete")?;
+            let message = std::str::from_utf8(commit.message_raw_sloppy().as_ref())
+                .map_err(|_| "invalid scope commit message")?;
+            let mut names = trailer_values(message, "Plan-Item");
+            let revert = Revert::from_message(message, &names);
+            if revert.is_none() && commit.parent_ids().nth(1).is_some() {
+                names.extend(body_items(message).map(str::to_owned));
+            }
+            names.retain(|key| valid_key(key));
             Ok(Commit {
-                id: row[0],
-                message: row[2],
+                id: sha.to_owned(),
+                names,
+                revert,
             })
         })
         .collect()
+}
+
+/// Match the frozen index's historical Plan-Item body lines on merge commits.
+fn body_items(message: &str) -> impl Iterator<Item = &str> {
+    message.lines().skip(1).filter_map(|line| {
+        let (label, value) = line.split_once(':')?;
+        label
+            .eq_ignore_ascii_case("Plan-Item")
+            .then(|| value.trim_matches([' ', '\t']))
+    })
 }
 
 struct Revert {

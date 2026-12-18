@@ -93,6 +93,27 @@ fn keeper_deploy_batch_keeps_train_units_scoped_to_their_item() {
         parts.push((key, part, previous, unit, host));
         previous = merge;
     }
+    // The frozen history retains a cancelled part's topology and omits its metadata.
+    git(repo, &["checkout", "-qb", "cancelled"]);
+    git(
+        repo,
+        &[
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "part\n\nPlan-Item: demo:C",
+        ],
+    );
+    let cancelled = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-q", "train"]);
+    git(
+        repo,
+        &["merge", "--no-ff", "-qm", "cancelled part", "cancelled"],
+    );
+    let dropped = git(repo, &["rev-parse", "HEAD"]);
+    history[&cancelled] = json!([[previous], null]);
+    history[&dropped] = json!([[previous, cancelled], null]);
+    previous = dropped;
     git(repo, &["checkout", "-q", "main"]);
     git(
         repo,

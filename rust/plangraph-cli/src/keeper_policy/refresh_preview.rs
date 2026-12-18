@@ -1,8 +1,10 @@
 //! Run the existing Keeper refresh and close preview in a private, read-only view.
+mod daemon;
 mod installation;
 mod observations;
 mod options;
 mod python;
+mod release;
 mod report;
 mod repos;
 mod scope;
@@ -19,6 +21,8 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::Path,
 };
+
+pub(super) use daemon::serve;
 
 /// Run the Keeper preview with local access to its configured PostgreSQL store.
 pub(super) fn run(args: &[String]) -> i32 {
@@ -89,7 +93,7 @@ fn preview(options: &Options, ledger: Option<&Ledger>) -> Result<bool> {
     let result = (|| {
         validate_prefix(&py, &sys, &interpreter)?;
         let session = Session::new(&py, &options.store, &config)?;
-        let scope = session.refresh(options, ledger)?;
+        let scope = session.refresh(options, ledger, true)?;
         let counters = py.decode(&capture.method("getvalue", &[])?)?;
         let mut timing = Timing::parse(&counters)?;
         if let Some(scope) = &scope {
@@ -135,6 +139,21 @@ struct Session<'py> {
 }
 
 impl<'py> Session<'py> {
+    /// Use the daemon's actual Store, committed views, adapters and writer lock.
+    fn with_server(py: &'py Python, server: &Object<'py>) -> Result<Self> {
+        let builtins = py.module("builtins")?;
+        let refresh = py
+            .module("plangraph.keeper.api_routes")?
+            .method("MergeRefresh", &[server])?;
+        Ok(Self {
+            py,
+            server: server.owned(),
+            refresh,
+            none: builtins.attr("None")?,
+            no: builtins.attr("False")?,
+        })
+    }
+
     /// Prepare a private Store and bind the daemon's committed-read and refresh methods.
     fn new(py: &'py Python, store: &Path, config: &Value) -> Result<Self> {
         let builtins = py.module("builtins")?;
@@ -204,6 +223,7 @@ impl<'py> Session<'py> {
         &self,
         options: &Options,
         ledger: Option<&Ledger>,
+        trace_errors: bool,
     ) -> Result<Option<scope::Selection>> {
         if options.full {
             self.refresh
@@ -216,17 +236,24 @@ impl<'py> Session<'py> {
             Some(scope::Selection::prepare(self, options, ledger)?)
         };
         let build = self.refresh.attr("_build")?;
-        let scan = self.server.attr("store")?.attr("warm_merge_scan")?;
+        let store = self.server.attr("store")?;
         self.refresh.set(
             "_read_candidates",
             &self
                 .py
                 .batch_snapshot(&self.refresh.attr("_read_candidates")?)?,
         )?;
-        self.py.trace_refresh(&build, &scan, || {
+        let run = || {
             build.call(&[&self.py.int(0)?, &started], &[])?;
             Ok(scope)
-        })
+        };
+        let result = if trace_errors {
+            self.py.trace_refresh(&build, &store, run)
+        } else {
+            run()
+        };
+        self.refresh.delete("_read_candidates")?;
+        result
     }
 
     /// Evaluate the normal close policy with apply disabled, using a read transaction per page.
@@ -253,7 +280,7 @@ impl<'py> Session<'py> {
             let page_budget = budget.call(&[&page_seconds], &[])?;
             page_budget.method("__enter__", &[])?;
             let page = self.preview_page(
-                &principal, &project, &bundle, &page_size, &after, &yes, scope,
+                &principal, &project, &bundle, &page_size, &after, &yes, scope, &self.none,
             );
             page_budget.method("__exit__", &[&self.none, &self.none, &self.none])?;
             let report: Value = page?.decode_json()?;
@@ -331,6 +358,7 @@ impl<'py> Session<'py> {
         after: &Object<'py>,
         yes: &Object<'py>,
         scope: Option<&scope::Selection>,
+        seats: &Object<'py>,
     ) -> Result<Object<'py>> {
         let manager = self
             .server
@@ -343,12 +371,14 @@ impl<'py> Session<'py> {
                 scope.bind_page(self, &view, project, after)?;
             }
             let now = view.method("now", &[])?;
-            view.method(
-                "_close_merged_auto",
-                &[
-                    principal, project, &self.none, &self.no, &now, &self.no, yes, page_size, after,
-                ],
-            )
+            release::with_gate(self.py, &view, || {
+                view.method(
+                    "_close_merged_auto",
+                    &[
+                        principal, project, seats, &self.no, &now, &self.no, yes, page_size, after,
+                    ],
+                )
+            })
         })();
         manager.method("__exit__", &[&self.none, &self.none, &self.none])?;
         result

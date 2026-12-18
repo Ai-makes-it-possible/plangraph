@@ -6,7 +6,7 @@ static SNAPSHOT: MethodDef = method(c"native_refresh_snapshot", snapshot);
 static WARM: MethodDef = method(c"native_refresh_warm", warm);
 static LOOKUP: MethodDef = method(c"native_refresh_lookup", lookup);
 
-const fn method(name: &'static std::ffi::CStr, call: super::CFunction) -> MethodDef {
+pub(super) const fn method(name: &'static std::ffi::CStr, call: super::CFunction) -> MethodDef {
     MethodDef {
         name: name.as_ptr(),
         call,
@@ -62,6 +62,7 @@ unsafe extern "C" fn snapshot(original: Raw, _: Raw) -> Raw {
             return Ok(None);
         };
         let scan = read.tuple_at(1)?;
+        isolate_adapters(py, &scan)?;
         let warm = scan.attr("_warm_merge_candidates")?;
         let payload = py.arguments(&[&scan, &warm])?;
         scan.set(
@@ -70,6 +71,42 @@ unsafe extern "C" fn snapshot(original: Raw, _: Raw) -> Raw {
         )?;
         Ok(Some(read))
     })
+}
+
+/// Keep repository warming adapters private so concurrent daemon readers use their normal caches.
+fn isolate_adapters<'py>(py: &'py Python, scan: &Object<'py>) -> Result<()> {
+    let builtins = py.module("builtins")?;
+    let none = builtins.attr("None")?;
+    let ctx = builtins.method("getattr", &[scan, &py.text("ctx")?, &none])?;
+    if !ctx.truth()? {
+        return Ok(());
+    }
+    let copy = py.module("copy")?.attr("copy")?;
+    let ctx = copy.call(&[&ctx], &[])?;
+    let mapping = builtins
+        .method("isinstance", &[&ctx, &builtins.attr("dict")?])?
+        .truth()?;
+    for name in ["git", "ci"] {
+        let key = py.text(name)?;
+        let adapter = scan.method("_adapter", &[&key])?;
+        if !adapter.truth()? {
+            continue;
+        }
+        let adapter = copy.call(&[&adapter], &[])?;
+        if name == "git"
+            && builtins
+                .method("hasattr", &[&adapter, &py.text("_context_pure_git")?])?
+                .truth()?
+        {
+            adapter.delete("_context_pure_git")?;
+        }
+        if mapping {
+            ctx.method("__setitem__", &[&key, &adapter])?;
+        } else {
+            ctx.set(name, &adapter)?;
+        }
+    }
+    scan.set("ctx", &ctx)
 }
 
 unsafe extern "C" fn warm(payload: Raw, args: Raw) -> Raw {
@@ -96,7 +133,7 @@ unsafe extern "C" fn lookup(payload: Raw, args: Raw) -> Raw {
     unsafe { (api.call)(original, args, ptr::null_mut()) }
 }
 
-fn invoke<F>(payload: Raw, args: Raw, call: F) -> Raw
+pub(super) fn invoke<F>(payload: Raw, args: Raw, call: F) -> Raw
 where
     F: for<'py> FnOnce(&'py Python, Object<'py>, Object<'py>) -> Result<Option<Object<'py>>>,
 {
