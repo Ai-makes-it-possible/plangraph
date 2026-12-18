@@ -59,9 +59,19 @@ pub(crate) fn shared_test_runner(path: &str) -> bool {
             | "pyproject.toml"
             | "rust/.config/nextest.toml"
             | "tests/conftest.py"
+            | "rust/plangraph-cli/src/ci_select/entry.rs"
     ) || matches!(
         path.strip_prefix("tools/")
             .and_then(|name| name.strip_suffix(".py")),
-        Some("affected_tests" | "ci_select" | "preflight")
+        Some("affected_tests" | "pgtest" | "preflight")
     )
+}
+
+/// The current selectors are isolated whenever they change.
+#[test]
+fn alpha_regression_current_shared_test_runners_get_isolated_slices() {
+    assert!(shared_test_runner(
+        "rust/plangraph-cli/src/ci_select/entry.rs"
+    ));
+    assert!(shared_test_runner("tools/pgtest.py"));
 }

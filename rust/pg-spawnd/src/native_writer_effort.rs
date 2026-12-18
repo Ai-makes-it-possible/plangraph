@@ -15,16 +15,32 @@ struct ModelEfforts {
     allowed_efforts: Option<Vec<String>>,
 }
 
-/// Resolve an explicit effort or the writer default using the worker's configuration.
-pub(crate) fn writer_effort(card: &Value) -> Result<String, String> {
+/// Load the checked-in writer effort ladder once.
+fn policy() -> &'static Policy {
     static POLICY: OnceLock<Policy> = OnceLock::new();
-    let policy = POLICY.get_or_init(|| {
+    POLICY.get_or_init(|| {
         serde_json::from_str(include_str!(
             "../../../configuration/native_writer_efforts.json"
         ))
         .expect("checked-in native writer effort configuration")
-    });
-    let effort = policy.select(WRITER_MODEL, card)?;
+    })
+}
+
+/// Validate a previously admitted effort against the model's supported ladder.
+pub(super) fn recorded_effort(effort: Option<&str>) -> &str {
+    effort
+        .filter(|value| {
+            policy()
+                .models
+                .get(WRITER_MODEL)
+                .is_some_and(|model| model.supported.iter().any(|supported| supported == value))
+        })
+        .unwrap_or(WRITER_EFFORT)
+}
+
+/// Resolve an explicit effort or the writer default using the worker's configuration.
+pub(crate) fn writer_effort(card: &Value) -> Result<String, String> {
+    let effort = policy().select(WRITER_MODEL, card)?;
     if effort != WRITER_EFFORT
         && !card["effort_decision"]
             .as_str()
@@ -114,4 +130,11 @@ mod tests {
             .unwrap_err()
             .ends_with("Allowed efforts: none"));
     }
+}
+
+/// Recovery records the actual effort even when it exceeds the default.
+#[test]
+fn alpha_regression_recovery_preserves_max_effort() {
+    assert_eq!(recorded_effort(Some("max")), "max");
+    assert_eq!(recorded_effort(Some("invalid")), WRITER_EFFORT);
 }

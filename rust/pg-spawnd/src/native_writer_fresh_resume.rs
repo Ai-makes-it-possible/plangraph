@@ -11,6 +11,12 @@ pub(super) fn run(state: &Path, source: &str, prompt: Option<&Path>) -> Result<V
     let path = directory.join("record.json");
     let _source = crate::writer_control::supervisor_guard(&path)?;
     let prior = read_record(&path)?;
+    if let Some(reason) = prior["gitconfig_gate_failure"].as_str() {
+        return Err(reason.to_owned());
+    }
+    #[cfg(target_os = "linux")]
+    crate::native_writer_host::batch_steps::check_legacy(&prior)?;
+    crate::writer_control::require_clear_recovery(&prior)?;
     if prior["run_id"] != source
         || prior["run_kind"] != "native-codex"
         || prior["role"] != "implement"
@@ -109,6 +115,8 @@ pub(super) fn run(state: &Path, source: &str, prompt: Option<&Path>) -> Result<V
         state,
     })
     .map_err(|error| error.message)?;
+    let rounds = continue_rounds(state, &prior, &mut record)?;
+    request["record"] = record.clone();
     fs::create_dir_all(&destination).map_err(|error| error.to_string())?;
     let _owner = crate::writer_control::supervisor_guard(&record_path)?;
     host.create_checkout(head)?;
@@ -119,6 +127,7 @@ pub(super) fn run(state: &Path, source: &str, prompt: Option<&Path>) -> Result<V
     record["native_request_sha256"] =
         json!(crate::native_writer_scope::read_request(&request_path)?.1);
     activate_record(&mut host, &mut record)?;
+    drop(rounds);
     #[cfg(target_os = "linux")]
     drop(lane_lock);
 
@@ -159,4 +168,45 @@ fn alpha_regression_fresh_resume_binds_the_writer_artifacts() {
         assert_eq!(record[field], json!(host.reviews.join(name)));
         assert_eq!(saved[field], record[field]);
     }
+}
+
+/// Bind a new owner to the prior run's ledger under the same admission lock.
+fn continue_rounds(
+    state: &Path,
+    prior: &Value,
+    record: &mut Value,
+) -> Result<Option<crate::round_progress::Admission>, String> {
+    if !native_writer::rounds::tracked(prior) {
+        return Ok(None);
+    }
+    let args = json!({"role":"implement","card":{
+        "batch_key":prior["batch_key"], "item_key":prior["round_item_key"], "pr":prior["round_pr"],
+    }});
+    let admission = crate::round_progress::admit_continuation(state, args.as_object().unwrap())
+        .map_err(|error| error.into_error_data().message.into_owned())?;
+    record
+        .as_object_mut()
+        .unwrap()
+        .extend(admission.fields.as_object().unwrap().clone());
+    Ok(Some(admission))
+}
+
+/// A bound batch run cannot enter the ordinary fresh-resume path.
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn alpha_regression_fresh_resume_refuses_batch_steps_binding() {
+    let state = tempfile::tempdir().unwrap();
+    let directory = run_dir(state.path(), "run-fixture").unwrap();
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(
+        directory.join("record.json"),
+        json!({
+            "role":"implement","run_kind":"native-codex","run_id":"run-fixture",
+            "status":"failed","ended":3,"batch_steps_file":"fixture-steps.json"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let error = run(state.path(), "run-fixture", None).unwrap_err();
+    assert!(error.contains("bound to batch-steps"), "{error}");
 }

@@ -109,13 +109,36 @@ pub(super) fn capture(
 }
 
 /// Require the local run's own worktree, including an admitted relocated worktree.
-fn own_worktree(record_path: &Path, cwd: &Path, id: &str) -> bool {
+fn own_worktree(record_path: &Path, repo: Option<&Path>, cwd: &Path, id: &str) -> bool {
+    matches_worktree(
+        record_path,
+        repo,
+        cwd,
+        id,
+        pg_worker_core::work_disks::configured_roots(),
+    )
+}
+
+/// Match the admitted per-project run directory irrespective of current placement headroom.
+fn matches_worktree(
+    record_path: &Path,
+    repo: Option<&Path>,
+    cwd: &Path,
+    id: &str,
+    roots: impl Iterator<Item = std::path::PathBuf>,
+) -> bool {
     let Ok(cwd) = cwd.canonicalize() else {
         return false;
     };
     let fixed = record_path.with_file_name("worktree");
+    use pg_worker_core::work_disks::{self, CheckoutKind};
+    let project = repo.and_then(|repo| pg_worker_core::work_copies::project(repo).ok());
     std::iter::once(fixed)
-        .chain(pg_worker_core::work_disks::configured_roots().map(|root| root.join(id)))
+        .chain(roots.filter_map(|root| {
+            work_disks::project_root(&root, project.as_deref()?, CheckoutKind::Runs)
+                .ok()
+                .map(|root| root.join(id))
+        }))
         .any(|path| path.canonicalize().is_ok_and(|path| path == cwd))
 }
 
@@ -168,7 +191,7 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
         return Err("recovery requires an owner-local failed native run with pending edits".into());
     }
     let cwd = Path::new(record["cwd"].as_str().ok_or("recovery worktree missing")?);
-    if !own_worktree(&path, cwd, id) {
+    if !own_worktree(&path, record["repo"].as_str().map(Path::new), cwd, id) {
         return Err("recovery worktree is outside the run's owned paths".into());
     }
     let tools = record["tool_path"]
@@ -212,10 +235,7 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
     if expected_patch.is_empty() {
         return Err("recovery patches contain no changes".into());
     }
-    let effort = record["effort"]
-        .as_str()
-        .filter(|effort| matches!(*effort, "medium" | "high" | "xhigh"))
-        .unwrap_or(super::WRITER_EFFORT);
+    let effort = super::effort::recorded_effort(record["effort"].as_str());
     let mut message = String::from("Recover uncommitted writer edits\n\n");
     for item in pg_spawnd::lane_guard::record_keys(&record) {
         message.push_str(&format!("Plan-Item: {item}\n"));
@@ -255,4 +275,30 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
     lifecycle::publish(state, &path, &record).map_err(|error| error.to_string())?;
     writeln!(out, "{}", record["recovered_head"].as_str().unwrap())
         .map_err(|error| error.to_string())
+}
+
+/// Recovery recognizes the same per-project directory used for admission.
+#[test]
+fn alpha_regression_recovers_a_relocated_run() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().join("relocated");
+    let repo = fixture.path().join("project");
+    std::fs::create_dir(&repo).unwrap();
+    let cwd = root.join("project/runs/run-fixture");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let record = fixture.path().join("runs/run-fixture/record.json");
+    assert!(matches_worktree(
+        &record,
+        Some(&repo),
+        &cwd,
+        "run-fixture",
+        [root.clone()].into_iter()
+    ));
+    assert!(!matches_worktree(
+        &record,
+        Some(&repo),
+        &cwd,
+        "run-other",
+        [root].into_iter()
+    ));
 }

@@ -2,28 +2,13 @@
 use crate::pre_review::{finding_description, finding_head};
 use std::{collections::BTreeMap, fmt::Write};
 
-/// Recognize a repository-relative file with a positive line number.
-fn citation(value: &str) -> Option<&str> {
-    let (path, number) = value
-        .trim_matches(|c: char| " \t*):`".contains(c))
-        .rsplit_once(':')?;
-    (number.parse::<u64>().is_ok_and(|n| n > 0)
-        && !path.chars().any(char::is_whitespace)
-        && pg_worker_core::review_split::valid_diff_path(path))
-    .then_some(path)
-}
-
 /// Extract the finding's file citation, with the entry point as a fallback.
 fn file(line: &str) -> Option<&str> {
     let (_, tail) = finding_head(line)?;
-    tail.trim_start_matches(|c: char| c.is_whitespace() || "*]:".contains(c))
-        .split_whitespace()
-        .next()
-        .and_then(citation)
-        .or_else(|| {
-            tail.rsplit_once(" - ENTRY POINT ")
-                .and_then(|(_, entry)| citation(entry))
-        })
+    crate::round_progress::file(tail).or_else(|| {
+        tail.rsplit_once(" - ENTRY POINT ")
+            .and_then(|(_, entry)| crate::round_progress::file(entry))
+    })
 }
 
 /// Group findings for the writer, with IDs bound to the unmodified verdict.

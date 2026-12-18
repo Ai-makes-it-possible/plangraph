@@ -65,6 +65,7 @@ fn last_number(record: &Value) -> u64 {
         .and_then(|rounds| rounds.last())
         .and_then(|round| round["writer_round"].as_u64())
         .or_else(|| record["writer_round"].as_u64())
+        .or_else(|| record["previous_writer_round"].as_u64())
         .unwrap_or(0)
 }
 
@@ -130,11 +131,18 @@ pub(crate) fn observe(
         .collect::<Vec<_>>();
     let churn = cause == "review_finding"
         && round_progress::high_file_churn(
-            record["native_fix_rounds"]
+            record["previous_review_high_files"]
                 .as_array()
                 .into_iter()
-                .flatten()
-                .map(review_high_files),
+                .flat_map(|files| files.iter().skip(record["round_progress_since"].as_u64().unwrap_or(0) as usize))
+                .cloned()
+                .chain(
+                    record["native_fix_rounds"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(review_high_files),
+                ),
         );
     let stop = churn
         .then_some(round_progress::HIGH_FILE_CHURN)
