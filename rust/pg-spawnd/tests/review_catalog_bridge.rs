@@ -77,7 +77,9 @@ for exception in (subprocess.TimeoutExpired, FileNotFoundError):
 /// Run the Python planner against a fixed credential policy and disposable state.
 fn planner_fixture(script: &str) -> Value {
     let root = tempfile::tempdir().unwrap();
-    let output = test_python::command()
+    let mut command = test_python::command();
+    assert!(test_python::use_cargo_binary(&mut command, "plangraph"));
+    let output = command
         .env("XDG_CONFIG_HOME", root.path())
         .env("XDG_STATE_HOME", root.path())
         .env("PLANGRAPH_CATALOG_DB", root.path().join("catalog.sqlite"))
