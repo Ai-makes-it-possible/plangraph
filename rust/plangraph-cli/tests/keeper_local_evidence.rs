@@ -101,9 +101,14 @@ fn fixture(root: &Path) -> Value {
 fn local_evidence_rejects_claimed_results_and_binds_the_check_record() {
     let tmp = tempfile::tempdir().unwrap();
     let input = fixture(tmp.path());
-    let mut child = test_python::command()
+    let mut command = test_python::command();
+    assert!(test_python::use_cargo_binary(&mut command, "plangraph"));
+    let mut child = command
         .args(["-c", VERIFY])
-        .env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
+        .current_dir(tmp.path())
+        .env("PATH", "")
+        .env("HOME", tmp.path())
+        .env("USERPROFILE", tmp.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

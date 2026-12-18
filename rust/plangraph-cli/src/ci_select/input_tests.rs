@@ -34,6 +34,10 @@ fn ci_select_rust_repository_inputs_are_selected() {
         "tools/probe_admission_policy_guard.py",
         "tests/test_fleet_snapshot.py",
         "deploy/watchdog/watchdog.xml",
+        "deploy/bootstrap.ps1",
+        "deploy/bootstrap.sh",
+        "deploy/omniroute/README.md",
+        "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv",
         "deploy/omniroute/lib/invoke-go-gate.ps1",
         "deploy/omniroute/clients/models.md",
         "AGENTS.md",
@@ -89,7 +93,7 @@ fn ci_select_selection_golden() {
                 | "changelog.d/MCP-SPAWNER-PROJECT-SERVER.md"
                 | "deploy/omniroute/clients/litellm/config.yaml"
                 | "deploy/omniroute/combos.json"
-                | "deploy/omniroute/README.md"
+                | "deploy/omniroute/README.md" // The central gateway cutover test reads this guide.
                 | "docs/ci-gate.md"
                 | "docs/contract/keeper-contract-v1-routes.md"
                 | "docs/native-codex-writer.md"

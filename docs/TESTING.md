@@ -416,15 +416,19 @@ Rust integration tests hold the disposable cluster open until the fixture
 command exits. When `PLANGRAPH_TEST_PG_DSN` names an authorized database,
 missing Python dependencies are errors. Without that setting, tests can skip
 when the local PostgreSQL tools or `psycopg` are unavailable.
-The PostgreSQL spawner shard runs the archived work-copy lock and lifecycle
-regressions, including cleanup of an unborn checkout, with the service DSN
-exported as `PLANGRAPH_TEST_WORK_COPY_DSN`. The shared Python fixture uses
+The PostgreSQL shards select Keeper and Spawner integration tests from the
+archive and require the service DSN. The Spawner shard also selects the
+review-checkout lifecycle case and the worker-core work-copy regressions by
+name. The latter cover lock waits, record lifecycle, and cleanup of an unborn
+checkout using the service DSN exported as `PLANGRAPH_TEST_WORK_COPY_DSN`.
+The shared Python fixture uses
 `PG_KEEPER_POLICY_BIN` to pin Keeper policy calls to the checkout-built CLI.
 
 The native PostgreSQL entry runner reads its test inventory from the pinned
-Git revision. SQLite-only files are excluded from the import-based match.
-Explicit Keeper tests still qualify. The legacy local selector uses the
-same source predicate through `pg-spawnd postgres-keeper-source`.
+Git revision and includes an existing `tests/contract` directory as a suite.
+SQLite-only files are excluded from the import-based match. Explicit Keeper
+tests still qualify. The compatibility selector calls
+`plangraph postgres-test-source` for the same source predicate.
 
 Rust fixtures in relocated test archives resolve checkout files using the
 runner's `CARGO_MANIFEST_DIR`. When Nextest supplies a binary path, the

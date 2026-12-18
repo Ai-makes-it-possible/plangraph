@@ -80,6 +80,7 @@ const RUST_INPUTS: &[&str] = &[
     // Maintained documentation is checked against the live CLI and workflow.
     "README.md",
     "docs/ci-gate.md",
+    "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv", // pg-train-model pins the protocol write set.
     "docs/contract/keeper-contract-v1-routes.md",
     "docs/operations/spawner-card-routing.md",
     "docs/operations/spawner-disk-admission.md",
@@ -90,14 +91,13 @@ const RUST_INPUTS: &[&str] = &[
     "catalog/review-leg-limits.json", // worker-core embeds review scope and runtime limits.
     "deploy/omniroute/clients/litellm/config.yaml",
     "deploy/omniroute/combos.json",
-    "deploy/omniroute/README.md",
+    "deploy/omniroute/README.md", // The central cutover fixture checks the operations guide.
     "src/plangraph/config/improve_protected_paths.json",
     "docs/schemas/**",
     "docs/flow-watchdog.md",
     "docs/native-codex-writer.md",
     "docs/operations/spawner-routing-algorithm.md",
     "docs/site-config.md", // rust/plangraph-cli/tests/site_config.rs parses its example.
-    "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv",
     "docs/placement-rules.md",
     "docs/rust-hooks.md",
     "docs/spawner-reliability.md",

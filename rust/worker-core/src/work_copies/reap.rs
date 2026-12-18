@@ -51,12 +51,12 @@ pub fn reap_disposable(
     can_remove: impl Fn(&Path) -> io::Result<bool>,
     mut reclaimed: impl FnMut(&Path, u64),
 ) -> io::Result<Report> {
-    let mut report = Report {
+    let empty = || Report {
         dry_run: !apply,
         ..Report::default()
     };
     let Some(mut registry) = Registry::configured()? else {
-        return Ok(report);
+        return Ok(empty());
     };
     let host = local_host()?;
     let roots: Vec<_> = work_disks::configured_roots()
@@ -64,44 +64,18 @@ pub fn reap_disposable(
         .map(|root| git_worktree_path(&root))
         .collect();
     if roots.is_empty() {
-        return Ok(report);
+        return Ok(empty());
     }
     let rows = registry.local_copies(&host)?;
-    for row in rows
-        .iter()
-        .filter(|row| row.present && row.kind != CheckoutKind::Runs)
-    {
-        if Instant::now() >= end {
-            report
-                .skipped
-                .push("work-copy reaper budget exhausted".into());
-            break;
-        }
-        let result = verify_disposable(row, &roots).and_then(|()| {
-            if apply {
-                let bytes = registry.reap_ended(&host, &row.path, |fresh| {
-                    remove_disposable(fresh, &roots, state, end, &can_remove)?;
-                    Ok(fresh.size_bytes)
-                })?;
-                reclaimed(&row.path, bytes);
-                report.freed_bytes = report.freed_bytes.saturating_add(bytes);
-                return Ok(bytes);
-            }
-            check_removal_evidence(&row.path, end, &can_remove)?;
-            Ok(row.size_bytes)
-        });
-        match result {
-            Ok(bytes) => report.actions.push(format!(
-                "{} {} bytes={}",
-                if apply { "removed" } else { "would-remove" },
-                row.path.display(),
-                bytes,
-            )),
-            Err(error) => report
-                .skipped
-                .push(format!("{}: {error}", row.path.display())),
-        }
-    }
+    let remove = |row: &WorkCopy| {
+        let bytes = registry.reap_ended(&host, &row.path, |fresh| {
+            remove_disposable(fresh, &roots, state, end, &can_remove)?;
+            Ok(fresh.size_bytes)
+        })?;
+        reclaimed(&row.path, bytes);
+        Ok(bytes)
+    };
+    let mut report = reap_candidates(&rows, &roots, end, &can_remove, apply.then_some(remove));
     for usage in project_usage(&if apply {
         registry.local_copies(&host)?
     } else {
@@ -113,6 +87,56 @@ pub fn reap_disposable(
         ));
     }
     Ok(report)
+}
+
+/// Report planned removals or execute them through the locked registry operation.
+fn reap_candidates(
+    rows: &[WorkCopy],
+    roots: &[PathBuf],
+    end: Instant,
+    can_remove: impl Fn(&Path) -> io::Result<bool>,
+    mut remove: Option<impl FnMut(&WorkCopy) -> io::Result<u64>>,
+) -> Report {
+    let mut report = Report {
+        dry_run: remove.is_none(),
+        ..Report::default()
+    };
+    for row in rows
+        .iter()
+        .filter(|row| row.present && row.kind != CheckoutKind::Runs)
+    {
+        if Instant::now() >= end {
+            report
+                .skipped
+                .push("work-copy reaper budget exhausted".into());
+            break;
+        }
+        let result = verify_disposable(row, roots).and_then(|()| {
+            if let Some(remove) = &mut remove {
+                let bytes = remove(row)?;
+                report.freed_bytes = report.freed_bytes.saturating_add(bytes);
+                return Ok(bytes);
+            }
+            check_removal_evidence(&row.path, end, &can_remove)?;
+            Ok(row.size_bytes)
+        });
+        match result {
+            Ok(bytes) => report.actions.push(format!(
+                "{} {} bytes={}",
+                if report.dry_run {
+                    "would-remove"
+                } else {
+                    "removed"
+                },
+                row.path.display(),
+                bytes,
+            )),
+            Err(error) => report
+                .skipped
+                .push(format!("{}: {error}", row.path.display())),
+        }
+    }
+    report
 }
 
 /// Require a terminal managed clone with no unique commits or working changes.

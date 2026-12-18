@@ -144,7 +144,8 @@ fn output_file_before<T>(
 
 /// Run one command within the supplied deadline and preserve its exit status.
 pub fn capture(command: &mut Command, timeout: Duration) -> io::Result<Output> {
-    capture_with_stdout_limit(command, timeout, 1024 * 1024)
+    isolate_git(command);
+    capture_with_environment_until(command, Instant::now() + timeout)
 }
 
 /// Capture an adapter command within its deadline, preserving caller environment and stdin.
@@ -169,6 +170,14 @@ pub fn capture_task(command: &mut Command, timeout: Duration) -> io::Result<Outp
 
 /// Capture bounded streams before an absolute deadline, retaining caller stdin.
 pub fn capture_with_stdin(command: &mut Command, deadline: Instant) -> io::Result<Output> {
+    capture_with_environment_until(command, deadline)
+}
+
+/// Preserve caller environment and stdin, with one deadline for process start and exit.
+pub fn capture_with_environment_until(
+    command: &mut Command,
+    deadline: Instant,
+) -> io::Result<Output> {
     capture_output(command, None, Some((deadline, deadline)), Some(1024 * 1024))
 }
 
