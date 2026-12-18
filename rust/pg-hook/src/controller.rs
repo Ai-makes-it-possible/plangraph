@@ -162,9 +162,21 @@ fn cargo_filter(args: &[String], nextest: bool) -> bool {
                 | "--cargo-profile"
                 | "--status-level"
                 | "--final-status-level"
+                | "--failure-output"
+                | "--success-output"
+                | "--archive-file"
+                | "--extract-to"
+                | "--workspace-remap"
+                | "--target-dir-remap"
+                | "--binaries-metadata"
+                | "--cargo-metadata"
                 | "--test-threads"
                 | "--retries"
                 | "--partition"
+                | "--run-ignored"
+                | "--no-tests"
+                | "--compile-target"
+                | "--max-fail"
         ) {
             options.next();
         }
@@ -211,15 +223,19 @@ fn pytest_filter(args: &[String]) -> bool {
     while let Some(arg) = args.next() {
         if options && arg == "--" {
             options = false;
-        } else if options && matches!(arg, "-k" | "-m") {
-            if args
-                .next()
-                .is_some_and(|value| !value.trim().is_empty() && !value.starts_with('-'))
-            {
-                return true;
+        } else if options {
+            if let Some(selector) = arg.strip_prefix("-k").or_else(|| arg.strip_prefix("-m")) {
+                let value = if selector.is_empty() {
+                    args.next()
+                } else {
+                    Some(selector)
+                };
+                if value.is_some_and(|value| !value.trim().is_empty() && !value.starts_with('-')) {
+                    return true;
+                }
+                continue;
             }
-        } else if options
-            && matches!(
+            if matches!(
                 arg,
                 "-c" | "-o"
                     | "-p"
@@ -241,10 +257,12 @@ fn pytest_filter(args: &[String]) -> bool {
                     | "--cov"
                     | "--cov-config"
                     | "--cov-report"
-            )
-        {
-            args.next();
-        } else if (!options || !arg.starts_with('-'))
+            ) {
+                args.next();
+                continue;
+            }
+        }
+        if (!options || !arg.starts_with('-'))
             && (arg.ends_with(".py") || arg.contains("::") || arg.starts_with("tests/"))
         {
             return true;

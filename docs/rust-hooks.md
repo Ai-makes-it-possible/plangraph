@@ -342,13 +342,13 @@ the remote test host. The Bash guard refuses whole-suite Cargo and pytest
 commands and prints the corresponding `plangraph host-run` invocation. The
 regular Bash policy still checks commands that pass the controller rule.
 
-The controller's pytest guard recognizes explicit test paths and selectors
+The controller's pytest guard recognizes explicit test paths and both attached and separate `-k` or `-m` selectors
 and skips configuration, exclusion, and report option values.
 
 Workspace-wide `cargo test` and `cargo nextest run` use the same controller
 rule. The guard applies workspace routing when `--workspace` and package
 arguments appear together. Display option values such as `--color always`
-and `--message-format json` preserve workspace routing. A standalone nextest
+and `--message-format json` preserve workspace routing. Nextest output settings and archive paths are also consumed as option values. A standalone nextest
 name expression such as `-E 'test(=checks::one_case)'` qualifies as a targeted run.
 
 ## Pre-push open PR check

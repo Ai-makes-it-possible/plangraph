@@ -50,8 +50,17 @@ fn pytest_option_values_do_not_count_as_test_selectors() {
             "{command}"
         );
     }
-    let payload = json!({"tool_name":"Bash","tool_input":{"command":"pytest -c fixture.py tests/test_example.py"}});
-    assert!(refusal(payload.to_string().as_bytes(), "worker-a").is_none());
+    for command in [
+        "pytest -c fixture.py tests/test_example.py",
+        "pytest -kcontract",
+        "pytest -mcontract",
+    ] {
+        let payload = json!({"tool_name":"Bash","tool_input":{"command": command}});
+        assert!(
+            refusal(payload.to_string().as_bytes(), "worker-a").is_none(),
+            "{command}"
+        );
+    }
 }
 
 #[test]
@@ -118,6 +127,13 @@ fn beta_regression_controller_cargo_option_values() {
         "cargo test --color always",
         "cargo test --message-format json",
         "cargo nextest run --filter-expr 'all()'",
+        "cargo nextest run --failure-output never",
+        "cargo nextest run --success-output immediate",
+        "cargo nextest run --archive-file fixture.tar.zst",
+        "cargo nextest run --extract-to fixture",
+        "cargo nextest run --workspace-remap fixture",
+        "cargo nextest run --binaries-metadata fixture.json",
+        "cargo nextest run --cargo-metadata fixture.json",
         "cargo nextest run -E 'test(named) | all()'",
     ] {
         assert!(whole_suite(command, 0).is_some(), "{command}");
@@ -125,6 +141,8 @@ fn beta_regression_controller_cargo_option_values() {
     for command in [
         "cargo test --color always named_test",
         "cargo nextest run -E 'test(named_test)'",
+        "cargo nextest run --archive-file fixture.tar.zst named_test",
+        "cargo nextest run --failure-output never named_test",
         "cargo nextest run --filter-expr='test(=named_test)'",
         "cargo nextest run -E'test(named_test)'",
     ] {
