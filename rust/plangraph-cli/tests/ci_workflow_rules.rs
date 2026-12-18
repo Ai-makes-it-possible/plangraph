@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 #[path = "ci_workflow_rules/pytest_selection.rs"]
 mod pytest_selection;
+#[path = "ci_workflow_rules/python_inputs.rs"]
+mod python_inputs;
 #[path = "ci_workflow_rules/toolchain.rs"]
 mod toolchain;
 #[cfg(target_os = "linux")]

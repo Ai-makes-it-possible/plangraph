@@ -19,6 +19,8 @@ comparison-base policy accepts the job rollup. These jobs install the pinned
 Rust toolchain without loading compiler-cache settings from the PR checkout.
 The CI dependency test checks that both Linux Rust jobs use the shared hashed lockfile when
 running the fast-check integration tests.
+The hermetic landing fixture uses `plangraph ci executable --spawnd` to find the
+dispatcher staged beside its fixture CLI, so the test can keep its stub-only `PATH`.
 
 The selector's optional PostgreSQL pass needs both the server binaries and
 `psycopg` in the test interpreter to start a throwaway cluster. It reports a
