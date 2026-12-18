@@ -1,5 +1,14 @@
 //! Cargo placement for a build run.
-use crate::{cargo_cache, disk_runtime::DiskSpace, work_disks as disks};
+pub use crate::cargo_target_links::native_directory;
+use crate::{
+    cargo_cache,
+    disk_runtime::DiskSpace,
+    host_profile::{
+        drive_policy::{minimum_percent, DrivePolicy},
+        Selection, BUILD_POLICY,
+    },
+    work_disks as disks,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -10,6 +19,7 @@ use std::{
 };
 
 pub const BUILD_MOUNTS: &str = "PLANGRAPH_BUILD_MOUNTS";
+pub const BUILD_SELECTION: &str = "PLANGRAPH_BUILD_MOUNT_SELECTION";
 pub const PIN_ENV: &str = "PLANGRAPH_ADMITTED_CARGO_TARGET";
 const FREE_PERCENT: &str = "PLANGRAPH_DISK_MIN_FREE_PERCENT";
 const PRIMARY: &str = "plangraph/cargo-target";
@@ -68,10 +78,12 @@ pub trait MountProbe {
 
 /// Resolve a new admission or revalidate the headroom on a saved run's mount.
 pub fn resolve(pin: Option<&Placement>) -> io::Result<Placement> {
-    resolve_with(
+    resolve_with_policy(
         env::var_os(BUILD_MOUNTS).as_deref(),
         env::var_os(FREE_PERCENT).as_deref(),
+        env::var_os(BUILD_POLICY).as_deref(),
         pin,
+        disks::ordered_rule(BUILD_SELECTION),
         || Ok(cargo_cache::shared_cache_roots()?.remove(0)),
         &crate::host_readiness::BuildMountProbe,
     )
@@ -101,6 +113,20 @@ pub fn inherited_pin() -> io::Result<Option<Placement>> {
 
 fn invalid_pin() -> io::Error {
     io::Error::other("disk_low: invalid admitted cargo target")
+}
+
+/// Export the pinned build paths for a native child which invokes Cargo directly.
+pub fn pinned_environment(pin: &Placement) -> io::Result<[(&'static str, String); 4]> {
+    let target = pin.primary.to_str().ok_or_else(invalid_pin)?;
+    Ok([
+        ("CARGO_TARGET_DIR", target.into()),
+        ("CARGO_BUILD_BUILD_DIR", target.into()),
+        ("PLANGRAPH_CARGO_TARGET_DIR", target.into()),
+        (
+            PIN_ENV,
+            serde_json::to_string(pin).map_err(io::Error::other)?,
+        ),
+    ])
 }
 
 impl Placement {
@@ -164,60 +190,112 @@ pub fn resolve_with(
     legacy: impl FnOnce() -> io::Result<PathBuf>,
     probe: &impl MountProbe,
 ) -> io::Result<Placement> {
+    resolve_with_rule(list, percent, pin, Selection::MostFree, legacy, probe)
+}
+
+/// Admit a build from a legacy mount list with an explicit drive preference.
+pub fn resolve_with_rule(
+    list: Option<&OsStr>,
+    percent: Option<&OsStr>,
+    pin: Option<&Placement>,
+    rule: Selection,
+    legacy: impl FnOnce() -> io::Result<PathBuf>,
+    probe: &impl MountProbe,
+) -> io::Result<Placement> {
+    resolve_with_policy(list, percent, None, pin, rule, legacy, probe)
+}
+
+/// Admit a build against a generated drive policy or the legacy mount rule.
+fn resolve_with_policy(
+    list: Option<&OsStr>,
+    percent: Option<&OsStr>,
+    policy: Option<&OsStr>,
+    pin: Option<&Placement>,
+    rule: Selection,
+    legacy: impl FnOnce() -> io::Result<PathBuf>,
+    probe: &impl MountProbe,
+) -> io::Result<Placement> {
+    let paths = configured_mounts(list);
+    let policy = policy
+        .map(|value| DrivePolicy::parse(value, paths.as_ref().map_or(0, Vec::len)))
+        .transpose()?;
     if let Some(pin) = pin {
         pin.validate_with(probe)?;
         if let Some(mount) = &pin.mount {
-            disks::select_with(&[mount], disks::minimum_percent(percent)?, |path| {
-                probe.sample(path)
-            })?;
+            if let Some(policy) = &policy {
+                let i = paths
+                    .as_ref()
+                    .and_then(|paths| paths.iter().position(|path| path == mount))
+                    .ok_or_else(|| pin.lost_mount())?;
+                if !probe
+                    .sample(mount)?
+                    .meets_floor(policy.floor(i), minimum_percent(percent, true)?)
+                {
+                    return Err(io::Error::other(format!(
+                        "disk_low: pinned build mount below configured floor: {}",
+                        mount.display()
+                    )));
+                }
+            } else {
+                disks::select_with(&[mount], minimum_percent(percent, false)?, |path| {
+                    probe.sample(path)
+                })?;
+            }
         }
         return Ok(pin.clone());
     }
-    let Some(paths) = configured_mounts(list) else {
-        return legacy().map(Placement::legacy);
+    let Some(paths) = paths else {
+        let primary = legacy()?;
+        validate_legacy_links(&primary, probe)?;
+        return Ok(Placement::legacy(primary));
     };
-    let percent = disks::minimum_percent(percent)?;
+    let percent = minimum_percent(percent, policy.is_some())?;
+    let policy = policy.or_else(|| DrivePolicy::legacy(rule));
     let points = probe.mount_points();
     let paths: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
     let mut samples = Vec::new();
     let mut skipped = Vec::new();
     let mut identities = HashMap::new();
-    let (mount, space) = disks::select_with(&paths, percent, |mount| {
-        let result = verify(mount, &points, probe, true)
-            .map_err(io::Error::other)
-            .and_then(|identity| {
-                let space = probe
-                    .sample(mount)
-                    .map_err(|_| io::Error::other(UNAVAILABLE))?;
-                identities.insert(mount.to_path_buf(), identity);
-                Ok(space)
-            });
-        let mut sample = Sample {
-            mount: PathBuf::from(mount.to_string_lossy().as_ref()),
-            ..Sample::default()
-        };
-        match &result {
-            Ok(space) => {
-                sample.free_bytes = Some(space.free);
-                sample.total_bytes = Some(space.total);
-                sample.eligible = Some(space.meets_floor(disks::MIN_FREE_BYTES, percent));
+    let (mount, space) =
+        disks::select_with_policy(&paths, percent, policy.as_ref(), "build", |mount| {
+            let result = verify(mount, &points, probe, true)
+                .map_err(io::Error::other)
+                .and_then(|identity| {
+                    let space = probe
+                        .sample(mount)
+                        .map_err(|_| io::Error::other(UNAVAILABLE))?;
+                    identities.insert(mount.to_path_buf(), identity);
+                    Ok(space)
+                });
+            let mut sample = Sample {
+                mount: PathBuf::from(mount.to_string_lossy().as_ref()),
+                ..Sample::default()
+            };
+            match &result {
+                Ok(space) => {
+                    sample.free_bytes = Some(space.free);
+                    sample.total_bytes = Some(space.total);
+                    let floor = policy
+                        .as_ref()
+                        .map_or(disks::MIN_FREE_BYTES, |policy| policy.floor(samples.len()));
+                    sample.eligible = Some(space.meets_floor(floor, percent));
+                }
+                Err(error) => sample.reason = Some(error.to_string()),
             }
-            Err(error) => sample.reason = Some(error.to_string()),
-        }
-        if sample.eligible != Some(true) {
-            let reason = sample
-                .reason
-                .clone()
-                .or_else(|| Some("below disk floor".into()));
-            skipped.push(Sample {
-                reason,
-                eligible: None,
-                ..sample.clone()
-            });
-        }
-        samples.push(sample);
-        result
-    })?;
+            if sample.eligible != Some(true) {
+                let reason = sample
+                    .reason
+                    .clone()
+                    .or_else(|| Some("below disk floor".into()));
+                skipped.push(Sample {
+                    reason,
+                    eligible: None,
+                    ..sample.clone()
+                });
+            }
+            samples.push(sample);
+            result
+        })?;
     let (device, inode) = identities[mount];
     Ok(Placement {
         schema: 1,
@@ -230,6 +308,34 @@ pub fn resolve_with(
         skipped,
         samples: Some(samples),
     })
+}
+
+/// Check relocated legacy cache paths without imposing mounted-layout rules on normal directories.
+fn validate_legacy_links(primary: &Path, probe: &impl MountProbe) -> io::Result<()> {
+    let inspect = |path: &Path, directory| {
+        if directory && path.symlink_metadata().is_ok_and(|meta| meta.is_symlink()) {
+            crate::cargo_target_links::directory(path, &probe.mount_points()?, probe, true)
+                .map_err(|error| io::Error::other(format!("disk_low: {error}")))
+        } else {
+            Ok(path.to_owned())
+        }
+    };
+    inspect(primary, true)?;
+    let pool = inspect(&crate::cargo_pool::pool_root(primary)?, true)?;
+    // A regular-file ancestor cannot contain relocated slots. Checks that never
+    // start Cargo can still use this legacy placement.
+    if pool
+        .symlink_metadata()
+        .is_err_and(|error| error.kind() == io::ErrorKind::NotADirectory)
+    {
+        return Ok(());
+    }
+    crate::cargo_pool_trim::validate_mounted_slots(&pool, |path, directory| {
+        inspect(path, directory)
+            .map(drop)
+            .map_err(|error| error.to_string())
+    })
+    .map_err(io::Error::other)
 }
 
 pub(crate) fn configured_mounts(list: Option<&OsStr>) -> Option<Vec<PathBuf>> {
@@ -254,19 +360,19 @@ pub(crate) fn verify(
     points: &io::Result<Vec<PathBuf>>,
     probe: &impl MountProbe,
     writable: bool,
-) -> Result<(u64, u64), &'static str> {
+) -> Result<(u64, u64), String> {
     if !valid_path(mount) {
-        return Err("invalid mount path");
+        return Err("invalid mount path".into());
     }
     let canonical = mount.canonicalize().map_err(|_| UNAVAILABLE)?;
     if canonical.as_os_str() != mount.as_os_str() {
-        return Err("invalid mount path");
+        return Err("invalid mount path".into());
     }
     if !fs::symlink_metadata(mount)
         .map_err(|_| UNAVAILABLE)?
         .is_dir()
     {
-        return Err(UNAVAILABLE);
+        return Err(UNAVAILABLE.into());
     }
     let points = points.as_ref().map_err(|_| UNAVAILABLE)?;
     let (device, inode) = probe.identity(mount).map_err(|_| UNAVAILABLE)?;
@@ -278,23 +384,23 @@ pub(crate) fn verify(
         .any(|point| point.as_os_str() == mount.as_os_str())
         || parent_device == device
     {
-        return Err("work mount is not a separate filesystem");
+        return Err("work mount is not a separate filesystem".into());
     }
     if writable && !probe.writable(mount, true) {
-        return Err("work mount is not writable");
+        return Err("work mount is not writable".into());
     }
     validate_build_layout(&mount.join(PRIMARY), points, probe, device, writable)?;
     Ok((device, inode))
 }
 
-/// Inspect mounted Cargo paths and prospective slots without following their final components.
+/// Validate mounted Cargo directories, including the destination of relocated pool entries.
 fn validate_build_layout(
     primary: &Path,
     points: &[PathBuf],
     probe: &impl MountProbe,
     device: u64,
     writable: bool,
-) -> Result<(), &'static str> {
+) -> Result<(), String> {
     const UNSAFE: &str = "unsafe build cache layout";
     let parent = primary.parent().expect("mounted primary has parent");
     let pool = crate::cargo_pool::pool_root(primary).map_err(|_| UNSAFE)?;
@@ -303,9 +409,9 @@ fn validate_build_layout(
         .iter()
         .any(|p| p == parent || p.starts_with(primary) || p.starts_with(&pool) || p == &lock)
     {
-        return Err(UNSAFE);
+        return Err(UNSAFE.into());
     }
-    let check = |path: &Path, dir| match fs::symlink_metadata(path) {
+    let check = |path: &Path, dir: bool, device: u64| match fs::symlink_metadata(path) {
         Ok(meta)
             if (if dir { meta.is_dir() } else { meta.is_file() })
                 && probe.identity(path).map_err(|_| UNAVAILABLE)?.0 == device
@@ -314,12 +420,27 @@ fn validate_build_layout(
             Ok(())
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Ok(_) => Err(UNSAFE),
-        Err(_) => Err(UNAVAILABLE),
+        Ok(meta) if dir && meta.is_symlink() && path != parent => {
+            crate::cargo_target_links::directory(path, points, probe, writable)
+                .map(drop)
+                .map_err(|error| format!("{UNSAFE}: {error}"))
+        }
+        Ok(_) => Err(format!("{UNSAFE}: {}", path.display())),
+        Err(_) => Err(UNAVAILABLE.into()),
     };
-    for path in [parent, primary, &pool] {
-        check(path, true)?;
+    for path in [parent, primary] {
+        check(path, true, device)?;
     }
-    check(&lock, false)?;
-    crate::cargo_pool_trim::validate_mounted_slots(&pool, check)
+    check(&lock, false, device)?;
+    let real_pool = crate::cargo_target_links::directory(&pool, points, probe, writable)
+        .map_err(|error| format!("{UNSAFE}: {error}"))?;
+    let pool_device = if pool == real_pool {
+        check(&pool, true, device)?;
+        device
+    } else {
+        probe.identity(&real_pool).map_err(|_| UNAVAILABLE)?.0
+    };
+    crate::cargo_pool_trim::validate_mounted_slots(&real_pool, |path, dir| {
+        check(path, dir, pool_device)
+    })
 }

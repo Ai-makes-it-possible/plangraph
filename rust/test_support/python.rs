@@ -1,8 +1,13 @@
+#[path = "cargo_manifest.rs"]
+pub(super) mod cargo_manifest;
+
+use cargo_manifest::manifest_dir;
 use std::{env, path::Path, process::Command};
 
 /// Pick the checkout's venv or a system Python and replace inherited Python settings.
 pub fn command() -> Command {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let manifest = manifest_dir();
+    let root = manifest
         .ancestors()
         .find(|dir| dir.join("src/plangraph").is_dir())
         .expect("crate must belong to a plangraph checkout");
@@ -72,9 +77,13 @@ pub fn cargo_binary(name: &str) -> Option<std::path::PathBuf> {
 /// Put the CLI built for this test run ahead of installed copies in the Python subprocess.
 #[allow(dead_code)] // Only tests whose Python subprocess looks up a CLI on PATH need this.
 pub fn use_cargo_binary(command: &mut Command, name: &str) -> bool {
-    let Some(binary) = cargo_binary(name) else {
+    // Absolute, because the Python subprocess may run from another directory.
+    let Some(binary) = cargo_binary(name).and_then(|path| std::path::absolute(path).ok()) else {
         return false;
     };
+    if name == "plangraph" {
+        command.env("PG_KEEPER_POLICY_BIN", &binary);
+    }
     let path = command
         .get_envs()
         .find_map(|(key, value)| (key == "PATH").then_some(value).flatten())

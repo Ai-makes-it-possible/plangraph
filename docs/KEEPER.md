@@ -922,9 +922,15 @@ part head. A response that reaches its receipt limit reports incomplete coverage
 
 The PostgreSQL event contract test recalculates the chain from an independent database export, checks the claim actor and payload, and runs admin verification before and after payload tampering.
 
-The local merged-close contract permits the Cargo-built GO parser and fences off other subprocesses and socket connections when evidence is supplied by local adapters.
+The local merged-close contract permits the Cargo-built GO parser and fences off other subprocesses and socket connections when evidence is supplied by local adapters. Keeper prefilters cells by the uppercase `GO` text before invoking the parser.
 
 `plangraph keeper brief-stats` uses `PG_URL` and `PG_TOKEN_FILE` to report the
 median and p90 rendered brief size of open items visible to the authenticated
 principal. The median rounds down to a whole character and p90 uses the
 nearest rank. With no open items both sizes are zero.
+
+The Rust fixtures for define-check and the event contract hold a disposable
+PostgreSQL database for the duration of each fixture command. They set
+`PG_KEEPER_POLICY_BIN` when selecting the checkout-built Keeper policy CLI.
+The [local check evidence fixture](keeper-operations.md#local-check-evidence)
+exercises binary selection independently of PostgreSQL.

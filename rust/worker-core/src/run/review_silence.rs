@@ -1,14 +1,34 @@
-//! First-output deadline for a supervised review process.
+//! First-output and wall-clock deadlines for a supervised review process.
 use super::record::RunRecord;
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::time::Duration;
 
 /// Run-record reason for a review stopped before receiving any bytes.
 pub const FIRST_OUTPUT_TIMEOUT: &str = "review_first_output_timeout";
+/// Run-record reason for a review that exceeded its admitted wall clock.
+pub const WALL_CLOCK_TIMEOUT: &str = "review_wall_clock_timeout";
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum TimeoutKind {
+    WallClock,
+}
+
+#[derive(Serialize)]
+pub(super) struct ReviewTimeout<'a> {
+    kind: TimeoutKind,
+    leg: &'a Value,
+    part: &'a Value,
+    elapsed_ms: u64,
+    last_activity: Option<f64>,
+}
 
 pub(super) struct ReviewInput {
     seconds: u64,
+    wall_clock: Duration,
     leg: Value,
+    part: Value,
     prompt_bytes: usize,
     patch_bytes: Value,
 }
@@ -31,11 +51,34 @@ impl ReviewInput {
             .unwrap_or(default);
         Some(Self {
             seconds,
+            wall_clock: Duration::from_secs(
+                crate::review_leg_limits::ReviewLegLimits::for_leg(leg)
+                    .wall_clock_seconds
+                    .get(),
+            ),
             leg: leg["id"].clone(),
+            part: record
+                .get("review_group")
+                .map_or(Value::Null, |group| group["index"].clone()),
             prompt_bytes,
             patch_bytes: record
                 .get("review_group")
                 .map_or(Value::Null, |group| group["patch_bytes"].clone()),
+        })
+    }
+
+    /// Return an exact attempt outcome when the review exceeds its wall-clock budget.
+    pub(super) fn wall_timeout(
+        &self,
+        elapsed: Duration,
+        last_activity: impl FnOnce() -> Option<f64>,
+    ) -> Option<ReviewTimeout<'_>> {
+        (elapsed >= self.wall_clock).then(|| ReviewTimeout {
+            kind: TimeoutKind::WallClock,
+            leg: &self.leg,
+            part: &self.part,
+            elapsed_ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+            last_activity: last_activity(),
         })
     }
 

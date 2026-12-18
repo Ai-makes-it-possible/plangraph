@@ -41,6 +41,9 @@ pub(super) fn mark_process(record: &mut Value) {
     let fields = record.as_object_mut().unwrap();
     fields.remove("pid_start");
     fields.remove("supervisor_pid_start");
+    fields.remove("capacity_wait");
+    fields.remove("writer_place_released");
+    fields.remove("review_wait_started");
     #[cfg(target_os = "linux")]
     if let Some(ticks) = pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid) {
         fields.insert("pid_start".into(), json!(ticks));

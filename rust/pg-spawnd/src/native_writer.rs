@@ -44,6 +44,10 @@ pub(crate) trait Driver {
         Ok(())
     }
     fn execute(&mut self, session: Option<&str>, prompt: &str) -> Result<String, String>;
+    /// Read the commit hook's Python policy refusal for the turn just completed.
+    fn language_refusal(&self) -> Result<Option<String>, String> {
+        Ok(None)
+    }
     fn head(&mut self) -> Result<String, String>;
     /// Report staged or unstaged tracked changes in the writer worktree.
     fn tracked_changes(&mut self) -> Result<bool, String> {
@@ -184,6 +188,12 @@ fn fast_checks_through_infra(
     let mut attempt = 0;
     let mut busy_runs = 0;
     loop {
+        if record["writer_place_released"] == true {
+            record["writer_place_released"] = json!(false);
+            record["capacity_wait"] = Value::Null;
+            record["fast_checks"] = json!({"head":head,"status":"running"});
+            driver.save(record).map_err(|error| (6, error))?;
+        }
         let result = driver.fast_checks_at(head, &placement);
         if let Some(waits) = driver.cargo_check_waits() {
             record["cargo_check_waits"] = waits;
@@ -194,7 +204,7 @@ fn fast_checks_through_infra(
         if failure == STOPPED {
             return Err((10, STOPPED.into()));
         }
-        if failure.starts_with(FAST_CHECKS_BUSY) {
+        let wait_reason = if failure.starts_with(FAST_CHECKS_BUSY) {
             // Older workers can still return a busy outcome. Retry the same head
             // on the writer's host, where checks can allocate an isolated target.
             let no_slot = failure.contains("none is reserved for checks; nothing to wait for");
@@ -216,10 +226,11 @@ fn fast_checks_through_infra(
             }
             busy_runs += 1;
             record["fast_checks"] = json!({"head":head, "status":"busy", "output":failure});
-            driver.save(record).map_err(|e| (6, e))?;
             if busy_runs == FAST_CHECK_BUSY_TRIES {
+                driver.save(record).map_err(|e| (6, e))?;
                 return Err((7, failure));
             }
+            Some(failure.as_str())
         } else {
             let Some(cause) = infra_cause(&failure) else {
                 return Ok(Err(failure));
@@ -234,10 +245,19 @@ fn fast_checks_through_infra(
                     ),
                 ));
             }
-        }
+            (cause != "disk_low").then_some(cause)
+        };
         attempt += 1;
         record["fast_check_infra_reruns"] =
             json!(record["fast_check_infra_reruns"].as_u64().unwrap_or(0) + 1);
+        if let Some(reason) = wait_reason {
+            record["capacity_wait"] = json!({
+                "phase":"fast-checks", "reason":reason, "host":placement["host"],
+                "since":pg_worker_core::run::finalize::now(), "attempt":attempt,
+            });
+            record["writer_place_released"] = json!(true);
+            driver.save(record).map_err(|e| (6, e))?;
+        }
         driver.infra_wait(attempt);
     }
 }

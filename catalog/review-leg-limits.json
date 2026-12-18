@@ -1,0 +1,12 @@
+{
+  "default": {
+    "max_changed_lines": 400,
+    "wall_clock_seconds": 2700
+  },
+  "legs": {
+    "opencode-go-subq-savant": {
+      "max_changed_lines": 400,
+      "wall_clock_seconds": 2400
+    }
+  }
+}

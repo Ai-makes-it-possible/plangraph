@@ -1,0 +1,9 @@
+{
+  "routine": {"decision":"refused","reason":"ram","refusals":["ram"],"routine_reasons":["ram"],"eligible_item_count":2,"running_writer_count":0,"dry_run":false},
+  "mixed": {"decision":"refused","reason":"ram","refusals":["ram","keeper request failed"],"routine_reasons":["ram"],"eligible_item_count":2,"running_writer_count":0,"dry_run":false},
+  "unknown": {"decision":"refused","reason":"quota service unavailable","refusals":["quota service unavailable"],"routine_reasons":[],"eligible_item_count":2,"running_writer_count":0,"dry_run":false},
+  "legacy": {"decision":"refused","reason":"ram","refusals":["ram"],"dry_run":false},
+  "no_count": {"decision":"refused","reason":"ram","refusals":["ram"],"routine_reasons":["ram"],"eligible_item_count":null,"running_writer_count":0,"dry_run":false},
+  "busy": {"decision":"refused","reason":"ram","refusals":["ram"],"routine_reasons":["ram"],"eligible_item_count":2,"running_writer_count":1,"dry_run":false},
+  "error": {"decision":"refused","reason":"ram","refusals":["ram","keeper request failed"],"routine_reasons":["ram"],"eligible_item_count":2,"running_writer_count":0,"finding":"no_progress","error":true,"dry_run":false}
+}

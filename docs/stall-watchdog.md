@@ -118,6 +118,9 @@ without routing alerts or signalling.
 Check failures are isolated from completion and claim processing.
 
 `read_runs` only reads snapshots; `sweep_runs` owns queued-run expiry and corrupt-record diagnostics during a watchdog tick.
+The backlog regression runs a watchdog tick with the Cargo-built attempt projector
+on an isolated PATH. It checks that the fresh run is delivered first in the 25-attempt
+batch and that its delivery marker is saved.
 
 Docker and containerd processes identified by runtime ancestry or Docker
 cgroups are recorded as container-owned in the process samples. They are
@@ -136,3 +139,10 @@ Repeated ticks preserve the same alert until a new episode or cancellation escal
 Completed runs without an item still deliver to the parent Inbox; their
 `keeper.delivered` marker records `not-applicable: no item` because the item-event
 API has no target. This holds whether keeper transport is configured or absent.
+
+### Windows watchdog scope
+
+The scheduled Windows watchdog action runs the stall tick. The Windows
+work-copy reaper requires readable working directories for processes in its
+session. When that evidence is incomplete, the reaper retains the checkout
+and records the reason.

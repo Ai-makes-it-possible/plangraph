@@ -82,9 +82,58 @@ impl RunGroup for FixtureGroup {
     fn kill(&self) {}
 }
 
+/// Keep both retry resources until the group exits and respect an active Cargo cache lease.
 #[test]
 fn retry_cargo_target_lives_until_the_supervisor_proves_the_group_empty() {
-    for (survivors, leased) in [(false, false), (true, false), (true, true)] {
+    review_resources_survive_until_group_exit(&[(false, false), (true, false), (true, true)], None);
+}
+
+/// Exercise the real registration and cleanup with the database supplied by the Postgres shard.
+#[test]
+fn postgres_review_checkout_lifecycle() {
+    use pg_worker_core::{test_postgres, work_copies::Registry};
+    const CHILD: &str = "PG_REVIEW_CHECKOUT_FIXTURE_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let mut registry = Registry::configured()
+            .unwrap()
+            .expect("fixture registry DSN");
+        review_resources_survive_until_group_exit(&[(true, false)], Some(&mut registry));
+        return;
+    }
+    let Some(dsn) = test_postgres::authorized_dsn() else {
+        eprintln!("SKIP review checkout lifecycle fixture: test DSN is unset");
+        return;
+    };
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "review_retry::cargo_tests::postgres_review_checkout_lifecycle",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .env("PLANGRAPH_WORK_COPY_DSN", dsn)
+        .env(
+            "PLANGRAPH_WORK_COPY_HOST",
+            pg_worker_core::run::record::new_run_id(),
+        )
+        .env_remove("PLANGRAPH_WORKTREE_MOUNTS")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("test result: ok. 1 passed;"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Exercise retry cleanup with or without the registry, and with an optional live Cargo lease.
+fn review_resources_survive_until_group_exit(
+    cases: &[(bool, bool)],
+    mut registry: Option<&mut pg_worker_core::work_copies::Registry>,
+) {
+    use pg_worker_core::work_copies::{local_host, CopyState, Registry};
+    for &(survivors, leased) in cases {
         let state = tempfile::tempdir().unwrap();
         let run_id = pg_worker_core::run::record::new_run_id();
         let scratch = state
@@ -101,7 +150,8 @@ fn retry_cargo_target_lives_until_the_supervisor_proves_the_group_empty() {
         let before = allocated();
         assert!(before >= 16384);
         let previous = json!({"id":"first","harness":"opencode"});
-        let leg = json!({"id":"retry","harness":"claude"});
+        let leg = json!({"id":"retry","harness":"agy"});
+        let (repo, head) = review_repository();
         let mut record = runs::create(
             state.path(),
             &run_id,
@@ -113,8 +163,8 @@ fn retry_cargo_target_lives_until_the_supervisor_proves_the_group_empty() {
         .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
         let args = json!({"role":"review","card":{},"no_fallthrough":true});
         let launch = crate::launch::LaunchSpec {
-            argv: vec!["/bin/true".into()],
-            cwd: state.path().into(),
+            argv: vec!["/bin/true".into(), "--settings".into(), "{}".into()],
+            cwd: repo.path().into(),
             env: [
                 ("CLAUDE_CODE_TMPDIR".into(), scratch.display().to_string()),
                 ("CARGO_TARGET_DIR".into(), target.display().to_string()),
@@ -133,7 +183,15 @@ fn retry_cargo_target_lives_until_the_supervisor_proves_the_group_empty() {
             &previous,
             1,
             leg,
-            (new_job_id(), launch, None),
+            (
+                new_job_id(),
+                launch,
+                Some(crate::cli_review::Dispatch {
+                    head,
+                    binding: None,
+                }),
+                None,
+            ),
             None,
             None,
             &mut None,
@@ -145,6 +203,23 @@ fn retry_cargo_target_lives_until_the_supervisor_proves_the_group_empty() {
         spec.base
             .insert("attempts".into(), record.get("attempts").unwrap().clone());
         assert_eq!(spec.base["attempts"].as_array().unwrap().len(), 2);
+        let checkout = spec.cwd.clone();
+        assert_ne!(checkout, repo.path());
+        assert!(checkout.join(".git").is_dir());
+        let assert_row = |registry: &mut Registry, expected, present| {
+            let row = registry
+                .local_copies(&local_host().unwrap())
+                .unwrap()
+                .into_iter()
+                .find(|row| row.run_id.as_deref() == Some(run_id.as_str()))
+                .expect("isolate registered the checkout for this run");
+            assert_eq!(row.path, checkout);
+            assert_eq!(row.state, expected);
+            assert_eq!(row.present, present);
+        };
+        if let Some(registry) = registry.as_deref_mut() {
+            assert_row(registry, CopyState::Live, true);
+        }
         let (holding, observed) = mpsc::channel();
         let (release, released) = mpsc::channel();
         let runtime = Runtime::with(
@@ -170,6 +245,10 @@ fn retry_cargo_target_lives_until_the_supervisor_proves_the_group_empty() {
                 .as_array()
                 .is_some_and(|pids| !pids.is_empty()));
             assert_eq!(allocated(), before);
+            assert!(checkout.join(".git").is_dir());
+            if let Some(registry) = registry.as_deref_mut() {
+                assert_row(registry, CopyState::Live, true);
+            }
             assert!(held["events"].as_array().unwrap().iter().any(|event| {
                 event["event"] == "review_cargo_cleanup_skipped" && event["reason"] == "survivors"
             }));
@@ -193,8 +272,19 @@ fn retry_cargo_target_lives_until_the_supervisor_proves_the_group_empty() {
         );
         assert_eq!(after, if leased { before } else { 0 });
         assert_eq!(target.exists(), leased);
+        assert!(
+            !checkout.exists(),
+            "review checkout survived the group drain"
+        );
+        if let Some(registry) = registry.as_deref_mut() {
+            assert_row(registry, CopyState::Ended, false);
+        }
         if survivors {
             let saved = RunRecord::read_path(record.path()).unwrap().to_value();
+            assert!(saved["events"]
+                .as_array()
+                .unwrap()
+                .contains(&json!({"event":"review_checkout_reclaimed_after_survivors"})));
             let expected = if leased {
                 json!({"event":"review_cargo_cleanup_skipped", "reason":"leased_or_changed"})
             } else {
@@ -205,6 +295,28 @@ fn retry_cargo_target_lives_until_the_supervisor_proves_the_group_empty() {
         drop(lease);
         assert_eq!(fs::read_to_string(scratch.join("keep")).unwrap(), "adapter");
     }
+}
+
+/// Supply a committed source for the real review retry checkout.
+fn review_repository() -> (tempfile::TempDir, String) {
+    let repo = tempfile::Builder::new()
+        .prefix("review-fixture-")
+        .tempdir()
+        .unwrap();
+    let git = |args: &[&str]| pg_worker_core::git::git(repo.path(), args).unwrap();
+    git(&["init", "-q"]);
+    git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.test",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "review",
+    ]);
+    let head = git(&["rev-parse", "HEAD"]);
+    (repo, head)
 }
 
 #[test]

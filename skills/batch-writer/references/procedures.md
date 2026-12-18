@@ -8,7 +8,13 @@ the touched crates (`-p <crate>`) using the inherited Cargo target. Never set
 
 For a fails-at-base note, quote the replay command, full base SHA, failing pytest node IDs
 and the scrubbed fast-check output. Use a `Fails-at-Base: <base-sha> <pytest-node-id>`
-trailer for each claimed failure.
+trailer for each claimed failure unless the Run values say otherwise.
+
+The `pg-policy` repository configuration tests verify that this procedure
+defines the fails-at-base trailer once and permits Run values to override it.
+The tests also check that Claude's enabled MCP servers have definitions in
+`.mcp.json` and that each Python port inventory row points to an existing Rust
+implementation and Rust test.
 
 ## Pull request conflict resolution
 

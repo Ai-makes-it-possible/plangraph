@@ -19,6 +19,11 @@ comparison-base policy accepts the job rollup. These jobs install the pinned
 Rust toolchain without loading compiler-cache settings from the PR checkout.
 The CI dependency test checks that both Linux Rust jobs use the shared hashed lockfile when
 running the fast-check integration tests.
+The hermetic landing fixture uses `plangraph ci executable --spawnd` to find the
+dispatcher staged beside its fixture CLI, so the test can keep its stub-only `PATH`.
+The remote prompt test uses the shared `train_cli` fixture during setup. The fixture
+gives a cold checkout build its own deadline and shares one build across xdist workers
+before the test passes the CLI path to its isolated worker.
 
 The selector's optional PostgreSQL pass needs both the server binaries and
 `psycopg` in the test interpreter to start a throwaway cluster. It reports a
@@ -232,6 +237,8 @@ answer one real failure.
    for writing makes the exec fail with "Text file busy" (ETXTBSY). Examples:
    plangraph-cli/src/fast_check_target.rs:252 and pg-repo-sync/tests/sync.rs:295.
    `executable_fixtures_use_the_shared_writer` fails the head that forgets it.
+   Keep directory-mode exceptions tied to the fixture's current source path and
+   the exact mode operations that the fixture needs.
 5. Compare paths in canonical form on Windows. `canonicalize` returns `\\?\C:\...`
    there; compare canonicalized to canonicalized or strip the prefix. One
    head failed only on the Windows job (run 46090538048).
@@ -363,3 +370,22 @@ checkout-built train CLI to both the test harness and that check.
 The Rust PostgreSQL archive exercises
 cache integrity, anchoring, CLI administration, and the other migrated keeper
 contracts against disposable schemas. The outbox tests run on PostgreSQL.
+
+Rust integration tests hold the disposable cluster open until the fixture
+command exits. When `PLANGRAPH_TEST_PG_DSN` names an authorized database,
+missing Python dependencies are errors. Without that setting, tests can skip
+when the local PostgreSQL tools or `psycopg` are unavailable.
+The PostgreSQL shards select Keeper and Spawner integration tests from the
+archive. The Spawner shard also selects the worker-core work-copy lock and
+lifecycle regressions and the spawner review-checkout lifecycle case by name.
+These cases use the shard's test DSN. The shared Python fixture uses
+`PG_KEEPER_POLICY_BIN` to pin Keeper policy calls to the checkout-built CLI.
+
+The native PostgreSQL entry runner reads its test inventory from the pinned
+Git revision. SQLite-only files are excluded from the import-based match.
+Explicit Keeper tests still qualify. The legacy local selector uses the
+same source predicate through `pg-spawnd postgres-keeper-source`.
+
+Rust fixtures in relocated test archives resolve checkout files using the
+runner's `CARGO_MANIFEST_DIR`. When Nextest supplies a binary path, the
+fixture uses it before searching the Cargo build directory.

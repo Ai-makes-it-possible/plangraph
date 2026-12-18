@@ -40,20 +40,20 @@ pub(crate) fn finishing(
             reason.is_none()
         };
         let finish_cleanup = cleanup.clone();
-        return FinishHook::new(move |record, status| {
-            let survivors = record
-                .get("survivors")
-                .is_some_and(|value| !value.is_null());
-            finish_cleanup(record, survivors);
-            hook.run(record, status)
-        })
-        .with_survivor_cleanup(move |record| {
-            if cleanup(record, false) {
-                let _ = record.push_event(serde_json::json!({
-                    "event": "review_cargo_reclaimed_after_survivors",
-                }));
-            }
-        });
+        return hook
+            .before_terminal(move |record| {
+                let survivors = record
+                    .get("survivors")
+                    .is_some_and(|value| !value.is_null());
+                finish_cleanup(record, survivors);
+            })
+            .with_survivor_cleanup(move |record| {
+                if cleanup(record, false) {
+                    let _ = record.push_event(serde_json::json!({
+                        "event": "review_cargo_reclaimed_after_survivors",
+                    }));
+                }
+            });
     }
     #[cfg(not(unix))]
     let _ = (state, run_id, env);

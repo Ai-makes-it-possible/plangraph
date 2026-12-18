@@ -19,7 +19,8 @@ fn spawned_writer_and_seat_publish_effort_and_route() {
     ] {
         let leg =
             json!({"id":"fixture","harness":"fixture","model":"requested","family":"fixture"});
-        let args = json!({"role":role,"prompt":"fixture","card":{"item_key":item}});
+        let args = json!({"role":role,"prompt":"fixture","writer_families":["openai"],
+            "card":{"item_key":item,"effort_decision":"D-6804"}});
         let result = runs
             .spawn_using(
                 state.path(),
@@ -53,6 +54,10 @@ fn spawned_writer_and_seat_publish_effort_and_route() {
             .wait_finished(run_id, Duration::from_secs(5)));
         let record = crate::records::read_record(state.path(), &result["run_id"])
             .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        assert_eq!(record["effort_decision"], "D-6804");
+        if role == "review" {
+            assert_eq!(record["given_writer_families"], json!(["openai"]));
+        }
         let lowered = record["events"]
             .as_array()
             .unwrap()

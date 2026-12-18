@@ -21,7 +21,7 @@ pub(super) fn start(
     id: &str,
     job: &str,
     part: &PartDispatch<'_>,
-    launch: &mut impl FnMut(&Path, &Value) -> Result<LaunchSpec, ToolError>,
+    launch: &mut impl FnMut(&Path, &mut Value) -> Result<LaunchSpec, ToolError>,
 ) -> Result<Value, ToolError> {
     child.insert("no_fallthrough".into(), json!(true));
     let reference = &mut child["card"]["diff_ref"];
@@ -40,16 +40,16 @@ pub(super) fn start(
         reference["base"] = json!(part.manifest.base);
         reference["head"] = json!(part.manifest.head);
     }
-    let mut spec = launch(
-        state,
-        &json!({
+    let mut request = json!({
             "run_id":id, "job_id":job, "role":role, "dry_run":dry, "leg":leg,
             "writer_families":child.get("writer_families").cloned().unwrap_or(json!([])),
             "review_of":child.get("review_of"), "prompt":child["prompt"],
             "card":child["card"], "cwd":cwd, "state":state, "defer_inline_diff":true
-        }),
-    )?;
+    });
+    let mut spec = launch(state, &mut request)?;
     let dispatch = crate::prompt::prepare_part_launch(&child, leg, &mut spec, dry)?;
+    crate::launch::verify_review_head(&request, dispatch.as_ref())?;
+    child.insert("writer_families".into(), request["writer_families"].clone());
     runs.start_prepared(
         state,
         &child,

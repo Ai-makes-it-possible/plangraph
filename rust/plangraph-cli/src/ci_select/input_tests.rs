@@ -139,6 +139,7 @@ fn ci_select_rust_repository_inputs_are_selected() {
     let inputs = repo_inputs(&root());
     for witness in [
         "docs/schemas/examples/hosts.example.json",
+        "catalog/review-leg-limits.json",
         "tests/fixtures/redact_parity.json",
         "tools/check_changelog_docs.py",
         "tools/probe_admission_policy_guard.py",
@@ -184,7 +185,7 @@ fn ci_select_selection_golden() {
         if matches!(
             path.as_str(),
             "deploy/omniroute/clients/models.md"
-                | "deploy/omniroute/README.md"
+                | "deploy/omniroute/README.md" // The central gateway cutover test reads this guide.
                 | "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv"
                 | "AGENTS.md"
                 | "skills/fleet-handoff/SKILL.md"
@@ -202,6 +203,9 @@ fn ci_select_selection_golden() {
                 | "docs/operations/spawner-disk-admission.md"
                 | "docs/spawner-operations.md"
                 | "src/plangraph/config/improve_protected_paths.json"
+                | "tests/_split_ci_environment.py"
+                | "tests/merge_batch_env.py"
+                | "tests/test_spawner_overflow.py"
                 | "tests/test_fleet_snapshot.py"
                 | "tools/sync-openhands-profiles.py"
         ) {
@@ -354,6 +358,9 @@ fn ci_select_registered_input_cases() {
         ".docs-map",
         "docs/rust-hooks.md",
         "tests/hooks/parity_payloads.json",
+        "tests/_split_ci_environment.py",
+        "tests/merge_batch_env.py",
+        "tests/test_spawner_overflow.py",
         "tools/new_code_allowlist.txt",
         "rust-toolchain.toml",
         "deploy/manifest.toml",

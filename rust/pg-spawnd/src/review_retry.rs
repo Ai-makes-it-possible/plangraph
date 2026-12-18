@@ -7,17 +7,17 @@ use pg_worker_core::run::{
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path, time::Duration};
 
+/// Finish a review attempt, keeping its checkout through provenance and group cleanup.
 pub(crate) fn hook_with_group(
     args: Args,
     leg: Value,
     attempt: u32,
-    checkout: Option<tempfile::TempDir>,
+    checkout: Option<pg_worker_core::work_copies::Disposable>,
     allow_shas: BTreeSet<String>,
     group: Option<(usize, usize, Vec<String>)>,
     mut followup: Option<crate::seat_fallback::Followup>,
 ) -> FinishHook {
-    FinishHook::new(move |record, status| {
-        let _checkout = checkout;
+    let finish = FinishHook::new(move |record, status| {
         let is_review = record.get("role").and_then(Value::as_str) == Some("review");
         let quota = if is_review {
             pg_worker_core::run::review_quota::reason(
@@ -135,7 +135,8 @@ pub(crate) fn hook_with_group(
             let _ = record.transition(Status::Failed, pg_worker_core::run::finalize::now());
         }
         None
-    })
+    });
+    crate::cli_review::finish_checkout(finish, checkout)
 }
 fn ordinary_no_verdict_exit(record: &RunRecord, status: Status) -> bool {
     let Some(code @ 1..=123) = record.get("exit_code").and_then(Value::as_i64) else {
@@ -364,6 +365,7 @@ type Prepared = (
     String,
     crate::launch::LaunchSpec,
     Option<crate::cli_review::Dispatch>,
+    Option<Value>,
 );
 fn prepare(
     record: &RunRecord,
@@ -385,17 +387,29 @@ fn prepare(
     } else {
         value["cwd"].as_str().unwrap().into()
     };
-    let mut launch = LaunchAdapter::from_env().request(
-        state,
-        &json!({
+    let mut request = json!({
             "run_id":run_id,"job_id":job_id,"role":"review","dry_run":false,"leg":leg,
             "writer_families":args.get("writer_families").cloned().unwrap_or(json!([])),
             "review_of":args.get("review_of"),
             "prompt":args["prompt"],"card":args["card"],"cwd":cwd,"state":state.to_string_lossy()
-        }),
+    });
+    let mut launch = LaunchAdapter::from_env().request_for_launch(
+        state,
+        &mut request,
         Duration::from_secs(30),
     )?;
+    if let (Some(previous), Some(resolved)) = (
+        value["head_sha"].as_str(),
+        crate::launch::resolved_review_head(&request),
+    ) {
+        if previous != resolved {
+            return Err(crate::placement::parameter(
+                "review diff changed between attempts",
+            ));
+        }
+    }
     let review = crate::prompt::prepare_launch_group(args, leg, &mut launch, false, group)?;
+    crate::launch::verify_review_head(&request, review.as_ref())?;
     if let Some(dispatch) = &review {
         if value["head_sha"]
             .as_str()
@@ -408,7 +422,12 @@ fn prepare(
             ));
         }
     }
-    Ok((job_id, launch, review))
+    Ok((
+        job_id,
+        launch,
+        review,
+        request.get("writer_families").cloned(),
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -431,8 +450,11 @@ fn advance(
         .and_then(Path::parent)
         .unwrap();
     let run_id = value["run_id"].as_str().unwrap();
-    let (job_id, mut launch, review) = prepared;
+    let (job_id, mut launch, review, writers) = prepared;
     let mut metadata = json!({"cwd":launch.cwd});
+    if let Some(writers) = writers {
+        metadata["given_writer_families"] = writers;
+    }
     if let Some(review) = review {
         review.apply(&mut metadata);
     } else {
@@ -440,7 +462,12 @@ fn advance(
         metadata["review_base"] = Value::Null;
     }
     let pre_isolate_cwd = launch.cwd.clone();
-    let checkout = crate::cli_review::isolate(&mut launch, &leg, metadata["head_sha"].as_str())?;
+    let checkout = crate::cli_review::isolate(
+        &mut launch,
+        &leg,
+        metadata["head_sha"].as_str(),
+        Some(run_id),
+    )?;
     metadata["review_checkout"] = if checkout.is_some() {
         json!(launch.cwd)
     } else {
@@ -450,7 +477,9 @@ fn advance(
         requested: args["card"].get("expected_test"),
         previous: Some(&value),
         head: metadata["head_sha"].as_str(),
-        checkout: checkout.as_ref().map(tempfile::TempDir::path),
+        checkout: checkout
+            .as_ref()
+            .map(pg_worker_core::work_copies::Disposable::path),
         dry_run: false,
     }
     .admit()?;
@@ -768,7 +797,7 @@ mod tests {
             &previous,
             1,
             leg.clone(),
-            (new_job_id(), launch, review),
+            (new_job_id(), launch, review, None),
             None,
             None,
             &mut None,
@@ -887,7 +916,7 @@ mod tests {
             &previous,
             1,
             leg.clone(),
-            (new_job_id(), launch, review),
+            (new_job_id(), launch, review, None),
             None,
             slot,
             &mut None,

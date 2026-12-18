@@ -267,3 +267,11 @@ A leased Cargo command samples the pool's busy slots at launch. Each gets the
 effective CPU count divided by the busy slots, with a floor of two for both
 `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS`. Explicit environment values win.
 On Linux the build runs at niceness 10 or lower scheduling priority.
+
+Seeding a run uses a shared lease on the primary target while Cargo's own
+locks protect active build output. The copy is capped at 4 GiB and admission
+also checks the space above the writer's start floor.
+
+Checks that do not invoke Cargo can record a legacy placement without
+allocating a target directory. Relocated pool directories still require
+ownership, mount, and write-access checks.

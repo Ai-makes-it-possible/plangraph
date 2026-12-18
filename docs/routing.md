@@ -21,6 +21,10 @@ host. Keep the separate OpenRouter policy in force.
 
 ## Writer and review ordering
 
+The review route policy also carries the [train single-seat rules](spawner-reliability.md#train-part-single-seat-rules).
+The landing backlog check and its queued recheck use these rules when judging
+an existing acceptance receipt.
+
 `planner.legs.WRITER_ORDER` starts with `cx-gpt-6.2-sol-medium`, `cx-gpt-6.2-astra`,
 then `agy-gemini-4-hydrogen-high` (agy harness, D-5903). Hydrogen is enabled,
 with an unwitnessed seat because AGY emits no served-model telemetry. Quota, cooldown, or a
@@ -489,3 +493,8 @@ Use a result reference from `keeper`, `telemetry`, `ci` or `ledger`. Values must
 numbers. Set `PLANGRAPH_OWN_REPOS` to a comma-separated list of any additional project
 repositories besides the checkout's origin. The check accepts a completed citation to one
 of those repositories. A missing or invalid citation exits 2.
+
+The shared review supervisor records quota and silence separately. A quota
+refusal is available to the router for fallback. Three consecutive terminal
+reviews without a verdict suppress a leg for 24 hours when another eligible
+leg remains.

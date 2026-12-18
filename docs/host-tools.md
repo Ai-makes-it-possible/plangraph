@@ -30,6 +30,10 @@ The main checkout, locked trees, pinned paths, `plangraph-md-sync`, keeper
 The mandatory pins file is a JSON array of absolute paths exported by md-sync;
 missing or malformed protection data fails closed. Unknown run state fails closed.
 
+On Windows the command processes registered disposable clones and accepts
+`--state PATH`, `--apply`, and `--dry-run`. It writes the same hygiene
+report and journal to the specified state directory. Device pressure
+samples are unavailable in that report.
 An apply pass also resets failed transient user units with generated run-scope or
 watcher-service names after they have stayed failed for over a day. It verifies
 the unit identity and transient property before resetting it. The report lists
@@ -80,7 +84,8 @@ cache key.
 `plangraph oversight run --check cargo.cache` reports hits, misses, hit rate
 and error counters for the local service since it started. A missing connection
 raises `oversight.blind`. An error count above zero opens a cache finding.
-Workers collect the same line through `plangraph-sccache-check.timer`.
+Workers collect the same line through `plangraph-sccache-check.timer` every five
+minutes. Oversight uses that interval to check whether the timer is late.
 
 For a cross-worktree trial, prepare two clean checkouts of the same head on the
 build drive. Set `PG_CACHE_CHECKOUT_FIRST` and `PG_CACHE_CHECKOUT_SECOND` to
@@ -130,7 +135,8 @@ serves as the fallback after denied direct access and is authoritative in
 reader mode. If direct access and the reader fail, hygiene can still use readable
 process evidence for owner-private paths when all unreadable processes lack
 the ability to bypass that privacy. The fallback counts unreadable processes
-owned by the hygiene user in `skipped`. Cleanup still checks readable
+owned by the hygiene user in `skipped`. The inventory ignores exited
+processes whose parent has yet to reap their PID. Cleanup still checks readable
 references, leases, run ownership, and age. An incomplete inventory that cannot prove
 a path idle keeps the path. Apply reports a reader fault as a failed invocation
 and includes the named cause in the report and any associated pressure alert.
@@ -153,6 +159,10 @@ target. The pool's warm slots keep their existing capacity policy.
 Add exact repository names and absolute path globs to the JSON array at
 `$XDG_CONFIG_HOME/plangraph/protected-projects.json` (default
 `~/.config/plangraph/protected-projects.json`). This list adds to the built-in
+Seeding a run from the primary Cargo target uses a shared lease, so concurrent
+launches can acquire their leases. Cargo's own locks still exclude a running
+build from the copy. A seed may copy at most 4 GiB of logical file contents and
+must also fit the available space above the writer's start floor.
 project protections. An absolute glob covers its resolved directory prefix as
 well as the configured spelling. A protected Git owner keeps linked worktrees
 at other locations. A protected repository in a run record keeps its per-run
@@ -166,12 +176,16 @@ for unassigned shared caches), `rule`, `time`, and `event`. A
 interrupted or unconfirmed removal.
 
 The disk hygiene timer checks terminal native worktrees under the run-state
-directory. A checkout must be clean, idle for three days, registered to its
-recorded repository, and contained in that repository's local
-`refs/remotes/origin/main`. Mounts, pins, process references and writer
-locks keep their existing protection. Run records and refs stay available
-for the separate approved reaper. When rolling out this version, retire the
-old site-local scheduled run-worktree reaper after verifying the Rust dry run.
+directory. A checkout must be clean, idle for three days, and registered to
+its recorded repository. Its HEAD must be reachable from a locally recorded
+`refs/remotes/origin/` branch, including `origin/main` and pushed lanes.
+The timer uses local Git evidence. After scanning files and processes, it
+checks publication and HEAD again before removing the checkout. Mounts, pins,
+process references and writer locks protect it. Run records and refs stay
+available for the separate approved reaper. During a work-copy registry outage it reports the
+error and continues to check idle legacy run directories using local Git, ownership and process evidence. When rolling out this version,
+retire the old site-local scheduled run-worktree reaper after verifying the
+Rust dry run.
 
 Install the service and 30-minute timer under `~/.config/systemd/user/` and the
 binary under `~/.local/bin`. Set `PG_REPO`, `PG_WORKTREES`, `PG_PINS` in
@@ -250,6 +264,11 @@ notifier is one executable, without shell evaluation; delivery failure exits 1.
 Git writes retain normal hook/runtime behavior, without the inspection helper's
 hook suppression or its query timeout. No credentials or Git config are changed.
 
+The PR conflict probe uses the shared cleanup policy before creating a
+disposable checkout. On hosts with a configured work root, probe checkouts use
+the repository's managed `review` directory. The cleanup journal records
+removal, and a refused cleanup retains the registered checkout.
+
 Hook discovery follows each selected checkout's effective `core.hooksPath`
 (including inherited and relative paths) and symlinked hook files into their
 owning checkout. Targets outside `$HOME/code`, such as a dedicated
@@ -304,10 +323,19 @@ Run `pg-host-readiness --project PATH --registry FILE --state DIR` on each
 candidate. The registry's `self` entry sets the recorded host. The default
 sandbox is `workspace-write`, matching the native Codex writer. The tool
 checks configuration trust, login, CLI version, and sandbox startup in a
-temporary directory. After startup succeeds, it checks commit access in a
-temporary linked Git worktree with both Git directories named as writable
-roots. The probes make no model call. Use `--scratch-root` for a
-filesystem matching the intended worktree. Readiness accepts configured hooks
+temporary directory. After startup succeeds, it commits in both a linked Git
+worktree and a packed local clone. For pinned Rust checkouts it also checks
+[Cargo toolchain readiness](TESTING.md#fast-writer-l2-and-pr-checks). The probe gives the sandbox writable access
+to the Git directories for each checkout and fails admission if either commit
+fails. For writers launched in a standalone local clone, prepare the checkout
+with `pg-host-readiness --clone-writer SOURCE DESTINATION` before running
+readiness. This transfers objects into the destination without hard links or
+alternates, including when the source itself is a local clone. The probes make
+no model call. Use `--scratch-root` for a
+filesystem matching the intended worktree. The default is the process's
+temporary directory. A scratch filesystem with less than 10 GiB available
+reports `tmp_low` before running the sandbox probes.
+Readiness accepts configured hooks
 with an entry in the user's Codex `[hooks.state]` for the existing source file
 and handler. The configured and canonical project paths identify the same
 source file. Path comparisons use platform separators. On Windows, native and
@@ -394,7 +422,7 @@ worker and workstation SSH entries in the fleet registry. Set
 differs from the SSH hostname. The SSH result governs placement because
 launch uses SSH. The recorded Tailscale result helps diagnose a link failure.
 
-After two misses the worker is refused and `pg alerts` lists an open
+The first missed SSH probe outside maintenance blocks placement and `pg alerts` lists an open
 finding with the affected run IDs. The probe combines the coordinator's
 placed run records with the last available remote inventory. Recovery clears
 the finding and records which runs to check. Placement continues to apply its
@@ -418,12 +446,36 @@ coordinator timer for the fleet to avoid redundant SSH monitors.
 
 ### Oversight handoff
 
+The keeper host's oversight timer runs the regular checks every minute.
+See the [oversight inbox guide](operations/oversight-inbox.md) for the
+check schedule, fleet collection, acknowledgements and failed-unit baseline.
+
 On the keeper host, `plangraph oversight run --due` evaluates local spawner run
 records, native writer push refusals, failed jobs on open main-bound PR heads,
-and failed user units. Failures are grouped by normalized reason over the
-preceding 24 hours. A currently failed unit stays visible until it recovers.
-An unreadable source produces a blind finding. Malformed run rows leave the
-valid incidents visible and mark run coverage incomplete.
+missing or invalid [full host-suite receipts](spawner-seats.md#full-host-suite-evidence-for-integration), and failed user units.
+The check groups failures by normalized reason over 24 hours. Failed units stay visible until recovery.
+An unreadable source produces a blind finding.
+Unreadable native run records and quota windows report partial coverage while
+readable entries still contribute evidence. Missing session measurements also
+report partial coverage, so the inbox retains findings without a fresh reading.
+The Claude census reads job state and transcripts from `CLAUDE_CONFIG_DIR`
+when it is set, defaulting to `~/.claude`.
+Unresolved forge comparisons and individual unit errors also leave their
+observations partial. The runner still publishes findings it can establish from
+the remaining heads or units.
+Keeper health checks the endpoint's status and compares schema versions when
+the response supplies an applied version. The quota hold check reads
+`quota-pause` from the configured spawner state directory.
+The repository checks use `PG_REPO` or the checkout
+under `~/code/plangraph`, independent of the service's working directory.
+
+The keeper host's `ci.variables` check reads the GitHub Actions repository
+variable names for the checkout's `origin` every 30 minutes. The oversight
+inbox gets one finding for each missing variable among `LAND_CREATOR_ID`,
+`CI_SELF_HOSTED`, and `CI_SELF_HOSTED_WIN`. The check reports a blind finding
+if the probe cannot resolve `origin` or list its variables. Run
+`plangraph oversight run --check ci.variables` from the
+repository to refresh the check. Variable values are excluded from the observation.
 
 To link a fix, copy the finding's `evidence.signature` from the JSON inbox into
 the open keeper item's description or note on a line beginning
@@ -486,3 +538,36 @@ a `By` column, and the same `PG_URL` and `PG_TOKEN_FILE` used for keeper reads.
 and source are inspected. The check reports remaining matches after seven UTC
 days and items with a verified operator decision and no recorded start after
 48 hours. If either source fails, the other source still contributes its findings.
+
+### Managed worker checkouts
+
+Host profiles can order build, worktree and temporary drives separately. Drive
+admission checks the configured byte floors. On Linux it checks that configured
+mounts are present. On Windows it checks writable fixed volumes. The profile
+commands and readiness probe verify mounts before sampling free space. Both
+readiness output formats report a host with drive drift as unready.
+
+Configure the work-copy library with `PLANGRAPH_WORK_COPY_DSN` and the
+registered host ID in `PLANGRAPH_WORK_COPY_HOST` or `HOST_LINK_ID`. Use a
+local PostgreSQL socket or protected tunnel. Disk hygiene uses registry entries,
+Git publication and process inventory to decide which terminal copies it can
+reap. Native review clones record completion when their owner releases them.
+Hygiene checks both flat native run paths and project-specific run paths. A
+terminal run with a stale live registry row still needs the normal idle,
+ownership, publication and process checks. A clone with incomplete process
+evidence stays in place.
+
+Disposable reaper dry runs and removals both require current checkout pins,
+run ownership and process inventory. If inventory exhausts the cleanup budget,
+the reaper leaves the checkout in place. An unavailable registry leaves the
+rest of the maintenance pass and its disk diagnostics available.
+
+Disk hygiene records complete directory measurements in `disk-growth.json`.
+It raises a growth alarm when a device gains more than 10 GiB per hour across
+the measured directories. The alarm includes the five largest increases.
+A malformed sample is replaced by the next complete measurement.
+When a watermark scan cannot measure every root on a device, it updates the
+capacity counters and keeps the last complete directory sample and its time.
+
+Host comparison uses the larger of one-minute CPU load per core and CPU pressure
+expressed as a fraction. Equal scores are ordered by load, then pressure.

@@ -162,6 +162,27 @@ Doctor restores the inherited PATH after its checks, including on exceptions.
 
 ## Fleet tools PATH verification (`host-sync`)
 
+### Scheduled Rust rollout
+
+The controller runs `plangraph host-sync run --dry-run [CONFIG]` before
+enabling or starting the live cycle. It checks the remote main tip, CI,
+canary receipt, checkout, Keeper schema, and release source when the cycle
+reaches those steps. The tip commit must already exist locally for the
+checkout and schema checks. The preview shows the planned changes and the
+probes that will run against the installed release. Pending checks and a
+missing canary receipt defer the cycle. The preview writes no rollout files,
+Git refs, or findings.
+
+Configure the build host and health probes in `host-sync.json` as described
+in the [host release runbook](../deploy/systemd/README.md#host-release-binaries).
+The build host installs the eligible release first. The controller then reads
+its matching receipt and verifies the mounted binaries before publishing its
+own copy. A first-cycle health failure restores the local checkout and files
+and records a finding. Later health failures also fence the release and
+request a revert.
+
+### Fleet tool links
+
 `host-sync [--data-dir PATH] [--bin-dir PATH]` (also `plangraph host-sync` and
 `python3 -m plangraph.fleet_sync host-sync`) verifies that `handoff-check`,
 `resume-digest`, and `fleet-name` resolve as executable files on `PATH`.
@@ -202,3 +223,8 @@ requiring `pgrep`. Positive keeper detection takes precedence over a prior unit
 error in the HELD diagnostic. Headless user-bus failures and unavailable process
 tools remain inconclusive and HELD; no-process alone does not prove an unreadable
 user unit absent. See the state contract for the verified launch inventory.
+
+The Rust registry projection validates field types before generating the
+overflow and process-list views. A rejected field is identified by its
+registry path. The bridge can accept a registry on stdin when the caller
+already holds a snapshot.

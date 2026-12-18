@@ -62,6 +62,7 @@ unverified host.
 | plangraph-projector-reconcile.service | one nightly run: reconcile open Temporal workflows vs keeper state | keeper host |
 | plangraph-projector-reconcile.timer | nightly timer (03:30) starting the reconcile service | keeper host |
 | plangraph-oversight-check.service + .timer | oversight check (digest files + projector_alarms) every 30 min | keeper host |
+| pg-oversight.service + .timer | Host findings and inbox heartbeat every minute | hosts with the timer installed |
 | plangraph-quota-alarms.service + .timer | quota 50/75/90 % alarms from the gateway quota_snapshots to routing every 15 min (read-only; require `QUOTA_SNAPSHOT_DB` in `~/.config/plangraph/quota-alarms.env` to a read-only mount or copy of the gateway sqlite so no docker group is needed; the service fails if this setting is missing; `systemctl --user enable --now plangraph-quota-alarms.timer` on the gateway host after copying both files) | gateway host |
 | plangraph-review-probe.service + .timer | probe every routed review leg (`REVIEW_ORDER`) with a tiny OK prompt every 15 min (31 min maximum per run), booking down legs that fail and emitting a one-time `missing_manage_key` alert via `pg-spawnd check-manage-key` | spawner host |
 | plangraph-render.service | one tick: follow the gated head, render the static page, check the stamp | render host |
@@ -182,16 +183,37 @@ the selected SSH route has a confirmed outage.
 Configure `host-sync.json` in the Plangraph configuration directory with the
 absolute `repo` checkout path, the `github_repo` slug, this `host` ID, the
 `canary` ID, and the absolute `shared_state` directory mounted on every
-host. Set `whoami` and `spawn` to argv arrays for the read-only Keeper
-identity check and a dry-run spawn. The optional `units` array names tracked
+host. Set `whoami` and `spawn` to argv arrays for the Keeper identity check
+and the spawner health check. For a spawner CLI invocation containing
+`spawn --dry-run`, host-sync uses the configured CLI and its global
+arguments to route a research card. The route must return an eligible local
+leg and runs before Cargo admission. The card supplies the spawner's minimum
+positive token estimate because the probe makes no model request. A site-specific
+probe wrapper without the `spawn` subcommand still receives its configured `--dry-run`
+arguments.
+The optional `units` array names tracked
 user service or timer files to publish. The optional `with_keeper_backup`
 flag includes the Keeper backup binary. Set PATH and the pinned Cargo target
-in `host-sync.env`.
+in `host-sync.env` for the local build fallback.
+
+On the controller, set the optional `build_host` object to the absolute
+`state_dir` and `bin_dir` of a compatible build host, available locally
+through a trusted mount. Point `state_dir` at the host's Plangraph state
+directory and `bin_dir` at its installed release binaries. The build host
+runs `host-sync --install-release` for the candidate SHA and the same
+Keeper backup profile before the controller cycle. The controller reads the
+producer's receipt under its shared release lock and verifies the exact
+activated SHA, release inputs and executable checksums. An absent or older
+receipt permits a local build. An unreadable source or corrupt matching
+release stops the cycle. The controller copies artifacts without invoking
+Cargo when the receipt matches.
 
 Only the exact main tip with green required checks can roll out. The canary
 publishes a shared receipt after health passes. Local activation errors restore
-the previous files and checkout for retry. A failed health probe also marks the
-SHA bad and requests a revert pull request. After an unconfirmed request, a later
+the previous files and checkout for retry. A failed health probe restores the
+previous release and records a finding. Once this host has a valid good receipt,
+a probe failure also marks the SHA bad and requests a revert pull request.
+After an unconfirmed request, a later
 cycle checks open and closed pull requests back to the original merge before
 retrying.
 A Keeper schema change holds the release
@@ -204,6 +226,11 @@ The tracked `plangraph-host-sync.timer` runs `plangraph host-sync run`. Replace
 the hand-placed service and timer together so all scheduled cycles take the CI
 and canary gates. Pending checks, a missing canary receipt, and an occupied
 rollout lock defer the cycle. A successful activation clears prior findings.
+Before the first controller cycle, run `plangraph host-sync run --dry-run [CONFIG]`.
+It reads the exact remote `refs/heads/main` tip and checks prerequisites without
+updating the checkout, taking a rollout lock, executing candidate probes, or
+writing rollout state. Fetch the candidate commit separately if the preview
+reports that the object is missing.
 The timer reports a verified cycle as `at <main> installed <release>`. If main
 advances during activation, the cycle exits nonzero and reports the newer tip.
 The host keeps the healthy activation and its receipt for the revision it installed.
@@ -325,3 +352,19 @@ item, reads the origin decisions document, and asks Keeper to preview
 `close-merged --from-open`. The probes share a 60-second deadline. A failed
 step restores the previous drop-in, reloads the manager, and restarts the
 previous checkout. A schema change requires the protected migration command.
+
+## Switching a feeder from shadow to live
+
+Use the shadow report to review placements and coverage on the host.
+After a healthy readback and rollout approval, add this user service drop-in
+to switch the existing timer to live ticks.
+
+```ini
+[Service]
+ExecStart=
+ExecStart=%h/.local/bin/plangraph feed --once --live-facts
+```
+
+Run `systemctl --user daemon-reload` to apply the drop-in for the next tick.
+The live command honors `feeder.off`. Removing the drop-in and reloading the
+user manager restores scheduled shadow decisions.

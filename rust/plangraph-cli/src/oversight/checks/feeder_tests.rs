@@ -10,17 +10,68 @@ const EVENTS: &str = "/fixture/.local/state/plangraph/feeder/events.jsonl";
 const ERROR: &str = include_str!("../../../tests/fixtures/oversight/feeder-error.jsonl");
 
 fn check(id: &str, probe: &FakeProbe, now: i64, prior: Value) -> Observation {
+    check_with_env(id, probe, now, prior, &Default::default())
+}
+
+/// Evaluate the configured check with a fixture environment.
+fn check_with_env(
+    id: &str,
+    probe: &FakeProbe,
+    now: i64,
+    prior: Value,
+    env: &std::collections::BTreeMap<String, String>,
+) -> Observation {
     let config = Config::parse(BUILTIN).unwrap();
     super::evaluate(&Context {
         check: config.check.iter().find(|row| row.id == id).unwrap(),
+        config: &config,
         probe,
-        env: &Default::default(),
+        env,
+        host: "fixture",
+        roles: &Default::default(),
         home: Path::new(HOME),
         prior,
         now,
         heartbeat_age: None,
     })
     .unwrap()
+}
+
+/// Incomplete refusal evidence leaves an approaching alarm's streak intact.
+#[test]
+fn feeder_streak_survives_an_incomplete_refusal() {
+    let mut probe = FakeProbe::default();
+    let routine = r#"{"decision":"refused","reason":"ram","capacity":{"running_writers":0}}"#;
+    let legacy = r#"{"decision":"refused","reason":"ram"}"#;
+    let mut events = format!("{}{}\n", format!("{routine}\n").repeat(29), legacy);
+    probe.file(EVENTS, 1, 100, &events);
+    let result = check("feeder.stuck", &probe, 100, Value::Null);
+    assert!(!result.complete);
+    assert!(result.signals.is_empty());
+    events.push_str(&format!("{routine}\n"));
+    probe.file(EVENTS, 1, 101, &events);
+    let result = check("feeder.stuck", &probe, 101, result.data);
+    assert_eq!(result.signals[0].evidence["consecutive"], 30);
+}
+
+/// The quota hold marker follows the configured spawner state directory.
+#[test]
+fn quota_hold_uses_the_spawner_state_root() {
+    let state_base = Path::new(HOME).join("custom-state");
+    for (setting, child) in [
+        ("PLANGRAPH_SPAWN_STATE", ""),
+        ("XDG_STATE_HOME", "plangraph"),
+    ] {
+        let mut probe = FakeProbe::default();
+        probe.file(state_base.join(child).join("quota-pause"), 1, 10, "");
+        let env = [
+            (setting.into(), state_base.display().to_string()),
+            ("PLANGRAPH_STATE_DIR".into(), "/fixture/legacy-state".into()),
+        ]
+        .into();
+        let result = check_with_env("hold.unowned", &probe, 100, Value::Null, &env);
+        assert_eq!(result.signals[0].subject, "quota-pause");
+    }
 }
 
 #[test]

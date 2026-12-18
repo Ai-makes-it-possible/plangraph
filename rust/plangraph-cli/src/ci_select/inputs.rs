@@ -84,6 +84,7 @@ const RUST_INPUTS: &[&str] = &[
     // Rust routing fixtures compare these checked-in policy and registry inputs.
     "catalog/ai-registry.json",
     "catalog/ai-registry.schema.json",
+    "catalog/review-leg-limits.json", // worker-core embeds review scope and runtime limits.
     "deploy/omniroute/clients/litellm/config.yaml",
     "deploy/omniroute/combos.json",
     "src/plangraph/config/improve_protected_paths.json",
@@ -138,6 +139,10 @@ const RUST_INPUTS: &[&str] = &[
     "tests/fixtures/keeper_mcp_tools.json",
     "tests/fixtures/operator_turns/**", // rust/plangraph-cli/tests/operator_turns.rs reads the fixtures.
     "tests/conftest.py",
+    // The Rust entry test exercises the remote prompt's shared pytest build fixture.
+    "tests/_split_ci_environment.py",
+    "tests/merge_batch_env.py",
+    "tests/test_spawner_overflow.py",
     "tests/test_fleet_snapshot.py", // Fast-checks fixtures use this path to select the spawner prebuild.
     "tests/merge_batch_gh_stub.py",
     "tests/fixtures/redact_parity.json",

@@ -11,6 +11,10 @@ labels; targets and transport stderr never appear in replies.
 The installed view uses the bounded `runs --changed-since` transport. Each
 owner needs `pg-spawnd` available to its SSH shell.
 
+The local listing skips unreadable records. Native batch admission requires a
+readable ownership inventory and refuses if a run record or its relevant
+private launch request is malformed.
+
 The explicit Python compatibility collector needs `python3` and plangraph
 available to the SSH shell on each POSIX host.
 Windows entries use `win_src`, for example `C:/source space/plangraph/src`;
@@ -40,6 +44,10 @@ exposing configuration contents. A missing file or an empty hosts list remains
 local-only. Fan-out uses at most 16 workers; stdout is capped at 1 MiB and stderr
 is discarded. MCP performs the fan-out off the event loop. Only unknown rows
 expose reasons.
+
+The shared roster merger gives the owning host's observation priority when
+several rows carry the same run ID. The mirror can supply missing batch
+metadata. Process and host measurements come from the owning observation.
 
 ## Owner projection
 

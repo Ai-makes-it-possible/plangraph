@@ -266,6 +266,12 @@ hosts = ["keeper"]
 first_run = "systemctl --user start plangraph-agents-view.service exits 0 and the agents view file is rewritten"
 
 [[unit]]
+name = "pg-oversight"
+files = ["pg-oversight.service", "pg-oversight.timer"]
+hosts = ["all"]
+first_run = "systemctl --user start pg-oversight.service updates the oversight heartbeat and journals its check summary"
+
+[[unit]]
 name = "plangraph-oversight-check"
 files = ["plangraph-oversight-check.service", "plangraph-oversight-check.timer"]
 hosts = ["keeper"]
@@ -559,6 +565,11 @@ not_deployed = "test helper of the keeper backup tests"
 package = "pg-worker-core"
 bin = "live_probe_child"
 not_deployed = "test helper of the live probe tests"
+
+[[binary]]
+package = "pg-worker-core"
+bin = "pg-pilot-preflight"
+not_deployed = "installed manually on the pilot host as documented in docs/setup.md"
 
 [[binary]]
 package = "pg-session-resume"

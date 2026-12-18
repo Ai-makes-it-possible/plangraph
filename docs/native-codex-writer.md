@@ -467,12 +467,12 @@ the claiming commit and test. Fast checks still report their selected head
 tests, and a green result requires both the verification and the head checks
 to pass.
 
-The native writer unit tests share a simulated driver fixture. The fixture is
-included in the test module so check plans can keep using the existing test names.
+The native writer unit tests include a simulated driver in the test module to preserve test names.
+It can simulate Python freeze refusals for a set number of turns to verify that the same session
+receives the Rust port brief and that repeated refusals end the run after two retries.
 The lifecycle integration fixture supplies its cards from Rust and gives a reason
-for testing bases on the fixture's pushed and host-local refs.
-Its sequential writer cases use one place from a private host registry, so
-admission follows the fixture's capacity on smaller CI runners.
+for testing bases on the fixture's pushed and host-local refs. Its sequential writer cases use
+one place from a private host registry, so admission follows the fixture's capacity on smaller CI runners.
 Batch completion requires a disposition for each admitted item key. Headings in
 item descriptions do not add assignments to an admitted batch. The supervisor
 checks the same status path it publishes in the writer record. When items
@@ -506,6 +506,12 @@ with an idle warm Cargo slot or an isolated temporary target. Remote checks run 
 and the writer imports the validated green receipt for the exact head before
 review or push.
 
+When build capacity forces a retry, the writer records the affected build host
+and the start of the backoff, releasing its writer place while it waits. Its
+item keys remain held. The supervisor clears the wait before retrying and
+clears stale wait markers when a new supervisor takes over. It records the
+review wait separately while a review is in flight.
+
 ## Resume a fix round
 
 `plangraph-spawn resume RUN_ID --prompt-file PATH` routes a fix round to the native
@@ -524,3 +530,7 @@ with those rules. A card that pins a work base supplies `base_reason`.
 Batch completion reads item dispositions from the same status path published
 in the run record. For an admitted run it uses the lane's recorded membership,
 so headings in the brief body cannot add work to the batch.
+
+The lane publication helper validates a green stamp for the exact head and
+prepares the destination ref and designated receipt ref for an atomic push.
+The caller supplies the remote endpoint and owns the publication attempt.

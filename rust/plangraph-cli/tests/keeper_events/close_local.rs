@@ -4,7 +4,10 @@ use serde_json::Value;
 #[test]
 fn merged_close_with_local_witnesses_only_spawns_the_go_parser() {
     let temp = tempfile::tempdir().unwrap();
-    let output = keeper_postgres::command()
+    let Some(mut command) = keeper_postgres::command() else {
+        return;
+    };
+    let output = command
         .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
         .arg(r#"

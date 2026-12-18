@@ -5,6 +5,9 @@
 Default CLI/MCP admission and SSH target selection use the registry role RAM
 reservation above `caps.mem_floor_mb`. Native writer admission also checks the
 host's writer places.
+Feeder batch preflight checks the configured spawner state for an existing
+native writer holding any requested item key or the same push ref. A queued
+writer can hold its scope before it receives a writer place.
 A shared placement fixture fixes local worker hardware at one writer place when
 checking disk refusals, so the result is independent of CI runner capacity.
 Healthy, fresh targets are ranked by available RAM above their floor, then name.
@@ -40,10 +43,11 @@ entry can set `writer_places` for a host whose profile leaves the limit unset.
 A worker's default is the lower of one place per eight CPU cores and one place
 per 12 GiB of total memory. An orchestration-only host defaults to zero and is
 considered after workers when it has places. The target host counts its running
-and waiting native writers and publishes a run record under the admission lock.
-Waiting native writers retain their own lane keys. Unrelated lanes can start
-when the host has another place.
-Checks and fix rounds within that run keep its place.
+and waiting native writers that hold a writer place and publishes a run record
+under the admission lock. Waiting native writers retain their own lane keys.
+Unrelated lanes can start when the host has another place. Checks and fix
+rounds keep the place while active. A writer in build backoff releases it
+until the retry begins.
 Site profiles can put project IDs and independent limits in
 `[project_writer_places]`. The default table is empty. Runs are matched from
 their checkout name or item-key project, and a listed project's writers use
@@ -398,3 +402,10 @@ Live acceptance remains a deployment obligation: demonstrate both hosts green,
 merge/CI success and a non-writer-family review seat. Hermetic tests do not claim
 that evidence. Named defect: configured source checkout deleted while remote ps
 continued using its stale configured path; the source probe now detects this.
+
+### Keeper report fixture
+
+The Rust report fixture runs the keeper projection with the Cargo-built placement
+helper and allocates a fresh PostgreSQL schema for each case. It drops the schema
+after the case finishes. It checks class defaults and host overrides using
+synthetic host IDs. The PostgreSQL CI job supplies the disposable database.
