@@ -183,6 +183,7 @@ fn ci_select_selection_golden() {
         if matches!(
             path.as_str(),
             "deploy/omniroute/clients/models.md"
+                | "deploy/omniroute/README.md" // The central gateway cutover test reads this guide.
                 | "AGENTS.md"
                 | "skills/fleet-handoff/SKILL.md"
                 | "tools/affected_tests.py"
