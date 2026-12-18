@@ -289,3 +289,6 @@ rust/plangraph-cli/tests/keeper_events/postgres_regressions.rs -> docs/keeper-po
 rust/plangraph-cli/src/keeper_events/brief_stats.rs -> docs/KEEPER.md
 rust/pg-train-model/src/** -> rust/pg-train-model/README.md
 rust/pg-train-model/tests/protocol*.rs -> rust/pg-train-model/README.md
+rust/plangraph-cli/src/evidence.rs -> docs/operations/windows-popup-diagnostics.md
+rust/plangraph-cli/src/evidence/popup.rs -> docs/operations/windows-popup-diagnostics.md
+rust/plangraph-cli/tests/popup_evidence.rs -> docs/operations/windows-popup-diagnostics.md

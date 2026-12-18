@@ -1,22 +1,29 @@
-//! Validate evidence articles and generate the oversight index from their front matter.
+//! Validate offline evidence and generate the oversight article index.
 
 mod front_matter;
+mod popup;
 
 use crate::atomic;
+use chrono::{DateTime, FixedOffset, TimeDelta};
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
-const USAGE: &str = "usage: plangraph evidence <check|index> [EVIDENCE_DIR]";
+const USAGE: &str = "usage: plangraph evidence <check|index> [EVIDENCE_DIR]\n       plangraph evidence windows-popup-check BUNDLE_DIR";
 
+/// Dispatch article commands or verify a popup bundle from an explicit directory.
 pub fn run(args: &[String]) -> i32 {
     let (action, root) = match args {
         [help] if matches!(help.as_str(), "-h" | "--help") => {
             println!("{USAGE}");
             return 0;
         }
+        [action, root] if action == "windows-popup-check" => return popup::run(Path::new(root)),
         [action] => (action.as_str(), Path::new("evidence")),
         [action, root] => (action.as_str(), Path::new(root)),
         _ => ("", Path::new("evidence")),
@@ -173,6 +180,139 @@ fn local_file(dir: &Path, relative: &str) -> Result<PathBuf, String> {
         return Err(at(&path, "expected a regular file"));
     }
     Ok(target)
+}
+
+const POPUP_SCHEMA: u32 = 1;
+const BUNDLE_FILE_LIMIT: u64 = 1024 * 1024;
+const COMPARISON_WEEK: TimeDelta = TimeDelta::days(7);
+
+#[derive(Deserialize, Serialize)]
+struct Window {
+    start: DateTime<FixedOffset>,
+    end: DateTime<FixedOffset>,
+}
+
+impl Window {
+    /// Return the elapsed time for a positive interval with UTC endpoints.
+    fn utc_duration(&self) -> Option<TimeDelta> {
+        (self.start.offset().local_minus_utc() == 0
+            && self.end.offset().local_minus_utc() == 0
+            && self.start < self.end)
+            .then(|| self.end - self.start)
+    }
+}
+
+/// Read a bounded evidence export using the same local-file rules as article data.
+fn bundle_file(root: &Path, name: &str) -> Option<Vec<u8>> {
+    let file = fs::File::open(local_file(root, name).ok()?).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(BUNDLE_FILE_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() as u64 <= BUNDLE_FILE_LIMIT).then_some(bytes)
+}
+
+#[derive(Deserialize)]
+struct ComparisonLink {
+    file: String,
+    sha256: String,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Comparison {
+    schema: u32,
+    evidence_id: String,
+    baseline: ComparisonWeek,
+    intervention: ComparisonWeek,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ComparisonWeek {
+    cohort: String,
+    revision: String,
+    window: Window,
+    coverage: SourceCoverage,
+    monitored_workloads: u64,
+    process_groups: Vec<ProcessGroup>,
+    browser_popups: u64,
+    python_popups: u64,
+}
+
+#[derive(Deserialize, Serialize)]
+struct SourceCoverage {
+    workload: String,
+    process: String,
+    popups: String,
+    missing_intervals: Vec<Window>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ProcessGroup {
+    group: String,
+    creations: u64,
+    creations_per_hour: f64,
+}
+
+impl ComparisonWeek {
+    /// Require complete coverage and return the distinct groups whose rates can be compared.
+    fn checked_groups(&self) -> Option<HashSet<&str>> {
+        if self.window.utc_duration() != Some(COMPARISON_WEEK)
+            || self.monitored_workloads == 0
+            || !self.coverage.missing_intervals.is_empty()
+            || [
+                &self.cohort,
+                &self.revision,
+                &self.coverage.workload,
+                &self.coverage.process,
+                &self.coverage.popups,
+            ]
+            .iter()
+            .any(|value| value.trim().is_empty())
+        {
+            return None;
+        }
+        let hours = COMPARISON_WEEK.num_hours() as f64;
+        let groups = self
+            .process_groups
+            .iter()
+            .map(|row| {
+                let expected = row.creations as f64 / hours;
+                (!row.group.trim().is_empty()
+                    && row.creations_per_hour >= 0.0
+                    && (row.creations_per_hour - expected).abs() <= 0.000_001)
+                    .then_some(row.group.as_str())
+            })
+            .collect::<Option<HashSet<_>>>()?;
+        (!groups.is_empty() && groups.len() == self.process_groups.len()).then_some(groups)
+    }
+}
+
+/// Verify the linked A14 export independently of the workload evidence.
+fn popup_comparison(root: &Path, manifest: &[u8]) -> Result<Comparison, &'static str> {
+    #[derive(Deserialize)]
+    struct Reference {
+        comparison: Option<ComparisonLink>,
+    }
+    let link = serde_json::from_slice::<Reference>(manifest)
+        .map_err(|_| "comparison_schema")?
+        .comparison
+        .ok_or("comparison_missing")?;
+    let bytes = bundle_file(root, &link.file).ok_or("comparison_unreadable")?;
+    if !format!("{:x}", Sha256::digest(&bytes)).eq_ignore_ascii_case(&link.sha256) {
+        return Err("comparison_digest");
+    }
+    let summary: Comparison = serde_json::from_slice(&bytes).map_err(|_| "comparison_schema")?;
+    if summary.schema != POPUP_SCHEMA || summary.evidence_id.trim().is_empty() {
+        return Err("comparison_schema");
+    }
+    let groups = summary.baseline.checked_groups();
+    if groups.is_none() || summary.intervention.checked_groups() != groups {
+        return Err("comparison_coverage");
+    }
+    Ok(summary)
 }
 
 fn at(path: &Path, reason: impl std::fmt::Display) -> String {
