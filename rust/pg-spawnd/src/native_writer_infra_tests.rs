@@ -13,6 +13,8 @@ struct Fake {
     stamped: Vec<String>,
     waits: Vec<u32>,
     saved_busy: Vec<Value>,
+    last_saved: Value,
+    parked: Vec<Value>,
     placements: usize,
     selected_hosts: Vec<String>,
     reclaims: Vec<bool>,
@@ -27,6 +29,8 @@ fn fake(checks: Vec<&'static str>) -> Fake {
         stamped: vec![],
         waits: vec![],
         saved_busy: vec![],
+        last_saved: Value::Null,
+        parked: vec![],
         placements: 0,
         selected_hosts: vec![],
         reclaims: vec![],
@@ -75,6 +79,7 @@ impl Driver for Fake {
         Some(json!({"host":"idle","remote":"idle","reason":"spare capacity"}))
     }
     fn fast_checks_at(&mut self, head: &str, placement: &Value) -> Result<(), String> {
+        assert_ne!(self.last_saved["writer_place_released"], true);
         self.selected_hosts
             .push(placement["host"].as_str().unwrap().into());
         self.fast_checks(head)
@@ -83,6 +88,7 @@ impl Driver for Fake {
         self.stamped.iter().any(|h| h == head)
     }
     fn review(&mut self, head: &str, _: Option<&Value>) -> Result<Value, String> {
+        assert!(self.last_saved["review_wait_started"].is_number());
         Ok(json!({"verdict":"ACCEPT","head":head,"run_id":"run-review","text":"VERDICT: ACCEPT\n"}))
     }
     fn gates(&mut self) -> Result<(), String> {
@@ -90,8 +96,10 @@ impl Driver for Fake {
     }
     fn infra_wait(&mut self, attempt: u32) {
         self.waits.push(attempt);
+        self.parked.push(self.last_saved.clone());
     }
     fn save(&mut self, record: &Value) -> Result<(), String> {
+        self.last_saved = record.clone();
         if record["fast_checks"]["status"] == "busy" && record["ended"].is_null() {
             self.saved_busy.push(record["fast_checks"].clone());
         }
@@ -188,6 +196,15 @@ fn busy_fast_checks_rerun_without_a_writer_turn() {
     assert_eq!(driver.turns, 1);
     assert_eq!(driver.checked, ["head-1", "head-1"]);
     assert_eq!(record["review"]["verdict"], "ACCEPT");
+    assert!(record["review_wait_started"].is_null());
+    assert_eq!(driver.parked[0]["writer_place_released"], true);
+    let waiting = &driver.parked[0]["capacity_wait"];
+    assert_eq!(waiting["phase"], "fast-checks");
+    assert_eq!(waiting["host"], "idle");
+    assert_eq!(waiting["reason"], BUSY);
+    assert!(waiting["since"].is_number());
+    assert!(record["capacity_wait"].is_null());
+    assert_ne!(record["writer_place_released"], true);
     assert_eq!(
         driver.saved_busy,
         [json!({"head":"head-1", "status":"busy", "output":BUSY})]

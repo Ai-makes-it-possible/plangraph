@@ -13,6 +13,35 @@ use std::time::Duration;
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
 const CACHE_FILE: &str = "windows-free-ram.json";
 
+/// Read an independently sampled Windows reading with the normal freshness bound.
+pub(super) fn read_task_sample(path: &Path, now: i64, max_age: i64) -> Result<WindowsRam, String> {
+    cached_sample(path, now, max_age, "windows_task")
+        .ok_or_else(|| format!("windows_ram_unreadable: no Windows task sample within {max_age}s"))
+}
+
+/// Publish the Windows host probe for a scheduled task to share with WSL.
+pub(super) fn publish_sample(path: &Path) -> Result<(), String> {
+    if !cfg!(windows) {
+        return Err("run this command on Windows".into());
+    }
+    let memory = pg_worker_core::host_probe::probe("local").map_err(|error| error.to_string())?;
+    let row = serde_json::json!({
+        "free_bytes":memory.mem_available_mb.saturating_mul(1024 * 1024),
+        "at":chrono::Utc::now().timestamp()
+    });
+    crate::atomic::write(path, row.to_string().as_bytes()).map_err(|error| error.to_string())
+}
+
+/// Decode a fresh sample and reject values from the future.
+fn cached_sample(path: &Path, now: i64, max_age: i64, source: &'static str) -> Option<WindowsRam> {
+    let value: serde_json::Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    let at = value["at"].as_i64()?;
+    (at <= now && now.saturating_sub(at) <= max_age).then_some(WindowsRam {
+        free_bytes: value["free_bytes"].as_u64()?,
+        source,
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct WindowsRam {
     pub free_bytes: u64,
@@ -78,21 +107,9 @@ pub(super) fn read_with_cache(
                 source: "live",
             })
         }
-        Err(why) => {
-            let cached = fs::read_to_string(&cache)
-                .ok()
-                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-                .and_then(|v| Some((v["free_bytes"].as_u64()?, v["at"].as_i64()?)))
-                .filter(|(_, at)| *at <= now && now.saturating_sub(*at) <= max_age);
-            cached
-                .map(|(free_bytes, _)| WindowsRam {
-                    free_bytes,
-                    source: "cached",
-                })
-                .ok_or_else(|| {
-                    format!("windows_ram_unreadable: {why}; no cached value within {max_age}s")
-                })
-        }
+        Err(why) => cached_sample(&cache, now, max_age, "cached").ok_or_else(|| {
+            format!("windows_ram_unreadable: {why}; no cached value within {max_age}s")
+        }),
     }
 }
 

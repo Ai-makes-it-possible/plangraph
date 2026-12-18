@@ -44,6 +44,7 @@ mod manage_key_alert;
 mod memory_legs;
 #[cfg(all(test, unix))]
 mod named_host_spawn_tests;
+mod native_batch_admission;
 mod native_review_verdict;
 mod native_steer;
 mod native_writer;

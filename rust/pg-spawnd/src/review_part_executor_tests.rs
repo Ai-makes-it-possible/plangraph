@@ -67,7 +67,7 @@ fn split_executor_dry_run_uses_valid_cards_and_returns_full_preview_records() {
         })
     });
     let mut launched = 0;
-    let mut launch = |state: &Path, request: &Value| {
+    let mut launch = |state: &Path, request: &mut Value| {
         let reference = &request["card"]["diff_ref"];
         assert!(reference.get("repo_id").is_none(), "{reference}");
         assert_eq!(reference["base"], scopes.plan.manifest.base);
@@ -134,7 +134,9 @@ fn split_executor_dry_run_uses_valid_cards_and_returns_full_preview_records() {
         &checkout,
         false,
         &scopes,
-        &mut |state, request| custom.request(state, request, std::time::Duration::from_secs(5)),
+        &mut |state, request| {
+            custom.request_for_launch(state, request, std::time::Duration::from_secs(5))
+        },
     )
     .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
     assert_eq!(result["verdict"], "NOREVIEW");

@@ -8,6 +8,7 @@ default-run = "plangraph"
 host-binaries = ["plangraph"]
 
 [dependencies]
+pg-session-resume = { path = "../pg-session-resume" }
 pg-ctx = { path = "../pg-ctx" }
 pg-worker-core = { path = "../worker-core" }
 serde = { version = "1", features = ["derive"] }

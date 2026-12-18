@@ -63,7 +63,8 @@ unverified host.
 | plangraph-projector.service | continuous projector run loop (30 s poll): attempts reach the keeper | keeper host |
 | plangraph-projector-reconcile.service | one nightly run: reconcile open Temporal workflows vs keeper state | keeper host |
 | plangraph-projector-reconcile.timer | nightly timer (03:30) starting the reconcile service | keeper host |
-| plangraph-oversight-check.service + .timer | Keeper digest and alarms every 30 min, after host oversight | keeper host |
+| plangraph-oversight-check.service + .timer | Keeper digest and `projector_alarms` every 30 min, after host oversight | keeper host |
+| pg-oversight.service + .timer | Host findings and inbox heartbeat every minute | hosts with the timer installed |
 | plangraph-quota-alarms.service + .timer | quota 50/75/90 % alarms from the gateway quota_snapshots to routing every 15 min (read-only; require `QUOTA_SNAPSHOT_DB` in `~/.config/plangraph/quota-alarms.env` to a read-only mount or copy of the gateway sqlite so no docker group is needed; the service fails if this setting is missing; `systemctl --user enable --now plangraph-quota-alarms.timer` on the gateway host after copying both files) | gateway host |
 | plangraph-review-probe.service + .timer | probe every routed review leg in catalog rank order with a tiny OK prompt every 15 min (31 min maximum per run), booking down legs that fail and emitting a one-time `missing_manage_key` alert via `pg-spawnd check-manage-key` | spawner host |
 | plangraph-render.service | one tick: follow the gated head, render the static page, check the stamp | render host |
@@ -377,7 +378,19 @@ item, reads the origin decisions document, and asks Keeper to preview
 step restores the previous drop-in, reloads the manager, and restarts the
 previous checkout. A schema change requires the protected migration command.
 
-## Scheduled feeder dry runs
+## Switching a feeder from shadow to live
 
-`pg-feeder.service` runs `plangraph feed --once --dry-run --live-facts` so
-scheduled ticks report placement decisions without claiming work or starting writers.
+Scheduled ticks run `plangraph feed --once --dry-run --record-shadow --live-facts` to
+record placement decisions. Use the shadow report to review placements and host coverage.
+After a healthy readback and rollout approval, add this user service drop-in
+to switch the existing timer to live ticks.
+
+```ini
+[Service]
+ExecStart=
+ExecStart=%h/.local/bin/plangraph feed --once --live-facts
+```
+
+Run `systemctl --user daemon-reload` to apply the drop-in for the next tick.
+The live command honors `feeder.off`. Removing the drop-in and reloading the
+user manager restores scheduled shadow decisions.

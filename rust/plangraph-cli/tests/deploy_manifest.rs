@@ -250,12 +250,35 @@ fn deploy_manifest_stall_watchdog_without_its_installer_fails_the_installer_chec
     );
 }
 
-/// The keeper check refreshes its host inputs and writes to the deployed keeper digest path.
+/// Run the Keeper digest after attempting host oversight, even if the observer fails.
 #[test]
 fn oversight_service_continues_to_keeper_after_an_observer_failure() {
-    let unit =
-        std::fs::read_to_string(repo().join("deploy/systemd/plangraph-oversight-check.service"))
-            .unwrap();
+    let read = |name| std::fs::read_to_string(repo().join("deploy/systemd").join(name)).unwrap();
+    let unit = read("plangraph-oversight-check.service");
+    let observer = read("pg-oversight.service");
+    let links = |line: &str| {
+        line.split_once('=').is_some_and(|(_, units)| {
+            units
+                .split_whitespace()
+                .any(|unit| unit == "pg-oversight.service")
+        })
+    };
+    assert!(unit
+        .lines()
+        .any(|line| line.starts_with("Wants=") && links(line)));
+    assert!(unit
+        .lines()
+        .any(|line| line.starts_with("After=") && links(line)));
+    assert!(!unit.lines().any(|line| {
+        matches!(
+            line.split('=').next(),
+            Some("Requires" | "Requisite" | "BindsTo")
+        ) && links(line)
+    }));
+    assert_eq!(
+        observer.lines().find(|line| line.starts_with("ExecStart=")),
+        Some("ExecStart=%h/.local/bin/plangraph oversight run --due")
+    );
     let mut commands = unit
         .lines()
         .filter_map(|line| line.strip_prefix("ExecStart="));
@@ -264,14 +287,6 @@ fn oversight_service_continues_to_keeper_after_an_observer_failure() {
         Some("/usr/bin/python3 -m plangraph.keeper.cli --config %h/.local/share/plangraph/keeper.json oversight-check --out-dir %h/.local/share/plangraph/oversight")
     );
     assert!(commands.next().is_none());
-    assert!(unit
-        .lines()
-        .any(|line| line == "Wants=pg-oversight.service"));
-    assert!(unit.lines().any(
-        |line| line.strip_prefix("After=").is_some_and(|targets| targets
-            .split_whitespace()
-            .any(|unit| unit == "pg-oversight.service"))
-    ));
     assert!(unit.contains("WorkingDirectory=%h/code/plangraph"));
     assert!(unit.contains("Environment=PYTHONPATH=%h/code/plangraph/src"));
 }

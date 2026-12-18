@@ -361,6 +361,8 @@ scope in both required slots. When SubQ is unavailable on the route, its
 designated DeepSeek leg can fill that slot. Landed approvals carry the joined
 receipt and preserve the reviewers' actual run and family identities.
 The spawner checks the group's writer exclusions before saving the joined receipt.
+Each native seat record retains the exclusions used for its launch, including
+the reviewed run and the pinned head's Writer trailers.
 The receipt and review history record the final join verdict and completion status.
 The legacy beta review gate used the split join validator to verify receipt
 coverage and writer exclusions before counting serving families.

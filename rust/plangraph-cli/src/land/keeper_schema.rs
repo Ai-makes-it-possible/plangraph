@@ -20,6 +20,11 @@ pub const SCHEMA_PATH: &str = "src/plangraph/keeper/schema_pg.py";
 /// The text of that file as built into this binary; only its `registry_version` function is run.
 const READER_SOURCE: &str = include_str!("../../../../src/plangraph/keeper/schema_pg.py");
 
+/// Read the schema version shipped with this binary through the registry's own reader.
+pub(crate) fn compiled_version() -> Result<u32, String> {
+    parse_latest(&|| crate::base_fresh::python_command(None), READER_SOURCE)
+}
+
 /// Reads `{"reader": <file text>, "text": <registry text>}` from stdin, runs `registry_version` of the first
 /// on the second and prints the version, or exits with the reason.
 const LOADER: &str = "import ast, json, sys\nrequest = json.load(sys.stdin)\nnode = next(n for n in ast.parse(request['reader']).body if isinstance(n, ast.FunctionDef) and n.name == 'registry_version')\nnamespace = {'ast': ast}\nexec(compile(ast.Module([node], []), 'registry_version', 'exec'), namespace)\ntry:\n    print(namespace['registry_version'](request['text']))\nexcept ValueError as exc:\n    sys.exit(str(exc))\n";
