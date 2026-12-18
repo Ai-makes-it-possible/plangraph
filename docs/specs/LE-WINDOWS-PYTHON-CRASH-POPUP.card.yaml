@@ -1,0 +1,38 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-WINDOWS-PYTHON-CRASH-POPUP": {
+      "outcome": "Prove the cause of the workstation Python crash popup with approved evidence and verify a reversible source fix against the triggering workload.",
+      "read_set": [
+        "rust/plangraph-cli/src/evidence/front_matter.rs",
+        "rust/worker-core/src/host_command.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/evidence.rs",
+        "rust/plangraph-cli/src/evidence/popup.rs",
+        "rust/plangraph-cli/tests/popup_evidence.rs",
+        ".docs-map",
+        "docs/operations/windows-popup-diagnostics.md",
+        "changelog.d/LE-WINDOWS-PYTHON-CRASH-POPUP.md"
+      ],
+      "exports": [
+        "plangraph evidence windows-popup-check BUNDLE_DIR with workload and A14 comparison results"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".filesize-allow",
+        ".filesize-baseline"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test popup_evidence",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 31000
+    }
+  }
+}
