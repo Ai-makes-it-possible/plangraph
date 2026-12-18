@@ -51,17 +51,18 @@ cards:
       - rust/plangraph-cli/tests/batch_audit_cmd.rs
       - rust/worker-core/src/reap_run_dirs.rs
     exports:
-      - gate_reactor::start
-      - gate_reactor::tick
-      - gate_reactor_events::GateEvent
-      - gate_reactor_checkout::prepare
-      - gate_reactor_slices::advance
+      - rust/pg-spawnd/src/gate_reactor.rs:start
+      - rust/pg-spawnd/src/gate_reactor.rs:tick
+      - rust/pg-spawnd/src/gate_reactor_events.rs:GateEvent
+      - rust/pg-spawnd/src/gate_reactor_checkout.rs:prepare
+      - rust/pg-spawnd/src/gate_reactor_slices.rs:advance
     forbid_paths:
       - .github/
       - deploy/
       - src/
       - tools/
     check_cmd: cd rust && cargo test -p pg-spawnd --bin pg-spawnd gate_reactor && cargo test -p plangraph-cli --test batch_audit_cmd
-    window_class: 128k
+    heldout_check: cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd round_replan::tests
+    window_class: 256k
     risk_tags: [live-step, migration, public-contract]
     estimate_tokens: 90000
