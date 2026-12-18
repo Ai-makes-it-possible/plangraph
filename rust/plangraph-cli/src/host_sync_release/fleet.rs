@@ -105,7 +105,11 @@ fn collect(registry: &HostRegistry, deadline: Instant) -> BTreeMap<&str, Option<
                 {
                     return None;
                 }
-                Some(json!({"revision": revision, "binaries": binaries}))
+                let mut report = json!({"revision": revision, "binaries": binaries});
+                if let Some(current) = result["process_reader_current"].as_bool() {
+                    report["process_reader_current"] = json!(current);
+                }
+                Some(report)
             })();
             Some((host.id.as_str(), report))
         })

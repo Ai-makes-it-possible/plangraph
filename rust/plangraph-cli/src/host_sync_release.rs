@@ -14,6 +14,9 @@ use std::{env, fs};
 
 #[path = "host_sync_release/fleet.rs"]
 pub(super) mod fleet;
+#[cfg(target_os = "linux")]
+#[path = "host_sync_release/process_reader.rs"]
+pub(super) mod process_reader;
 #[path = "host_sync_release/projections.rs"]
 mod projections;
 #[path = "host_sync_release/refresh_main.rs"]
@@ -173,6 +176,8 @@ fn install_with(
             receipt.activated_head = Some(release.head.clone());
             receipt.save(&stamp)?;
         }
+        #[cfg(target_os = "linux")]
+        process_reader::refresh(&repo, home, &receipt)?;
         println!("SAME release {tree}");
         return Ok(());
     }
@@ -255,6 +260,8 @@ fn install_with(
     writeln!(staged, "{tree}")?;
     staged.as_file().sync_all()?;
     staged.persist(stamp).map_err(|err| err.error)?;
+    #[cfg(target_os = "linux")]
+    process_reader::refresh(&repo, home, &receipt)?;
     Ok(())
 }
 
@@ -373,6 +380,10 @@ fn readback(
             "checkout HEAD moved during release readback",
         ));
     }
+    #[cfg(target_os = "linux")]
+    let process_reader_current = process_reader::current(home, &receipt)?;
+    #[cfg(not(target_os = "linux"))]
+    let process_reader_current: Option<bool> = None;
     Ok(serde_json::json!({
         "status": "current",
         "schema": 1,
@@ -381,6 +392,7 @@ fn readback(
         "activated_head": receipt.activated_head(),
         "rust_tree": tree,
         "installed_at_ms": restart_plan::modified_ms(&stamp_file)?,
+        "process_reader_current": process_reader_current,
         "binaries": receipt.binaries.into_iter().map(|(name, artifact)| (name, artifact.sha256)).collect::<BTreeMap<_, _>>(),
     }))
 }

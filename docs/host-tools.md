@@ -91,11 +91,14 @@ emits only the resolved paths. It never starts children.
 reader. The legacy modes return `[absolute_cwd_paths, build_running_boolean]`.
 Host release installs stage the same build of `pg-process-cwds` and
 `pg-disk-hygiene` in the user binary directory, with both artifact digests in
-the release receipt. The landed deployment for `bin:pg-process-cwds` uses
-the host's approved noninteractive privileged commands to prepare the new
-reader and atomically replace the root-owned copy. Its readback checks the
-artifact, owner, executable mode and capability. Verify both legacy modes
-and the new mode before enabling the updated hygiene service. The helper
+the release receipt. From an installed checkout on `origin/main`, an operator
+with access to the approved privileged commands can enroll the host by running
+`host-sync --promote-process-reader "$PWD"`. The publisher verifies the release
+receipt, stages the privileged artifact, applies its capability and atomically
+replaces the installed reader. Hosts with a privileged copy refresh it during
+`host-sync --install-release`. Release readback reports `process_reader_current`
+after checking the artifact, ownership, mode, capability and versioned inventory
+response. Verify both legacy modes and the new mode before enabling hygiene. The helper
 serves as the fallback after denied direct access and is authoritative in
 reader mode. If direct access and the reader fail, hygiene can still use readable
 process evidence for owner-private paths when all unreadable processes lack
@@ -135,13 +138,16 @@ for unassigned shared caches), `rule`, `time`, and `event`. A
 `removed` or `removal-failed`. A start row without a result marks an
 interrupted or unconfirmed removal.
 
-The disk hygiene timer checks terminal native worktrees under the run-state
-directory. A checkout must be clean, idle for three days, registered to its
-recorded repository, and contained in that repository's local
-`refs/remotes/origin/main`. Mounts, pins, process references and writer
-locks keep their existing protection. Run records and refs stay available
-for the separate approved reaper. When rolling out this version, retire the
-old site-local scheduled run-worktree reaper after verifying the Rust dry run.
+The disk hygiene timer checks terminal native worktrees in run state and on
+configured worktree mounts. An ended run's clean checkout is eligible as soon
+as its recorded tip is an ancestor of the repository's local
+`refs/remotes/origin/main`. A detached checkout needs a recorded final tip
+different from its starting base. Older records can still use the three-day
+idle sweep with usable process inventory. If the privileged reader fails,
+the ended run must also have a writer supervisor lock, and readable process
+references, active run records, unit references, nested mounts and pins still
+veto removal. Hygiene reports the reader fault even when it removes a merged
+checkout. Run records and refs remain available for the separate approved reaper.
 
 Install the service and 30-minute timer under `~/.config/systemd/user/` and the
 binary under `~/.local/bin`. Set `PG_REPO`, `PG_WORKTREES`, `PG_PINS` in
