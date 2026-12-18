@@ -114,9 +114,14 @@ pub fn output_before(
 
 /// Run one command within the supplied deadline and preserve its exit status.
 pub fn capture(command: &mut Command, timeout: Duration) -> io::Result<Output> {
+    isolate_git(command);
+    capture_with_environment(command, timeout)
+}
+
+/// Capture an adapter command within its deadline, preserving caller environment and stdin.
+pub fn capture_with_environment(command: &mut Command, timeout: Duration) -> io::Result<Output> {
     let stdout = tempfile::tempfile()?;
     let stderr = tempfile::tempfile()?;
-    isolate_git(command);
     command
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?);
